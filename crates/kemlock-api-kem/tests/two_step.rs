@@ -14,14 +14,14 @@ use kemlock_api_kem::{TwoStepApiDoc, TwoStepRuntime, two_step_router};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
-    Duo, DuoError, DuoKeys, DuoPrompt, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY,
+    Duo, DuoError, DuoKeys, DuoPrompt, MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY,
     RecoveryCodeRepo, TwoStepSettings, Yubico, YubicoError,
 };
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use utoipa::OpenApi;
 
@@ -81,6 +81,20 @@ impl Mailbox {
 
     fn count(&self) -> usize {
         self.0.lock().expect("the lock").len()
+    }
+}
+
+/// An outbox whose mail can be switched on and off, as SMTP saved in the admin console is.
+#[derive(Clone)]
+struct Switchable(Mailbox, Arc<AtomicBool>);
+
+impl Outbox for Switchable {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        self.0.deliver(notice)
+    }
+
+    fn sends_mail(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
     }
 }
 
@@ -552,6 +566,49 @@ async fn the_account_lists_its_own_second_steps() {
         theirs.json(),
         json!({"methods": [], "recoveryCodes": false})
     );
+}
+
+#[tokio::test]
+async fn the_emailed_code_is_offered_while_the_mailer_is_set_up() {
+    let mailbox = Mailbox::default();
+    let mailing = Arc::new(AtomicBool::new(false));
+    let outbox = Switchable(mailbox.clone(), mailing.clone());
+    let app = App::mailing(true, Arc::new(outbox.clone()));
+    let notices = Notices::with_outbox(Arc::new(outbox));
+    let runtime = TwoStepRuntime {
+        challenges: FakePasskeys::default(),
+        notices: notices.clone(),
+        yubico: Arc::new(FakeYubico),
+        duo: Arc::new(FakeDuo::default()),
+        // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+        settings: TwoStepSettings {
+            email_follows_mailer: true,
+            email_mail: MailReady::of(&notices),
+            ..TwoStepSettings::default()
+        },
+    };
+    let router = app
+        .router
+        .clone()
+        .merge(two_step_router(app.api.clone(), runtime));
+    let device = Client::new(router, app.clock.clone(), DpopSigner::es256());
+    let session = register_and_sign_in(&device, EMAIL).await;
+    let offered = |reply: Reply| reply.json()["emailOffered"].clone();
+
+    // The server starts with no SMTP: nothing is offered, and a setup is refused.
+    let off = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.json());
+    assert_eq!(offered(off), json!(false));
+
+    // SMTP saved in the admin console afterwards turns it on, with no restart.
+    mailing.store(true, Ordering::Relaxed);
+    let on = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(offered(on), json!(true));
+
+    // And taking it away turns it off again.
+    mailing.store(false, Ordering::Relaxed);
+    let off = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(offered(off), json!(false));
 }
 
 #[tokio::test]

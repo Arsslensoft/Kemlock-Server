@@ -1,7 +1,7 @@
 //! The services the second steps call out to, and the settings that switch them on.
 
 use super::data::DuoKeys;
-use crate::notices::BoxFuture;
+use crate::notices::{BoxFuture, Notices};
 
 /// Why Yubico's service didn't accept an OTP.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -108,6 +108,14 @@ pub struct TwoStepSettings {
     /// Whether an emailed code is offered (`_ENABLE_EMAIL_2FA`, which Vaultwarden turns on with
     /// SMTP). Without a mailer the codes would never arrive.
     pub email_enabled: bool,
+    /// Whether the emailed code follows the mailer instead of `email_enabled`: set when
+    /// `_ENABLE_EMAIL_2FA` isn't, so SMTP saved in the admin console after the start turns the
+    /// method on (and taking it away turns it off) without a restart.
+    pub email_follows_mailer: bool,
+    /// What `email_follows_mailer` asks, at each use. The server sets it to its notice sender
+    /// (which asks the live mailer); settings copied into other parts keep the handle, so they all
+    /// see the SMTP settings of the moment, not those of the start.
+    pub email_mail: MailReady,
     /// How many digits a code has (`EMAIL_TOKEN_SIZE`, 6).
     pub email_token_size: u8,
     /// How long a code works, in seconds (`EMAIL_EXPIRATION_TIME`, 600).
@@ -122,11 +130,58 @@ pub struct TwoStepSettings {
     pub duo_global: Option<DuoKeys>,
 }
 
+impl TwoStepSettings {
+    /// Whether an emailed code is offered now: `_ENABLE_EMAIL_2FA` when it was set, else whether
+    /// the server really mails at this moment.
+    pub fn email_offered(&self) -> bool {
+        if self.email_follows_mailer {
+            self.email_mail.ready()
+        } else {
+            self.email_enabled
+        }
+    }
+}
+
+/// A handle that says whether the server can mail right now: it asks the notice sender, which asks
+/// the live mailer. Cheap to clone; a default one says no.
+#[derive(Clone, Default)]
+pub struct MailReady(Option<Notices>);
+
+impl MailReady {
+    /// Asks `notices` at each use.
+    pub fn of(notices: &Notices) -> Self {
+        MailReady(Some(notices.clone()))
+    }
+
+    /// Whether mail goes out now.
+    pub fn ready(&self) -> bool {
+        self.0.as_ref().is_some_and(Notices::mails)
+    }
+}
+
+impl std::fmt::Debug for MailReady {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MailReady").field(&self.ready()).finish()
+    }
+}
+
+/// Handles are equal when both are set or both are not: what they ask is the server's, not a
+/// value of the settings.
+impl PartialEq for MailReady {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.is_some() == other.0.is_some()
+    }
+}
+
+impl Eq for MailReady {}
+
 impl Default for TwoStepSettings {
     /// Nothing offered but the numbers Vaultwarden defaults to.
     fn default() -> Self {
         TwoStepSettings {
             email_enabled: false,
+            email_follows_mailer: false,
+            email_mail: MailReady::default(),
             email_token_size: 6,
             email_expiration_secs: 600,
             email_attempts_limit: 3,

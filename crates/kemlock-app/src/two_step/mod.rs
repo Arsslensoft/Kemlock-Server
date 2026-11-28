@@ -32,7 +32,9 @@ pub use data::{
 };
 pub use duo::DuoStatus;
 pub use email::EmailChecked;
-pub use ports::{Duo, DuoError, DuoPrompt, NoDuo, NoYubico, TwoStepSettings, Yubico, YubicoError};
+pub use ports::{
+    Duo, DuoError, DuoPrompt, MailReady, NoDuo, NoYubico, TwoStepSettings, Yubico, YubicoError,
+};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
 pub use recovery::{PURPOSE_LEGACY_RECOVERY, PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes};
 pub use step::{RecoverySignIn, TwoStepInput, TwoStepSignIn};
@@ -75,6 +77,11 @@ where
     E: Platform,
     C: ChallengeRepo,
 {
+    /// Whether an emailed code is offered now (see [`TwoStepSettings::email_offered`]).
+    pub fn email_on(&self) -> bool {
+        self.settings.email_offered()
+    }
+
     /// Whether `factor` can be answered on this server: it is on, and its service is set up. A
     /// security key's own switch is the relying party, which the caller knows.
     pub fn usable(&self, factor: &TwoFactor) -> bool {
@@ -83,7 +90,7 @@ where
         }
         match factor.method {
             TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn => true,
-            TwoFactorMethod::Email => self.settings.email_enabled,
+            TwoFactorMethod::Email => self.email_on(),
             TwoFactorMethod::YubiKey => self.settings.yubico_enabled,
             TwoFactorMethod::Duo => self.duo_usable(factor),
         }

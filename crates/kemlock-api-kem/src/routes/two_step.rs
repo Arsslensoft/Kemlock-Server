@@ -1076,7 +1076,7 @@ where
         email,
         yubikey,
         duo,
-        email_offered: runtime.settings.email_enabled,
+        email_offered: runtime.settings.email_offered(),
         yubikey_offered: runtime.settings.yubico_enabled,
         duo_server_keys: runtime.settings.duo_global.is_some(),
     }))
