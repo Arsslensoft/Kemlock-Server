@@ -632,12 +632,14 @@ impl<S: BwStore> App<S> {
             .map(|f| provider_type(f.method))
             .collect();
         usable.sort_unstable();
-        // Methods are on but none can be answered here (email with the mailer off, say): the
-        // challenge still goes out, with what can be answered (nothing), so the recovery code
-        // can be entered; Vaultwarden answers with what the account has the same way.
-        let Some(selected) = data.two_factor_provider.or_else(|| usable.first().copied()) else {
-            return Err(self.two_factor_challenge(user, &usable, data).await?);
+        // As Vaultwarden: methods are on but none can be answered here (email with the mailer off,
+        // say), and the account is refused, whatever else the client sends.
+        let Some(first) = usable.first().copied() else {
+            return Err(BwError::msg(
+                "No enabled and usable two factor providers are available for this account",
+            ));
         };
+        let selected = data.two_factor_provider.unwrap_or(first);
         if ![5, 8].contains(&selected) && !usable.contains(&selected) {
             return Err(self.two_factor_challenge(user, &usable, data).await?);
         }

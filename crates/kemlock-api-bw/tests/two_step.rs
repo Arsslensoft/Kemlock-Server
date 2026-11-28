@@ -471,14 +471,12 @@ async fn a_server_that_cannot_mail_offers_no_email_codes() {
         r#"{"email":"old@example.com","last_token":null,"token_sent":0,"attempts":0}"#,
     )
     .await;
-    // The challenge still goes out, listing nothing, so the recovery code (8) can be entered.
     let (status, body) = fx.first_step().await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error_description"], "Two factor required.");
-    assert_eq!(body["TwoFactorProviders"], json!([]));
-    let (status, body) = fx.second_step("8", "NOT-THE-CODE").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["message"], "Two-step token is invalid. Try again.");
+    assert_eq!(
+        body["message"],
+        "No enabled and usable two factor providers are available for this account"
+    );
 }
 
 #[tokio::test]
