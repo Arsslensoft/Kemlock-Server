@@ -76,7 +76,12 @@ pub(crate) async fn check_user_allowed<S: BwStore>(
     if level(doc.atype) >= level(ADMIN) || doc.status <= INVITED {
         return Ok(());
     }
-    if org.policy_enabled(TWO_FACTOR) && TwoFactorRepo::list(&app.store, user).await?.is_empty() {
+    if org.policy_enabled(TWO_FACTOR)
+        && !TwoFactorRepo::list(&app.store, user)
+            .await?
+            .iter()
+            .any(|f| f.enabled)
+    {
         return Err(BwError::msg(format!(
             "Cannot {action} because 2FA is required (membership {user})"
         )));

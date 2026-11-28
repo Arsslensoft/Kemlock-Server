@@ -443,7 +443,10 @@ impl<S: BwStore> App<S> {
 
     pub(crate) async fn user_info_of(&self, user: &User) -> BwResult<UserInfo> {
         let bw = BwAccountRepo::get(&self.store, user.id).await?;
-        let two_factor = !TwoFactorRepo::list(&self.store, user.id).await?.is_empty();
+        let two_factor = TwoFactorRepo::list(&self.store, user.id)
+            .await?
+            .iter()
+            .any(|f| f.enabled);
         Ok(UserInfo {
             email: user.email.as_str().to_owned(),
             name: user.name.clone(),

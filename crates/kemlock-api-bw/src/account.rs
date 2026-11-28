@@ -283,7 +283,10 @@ pub(crate) async fn profile_json<S: BwStore>(
     user: &User,
     account: &BwAccount,
 ) -> BwResult<Value> {
-    let two_factor = !TwoFactorRepo::list(&app.store, user.id).await?.is_empty();
+    let two_factor = TwoFactorRepo::list(&app.store, user.id)
+        .await?
+        .iter()
+        .any(|f| f.enabled);
     let status = i32::from(account.password_hash.is_empty());
     let (organizations, organizations_new) = crate::orgs::profile_orgs(app, user.id).await?;
     Ok(json!({

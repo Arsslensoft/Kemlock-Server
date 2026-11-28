@@ -471,12 +471,42 @@ async fn a_server_that_cannot_mail_offers_no_email_codes() {
         r#"{"email":"old@example.com","last_token":null,"token_sent":0,"attempts":0}"#,
     )
     .await;
+    // The challenge still goes out, listing nothing, so the recovery code (8) can be entered.
     let (status, body) = fx.first_step().await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body["message"],
-        "No enabled and usable two factor providers are available for this account"
-    );
+    assert_eq!(body["error_description"], "Two factor required.");
+    assert_eq!(body["TwoFactorProviders"], json!([]));
+    let (status, body) = fx.second_step("8", "NOT-THE-CODE").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["message"], "Two-step token is invalid. Try again.");
+}
+
+#[tokio::test]
+async fn a_setup_that_was_never_confirmed_is_no_second_step() {
+    let fx = Fx::new().await;
+    let (token, user) = fx.h.signed_in(EMAIL).await;
+    // An authenticator that was started and never confirmed leaves a row that is off.
+    TwoFactorRepo::put(
+        &fx.h.store,
+        &TwoFactor {
+            user,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: vec![0; 32],
+            enabled: false,
+            created_at: fx.h.env.time(),
+        },
+    )
+    .await
+    .expect("the row is stored");
+
+    let (status, body) = fx.first_step().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = fx
+        .h
+        .json("GET", "/api/accounts/profile", Some(&token), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["twoFactorEnabled"], false);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -608,7 +608,13 @@ impl<S: BwStore> App<S> {
         data: &ConnectData,
         caller: &Caller,
     ) -> BwResult<Option<String>> {
-        let factors = TwoFactorRepo::list(&self.store, user.id).await?;
+        // Only rows that are on count: a setup that was started and never confirmed leaves an
+        // `enabled: false` row, and an account with nothing else on has no second step.
+        let factors: Vec<_> = TwoFactorRepo::list(&self.store, user.id)
+            .await?
+            .into_iter()
+            .filter(|f| f.enabled)
+            .collect();
         if factors.is_empty() {
             return Ok(None);
         }
@@ -620,18 +626,18 @@ impl<S: BwStore> App<S> {
         let mut usable: Vec<i32> = factors
             .iter()
             .filter(|f| match f.method {
-                TwoFactorMethod::WebAuthn => f.enabled && self.webauthn.is_some(),
+                TwoFactorMethod::WebAuthn => self.webauthn.is_some(),
                 _ => steps.usable(f),
             })
             .map(|f| provider_type(f.method))
             .collect();
         usable.sort_unstable();
-        let Some(first) = usable.first().copied() else {
-            return Err(BwError::msg(
-                "No enabled and usable two factor providers are available for this account",
-            ));
+        // Methods are on but none can be answered here (email with the mailer off, say): the
+        // challenge still goes out, with what can be answered (nothing), so the recovery code
+        // can be entered; Vaultwarden answers with what the account has the same way.
+        let Some(selected) = data.two_factor_provider.or_else(|| usable.first().copied()) else {
+            return Err(self.two_factor_challenge(user, &usable, data).await?);
         };
-        let selected = data.two_factor_provider.unwrap_or(first);
         if ![5, 8].contains(&selected) && !usable.contains(&selected) {
             return Err(self.two_factor_challenge(user, &usable, data).await?);
         }
