@@ -729,6 +729,8 @@ where
         .finish_registration(authed.actor.user, None, &request.name, &credential)
         .await
         .map_err(AppError::from)?;
+    // The first second step an account turns on gives it a recovery code, as in Vaultwarden.
+    api.recovery_codes().ensure(authed.actor.user).await?;
     announce_change(&api, &authed, "security-key", true).await;
     Ok(Json(SecurityKeysResponse::from_list(list)))
 }
@@ -747,7 +749,9 @@ where
     W: WebAuthn + Clone + 'static,
     M: Send + Sync + 'static,
 {
-    guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let list = security_keys(&api, &runtime)
         .keys(authed.actor.user)
         .await?;

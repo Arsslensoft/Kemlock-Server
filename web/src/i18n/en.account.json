@@ -289,6 +289,8 @@
   "security.proofAdd.sent": "Another second step is on, so adding one asks for a code too. We mailed one to your address; enter it here, it works once. If no mail came, a current code from your authenticator app or your recovery code works too.",
   "security.totp.proof": "Another second step is on, so adding an authenticator app asks for a code too. We mailed one to your address; enter it here, it works once. If no mail came, your recovery code works too.",
   "security.totp.recovery": "The code from the email",
+  "security.totp.offProof": "To turn the authenticator app off we mailed a code to your address. Enter it here; it works once. If no mail came, a current code from your app or your recovery code works too.",
+  "security.loadFailed": "We could not read which second steps are on, so some rows below may be missing their status or their buttons. Nothing was changed.",
   "security.recovery.proof": "The recovery code can undo your second steps, so showing it asks for a code too. We mailed one to your address; enter it here, it works once. If no mail came, a current code from your authenticator app works.",
   "security.secondSteps.besideNoMail": "You can keep more than one second step: adding another while one is on asks for a current code from your authenticator app or your recovery code. To change a step, turn it off first (that asks for a proof too), then set it up again.",
   "security.secondSteps.beside": "You can keep more than one second step: adding another while one is on asks for a code mailed to you. To change a step, turn it off first (that asks for a code too), then set it up again.",

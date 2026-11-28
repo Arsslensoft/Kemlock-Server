@@ -27,6 +27,12 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
   // Where the server can't mail, nothing is asked for: the password, a code of the app or the
   // recovery code is the proof.
   const canMail = setup.data?.emailOffered !== false;
+  // A read that failed is said, with a way to try again: its rows can't show their status.
+  const loadFailed = setup.isError || (passkeysAvailable() && keys.isError);
+  function retry() {
+    if (setup.isError) void setup.refetch();
+    if (passkeysAvailable() && keys.isError) void keys.refetch();
+  }
 
   // A change refreshes everything a method touches: the list of methods, what was set up, the keys.
   async function change(action: () => Promise<unknown>): Promise<boolean> {
@@ -87,5 +93,5 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
       },
     },
   };
-  return { props, error };
+  return { props, error, loadFailed, retry };
 }

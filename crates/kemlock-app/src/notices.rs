@@ -317,6 +317,12 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait Outbox: Send + Sync {
     fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()>;
 
+    /// Whether mail really goes out through this outbox right now: false for one that only logs.
+    /// Asked at each use, so an SMTP server set up after the start counts.
+    fn sends_mail(&self) -> bool {
+        true
+    }
+
     /// Delivers the notice and says whether it went out, for the few callers that refuse to go on
     /// without it (Vaultwarden's `REQUIRE_DEVICE_EMAIL`). The default can't tell, so it says yes.
     fn deliver_checked(&self, notice: Notice) -> BoxFuture<'_, Result<(), String>> {
@@ -354,10 +360,10 @@ impl Notices {
         }
     }
 
-    /// Whether notices are really mailed: an outbox is set (SMTP is configured). Vaultwarden's
-    /// `mail_enabled`.
+    /// Whether notices are really mailed: an outbox is set and it sends (SMTP is configured, now,
+    /// not only at the start). Vaultwarden's `mail_enabled`.
     pub fn mails(&self) -> bool {
-        self.outbox.is_some()
+        self.outbox.as_ref().is_some_and(|outbox| outbox.sends_mail())
     }
 
     /// Sends a notice and says whether it went out. Without an outbox nothing is sent and nothing
@@ -459,6 +465,21 @@ mod tests {
     fn only_a_sender_with_an_outbox_mails() {
         assert!(!Notices::logging().mails());
         assert!(Notices::with_outbox(Arc::new(Collect::default())).mails());
+    }
+
+    #[test]
+    fn an_outbox_that_only_logs_is_not_mailing() {
+        struct Logs;
+        impl Outbox for Logs {
+            fn deliver(&self, _notice: Notice) -> BoxFuture<'_, ()> {
+                Box::pin(async {})
+            }
+
+            fn sends_mail(&self) -> bool {
+                false
+            }
+        }
+        assert!(!Notices::with_outbox(Arc::new(Logs)).mails());
     }
 
     #[tokio::test]

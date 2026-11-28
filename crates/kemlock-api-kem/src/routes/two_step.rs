@@ -81,7 +81,7 @@ impl<R> std::fmt::Debug for TwoStepRuntime<R> {
 pub(crate) struct StepChallengeRequest {
     /// The sealed challenge the password step answered with.
     pub(crate) challenge: String,
-    /// The client's kind, which Duo's redirect page needs: `web` (the default), `b.any(|row| row.enabled)ser`,
+    /// The client's kind, which Duo's redirect page needs: `web` (the default), `browser`,
     /// `desktop`, `mobile` or `cli`. Send the same when the prompt is answered.
     pub(crate) client: Option<String>,
 }
@@ -377,8 +377,10 @@ where
 {
     let user = authed.actor.user;
     let now = api.now();
-    guard(&api.limits.sign_in, &ip_key(authed.ip), now)?;
-    guard(&api.limits.sign_in, &format!("two-step-list:{user}"), now)?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    guard(&api.limits.proof, &ip_key(authed.ip), now)?;
+    guard(&api.limits.proof, &format!("two-step-list:{user}"), now)?;
     let mut methods: Vec<TwoStepMethodEntry> = TwoFactorRepo::list(&api.store, user)
         .await
         .map_err(AppError::from)?
@@ -1051,7 +1053,15 @@ where
     K: TokenSigner + Clone + 'static,
     R: ChallengeRepo + Clone + 'static,
 {
-    limit_setup(&api, &authed, "two-step-setup")?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    let now = api.now();
+    guard(&api.limits.proof, &ip_key(authed.ip), now)?;
+    guard(
+        &api.limits.proof,
+        &format!("two-step-setup:{}", authed.actor.user),
+        now,
+    )?;
     let user = authed.actor.user;
     let steps = two_step_of(&api, &runtime);
     let email = steps.email_address(user).await?;
@@ -1074,7 +1084,7 @@ where
         email,
         yubikey,
         duo,
-        email_offered: runtime.settings.email_enabled,
+        email_offered: runtime.settings.email_offered(),
         yubikey_offered: runtime.settings.yubico_enabled,
         duo_server_keys: runtime.settings.duo_global.is_some(),
     }))
@@ -1599,6 +1609,19 @@ fn doc_yubikey_set() {}
 fn doc_yubikey_off() {}
 
 #[utoipa::path(
+    delete, path = "/kem/v1/account/two-factor/totp", tag = "account",
+    security(("dpop" = [])),
+    request_body = ProofRequest,
+    responses(
+        (status = 204, description = "The authenticator app is off"),
+        (status = 400, description = "The fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "The authenticator app is not on", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_totp_off() {}
+
+#[utoipa::path(
     put, path = "/kem/v1/account/two-factor/duo", tag = "account",
     security(("dpop" = [])),
     request_body = DuoSetRequest,
@@ -1639,6 +1662,7 @@ fn doc_duo_off() {}
         doc_email_off,
         doc_yubikey_set,
         doc_yubikey_off,
+        doc_totp_off,
         doc_duo_set,
         doc_duo_off
     ),

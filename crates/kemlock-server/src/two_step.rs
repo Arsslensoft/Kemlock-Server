@@ -7,7 +7,7 @@
 //!
 //! | setting | default |
 //! |---|---|
-//! | `_ENABLE_EMAIL_2FA` | on when `SMTP_HOST` is set |
+//! | `_ENABLE_EMAIL_2FA` | on while the server can mail: `SMTP_HOST`, or SMTP saved in the admin console, live |
 //! | `EMAIL_TOKEN_SIZE` | 6 (at least 6) |
 //! | `EMAIL_EXPIRATION_TIME` | 600 seconds |
 //! | `EMAIL_ATTEMPTS_LIMIT` | 3 |
@@ -22,7 +22,7 @@ use crate::config::Config;
 use kemlock_api_bw::TwoStepParts;
 use kemlock_api_kem::TwoStepRuntime;
 use kemlock_app::notices::Notices;
-use kemlock_app::two_step::{Duo, DuoKeys, NoYubico, TwoStepSettings, Yubico};
+use kemlock_app::two_step::{Duo, DuoKeys, MailReady, NoYubico, TwoStepSettings, Yubico};
 use kemlock_identity::{DuoClient, YubicoClient};
 use kemlock_notify::mail::SmtpConfig;
 use kemlock_store_sql::SqlStore;
@@ -100,17 +100,25 @@ fn number<T: std::str::FromStr>(
 }
 
 /// The settings of the second steps from a lookup. `mail_configured` says whether the server can
-/// send mail, which turns emailed codes on unless `_ENABLE_EMAIL_2FA` says otherwise.
+/// send mail, which turns emailed codes on unless `_ENABLE_EMAIL_2FA` says otherwise. Without that
+/// flag the offer follows the live mailer from then on (`email_follows_mailer`), so SMTP saved in
+/// the admin console after the start turns emailed codes on.
 pub fn settings_from(
     get: &dyn Fn(&str) -> Option<String>,
     mail_configured: bool,
 ) -> Result<TwoStepSettings, String> {
-    let email_enabled = flag(get, "_ENABLE_EMAIL_2FA")?.unwrap_or(mail_configured);
-    let email_token_size = number(get, "EMAIL_TOKEN_SIZE", 6u8)?;
-    if email_enabled && email_token_size < MIN_TOKEN_SIZE {
-        return Err(format!(
-            "EMAIL_TOKEN_SIZE must be at least {MIN_TOKEN_SIZE}"
-        ));
+    let email_flag = flag(get, "_ENABLE_EMAIL_2FA")?;
+    let email_enabled = email_flag.unwrap_or(mail_configured);
+    let email_follows_mailer = email_flag.is_none();
+    let mut email_token_size = number(get, "EMAIL_TOKEN_SIZE", 6u8)?;
+    if email_token_size < MIN_TOKEN_SIZE {
+        if email_enabled {
+            return Err(format!(
+                "EMAIL_TOKEN_SIZE must be at least {MIN_TOKEN_SIZE}"
+            ));
+        }
+        // Codes are off now but may come on with the mailer: they get the shortest size allowed.
+        email_token_size = MIN_TOKEN_SIZE;
     }
     let yubico_enabled = flag(get, "_ENABLE_YUBICO")?.unwrap_or(true)
         && get("YUBICO_CLIENT_ID").is_some()
@@ -125,6 +133,7 @@ pub fn settings_from(
     };
     Ok(TwoStepSettings {
         email_enabled,
+        email_follows_mailer,
         email_token_size,
         email_expiration_secs: number(get, "EMAIL_EXPIRATION_TIME", 600u32)?,
         email_attempts_limit: number(get, "EMAIL_ATTEMPTS_LIMIT", 3u8)?,
@@ -180,10 +189,13 @@ pub fn wire(
 ) -> Result<TwoStepWiring, RunError> {
     let file = read_config_json(&config.data_folder);
     let get = layered(env, &file);
-    // Mail is set up from the environment alone, so a code is only offered when one can go out.
+    // The start's view of mail (the environment alone); without `_ENABLE_EMAIL_2FA` the offer then
+    // follows the live mailer, so SMTP saved in the admin console counts.
     let mail = matches!(SmtpConfig::from_lookup(env), Ok(Some(_)));
     let mut settings = settings_from(&get, mail)
         .map_err(|e| RunError::Config(format!("two-step settings: {e}")))?;
+    // What the live mailer says, asked at each use by everything holding a copy of the settings.
+    settings.email_mail = MailReady::of(&notices);
 
     let yubico: Arc<dyn Yubico> = if settings.yubico_enabled {
         match YubicoClient::new(
@@ -228,7 +240,14 @@ mod tests {
     #[test]
     fn nothing_is_offered_without_settings_but_the_defaults() {
         let settings = settings_from(&lookup(&[]), false).expect("valid");
-        assert_eq!(settings, TwoStepSettings::default());
+        assert_eq!(
+            settings,
+            TwoStepSettings {
+                // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+                email_follows_mailer: true,
+                ..TwoStepSettings::default()
+            }
+        );
         assert_eq!(settings.email_token_size, 6);
         assert_eq!(settings.email_expiration_secs, 600);
         assert_eq!(settings.email_attempts_limit, 3);
@@ -241,10 +260,16 @@ mod tests {
                 .expect("valid")
                 .email_enabled
         );
+        // The flag, set either way, is honoured and the mailer is not followed.
+        let off = settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "false")]), true).expect("valid");
+        assert!(!off.email_enabled && !off.email_follows_mailer);
+        let on = settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "true")]), false).expect("valid");
+        assert!(on.email_enabled && !on.email_follows_mailer);
+        // Without it the offer follows the live mailer, whatever the start said.
         assert!(
-            !settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "false")]), true)
+            settings_from(&lookup(&[]), false)
                 .expect("valid")
-                .email_enabled
+                .email_follows_mailer
         );
         assert!(
             settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "true")]), false)
@@ -275,7 +300,8 @@ mod tests {
         let short = settings_from(&lookup(&[("EMAIL_TOKEN_SIZE", "4")]), true).expect_err("short");
         assert!(short.contains("at least 6"), "{short}");
         // A short size doesn't matter while codes are off.
-        assert!(settings_from(&lookup(&[("EMAIL_TOKEN_SIZE", "4")]), false).is_ok());
+        let off = settings_from(&lookup(&[("EMAIL_TOKEN_SIZE", "4")]), false).expect("fine");
+        assert_eq!(off.email_token_size, 6);
         let flag = settings_from(&lookup(&[("_ENABLE_DUO", "maybe")]), false).expect_err("flag");
         assert!(flag.contains("_ENABLE_DUO"), "{flag}");
         let count =

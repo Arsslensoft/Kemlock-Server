@@ -14,14 +14,14 @@ use kemlock_api_kem::{TwoStepApiDoc, TwoStepRuntime, two_step_router};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
-    Duo, DuoError, DuoKeys, DuoPrompt, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY,
+    Duo, DuoError, DuoKeys, DuoPrompt, MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY,
     RecoveryCodeRepo, TwoStepSettings, Yubico, YubicoError,
 };
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use utoipa::OpenApi;
 
@@ -81,6 +81,20 @@ impl Mailbox {
 
     fn count(&self) -> usize {
         self.0.lock().expect("the lock").len()
+    }
+}
+
+/// An outbox whose mail can be switched on and off, as SMTP saved in the admin console is.
+#[derive(Clone)]
+struct Switchable(Mailbox, Arc<AtomicBool>);
+
+impl Outbox for Switchable {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        self.0.deliver(notice)
+    }
+
+    fn sends_mail(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
     }
 }
 
@@ -555,6 +569,63 @@ async fn the_account_lists_its_own_second_steps() {
 }
 
 #[tokio::test]
+async fn the_emailed_code_is_offered_while_the_mailer_is_set_up() {
+    let mailbox = Mailbox::default();
+    let mailing = Arc::new(AtomicBool::new(false));
+    let outbox = Switchable(mailbox.clone(), mailing.clone());
+    let app = App::mailing(true, Arc::new(outbox.clone()));
+    let notices = Notices::with_outbox(Arc::new(outbox));
+    let runtime = TwoStepRuntime {
+        challenges: FakePasskeys::default(),
+        notices: notices.clone(),
+        yubico: Arc::new(FakeYubico),
+        duo: Arc::new(FakeDuo::default()),
+        // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+        settings: TwoStepSettings {
+            email_follows_mailer: true,
+            email_mail: MailReady::of(&notices),
+            ..TwoStepSettings::default()
+        },
+    };
+    let router = app
+        .router
+        .clone()
+        .merge(two_step_router(app.api.clone(), runtime));
+    let device = Client::new(router, app.clock.clone(), DpopSigner::es256());
+    let session = register_and_sign_in(&device, EMAIL).await;
+    let offered = |reply: Reply| reply.json()["emailOffered"].clone();
+
+    // The server starts with no SMTP: nothing is offered, and a setup is refused.
+    let off = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.json());
+    assert_eq!(offered(off), json!(false));
+
+    // SMTP saved in the admin console afterwards turns it on, with no restart.
+    mailing.store(true, Ordering::Relaxed);
+    let on = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(offered(on), json!(true));
+
+    // And taking it away turns it off again.
+    mailing.store(false, Ordering::Relaxed);
+    let off = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(offered(off), json!(false));
+}
+
+#[tokio::test]
+async fn reading_the_second_steps_does_not_spend_the_sign_in_budget() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    // The web reads both on every tab return; from one address that is far more than the 10 a
+    // minute sign-ins get, and none of it may be refused.
+    for round in 0..20 {
+        for uri in [LIST, SETUP] {
+            let read = device.get_authed(uri, &session.access_token).await;
+            assert_eq!(read.status, StatusCode::OK, "{uri} #{round}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_routes_are_in_the_openapi_document() {
     let doc = serde_json::to_value(TwoStepApiDoc::openapi()).expect("serialises");
     for path in [
@@ -567,6 +638,7 @@ async fn the_routes_are_in_the_openapi_document() {
         assert!(doc["paths"][path]["post"].is_object(), "{path}");
     }
     assert!(doc["paths"]["/kem/v1/account/two-step"]["get"].is_object());
+    assert!(doc["paths"]["/kem/v1/account/two-factor/totp"]["delete"].is_object());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1314,4 +1386,70 @@ async fn an_authenticator_app_is_added_beside_another_step_with_a_mailed_proof()
         "{:?}",
         listed.json()
     );
+}
+
+#[tokio::test]
+async fn the_authenticator_app_is_turned_off_with_a_proof() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let totp = format!("{FACTOR}/totp");
+
+    // Nothing to turn off is a 404, before a proof is asked.
+    let none = rig
+        .authed(&device, "DELETE", &totp, token, Some(json!({"proof": "000000"})))
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND, "{:?}", none.json());
+
+    let enrol = rig.authed(&device, "POST", &totp, token, None).await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let on = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{totp}/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+        )
+        .await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
+
+    // A wrong proof leaves it on.
+    let wrong = rig
+        .authed(&device, "DELETE", &totp, token, Some(json!({"proof": "not-a-code"})))
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    let listed = rig
+        .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
+        .await;
+    assert!(listed.json()["methods"]
+        .as_array()
+        .is_some_and(|m| m.iter().any(|e| e["method"] == "totp")));
+
+    // A mailed code is the proof; the row goes, the change is recorded and announced.
+    let asked = rig
+        .authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
+        .await;
+    assert_eq!(asked.status, StatusCode::NO_CONTENT);
+    let off = rig
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": rig.mailbox.last_proof()})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.json());
+    let listed = rig
+        .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
+        .await;
+    assert!(!listed.json()["methods"]
+        .as_array()
+        .is_some_and(|m| m.iter().any(|e| e["method"] == "totp")));
+    assert!(rig.actions().contains(&"account.two_step_removed"));
+    assert!(rig.mailbox.changes().contains(&("totp", false)));
 }

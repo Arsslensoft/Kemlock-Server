@@ -19,7 +19,7 @@ use crate::state::{Api, Crypto, Store};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use kemlock_app::ports::{TokenSigner, TwoFactorMethod};
+use kemlock_app::ports::{TokenSigner, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::sign_in::credential_id;
 use kemlock_app::{
     AppError, OpaqueFinishInput, OpaqueStartInput, RegisterInput, RegisterStartInput,
@@ -439,6 +439,36 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         // The first second step an account turns on gives it a recovery code, as in Vaultwarden.
         api.recovery_codes().ensure(authed.actor.user).await?;
         super::two_step::announce_change(&api, &authed, "totp", true).await;
+        Ok(StatusCode::NO_CONTENT)
+    }
+
+    /// `DELETE /kem/v1/account/two-factor/totp`: turns the authenticator app off, with a fresh
+    /// proof of the owner (a code, the recovery code, a mailed code, a security key or the master
+    /// password) as the other methods take.
+    pub(crate) async fn handle_totp_off(
+        State(api): State<Self>,
+        authed: Authed,
+        body: Body,
+    ) -> Result<StatusCode, Problem> {
+        let request: super::two_step::ProofRequest = body.json()?;
+        let user = authed.actor.user;
+        let now = api.now();
+        guard(&api.limits.sign_in, &ip_key(authed.ip), now)?;
+        guard(&api.limits.sign_in, &format!("totp:{user}"), now)?;
+        // Nothing to turn off is said before the proof is spent.
+        let on = TwoFactorRepo::list(&api.store, user)
+            .await
+            .map_err(AppError::from)?
+            .into_iter()
+            .any(|row| row.method == TwoFactorMethod::Totp && row.enabled);
+        if !on {
+            return Err(AppError::NotFound.into());
+        }
+        super::two_step::require_proof_via_api(&api, &authed, user, &request.proof, true).await?;
+        TwoFactorRepo::remove(&api.store, user, TwoFactorMethod::Totp)
+            .await
+            .map_err(AppError::from)?;
+        super::two_step::announce_change(&api, &authed, "totp", false).await;
         Ok(StatusCode::NO_CONTENT)
     }
 

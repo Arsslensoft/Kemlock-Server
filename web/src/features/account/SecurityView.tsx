@@ -35,6 +35,10 @@ export interface SecurityViewProps {
   busy: boolean;
   error?: Described | undefined;
   totpError?: Described | undefined;
+  /** A read of the second steps failed: said above, with a button that reads again. */
+  loadFailed?: { retry: () => void } | undefined;
+  /** Turns the authenticator app off on a fresh proof; true when it went through. */
+  onTurnOffTotp?: ((proof: UiProof) => Promise<boolean>) | undefined;
   onStartTotp: () => void;
   onCancelTotp: () => void;
   /** `proof` is the recovery code, given when another second step is on already. */
@@ -67,6 +71,8 @@ export function SecurityView({
   busy,
   error,
   totpError,
+  loadFailed,
+  onTurnOffTotp,
   onStartTotp,
   onCancelTotp,
   onConfirmTotp,
@@ -84,6 +90,10 @@ export function SecurityView({
   // Another second step that is on asks for the recovery code before an app is added beside it.
   const othersOn = methods?.some((m) => m !== 'totp') ?? false;
   const [recovery, setRecovery] = useState<UiProof>('');
+  // Turning the app off asks a fresh proof, as turning the other methods off does.
+  const [turningOff, setTurningOff] = useState(false);
+  const [offProof, setOffProof] = useState<UiProof>('');
+  const canMail = secondSteps?.setup?.emailOffered ?? false;
   const later: readonly (typeof LATER)[number][] = secondSteps ? [] : LATER;
 
   return (
@@ -96,6 +106,17 @@ export function SecurityView({
       {error ? (
         <Notice tone="error" live>
           <p>{t(error.id, error.values)}</p>
+        </Notice>
+      ) : null}
+
+      {loadFailed ? (
+        <Notice tone="error" live>
+          <p>{t('security.loadFailed')}</p>
+          <div>
+            <Button size="small" onPress={loadFailed.retry}>
+              {t('action.retry')}
+            </Button>
+          </div>
         </Notice>
       ) : null}
 
@@ -145,7 +166,53 @@ export function SecurityView({
                   {t('security.setUp')}
                 </Button>
               ) : null}
+              {totpOn && onTurnOffTotp && !turningOff ? (
+                <Button
+                  size="small"
+                  isDisabled={busy}
+                  onPress={() => {
+                    setTurningOff(true);
+                    setOffProof('');
+                    // A code is mailed when the server can mail; else the app's own code is the proof.
+                    if (canMail) void secondSteps?.actions.askProof();
+                  }}
+                >
+                  {t('security.turnOff')}
+                </Button>
+              ) : null}
             </div>
+            {totpOn && onTurnOffTotp && turningOff ? (
+              <form
+                className="panel-body"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void onTurnOffTotp(proofValue(offProof)).then((done) => {
+                    if (done) setTurningOff(false);
+                  });
+                  // A proof works once, whether the change went through or not.
+                  setOffProof('');
+                }}
+              >
+                {totpError ? (
+                  <Notice tone="error" live>
+                    <p>{t(totpError.id, totpError.values)}</p>
+                  </Notice>
+                ) : null}
+                <p className="hint">{t('security.totp.offProof')}</p>
+                <ProofInput value={offProof} onChange={setOffProof} keyProof={secondSteps?.keyProof} busy={busy} />
+                <div className="actions">
+                  <Button type="submit" variant="danger" isDisabled={busy || proofBlank(offProof)}>
+                    {t('security.proof.confirm')}
+                  </Button>
+                  {canMail ? (
+                    <Button isDisabled={busy} onPress={() => void secondSteps?.actions.askProof()}>
+                      {t('security.proof.again')}
+                    </Button>
+                  ) : null}
+                  <Button onPress={() => setTurningOff(false)}>{t('action.cancel')}</Button>
+                </div>
+              </form>
+            ) : null}
             {totp.open ? (
               <div className="panel-body">
                 {totpError ? (

@@ -208,6 +208,28 @@ describe('SecurityView', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Set up' }));
     expect(props.onStartTotp).toHaveBeenCalled();
   });
+
+  it('says a failed read of the second steps and reads again, instead of hiding the status', async () => {
+    const retry = vi.fn();
+    security({ methods: undefined, loadFailed: { retry } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not read which second steps are on/);
+    // Nothing is shown as off, and nothing offers a set-up, while it is not known.
+    expect(screen.queryByText('Off')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(retry).toHaveBeenCalled();
+  });
+
+  it('turns the authenticator app off on a fresh proof', async () => {
+    const onTurnOffTotp = vi.fn(async () => true);
+    security({ methods: ['totp'], onTurnOffTotp });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(onTurnOffTotp).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('The code from the email'), ' 123456 ');
+    await user.click(screen.getByRole('button', { name: 'Turn it off' }));
+    await vi.waitFor(() => expect(onTurnOffTotp).toHaveBeenCalledWith('123456'));
+  });
 });
 
 describe('EmergencyCard', () => {

@@ -18,6 +18,7 @@ function view(over: Partial<ProfileViewProps> = {}, profile: Partial<ProfileDto>
       compatible: false,
       pendingEmail: null,
       twoStep: false,
+      mail: true,
       ...profile,
     },
     busy: false,
@@ -160,6 +161,15 @@ describe('an account shared with Bitwarden apps', () => {
     expect(screen.getByText(/shared with Bitwarden apps, which hold its address/)).toBeInTheDocument();
     expect(within(password()).queryByLabelText('New master password')).toBeNull();
     expect(within(password()).getByText(/which hold its master password/)).toBeInTheDocument();
+  });
+});
+
+describe('a server that sends no mail', () => {
+  it('keeps the address as it is and says why, since no link could confirm a new one', () => {
+    view({}, { mail: false });
+    expect(screen.getByLabelText('Email')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Name')).not.toHaveAttribute('readonly');
+    expect(screen.getByText(/This server can't send mail/)).toBeInTheDocument();
   });
 });
 
