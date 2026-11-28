@@ -334,6 +334,7 @@ async fn the_profile_is_shown_and_the_name_changes() {
     assert_eq!(profile["hasPassword"], true);
     assert_eq!(profile["compatible"], false);
     assert_eq!(profile["twoStep"], false);
+    assert_eq!(profile["mail"], true);
     assert!(profile["pendingEmail"].is_null());
 
     let renamed = sam
@@ -1119,6 +1120,50 @@ async fn an_address_someone_has_is_answered_like_a_free_one_and_an_ask_can_be_ta
     assert_eq!(opened.status, StatusCode::BAD_REQUEST);
     let shown = sam.call("GET", "/kem/v1/account/profile", None).await;
     assert!(shown.json()["pendingEmail"].is_null());
+}
+
+/// An outbox whose mail never goes out, as the log-only sender of a server with no SMTP.
+struct NoMail;
+
+impl Outbox for NoMail {
+    fn deliver(&self, _notice: Notice) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn sends_mail(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn an_address_is_not_changed_on_a_server_that_sends_no_mail() {
+    let mailbox = Mailbox::default();
+    let app = App::mailing(true, Arc::new(NoMail));
+    let repo = FakeProfile::over(&app.store);
+    let router = app
+        .router
+        .clone()
+        .merge(profile_router(app.api.clone(), repo.clone()));
+    let rig = Rig {
+        app,
+        router,
+        repo,
+        mailbox,
+    };
+    let sam = rig.person(EMAIL).await;
+
+    // The profile says so, for the page to hide the change.
+    let shown = sam.call("GET", "/kem/v1/account/profile", None).await;
+    assert_eq!(shown.json()["mail"], false);
+
+    // The ask is refused before the password is looked at: a wrong one still says "mail-off", not
+    // "unauthorized", so nothing was spent and nothing is left pending.
+    let mut body = sam.email_body(NEW_EMAIL).await;
+    body["finalization"] = json!(b64(&[9u8; 64]));
+    let refused = sam.call("POST", "/kem/v1/account/email", Some(body)).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+    assert_eq!(refused.problem(), "mail-off");
+    assert!(rig.repo.pending(sam.id).is_none());
 }
 
 #[tokio::test]
