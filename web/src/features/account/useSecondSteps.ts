@@ -22,6 +22,12 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
   });
   const { run, pending, error } = useRun();
   const keyProof = useKeyProof(run);
+  // A read that failed is said, with a way to try again: its rows can't show their status.
+  const loadFailed = setup.isError || (passkeysAvailable() && keys.isError);
+  function retry() {
+    if (setup.isError) void setup.refetch();
+    if (passkeysAvailable() && keys.isError) void keys.refetch();
+  }
 
   // A change refreshes everything a method touches: the list of methods, what was set up, the keys.
   async function change(action: () => Promise<unknown>): Promise<boolean> {
@@ -61,5 +67,5 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
       showRecoveryCode: (proof) => run(() => stepsApi.recoveryCode(proof)),
     },
   };
-  return { props, error };
+  return { props, error, loadFailed, retry };
 }

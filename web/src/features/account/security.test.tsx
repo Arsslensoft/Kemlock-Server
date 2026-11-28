@@ -200,6 +200,17 @@ describe('SecurityView', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Set up' }));
     expect(props.onStartTotp).toHaveBeenCalled();
   });
+
+  it('says a failed read of the second steps and reads again, instead of hiding the status', async () => {
+    const retry = vi.fn();
+    security({ methods: undefined, loadFailed: { retry } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not read which second steps are on/);
+    // Nothing is shown as off, and nothing offers a set-up, while it is not known.
+    expect(screen.queryByText('Off')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(retry).toHaveBeenCalled();
+  });
 });
 
 describe('EmergencyCard', () => {

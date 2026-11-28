@@ -54,11 +54,16 @@ export default function Security() {
   const { run, pending, error } = useRun();
   const secondSteps = useSecondSteps(twoStepList.data?.recoveryCodes, methods?.includes('totp') ?? false);
   const recoveryKit = useRecoveryKit();
-  const rotation = useRotateKeys(email, (methods?.length ?? 0) > 0);
+  // Until the list is read, whether a second step is on is not known, which is not "none": what asks
+  // a fresh proof beside the password (rotating keys, signed writes, deleting the account) waits.
+  const stepsKnown = methods !== undefined;
+  const hasSecondStep = (methods?.length ?? 0) > 0;
+  const rotation = useRotateKeys(email, hasSecondStep);
   const apiKey = useApiKey();
-  const signedWrites = useSignedWrites(email, (methods?.length ?? 0) > 0);
+  const signedWrites = useSignedWrites(email, hasSecondStep);
   const navigate = useNavigate();
-  const deleteAccount = useDeleteAccount(email, (methods?.length ?? 0) > 0, () => void navigate({ to: '/sign-in' }));
+  const deleteAccount = useDeleteAccount(email, hasSecondStep, () => void navigate({ to: '/sign-in' }));
+  const loadFailed = twoStepList.isError || secondSteps.loadFailed;
   const [confirming, setConfirming] = useState<EmergencyConfirmState | null>(null);
   const [released, setReleased] = useState<{ grantor: string; kind: 'view' | 'takeover' } | null>(null);
 
@@ -110,6 +115,16 @@ export default function Security() {
         deleteAccount.props.busy ||
         signedWrites.props.busy
       }
+      loadFailed={
+        loadFailed
+          ? {
+              retry: () => {
+                if (twoStepList.isError) void twoStepList.refetch();
+                secondSteps.retry();
+              },
+            }
+          : undefined
+      }
       error={
         error ??
         passkeyRun.error ??
@@ -120,12 +135,12 @@ export default function Security() {
         signedWrites.error ??
         deleteAccount.error
       }
-      secondSteps={secondSteps.props}
+      secondSteps={{ ...secondSteps.props, busy: secondSteps.props.busy || !stepsKnown }}
       recoveryKit={recoveryKit.props}
-      rotateKeys={rotation.props}
+      rotateKeys={{ ...rotation.props, busy: rotation.props.busy || !stepsKnown }}
       apiKey={apiKey.props}
-      signedWrites={signedWrites.props}
-      deleteAccount={deleteAccount.props}
+      signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
+      deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown }}
       totpError={totpRun.error}
       onStartTotp={() => {
         setTotp({ open: true, enrol: undefined });
@@ -147,7 +162,7 @@ export default function Security() {
         passkeysAvailable()
           ? {
               passkeys: passkeys.data,
-              busy: passkeyRun.pending,
+              busy: passkeyRun.pending || !stepsKnown,
               // A passkey signs in without the second step, so with one on it is added on a fresh proof.
               proofNeeded: (methods?.length ?? 0) > 0,
               keyProof: secondSteps.props.keyProof,

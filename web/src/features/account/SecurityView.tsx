@@ -36,6 +36,8 @@ export interface SecurityViewProps {
   busy: boolean;
   error?: Described | undefined;
   totpError?: Described | undefined;
+  /** A read of the second steps failed: said above, with a button that reads again. */
+  loadFailed?: { retry: () => void } | undefined;
   onStartTotp: () => void;
   onCancelTotp: () => void;
   /** `proof` is the recovery code, given when another second step is on already. */
@@ -68,6 +70,7 @@ export function SecurityView({
   busy,
   error,
   totpError,
+  loadFailed,
   onStartTotp,
   onCancelTotp,
   onConfirmTotp,
@@ -97,6 +100,17 @@ export function SecurityView({
       {error ? (
         <Notice tone="error" live>
           <p>{t(error.id, error.values)}</p>
+        </Notice>
+      ) : null}
+
+      {loadFailed ? (
+        <Notice tone="error" live>
+          <p>{t('security.loadFailed')}</p>
+          <div>
+            <Button size="small" onPress={loadFailed.retry}>
+              {t('action.retry')}
+            </Button>
+          </div>
         </Notice>
       ) : null}
 
