@@ -5,6 +5,7 @@
 // is on), as erasing the account does.
 import type { Api } from './client';
 import type { PasswordProof } from './eraseAccount';
+import type { Proof } from './twoStep';
 
 type Http = Pick<Api, 'request' | 'send'>;
 
@@ -17,7 +18,7 @@ export function createOwnerSigningApi(http: Http) {
     /** Asks that `owner` take signed writes only. Idempotent. */
     require: (owner: string) => http.send({ method: 'PUT', path: path(owner) }),
     /** Takes the flag off, with the password again and, when a second step is on, a fresh proof. */
-    clear: (owner: string, password: PasswordProof, proof?: string) =>
+    clear: (owner: string, password: PasswordProof, proof?: Proof) =>
       http.send({
         method: 'DELETE',
         path: path(owner),

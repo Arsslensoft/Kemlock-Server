@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import type { PasskeyDto } from '@/api/passkeys';
-import type { Proof } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
-import { type KeyProof, ProofInput, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
 
 export interface PasskeysCardProps {
   /** undefined while loading */
@@ -26,7 +25,7 @@ export interface PasskeysCardProps {
   /** The proof panel was closed without adding the passkey. */
   onCancel?: () => void;
   /** Answers true when the passkey was added, so the proof panel can close. */
-  onAdd: (proof?: Proof) => Promise<boolean> | void;
+  onAdd: (proof?: UiProof) => Promise<boolean> | void;
   onRemove: (id: string) => void;
 }
 
@@ -44,7 +43,7 @@ export function PasskeysCard({
 }: PasskeysCardProps) {
   const t = useT();
   const [asking, setAsking] = useState(false);
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<UiProof>('');
   return (
     <>
       <div className="row">

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { Proof } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { displayPiece } from '@/lib/kitPiece';
 import { Button } from '@/ui/Button';
@@ -7,7 +6,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type StepProof, proofBlank, proofValue } from './ProofInput';
 import type { RotationProgress } from './rotationModel';
 
 /** What the page knows of the account before it rotates: what the rotation removes. */
@@ -59,7 +58,7 @@ export interface RotateKeysProps {
       password: string;
       makeKit: boolean;
       emergencyKeep: Record<string, string>;
-      proof?: Proof;
+      proof?: StepProof;
     }) => Promise<boolean>;
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
@@ -75,7 +74,7 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [makeKit, setMakeKit] = useState(true);
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<StepProof>('');
   const [compared, setCompared] = useState<Set<string>>(new Set());
   // With no password, the way in is a passkey or security key: its fresh answer is required.
   const needsKey = impact !== undefined && !impact.hasPassword;

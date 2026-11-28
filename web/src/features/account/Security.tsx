@@ -23,6 +23,8 @@ import { useRun } from './useRun';
 import { useSecondSteps } from './useSecondSteps';
 import { useSignedWrites } from './useSignedWrites';
 import { SecurityView, type TotpState } from './SecurityView';
+import { ProofMailProvider } from './proofMail';
+import { useCanMail, useWireProof } from './useWireProof';
 
 const emergencyApi = createEmergencyApi(api);
 const passkeysApi = createPasskeysApi(api);
@@ -52,10 +54,15 @@ export default function Security() {
   const [totp, setTotp] = useState<TotpState>({ open: false, enrol: undefined });
   const totpRun = useRun();
   const { run, pending, error } = useRun();
-  const secondSteps = useSecondSteps(twoStepList.data?.recoveryCodes, methods?.includes('totp') ?? false);
-  const recoveryKit = useRecoveryKit();
+  const canMail = useCanMail();
+  const wire = useWireProof();
+  // Whether any second step is on, as the server lists them: the master password is a proof only
+  // while none is. Until the list is read, one is assumed.
+  const secondStepOn = methods === undefined || methods.length > 0;
+  const secondSteps = useSecondSteps(twoStepList.data?.recoveryCodes, methods?.includes('totp') ?? false, secondStepOn);
+  const recoveryKit = useRecoveryKit(secondStepOn);
   const rotation = useRotateKeys(email, (methods?.length ?? 0) > 0);
-  const apiKey = useApiKey();
+  const apiKey = useApiKey(secondStepOn);
   const signedWrites = useSignedWrites(email, (methods?.length ?? 0) > 0);
   const navigate = useNavigate();
   const deleteAccount = useDeleteAccount(email, (methods?.length ?? 0) > 0, () => void navigate({ to: '/sign-in' }));
@@ -94,130 +101,137 @@ export default function Security() {
   }
 
   return (
-    <SecurityView
-      email={email}
-      host={hostOf(config.data?.domain)}
-      methods={methods}
-      totp={totp}
-      busy={
-        pending ||
-        totpRun.pending ||
-        passkeyRun.pending ||
-        secondSteps.props.busy ||
-        recoveryKit.props.busy ||
-        rotation.props.busy ||
-        apiKey.props.busy ||
-        deleteAccount.props.busy ||
-        signedWrites.props.busy
-      }
-      error={
-        error ??
-        passkeyRun.error ??
-        secondSteps.error ??
-        recoveryKit.error ??
-        rotation.error ??
-        apiKey.error ??
-        signedWrites.error ??
-        deleteAccount.error
-      }
-      secondSteps={secondSteps.props}
-      recoveryKit={recoveryKit.props}
-      rotateKeys={rotation.props}
-      apiKey={apiKey.props}
-      signedWrites={signedWrites.props}
-      deleteAccount={deleteAccount.props}
-      totpError={totpRun.error}
-      onStartTotp={() => {
-        setTotp({ open: true, enrol: undefined });
-        // Beside another second step that is on, adding the app asks for a mailed code too.
-        if (methods?.some((m) => m !== 'totp')) void secondSteps.props.actions.askProof();
-        void totpRun.run(() => api.totpEnrol()).then((enrol) => {
-          if (enrol) setTotp({ open: true, enrol });
-        });
-      }}
-      onCancelTotp={() => setTotp({ open: false, enrol: undefined })}
-      onConfirmTotp={(code, proof) => {
-        void totpRun.run(() => api.totpConfirm(code, proof).then(() => true)).then(async (done) => {
-          if (!done) return;
-          setTotp({ open: false, enrol: undefined });
-          await queryClient.invalidateQueries({ queryKey: ['security', 'methods'] });
-        });
-      }}
-      passkeys={
-        passkeysAvailable()
-          ? {
-              passkeys: passkeys.data,
-              busy: passkeyRun.pending,
-              // A passkey signs in without the second step, so with one on it is added on a fresh proof.
-              proofNeeded: (methods?.length ?? 0) > 0,
-              keyProof: secondSteps.props.keyProof,
-              // A code is mailed only beside a second step other than the app, as for the app itself.
-              mailsCode: methods?.some((m) => m !== 'totp') ?? false,
-              onAskProof: () => void secondSteps.props.actions.askProof(),
-              onCancel: () => {
-                preparedPasskey.current = null;
-              },
-              onAdd: (proof) =>
-                changePasskeys(async () => {
-                  // The proof is asked for first; the passkey is made once and stored again with a new
-                  // proof if the server refuses the one given.
-                  let held = preparedPasskey.current;
-                  if (!held || Date.now() - held.at > PREPARED_PASSKEY_MS) {
-                    held = {
-                      made: await preparePasskey({ passkeys: passkeysApi, crypto: vaultCrypto }),
-                      at: Date.now(),
-                    };
-                    preparedPasskey.current = held;
-                  }
-                  try {
-                    const added = await held.made.register(t('security.passkeys.defaultName'), proof);
-                    preparedPasskey.current = null;
-                    return added;
-                  } catch (error) {
-                    // Without a proof there is nothing to retry: the server used the registration up.
-                    if (proof === undefined) preparedPasskey.current = null;
-                    throw error;
-                  }
-                }).then((added) => added !== undefined),
-              onRemove: (id) => void changePasskeys(() => passkeysApi.remove(id).then(() => true)),
-            }
-          : undefined
-      }
-      emergency={{
-        trustedContacts: overview.data?.trustedContacts,
-        grantors: overview.data?.grantors,
-        confirming,
-        released,
-        cryptoAvailable: sharingCrypto.available,
-        busy: pending,
-        actions: {
-          invite: (input) => change(() => emergencyApi.invite(input)).then((made) => made !== undefined),
-          revoke: (id) => void change(() => emergencyApi.revoke(id).then(() => true)),
-          startConfirm: (view) => void startConfirm(view),
-          cancelConfirm: () => setConfirming(null),
-          confirm: () => {
-            const current = confirming;
-            if (!current?.fingerprint) return;
-            const view = current.view;
-            const fingerprint = current.fingerprint;
-            void change(() =>
-              confirmEmergencyContact({ api: emergencyApi, crypto: sharingCrypto }, view, fingerprint),
-            ).then((done) => {
-              if (done) setConfirming(null);
+    <ProofMailProvider value={canMail}>
+      <SecurityView
+        email={email}
+        host={hostOf(config.data?.domain)}
+        methods={methods}
+        totp={totp}
+        busy={
+          pending ||
+          totpRun.pending ||
+          passkeyRun.pending ||
+          secondSteps.props.busy ||
+          recoveryKit.props.busy ||
+          rotation.props.busy ||
+          apiKey.props.busy ||
+          deleteAccount.props.busy ||
+          signedWrites.props.busy
+        }
+        error={
+          error ??
+          passkeyRun.error ??
+          secondSteps.error ??
+          recoveryKit.error ??
+          rotation.error ??
+          apiKey.error ??
+          signedWrites.error ??
+          deleteAccount.error
+        }
+        secondSteps={secondSteps.props}
+        recoveryKit={recoveryKit.props}
+        rotateKeys={rotation.props}
+        apiKey={apiKey.props}
+        signedWrites={signedWrites.props}
+        deleteAccount={deleteAccount.props}
+        totpError={totpRun.error}
+        onStartTotp={() => {
+          setTotp({ open: true, enrol: undefined });
+          // Beside another second step that is on, adding the app asks for a mailed code too.
+          if (methods?.some((m) => m !== 'totp')) void secondSteps.props.actions.askProof();
+          void totpRun.run(() => api.totpEnrol()).then((enrol) => {
+            if (enrol) setTotp({ open: true, enrol });
+          });
+        }}
+        onCancelTotp={() => setTotp({ open: false, enrol: undefined })}
+        onConfirmTotp={(code, proof) => {
+          void totpRun
+            .run(async () => api.totpConfirm(code, proof === undefined ? undefined : await wire(proof)).then(() => true))
+            .then(async (done) => {
+              if (!done) return;
+              setTotp({ open: false, enrol: undefined });
+              await queryClient.invalidateQueries({ queryKey: ['security', 'methods'] });
             });
+        }}
+        passkeys={
+          passkeysAvailable()
+            ? {
+                passkeys: passkeys.data,
+                busy: passkeyRun.pending,
+                // A passkey signs in without the second step, so with one on it is added on a fresh proof.
+                proofNeeded: (methods?.length ?? 0) > 0,
+                keyProof: secondSteps.props.keyProof,
+                // A code is mailed only beside a second step other than the app, as for the app itself.
+                mailsCode: canMail && (methods?.some((m) => m !== 'totp') ?? false),
+                onAskProof: () => void secondSteps.props.actions.askProof(),
+                onCancel: () => {
+                  preparedPasskey.current = null;
+                },
+                onAdd: (proof) =>
+                  changePasskeys(async () => {
+                    // The proof is asked for first; the passkey is made once and stored again with a new
+                    // proof if the server refuses the one given.
+                    let held = preparedPasskey.current;
+                    if (!held || Date.now() - held.at > PREPARED_PASSKEY_MS) {
+                      held = {
+                        made: await preparePasskey({ passkeys: passkeysApi, crypto: vaultCrypto }),
+                        at: Date.now(),
+                      };
+                      preparedPasskey.current = held;
+                    }
+                    try {
+                      const added = await held.made.register(
+                        t('security.passkeys.defaultName'),
+                        proof === undefined ? undefined : await wire(proof),
+                      );
+                      preparedPasskey.current = null;
+                      return added;
+                    } catch (error) {
+                      // Without a proof there is nothing to retry: the server used the registration up.
+                      if (proof === undefined) preparedPasskey.current = null;
+                      throw error;
+                    }
+                  }).then((added) => added !== undefined),
+                onRemove: (id) => void changePasskeys(() => passkeysApi.remove(id).then(() => true)),
+              }
+            : undefined
+        }
+        emergency={{
+          trustedContacts: overview.data?.trustedContacts,
+          grantors: overview.data?.grantors,
+          confirming,
+          released,
+          cryptoAvailable: sharingCrypto.available,
+          busy: pending,
+          actions: {
+            invite: (input) => change(() => emergencyApi.invite(input)).then((made) => made !== undefined),
+            revoke: (id) => void change(() => emergencyApi.revoke(id).then(() => true)),
+            startConfirm: (view) => void startConfirm(view),
+            cancelConfirm: () => setConfirming(null),
+            confirm: () => {
+              const current = confirming;
+              if (!current?.fingerprint) return;
+              const view = current.view;
+              const fingerprint = current.fingerprint;
+              void change(() =>
+                confirmEmergencyContact({ api: emergencyApi, crypto: sharingCrypto }, view, fingerprint),
+              ).then((done) => {
+                if (done) setConfirming(null);
+              });
+            },
+            approve: (id) => void change(() => emergencyApi.approve(id)),
+            reject: (id) => void change(() => emergencyApi.reject(id)),
+            accept: (id) => void change(() => emergencyApi.accept(id)),
+            initiate: (id) => void change(() => emergencyApi.initiate(id)),
+            getKey: (id) =>
+              void change(() => emergencyApi.key(id)).then((release) => {
+                if (!release) return;
+                const view = overview.data?.grantors.find((g) => g.grant.id === id);
+                setReleased({ grantor: view?.grantorEmail ?? release.grantorId, kind: release.kind });
+              }),
           },
-          approve: (id) => void change(() => emergencyApi.approve(id)),
-          reject: (id) => void change(() => emergencyApi.reject(id)),
-          accept: (id) => void change(() => emergencyApi.accept(id)),
-          initiate: (id) => void change(() => emergencyApi.initiate(id)),
-          getKey: (id) =>
-            void change(() => emergencyApi.key(id)).then((release) => {
-              if (!release) return;
-              const view = overview.data?.grantors.find((g) => g.grant.id === id);
-              setReleased({ grantor: view?.grantorEmail ?? release.grantorId, kind: release.kind });
-            }),
-        },
-      }}
-    />
+        }}
+      />
+    </ProofMailProvider>
   );
 }

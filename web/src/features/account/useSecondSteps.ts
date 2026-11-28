@@ -6,12 +6,13 @@ import { passkeysAvailable } from '@/lib/passkey';
 import type { SecondStepsProps } from './SecondStepsCard';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
+import { useWireProof } from './useWireProof';
 import { createSecurityKey } from '@/lib/webauthn';
 
 const stepsApi = createSecondStepsApi(api);
 
 /** The second steps beyond an authenticator app and passkeys: what they read and how they change. */
-export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = false) {
+export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = false, secondStepOn?: boolean) {
   const t = useT();
   const queryClient = useQueryClient();
   const setup = useQuery({ queryKey: ['security', 'setup'], queryFn: () => stepsApi.setup() });
@@ -22,6 +23,10 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
   });
   const { run, pending, error } = useRun();
   const keyProof = useKeyProof(run);
+  const wire = useWireProof();
+  // Where the server can't mail, nothing is asked for: the password, a code of the app or the
+  // recovery code is the proof.
+  const canMail = setup.data?.emailOffered !== false;
 
   // A change refreshes everything a method touches: the list of methods, what was set up, the keys.
   async function change(action: () => Promise<unknown>): Promise<boolean> {
@@ -40,6 +45,7 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
     securityKeysAvailable: passkeysAvailable(),
     hasRecoveryCode,
     totpOn,
+    secondStepOn,
     busy: pending,
     keyProof,
     actions: {
@@ -47,18 +53,38 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
         change(async () => {
           const options = await stepsApi.securityKeyOptions();
           const credential = await createSecurityKey(options);
-          return stepsApi.securityKeyConfirm(name || t('security.webauthn.defaultName'), credential, proof);
+          return stepsApi.securityKeyConfirm(
+            name || t('security.webauthn.defaultName'),
+            credential,
+            proof === undefined ? undefined : await wire(proof),
+          );
         }),
-      askProof: () => change(() => stepsApi.proofRequest()),
-      removeSecurityKey: (slot, proof) => change(() => stepsApi.securityKeyRemove(slot, proof)),
+      // Quiet: mail may be off or out of reach, and then the person has another proof to give, so a
+      // failed request is not an error on the screen.
+      askProof: () =>
+        canMail
+          ? stepsApi
+              .proofRequest()
+              .then(() => true)
+              .catch(() => false)
+          : Promise.resolve(false),
+      removeSecurityKey: (slot, proof) => change(async () => stepsApi.securityKeyRemove(slot, await wire(proof))),
       emailBegin: (address) => change(() => stepsApi.emailBegin(address)),
-      emailConfirm: (address, code, proof) => change(() => stepsApi.emailConfirm(address, code, proof)),
-      emailOff: (proof) => change(() => stepsApi.emailOff(proof)),
-      yubikeySet: (otps, nfc, proof) => change(() => stepsApi.yubikeySet(otps, nfc, proof)),
-      yubikeyOff: (proof) => change(() => stepsApi.yubikeyOff(proof)),
-      duoSet: (input, proof) => change(() => stepsApi.duoSet(input, proof)),
-      duoOff: (proof) => change(() => stepsApi.duoOff(proof)),
-      showRecoveryCode: (proof) => run(() => stepsApi.recoveryCode(proof)),
+      emailConfirm: (address, code, proof) =>
+        change(async () => stepsApi.emailConfirm(address, code, proof === undefined ? undefined : await wire(proof))),
+      emailOff: (proof) => change(async () => stepsApi.emailOff(await wire(proof))),
+      yubikeySet: (otps, nfc, proof) =>
+        change(async () => stepsApi.yubikeySet(otps, nfc, proof === undefined ? undefined : await wire(proof))),
+      yubikeyOff: (proof) => change(async () => stepsApi.yubikeyOff(await wire(proof))),
+      duoSet: (input, proof) =>
+        change(async () => stepsApi.duoSet(input, proof === undefined ? undefined : await wire(proof))),
+      duoOff: (proof) => change(async () => stepsApi.duoOff(await wire(proof))),
+      showRecoveryCode: async (proof) => {
+        const code = await run(async () => stepsApi.recoveryCode(await wire(proof)));
+        // The server makes the code first when the account has none: the list says it has one now.
+        if (code) await queryClient.invalidateQueries({ queryKey: ['security', 'methods'] });
+        return code;
+      },
     },
   };
   return { props, error };

@@ -2,14 +2,13 @@
 // calls nothing itself; the container (Profile.tsx) gives it the account and the actions.
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import type { ProfileDto } from '@/api/profile';
-import type { Proof } from '@/api/twoStep';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/profile.css';
 import type { Described } from './errors';
-import { type KeyProof, ProofInput, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type StepProof, proofBlank, proofValue } from './ProofInput';
 import { type PasswordProblem, isEmail, passwordProblem, sameEmail } from './profileModel';
 
 /** What the last save of the name and address did. */
@@ -31,13 +30,13 @@ export interface ProfileViewProps {
      * Saves what changed: `name` and `email` are given only when they differ, and `proof` is given
      * with a new address when a second step is on. True when it worked.
      */
-    saveIdentity: (input: { name?: string; email?: string; password: string; proof?: Proof }) => Promise<boolean>;
+    saveIdentity: (input: { name?: string; email?: string; password: string; proof?: StepProof }) => Promise<boolean>;
     cancelEmailChange: () => Promise<boolean>;
     changePassword: (input: {
       current: string;
       next: string;
       signOutOthers: boolean;
-      proof?: Proof;
+      proof?: StepProof;
     }) => Promise<boolean>;
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
@@ -56,8 +55,8 @@ function SecondStepProof({
   busy,
   askProof,
 }: {
-  value: Proof;
-  onChange: (next: Proof) => void;
+  value: StepProof;
+  onChange: (next: StepProof) => void;
   keyProof: KeyProof | undefined;
   busy: boolean;
   askProof: () => Promise<boolean>;
@@ -106,7 +105,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
   const [name, setName] = useState(profile.name ?? '');
   const [email, setEmail] = useState(profile.email);
   const [password, setPassword] = useState('');
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<StepProof>('');
 
   // What the server says is current replaces what was typed, once a save or a cancel went through.
   useEffect(() => {
@@ -270,7 +269,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
   const [again, setAgain] = useState('');
   const [signOutOthers, setSignOutOthers] = useState(true);
   const [attempted, setAttempted] = useState(false);
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<StepProof>('');
 
   const problem = passwordProblem(current, next, again);
   const shown = attempted ? problem : undefined;

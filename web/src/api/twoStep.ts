@@ -66,11 +66,14 @@ type SetupHttp = Pick<Api, 'request' | 'send'>;
 const factor = '/kem/v1/account/two-factor';
 
 /**
- * A fresh proof: a code as typed, or the answer of a security key or passkey to the options of
- * `proofKeyOptions`, which the server takes as `{ webauthn }`.
+ * A fresh proof: a code as typed, the answer of a security key or passkey to the options of
+ * `proofKeyOptions`, which the server takes as `{ webauthn }`, or the master password as the last
+ * two messages of a fresh OPAQUE login, `{ password: { loginState, finalization } }`. The password
+ * proof works once and is made from what was typed right before the request, never held.
  */
 export type WebauthnProof = { webauthn: Record<string, unknown> };
-export type Proof = string | WebauthnProof;
+export type PasswordWireProof = { password: { loginState: string; finalization: string } };
+export type Proof = string | WebauthnProof | PasswordWireProof;
 
 /** A request that turns a method on carries `proof` only when a second step is on already. */
 function withProof<T extends object>(body: T, proof: Proof | undefined): T & { proof?: Proof } {
@@ -137,7 +140,8 @@ export function createSecondStepsApi(http: SetupHttp) {
 
     /**
      * The account's recovery code, or null when it has none (or has spent it). `proof` is a fresh
-     * proof that is not the recovery code itself: a mailed code or an authenticator code.
+     * proof that is not the recovery code itself: a mailed code, an authenticator code, a security
+     * key's answer or the master password. The server makes the code first when the account has none.
      */
     recoveryCode: (proof: Proof) =>
       http

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { Proof } from '@/api/twoStep';
 import type { TotpEnrolResponse } from '@/api/types';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
@@ -17,7 +16,7 @@ import { SignedWritesCard, type SignedWritesProps } from './SignedWritesCard';
 import { RecoveryKitCard, type RecoveryKitProps } from './RecoveryKitCard';
 import { RotateKeysCard, type RotateKeysProps } from './RotateKeysCard';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
-import { ProofInput, proofBlank, proofValue } from './ProofInput';
+import { ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
 import type { Described } from './errors';
 
 export interface TotpState {
@@ -39,7 +38,7 @@ export interface SecurityViewProps {
   onStartTotp: () => void;
   onCancelTotp: () => void;
   /** `proof` is the recovery code, given when another second step is on already. */
-  onConfirmTotp: (code: string, proof?: Proof) => void;
+  onConfirmTotp: (code: string, proof?: UiProof) => void;
   emergency: EmergencyCardProps;
   /** The account's passkeys; omitted where passkeys are not offered. */
   passkeys?: PasskeysCardProps | undefined;
@@ -84,7 +83,7 @@ export function SecurityView({
   const totpOn = methods?.includes('totp') ?? false;
   // Another second step that is on asks for the recovery code before an app is added beside it.
   const othersOn = methods?.some((m) => m !== 'totp') ?? false;
-  const [recovery, setRecovery] = useState<Proof>('');
+  const [recovery, setRecovery] = useState<UiProof>('');
   const later: readonly (typeof LATER)[number][] = secondSteps ? [] : LATER;
 
   return (

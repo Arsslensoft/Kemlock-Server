@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { RecoveryKitDto } from '@/api/recoveryKit';
-import type { Proof } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { displayPiece } from '@/lib/kitPiece';
 import { Button } from '@/ui/Button';
@@ -8,7 +7,8 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain, ProofHint } from './proofMail';
 
 export interface RecoveryKitProps {
   /** undefined while loading; null when the account has no kit */
@@ -17,6 +17,8 @@ export interface RecoveryKitProps {
   making: { pieces: string[]; mismatch: boolean } | null;
   /** Answers a fresh proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
+  /** Whether a second step is on: the master password proves only while none is. */
+  secondStepOn?: boolean;
   busy: boolean;
   actions: {
     /** Makes a kit in the key worker; true when its pieces are ready to show. */
@@ -25,16 +27,16 @@ export interface RecoveryKitProps {
     /** Mails the one-time code that proves the owner, for replacing or removing a kit. */
     askProof: () => Promise<boolean>;
     /** Keeps the kit when `typed` is one of its pieces; `proof` when it replaces another. */
-    confirm: (typed: string, proof?: Proof) => Promise<boolean>;
-    remove: (proof: Proof) => Promise<boolean>;
+    confirm: (typed: string, proof?: UiProof) => Promise<boolean>;
+    remove: (proof: UiProof) => Promise<boolean>;
   };
 }
 
 /** The Recovery Kit as rows of the two-step card: make, make again, remove. */
-export function RecoveryKitCard({ kit, making, busy, keyProof, actions }: RecoveryKitProps) {
+export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = false, actions }: RecoveryKitProps) {
   const t = useT();
   const [removing, setRemoving] = useState(false);
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<UiProof>('');
   const [typed, setTyped] = useState('');
   const replacing = kit != null;
 
@@ -95,6 +97,7 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, actions }: Recove
         >
           <Notice tone="warn">{t('security.kit.once')}</Notice>
           {replacing ? <p className="hint">{t('security.kit.replaces')}</p> : null}
+          {replacing ? <ProofHint sent="security.kit.proofSent" password={!secondStepOn} /> : null}
           <ol className="kit-pieces">
             {making.pieces.map((piece, i) => (
               <li key={piece} className="kit-piece">
@@ -115,7 +118,13 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, actions }: Recove
             <TextInput label={t('security.kit.confirm')} value={typed} onChange={setTyped} mono required />
             {making.mismatch ? <Notice tone="error" live>{t('security.kit.mismatch')}</Notice> : null}
             {replacing ? (
-              <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
+              <ProofInput
+                value={proof}
+                onChange={setProof}
+                keyProof={keyProof}
+                busy={busy}
+                masterPassword={!secondStepOn}
+              />
             ) : null}
             <div className="actions">
               <Button
@@ -125,11 +134,7 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, actions }: Recove
               >
                 {replacing ? t('security.kit.keepNew') : t('security.kit.keep')}
               </Button>
-              {replacing ? (
-                <Button isDisabled={busy} onPress={() => void actions.askProof()}>
-                  {t('security.proof.again')}
-                </Button>
-              ) : null}
+              {replacing ? <ProofAgain busy={busy} onPress={() => void actions.askProof()} /> : null}
               <Button onPress={actions.cancel}>{t('action.cancel')}</Button>
             </div>
           </div>
@@ -147,15 +152,13 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, actions }: Recove
           }}
         >
           <p className="hint">{t('security.kit.removeBody')}</p>
-          <p className="hint">{t('security.kit.proofSent')}</p>
-          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
+          <ProofHint sent="security.kit.proofSent" password={!secondStepOn} />
+          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} masterPassword={!secondStepOn} />
           <div className="actions">
             <Button type="submit" variant="danger" isDisabled={busy || proofBlank(proof)}>
               {t('security.kit.removeConfirm')}
             </Button>
-            <Button isDisabled={busy} onPress={() => void actions.askProof()}>
-              {t('security.proof.again')}
-            </Button>
+            <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
             <Button onPress={() => setRemoving(false)}>{t('action.cancel')}</Button>
           </div>
         </form>
