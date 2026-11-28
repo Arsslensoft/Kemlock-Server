@@ -142,6 +142,14 @@ export default function Security() {
       signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
       deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown }}
       totpError={totpRun.error}
+      onTurnOffTotp={async (proof) => {
+        const done = await totpRun.run(() => api.totpOff(proof).then(() => true));
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['security', 'methods'] }),
+          queryClient.invalidateQueries({ queryKey: ['security', 'setup'] }),
+        ]);
+        return done === true;
+      }}
       onStartTotp={() => {
         setTotp({ open: true, enrol: undefined });
         // Beside another second step that is on, adding the app asks for a mailed code too.
