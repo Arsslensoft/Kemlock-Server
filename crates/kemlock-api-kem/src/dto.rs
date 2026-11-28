@@ -466,7 +466,7 @@ pub struct TotpConfirmRequest {
 pub struct RecoveryCodeRequest {
     /// A fresh proof that is not the recovery code itself: a code mailed by
     /// `POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, a security
-    /// key's answer, or the master password. Always needed; an account with no recovery code gets
+    /// key's answer, or, while no second step is on, the master password. Always needed; an account with no recovery code gets
     /// one made once it checks.
     pub proof: Option<FreshProof>,
 }
@@ -792,7 +792,9 @@ pub struct ResolveResponse {
 /// `{ "password": { "loginState": ..., "finalization": ... } }`, the last two messages of a fresh
 /// OPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password
 /// is how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take
-/// it; routes that ask the password beside a proof of the second step refuse it as that proof.
+/// it. It is a proof only while the account has no second step on (with one on, that step or a
+/// mailed code proves it), and routes that ask the password beside a proof of the second step
+/// refuse it as that proof.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(untagged)]
 pub enum FreshProof {

@@ -642,7 +642,9 @@ where
 
 /// Checks the master password as a proof: the end of a fresh OPAQUE login, as erasing the account
 /// takes it. The login state is spent and a wrong password counts against the account, from this
-/// address, like a wrong sign-in does.
+/// address, like a wrong sign-in does. It is a proof only while no second step is on: with one on,
+/// a session and a guessed or phished password must not be enough to take a step off, so the step
+/// itself (or a mailed code) proves it, and this refusal spends nothing.
 async fn check_password<S, P, K>(
     api: &Api<S, P, K>,
     authed: &Authed,
@@ -654,6 +656,12 @@ where
     P: Crypto,
     K: TokenSigner + Clone + 'static,
 {
+    if !methods_on(api, user).await?.is_empty() {
+        return Err(AppError::Invalid(
+            "with a second step on, prove it with that step or a mailed code, not the password",
+        )
+        .into());
+    }
     let account = api
         .store
         .by_id(user)

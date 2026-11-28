@@ -594,7 +594,7 @@ async fn a_login_state_proves_the_password_once() {
 }
 
 #[tokio::test]
-async fn the_password_proves_the_owner_with_a_second_step_on_but_is_no_second_step_beside_itself() {
+async fn with_a_second_step_on_the_password_is_no_proof_and_is_no_second_step_beside_itself() {
     use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
     let rig = rig();
     let (device, session, user) = rig.person(true).await;
@@ -614,12 +614,25 @@ async fn the_password_proves_the_owner_with_a_second_step_on_but_is_no_second_st
         .await
         .expect("the row is stored");
 
-    // Showing the key takes the password as it takes a code.
+    // With a second step on, the password is no proof: a session and a password alone must not
+    // take a step off or show the key. It is refused before it is spent.
     let proof = rig.password_proof(&device).await;
     let shown = rig
         .call(&device, "POST", KEY, token, Some(json!({"proof": proof})))
         .await;
-    assert_eq!(shown.status, StatusCode::OK, "{:?}", shown.json());
+    assert_eq!(shown.status, StatusCode::BAD_REQUEST, "{:?}", shown.json());
+    assert!(shown.json().get("clientSecret").is_none());
+    let proof = rig.password_proof(&device).await;
+    let off = rig
+        .call(
+            &device,
+            "DELETE",
+            "/kem/v1/account/two-factor/email",
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert!(off.status.is_client_error(), "{:?}", off.status);
 
     // Erasing asks the password and, beside it, a proof of the second step: the password is not
     // that proof, or the second step would prove nothing.

@@ -375,7 +375,7 @@ fn doc_totp_confirm() {}
     security(("dpop" = [])),
     request_body = RecoveryCodeRequest,
     responses(
-        (status = 200, description = "The recovery code; one is made first when the account has none. The request carries a fresh `proof` that is not the recovery code: a mailed code, a current code of the authenticator app, a security key's answer, or the master password as `{\"password\": {\"loginState\", \"finalization\"}}`", body = RecoveryCodeResponse),
+        (status = 200, description = "The recovery code; one is made first when the account has none. The request carries a fresh `proof` that is not the recovery code: a mailed code, a current code of the authenticator app, a security key's answer, or, while no second step is on, the master password as `{\"password\": {\"loginState\", \"finalization\"}}`", body = RecoveryCodeResponse),
         (status = 400, description = "The proof is missing, wrong or has run out", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many asks", body = ProblemDoc, content_type = "application/problem+json"),
     )
