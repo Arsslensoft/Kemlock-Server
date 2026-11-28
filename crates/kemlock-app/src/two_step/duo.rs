@@ -63,10 +63,6 @@ where
         duo_status_for(&self.settings, &self.seal, row)
     }
 
-    pub(super) fn duo_usable(&self, row: &TwoFactor) -> bool {
-        duo_usable_with(&self.settings, &self.seal, row)
-    }
-
     /// Which integration the account uses, or that the method is off.
     pub async fn duo_status(&self, user: UserId) -> Result<DuoStatus, AppError> {
         let row = self
@@ -237,29 +233,6 @@ pub(crate) fn duo_host_ok(host: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
-#[cfg(test)]
-mod host_tests {
-    use super::duo_host_ok;
-
-    #[test]
-    fn only_duo_api_hosts_are_called() {
-        assert!(duo_host_ok("api-1234abcd.duosecurity.com"));
-        for bad in [
-            "",
-            "api-.duosecurity.com",
-            "api-x.duosecurity.com.evil.example",
-            "evil.example/api-x.duosecurity.com",
-            "api-x@evil.example.duosecurity.com",
-            "API-X.duosecurity.com",
-            "api-a.b.duosecurity.com",
-            "localhost",
-            "127.0.0.1",
-        ] {
-            assert!(!duo_host_ok(bad), "{bad}");
-        }
-    }
-}
-
 fn global_duo_of(settings: &TwoStepSettings) -> Option<DuoKeys> {
     settings.duo_global.clone().filter(DuoKeys::is_complete)
 }
@@ -292,4 +265,27 @@ pub(super) fn duo_usable_with<S: SecretSeal>(
     row: &TwoFactor,
 ) -> bool {
     row.enabled && duo_status_for(settings, seal, row).keys().is_some()
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::duo_host_ok;
+
+    #[test]
+    fn only_duo_api_hosts_are_called() {
+        assert!(duo_host_ok("api-1234abcd.duosecurity.com"));
+        for bad in [
+            "",
+            "api-.duosecurity.com",
+            "api-x.duosecurity.com.evil.example",
+            "evil.example/api-x.duosecurity.com",
+            "api-x@evil.example.duosecurity.com",
+            "API-X.duosecurity.com",
+            "api-a.b.duosecurity.com",
+            "localhost",
+            "127.0.0.1",
+        ] {
+            assert!(!duo_host_ok(bad), "{bad}");
+        }
+    }
 }
