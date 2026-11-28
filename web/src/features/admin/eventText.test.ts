@@ -16,6 +16,7 @@ function words(action: string, target: string | null = null): string {
 const SERVER_ACTIONS = [
   'account.api_key_created', 'account.api_key_rotated', 'account.api_key_viewed',
   'account.erase_scheduled', 'account.erased', 'account.export', 'account.keys_enrolled',
+  'account.recovery_code_made', 'account.recovery_code_shown',
   'account.recovery_kit_created', 'account.recovery_kit_regenerated', 'account.recovery_kit_removed',
   'account.sso_created', 'account.two_step_added', 'account.two_step_removed',
   'account.name_changed', 'account.password_changed', 'account.email_change_requested',

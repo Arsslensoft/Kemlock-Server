@@ -46,6 +46,8 @@ const ACTIONS: Record<string, MessageId> = {
   [`account.recovery_kit_removed`]: 'admin.events.action.recoveryKitRemoved',
   [`account.sso_created`]: 'admin.events.action.ssoJoined',
   [`account.two_step_added`]: 'admin.events.action.twoStepAdded',
+  [`account.recovery_code_made`]: 'admin.events.action.recoveryCodeMade',
+  [`account.recovery_code_shown`]: 'admin.events.action.recoveryCodeShown',
   [`account.two_step_removed`]: 'admin.events.action.twoStepRemoved',
   [`account.name_changed`]: 'admin.events.action.nameChanged',
   [`account.password_changed`]: 'admin.events.action.passwordChanged',

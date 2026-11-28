@@ -104,7 +104,9 @@ pub(crate) fn recovery_codes<S: BwStore>(app: &App<S>) -> Recovery<'_, S> {
 }
 
 /// Vaultwarden's `generate_recover_code`, which every method's setup calls: the account has a
-/// recovery code once it has a second step.
+/// recovery code once it has a second step. It keeps a code the account has, as Vaultwarden does;
+/// only the Kemlock API replaces the code when the first step turns on
+/// (`RecoveryCodes::ensure_for_first_step`).
 pub(crate) async fn ensure_recovery_code<S: BwStore>(
     app: &App<S>,
     user: kemlock_domain::UserId,

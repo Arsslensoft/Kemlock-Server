@@ -1153,8 +1153,11 @@ where
         steps.email_retry(authed.actor.user, &checked).await?;
         return Err(refused);
     }
+    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
     steps.email_store(authed.actor.user, checked).await?;
-    api.recovery_codes().ensure(authed.actor.user).await?;
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user, had_step)
+        .await?;
     announce_change(&api, &authed, "email", true).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1219,8 +1222,11 @@ where
         request.proof.as_ref(),
     )
     .await?;
+    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
     let data = steps.yubikey_store(authed.actor.user, checked).await?;
-    api.recovery_codes().ensure(authed.actor.user).await?;
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user, had_step)
+        .await?;
     announce_change(&api, &authed, "yubikey", true).await;
     Ok(Json(YubikeyShown {
         keys: data.keys,
@@ -1294,8 +1300,11 @@ where
         request.proof.as_ref(),
     )
     .await?;
+    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
     let status = steps.duo_store(authed.actor.user, &plain).await?;
-    api.recovery_codes().ensure(authed.actor.user).await?;
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user, had_step)
+        .await?;
     announce_change(&api, &authed, "duo", true).await;
     Ok(Json(match status {
         DuoStatus::User(keys) => DuoShown {

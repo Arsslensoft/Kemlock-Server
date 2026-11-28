@@ -117,6 +117,36 @@ async fn a_code_is_made_once_as_base32_and_shown() {
 }
 
 #[tokio::test]
+async fn the_first_step_replaces_the_code_and_a_later_one_keeps_it() {
+    let world = World::new().with_signups();
+    let user = make_user(&world, EMAIL).await;
+    codes(&world).ensure(user).await.expect("made with no step");
+    let early = codes(&world)
+        .show(user)
+        .await
+        .expect("read")
+        .expect("a code");
+    assert!(!codes(&world).step_is_on(user).await.expect("read"));
+
+    codes(&world)
+        .ensure_for_first_step(user, false)
+        .await
+        .expect("renewed");
+    let first = codes(&world)
+        .show(user)
+        .await
+        .expect("read")
+        .expect("a code");
+    assert_ne!(first, early, "the first step replaces the code");
+
+    codes(&world)
+        .ensure_for_first_step(user, true)
+        .await
+        .expect("kept");
+    assert_eq!(codes(&world).show(user).await, Ok(Some(first)));
+}
+
+#[tokio::test]
 async fn the_code_switches_every_method_off_and_is_spent() {
     let world = World::new().with_signups();
     let user = account_with_two_methods(&world).await;

@@ -273,6 +273,63 @@ async fn the_recovery_code_answers_the_second_step_switches_the_methods_off_and_
 }
 
 #[tokio::test]
+async fn a_code_made_before_any_step_is_replaced_when_the_first_step_turns_on() {
+    let rig = rig();
+    let device = rig.device();
+    let session = register_and_sign_in(&device, EMAIL).await;
+
+    // With no second step on, the master password alone makes a code, and the ask is logged.
+    rig.app.clock.advance(Duration::minutes(2));
+    let proof = password_proof(&device, &PASSWORD, true).await;
+    let made = recovery_code_with(&device, &session, proof).await;
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.json());
+    let early = made.json()["code"].as_str().expect("a code").to_owned();
+    assert!(
+        rig.app
+            .store
+            .events()
+            .iter()
+            .any(|e| e.action == "account.recovery_code_made")
+    );
+
+    // Turning the authenticator on makes a new code: the early one proves nothing.
+    let enrol = device
+        .send(
+            "POST",
+            "/kem/v1/account/two-factor/totp",
+            Req {
+                access_token: Some(&session.access_token),
+                ..Req::default()
+            },
+        )
+        .await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let confirmed = device
+        .post_authed(
+            "/kem/v1/account/two-factor/totp/confirm",
+            &session.access_token,
+            json!({"code": totp_now(&rig.app, &secret)}),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::NO_CONTENT);
+    let shown = recovery_code(&device, &session, Some(&totp_now(&rig.app, &secret)))
+        .await
+        .json();
+    let late = shown["code"].as_str().expect("a code").to_owned();
+    assert_ne!(late, early, "the code of the open account is replaced");
+    assert!(
+        rig.app
+            .store
+            .events()
+            .iter()
+            .any(|e| e.action == "account.recovery_code_shown")
+    );
+}
+
+#[tokio::test]
 async fn the_master_password_shows_the_recovery_code_and_makes_one_on_the_first_ask() {
     let rig = rig();
     let device = rig.device();

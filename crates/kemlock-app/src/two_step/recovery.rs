@@ -84,6 +84,29 @@ where
         Ok(())
     }
 
+    /// Whether the account has any two-step method on. Ask before turning one on, to tell
+    /// [`RecoveryCodes::ensure_for_first_step`] whether it is the first.
+    pub async fn step_is_on(&self, user: UserId) -> Result<bool, AppError> {
+        Ok(self.two_factor.list(user).await?.iter().any(|t| t.enabled))
+    }
+
+    /// For the Kemlock API when a two-step method is turned on; `had_step` is whether the account
+    /// had one on before. The first method replaces whatever code the account has: one made while
+    /// no method was on (the account's owner can ask for one with only the master password) would
+    /// otherwise survive into the new setup as a proof that needs no second step. A further
+    /// method keeps the code, as [`RecoveryCodes::ensure`] does. The Bitwarden API calls `ensure`,
+    /// because Vaultwarden's `generate_recover_code` keeps an existing code.
+    pub async fn ensure_for_first_step(
+        &self,
+        user: UserId,
+        had_step: bool,
+    ) -> Result<(), AppError> {
+        if !had_step {
+            self.recovery.remove_recovery_code(user).await?;
+        }
+        self.ensure(user).await
+    }
+
     /// The account's code, or `None` when it has none (no method was ever turned on, or the code
     /// was spent).
     pub async fn show(&self, user: UserId) -> Result<Option<String>, AppError> {

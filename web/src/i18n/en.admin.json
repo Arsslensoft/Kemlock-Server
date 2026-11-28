@@ -154,6 +154,8 @@
   "admin.events.action.recoveryKitRegenerated": "Made a new recovery kit",
   "admin.events.action.recoveryKitRemoved": "Removed the recovery kit",
   "admin.events.action.twoStepAdded": "Added a two-step login method",
+  "admin.events.action.recoveryCodeMade": "Made the two-step recovery code",
+  "admin.events.action.recoveryCodeShown": "Showed the two-step recovery code",
   "admin.events.action.twoStepRemoved": "Removed a two-step login method",
   "admin.events.action.nameChanged": "Changed the account's name",
   "admin.events.action.passwordChanged": "Changed the master password",

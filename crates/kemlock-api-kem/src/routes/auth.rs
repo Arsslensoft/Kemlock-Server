@@ -433,11 +433,15 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             request.proof.as_ref(),
         )
         .await?;
+        let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
         api.confirm_totp()
             .execute(authed.actor.user, &request.code)
             .await?;
-        // The first second step an account turns on gives it a recovery code, as in Vaultwarden.
-        api.recovery_codes().ensure(authed.actor.user).await?;
+        // The first second step an account turns on gives it a recovery code, as in Vaultwarden;
+        // a code made before then (with the master password alone) is replaced.
+        api.recovery_codes()
+            .ensure_for_first_step(authed.actor.user, had_step)
+            .await?;
         super::two_step::announce_change(&api, &authed, "totp", true).await;
         Ok(StatusCode::NO_CONTENT)
     }
@@ -504,10 +508,18 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         )
         .await?;
         let mut code = api.recovery_codes().show(authed.actor.user).await?;
+        let mut action = "account.recovery_code_shown";
         if code.is_none() {
             api.recovery_codes().ensure(authed.actor.user).await?;
             code = api.recovery_codes().show(authed.actor.user).await?;
+            action = "account.recovery_code_made";
         }
+        // The code is a proof that works without the owner's second step, so a read of it is on
+        // the log. There is no mail for it: the two-step-changed notice is about a method being
+        // turned on or off.
+        api.sessions()
+            .record(action, authed.actor.user, Some(authed.actor.device))
+            .await;
         Ok(Json(RecoveryCodeResponse { code }))
     }
 }
