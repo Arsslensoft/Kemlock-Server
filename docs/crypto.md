@@ -309,7 +309,8 @@ security key or passkey as `{"webauthn": ...}`, to the options of
 `POST /kem/v1/account/two-factor/proof/webauthn/options`; the challenge is single use and lasts two minutes;
 or the master password as `{"password": {"loginState": ..., "finalization": ...}}`, the last two
 messages of a fresh OPAQUE login, which is how an account on a server with no mail and with no
-authenticator app or key proves it, as Bitwarden and Vaultwarden take the master password):
+second step proves it, as Bitwarden and Vaultwarden take the master password; with a second step
+on it is refused, so a session and a password alone can't take a step off):
 
 | Route | |
 |---|---|
