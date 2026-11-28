@@ -614,7 +614,7 @@ where
         reauthenticate(api, authed, &account, login_state, finalization).await?;
     }
     if let Some(proof) = gate.proof {
-        require_proof_via_api(api, authed.actor.user, proof, !gate.passwordless).await?;
+        require_proof_via_api(api, authed, authed.actor.user, proof, !gate.passwordless).await?;
     }
     Ok(())
 }

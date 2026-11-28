@@ -433,7 +433,10 @@ where
         return Ok(None);
     }
     match given.filter(|proof| !proof.is_blank()) {
-        Some(proof) => Ok(Some(proof)),
+        Some(proof) => {
+            super::two_step::refuse_password_proof(proof)?;
+            Ok(Some(proof))
+        }
         None => Err(AppError::Invalid(
             "a fresh proof of the second step is needed beside the password",
         )
@@ -549,7 +552,7 @@ where
     // With a second step on, the password alone is not enough: a stolen session and a guessed
     // password must not change it.
     if let Some(proof) = proof {
-        require_proof_via_api(&api, user, proof, true).await?;
+        require_proof_via_api(&api, &authed, user, proof, true).await?;
     }
     let changed = credentials
         .change_password(user, new, &ticket, &authed.jkt, request.sign_out_others)
@@ -614,7 +617,7 @@ where
     )
     .await?;
     if let Some(proof) = proof {
-        require_proof_via_api(&api, user, proof, true).await?;
+        require_proof_via_api(&api, &authed, user, proof, true).await?;
     }
     let asked = changes
         .request(user, &request.email, new, &ticket, &authed.jkt)

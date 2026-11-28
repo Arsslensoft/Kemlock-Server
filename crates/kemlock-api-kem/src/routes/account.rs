@@ -189,6 +189,9 @@ where
         .iter()
         .any(|row| row.enabled);
     let proof = request.proof.as_ref().filter(|p| !p.is_blank());
+    if let Some(proof) = proof {
+        super::two_step::refuse_password_proof(proof)?;
+    }
     if second_step && proof.is_none() {
         return Err(AppError::Invalid(
             "a fresh proof is needed beside the password to erase an account with a second step",
@@ -204,7 +207,7 @@ where
     )
     .await?;
     if let (true, Some(proof)) = (second_step, proof) {
-        require_proof_via_api(api, user.id, proof, true).await?;
+        require_proof_via_api(api, &caller.0, user.id, proof, true).await?;
     }
 
     let outcome = EraseAccount {

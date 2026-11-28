@@ -427,6 +427,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         // Beside another second step that is on, the recovery code proves it is the owner.
         super::two_step::require_proof_to_add_via_api(
             &api,
+            &authed,
             authed.actor.user,
             Some(kemlock_app::ports::TwoFactorMethod::Totp),
             request.proof.as_ref(),
@@ -443,8 +444,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
 
     /// `POST /kem/v1/account/two-factor/recovery-code`: the account's recovery code, for a signed-in
     /// device that proves it is the owner with a fresh proof that is not the recovery code (it
-    /// proves removals and additions, so a session alone must not be able to read it). The
-    /// Bitwarden API shows the same code for the master password.
+    /// proves removals and additions, so a session alone must not be able to read it): a code, a
+    /// security key's answer or the master password, which is how an account with no mail and no
+    /// second step proves it. An account with no code gets one made after the proof checks, so an
+    /// owner can always have one, as Bitwarden lets them. The Bitwarden API shows the same code
+    /// for the master password.
     pub(crate) async fn handle_recovery_code(
         State(api): State<Self>,
         authed: Authed,
@@ -462,15 +466,17 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             &format!("recovery-code:{}", authed.actor.user),
             now,
         )?;
-        let code = api.recovery_codes().show(authed.actor.user).await?;
-        // Nothing to give away without a code.
-        if code.is_some() {
-            super::two_step::require_proof_for_recovery_code(
-                &api,
-                authed.actor.user,
-                request.proof.as_ref(),
-            )
-            .await?;
+        super::two_step::require_proof_for_recovery_code(
+            &api,
+            &authed,
+            authed.actor.user,
+            request.proof.as_ref(),
+        )
+        .await?;
+        let mut code = api.recovery_codes().show(authed.actor.user).await?;
+        if code.is_none() {
+            api.recovery_codes().ensure(authed.actor.user).await?;
+            code = api.recovery_codes().show(authed.actor.user).await?;
         }
         Ok(Json(RecoveryCodeResponse { code }))
     }

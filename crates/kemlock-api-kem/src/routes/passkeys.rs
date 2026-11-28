@@ -25,7 +25,9 @@ use super::new_device::announce;
 use super::two_step::{
     ProofRequest, announce_change, proof_steps, require_proof, require_proof_to_add,
 };
-use crate::dto::{DeviceDto, FreshProof, KeyAssertion, TokenResponse, decode};
+use crate::dto::{
+    DeviceDto, FreshProof, KeyAssertion, PasswordAnswer, PasswordProof, TokenResponse, decode,
+};
 use crate::extract::{Authed, Body, DPOP_NONCE, Proof};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
@@ -566,6 +568,7 @@ where
     // authenticator is. The proof is spent here, last before the change.
     require_proof_to_add(
         &api,
+        &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         None,
@@ -715,6 +718,7 @@ where
     let credential = credential_bytes(&request.credential)?;
     require_proof_to_add(
         &api,
+        &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         None,
@@ -771,6 +775,7 @@ where
     let request: ProofRequest = body.json()?;
     require_proof(
         &api,
+        &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         &request.proof,
@@ -1288,6 +1293,8 @@ fn doc_key_step() {}
         ProofRequest,
         FreshProof,
         KeyAssertion,
+        PasswordProof,
+        PasswordAnswer,
         KeyStepOptionsRequest,
         RequestOptionsResponse,
         KeyStepRequest,

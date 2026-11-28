@@ -541,12 +541,14 @@ const PROOF_NEEDED: &str = "a fresh proof is needed to add a second step beside 
 
 /// What lets a method be turned on. With no method on, a session alone may add the first step.
 /// With one or more on, the request must carry a fresh proof, the one a removal takes (a mailed
-/// code, a current code of the authenticator app, or the recovery code), so a stolen session
+/// code, a current code of the authenticator app, the recovery code, a security key's answer or the
+/// master password), so a stolen session
 /// can't add a step it controls beside the owner's. `own`, when it is on, is refused first (409).
 ///
 /// Call it after the request is checked and last before the change: a proof is spent here.
 pub(crate) async fn require_proof_to_add<S, P, K, R>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     own: Option<TwoFactorMethod>,
@@ -568,7 +570,7 @@ where
     let proof = proof
         .filter(|p| !p.is_blank())
         .ok_or(AppError::Invalid(PROOF_NEEDED))?;
-    require_proof(api, steps, user, proof).await
+    require_proof(api, authed, steps, user, proof).await
 }
 
 /// How a route on the main router checks a mailed proof: [`two_step_router`] registers the store of
@@ -576,6 +578,7 @@ where
 pub(crate) trait MailedProof: std::fmt::Debug + Send + Sync {
     fn check(
         &self,
+        authed: Authed,
         user: kemlock_domain::UserId,
         proof: FreshProof,
         recovery: bool,
@@ -637,6 +640,48 @@ where
     }
 }
 
+/// Checks the master password as a proof: the end of a fresh OPAQUE login, as erasing the account
+/// takes it. The login state is spent and a wrong password counts against the account, from this
+/// address, like a wrong sign-in does.
+async fn check_password<S, P, K>(
+    api: &Api<S, P, K>,
+    authed: &Authed,
+    user: kemlock_domain::UserId,
+    proof: &crate::dto::PasswordProof,
+) -> Result<(), Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    let account = api
+        .store
+        .by_id(user)
+        .await
+        .map_err(AppError::from)?
+        .ok_or(AppError::Unauthorized)?;
+    super::reauth::reauthenticate(
+        api,
+        authed,
+        &account,
+        &proof.password.login_state,
+        &proof.password.finalization,
+    )
+    .await
+}
+
+/// For a route that asks the password beside a proof of the second step: the password can't be
+/// that proof, or the second step would prove nothing.
+pub(crate) fn refuse_password_proof(proof: &FreshProof) -> Result<(), Problem> {
+    if matches!(proof, FreshProof::Password(_)) {
+        return Err(AppError::Invalid(
+            "the password is asked already: the proof must be of the second step",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 struct Mailed<S, P, K, R> {
     api: std::sync::Weak<crate::state::Inner<S, P, K>>,
     challenges: R,
@@ -657,6 +702,7 @@ where
 {
     fn check(
         &self,
+        authed: Authed,
         user: kemlock_domain::UserId,
         proof: FreshProof,
         recovery: bool,
@@ -666,7 +712,7 @@ where
                 return Err(AppError::Unauthorized.into());
             };
             let steps = proof_steps(&api, self.challenges.clone());
-            check_proof(&api, &steps, user, &proof, recovery).await
+            check_proof(&api, &authed, &steps, user, &proof, recovery).await
         })
     }
 }
@@ -676,6 +722,7 @@ where
 /// recovery code, when `recovery`) proves it.
 pub(crate) async fn require_proof_via_api<S, P, K>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     user: kemlock_domain::UserId,
     proof: &FreshProof,
     recovery: bool,
@@ -686,11 +733,14 @@ where
     K: TokenSigner + Clone + 'static,
 {
     if let Some(mailed) = api.proofs.get() {
-        return mailed.check(user, proof.clone(), recovery).await;
+        return mailed
+            .check(authed.clone(), user, proof.clone(), recovery)
+            .await;
     }
     let proof = match proof {
         FreshProof::Code(code) => code.as_str(),
         FreshProof::Assertion(assertion) => return check_assertion(api, user, assertion).await,
+        FreshProof::Password(password) => return check_password(api, authed, user, password).await,
     };
     // Reserved before the code is looked at; only a right code gives the attempt back.
     attempts::reserve_step_up(api, user, api.now()).await?;
@@ -704,6 +754,7 @@ where
 /// [`require_proof_to_add`] for the authenticator app, which is confirmed on the main router.
 pub(crate) async fn require_proof_to_add_via_api<S, P, K>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     user: kemlock_domain::UserId,
     own: Option<TwoFactorMethod>,
     proof: Option<&FreshProof>,
@@ -723,12 +774,14 @@ where
     let proof = proof
         .filter(|p| !p.is_blank())
         .ok_or(AppError::Invalid(PROOF_NEEDED))?;
-    require_proof_via_api(api, user, proof, true).await
+    require_proof_via_api(api, authed, user, proof, true).await
 }
 
-/// Showing the recovery code takes a proof that is not the recovery code.
+/// Showing the recovery code takes a proof that is not the recovery code: a code of the
+/// authenticator app or mailed, a security key's answer, or the master password.
 pub(crate) async fn require_proof_for_recovery_code<S, P, K>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     user: kemlock_domain::UserId,
     proof: Option<&FreshProof>,
 ) -> Result<(), Problem>
@@ -740,7 +793,7 @@ where
     let proof = proof.filter(|p| !p.is_blank()).ok_or(AppError::Invalid(
         "a fresh proof is needed to show the recovery code",
     ))?;
-    require_proof_via_api(api, user, proof, false).await
+    require_proof_via_api(api, authed, user, proof, false).await
 }
 
 fn limit_setup<S, P, K>(api: &Api<S, P, K>, authed: &Authed, what: &str) -> Result<(), Problem>
@@ -765,8 +818,10 @@ where
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ProofRequest {
     /// The code that was mailed (it works once), a current code of the authenticator app, the
-    /// recovery code where the route takes it, or `{"webauthn": ...}`, the answer of a security key
-    /// or passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`.
+    /// recovery code where the route takes it, `{"webauthn": ...}`, the answer of a security key
+    /// or passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`, or
+    /// `{"password": {"loginState": ..., "finalization": ...}}`, the master password as the end of
+    /// a fresh OPAQUE login.
     pub(crate) proof: FreshProof,
 }
 
@@ -858,6 +913,7 @@ where
 /// Checks the proof, and uses a mailed code up. A wrong proof counts against the account.
 pub(crate) async fn require_proof<S, P, K, R>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     proof: &FreshProof,
@@ -868,12 +924,13 @@ where
     K: TokenSigner + Clone + 'static,
     R: ChallengeRepo + Clone + 'static,
 {
-    check_proof(api, steps, user, proof, true).await
+    check_proof(api, authed, steps, user, proof, true).await
 }
 
 /// [`require_proof`], with the recovery code accepted or not (`recovery`).
 async fn check_proof<S, P, K, R>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     proof: &FreshProof,
@@ -888,6 +945,7 @@ where
     let code = match proof {
         FreshProof::Code(code) => code.trim(),
         FreshProof::Assertion(assertion) => return check_assertion(api, user, assertion).await,
+        FreshProof::Password(password) => return check_password(api, authed, user, password).await,
     };
     // Reserved before the code is looked at; only a right code gives the attempt back.
     attempts::reserve_step_up(api, user, api.now()).await?;
@@ -1066,6 +1124,7 @@ where
         .await?;
     if let Err(refused) = require_proof_to_add(
         &api,
+        &authed,
         &steps,
         authed.actor.user,
         Some(TwoFactorMethod::Email),
@@ -1099,6 +1158,7 @@ where
     let request: ProofRequest = body.json()?;
     require_proof(
         &api,
+        &authed,
         &two_step_of(&api, &runtime),
         authed.actor.user,
         &request.proof,
@@ -1134,6 +1194,7 @@ where
     let checked = steps.yubikey_check(&request.otps, request.nfc).await?;
     require_proof_to_add(
         &api,
+        &authed,
         &steps,
         authed.actor.user,
         Some(TwoFactorMethod::YubiKey),
@@ -1166,6 +1227,7 @@ where
     let request: ProofRequest = body.json()?;
     require_proof(
         &api,
+        &authed,
         &two_step_of(&api, &runtime),
         authed.actor.user,
         &request.proof,
@@ -1207,6 +1269,7 @@ where
     let plain = steps.duo_check(custom.as_ref()).await?;
     require_proof_to_add(
         &api,
+        &authed,
         &steps,
         authed.actor.user,
         Some(TwoFactorMethod::Duo),
@@ -1245,6 +1308,7 @@ where
     let request: ProofRequest = body.json()?;
     require_proof(
         &api,
+        &authed,
         &two_step_of(&api, &runtime),
         authed.actor.user,
         &request.proof,
@@ -1582,6 +1646,8 @@ fn doc_duo_off() {}
         ProofRequest,
         crate::dto::FreshProof,
         crate::dto::KeyAssertion,
+        crate::dto::PasswordProof,
+        crate::dto::PasswordAnswer,
         YubikeyShown,
         DuoShown,
         EmailBeginRequest,
