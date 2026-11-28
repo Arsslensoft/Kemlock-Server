@@ -34,7 +34,9 @@ pub use duo::DuoStatus;
 pub use email::EmailChecked;
 pub use ports::{Duo, DuoError, DuoPrompt, NoDuo, NoYubico, TwoStepSettings, Yubico, YubicoError};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
-pub use recovery::{PURPOSE_LEGACY_RECOVERY, PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes};
+pub use recovery::{
+    PURPOSE_LEGACY_RECOVERY, PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code,
+};
 pub use step::{RecoverySignIn, TwoStepInput, TwoStepSignIn};
 
 use crate::error::AppError;

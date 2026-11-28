@@ -87,40 +87,61 @@ where
     /// The account's code, or `None` when it has none (no method was ever turned on, or the code
     /// was spent).
     pub async fn show(&self, user: UserId) -> Result<Option<String>, AppError> {
-        let (sealed, purpose) = match self.recovery.recovery_code(user).await? {
-            Some(sealed) => (sealed, PURPOSE_RECOVERY),
-            None => match self.recovery.legacy_recovery_code(user).await? {
-                Some(sealed) => (sealed, PURPOSE_LEGACY_RECOVERY),
-                None => return Ok(None),
-            },
-        };
-        let plain = open_bound(&self.seal, purpose, user, &sealed)
-            .map_err(|_| AppError::Store("a stored recovery code doesn't open".to_owned()))?
-            .value;
-        String::from_utf8(plain.as_slice().to_vec())
-            .map(Some)
-            .map_err(|_| AppError::Store("a stored recovery code isn't text".to_owned()))
+        show_code(&self.recovery, &self.seal, user).await
     }
 
     /// Spends the code: when `code` is the account's, every two-step method is removed and the
     /// code with them (the next method turned on makes a new one). Wrong, or already spent, is
     /// `Unauthorized`.
     pub async fn recover(&self, user: UserId, code: &str) -> Result<(), AppError> {
-        // Like Vaultwarden: spaces and case don't matter.
-        let entered = code.replace(' ', "").trim().to_lowercase();
-        let Some(held) = self.show(user).await? else {
-            return Err(AppError::Unauthorized);
-        };
-        if !same(&entered, &held.to_lowercase()) {
-            return Err(AppError::Unauthorized);
-        }
-        // The removal is the claim: of two entries of the same code, one gets it.
-        if !self.recovery.remove_recovery_code(user).await? {
-            return Err(AppError::Unauthorized);
-        }
-        for factor in self.two_factor.list(user).await? {
-            self.two_factor.remove(user, factor.method).await?;
-        }
-        Ok(())
+        spend_code(&self.recovery, &self.two_factor, &self.seal, user, code).await
     }
+}
+
+/// The account's code, or `None` when it has none.
+async fn show_code<R: RecoveryCodeRepo, S: SecretSeal>(
+    recovery: &R,
+    seal: &S,
+    user: UserId,
+) -> Result<Option<String>, AppError> {
+    let (sealed, purpose) = match recovery.recovery_code(user).await? {
+        Some(sealed) => (sealed, PURPOSE_RECOVERY),
+        None => match recovery.legacy_recovery_code(user).await? {
+            Some(sealed) => (sealed, PURPOSE_LEGACY_RECOVERY),
+            None => return Ok(None),
+        },
+    };
+    let plain = open_bound(seal, purpose, user, &sealed)
+        .map_err(|_| AppError::Store("a stored recovery code doesn't open".to_owned()))?
+        .value;
+    String::from_utf8(plain.as_slice().to_vec())
+        .map(Some)
+        .map_err(|_| AppError::Store("a stored recovery code isn't text".to_owned()))
+}
+
+/// Spends the account's code: see [`RecoveryCodes::recover`]. Other use cases that take the code
+/// (the Compatible enrolment) call it with their own ports.
+pub async fn spend_code<R: RecoveryCodeRepo, F: TwoFactorRepo, S: SecretSeal>(
+    recovery: &R,
+    two_factor: &F,
+    seal: &S,
+    user: UserId,
+    code: &str,
+) -> Result<(), AppError> {
+    // Like Vaultwarden: spaces and case don't matter.
+    let entered = code.replace(' ', "").trim().to_lowercase();
+    let Some(held) = show_code(recovery, seal, user).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if !same(&entered, &held.to_lowercase()) {
+        return Err(AppError::Unauthorized);
+    }
+    // The removal is the claim: of two entries of the same code, one gets it.
+    if !recovery.remove_recovery_code(user).await? {
+        return Err(AppError::Unauthorized);
+    }
+    for factor in two_factor.list(user).await? {
+        two_factor.remove(user, factor.method).await?;
+    }
+    Ok(())
 }
