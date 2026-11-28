@@ -81,7 +81,7 @@ impl<R> std::fmt::Debug for TwoStepRuntime<R> {
 pub(crate) struct StepChallengeRequest {
     /// The sealed challenge the password step answered with.
     pub(crate) challenge: String,
-    /// The client's kind, which Duo's redirect page needs: `web` (the default), `b.any(|row| row.enabled)ser`,
+    /// The client's kind, which Duo's redirect page needs: `web` (the default), `browser`,
     /// `desktop`, `mobile` or `cli`. Send the same when the prompt is answered.
     pub(crate) client: Option<String>,
 }

@@ -5931,7 +5931,7 @@
             "type": "string"
           },
           "client": {
-            "description": "The client's kind, which Duo's redirect page needs: `web` (the default), `b.any(|row| row.enabled)ser`,\n`desktop`, `mobile` or `cli`. Send the same when the prompt is answered.",
+            "description": "The client's kind, which Duo's redirect page needs: `web` (the default), `browser`,\n`desktop`, `mobile` or `cli`. Send the same when the prompt is answered.",
             "type": [
               "string",
               "null"
