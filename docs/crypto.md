@@ -125,7 +125,8 @@ the mail client. Every change that writes also needs the password again, as eras
 wrong password counts against the account like a wrong sign-in. With a second step on, a fresh
 proof of it is asked beside the password, exactly as erasing the account asks it: `proof` is the code mailed by
 `POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, the recovery code,
-or a security key's or passkey's answer as `{"webauthn": …}`, and works once. The profile says
+or a security key's or passkey's answer as `{"webauthn": …}`, and works once. The master password
+is not that proof here, since it is asked already. The profile says
 whether one is on (`twoStep`). A request with a second step on and no proof is refused with
 `400 invalid-request` before the login state is spent; the proof is checked once the password is. A
 stolen session and a guessed password are therefore not enough to take the account's password or
@@ -303,9 +304,12 @@ Regenerating makes a new kit id and key and replaces the stored wrap, so every o
 working. Pieces are not recoverable: lose 2 of 3 and the kit is gone; make a new one while signed in.
 
 The routes (all need a session; the changes need a fresh proof, as turning a second step off does: the
-code of `POST /kem/v1/account/two-factor/proof`, a current authenticator code, or the answer of a
+code of `POST /kem/v1/account/two-factor/proof`, a current authenticator code, the answer of a
 security key or passkey as `{"webauthn": ...}`, to the options of
-`POST /kem/v1/account/two-factor/proof/webauthn/options`; the challenge is single use and lasts two minutes):
+`POST /kem/v1/account/two-factor/proof/webauthn/options`; the challenge is single use and lasts two minutes;
+or the master password as `{"password": {"loginState": ..., "finalization": ...}}`, the last two
+messages of a fresh OPAQUE login, which is how an account on a server with no mail and with no
+authenticator app or key proves it, as Bitwarden and Vaultwarden take the master password):
 
 | Route | |
 |---|---|
