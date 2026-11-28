@@ -638,6 +638,7 @@ async fn the_routes_are_in_the_openapi_document() {
         assert!(doc["paths"][path]["post"].is_object(), "{path}");
     }
     assert!(doc["paths"]["/kem/v1/account/two-step"]["get"].is_object());
+    assert!(doc["paths"]["/kem/v1/account/two-factor/totp"]["delete"].is_object());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1385,4 +1386,70 @@ async fn an_authenticator_app_is_added_beside_another_step_with_a_mailed_proof()
         "{:?}",
         listed.json()
     );
+}
+
+#[tokio::test]
+async fn the_authenticator_app_is_turned_off_with_a_proof() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let totp = format!("{FACTOR}/totp");
+
+    // Nothing to turn off is a 404, before a proof is asked.
+    let none = rig
+        .authed(&device, "DELETE", &totp, token, Some(json!({"proof": "000000"})))
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND, "{:?}", none.json());
+
+    let enrol = rig.authed(&device, "POST", &totp, token, None).await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let on = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{totp}/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+        )
+        .await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
+
+    // A wrong proof leaves it on.
+    let wrong = rig
+        .authed(&device, "DELETE", &totp, token, Some(json!({"proof": "not-a-code"})))
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    let listed = rig
+        .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
+        .await;
+    assert!(listed.json()["methods"]
+        .as_array()
+        .is_some_and(|m| m.iter().any(|e| e["method"] == "totp")));
+
+    // A mailed code is the proof; the row goes, the change is recorded and announced.
+    let asked = rig
+        .authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
+        .await;
+    assert_eq!(asked.status, StatusCode::NO_CONTENT);
+    let off = rig
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": rig.mailbox.last_proof()})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.json());
+    let listed = rig
+        .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
+        .await;
+    assert!(!listed.json()["methods"]
+        .as_array()
+        .is_some_and(|m| m.iter().any(|e| e["method"] == "totp")));
+    assert!(rig.actions().contains(&"account.two_step_removed"));
+    assert!(rig.mailbox.changes().contains(&("totp", false)));
 }

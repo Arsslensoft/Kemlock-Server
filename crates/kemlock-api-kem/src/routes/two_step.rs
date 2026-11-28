@@ -1601,6 +1601,19 @@ fn doc_yubikey_set() {}
 fn doc_yubikey_off() {}
 
 #[utoipa::path(
+    delete, path = "/kem/v1/account/two-factor/totp", tag = "account",
+    security(("dpop" = [])),
+    request_body = ProofRequest,
+    responses(
+        (status = 204, description = "The authenticator app is off"),
+        (status = 400, description = "The fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "The authenticator app is not on", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_totp_off() {}
+
+#[utoipa::path(
     put, path = "/kem/v1/account/two-factor/duo", tag = "account",
     security(("dpop" = [])),
     request_body = DuoSetRequest,
@@ -1641,6 +1654,7 @@ fn doc_duo_off() {}
         doc_email_off,
         doc_yubikey_set,
         doc_yubikey_off,
+        doc_totp_off,
         doc_duo_set,
         doc_duo_off
     ),
