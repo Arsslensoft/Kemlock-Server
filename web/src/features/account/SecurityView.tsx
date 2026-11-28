@@ -17,6 +17,7 @@ import { RecoveryKitCard, type RecoveryKitProps } from './RecoveryKitCard';
 import { RotateKeysCard, type RotateKeysProps } from './RotateKeysCard';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
 import { ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
+import { ProofHint } from './proofMail';
 import type { Described } from './errors';
 
 export interface TotpState {
@@ -198,7 +199,7 @@ export function SecurityView({
                     <p>{t(totpError.id, totpError.values)}</p>
                   </Notice>
                 ) : null}
-                <p className="hint">{t('security.totp.offProof')}</p>
+                <ProofHint sent="security.totp.offProof" />
                 <ProofInput value={offProof} onChange={setOffProof} keyProof={secondSteps?.keyProof} busy={busy} />
                 <div className="actions">
                   <Button type="submit" variant="danger" isDisabled={busy || proofBlank(offProof)}>
@@ -246,7 +247,7 @@ export function SecurityView({
                 <p className="hint">{t('twoStep.keepApp')}</p>
                 {othersOn ? (
                   <>
-                    <p className="hint">{t('security.totp.proof')}</p>
+                    <ProofHint sent="security.totp.proof" />
                     <ProofInput
                       label={t('security.totp.recovery')}
                       value={recovery}

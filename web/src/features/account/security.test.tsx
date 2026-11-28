@@ -9,6 +9,7 @@ import { makeBundleB64 } from '@/test/bundles';
 import { fakeSharingCrypto } from '@/test/fake-space-crypto';
 import type { EmergencyCardProps } from './EmergencyCard';
 import { bundleIsGranteesOwn, confirmEmergencyContact, daysLeft, groupSecret } from './emergencyModel';
+import { ProofMailProvider } from './proofMail';
 import { SecurityView, type SecurityViewProps } from './SecurityView';
 
 const GRANTOR = '70000000-0000-4000-8000-000000000001';
@@ -66,7 +67,7 @@ function emergencyProps(over: Partial<EmergencyCardProps> = {}): EmergencyCardPr
   };
 }
 
-function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<EmergencyCardProps> = {}) {
+function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<EmergencyCardProps> = {}, mail = true) {
   const props: SecurityViewProps = {
     email: 'sam@example.co',
     host: 'vault.example.org',
@@ -79,7 +80,11 @@ function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<Emer
     emergency: emergencyProps(emergency),
     ...over,
   };
-  renderWithIntl(<SecurityView {...props} />);
+  renderWithIntl(
+    <ProofMailProvider value={mail}>
+      <SecurityView {...props} />
+    </ProofMailProvider>,
+  );
   return props;
 }
 
@@ -229,6 +234,34 @@ describe('SecurityView', () => {
     await user.type(screen.getByLabelText('The code from the email'), ' 123456 ');
     await user.click(screen.getByRole('button', { name: 'Turn it off' }));
     await vi.waitFor(() => expect(onTurnOffTotp).toHaveBeenCalledWith('123456'));
+  });
+
+  it('says a code was mailed to turn the app off only where the server mails', async () => {
+    const onTurnOffTotp = vi.fn(async () => true);
+    security({ methods: ['totp'], onTurnOffTotp });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(screen.getByText(/we mailed a code to your address/)).toBeInTheDocument();
+  });
+
+  it('does not claim a mailed code to turn the app off where the server sends no mail', async () => {
+    const onTurnOffTotp = vi.fn(async () => true);
+    security({ methods: ['totp'], onTurnOffTotp }, {}, false);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(screen.queryByText(/we mailed a code/)).not.toBeInTheDocument();
+    expect(screen.getByText(/This server doesn't send mail/)).toBeInTheDocument();
+  });
+
+  it('does not claim a mailed code to add the app beside another step where the server sends no mail', () => {
+    const totp = { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x?secret=KQ7M4XZPABCD' } };
+    security({ methods: ['email'], totp }, {}, false);
+    expect(screen.queryByText(/We mailed one to your address/)).not.toBeInTheDocument();
+    expect(screen.getByText(/This server doesn't send mail/)).toBeInTheDocument();
+  });
+
+  it('says a code was mailed to add the app beside another step where the server mails', () => {
+    const totp = { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x?secret=KQ7M4XZPABCD' } };
+    security({ methods: ['email'], totp });
+    expect(screen.getByText(/We mailed one to your address/)).toBeInTheDocument();
   });
 });
 
