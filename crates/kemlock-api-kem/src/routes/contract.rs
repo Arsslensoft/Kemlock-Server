@@ -155,10 +155,10 @@ pub(crate) struct BitwardenStartResponse {
     /// Sealed state: send it back unread with the last message. Valid for 5 minutes and for the
     /// DPoP key that asked.
     pub(crate) ticket: String,
-    /// The second-step methods whose code `finish` takes: `"totp"`, when the account has the
-    /// authenticator app. With any, `finish` needs `twoFactorCode`. An account with another method
-    /// on (an emailed code, a security key) has none listed, and `finish` still needs its
-    /// recovery code as `twoFactorCode`, which switches its methods off.
+    /// What `finish` takes as `twoFactorCode`: `"totp"` when the account has the authenticator app
+    /// (its current code), and `"recovery"` whenever the account has any second step on (its
+    /// recovery code, which switches its methods off). An empty list means no code is needed. An
+    /// account with only an emailed code or a security key lists just `"recovery"`.
     pub(crate) two_factor: Vec<String>,
 }
 
@@ -416,6 +416,7 @@ where
                 .two_factor
                 .into_iter()
                 .map(|m| method_name(m).to_owned())
+                .chain(started.recovery.then(|| "recovery".to_owned()))
                 .collect(),
         }))
     }

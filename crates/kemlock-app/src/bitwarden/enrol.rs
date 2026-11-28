@@ -81,9 +81,11 @@ pub struct EnrolStarted {
     /// The sealed ticket to send back with the last message.
     pub ticket: Vec<u8>,
     /// The second-step methods whose code `finish` takes (the authenticator app), when the account
-    /// has them. The account's recovery code is taken in their place and is not listed. `finish`
-    /// needs a code whenever the account has any method on, listed or not.
+    /// has them.
     pub two_factor: Vec<TwoFactorMethod>,
+    /// Whether `finish` takes the account's recovery code: true whenever the account has any method
+    /// on, so a client that sees it sends a code even when no method above is one it can answer.
+    pub recovery: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,13 +188,14 @@ where
             user: user.id,
             jkt: input.jkt,
         };
-        let methods = self.two_step_methods(user.id).await?;
+        let (methods, recovery) = self.two_step_methods(user.id).await?;
         Ok(EnrolStarted {
             user: user.id,
             key: account.akey,
             response,
             ticket: self.seal.seal(PURPOSE_BW_ENROL, &ticket.encode()),
             two_factor: methods,
+            recovery,
         })
     }
 
@@ -291,15 +294,25 @@ where
         Ok((user, account))
     }
 
-    async fn two_step_methods(&self, user: UserId) -> Result<Vec<TwoFactorMethod>, AppError> {
-        Ok(self
+    /// What `finish` takes: the authenticator app when it is on, and the recovery code when any
+    /// method is.
+    async fn two_step_methods(
+        &self,
+        user: UserId,
+    ) -> Result<(Vec<TwoFactorMethod>, bool), AppError> {
+        let enabled: Vec<_> = self
             .two_factor
             .list(user)
             .await?
             .into_iter()
-            .filter(|t| t.enabled && t.method == TwoFactorMethod::Totp)
+            .filter(|t| t.enabled)
+            .collect();
+        let methods = enabled
+            .iter()
+            .filter(|t| t.method == TwoFactorMethod::Totp)
             .map(|t| t.method)
-            .collect())
+            .collect();
+        Ok((methods, !enabled.is_empty()))
     }
 
     /// An account with a two-step method on needs a code: its authenticator app's current code, or

@@ -853,6 +853,7 @@ async fn an_account_with_an_authenticator_needs_a_current_code() {
         .await
         .expect("the hash is right");
     assert_eq!(started.two_factor, vec![TwoFactorMethod::Totp]);
+    assert!(started.recovery);
 
     // The upload doesn't matter until the code is right.
     let upload = vec![0u8; 8];
@@ -937,7 +938,7 @@ async fn with_method_and_recovery_code(
 }
 
 #[tokio::test]
-async fn the_start_answer_lists_only_what_finish_takes() {
+async fn the_start_answer_lists_what_finish_takes() {
     let (world, user) = compatible_world().await;
     with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
     let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
@@ -947,8 +948,24 @@ async fn the_start_answer_lists_only_what_finish_takes() {
         .start(start_input(BW_HASH, request))
         .await
         .expect("the hash is right");
-    // An emailed code isn't taken here, so it isn't offered.
+    // An emailed code isn't taken here, so it isn't offered; the recovery code is, so the client
+    // knows to send one.
     assert!(started.two_factor.is_empty());
+    assert!(started.recovery);
+}
+
+#[tokio::test]
+async fn the_start_answer_asks_for_no_code_of_an_account_without_a_step() {
+    let (world, _user) = compatible_world().await;
+    let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
+        .expect("client start")
+        .1;
+    let started = enrol(&world)
+        .start(start_input(BW_HASH, request))
+        .await
+        .expect("the hash is right");
+    assert!(started.two_factor.is_empty());
+    assert!(!started.recovery);
 }
 
 #[tokio::test]

@@ -426,7 +426,7 @@
             "type": "string"
           },
           "twoFactor": {
-            "description": "The second-step methods whose code `finish` takes: `\"totp\"`, when the account has the\nauthenticator app. With any, `finish` needs `twoFactorCode`. An account with another method\non (an emailed code, a security key) has none listed, and `finish` still needs its\nrecovery code as `twoFactorCode`, which switches its methods off.",
+            "description": "What `finish` takes as `twoFactorCode`: `\"totp\"` when the account has the authenticator app\n(its current code), and `\"recovery\"` whenever the account has any second step on (its\nrecovery code, which switches its methods off). An empty list means no code is needed. An\naccount with only an emailed code or a security key lists just `\"recovery\"`.",
             "items": {
               "type": "string"
             },
