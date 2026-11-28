@@ -464,7 +464,11 @@ where
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let view = profile(&api, &repos).show(authed.actor.user).await?;
     let two_step = second_step_on(&api, authed.actor.user).await?;
-    Ok(Json(ProfileDto::of(&view, two_step, api.hub.notices().mails())))
+    Ok(Json(ProfileDto::of(
+        &view,
+        two_step,
+        api.hub.notices().mails(),
+    )))
 }
 
 async fn handle_rename<S, P, K, R>(
@@ -493,7 +497,11 @@ where
     )
     .await;
     let two_step = second_step_on(&api, authed.actor.user).await?;
-    Ok(Json(ProfileDto::of(&view, two_step, api.hub.notices().mails())))
+    Ok(Json(ProfileDto::of(
+        &view,
+        two_step,
+        api.hub.notices().mails(),
+    )))
 }
 
 async fn handle_credentials_start<S, P, K, R>(

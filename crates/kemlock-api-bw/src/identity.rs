@@ -1345,7 +1345,7 @@ pub(crate) async fn send_email_login<S: BwStore>(
     master_password_hash: Option<&str>,
 ) -> BwResult<()> {
     check_login_limit(app, ip)?;
-    if !app.two_step.email_on() {
+    if !app.two_step.settings.email_offered() {
         return Err(BwError::msg("Email 2FA is disabled"));
     }
     let email = email.filter(|e| !e.is_empty());

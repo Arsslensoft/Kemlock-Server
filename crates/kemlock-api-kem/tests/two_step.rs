@@ -1397,7 +1397,13 @@ async fn the_authenticator_app_is_turned_off_with_a_proof() {
 
     // Nothing to turn off is a 404, before a proof is asked.
     let none = rig
-        .authed(&device, "DELETE", &totp, token, Some(json!({"proof": "000000"})))
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": "000000"})),
+        )
         .await;
     assert_eq!(none.status, StatusCode::NOT_FOUND, "{:?}", none.json());
 
@@ -1419,15 +1425,23 @@ async fn the_authenticator_app_is_turned_off_with_a_proof() {
 
     // A wrong proof leaves it on.
     let wrong = rig
-        .authed(&device, "DELETE", &totp, token, Some(json!({"proof": "not-a-code"})))
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": "not-a-code"})),
+        )
         .await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
     let listed = rig
         .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
         .await;
-    assert!(listed.json()["methods"]
-        .as_array()
-        .is_some_and(|m| m.iter().any(|e| e["method"] == "totp")));
+    assert!(
+        listed.json()["methods"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|e| e["method"] == "totp"))
+    );
 
     // A mailed code is the proof; the row goes, the change is recorded and announced.
     let asked = rig
@@ -1447,9 +1461,11 @@ async fn the_authenticator_app_is_turned_off_with_a_proof() {
     let listed = rig
         .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
         .await;
-    assert!(!listed.json()["methods"]
-        .as_array()
-        .is_some_and(|m| m.iter().any(|e| e["method"] == "totp")));
+    assert!(
+        !listed.json()["methods"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|e| e["method"] == "totp"))
+    );
     assert!(rig.actions().contains(&"account.two_step_removed"));
     assert!(rig.mailbox.changes().contains(&("totp", false)));
 }

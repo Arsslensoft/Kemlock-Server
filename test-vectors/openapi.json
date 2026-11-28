@@ -363,7 +363,7 @@
             "type": "string"
           },
           "twoFactorCode": {
-            "description": "A current authenticator-app code, for an account with that second step.",
+            "description": "A current authenticator-app code, or the account's recovery code, for an account with a\nsecond step on.",
             "type": [
               "string",
               "null"
@@ -426,7 +426,7 @@
             "type": "string"
           },
           "twoFactor": {
-            "description": "The second-step methods the account has (`\"totp\"` or `\"webauthn\"`). With any, `finish`\nneeds `twoFactorCode`.",
+            "description": "The second-step methods whose code `finish` takes: `\"totp\"`, when the account has the\nauthenticator app. With any, `finish` needs `twoFactorCode`. An account with another method\non (an emailed code, a security key) has none listed, and `finish` still needs its\nrecovery code as `twoFactorCode`, which switches its methods off.",
             "items": {
               "type": "string"
             },
@@ -2137,7 +2137,7 @@
         "type": "object"
       },
       "FreshProof": {
-        "description": "A fresh proof that it is the account's owner at a keyboard, not only a session. Either a code\n(the mailed one, a current code of the authenticator app, or, where the route takes it, the\nrecovery code) as a string, or the answer of a security key or passkey as\n`{ \"webauthn\": <PublicKeyCredential.toJSON()> }`, to the options at\n`POST /kem/v1/account/two-factor/proof/webauthn/options`.",
+        "description": "A fresh proof that it is the account's owner at a keyboard, not only a session. Either a code\n(the mailed one, a current code of the authenticator app, or, where the route takes it, the\nrecovery code) as a string, or the answer of a security key or passkey as\n`{ \"webauthn\": <PublicKeyCredential.toJSON()> }`, to the options at\n`POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as\n`{ \"password\": { \"loginState\": ..., \"finalization\": ... } }`, the last two messages of a fresh\nOPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password\nis how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take\nit. It is a proof only while the account has no second step on (with one on, that step or a\nmailed code proves it), and routes that ask the password beside a proof of the second step\nrefuse it as that proof.",
         "oneOf": [
           {
             "description": "A code, as typed.",
@@ -2146,6 +2146,10 @@
           {
             "$ref": "#/components/schemas/KeyAssertion",
             "description": "A security key's or passkey's assertion."
+          },
+          {
+            "$ref": "#/components/schemas/PasswordProof",
+            "description": "The master password, as the end of a fresh OPAQUE login."
           }
         ]
       },
@@ -3700,6 +3704,38 @@
         ],
         "type": "object"
       },
+      "PasswordAnswer": {
+        "additionalProperties": false,
+        "description": "The last two messages of a fresh OPAQUE login, as the body of a request that proves the\npassword again takes them.",
+        "properties": {
+          "finalization": {
+            "description": "The client's OPAQUE `CredentialFinalization`.",
+            "type": "string"
+          },
+          "loginState": {
+            "description": "What `POST /auth/opaque/start` answered, unread.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loginState",
+          "finalization"
+        ],
+        "type": "object"
+      },
+      "PasswordProof": {
+        "additionalProperties": false,
+        "description": "The master password as a fresh proof.",
+        "properties": {
+          "password": {
+            "$ref": "#/components/schemas/PasswordAnswer"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "PendingApprovalDto": {
         "properties": {
           "ageSeconds": {
@@ -4446,6 +4482,10 @@
             "description": "The account has a master password to change.",
             "type": "boolean"
           },
+          "mail": {
+            "description": "The server can send mail now. Without it a new sign-in address can't be checked, so\nchanging it is refused (409 `mail-off`).",
+            "type": "boolean"
+          },
           "name": {
             "description": "The display name, or null when the account has none.",
             "type": [
@@ -4479,7 +4519,8 @@
           "sso",
           "hasPassword",
           "compatible",
-          "twoStep"
+          "twoStep",
+          "mail"
         ],
         "type": "object"
       },
@@ -4489,7 +4530,7 @@
         "properties": {
           "proof": {
             "$ref": "#/components/schemas/FreshProof",
-            "description": "The code that was mailed (it works once), a current code of the authenticator app, the\nrecovery code where the route takes it, or `{\"webauthn\": ...}`, the answer of a security key\nor passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`."
+            "description": "The code that was mailed (it works once), a current code of the authenticator app, the\nrecovery code where the route takes it, `{\"webauthn\": ...}`, the answer of a security key\nor passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`, or\n`{\"password\": {\"loginState\": ..., \"finalization\": ...}}`, the master password as the end of\na fresh OPAQUE login."
           }
         },
         "required": [
@@ -4549,7 +4590,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof that is not the recovery code itself: a code mailed by\n`POST /kem/v1/account/two-factor/proof`, or a current code of the authenticator app. Not\nneeded while the account holds no recovery code."
+                "description": "A fresh proof that is not the recovery code itself: a code mailed by\n`POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, a security\nkey's answer, or, while no second step is on, the master password. Always needed; an account with no recovery code gets\none made once it checks."
               },
               {
                 "type": "null"
@@ -9893,7 +9934,7 @@
                 }
               }
             },
-            "description": "The recovery code (null before the account's first second step, or once it was spent). While the account holds one, the request carries a fresh `proof` that is not the recovery code: a mailed code or a current code of the authenticator app"
+            "description": "The recovery code; one is made first when the account has none. The request carries a fresh `proof` that is not the recovery code: a mailed code, a current code of the authenticator app, a security key's answer, or, while no second step is on, the master password as `{\"password\": {\"loginState\", \"finalization\"}}`"
           },
           "400": {
             "content": {
@@ -9903,7 +9944,7 @@
                 }
               }
             },
-            "description": "The account holds a code and the proof is missing, wrong or has run out"
+            "description": "The proof is missing, wrong or has run out"
           },
           "401": {
             "content": {
@@ -9961,6 +10002,104 @@
       }
     },
     "/kem/v1/account/two-factor/totp": {
+      "delete": {
+        "operationId": "doc_totp_off",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProofRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The authenticator app is off"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The fresh proof is missing or wrong"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The authenticator app is not on"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      },
       "post": {
         "operationId": "doc_totp_enrol",
         "responses": {

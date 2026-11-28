@@ -363,7 +363,9 @@ impl Notices {
     /// Whether notices are really mailed: an outbox is set and it sends (SMTP is configured, now,
     /// not only at the start). Vaultwarden's `mail_enabled`.
     pub fn mails(&self) -> bool {
-        self.outbox.as_ref().is_some_and(|outbox| outbox.sends_mail())
+        self.outbox
+            .as_ref()
+            .is_some_and(|outbox| outbox.sends_mail())
     }
 
     /// Sends a notice and says whether it went out. Without an outbox nothing is sent and nothing

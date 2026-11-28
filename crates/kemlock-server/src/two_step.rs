@@ -139,6 +139,7 @@ pub fn settings_from(
         email_attempts_limit: number(get, "EMAIL_ATTEMPTS_LIMIT", 3u8)?,
         yubico_enabled,
         duo_global,
+        email_mail: kemlock_app::two_step::MailReady::default(),
     })
 }
 
