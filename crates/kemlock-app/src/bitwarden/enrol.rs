@@ -215,8 +215,6 @@ where
         if user.opaque_record.is_some() || !user.public_bundle.is_empty() {
             return Err(AppError::Duplicate);
         }
-        self.require_second_step(user.id, input.two_factor_code.as_deref())
-            .await?;
         check_keys(&RegisterInput {
             user: user.id,
             email: user.email.as_str().to_owned(),
@@ -230,6 +228,10 @@ where
             setup_grant: None,
         })?;
         let record = self.auth.registration_record(&input.upload)?;
+        // Last, so an upload that is refused spends nothing: the recovery code removes every
+        // method.
+        self.require_second_step(user.id, input.two_factor_code.as_deref())
+            .await?;
 
         user.opaque_record = Some(record);
         user.kdf = input.kdf;

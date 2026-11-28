@@ -952,6 +952,30 @@ async fn the_start_answer_lists_only_what_finish_takes() {
 }
 
 #[tokio::test]
+async fn a_refused_upload_spends_neither_the_recovery_code_nor_the_methods() {
+    let (world, user) = compatible_world().await;
+    let recovery = with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
+    let (ticket, upload) = start_and_upload(&world).await;
+
+    // The right recovery code with a bundle that is refused.
+    let mut bad = finish_input(user, ticket.clone(), upload.clone());
+    bad.wrapped_root_key = vec![0; 3];
+    bad.two_factor_code = Some(recovery.clone());
+    assert!(matches!(
+        enrol(&world).finish(bad).await,
+        Err(AppError::Invalid(_))
+    ));
+    assert_eq!(world.store.user(user).expect("account").opaque_record, None);
+    assert_eq!(world.store.two_factor_of(user).len(), 1);
+
+    // The code is still good.
+    let mut input = finish_input(user, ticket, upload);
+    input.two_factor_code = Some(recovery);
+    enrol(&world).finish(input).await.expect("enrols");
+    assert!(world.store.two_factor_of(user).is_empty());
+}
+
+#[tokio::test]
 async fn the_recovery_code_finishes_the_enrolment_of_an_account_with_another_method() {
     let (world, user) = compatible_world().await;
     let recovery = with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
