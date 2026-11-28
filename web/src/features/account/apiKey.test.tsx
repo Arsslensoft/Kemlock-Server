@@ -5,11 +5,12 @@ import { createApiKeyApi } from '@/api/apiKey';
 import { ApiError } from '@/api/errors';
 import { renderWithIntl } from '@/test/render';
 import { ApiKeyCard, type ApiKeyProps } from './ApiKeyCard';
+import { ProofMailProvider } from './proofMail';
 
 const ID = 'user.70000000-0000-4000-8000-000000000001';
 const SECRET = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123';
 
-function card(over: Partial<ApiKeyProps> = {}) {
+function card(over: Partial<ApiKeyProps> = {}, mail = true) {
   const props: ApiKeyProps = {
     info: { clientId: ID, set: true },
     secret: null,
@@ -23,7 +24,11 @@ function card(over: Partial<ApiKeyProps> = {}) {
     },
     ...over,
   };
-  renderWithIntl(<ApiKeyCard {...props} />);
+  renderWithIntl(
+    <ProofMailProvider value={mail}>
+      <ApiKeyCard {...props} />
+    </ProofMailProvider>,
+  );
   return props;
 }
 
@@ -45,6 +50,41 @@ describe('ApiKeyCard', () => {
     await user.type(screen.getByLabelText('The code from the email'), ' 123456 ');
     await user.click(confirm);
     expect(props.actions.reveal).toHaveBeenCalledWith('123456');
+  });
+
+  it('shows the secret on the master password, which an account with no second step can always give', async () => {
+    const props = card();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Show the secret' }));
+    await user.click(screen.getByRole('button', { name: 'Use my master password' }));
+    const confirm = screen.getByRole('button', { name: 'Show the secret' });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'hunter2');
+    await user.click(confirm);
+    expect(props.actions.reveal).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+  });
+
+  it('opens on the master password and mails nothing where the server cannot mail', async () => {
+    const props = card({ secondStepOn: false }, false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Make a new secret' }));
+    expect(await screen.findByLabelText('Your master password, to prove it is you')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/We mailed a code/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Replace the secret' }));
+    expect(props.actions.rotate).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+  });
+
+  it('offers no master password while a second step is on, and takes a security key', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const props = card({ secondStepOn: true, keyProof: vi.fn(async () => answer) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Show the secret' }));
+    expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+    await user.click(await screen.findByRole('button', { name: 'Show the secret' }));
+    expect(props.actions.reveal).toHaveBeenCalledWith(answer);
   });
 
   it('shows and copies the secret once the proof showed it, and hides it again', async () => {
@@ -100,6 +140,13 @@ describe('the API key calls', () => {
     const request = vi.fn(async () => ({ clientId: ID, clientSecret: SECRET, revisionDate: '2026-11-28T10:00:00Z' }));
     const send = vi.fn(async () => undefined);
     const api = createApiKeyApi({ request, send } as never);
+    await api.reveal('111111');
+    await api.rotate({ password: { loginState: 'state', finalization: 'last' } });
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'POST',
+      path: '/kem/v1/account/api-key/rotate',
+      body: { proof: { password: { loginState: 'state', finalization: 'last' } } },
+    });
     await api.reveal('111111');
     expect(request).toHaveBeenLastCalledWith({
       method: 'POST',

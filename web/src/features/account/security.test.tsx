@@ -190,6 +190,14 @@ describe('SecurityView', () => {
     await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', 'ABCD EFGH'));
   });
 
+  it('offers no master password beside another second step: that step proves it', () => {
+    security({
+      methods: ['email'],
+      totp: { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x' } },
+    });
+    expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
+  });
+
   it('asks for no proof when no other second step is on', () => {
     security({ methods: [], totp: { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x' } } });
     expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();

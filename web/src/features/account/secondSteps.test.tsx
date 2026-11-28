@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createSecondStepsApi, type TwoStepSetupDto } from '@/api/twoStep';
 import { renderWithIntl } from '@/test/render';
+import { ProofMailProvider } from './proofMail';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
 
 const setupOff: TwoStepSetupDto = {
@@ -14,7 +15,7 @@ const setupOff: TwoStepSetupDto = {
   duoServerKeys: false,
 };
 
-function card(over: Partial<SecondStepsProps> = {}) {
+function card(over: Partial<SecondStepsProps> = {}, mail = true) {
   const ok = () => vi.fn(async () => true);
   const props: SecondStepsProps = {
     setup: setupOff,
@@ -37,7 +38,11 @@ function card(over: Partial<SecondStepsProps> = {}) {
     },
     ...over,
   };
-  renderWithIntl(<SecondStepsCard {...props} />);
+  renderWithIntl(
+    <ProofMailProvider value={mail}>
+      <SecondStepsCard {...props} />
+    </ProofMailProvider>,
+  );
   return props;
 }
 
@@ -300,5 +305,47 @@ describe('answering a fresh proof with a security key', () => {
     await user.click(screen.getByRole('button', { name: 'Use a security key' }));
     await user.click(await screen.findByRole('button', { name: 'Show the code' }));
     expect(props.actions.showRecoveryCode).toHaveBeenCalledWith(answer);
+  });
+});
+
+describe('the recovery code on a server with no mail', () => {
+  const PASSWORD = 'Your master password, to prove it is you';
+
+  it('offers to make one when the account has none, and sends the master password as the proof', async () => {
+    const props = card({ hasRecoveryCode: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Make a recovery code' }));
+    await user.click(screen.getByRole('button', { name: 'Use my master password' }));
+    await user.type(screen.getByLabelText(PASSWORD), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Make a recovery code' }));
+    expect(props.actions.showRecoveryCode).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+    expect(await screen.findByTestId('recovery-code')).toBeInTheDocument();
+  });
+
+  it('says "Show the code" once there is one', () => {
+    card({ hasRecoveryCode: true });
+    expect(screen.getByRole('button', { name: 'Show the code' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Make a recovery code' })).not.toBeInTheDocument();
+  });
+
+  it('opens on the master password, mails nothing and offers no second code, where the server cannot mail', async () => {
+    const props = card({ hasRecoveryCode: true, setup: { ...setupOff, emailOffered: false } }, false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Show the code' }));
+    expect(await screen.findByLabelText(PASSWORD)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/We mailed/)).not.toBeInTheDocument();
+    expect(screen.getByText(/doesn't send mail/)).toBeInTheDocument();
+    expect(screen.getByText(/adding another while one is on asks for a current code from your authenticator app/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(PASSWORD), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Show the code' }));
+    expect(props.actions.showRecoveryCode).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+  });
+
+  it('offers no master password while a second step is on: that step proves it', async () => {
+    card({ hasRecoveryCode: true, secondStepOn: true });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show the code' }));
+    expect(screen.getByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
   });
 });
