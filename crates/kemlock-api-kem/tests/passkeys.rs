@@ -18,6 +18,7 @@ use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{PasskeyRuntime, PasskeysApiDoc, passkeys_router};
 use kemlock_app::register::FIRST_KEY_VERSION;
 use kemlock_app::sso::{SpaceMembership, SpaceRole};
+use kemlock_app::two_step::RecoveryCodeRepo;
 use kemlock_domain::{SpaceId, UserId};
 use kemlock_identity::WebAuthnRp;
 use kemlock_identity::authenticator::SoftwareAuthenticator;
@@ -598,6 +599,32 @@ async fn enrol_key(
     assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());
     assert_eq!(confirmed.json()["enabled"], true);
     authenticator
+}
+
+#[tokio::test]
+async fn the_first_security_key_gives_the_account_a_recovery_code() {
+    let pk = pk();
+    let (client, session) = pk.signed_in("sam@example.org").await;
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    assert!(
+        pk.app
+            .store
+            .recovery_code(user)
+            .await
+            .expect("the read")
+            .is_none(),
+        "no code before the first second step"
+    );
+    enrol_key(&pk, &client, &session, "Yubi").await;
+    assert!(
+        pk.app
+            .store
+            .recovery_code(user)
+            .await
+            .expect("the read")
+            .is_some(),
+        "turning on a security key makes the recovery code"
+    );
 }
 
 #[tokio::test]

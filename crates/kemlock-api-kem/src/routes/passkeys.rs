@@ -729,6 +729,8 @@ where
         .finish_registration(authed.actor.user, None, &request.name, &credential)
         .await
         .map_err(AppError::from)?;
+    // The first second step an account turns on gives it a recovery code, as in Vaultwarden.
+    api.recovery_codes().ensure(authed.actor.user).await?;
     announce_change(&api, &authed, "security-key", true).await;
     Ok(Json(SecurityKeysResponse::from_list(list)))
 }
