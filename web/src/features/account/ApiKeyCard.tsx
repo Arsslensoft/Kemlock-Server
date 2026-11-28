@@ -4,7 +4,7 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
-import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
 
 export interface ApiKeyProps {
@@ -110,7 +110,13 @@ export function ApiKeyCard({ info, secret, changed, busy, keyProof, secondStepOn
             event.preventDefault();
             const run = mode === 'rotate' ? actions.rotate : actions.reveal;
             void run(proofValue(proof)).then((done) => {
-              if (done) setMode(null);
+              if (done) {
+                setMode(null);
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
             });
           }}
         >
@@ -126,7 +132,14 @@ export function ApiKeyCard({ info, secret, changed, busy, keyProof, secondStepOn
               {mode === 'rotate' ? t('security.apiKey.rotateConfirm') : t('security.apiKey.showConfirm')}
             </Button>
             <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
-            <Button onPress={() => setMode(null)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setMode(null);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}

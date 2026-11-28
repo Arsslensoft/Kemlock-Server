@@ -3,7 +3,7 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, type StepProof, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
 import { confirmsEmail } from './deleteAccountModel';
 
@@ -60,7 +60,16 @@ export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ready) void actions.erase(typed, password, secondStep ? proofValue(proof) : undefined);
+            if (!ready) return;
+            void actions.erase(typed, password, secondStep ? proofValue(proof) : undefined).then((done) => {
+              if (done) {
+                setPassword('');
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
+            });
           }}
         >
           <Notice tone="warn">{t('security.delete.warn')}</Notice>
@@ -80,7 +89,14 @@ export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }
             {secondStep ? (
               <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
             ) : null}
-            <Button isDisabled={busy} onPress={() => setOpen(false)}>
+            <Button
+              isDisabled={busy}
+              onPress={() => {
+                setOpen(false);
+                setPassword('');
+                setProof('');
+              }}
+            >
               {t('action.cancel')}
             </Button>
           </div>

@@ -87,6 +87,25 @@ describe('ApiKeyCard', () => {
     expect(props.actions.reveal).toHaveBeenCalledWith(answer);
   });
 
+  it('drops a security key\'s answer after a failed try, and keeps the form open', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const reveal = vi.fn(async () => false);
+    card({
+      secondStepOn: true,
+      keyProof: vi.fn(async () => answer),
+      actions: { askProof: vi.fn(async () => true), reveal, rotate: vi.fn(async () => true), hide: vi.fn() },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Show the secret' }));
+    await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+    await user.click(await screen.findByRole('button', { name: 'Show the secret' }));
+    expect(reveal).toHaveBeenCalledWith(answer);
+    // The answer worked once: the code field is back, and the button waits for a new proof.
+    expect(await screen.findByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show the secret' })).toBeDisabled();
+  });
+
   it('shows and copies the secret once the proof showed it, and hides it again', async () => {
     const props = card({ secret: SECRET });
     expect(screen.getByTestId('api-secret')).toHaveTextContent(SECRET);

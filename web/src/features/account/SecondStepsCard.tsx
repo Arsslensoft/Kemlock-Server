@@ -116,7 +116,10 @@ export function SecondStepsCard({
           : removing.kind === 'yubikey'
             ? await actions.yubikeyOff(code)
             : await actions.duoOff(code);
-    if (done) setRemoving(null);
+    if (done) {
+      setRemoving(null);
+      setProof('');
+    }
   }
   return (
     <>
@@ -173,7 +176,14 @@ export function SecondStepsCard({
               {t('security.proof.confirm')}
             </Button>
             <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
-            <Button onPress={() => setRemoving(null)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setRemoving(null);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}
@@ -260,7 +270,14 @@ function SecurityKeysRows({
             <Button type="submit" variant="primary" isDisabled={busy || (proofNeeded && proofBlank(proof))}>
               {t('security.webauthn.make')}
             </Button>
-            <Button onPress={() => setNaming(false)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setNaming(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}
@@ -374,7 +391,14 @@ function YubikeyRows({
             >
               {t('security.yubikey.save')}
             </Button>
-            <Button onPress={() => setOpen(false)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setOpen(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}
@@ -470,7 +494,14 @@ function DuoRows({
             >
               {own || !setup?.duoServerKeys ? t('security.duo.save') : t('security.duo.useServer')}
             </Button>
-            <Button onPress={() => setOpen(false)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setOpen(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}
@@ -648,7 +679,14 @@ function RecoveryRows({
               {has === false ? t('security.recovery.make') : t('security.recovery.show')}
             </Button>
             <ProofAgain busy={busy} onPress={onAskProof} />
-            <Button onPress={() => setAsking(false)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setAsking(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}

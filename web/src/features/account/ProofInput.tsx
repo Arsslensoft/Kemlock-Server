@@ -36,6 +36,14 @@ export function proofValue<P extends UiProof>(proof: P): P {
   return (typeof proof === 'string' ? proof.trim() : proof) as P;
 }
 
+/**
+ * What a screen keeps of a proof after the call that used it failed: a typed code or password
+ * stays for another try, a security key's answer is dropped (it works once).
+ */
+export function keepAfterFailure<P extends UiProof>(proof: P): P {
+  return (typeof proof === 'string' || isPasswordProof(proof) ? proof : '') as P;
+}
+
 interface ProofInputProps<V extends UiProof> {
   /** A screen that takes no password proof (it asks the password beside the proof) holds a `StepProof`. */
   value: V;

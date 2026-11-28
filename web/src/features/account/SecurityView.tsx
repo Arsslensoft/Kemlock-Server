@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TotpEnrolResponse } from '@/api/types';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
@@ -94,6 +94,10 @@ export function SecurityView({
   // Turning the app off asks a fresh proof, as turning the other methods off does.
   const [turningOff, setTurningOff] = useState(false);
   const [offProof, setOffProof] = useState<UiProof>('');
+  // The recovery code typed beside the app's panel is dropped when the panel closes, done or not.
+  useEffect(() => {
+    if (!totp.open) setRecovery('');
+  }, [totp.open]);
   const canMail = secondSteps?.setup?.emailOffered ?? false;
   const later: readonly (typeof LATER)[number][] = secondSteps ? [] : LATER;
 
@@ -188,7 +192,10 @@ export function SecurityView({
                 onSubmit={(event) => {
                   event.preventDefault();
                   void onTurnOffTotp(proofValue(offProof)).then((done) => {
-                    if (done) setTurningOff(false);
+                    if (done) {
+                      setTurningOff(false);
+                      setOffProof('');
+                    }
                   });
                   // A proof works once, whether the change went through or not.
                   setOffProof('');
@@ -210,7 +217,14 @@ export function SecurityView({
                       {t('security.proof.again')}
                     </Button>
                   ) : null}
-                  <Button onPress={() => setTurningOff(false)}>{t('action.cancel')}</Button>
+                  <Button
+                    onPress={() => {
+                      setTurningOff(false);
+                      setOffProof('');
+                    }}
+                  >
+                    {t('action.cancel')}
+                  </Button>
                 </div>
               </form>
             ) : null}
@@ -264,7 +278,14 @@ export function SecurityView({
                   pending={busy || !totp.enrol}
                 />
                 <div className="actions">
-                  <Button onPress={onCancelTotp}>{t('action.cancel')}</Button>
+                  <Button
+                    onPress={() => {
+                      setRecovery('');
+                      onCancelTotp();
+                    }}
+                  >
+                    {t('action.cancel')}
+                  </Button>
                 </div>
               </div>
             ) : null}

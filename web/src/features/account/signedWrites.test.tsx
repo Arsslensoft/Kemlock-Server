@@ -62,6 +62,21 @@ describe('SignedWritesCard', () => {
     await user.click(confirm);
     expect(props.actions.turnOff).toHaveBeenCalledWith('hunter2', '123456');
   });
+
+  it('drops a security key\'s answer after a failed try', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const props = card({ required: true, secondStep: true, keyProof: vi.fn(async () => answer) });
+    vi.mocked(props.actions.turnOff).mockResolvedValue(false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    await user.type(screen.getByLabelText('Your master password'), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn off signed writes only' }));
+    expect(props.actions.turnOff).toHaveBeenCalledWith('hunter2', answer);
+    expect(await screen.findByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turn off signed writes only' })).toBeDisabled();
+  });
 });
 
 function deps() {

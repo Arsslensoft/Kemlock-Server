@@ -3,7 +3,7 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, type StepProof, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
 
 export interface SignedWritesProps {
@@ -74,7 +74,14 @@ export function SignedWritesCard({ required, secondStep, busy, keyProof, actions
             event.preventDefault();
             if (!ready) return;
             void actions.turnOff(password, secondStep ? proofValue(proof) : undefined).then((done) => {
-              if (done) setOpen(false);
+              if (done) {
+                setOpen(false);
+                setPassword('');
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
             });
           }}
         >
@@ -93,7 +100,14 @@ export function SignedWritesCard({ required, secondStep, busy, keyProof, actions
             {secondStep ? (
               <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
             ) : null}
-            <Button isDisabled={busy} onPress={() => setOpen(false)}>
+            <Button
+              isDisabled={busy}
+              onPress={() => {
+                setOpen(false);
+                setPassword('');
+                setProof('');
+              }}
+            >
               {t('action.cancel')}
             </Button>
           </div>

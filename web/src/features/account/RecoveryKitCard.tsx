@@ -92,7 +92,12 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
           className="panel-body kit-sheet"
           onSubmit={(event) => {
             event.preventDefault();
-            void actions.confirm(typed, replacing ? proofValue(proof) : undefined);
+            void actions.confirm(typed, replacing ? proofValue(proof) : undefined).then((done) => {
+              if (done) {
+                setProof('');
+                setTyped('');
+              }
+            });
           }}
         >
           <Notice tone="warn">{t('security.kit.once')}</Notice>
@@ -135,7 +140,15 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
                 {replacing ? t('security.kit.keepNew') : t('security.kit.keep')}
               </Button>
               {replacing ? <ProofAgain busy={busy} onPress={() => void actions.askProof()} /> : null}
-              <Button onPress={actions.cancel}>{t('action.cancel')}</Button>
+              <Button
+                onPress={() => {
+                  setProof('');
+                  setTyped('');
+                  actions.cancel();
+                }}
+              >
+                {t('action.cancel')}
+              </Button>
             </div>
           </div>
         </form>
@@ -147,7 +160,10 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
           onSubmit={(event) => {
             event.preventDefault();
             void actions.remove(proofValue(proof)).then((done) => {
-              if (done) setRemoving(false);
+              if (done) {
+                setRemoving(false);
+                setProof('');
+              }
             });
           }}
         >
@@ -159,7 +175,14 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
               {t('security.kit.removeConfirm')}
             </Button>
             <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
-            <Button onPress={() => setRemoving(false)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setRemoving(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}
