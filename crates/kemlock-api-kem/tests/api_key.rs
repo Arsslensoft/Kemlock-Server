@@ -523,7 +523,13 @@ async fn the_master_password_shows_and_replaces_the_key_with_no_mail_and_no_seco
 
     let proof = rig.password_proof(&device).await;
     let rotated = rig
-        .call(&device, "POST", ROTATE, token, Some(json!({"proof": proof})))
+        .call(
+            &device,
+            "POST",
+            ROTATE,
+            token,
+            Some(json!({"proof": proof})),
+        )
         .await;
     assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.json());
     assert_ne!(rotated.json()["clientSecret"], json!(secret));
@@ -558,12 +564,22 @@ async fn a_wrong_master_password_shows_nothing_and_is_counted() {
         let mut proof = rig.password_proof(&device).await;
         proof["password"]["finalization"] = json!(b64(&[9u8; 64]));
         let wrong = send(proof).await;
-        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "try {n}: {:?}", wrong.json());
+        assert_eq!(
+            wrong.status,
+            StatusCode::UNAUTHORIZED,
+            "try {n}: {:?}",
+            wrong.json()
+        );
     }
     // They are counted: the right password from that address waits now.
     let proof = rig.password_proof(&device).await;
     let waiting = send(proof).await;
-    assert_eq!(waiting.status, StatusCode::TOO_MANY_REQUESTS, "{:?}", waiting.json());
+    assert_eq!(
+        waiting.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        waiting.json()
+    );
     assert!(
         rig.accounts
             .get(user)
@@ -584,7 +600,13 @@ async fn a_login_state_proves_the_password_once() {
     let proof = rig.password_proof(&device).await;
 
     let first = rig
-        .call(&device, "POST", KEY, token, Some(json!({"proof": proof.clone()})))
+        .call(
+            &device,
+            "POST",
+            KEY,
+            token,
+            Some(json!({"proof": proof.clone()})),
+        )
         .await;
     assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
     let again = rig
@@ -641,6 +663,11 @@ async fn with_a_second_step_on_the_password_is_no_proof_and_is_no_second_step_be
     let refused = rig
         .call(&device, "DELETE", ACCOUNT, token, Some(body))
         .await;
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{:?}", refused.json());
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
     assert!(rig.privacy.lock().erased.is_empty(), "nothing was erased");
 }

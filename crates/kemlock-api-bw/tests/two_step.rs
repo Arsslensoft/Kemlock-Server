@@ -501,10 +501,9 @@ async fn a_setup_that_was_never_confirmed_is_no_second_step() {
 
     let (status, body) = fx.first_step().await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = fx
-        .h
-        .json("GET", "/api/accounts/profile", Some(&token), None)
-        .await;
+    let (status, body) =
+        fx.h.json("GET", "/api/accounts/profile", Some(&token), None)
+            .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["twoFactorEnabled"], false);
 }

@@ -909,7 +909,11 @@ async fn a_security_key_only_account_signs_in_to_the_web_vault_first() {
 }
 
 /// Turns `method` on for `user` and gives the account its recovery code.
-async fn with_method_and_recovery_code(world: &World, user: UserId, method: TwoFactorMethod) -> String {
+async fn with_method_and_recovery_code(
+    world: &World,
+    user: UserId,
+    method: TwoFactorMethod,
+) -> String {
     TwoFactorRepo::put(
         &world.store,
         &kemlock_app::ports::TwoFactor {
@@ -962,14 +966,24 @@ async fn the_recovery_code_finishes_the_enrolment_of_an_account_with_another_met
     );
     let mut wrong = finish_input(user, ticket.clone(), upload.clone());
     wrong.two_factor_code = Some("NOT-THE-CODE".to_owned());
-    assert_eq!(enrol(&world).finish(wrong).await, Err(AppError::Unauthorized));
+    assert_eq!(
+        enrol(&world).finish(wrong).await,
+        Err(AppError::Unauthorized)
+    );
     assert_eq!(world.store.user(user).expect("account").opaque_record, None);
 
     // The right one (spaces and case don't matter) enrols, and switches the methods off.
     let mut input = finish_input(user, ticket, upload);
     input.two_factor_code = Some(recovery.to_lowercase());
     enrol(&world).finish(input).await.expect("enrols");
-    assert!(world.store.user(user).expect("account").opaque_record.is_some());
+    assert!(
+        world
+            .store
+            .user(user)
+            .expect("account")
+            .opaque_record
+            .is_some()
+    );
     assert!(world.store.two_factor_of(user).is_empty());
 }
 

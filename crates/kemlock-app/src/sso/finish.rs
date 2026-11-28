@@ -11,8 +11,8 @@ use crate::b64url;
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{
-    DeviceRepo, EventLog, SecretSeal, StoreError, TokenRepo, TokenSigner, TwoFactor,
-    TwoFactorRepo, UserRepo,
+    DeviceRepo, EventLog, SecretSeal, StoreError, TokenRepo, TokenSigner, TwoFactor, TwoFactorRepo,
+    UserRepo,
 };
 use crate::privacy::ensure_not_pending;
 use crate::register::MAX_NAME_LEN;

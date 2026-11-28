@@ -11,8 +11,8 @@ use kemlock_app::passkeys::ChallengeKind;
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
     Duo, DuoError, DuoKeys, DuoPrompt, DuoStatus, PROTECTED_REQUEST_DELAY_SECS, PURPOSE_DUO,
-    PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError, TwoStep, TwoStepInput, TwoStepSettings,
-    StepFilter, TwoStepSignIn, Yubico, YubicoError, obscure_email,
+    PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError, StepFilter, TwoStep, TwoStepInput,
+    TwoStepSettings, TwoStepSignIn, Yubico, YubicoError, obscure_email,
 };
 use kemlock_app::{AppError, SecondStep, SignedIn};
 use kemlock_domain::{User, UserId};

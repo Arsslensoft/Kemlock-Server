@@ -278,7 +278,10 @@ async fn the_master_password_shows_the_recovery_code_and_makes_one_on_the_first_
     let device = rig.device();
     let session = register_and_sign_in(&device, EMAIL).await;
     let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
-    assert!(rig.app.store.two_factor_of(user).is_empty(), "no second step");
+    assert!(
+        rig.app.store.two_factor_of(user).is_empty(),
+        "no second step"
+    );
 
     // No mail, no authenticator, no key: the password is the proof, and the account has no code
     // yet, so one is made.
@@ -308,7 +311,12 @@ async fn the_master_password_shows_the_recovery_code_and_makes_one_on_the_first_
     let first = recovery_code_with(&device, &session, proof.clone()).await;
     assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
     let replay = recovery_code_with(&device, &session, proof).await;
-    assert_eq!(replay.status, StatusCode::BAD_REQUEST, "{:?}", replay.json());
+    assert_eq!(
+        replay.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        replay.json()
+    );
 
     // A body that mixes the kinds of proof is not read as either.
     let mixed = recovery_code_with(

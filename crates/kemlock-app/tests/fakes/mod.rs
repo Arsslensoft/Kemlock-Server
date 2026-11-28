@@ -1443,7 +1443,15 @@ pub(crate) async fn sign_in_with(
     device: DeviceInfo,
     jkt: &str,
 ) -> Result<SignedIn, kemlock_app::AppError> {
-    sign_in_listing_with(world, StepFilter::everything(), email, password, device, jkt).await
+    sign_in_listing_with(
+        world,
+        StepFilter::everything(),
+        email,
+        password,
+        device,
+        jkt,
+    )
+    .await
 }
 
 /// [`sign_in_with`] for a server that lists only the second-step methods `steps` lets through.
