@@ -9,8 +9,12 @@
 //! on `/kem/v1`.
 //!
 //! The hash alone proves the password, not the second step. An account with a two-step method
-//! therefore also needs a current code at `finish`, or anyone who guessed the password could replace
-//! the account's published keys.
+//! therefore also needs a code at `finish`, or anyone who guessed the password could replace the
+//! account's published keys. The code is an authenticator app's current code or the account's
+//! recovery code (which switches every method off, as it does at sign-in): `start` lists only the
+//! methods whose code `finish` takes, which is the authenticator app. An account whose methods are
+//! all others (an emailed code, a security key) has an empty list and uses its recovery code, or
+//! signs in to the web vault first.
 
 use super::ports::{BwAccount, BwAccountRepo};
 use crate::config::AuthConfig;
@@ -21,6 +25,7 @@ use crate::ports::{
 };
 use crate::register::{RegisterInput, check_keys};
 use crate::sealed::{PURPOSE_TOTP, open_bound};
+use crate::two_step::{RecoveryCodeRepo, spend_code};
 use kemlock_domain::{AccountMode, Email, KdfParams, User, UserId};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -75,7 +80,9 @@ pub struct EnrolStarted {
     pub response: Vec<u8>,
     /// The sealed ticket to send back with the last message.
     pub ticket: Vec<u8>,
-    /// The second-step methods the account has; `finish` needs a code when any is there.
+    /// The second-step methods whose code `finish` takes (the authenticator app), when the account
+    /// has them. The account's recovery code is taken in their place and is not listed. `finish`
+    /// needs a code whenever the account has any method on, listed or not.
     pub two_factor: Vec<TwoFactorMethod>,
 }
 
@@ -89,7 +96,8 @@ pub struct EnrolFinishInput {
     pub bundle_signature: Vec<u8>,
     pub sealed_private_keys: Vec<u8>,
     pub wrapped_root_key: Vec<u8>,
-    /// A current TOTP code, for an account that has the method.
+    /// A current TOTP code, or the account's recovery code, for an account that has a two-step
+    /// method on.
     pub two_factor_code: Option<String>,
     /// The thumbprint of the DPoP key that signed the request.
     pub jkt: String,
@@ -141,7 +149,7 @@ where
     H: BwPasswordCheck,
     P: PasswordAuth,
     S: SecretSeal,
-    F: TwoFactorRepo,
+    F: TwoFactorRepo + RecoveryCodeRepo,
     O: Totp,
     V: EventLog,
     E: Platform,
@@ -287,13 +295,16 @@ where
             .list(user)
             .await?
             .into_iter()
-            .filter(|t| t.enabled)
+            .filter(|t| t.enabled && t.method == TwoFactorMethod::Totp)
             .map(|t| t.method)
             .collect())
     }
 
-    /// An account with a two-step method needs a current code for it. A security key can't be
-    /// used here, so such an account signs in to the web vault first.
+    /// An account with a two-step method on needs a code: its authenticator app's current code, or
+    /// its recovery code. A code that looks like an authenticator's (digits only, at most ten) is
+    /// taken as one when the account has the method; any other is taken as the recovery code. An
+    /// account whose methods can't be answered here (a security key only, say) and sent no code is
+    /// told to sign in to the web vault first.
     async fn require_second_step(&self, user: UserId, code: Option<&str>) -> Result<(), AppError> {
         let enabled: Vec<_> = self
             .two_factor
@@ -305,10 +316,21 @@ where
         if enabled.is_empty() {
             return Ok(());
         }
-        let Some(totp) = enabled.iter().find(|t| t.method == TwoFactorMethod::Totp) else {
-            return Err(AppError::Forbidden);
+        let totp = enabled.iter().find(|t| t.method == TwoFactorMethod::Totp);
+        let Some(code) = code else {
+            return Err(if totp.is_some() {
+                AppError::Unauthorized
+            } else {
+                AppError::Forbidden
+            });
         };
-        let code = code.ok_or(AppError::Unauthorized)?;
+        let looks_like_totp = {
+            let typed = code.trim();
+            !typed.is_empty() && typed.len() <= 10 && typed.bytes().all(|b| b.is_ascii_digit())
+        };
+        let Some(totp) = totp.filter(|_| looks_like_totp) else {
+            return self.spend_recovery_code(user, code).await;
+        };
         let secret = open_bound(&self.seal, PURPOSE_TOTP, user, &totp.sealed_secret)
             .map_err(|_| AppError::Store("a stored TOTP secret does not open".to_owned()))?;
         let step = self
@@ -317,6 +339,22 @@ where
             .ok_or(AppError::Unauthorized)?;
         if !self.two_factor.accept_totp_step(user, step).await? {
             return Err(AppError::Unauthorized);
+        }
+        Ok(())
+    }
+
+    /// The recovery code: it switches every method off and is spent, as at sign-in.
+    async fn spend_recovery_code(&self, user: UserId, code: &str) -> Result<(), AppError> {
+        spend_code(&self.two_factor, &self.two_factor, &self.seal, user, code).await?;
+        let event = Event {
+            actor: Some(user),
+            device: None,
+            action: "auth.two_step_recovered",
+            target: None,
+            at: self.env.now(),
+        };
+        if let Err(e) = self.events.record(event).await {
+            tracing::warn!(error = %e, "could not record a recovery code's use");
         }
         Ok(())
     }

@@ -19,6 +19,7 @@ use kemlock_app::ports::{
     Clock, CryptoError, DeviceRepo, RefreshToken, TokenApi, TokenRepo, TwoFactorMethod,
     TwoFactorRepo,
 };
+use kemlock_app::two_step::RecoveryCodes;
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn};
 use kemlock_domain::api_use::ApiKind;
 use kemlock_domain::manifest::SignedManifest;
@@ -905,6 +906,71 @@ async fn a_security_key_only_account_signs_in_to_the_web_vault_first() {
             .await,
         Err(AppError::Forbidden)
     );
+}
+
+/// Turns `method` on for `user` and gives the account its recovery code.
+async fn with_method_and_recovery_code(world: &World, user: UserId, method: TwoFactorMethod) -> String {
+    TwoFactorRepo::put(
+        &world.store,
+        &kemlock_app::ports::TwoFactor {
+            user,
+            method,
+            sealed_secret: vec![1; 40],
+            enabled: true,
+            created_at: world.env.now(),
+        },
+    )
+    .await
+    .expect("a two-step enrolment");
+    let codes = RecoveryCodes {
+        recovery: world.store.clone(),
+        two_factor: world.store.clone(),
+        seal: world.seal.clone(),
+        env: world.env.clone(),
+    };
+    codes.ensure(user).await.expect("a code is made");
+    codes.show(user).await.expect("readable").expect("a code")
+}
+
+#[tokio::test]
+async fn the_start_answer_lists_only_what_finish_takes() {
+    let (world, user) = compatible_world().await;
+    with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
+    let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
+        .expect("client start")
+        .1;
+    let started = enrol(&world)
+        .start(start_input(BW_HASH, request))
+        .await
+        .expect("the hash is right");
+    // An emailed code isn't taken here, so it isn't offered.
+    assert!(started.two_factor.is_empty());
+}
+
+#[tokio::test]
+async fn the_recovery_code_finishes_the_enrolment_of_an_account_with_another_method() {
+    let (world, user) = compatible_world().await;
+    let recovery = with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
+
+    // Without a code, or with a wrong one, nothing is enrolled.
+    let (ticket, upload) = start_and_upload(&world).await;
+    assert_eq!(
+        enrol(&world)
+            .finish(finish_input(user, ticket.clone(), upload.clone()))
+            .await,
+        Err(AppError::Forbidden)
+    );
+    let mut wrong = finish_input(user, ticket.clone(), upload.clone());
+    wrong.two_factor_code = Some("NOT-THE-CODE".to_owned());
+    assert_eq!(enrol(&world).finish(wrong).await, Err(AppError::Unauthorized));
+    assert_eq!(world.store.user(user).expect("account").opaque_record, None);
+
+    // The right one (spaces and case don't matter) enrols, and switches the methods off.
+    let mut input = finish_input(user, ticket, upload);
+    input.two_factor_code = Some(recovery.to_lowercase());
+    enrol(&world).finish(input).await.expect("enrols");
+    assert!(world.store.user(user).expect("account").opaque_record.is_some());
+    assert!(world.store.two_factor_of(user).is_empty());
 }
 
 #[tokio::test]

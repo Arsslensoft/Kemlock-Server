@@ -155,8 +155,10 @@ pub(crate) struct BitwardenStartResponse {
     /// Sealed state: send it back unread with the last message. Valid for 5 minutes and for the
     /// DPoP key that asked.
     pub(crate) ticket: String,
-    /// The second-step methods the account has (`"totp"` or `"webauthn"`). With any, `finish`
-    /// needs `twoFactorCode`.
+    /// The second-step methods whose code `finish` takes: `"totp"`, when the account has the
+    /// authenticator app. With any, `finish` needs `twoFactorCode`. An account with another method
+    /// on (an emailed code, a security key) has none listed, and `finish` still needs its
+    /// recovery code as `twoFactorCode`, which switches its methods off.
     pub(crate) two_factor: Vec<String>,
 }
 
@@ -172,7 +174,8 @@ pub(crate) struct BitwardenFinishRequest {
     pub(crate) sealed_private_keys: String,
     /// The root key (the Bitwarden user key) wrapped as docs/crypto.md's password wrap.
     pub(crate) wrapped_root_key: String,
-    /// A current authenticator-app code, for an account with that second step.
+    /// A current authenticator-app code, or the account's recovery code, for an account with a
+    /// second step on.
     pub(crate) two_factor_code: Option<String>,
 }
 
