@@ -31,6 +31,7 @@ pub use data::{
     provider_type,
 };
 pub use duo::DuoStatus;
+use duo::duo_usable_with;
 pub use email::EmailChecked;
 pub use ports::{Duo, DuoError, DuoPrompt, NoDuo, NoYubico, TwoStepSettings, Yubico, YubicoError};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
@@ -80,15 +81,7 @@ where
     /// Whether `factor` can be answered on this server: it is on, and its service is set up. A
     /// security key's own switch is the relying party, which the caller knows.
     pub fn usable(&self, factor: &TwoFactor) -> bool {
-        if !factor.enabled {
-            return false;
-        }
-        match factor.method {
-            TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn => true,
-            TwoFactorMethod::Email => self.settings.email_enabled,
-            TwoFactorMethod::YubiKey => self.settings.yubico_enabled,
-            TwoFactorMethod::Duo => self.duo_usable(factor),
-        }
+        usable_with(&self.settings, &self.seal, factor)
     }
 
     /// What the 400 that asks for a second step carries under `TwoFactorProviders2` for this
@@ -142,5 +135,58 @@ where
                 "this method is answered at its own endpoint",
             )),
         }
+    }
+}
+
+/// Whether `factor` can be answered on a server with these settings: it is on, and its service is
+/// set up. [`TwoStep::usable`] is this with the use case's own settings and seal.
+pub fn usable_with<S: SecretSeal>(
+    settings: &TwoStepSettings,
+    seal: &S,
+    factor: &TwoFactor,
+) -> bool {
+    if !factor.enabled {
+        return false;
+    }
+    match factor.method {
+        TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn => true,
+        TwoFactorMethod::Email => settings.email_enabled,
+        TwoFactorMethod::YubiKey => settings.yubico_enabled,
+        TwoFactorMethod::Duo => duo_usable_with(settings, seal, factor),
+    }
+}
+
+/// How the Kemlock API's sign-in, SSO and enrolment use cases tell the second step they ask for:
+/// only the methods this server can answer are listed, so a client is never offered an emailed
+/// code the server can't mail, or a YubiKey or Duo it has no service for. The account still owes a
+/// second step while any method is on, listed or not: with none listed, the recovery code is the
+/// way in.
+#[derive(Clone, Debug, Default)]
+pub struct StepFilter {
+    settings: Option<TwoStepSettings>,
+}
+
+impl StepFilter {
+    /// Keeps only what a server with `settings` can answer.
+    pub fn new(settings: TwoStepSettings) -> Self {
+        StepFilter {
+            settings: Some(settings),
+        }
+    }
+
+    /// Lists every method that is on (the filter of a server whose settings are not known).
+    pub fn everything() -> Self {
+        StepFilter { settings: None }
+    }
+
+    /// The methods among `rows` that are on and can be answered.
+    pub fn methods<S: SecretSeal>(&self, seal: &S, rows: &[TwoFactor]) -> Vec<TwoFactorMethod> {
+        rows.iter()
+            .filter(|row| match &self.settings {
+                Some(settings) => usable_with(settings, seal, row),
+                None => row.enabled,
+            })
+            .map(|row| row.method)
+            .collect()
     }
 }

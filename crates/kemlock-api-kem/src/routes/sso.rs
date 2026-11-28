@@ -333,6 +333,7 @@ where
             config: api.auth_config(),
         },
         config: config(&api),
+        steps: api.step_filter(),
     }
     .execute(FinishInput {
         code: request.code,

@@ -17,6 +17,7 @@ use crate::sealed::{
 };
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
+use crate::two_step::StepFilter;
 use kemlock_domain::{Device, Email, User, UserId};
 use subtle::ConstantTimeEq;
 
@@ -31,6 +32,8 @@ pub struct SignIn<U, D, T, F, P, S, O, K, E, V, M> {
     pub totp: O,
     pub sessions: Sessions<D, T, K, E, V, F>,
     pub sso: RequireSso<M>,
+    /// Which of an account's two-step methods the answer lists: the ones this server can answer.
+    pub steps: StepFilter,
 }
 
 #[derive(Clone, Debug)]
@@ -178,15 +181,16 @@ where
         // a space has locked to single sign-on.
         self.sso.check(&user, SignInMethod::Password).await?;
 
-        let methods: Vec<TwoFactorMethod> = self
+        // Any method that is on makes a second step, even one this server can't answer (email with
+        // no mailer, say): the list then comes out empty, and the recovery code is the way in.
+        let rows: Vec<TwoFactor> = self
             .two_factor
             .list(user.id)
             .await?
             .into_iter()
             .filter(|t| t.enabled)
-            .map(|t| t.method)
             .collect();
-        if methods.is_empty() {
+        if rows.is_empty() {
             let device = self
                 .sessions
                 .register_device(user.id, &input.device, &input.jkt)
@@ -213,7 +217,7 @@ where
         };
         Ok(SignedIn::SecondStep(SecondStep {
             challenge: self.seal.seal(PURPOSE_CHALLENGE, &challenge.encode()),
-            methods,
+            methods: self.steps.methods(&self.seal, &rows),
         }))
     }
 

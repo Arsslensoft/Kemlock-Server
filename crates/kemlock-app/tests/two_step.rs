@@ -12,7 +12,7 @@ use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFacto
 use kemlock_app::two_step::{
     Duo, DuoError, DuoKeys, DuoPrompt, DuoStatus, PROTECTED_REQUEST_DELAY_SECS, PURPOSE_DUO,
     PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError, TwoStep, TwoStepInput, TwoStepSettings,
-    TwoStepSignIn, Yubico, YubicoError, obscure_email,
+    StepFilter, TwoStepSignIn, Yubico, YubicoError, obscure_email,
 };
 use kemlock_app::{AppError, SecondStep, SignedIn};
 use kemlock_domain::{User, UserId};
@@ -970,6 +970,96 @@ async fn an_account_lists_every_method_it_has_and_the_password_endpoint_refuses_
             "this method is answered at its own endpoint"
         ))
     );
+}
+
+#[tokio::test]
+async fn the_second_step_lists_only_methods_this_server_can_answer() {
+    // A server that can't mail and has no Yubico or Duo: of an account with email, a YubiKey, Duo
+    // and an authenticator app on, only the authenticator app is listed.
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.imported(
+        user.id,
+        TwoFactorMethod::YubiKey,
+        PURPOSE_YUBIKEY,
+        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
+    )
+    .await;
+    fx.imported(
+        user.id,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+    )
+    .await;
+    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+        .await;
+    fx.imported(user.id, TwoFactorMethod::Totp, "totp", "secret")
+        .await;
+    let bare = StepFilter::new(TwoStepSettings::default());
+    let listed = match sign_in_listing_with(
+        &fx.world,
+        bare.clone(),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right")
+    {
+        SignedIn::SecondStep(step) => step.methods,
+        other => panic!("a second step was expected, got {other:?}"),
+    };
+    assert_eq!(listed, vec![TwoFactorMethod::Totp]);
+
+    // With the services set up, every one of them is listed.
+    let listed = match sign_in_listing_with(
+        &fx.world,
+        StepFilter::new(fx.settings.clone()),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right")
+    {
+        SignedIn::SecondStep(step) => step.methods,
+        other => panic!("a second step was expected, got {other:?}"),
+    };
+    assert_eq!(listed.len(), 4);
+}
+
+#[tokio::test]
+async fn an_account_with_only_methods_this_server_cannot_answer_still_owes_a_second_step() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.imported(
+        user.id,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+    )
+    .await;
+    // Never tokens, never skipped: an empty list, so the recovery code can still be entered.
+    let answer = sign_in_listing_with(
+        &fx.world,
+        StepFilter::new(TwoStepSettings::default()),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right");
+    match answer {
+        SignedIn::SecondStep(step) => {
+            assert!(step.methods.is_empty());
+            assert!(!step.challenge.is_empty());
+        }
+        other => panic!("a second step was expected, got {other:?}"),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

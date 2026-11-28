@@ -3,7 +3,7 @@
 
 use super::TwoStep;
 use super::data::{DuoKeys, PURPOSE_DUO, PURPOSE_DUO_PROMPT, alphanumeric, open, same, sealed};
-use super::ports::DuoPrompt;
+use super::ports::{DuoPrompt, TwoStepSettings};
 use crate::error::AppError;
 use crate::passkeys::{ChallengeKind, ChallengeRepo};
 use crate::platform::Platform;
@@ -55,31 +55,16 @@ where
     C: ChallengeRepo,
 {
     fn global_duo(&self) -> Option<DuoKeys> {
-        self.settings
-            .duo_global
-            .clone()
-            .filter(DuoKeys::is_complete)
+        global_duo_of(&self.settings)
     }
 
     /// The keys a Duo row stands for: the ones it holds, or else the server's.
     fn duo_status_of(&self, row: &TwoFactor) -> DuoStatus {
-        let own = open_bound(&self.seal, PURPOSE_DUO, row.user, &row.sealed_secret)
-            .ok()
-            .and_then(|opened| serde_json::from_slice::<DuoKeys>(&opened.value).ok())
-            .filter(DuoKeys::is_complete);
-        if let Some(keys) = own {
-            return DuoStatus::User(keys);
-        }
-        match self.global_duo() {
-            Some(keys) => DuoStatus::Global(keys),
-            None => DuoStatus::Disabled {
-                global_available: false,
-            },
-        }
+        duo_status_for(&self.settings, &self.seal, row)
     }
 
     pub(super) fn duo_usable(&self, row: &TwoFactor) -> bool {
-        row.enabled && self.duo_status_of(row).keys().is_some()
+        duo_usable_with(&self.settings, &self.seal, row)
     }
 
     /// Which integration the account uses, or that the method is off.
@@ -273,4 +258,38 @@ mod host_tests {
             assert!(!duo_host_ok(bad), "{bad}");
         }
     }
+}
+
+fn global_duo_of(settings: &TwoStepSettings) -> Option<DuoKeys> {
+    settings.duo_global.clone().filter(DuoKeys::is_complete)
+}
+
+/// The keys a Duo row stands for: the ones it holds, or else the server's.
+fn duo_status_for<S: SecretSeal>(
+    settings: &TwoStepSettings,
+    seal: &S,
+    row: &TwoFactor,
+) -> DuoStatus {
+    let own = open_bound(seal, PURPOSE_DUO, row.user, &row.sealed_secret)
+        .ok()
+        .and_then(|opened| serde_json::from_slice::<DuoKeys>(&opened.value).ok())
+        .filter(DuoKeys::is_complete);
+    if let Some(keys) = own {
+        return DuoStatus::User(keys);
+    }
+    match global_duo_of(settings) {
+        Some(keys) => DuoStatus::Global(keys),
+        None => DuoStatus::Disabled {
+            global_available: false,
+        },
+    }
+}
+
+/// Whether a Duo row is on and has keys to prompt with.
+pub(super) fn duo_usable_with<S: SecretSeal>(
+    settings: &TwoStepSettings,
+    seal: &S,
+    row: &TwoFactor,
+) -> bool {
+    row.enabled && duo_status_for(settings, seal, row).keys().is_some()
 }

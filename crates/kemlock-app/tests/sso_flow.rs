@@ -8,6 +8,7 @@ use fakes::*;
 use kemlock_app::ports::{
     Clock, SecretSeal, StoreError, TwoFactor, TwoFactorMethod, TwoFactorRepo, UserRepo,
 };
+use kemlock_app::two_step::{StepFilter, TwoStepSettings};
 use kemlock_app::sso::{
     CallbackInput, FinishInput, GroupRule, LogoutOutcome, SpaceRole, SsoCallback, SsoConfig,
     SsoError, SsoFinish, SsoLogout, SsoSettings, SsoSignedIn, SsoStart, StartInput,
@@ -104,6 +105,10 @@ impl Sso {
     }
 
     fn finish(&self) -> FakeFinish {
+        self.finish_listing(StepFilter::everything())
+    }
+
+    fn finish_listing(&self, steps: StepFilter) -> FakeFinish {
         SsoFinish {
             users: self.world.store.clone(),
             two_factor: self.world.store.clone(),
@@ -113,6 +118,7 @@ impl Sso {
             seal: self.world.seal.clone(),
             sessions: self.world.sessions(),
             config: self.config.clone(),
+            steps,
         }
     }
 
@@ -878,6 +884,40 @@ async fn linking_to_an_administrators_account_by_email_asks_for_its_second_step_
 }
 
 #[tokio::test]
+async fn the_second_step_of_an_sso_sign_in_lists_only_what_the_server_can_answer() {
+    let sso = Sso::new();
+    let existing = make_user(&sso.world, "ada@example.org").await;
+    let mut account = sso.world.store.user(existing).expect("the account");
+    account.role = Role::Admin;
+    sso.world.store.put_user(account);
+    enable_totp(&sso.world, existing).await;
+    TwoFactorRepo::put(
+        &sso.world.store,
+        &TwoFactor {
+            user: existing,
+            method: TwoFactorMethod::Email,
+            sealed_secret: sso.world.seal.seal("two-step-email", b"{}"),
+            enabled: true,
+            created_at: sso.world.env.now(),
+        },
+    )
+    .await
+    .expect("the email method is stored");
+    sso.provider.say(claims("sub-1", "ada@example.org"));
+    let code = sso.one_time_code("provider-code-1").await;
+    let signed_in = sso
+        .finish_listing(StepFilter::new(TwoStepSettings::default()))
+        .execute(sso.finish_input(code))
+        .await
+        .expect("links");
+    let SignedIn::SecondStep(step) = &signed_in.outcome else {
+        panic!("the admin's second step is owed, not tokens");
+    };
+    // No mailer here: the emailed code isn't offered, the authenticator app is.
+    assert_eq!(step.methods, vec![TwoFactorMethod::Totp]);
+}
+
+#[tokio::test]
 async fn an_account_whose_email_isnt_confirmed_is_not_linked_by_email() {
     let mut sso = Sso::new();
     sso.world.config.signups_verify = true;
@@ -1022,6 +1062,7 @@ async fn the_loser_of_a_first_sign_in_race_finds_the_winners_account() {
         seal: sso.world.seal.clone(),
         sessions: sso.world.sessions(),
         config: sso.config.clone(),
+        steps: StepFilter::everything(),
     };
     let signed_in = racy
         .execute(sso.finish_input(code))

@@ -18,7 +18,9 @@ use kemlock_app::spaces::{PutSpaceBatch, PutSpaceItem};
 use kemlock_app::sso::{
     MembershipFacts, RequireSso, SignInMethods, SsoSettingsRepo, VerifiedDomainRepo,
 };
-use kemlock_app::two_step::{RecoveryCodeRepo, RecoveryCodes, RecoverySignIn};
+use kemlock_app::two_step::{
+    RecoveryCodeRepo, RecoveryCodes, RecoverySignIn, StepFilter, TwoStepSettings,
+};
 use kemlock_app::{
     AppError, AuthConfig, Authenticate, ConfirmTotp, EnrolTotp, FinishSetup, FirstAdminRepo,
     FirstRun, Platform, Prelogin, PutBatch, PutItem, Refresh, Register, Sessions, SetupCode,
@@ -264,6 +266,10 @@ pub struct Inner<S, P, K> {
     /// `passkeys_router`, which holds the relying party and the stored keys. Unset, no such proof
     /// is accepted.
     pub(crate) assertions: std::sync::OnceLock<Arc<dyn crate::routes::two_step::AssertionChecker>>,
+    /// The settings of the second-step methods (whether this server can mail, has Yubico or Duo),
+    /// which decide the methods a password or single sign-on sign-in lists. Set once by the
+    /// server (`set_two_step_settings`); unset, every method that is on is listed.
+    pub(crate) two_step_settings: std::sync::OnceLock<TwoStepSettings>,
 }
 
 /// The API's shared state: cheap to clone, handed to every handler. `S` is the store, `P` the
@@ -343,7 +349,23 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             resent_invitations: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),
             proofs: std::sync::OnceLock::new(),
             assertions: std::sync::OnceLock::new(),
+            two_step_settings: std::sync::OnceLock::new(),
         })))
+    }
+
+    /// Tells the sign-in use cases what this server can answer as a second step, so the methods
+    /// they list are only those. Call it once at start, with the settings `two_step_router`'s
+    /// runtime has; a second call changes nothing.
+    pub fn set_two_step_settings(&self, settings: TwoStepSettings) {
+        let _ = self.two_step_settings.set(settings);
+    }
+
+    /// Which of an account's methods a sign-in lists: the ones this server can answer.
+    pub(crate) fn step_filter(&self) -> StepFilter {
+        self.two_step_settings
+            .get()
+            .cloned()
+            .map_or_else(StepFilter::everything, StepFilter::new)
     }
 
     /// Called once at start: with no admin yet, opens setup and returns its code for the log.
@@ -483,6 +505,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             sso: RequireSso {
                 membership: self.store.clone(),
             },
+            steps: self.step_filter(),
         }
     }
 

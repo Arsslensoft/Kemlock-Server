@@ -283,6 +283,8 @@ where
         derive_secrets(&server_key),
     )
     .map_err(|e| RunError::Config(format!("DOMAIN: {e}")))?;
+    // The second steps a sign-in lists are the ones this server can answer.
+    api.set_two_step_settings(two_step.settings.clone());
 
     // What the console saves takes effect: the environment, then the config file, then the saved
     // settings, read now and again when they change (`run` starts the watching).
