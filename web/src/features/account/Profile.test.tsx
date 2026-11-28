@@ -47,6 +47,7 @@ const PROFILE: ProfileDto = {
   compatible: false,
   pendingEmail: null,
   twoStep: false,
+  mail: true,
 };
 
 function open() {

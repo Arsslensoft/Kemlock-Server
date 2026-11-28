@@ -119,7 +119,8 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
   const nameLocked = profile.sso;
   // A new address needs the master password (the sign-in record is made again under it), which an
   // account an identity provider owns, one shared with Bitwarden apps or one with no password lacks.
-  const emailLocked = profile.sso || profile.compatible || !profile.hasPassword;
+  // Nor can a server that sends no mail: the link that confirms the address would never arrive.
+  const emailLocked = profile.sso || profile.compatible || !profile.hasPassword || !profile.mail;
   const nameChanged = !nameLocked && name.trim() !== (profile.name ?? '');
   const emailChanged = !emailLocked && !sameEmail(email, profile.email);
   const emailInvalid = emailChanged && !isEmail(email);
@@ -137,7 +138,9 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
       ? 'profile.locked.compatible'
       : !profile.hasPassword
         ? 'profile.locked.noPassword'
-        : undefined;
+        : !profile.mail
+          ? 'profile.locked.noMail'
+          : undefined;
 
   async function submit(event: FormEvent) {
     event.preventDefault();

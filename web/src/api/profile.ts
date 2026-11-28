@@ -22,6 +22,8 @@ export interface ProfileDto {
   pendingEmail: string | null;
   /** A second step is on: changing the password or the address asks a fresh proof of it. */
   twoStep: boolean;
+  /** The server can send mail: without it a new address can't be checked, so it can't be changed. */
+  mail: boolean;
 }
 
 /** What replaces the account's password record: made in the browser, in the worker. */
