@@ -601,6 +601,20 @@ async fn enrol_key(
 }
 
 #[tokio::test]
+async fn listing_the_security_keys_does_not_spend_the_sign_in_budget() {
+    let pk = pk();
+    let (client, session) = pk.signed_in("sam@example.org").await;
+    // The web lists them on every tab return; from one address that is far more than the 10 a
+    // minute sign-ins get, and none of it may be refused.
+    for round in 0..30 {
+        let listed = client
+            .get_authed("/kem/v1/account/two-factor/webauthn", &session.access_token)
+            .await;
+        assert_eq!(listed.status, StatusCode::OK, "read #{round}");
+    }
+}
+
+#[tokio::test]
 async fn a_security_key_answers_the_second_step_of_a_password_sign_in() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;

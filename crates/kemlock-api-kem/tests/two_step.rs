@@ -555,6 +555,20 @@ async fn the_account_lists_its_own_second_steps() {
 }
 
 #[tokio::test]
+async fn reading_the_second_steps_does_not_spend_the_sign_in_budget() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    // The web reads both on every tab return; from one address that is far more than the 10 a
+    // minute sign-ins get, and none of it may be refused.
+    for round in 0..20 {
+        for uri in [LIST, SETUP] {
+            let read = device.get_authed(uri, &session.access_token).await;
+            assert_eq!(read.status, StatusCode::OK, "{uri} #{round}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_routes_are_in_the_openapi_document() {
     let doc = serde_json::to_value(TwoStepApiDoc::openapi()).expect("serialises");
     for path in [

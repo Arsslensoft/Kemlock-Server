@@ -377,8 +377,10 @@ where
 {
     let user = authed.actor.user;
     let now = api.now();
-    guard(&api.limits.sign_in, &ip_key(authed.ip), now)?;
-    guard(&api.limits.sign_in, &format!("two-step-list:{user}"), now)?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    guard(&api.limits.proof, &ip_key(authed.ip), now)?;
+    guard(&api.limits.proof, &format!("two-step-list:{user}"), now)?;
     let mut methods: Vec<TwoStepMethodEntry> = TwoFactorRepo::list(&api.store, user)
         .await
         .map_err(AppError::from)?
@@ -1043,7 +1045,15 @@ where
     K: TokenSigner + Clone + 'static,
     R: ChallengeRepo + Clone + 'static,
 {
-    limit_setup(&api, &authed, "two-step-setup")?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    let now = api.now();
+    guard(&api.limits.proof, &ip_key(authed.ip), now)?;
+    guard(
+        &api.limits.proof,
+        &format!("two-step-setup:{}", authed.actor.user),
+        now,
+    )?;
     let user = authed.actor.user;
     let steps = two_step_of(&api, &runtime);
     let email = steps.email_address(user).await?;

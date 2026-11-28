@@ -747,7 +747,9 @@ where
     W: WebAuthn + Clone + 'static,
     M: Send + Sync + 'static,
 {
-    guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let list = security_keys(&api, &runtime)
         .keys(authed.actor.user)
         .await?;
