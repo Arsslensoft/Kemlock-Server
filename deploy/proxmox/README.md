@@ -65,6 +65,15 @@ this check keeps the helper it was installed with, which checks only the SHA-256
 recreated. You can also check the signature by hand with the `cosign verify-blob` line in
 `docs/self-hosting.md` on the archive and its `.sigstore.json`.
 
+An install, and every update run inside the container, need HTTPS (port 443) out to:
+
+- `raw.githubusercontent.com`, for these scripts and the pinned `build.func`;
+- `github.com` and `objects.githubusercontent.com`, for the release archive, `SHA256SUMS`, the
+  signature bundle and cosign;
+- `tuf-repo-cdn.sigstore.dev`, where cosign fetches Sigstore's trusted root to check the signature.
+  Without it the update stops with "cosign could not fetch Sigstore's trusted root", before
+  anything is touched.
+
 ## HTTPS
 
 Kemlock Server speaks plain HTTP, and its first-run setup works only over HTTPS or from localhost.
