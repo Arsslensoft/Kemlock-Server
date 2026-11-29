@@ -1,9 +1,8 @@
 //! The two-step method beyond an authenticator app and a security key: emailed codes (Bitwarden's
 //! type 1), as Vaultwarden 1.37.5 has them.
 //!
-//! It is one `two_factor` row (method `email`) whose data is Vaultwarden's
-//! own JSON sealed under `server.key` ([`data`]), so a setup moved from Vaultwarden works as it
-//! did. [`TwoStep`] is the use case both APIs share: setting a method up and taking it off, and
+//! It is one `two_factor` row (method `email`) whose data is Vaultwarden's own JSON sealed under
+//! `server.key` ([`data`]), so a setup moved from Vaultwarden works as it did. [`TwoStep`] is the use case both APIs share: setting a method up and taking it off, and
 //! checking its code at sign-in. [`TwoStepSignIn`] is the Kemlock API's second step with them.
 //!
 //! - **Email**: a code of `EMAIL_TOKEN_SIZE` digits goes to the address through the notice
@@ -18,15 +17,15 @@
 
 mod data;
 mod email;
+mod legacy;
 mod ports;
 mod protected;
 mod recovery;
 mod step;
-mod legacy;
 
 pub use data::{
     EmailData, PROVIDER_DUO, PROVIDER_EMAIL, PROVIDER_YUBIKEY, PURPOSE_DUO, PURPOSE_EMAIL,
-    method_of_provider, obscure_email, provider_type,
+    PURPOSE_YUBIKEY, method_of_provider, obscure_email, provider_type,
 };
 pub use email::EmailChecked;
 pub use ports::{MailReady, TwoStepSettings};

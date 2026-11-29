@@ -41,7 +41,9 @@ use kemlock_app::notices::{Notice, Notices, TwoStepChangedNotice};
 
 use kemlock_app::passkeys::ChallengeRepo;
 use kemlock_app::ports::{Clock, TokenSigner, TwoFactorMethod, TwoFactorRepo};
-use kemlock_app::two_step::{ProtectedError, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn};
+use kemlock_app::two_step::{
+    ProtectedError, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn,
+};
 use kemlock_app::{AppError, Sessions, b64url};
 use kemlock_crypto::hash;
 use serde::{Deserialize, Serialize};
