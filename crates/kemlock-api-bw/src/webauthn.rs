@@ -204,6 +204,7 @@ pub(crate) async fn verify<S: BwStore>(
     master_password_hash: Option<&str>,
     token: Option<&str>,
 ) -> BwResult<()> {
+    crate::protected::refuse_if_kemlock_guarded(app, authed).await?;
     match (master_password_hash, token) {
         (Some(hash), _) => {
             if app
@@ -280,6 +281,7 @@ async fn get_webauthn<S: BwStore>(
 ) -> JsonResult {
     let data: PasswordData = parse(&body)?;
     let keys = keys(&app)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     // The password or a mailed one-time code, which stays good for the calls that follow.
     crate::protected::validate(
         &app,
