@@ -199,6 +199,9 @@ async fn get_recover<S: BwStore>(
         .show(authed.user.id)
         .await
         .map_err(failed)?;
+    if code.is_some() {
+        crate::protected::record_recovery_code_read(&app, &authed).await;
+    }
     Ok(Json(json!({"code": code, "object": "twoFactorRecover"})))
 }
 

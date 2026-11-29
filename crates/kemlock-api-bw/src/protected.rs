@@ -18,7 +18,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::routing::post;
-use kemlock_app::ports::TwoFactorRepo;
+use kemlock_app::ports::{Event, EventLog, TwoFactorRepo};
 use kemlock_app::two_step::ProtectedError;
 use serde::Deserialize;
 
@@ -96,6 +96,21 @@ pub(crate) async fn refuse_if_kemlock_guarded<S: BwStore>(
         Err(BwError::msg(KEMLOCK_MANAGED))
     } else {
         Ok(())
+    }
+}
+
+/// Puts a read of the recovery code in the event log, as the Kemlock API does: the code is a proof
+/// that works without the owner's second step. A failure to record is logged, never the request's.
+pub(crate) async fn record_recovery_code_read<S: BwStore>(app: &App<S>, authed: &Authed) {
+    let event = Event {
+        actor: Some(authed.user.id),
+        device: Some(authed.device.id),
+        action: "account.recovery_code_shown",
+        target: None,
+        at: app.now(),
+    };
+    if let Err(e) = EventLog::record(&app.store, event).await {
+        tracing::warn!(error = %e, "couldn't record that the recovery code was read");
     }
 }
 

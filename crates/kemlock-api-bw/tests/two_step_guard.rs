@@ -9,10 +9,12 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{HASH, Harness};
+use kemlock_app::event_reader::{EventQuery, EventReader};
 use kemlock_app::ports::UserRepo;
 use kemlock_crypto::totp;
 use kemlock_domain::UserId;
 use serde_json::{Value, json};
+use time::Duration;
 
 const EMAIL: &str = "ada@example.com";
 const REFUSED: &str = "Manage two-step login from the Kemlock web vault";
@@ -181,10 +183,22 @@ async fn an_enrolled_account_with_a_second_step_refuses_every_management_call() 
         );
     }
 
-    // Nothing was changed: the authenticator is still on.
+    // Nothing was shown or changed: the authenticator is still on, and no read of the recovery code
+    // was logged.
     let (_, list) = h.json("GET", "/api/two-factor", Some(&token), None).await;
     assert_eq!(list["data"][0]["type"], 0);
     assert_eq!(list["data"][0]["enabled"], true);
+    let logged = h
+        .store
+        .read_events(&EventQuery::new(
+            "account.recovery_code_shown",
+            h.env.time() - Duration::days(1),
+            h.env.time() + Duration::days(1),
+            10,
+        ))
+        .await
+        .expect("reads");
+    assert!(logged.is_empty());
 }
 
 #[tokio::test]
@@ -202,9 +216,9 @@ async fn keys_a_dropped_record_leaves_still_count_as_an_enrolment() {
 }
 
 #[tokio::test]
-async fn an_account_with_no_enrolment_keeps_vaultwardens_behaviour() {
+async fn an_account_with_no_enrolment_keeps_vaultwardens_behaviour_and_logs_a_read() {
     let h = Harness::new().await;
-    let (token, _) = h.signed_in(EMAIL).await;
+    let (token, user) = h.signed_in(EMAIL).await;
     turn_on_authenticator(&h, &token).await;
 
     let (status, shown) = recovery_code(&h, &token).await;
@@ -219,6 +233,20 @@ async fn an_account_with_no_enrolment_keeps_vaultwardens_behaviour() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+
+    // Reading the recovery code is on the log.
+    let logged = h
+        .store
+        .read_events(&EventQuery::new(
+            "account.recovery_code_shown",
+            h.env.time() - Duration::days(1),
+            h.env.time() + Duration::days(1),
+            10,
+        ))
+        .await
+        .expect("reads");
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].actor, Some(user));
 }
 
 #[tokio::test]
