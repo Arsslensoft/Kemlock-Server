@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { DuoKeysInput, SecurityKeyDto, TwoStepSetupDto } from '@/api/twoStep';
+import type { SecurityKeyDto, TwoStepSetupDto } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
@@ -35,10 +35,6 @@ export interface SecondStepsProps {
     emailBegin: (address: string) => Done;
     emailConfirm: (address: string, code: string, proof?: UiProof) => Done;
     emailOff: (proof: UiProof) => Done;
-    yubikeySet: (otps: string[], nfc: boolean, proof?: UiProof) => Done;
-    yubikeyOff: (proof: UiProof) => Done;
-    duoSet: (keys: DuoKeysInput | null, proof?: UiProof) => Done;
-    duoOff: (proof: UiProof) => Done;
     /** The recovery code, or null when the account has none; undefined when the call failed. */
     showRecoveryCode: (proof: UiProof) => Promise<string | null | undefined>;
   };
@@ -70,7 +66,7 @@ function ProofField({
 }
 
 /** What is being turned off, until its proof comes. */
-type Removal = { kind: 'email' | 'yubikey' | 'duo' } | { kind: 'key'; slot: number };
+type Removal = { kind: 'email' } | { kind: 'key'; slot: number };
 
 function Tag({ on }: { on: boolean | undefined }) {
   const t = useT();
@@ -93,8 +89,7 @@ export function SecondStepsCard({
   const t = useT();
   const loading = setup === undefined;
   // Beside a second step that is on, adding one asks for the same fresh proof as turning one off.
-  const anotherOn =
-    totpOn || Boolean(setup?.email || setup?.yubikey || setup?.duo) || (securityKeys?.length ?? 0) > 0;
+  const anotherOn = totpOn || Boolean(setup?.email) || (securityKeys?.length ?? 0) > 0;
   const stepOn = secondStepOn ?? anotherOn;
   const askProof = () => void actions.askProof();
   // Turning a second step off asks for a fresh proof: a code mailed to the account's address.
@@ -111,11 +106,7 @@ export function SecondStepsCard({
     const done =
       removing.kind === 'key'
         ? await actions.removeSecurityKey(removing.slot, code)
-        : removing.kind === 'email'
-          ? await actions.emailOff(code)
-          : removing.kind === 'yubikey'
-            ? await actions.yubikeyOff(code)
-            : await actions.duoOff(code);
+        : await actions.emailOff(code);
     if (done) {
       setRemoving(null);
       setProof('');
@@ -132,24 +123,6 @@ export function SecondStepsCard({
         onAskProof={askProof}
         onAdd={actions.addSecurityKey}
         onRemove={(slot) => askToRemove({ kind: 'key', slot })}
-      />
-      <YubikeyRows
-        setup={setup}
-        busy={busy}
-        proofNeeded={anotherOn}
-        keyProof={keyProof}
-        onAskProof={askProof}
-        onSet={actions.yubikeySet}
-        onOff={() => askToRemove({ kind: 'yubikey' })}
-      />
-      <DuoRows
-        setup={setup}
-        busy={busy}
-        proofNeeded={anotherOn}
-        keyProof={keyProof}
-        onAskProof={askProof}
-        onSet={actions.duoSet}
-        onOff={() => askToRemove({ kind: 'duo' })}
       />
       <EmailRows
         setup={setup}
@@ -248,6 +221,7 @@ function SecurityKeysRows({
         ) : null}
       </div>
       {!available ? <p className="hint">{t('security.passkeys.unavailable')}</p> : null}
+      <p className="hint">{t('security.webauthn.yubikeyHint')}</p>
       {naming ? (
         <form
           className="panel-body"
@@ -294,217 +268,6 @@ function SecurityKeysRows({
           </Button>
         </div>
       ))}
-    </>
-  );
-}
-
-function YubikeyRows({
-  setup,
-  busy,
-  proofNeeded,
-  keyProof,
-  onAskProof,
-  onSet,
-  onOff,
-}: {
-  setup: TwoStepSetupDto | undefined;
-  busy: boolean;
-  proofNeeded: boolean;
-  keyProof?: KeyProof | undefined;
-  onAskProof: () => void;
-  onSet: (otps: string[], nfc: boolean, proof?: UiProof) => Done;
-  onOff: () => void;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [proof, setProof] = useState<UiProof>('');
-  const [otps, setOtps] = useState<string[]>(['', '', '', '', '']);
-  const [nfc, setNfc] = useState(false);
-  const on = setup === undefined ? undefined : setup.yubikey !== null;
-  return (
-    <>
-      <div className="row">
-        <div className="grow">
-          <div>{t('security.method.yubikey')}</div>
-          <div className="hint">{t('security.method.yubikey.hint')}</div>
-        </div>
-        <Tag on={on} />
-        {setup && !on && !open && setup.yubikeyOffered ? (
-          <Button
-            size="small"
-            isDisabled={busy}
-            onPress={() => {
-              setOpen(true);
-              setProof('');
-              if (proofNeeded) onAskProof();
-            }}
-          >
-            {t('security.setUp')}
-          </Button>
-        ) : null}
-        {on ? (
-          <Button size="small" isDisabled={busy} onPress={onOff}>
-            {t('security.turnOff')}
-          </Button>
-        ) : null}
-      </div>
-      {setup && !setup.yubikeyOffered ? <p className="hint">{t('security.yubikey.notOffered')}</p> : null}
-      {setup?.yubikey ? (
-        <div className="row" data-testid="yubikey-ids">
-          <div className="grow mono">{setup.yubikey.keys.join(' · ')}</div>
-        </div>
-      ) : null}
-      {open ? (
-        <form
-          className="panel-body"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const code = proofValue(proof);
-            void (!proofBlank(code) ? onSet(otps, nfc, code) : onSet(otps, nfc)).then((done) => {
-              if (!done) return;
-              setOpen(false);
-              setOtps(['', '', '', '', '']);
-              setProof('');
-            });
-          }}
-        >
-          <p className="hint">{t('security.yubikey.how')}</p>
-          {otps.map((value, index) => (
-            <TextInput
-              key={index}
-              mono
-              label={t('security.yubikey.field', { n: index + 1 })}
-              value={value}
-              onChange={(next) => setOtps(otps.map((old, i) => (i === index ? next : old)))}
-            />
-          ))}
-          <label className="check">
-            <input type="checkbox" checked={nfc} onChange={(event) => setNfc(event.target.checked)} />
-            {t('security.yubikey.nfc')}
-          </label>
-          {proofNeeded ? <ProofField value={proof} onChange={setProof} onAgain={onAskProof} busy={busy} keyProof={keyProof} /> : null}
-          <div className="actions">
-            <Button
-              type="submit"
-              variant="primary"
-              isDisabled={busy || otps.every((o) => o.trim() === '') || (proofNeeded && proofBlank(proof))}
-            >
-              {t('security.yubikey.save')}
-            </Button>
-            <Button
-              onPress={() => {
-                setOpen(false);
-                setProof('');
-              }}
-            >
-              {t('action.cancel')}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-    </>
-  );
-}
-
-function DuoRows({
-  setup,
-  busy,
-  proofNeeded,
-  keyProof,
-  onAskProof,
-  onSet,
-  onOff,
-}: {
-  setup: TwoStepSetupDto | undefined;
-  busy: boolean;
-  proofNeeded: boolean;
-  keyProof?: KeyProof | undefined;
-  onAskProof: () => void;
-  onSet: (keys: DuoKeysInput | null, proof?: UiProof) => Done;
-  onOff: () => void;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [proof, setProof] = useState<UiProof>('');
-  const [host, setHost] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
-  const on = setup === undefined ? undefined : setup.duo !== null;
-  const own = host.trim() !== '' || clientId.trim() !== '' || clientSecret.trim() !== '';
-  return (
-    <>
-      <div className="row">
-        <div className="grow">
-          <div>{t('security.method.duo')}</div>
-          <div className="hint">
-            {setup?.duo
-              ? setup.duo.integration === 'own'
-                ? t('security.duo.own', { host: setup.duo.host ?? '' })
-                : t('security.duo.server')
-              : t('security.method.duo.hint')}
-          </div>
-        </div>
-        <Tag on={on} />
-        {setup && !on && !open ? (
-          <Button
-            size="small"
-            isDisabled={busy}
-            onPress={() => {
-              setOpen(true);
-              setProof('');
-              if (proofNeeded) onAskProof();
-            }}
-          >
-            {t('security.setUp')}
-          </Button>
-        ) : null}
-        {on ? (
-          <Button size="small" isDisabled={busy} onPress={onOff}>
-            {t('security.turnOff')}
-          </Button>
-        ) : null}
-      </div>
-      {open ? (
-        <form
-          className="panel-body"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const keys = own ? { host: host.trim(), clientId: clientId.trim(), clientSecret: clientSecret.trim() } : null;
-            const code = proofValue(proof);
-            void (!proofBlank(code) ? onSet(keys, code) : onSet(keys)).then((done) => {
-              if (!done) return;
-              setOpen(false);
-              setProof('');
-              setHost('');
-              setClientId('');
-              setClientSecret('');
-            });
-          }}
-        >
-          <p className="hint">{setup?.duoServerKeys ? t('security.duo.howServer') : t('security.duo.how')}</p>
-          <TextInput label={t('security.duo.host')} value={host} onChange={setHost} mono />
-          <TextInput label={t('security.duo.clientId')} value={clientId} onChange={setClientId} mono />
-          <TextInput label={t('security.duo.clientSecret')} value={clientSecret} onChange={setClientSecret} mono />
-          {proofNeeded ? <ProofField value={proof} onChange={setProof} onAgain={onAskProof} busy={busy} keyProof={keyProof} /> : null}
-          <div className="actions">
-            <Button
-              type="submit"
-              variant="primary"
-              isDisabled={busy || (!own && !setup?.duoServerKeys) || (proofNeeded && proofBlank(proof))}
-            >
-              {own || !setup?.duoServerKeys ? t('security.duo.save') : t('security.duo.useServer')}
-            </Button>
-            <Button
-              onPress={() => {
-                setOpen(false);
-                setProof('');
-              }}
-            >
-              {t('action.cancel')}
-            </Button>
-          </div>
-        </form>
-      ) : null}
     </>
   );
 }

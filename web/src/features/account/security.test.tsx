@@ -166,7 +166,23 @@ describe('SecurityView', () => {
     expect(screen.getByText(/sam@example.co/)).toBeInTheDocument();
     expect(screen.getByText('Authenticator app')).toBeInTheDocument();
     expect(screen.getByText('Off')).toBeInTheDocument();
-    expect(screen.getByText('YubiKey OTP')).toBeInTheDocument();
+    expect(screen.getByText('Email code')).toBeInTheDocument();
+    expect(screen.queryByText('YubiKey OTP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Duo')).not.toBeInTheDocument();
+  });
+
+  it('does not offer or crash on a legacy YubiKey or Duo method the server still lists', () => {
+    const methods = enabledMethods({
+      methods: [
+        { method: 'yubikey', enabled: true },
+        { method: 'duo', enabled: true },
+      ],
+      recoveryCodes: false,
+    });
+    security({ methods });
+    expect(screen.getByRole('heading', { name: 'Account security', level: 1 })).toBeInTheDocument();
+    expect(screen.queryByText('YubiKey OTP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Duo')).not.toBeInTheDocument();
   });
 
   it('shows the authenticator as on, without a way to set it up again', () => {

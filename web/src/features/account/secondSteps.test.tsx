@@ -8,11 +8,7 @@ import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
 
 const setupOff: TwoStepSetupDto = {
   email: null,
-  yubikey: null,
-  duo: null,
   emailOffered: true,
-  yubikeyOffered: true,
-  duoServerKeys: false,
 };
 
 function card(over: Partial<SecondStepsProps> = {}, mail = true) {
@@ -30,10 +26,6 @@ function card(over: Partial<SecondStepsProps> = {}, mail = true) {
       emailBegin: ok(),
       emailConfirm: ok(),
       emailOff: ok(),
-      yubikeySet: ok(),
-      yubikeyOff: ok(),
-      duoSet: ok(),
-      duoOff: ok(),
       showRecoveryCode: vi.fn(async () => 'ABCDEFGH23456723ABCDEFGH23456723'),
     },
     ...over,
@@ -55,16 +47,12 @@ describe('the second-steps API', () => {
     await steps.setup();
     await steps.emailBegin('a@b.co');
     await steps.emailConfirm('a@b.co', '123456');
-    await steps.yubikeySet(['ccccccccccccx'], true);
-    await steps.duoSet(null);
     await steps.securityKeyRemove(2, '731904');
     await steps.proofRequest();
     await steps.emailOff('731904');
     await steps.recoveryCode('731904');
     expect(request.mock.calls.map(([c]) => `${c.method} ${c.path}`)).toEqual([
       'GET /kem/v1/account/two-step/setup',
-      'PUT /kem/v1/account/two-factor/yubikey',
-      'PUT /kem/v1/account/two-factor/duo',
       'DELETE /kem/v1/account/two-factor/webauthn/2',
       'POST /kem/v1/account/two-factor/recovery-code',
     ]);
@@ -74,10 +62,9 @@ describe('the second-steps API', () => {
       'POST /kem/v1/account/two-factor/proof',
       'DELETE /kem/v1/account/two-factor/email',
     ]);
-    expect(request.mock.calls[3]?.[0]).toMatchObject({ body: { proof: '731904' } });
+    expect(request.mock.calls[1]?.[0]).toMatchObject({ body: { proof: '731904' } });
     expect(send.mock.calls[3]?.[0]).toMatchObject({ body: { proof: '731904' } });
-    expect(request.mock.calls[2]?.[0]).toMatchObject({ body: {} });
-    expect(request.mock.calls[4]?.[0]).toMatchObject({ body: { proof: '731904' } });
+    expect(request.mock.calls[2]?.[0]).toMatchObject({ body: { proof: '731904' } });
   });
 });
 
@@ -89,23 +76,16 @@ describe('adding a second step beside one that is on', () => {
     const steps = createSecondStepsApi({ request, send } as never);
     await steps.emailConfirm('a@b.co', '123456', '731904');
     await steps.emailConfirm('a@b.co', '123456');
-    await steps.yubikeySet(['x'], false, '731904');
-    await steps.duoSet(null, '731904');
-    await steps.duoSet({ host: 'h', clientId: 'i', clientSecret: 's' }, '731904');
     await steps.securityKeyConfirm('Key', { id: 'c' }, '731904');
     expect(send.mock.calls[0]?.[0].body).toEqual({ address: 'a@b.co', code: '123456', proof: '731904' });
     expect(send.mock.calls[1]?.[0].body).toEqual({ address: 'a@b.co', code: '123456' });
-    expect(request.mock.calls[0]?.[0].body).toEqual({ otps: ['x'], nfc: false, proof: '731904' });
-    expect(request.mock.calls[1]?.[0].body).toEqual({ proof: '731904' });
-    expect(request.mock.calls[2]?.[0].body).toEqual({ host: 'h', clientId: 'i', clientSecret: 's', proof: '731904' });
-    expect(request.mock.calls[3]?.[0].body).toEqual({ name: 'Key', credential: { id: 'c' }, proof: '731904' });
+    expect(request.mock.calls[0]?.[0].body).toEqual({ name: 'Key', credential: { id: 'c' }, proof: '731904' });
   });
 
   it('asks for the proof, mails it, and sends it with the code that turns the email method on', async () => {
-    const props = card({ setup: { ...setupOff, yubikey: { keys: ['cccccccccccc'], nfc: false } } });
+    const props = card({ totpOn: true });
     const user = userEvent.setup();
-    // The Set up buttons are, in order: Duo, email (YubiKey is on).
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
     await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
     await user.click(screen.getByRole('button', { name: 'Send a code' }));
     await vi.waitFor(() => expect(props.actions.askProof).toHaveBeenCalledTimes(1));
@@ -122,38 +102,10 @@ describe('adding a second step beside one that is on', () => {
   it('does not ask for a proof when no second step is on', async () => {
     const props = card();
     const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
     expect(props.actions.askProof).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
   });
-
-  it('holds the Duo save back until the proof is typed, then sends it', async () => {
-    const props = card({ setup: { ...setupOff, email: 'sam@example.co', duoServerKeys: true } });
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
-    expect(props.actions.askProof).toHaveBeenCalledTimes(1);
-    const save = screen.getByRole('button', { name: /Use the server/ });
-    expect(save).toBeDisabled();
-    await user.type(screen.getByLabelText('The code from the email'), '731904');
-    await user.click(screen.getByRole('button', { name: /Use the server/ }));
-    expect(props.actions.duoSet).toHaveBeenCalledWith(null, '731904');
-  });
-
-  it('counts an authenticator app that is on as a second step', async () => {
-    const props = card({ totpOn: true });
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[0] as HTMLElement);
-    expect(props.actions.askProof).toHaveBeenCalledTimes(1);
-    await user.type(screen.getByLabelText('Key 1'), 'ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi');
-    await user.type(screen.getByLabelText('The code from the email'), '731904');
-    await user.click(screen.getByRole('button', { name: 'Save the keys' }));
-    expect(props.actions.yubikeySet).toHaveBeenCalledWith(
-      ['ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi', '', '', '', ''],
-      false,
-      '731904',
-    );
-  });
-});
 
 describe('SecondStepsCard', () => {
   it('registers a security key under a name and lists it with a way to remove it', async () => {
@@ -178,8 +130,7 @@ describe('SecondStepsCard', () => {
   it('mails a code to an address, then turns the method on with the code', async () => {
     const props = card();
     const user = userEvent.setup();
-    // The Set up buttons are, in order: YubiKey, Duo, email.
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[2] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
     await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
     await user.click(screen.getByRole('button', { name: 'Send a code' }));
     expect(props.actions.emailBegin).toHaveBeenCalledWith('sam@example.co');
@@ -199,46 +150,27 @@ describe('SecondStepsCard', () => {
     expect(props.actions.emailOff).toHaveBeenCalledWith('731904');
   });
 
-  it('says so when the server can not mail or check a YubiKey', () => {
-    card({ setup: { ...setupOff, emailOffered: false, yubikeyOffered: false } });
+  it('says so when the server can not send mail', () => {
+    card({ setup: { ...setupOff, emailOffered: false } });
     expect(screen.getByText(/can not send mail/)).toBeInTheDocument();
-    expect(screen.getByText(/no Yubico API key/)).toBeInTheDocument();
   });
 
-  it('sends the OTPs of the keys touched, and which keys are read over NFC', async () => {
-    const props = card();
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[0] as HTMLElement);
-    await user.type(screen.getByLabelText('Key 1'), 'ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi');
-    await user.click(screen.getByLabelText('These keys are read over NFC'));
-    await user.click(screen.getByRole('button', { name: 'Save the keys' }));
-    expect(props.actions.yubikeySet).toHaveBeenCalledWith(
-      ['ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi', '', '', '', ''],
-      true,
-    );
+  it('offers no YubiKey OTP or Duo setup, only the security key a YubiKey works as', () => {
+    card();
+    expect(screen.queryByText(/YubiKey OTP/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Duo/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Key 1')).not.toBeInTheDocument();
+    expect(screen.getByText('A YubiKey works here as a security key.')).toBeInTheDocument();
+    // The only Set up button is the emailed code's.
+    expect(screen.getAllByRole('button', { name: 'Set up' })).toHaveLength(1);
   });
 
-  it('sets Duo up with the server keys when none are typed, else with the account keys', async () => {
-    const props = card({ setup: { ...setupOff, duoServerKeys: true } });
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
-    await user.click(screen.getByRole('button', { name: /Use the server/ }));
-    expect(props.actions.duoSet).toHaveBeenCalledWith(null);
-  });
-
-  it('sends the account’s own Duo keys', async () => {
-    const props = card();
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
-    await user.type(screen.getByLabelText('API hostname'), 'api-1.duosecurity.com');
-    await user.type(screen.getByLabelText('Client id (integration key)'), 'DIXX');
-    await user.type(screen.getByLabelText('Client secret'), 'sekret');
-    await user.click(screen.getByRole('button', { name: 'Save and turn on' }));
-    expect(props.actions.duoSet).toHaveBeenCalledWith({
-      host: 'api-1.duosecurity.com',
-      clientId: 'DIXX',
-      clientSecret: 'sekret',
-    });
+  it('does not crash on a legacy YubiKey or Duo entry the server still sends', () => {
+    // The wire shape of an account that had a YubiKey OTP and Duo before they were dropped.
+    const legacy = { ...setupOff, yubikey: { keys: ['cccccccccccc'], nfc: false }, duo: null } as TwoStepSetupDto;
+    card({ setup: legacy });
+    expect(screen.getByText('Security key')).toBeInTheDocument();
+    expect(screen.queryByText(/YubiKey OTP/)).not.toBeInTheDocument();
   });
 
   it('shows the recovery code only on request, in groups of four, and hides it again', async () => {
