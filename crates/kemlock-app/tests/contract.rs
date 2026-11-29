@@ -845,9 +845,8 @@ async fn an_account_with_an_authenticator_needs_a_current_code() {
         .await
         .expect("confirmed");
 
-    let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
-        .expect("client start")
-        .1;
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("client start");
     let started = enrol(&world)
         .start(start_input(BW_HASH, request))
         .await
@@ -855,8 +854,11 @@ async fn an_account_with_an_authenticator_needs_a_current_code() {
     assert_eq!(started.two_factor, vec![TwoFactorMethod::Totp]);
     assert!(started.recovery);
 
-    // The upload doesn't matter until the code is right.
-    let upload = vec![0u8; 8];
+    // A sound upload is refused without the code, and with a wrong one: the upload is checked
+    // first, then the second step.
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &started.response)
+            .expect("client finish");
     let without = enrol(&world)
         .finish(finish_input(user, started.ticket.clone(), upload.clone()))
         .await;
