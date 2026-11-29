@@ -94,7 +94,7 @@ debug build reads `web/dist` from disk, which is the development override.
 
 - Headers on every response: the CSP from the design (`script-src 'self' 'wasm-unsafe-eval'`,
   `require-trusted-types-for 'script'`, `trusted-types kemlock`), COOP, COEP and CORP.
-- `npm run build` writes brotli, zstd and gzip copies beside each text asset, and `web-build.json`
+- `npm run build` writes brotli and gzip copies beside each text asset, and `web-build.json`
   with the SHA-256 of every file and of the bundle. The server picks the smallest encoding the
   client accepts. Files under `assets/` are `Cache-Control: public, max-age=31536000, immutable`;
   `index.html` is `no-cache` with an ETag.
