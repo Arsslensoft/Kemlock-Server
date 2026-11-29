@@ -12,8 +12,9 @@ use kemlock_app::emergency::{EmergencyEvent, EmergencyNotice};
 use kemlock_app::notices::{
     BwEmergencyInviteNotice, BwOrgInviteNotice, EmailChangeNotice, EmailChangeRequestedNotice,
     EmailChangedNotice, EmailTakenNotice, EmergencyContactRekeyedNotice, InvitationNotice,
-    KeysRotatedNotice, Notice, PasswordChangedNotice, ProtectedActionNotice, RegisterVerifyNotice,
-    RecoveryCodeShownNotice, SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
+    KeysRotatedNotice, Notice, PasswordChangedNotice, ProtectedActionNotice,
+    RecoveryCodeShownNotice, RegisterVerifyNotice, SignupVerifyNotice, TwoStepChangedNotice,
+    TwoStepCodeNotice, TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
 use kemlock_domain::unlock::EmergencyKind;
@@ -942,7 +943,11 @@ mod tests {
         let shown = render_for(false);
         assert_eq!(shown.to, "ada@example.com");
         assert_eq!(shown.subject, "Your Kemlock recovery code was shown");
-        assert!(shown.text.contains("2026-11-26 09:05 UTC"), "{}", shown.text);
+        assert!(
+            shown.text.contains("2026-11-26 09:05 UTC"),
+            "{}",
+            shown.text
+        );
         assert!(shown.text.contains("was shown on a signed-in device"));
         assert!(shown.html.contains("2026-11-26 09:05 UTC"));
         let made = render_for(true);
