@@ -1,10 +1,8 @@
-//! Emailed codes and Duo as the second step of a Kemlock sign-in.
+//! Emailed codes as the second step of a Kemlock sign-in.
 //!
 //! - `POST /kem/v1/auth/two-factor/email/send` mails a code to the address the account set up.
-//! - `POST /kem/v1/auth/two-factor/duo/start` starts a Duo prompt and answers the address to send
-//!   the person to; Duo's redirect brings back a code and a state.
-//! - `POST /kem/v1/auth/two-factor/email`, and `.../duo` answer the second step with
-//!   the emailed code, or `<code>|<state>` from Duo, and answer tokens.
+//! - `POST /kem/v1/auth/two-factor/email` answers the second step with the emailed code, and
+//!   answers tokens.
 //! - `POST /kem/v1/auth/two-factor/recovery` answers the second step with the account's recovery
 //!   code (shown at `POST /kem/v1/account/two-factor/recovery-code`, behind a fresh proof): every method goes off, the code
 //!   is spent, and the answer is tokens.
@@ -13,10 +11,10 @@
 //! has set up with whether it is on, and whether it holds a recovery code.
 //!
 //! An authenticator app answers at `/kem/v1/auth/two-factor` and a security key at
-//! `.../webauthn`. The routes need ports the rest of the API doesn't (the mail sender,
-//! Duo and the stored challenges), so the router is built apart, from the API state and a
+//! `.../webauthn`. The routes need ports the rest of the API doesn't (the mail sender
+//! and the stored challenges), so the router is built apart, from the API state and a
 //! [`TwoStepRuntime`], and merged into the main router by the server: see [`two_step_router`].
-//! A signed-in device sets a method up at `/kem/v1/account/two-factor/{email,duo}` and
+//! A signed-in device sets a method up at `/kem/v1/account/two-factor/email` and
 //! reads what it set up at `GET /kem/v1/account/two-step/setup`. A session alone may add the first
 //! step; beside one that is on, the request that turns the method on carries a fresh `proof`, the
 //! one a removal takes, and a method that is on already is refused (remove it, then add it) The Bitwarden API's `/api/two-factor/...` does the same
@@ -37,16 +35,13 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use kemlock_app::notices::{Notice, Notices, TwoStepChangedNotice};
 
 use kemlock_app::passkeys::ChallengeRepo;
 use kemlock_app::ports::{Clock, TokenSigner, TwoFactorMethod, TwoFactorRepo};
-use kemlock_app::two_step::{
-    Duo, DuoKeys, DuoStatus, NoDuo, ProtectedError, TwoStep, TwoStepInput,
-    TwoStepSettings, TwoStepSignIn,
-};
+use kemlock_app::two_step::{ProtectedError, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn};
 use kemlock_app::{AppError, Sessions, b64url};
 use kemlock_crypto::hash;
 use serde::{Deserialize, Serialize};
@@ -55,11 +50,10 @@ use utoipa::{OpenApi, ToSchema};
 
 /// The ports the second-step routes need beyond the rest of the API.
 pub struct TwoStepRuntime<R> {
-    /// Where a Duo prompt keeps its state until its answer comes (`ChallengeKind::DuoPrompt`).
+    /// Where an address waiting for its first code keeps its state.
     pub challenges: R,
     /// Sends the emailed codes.
     pub notices: Notices,
-    pub duo: Arc<dyn Duo>,
     pub settings: TwoStepSettings,
 }
 
@@ -80,34 +74,21 @@ impl<R> std::fmt::Debug for TwoStepRuntime<R> {
 pub(crate) struct StepChallengeRequest {
     /// The sealed challenge the password step answered with.
     pub(crate) challenge: String,
-    /// The client's kind, which Duo's redirect page needs: `web` (the default), `browser`,
-    /// `desktop`, `mobile` or `cli`. Send the same when the prompt is answered.
-    pub(crate) client: Option<String>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct DuoStartResponse {
-    /// Where to send the person: Duo's prompt. Duo's redirect comes back with a `code` and a
-    /// `state`; answer with `<code>|<state>`.
-    pub(crate) auth_url: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct StepCodeRequest {
     pub(crate) challenge: String,
-    /// The emailed code, or `<code>|<state>` from Duo.
+    /// The emailed code.
     pub(crate) code: String,
-    /// As in the request that started the prompt.
-    pub(crate) client: Option<String>,
 }
 
 /// One second step the account has set up.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TwoStepMethodEntry {
-    /// `totp`, `webauthn`, `email` or `duo`.
+    /// `totp`, `webauthn` or `email`; or a leftover `yubikey` or `duo`, which is never asked for.
     pub(crate) method: String,
     /// Whether the method is on: it is asked for at sign-in.
     pub(crate) enabled: bool,
@@ -120,20 +101,6 @@ pub(crate) struct TwoStepListResponse {
     pub(crate) methods: Vec<TwoStepMethodEntry>,
     /// Whether the account holds a recovery code.
     pub(crate) recovery_codes: bool,
-}
-
-/// The client kinds Duo's redirect page tells apart.
-fn client_kind(raw: Option<&str>) -> Result<&'static str, Problem> {
-    match raw.map(str::trim) {
-        None | Some("" | "web") => Ok("web"),
-        Some("browser") => Ok("browser"),
-        Some("desktop") => Ok("desktop"),
-        Some("mobile") => Ok("mobile"),
-        Some("cli") => Ok("cli"),
-        Some(_) => Err(Problem::bad_request(
-            "client must be web, browser, desktop, mobile or cli",
-        )),
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -156,7 +123,6 @@ where
             env: api.crypto.clone(),
             challenges: runtime.challenges.clone(),
             notices: runtime.notices.clone(),
-            duo: runtime.duo.clone(),
             settings: runtime.settings.clone(),
         },
         sessions: Sessions {
@@ -220,29 +186,6 @@ where
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /kem/v1/auth/two-factor/duo/start`: the address of Duo's prompt.
-async fn handle_duo_start<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    proof: Proof,
-    body: Body,
-) -> Result<Json<DuoStartResponse>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    let request: StepChallengeRequest = body.json()?;
-    let challenge = decode("challenge", &request.challenge)?;
-    let client = client_kind(request.client.as_deref())?;
-    limit_second_step(&api, proof.ip, &challenge, api.now())?;
-    let auth_url = step(&api, &runtime)
-        .duo_url(&challenge, &proof.jkt, client)
-        .await?;
-    Ok(Json(DuoStartResponse { auth_url }))
-}
-
 /// The answer to a second step, for tokens. A wrong code counts against the account (5 in 15
 /// minutes, then doubling delays), whichever challenge or address it comes from.
 async fn answer<S, P, K, R>(
@@ -260,7 +203,6 @@ where
 {
     let request: StepCodeRequest = body.json()?;
     let challenge = decode("challenge", &request.challenge)?;
-    let client = client_kind(request.client.as_deref())?;
     let now = api.now();
     limit_second_step(api, proof.ip, &challenge, now)?;
     let step = step(api, runtime);
@@ -275,7 +217,6 @@ where
             method,
             code: request.code,
             jkt: proof.jkt,
-            client: client.to_owned(),
         })
         .await;
     attempts::settle_second_step(api, user, &finished).await;
@@ -300,22 +241,6 @@ where
     R: ChallengeRepo + Clone + 'static,
 {
     answer(&api, &runtime, proof, body, TwoFactorMethod::Email).await
-}
-
-/// `POST /kem/v1/auth/two-factor/duo`.
-async fn handle_duo<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    proof: Proof,
-    body: Body,
-) -> Result<Json<TokenResponse>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    answer(&api, &runtime, proof, body, TwoFactorMethod::Duo).await
 }
 
 /// `POST /kem/v1/auth/two-factor/recovery`: the account's recovery code as the second step. It
@@ -411,38 +336,14 @@ pub(crate) struct EmailConfirmRequest {
     pub(crate) proof: Option<FreshProof>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DuoSetRequest {
-    /// The account's own Duo integration; leave out all three to use the server's.
-    pub(crate) host: Option<String>,
-    pub(crate) client_id: Option<String>,
-    pub(crate) client_secret: Option<String>,
-    /// A fresh proof, as a removal takes: needed when another second step is on already.
-    pub(crate) proof: Option<FreshProof>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct DuoShown {
-    /// `own` for the account's keys, `server` for the server's integration.
-    pub(crate) integration: &'static str,
-    /// The Duo host, when the account uses its own keys.
-    pub(crate) host: Option<String>,
-}
-
-/// What the account has set up beyond the list: never a secret. The address and
-/// the host of a Duo integration.
+/// What the account has set up beyond the list: never a secret. The address codes go to.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TwoStepSetupResponse {
     /// The address codes go to, when the method is on.
     pub(crate) email: Option<String>,
-    pub(crate) duo: Option<DuoShown>,
     /// Whether this server can mail a code.
     pub(crate) email_offered: bool,
-    /// Whether this server has a Duo integration an account can use without keys of its own.
-    pub(crate) duo_server_keys: bool,
 }
 
 fn two_step_of<S, P, K, R>(api: &Api<S, P, K>, runtime: &TwoStepRuntime<R>) -> TwoStep<S, P, P, R>
@@ -456,8 +357,7 @@ where
 }
 
 /// Replacing a method that is on is removing it (with a fresh proof) and then adding it, so
-/// asking for it again is refused (409): a stolen session can't swap a Duo integration
-/// or an address for ones it controls.
+/// asking for it again is refused (409): a stolen session can't swap an address for ones it controls.
 async fn refuse_if_on<S, P, K>(
     api: &Api<S, P, K>,
     user: kemlock_domain::UserId,
@@ -821,7 +721,6 @@ where
         env: api.crypto.clone(),
         challenges,
         notices: Notices::default(),
-        duo: Arc::new(NoDuo),
         settings: TwoStepSettings::default(),
     }
 }
@@ -1023,22 +922,9 @@ where
     let user = authed.actor.user;
     let steps = two_step_of(&api, &runtime);
     let email = steps.email_address(user).await?;
-    let duo = match steps.duo_status(user).await? {
-        DuoStatus::Global(_) => Some(DuoShown {
-            integration: "server",
-            host: None,
-        }),
-        DuoStatus::User(keys) => Some(DuoShown {
-            integration: "own",
-            host: Some(keys.host),
-        }),
-        DuoStatus::Disabled { .. } => None,
-    };
     Ok(Json(TwoStepSetupResponse {
         email,
-        duo,
         email_offered: runtime.settings.email_offered(),
-        duo_server_keys: runtime.settings.duo_global.is_some(),
     }))
 }
 
@@ -1144,90 +1030,6 @@ where
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `PUT /kem/v1/account/two-factor/duo`: Duo on, with the keys given (checked with Duo) or the
-/// server's.
-async fn handle_duo_set<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    authed: Authed,
-    body: Body,
-) -> Result<Json<DuoShown>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    let request: DuoSetRequest = body.json()?;
-    limit_setup(&api, &authed, "duo-setup")?;
-    let custom = match (request.host, request.client_id, request.client_secret) {
-        (None, None, None) => None,
-        (host, ik, sk) => Some(DuoKeys {
-            host: host.unwrap_or_default(),
-            ik: ik.unwrap_or_default(),
-            sk: sk.unwrap_or_default(),
-        }),
-    };
-    // Duo checks the keys first, then the proof is spent, then the method is turned on.
-    let steps = two_step_of(&api, &runtime);
-    let plain = steps.duo_check(custom.as_ref()).await?;
-    require_proof_to_add(
-        &api,
-        &authed,
-        &steps,
-        authed.actor.user,
-        Some(TwoFactorMethod::Duo),
-        request.proof.as_ref(),
-    )
-    .await?;
-    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-    let status = steps.duo_store(authed.actor.user, &plain).await?;
-    api.recovery_codes()
-        .ensure_for_first_step(authed.actor.user, had_step)
-        .await?;
-    announce_change(&api, &authed, "duo", true).await;
-    Ok(Json(match status {
-        DuoStatus::User(keys) => DuoShown {
-            integration: "own",
-            host: Some(keys.host),
-        },
-        _ => DuoShown {
-            integration: "server",
-            host: None,
-        },
-    }))
-}
-
-/// `DELETE /kem/v1/account/two-factor/duo`.
-async fn handle_duo_off<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    authed: Authed,
-    body: Body,
-) -> Result<StatusCode, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    limit_setup(&api, &authed, "duo-setup")?;
-    let request: ProofRequest = body.json()?;
-    require_proof(
-        &api,
-        &authed,
-        &two_step_of(&api, &runtime),
-        authed.actor.user,
-        &request.proof,
-    )
-    .await?;
-    two_step_of(&api, &runtime)
-        .duo_remove(authed.actor.user)
-        .await?;
-    announce_change(&api, &authed, "duo", false).await;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 /// The same `DPoP-Nonce` header every other `/kem/v1` response carries.
 pub(crate) async fn nonce_header<S, P, K>(
     State(api): State<Api<S, P, K>>,
@@ -1246,11 +1048,11 @@ where
     response
 }
 
-/// The second-step routes for emailed codes and Duo. Merge the result into the main
+/// The second-step routes for emailed codes. Merge the result into the main
 /// router:
 ///
 /// ```ignore
-/// router(api.clone()).merge(two_step_router(api, TwoStepRuntime { challenges, notices, duo, settings }))
+/// router(api.clone()).merge(two_step_router(api, TwoStepRuntime { challenges, notices, settings }))
 /// ```
 pub fn two_step_router<S, P, K, R>(api: Api<S, P, K>, runtime: TwoStepRuntime<R>) -> Router
 where
@@ -1271,16 +1073,8 @@ where
             post(handle_email_send::<S, P, K, R>),
         )
         .route(
-            "/kem/v1/auth/two-factor/duo/start",
-            post(handle_duo_start::<S, P, K, R>),
-        )
-        .route(
             "/kem/v1/auth/two-factor/email",
             post(handle_email::<S, P, K, R>),
-        )
-        .route(
-            "/kem/v1/auth/two-factor/duo",
-            post(handle_duo::<S, P, K, R>),
         )
         .route(
             "/kem/v1/auth/two-factor/recovery",
@@ -1302,10 +1096,6 @@ where
         .route(
             "/kem/v1/account/two-factor/email/confirm",
             post(handle_email_confirm::<S, P, K, R>),
-        )
-        .route(
-            "/kem/v1/account/two-factor/duo",
-            put(handle_duo_set::<S, P, K, R>).delete(handle_duo_off::<S, P, K, R>),
         )
         .layer(Extension(Arc::new(runtime)))
         .layer(middleware::from_fn_with_state(
@@ -1333,19 +1123,6 @@ where
 fn doc_email_send() {}
 
 #[utoipa::path(
-    post, path = "/kem/v1/auth/two-factor/duo/start", tag = "auth",
-    params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
-    request_body = StepChallengeRequest,
-    responses(
-        (status = 200, description = "Where to send the person for Duo's prompt", body = DuoStartResponse),
-        (status = 400, description = "The account has no usable Duo setup, or Duo can't be reached", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Another device key", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_duo_start() {}
-
-#[utoipa::path(
     post, path = "/kem/v1/auth/two-factor/email", tag = "auth",
     params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
     request_body = StepCodeRequest,
@@ -1357,19 +1134,6 @@ fn doc_duo_start() {}
 )]
 #[allow(dead_code)]
 fn doc_email() {}
-
-#[utoipa::path(
-    post, path = "/kem/v1/auth/two-factor/duo", tag = "auth",
-    params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
-    request_body = StepCodeRequest,
-    responses(
-        (status = 200, description = "Signed in", body = TokenResponse),
-        (status = 401, description = "Wrong state, or Duo didn't accept the code: a prompt is answered once", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_duo() {}
 
 #[utoipa::path(
     post, path = "/kem/v1/auth/two-factor/recovery", tag = "auth",
@@ -1400,7 +1164,7 @@ fn doc_list() {}
     get, path = "/kem/v1/account/two-step/setup", tag = "account",
     security(("dpop" = [])),
     responses(
-        (status = 200, description = "What the account set up: the address, the Duo integration, and what the server offers", body = TwoStepSetupResponse),
+        (status = 200, description = "What the account set up: the address, and what the server offers", body = TwoStepSetupResponse),
         (status = 401, description = "No valid access token", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1467,37 +1231,13 @@ fn doc_email_off() {}
 #[allow(dead_code)]
 fn doc_totp_off() {}
 
-#[utoipa::path(
-    put, path = "/kem/v1/account/two-factor/duo", tag = "account",
-    security(("dpop" = [])),
-    request_body = DuoSetRequest,
-    responses(
-        (status = 200, description = "Duo is on", body = DuoShown),
-        (status = 400, description = "Keys Duo did not accept, no server keys to use, or a second step is on and the fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "The Duo method is on already: remove it (with a proof), then add it", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_duo_set() {}
-
-#[utoipa::path(
-    delete, path = "/kem/v1/account/two-factor/duo", tag = "account",
-    security(("dpop" = [])),
-    request_body = ProofRequest,
-    responses((status = 204, description = "The method is off"))
-)]
-#[allow(dead_code)]
-fn doc_duo_off() {}
-
-/// The OpenAPI paths of the emailed-code and Duo routes, for the server to merge into
+/// The OpenAPI paths of the emailed-code routes, for the server to merge into
 /// `/kem/v1/openapi.json`.
 #[derive(Debug, OpenApi)]
 #[openapi(
     paths(
         doc_email_send,
-        doc_duo_start,
         doc_email,
-        doc_duo,
         doc_recovery,
         doc_list,
         doc_setup_show,
@@ -1506,13 +1246,10 @@ fn doc_duo_off() {}
         doc_email_confirm,
         doc_email_off,
         doc_totp_off,
-        doc_duo_set,
-        doc_duo_off
     ),
     components(schemas(
         ProblemDoc,
         StepChallengeRequest,
-        DuoStartResponse,
         StepCodeRequest,
         TwoStepMethodEntry,
         TwoStepListResponse,
@@ -1523,10 +1260,8 @@ fn doc_duo_off() {}
         crate::dto::KeyAssertion,
         crate::dto::PasswordProof,
         crate::dto::PasswordAnswer,
-        DuoShown,
         EmailBeginRequest,
         EmailConfirmRequest,
-        DuoSetRequest
     ))
 )]
 pub struct TwoStepApiDoc;

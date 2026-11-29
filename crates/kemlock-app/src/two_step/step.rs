@@ -1,8 +1,8 @@
-//! An emailed code or Duo as the second step of a Kemlock sign-in.
+//! An emailed code as the second step of a Kemlock sign-in.
 //!
 //! The first step (OPAQUE, or an identity provider) ended in a sealed two-step challenge that names
-//! the account, the device and the DPoP key. Here that challenge asks for an emailed code or a
-//! Duo prompt, then takes the answer, registers the device and issues the tokens, as
+//! the account, the device and the DPoP key. Here that challenge asks for an emailed code, then
+//! takes the answer, registers the device and issues the tokens, as
 //! `SignIn::second_step` does for an authenticator code.
 
 use super::TwoStep;
@@ -33,16 +33,13 @@ pub struct TwoStepSignIn<U, F, S, E, C, D, T, K, V> {
 #[derive(Clone, Debug)]
 pub struct TwoStepInput {
     pub challenge: Vec<u8>,
-    /// `Email` or `Duo`.
+    /// `Email`.
     pub method: TwoFactorMethod,
-    /// The emailed code, or what Duo's redirect brought back (`<code>|<state>`).
+    /// The emailed code.
     pub code: String,
     /// The thumbprint of the DPoP key that signed this request; must be the one that passed the
     /// password.
     pub jkt: String,
-    /// The client's kind (`web`, `desktop`, `mobile`, `cli`), which Duo's redirect needs; it is
-    /// the one given when the prompt was started.
-    pub client: String,
 }
 
 impl<U, F, S, E, C, D, T, K, V> TwoStepSignIn<U, F, S, E, C, D, T, K, V>
@@ -104,31 +101,10 @@ where
             })
     }
 
-    /// Starts a Duo prompt: the address to send the person to. `client` is the client's kind.
-    pub async fn duo_url(
-        &self,
-        challenge: &[u8],
-        jkt: &str,
-        client: &str,
-    ) -> Result<String, AppError> {
-        let challenge = self.bound(challenge, jkt)?;
-        let user = self
-            .users
-            .by_id(challenge.user)
-            .await?
-            .ok_or(AppError::Unauthorized)?;
-        self.two_step
-            .duo_start(&user, client, &challenge.device.0.to_string())
-            .await
-    }
-
     /// Checks the answer and signs the device in. A wrong, repeated or stale answer is
     /// `Unauthorized`.
     pub async fn verify(&self, input: TwoStepInput) -> Result<TokenPair, AppError> {
-        if !matches!(
-            input.method,
-            TwoFactorMethod::Email | TwoFactorMethod::Duo
-        ) {
+        if input.method != TwoFactorMethod::Email {
             return Err(AppError::Invalid(
                 "this method is answered at its own endpoint",
             ));
@@ -155,13 +131,7 @@ where
             .filter(|t| self.two_step.usable(t))
             .ok_or(AppError::Unauthorized)?;
         self.two_step
-            .verify_login(
-                &user,
-                factor.method,
-                &input.code,
-                &input.client,
-                &challenge.device.0.to_string(),
-            )
+            .verify_login(&user, factor.method, &input.code)
             .await?;
         let device = self
             .sessions

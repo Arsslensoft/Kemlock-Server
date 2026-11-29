@@ -1,9 +1,9 @@
-//! The second steps beyond an authenticator app and a security key, wired: emailed codes and Duo,
-//! for both APIs.
+//! The second step beyond an authenticator app and a security key, wired: emailed codes, for both
+//! APIs.
 //!
 //! The settings are Vaultwarden's, read from the environment first and then from `config.json` in
 //! the data folder (the file Vaultwarden's admin page writes, so a server moved with its data folder
-//! keeps its Duo setup; its names are the lower-case ones):
+//! keeps its mail setup; its names are the lower-case ones):
 //!
 //! | setting | default |
 //! |---|---|
@@ -11,26 +11,20 @@
 //! | `EMAIL_TOKEN_SIZE` | 6 (at least 6) |
 //! | `EMAIL_EXPIRATION_TIME` | 600 seconds |
 //! | `EMAIL_ATTEMPTS_LIMIT` | 3 |
-//! | `_ENABLE_DUO` | on; the global integration needs `DUO_HOST`, `DUO_IKEY` and `DUO_SKEY` |
 //!
-//! An account that saved Duo keys of its own uses those; one moved from Vaultwarden without any uses
-//! the global ones.
-//!
-//! YubiKey OTPs (`YUBICO_*`) are not supported: a YubiKey works as a security key, and those
-//! settings are ignored.
+//! YubiKey OTPs (`YUBICO_*`) and Duo (`DUO_*`) are not supported: a YubiKey works as a security
+//! key, and those settings are ignored.
 
 use crate::app::RunError;
 use crate::config::Config;
 use kemlock_api_bw::TwoStepParts;
 use kemlock_api_kem::TwoStepRuntime;
 use kemlock_app::notices::Notices;
-use kemlock_app::two_step::{Duo, DuoKeys, MailReady, TwoStepSettings};
-use kemlock_identity::DuoClient;
+use kemlock_app::two_step::{MailReady, TwoStepSettings};
 use kemlock_notify::mail::SmtpConfig;
 use kemlock_store_sql::SqlStore;
 use serde_json::{Map, Value};
 use std::path::Path;
-use std::sync::Arc;
 
 /// The lowest number of digits Vaultwarden accepts for an emailed code.
 const MIN_TOKEN_SIZE: u8 = 6;
@@ -122,21 +116,12 @@ pub fn settings_from(
         // Codes are off now but may come on with the mailer: they get the shortest size allowed.
         email_token_size = MIN_TOKEN_SIZE;
     }
-    let duo_global = if flag(get, "_ENABLE_DUO")?.unwrap_or(true) {
-        match (get("DUO_HOST"), get("DUO_IKEY"), get("DUO_SKEY")) {
-            (Some(host), Some(ik), Some(sk)) => Some(DuoKeys { host, ik, sk }),
-            _ => None,
-        }
-    } else {
-        None
-    };
     Ok(TwoStepSettings {
         email_enabled,
         email_follows_mailer,
         email_token_size,
         email_expiration_secs: number(get, "EMAIL_EXPIRATION_TIME", 600u32)?,
         email_attempts_limit: number(get, "EMAIL_ATTEMPTS_LIMIT", 3u8)?,
-        duo_global,
         email_mail: kemlock_app::two_step::MailReady::default(),
     })
 }
@@ -145,7 +130,6 @@ pub fn settings_from(
 pub struct TwoStepWiring {
     pub settings: TwoStepSettings,
     pub notices: Notices,
-    pub duo: Arc<dyn Duo>,
 }
 
 impl std::fmt::Debug for TwoStepWiring {
@@ -162,7 +146,6 @@ impl TwoStepWiring {
         TwoStepParts {
             settings: self.settings.clone(),
             notices: self.notices.clone(),
-            duo: self.duo.clone(),
         }
     }
 
@@ -171,7 +154,6 @@ impl TwoStepWiring {
         TwoStepRuntime {
             challenges: store,
             notices: self.notices.clone(),
-            duo: self.duo.clone(),
             settings: self.settings.clone(),
         }
     }
@@ -193,16 +175,10 @@ pub fn wire(
     // What the live mailer says, asked at each use by everything holding a copy of the settings.
     settings.email_mail = MailReady::of(&notices);
 
-    let duo = DuoClient::new(&config.domain)
-        .map_err(|e| RunError::Config(format!("DOMAIN (Duo): {e}")))?;
     if settings.email_enabled {
         tracing::info!("emailed two-step codes are on");
     }
-    Ok(TwoStepWiring {
-        settings,
-        notices,
-        duo: Arc::new(duo),
-    })
+    Ok(TwoStepWiring { settings, notices })
 }
 
 #[cfg(test)]
@@ -281,68 +257,35 @@ mod tests {
         // A short size doesn't matter while codes are off.
         let off = settings_from(&lookup(&[("EMAIL_TOKEN_SIZE", "4")]), false).expect("fine");
         assert_eq!(off.email_token_size, 6);
-        let flag = settings_from(&lookup(&[("_ENABLE_DUO", "maybe")]), false).expect_err("flag");
-        assert!(flag.contains("_ENABLE_DUO"), "{flag}");
+        let flag =
+            settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "maybe")]), false).expect_err("flag");
+        assert!(flag.contains("_ENABLE_EMAIL_2FA"), "{flag}");
         let count =
             settings_from(&lookup(&[("EMAIL_ATTEMPTS_LIMIT", "many")]), false).expect_err("count");
         assert!(count.contains("EMAIL_ATTEMPTS_LIMIT"), "{count}");
     }
 
     #[test]
-    fn the_global_duo_integration_needs_all_three_parts() {
-        let host = ("DUO_HOST", "api-1234.duosecurity.com");
-        let ik = ("DUO_IKEY", "DIXXXXXXXXXXXXXXXXXX");
-        let sk = ("DUO_SKEY", "secret");
-        assert_eq!(
-            settings_from(&lookup(&[host, ik]), false)
-                .expect("valid")
-                .duo_global,
-            None
-        );
-        let global = settings_from(&lookup(&[host, ik, sk]), false)
-            .expect("valid")
-            .duo_global
-            .expect("an integration");
-        assert_eq!(
-            (global.host.as_str(), global.ik.as_str(), global.sk.as_str()),
-            ("api-1234.duosecurity.com", "DIXXXXXXXXXXXXXXXXXX", "secret")
-        );
-        assert_eq!(
-            settings_from(&lookup(&[host, ik, sk, ("_ENABLE_DUO", "false")]), false)
-                .expect("valid")
-                .duo_global,
-            None
-        );
-    }
-
-    #[test]
     fn the_environment_wins_over_config_json_which_fills_what_it_leaves() {
         let file = match json!({
-            "duo_host": "api-file.duosecurity.com",
-            "duo_ikey": "DIFILE",
-            "duo_skey": "file-secret",
             "email_token_size": 8,
+            "email_attempts_limit": 5,
             "_enable_email_2fa": true,
             "email_expiration_time": 900,
-            "duo_proxy": ""
+            "smtp_host": ""
         }) {
             Value::Object(map) => map,
             other => panic!("an object, got {other}"),
         };
-        let env = lookup(&[("DUO_HOST", "api-env.duosecurity.com")]);
+        let env = lookup(&[("EMAIL_TOKEN_SIZE", "7")]);
         let get = layered(&env, &file);
         let settings = settings_from(&get, false).expect("valid");
-        let duo = settings.duo_global.expect("an integration");
-        assert_eq!(duo.host, "api-env.duosecurity.com");
-        assert_eq!(
-            (duo.ik.as_str(), duo.sk.as_str()),
-            ("DIFILE", "file-secret")
-        );
-        assert_eq!(settings.email_token_size, 8);
+        assert_eq!(settings.email_token_size, 7);
+        assert_eq!(settings.email_attempts_limit, 5);
         assert!(settings.email_enabled);
         // A number is read as text; an empty string is no value at all.
         assert_eq!(get("EMAIL_EXPIRATION_TIME").as_deref(), Some("900"));
-        assert_eq!(get("DUO_PROXY"), None);
+        assert_eq!(get("SMTP_HOST"), None);
         assert_eq!(settings.email_expiration_secs, 900);
     }
 
@@ -352,13 +295,13 @@ mod tests {
         assert!(read_config_json(dir.path()).is_empty());
         std::fs::write(
             dir.path().join("config.json"),
-            r#"{"DUO_IKEY": "DIFILE", "duo_host": "h", "smtp_host": null}"#,
+            r#"{"EMAIL_TOKEN_SIZE": 9, "email_attempts_limit": "h", "smtp_host": null}"#,
         )
         .expect("writes");
         let file = read_config_json(dir.path());
-        assert_eq!(file.get("duo_ikey"), Some(&json!("DIFILE")));
+        assert_eq!(file.get("email_token_size"), Some(&json!(9)));
         assert_eq!(
-            layered(&lookup(&[]), &file)("DUO_HOST").as_deref(),
+            layered(&lookup(&[]), &file)("EMAIL_ATTEMPTS_LIMIT").as_deref(),
             Some("h")
         );
         std::fs::write(dir.path().join("config.json"), "not json").expect("writes");

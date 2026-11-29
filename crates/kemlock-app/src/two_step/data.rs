@@ -19,16 +19,15 @@ pub const PURPOSE_EMAIL: &str = "two-step-email";
 /// `SecretSeal` purpose of a legacy YubiKey row (YubiKey OTPs are no longer supported; imports
 /// still keep the row).
 pub const PURPOSE_YUBIKEY: &str = "two-step-yubikey";
-/// `SecretSeal` purpose of a Duo setup's row.
+/// `SecretSeal` purpose of a legacy Duo row (Duo is no longer supported; imports still keep the
+/// row).
 pub const PURPOSE_DUO: &str = "two-step-duo";
 /// `SecretSeal` purpose of an email address waiting for its first code.
 pub(crate) const PURPOSE_EMAIL_SETUP: &str = "two-step-email-setup";
-/// `SecretSeal` purpose of a Duo prompt waiting for its answer.
-pub(crate) const PURPOSE_DUO_PROMPT: &str = "two-step-duo-prompt";
 
 /// Bitwarden's number for an email code.
 pub const PROVIDER_EMAIL: i32 = 1;
-/// Bitwarden's number for Duo.
+/// Bitwarden's number for Duo (legacy: never offered).
 pub const PROVIDER_DUO: i32 = 2;
 /// Bitwarden's number for a YubiKey (legacy: never offered).
 pub const PROVIDER_YUBIKEY: i32 = 3;
@@ -91,46 +90,6 @@ impl EmailData {
     }
 }
 
-/// A Duo integration: its API host and the integration key and secret.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DuoKeys {
-    pub host: String,
-    /// The integration key (client id).
-    pub ik: String,
-    /// The secret key (client secret).
-    pub sk: String,
-}
-
-impl std::fmt::Debug for DuoKeys {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DuoKeys")
-            .field("host", &self.host)
-            .field("ik", &self.ik)
-            .field("sk", &"<redacted>")
-            .finish()
-    }
-}
-
-impl DuoKeys {
-    /// Whether every part is there.
-    pub fn is_complete(&self) -> bool {
-        !self.host.trim().is_empty() && !self.ik.trim().is_empty() && !self.sk.trim().is_empty()
-    }
-
-    /// The first four characters of each part, as the web vault shows them.
-    pub fn obscured(&self) -> DuoKeys {
-        let hide = |s: &str| format!("{}************", s.chars().take(4).collect::<String>());
-        DuoKeys {
-            host: hide(&self.host),
-            ik: hide(&self.ik),
-            sk: hide(&self.sk),
-        }
-    }
-}
-
-/// What the web vault shows in place of the global keys.
-pub const GLOBAL_KEYS_MARK: &str = "<global_secret>";
-
 /// An address with all but its first two characters (none, up to three) hidden, as Vaultwarden
 /// shows it before a code is asked for.
 pub fn obscure_email(email: &str) -> String {
@@ -155,15 +114,6 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
 /// `size` random digits, as Vaultwarden makes an email code.
 pub(crate) fn numeric_code<R: Random>(random: &R, size: u8) -> String {
     random_text(random, usize::from(size), b"0123456789")
-}
-
-/// `size` random letters and digits.
-pub(crate) fn alphanumeric<R: Random>(random: &R, size: usize) -> String {
-    random_text(
-        random,
-        size,
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-    )
 }
 
 /// Characters of `alphabet` drawn without modulo bias.
@@ -252,26 +202,11 @@ mod tests {
     }
 
     #[test]
-    fn duo_keys_show_four_characters() {
-        let keys = DuoKeys {
-            host: "api-1234.duosecurity.com".to_owned(),
-            ik: "DIXXXXXXXXXXXXXXXXXX".to_owned(),
-            sk: "ab".to_owned(),
-        };
-        let shown = keys.obscured();
-        assert_eq!(shown.host, "api-************");
-        assert_eq!(shown.ik, "DIXX************");
-        assert_eq!(shown.sk, "ab************");
-        assert!(!format!("{keys:?}").contains("ab"));
-    }
-
-    #[test]
     fn codes_are_digits_of_the_size_asked() {
         let random = Counter(std::sync::atomic::AtomicU8::new(1));
         let code = numeric_code(&random, 8);
         assert_eq!(code.len(), 8);
         assert!(code.bytes().all(|b| b.is_ascii_digit()));
-        assert_eq!(alphanumeric(&random, 64).len(), 64);
     }
 
     #[test]

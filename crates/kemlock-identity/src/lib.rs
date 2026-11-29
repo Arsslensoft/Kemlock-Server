@@ -9,8 +9,6 @@
 //! - [`WebAuthnRp`] implements `kemlock_app::passkeys::WebAuthn` over `webauthn-rs-core`: passkey and
 //!   security-key registration and sign-in for this server's own domain, and
 //!   [`authenticator::SoftwareAuthenticator`] plays the authenticator in tests.
-//! - [`DuoClient`] implements `kemlock_app::two_step::Duo`: Duo's Universal Prompt, a second step
-//!   Vaultwarden has beyond an authenticator app and a security key.
 //! - [`testing`] has [`FakeProvider`](testing::FakeProvider), an in-process OpenID Connect
 //!   provider for tests, and an ES256 signer.
 //!
@@ -19,7 +17,6 @@
 
 pub mod authenticator;
 pub mod dns;
-pub mod duo;
 pub mod logout;
 pub mod oidc;
 pub mod testing;
@@ -27,7 +24,6 @@ pub mod token;
 pub mod webauthn;
 
 pub use dns::DnsTxtResolver;
-pub use duo::DuoClient;
 pub use oidc::OidcClient;
 pub use webauthn::WebAuthnRp;
 

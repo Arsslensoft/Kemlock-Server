@@ -1,6 +1,7 @@
-//! Legacy YubiKey rows (Bitwarden's type 3). YubiKey OTPs, checked with Yubico's cloud, are not
-//! supported: a YubiKey works as a security key. A row an account kept from before is never usable
-//! (see `usable_with`), and this clears it.
+//! Legacy YubiKey (Bitwarden's type 3) and Duo (type 2) rows. YubiKey OTPs, checked with Yubico's
+//! cloud, and Duo are not supported: a YubiKey works as a security key. A row an account kept
+//! from before (or imported from Vaultwarden) is never usable (see `usable_with`), and these
+//! clear it.
 
 use super::TwoStep;
 use crate::error::AppError;
@@ -21,6 +22,12 @@ where
         self.two_factor
             .remove(user, TwoFactorMethod::YubiKey)
             .await?;
+        Ok(())
+    }
+
+    /// Takes a legacy Duo row off.
+    pub async fn duo_remove(&self, user: UserId) -> Result<(), AppError> {
+        self.two_factor.remove(user, TwoFactorMethod::Duo).await?;
         Ok(())
     }
 }

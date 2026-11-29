@@ -3681,13 +3681,11 @@ dependencies = [
 name = "kemlock-identity"
 version = "0.1.5"
 dependencies = [
- "aws-lc-rs",
  "axum",
  "hickory-resolver",
  "kemlock-app",
  "kemlock-crypto",
  "openidconnect",
- "reqwest 0.13.5",
  "serde_json",
  "time",
  "tokio",

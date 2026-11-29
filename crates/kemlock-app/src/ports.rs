@@ -740,7 +740,8 @@ pub enum TwoFactorMethod {
     /// (a YubiKey works as a security key), but the value stays so stored rows still parse; it is
     /// never offered at sign-in.
     YubiKey,
-    /// Duo's Universal Prompt, as Bitwarden's type 2.
+    /// Legacy: Duo's Universal Prompt, as Bitwarden's type 2. No longer supported, but the value
+    /// stays so stored rows still parse; it is never offered at sign-in.
     Duo,
 }
 
