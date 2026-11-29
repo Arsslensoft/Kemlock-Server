@@ -395,7 +395,7 @@ impl<S: BwStore> App<S> {
         &self,
         user: &User,
         usable: &[i32],
-        data: &ConnectData,
+        _data: &ConnectData,
     ) -> BwResult<BwError> {
         if usable.iter().all(|p| *p == 0) {
             return Ok(two_factor_required(usable));
