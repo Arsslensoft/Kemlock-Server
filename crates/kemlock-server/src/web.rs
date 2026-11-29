@@ -7,9 +7,12 @@
 //! build reads every file into the binary; a debug build reads `web/dist` from disk on each
 //! request, which is the development override ([`is_dev_override`]).
 //!
-//! `npm run build` writes each text asset beside brotli, zstd and gzip copies (`app.js.br`, ...)
-//! and a content hash in the name of everything under `assets/`. Those go out as stored, with the
-//! smallest encoding the client accepts and `Cache-Control: public, max-age=31536000, immutable`.
+//! `npm run build` writes each text asset beside brotli and gzip copies (`app.js.br`, `app.js.gz`)
+//! and a content hash in the name of everything under `assets/`. Only those two copies of a text
+//! asset are embedded, not the asset itself: that keeps the binary within the image's size limits
+//! (release.yml, smoke). They go out as stored, brotli when the client takes it, else gzip, with
+//! `Cache-Control: public, max-age=31536000, immutable`; the rare client that takes neither gets
+//! the gzip copy unpacked, once per file and kept.
 //! `index.html` and the few unhashed files are revalidated with an ETag. A path that isn't a file
 //! and has no extension is a route of the app, so it gets `index.html`.
 
@@ -21,11 +24,23 @@ use axum::routing::get;
 use kemlock_api_kem::Problem;
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::io::Read as _;
+use std::sync::{Arc, Mutex, OnceLock};
 
-/// `web/dist`, as `npm run build` left it.
+/// `web/dist`, as `npm run build` left it, without the originals of the text assets (their `.br`
+/// and `.gz` copies stand for them) and without zstd copies an older build may have left.
 #[derive(RustEmbed)]
 #[folder = "../../web/dist"]
+#[exclude = "*.html"]
+#[exclude = "*.js"]
+#[exclude = "*.css"]
+#[exclude = "*.json"]
+#[exclude = "*.svg"]
+#[exclude = "*.txt"]
+#[exclude = "*.wasm"]
+#[exclude = "*.zst"]
 struct Dist;
 
 /// The Content-Security-Policy of every web vault response: scripts only from this server, plus
@@ -125,7 +140,6 @@ fn text(status: StatusCode, message: &'static str) -> Response {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Encoding {
     Brotli,
-    Zstd,
     Gzip,
 }
 
@@ -134,7 +148,6 @@ impl Encoding {
     fn token(self) -> &'static str {
         match self {
             Encoding::Brotli => "br",
-            Encoding::Zstd => "zstd",
             Encoding::Gzip => "gzip",
         }
     }
@@ -143,7 +156,6 @@ impl Encoding {
     fn suffix(self) -> &'static str {
         match self {
             Encoding::Brotli => "br",
-            Encoding::Zstd => "zst",
             Encoding::Gzip => "gz",
         }
     }
@@ -165,7 +177,7 @@ fn offers(value: &str, name: &str) -> bool {
     })
 }
 
-/// The encodings the client accepts, smallest first: brotli, zstd, gzip.
+/// The encodings the client accepts, smallest first: brotli, gzip.
 fn accepted(headers: &HeaderMap) -> Vec<Encoding> {
     let Some(value) = headers
         .get(header::ACCEPT_ENCODING)
@@ -173,7 +185,7 @@ fn accepted(headers: &HeaderMap) -> Vec<Encoding> {
     else {
         return Vec::new();
     };
-    [Encoding::Brotli, Encoding::Zstd, Encoding::Gzip]
+    [Encoding::Brotli, Encoding::Gzip]
         .into_iter()
         .filter(|encoding| offers(value, encoding.token()))
         .collect()
@@ -220,12 +232,35 @@ fn body_of(data: Cow<'static, [u8]>) -> Body {
     }
 }
 
+/// The gzip copies unpacked so far, by file name, for clients that take no encoding. At most one
+/// entry per embedded text asset.
+fn unpacked() -> &'static Mutex<HashMap<String, Arc<[u8]>>> {
+    static UNPACKED: OnceLock<Mutex<HashMap<String, Arc<[u8]>>>> = OnceLock::new();
+    UNPACKED.get_or_init(Mutex::default)
+}
+
+/// A text asset as it was before compression, from its embedded gzip copy.
+fn gunzip(name: &str, packed: &[u8]) -> Option<Arc<[u8]>> {
+    let mut cache = unpacked()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(data) = cache.get(name) {
+        return Some(Arc::clone(data));
+    }
+    let mut data = Vec::new();
+    flate2::read::GzDecoder::new(packed)
+        .read_to_end(&mut data)
+        .ok()?;
+    let data: Arc<[u8]> = data.into();
+    cache.insert(name.to_owned(), Arc::clone(&data));
+    Some(data)
+}
+
 /// One embedded file, in the best encoding the client takes; `None` when there is no such file.
 fn file(name: &str, headers: &HeaderMap) -> Option<Response> {
     if name.contains("..") || name.contains('\\') {
         return None;
     }
-    let original = Dist::get(name)?;
     let mut chosen = None;
     for encoding in accepted(headers) {
         if let Some(variant) = Dist::get(&format!("{name}.{}", encoding.suffix())) {
@@ -233,12 +268,31 @@ fn file(name: &str, headers: &HeaderMap) -> Option<Response> {
             break;
         }
     }
-    let (encoding, embedded) = match chosen {
-        Some((encoding, variant)) => (Some(encoding), variant),
-        None => (None, original),
+    let (encoding, data, etag) = match chosen {
+        Some((encoding, variant)) => (
+            Some(encoding),
+            body_of(variant.data),
+            hex(&variant.metadata.sha256_hash()),
+        ),
+        None => match Dist::get(name) {
+            // A font or an image, embedded as it is.
+            Some(original) => (
+                None,
+                body_of(original.data),
+                hex(&original.metadata.sha256_hash()),
+            ),
+            // A text asset: its gzip copy, unpacked. The tag differs from the gzip copy's, as the
+            // representation does.
+            None => {
+                let packed = Dist::get(&format!("{name}.gz"))?;
+                let data = gunzip(name, &packed.data)?;
+                let etag = format!("{}-identity", hex(&packed.metadata.sha256_hash()));
+                (None, Body::from(bytes::Bytes::from_owner(data)), etag)
+            }
+        },
     };
 
-    let etag = format!("\"{}\"", hex(&embedded.metadata.sha256_hash()));
+    let etag = format!("\"{etag}\"");
     let unchanged = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -248,7 +302,7 @@ fn file(name: &str, headers: &HeaderMap) -> Option<Response> {
         *response.status_mut() = StatusCode::NOT_MODIFIED;
         response
     } else {
-        let mut response = Response::new(body_of(embedded.data));
+        let mut response = Response::new(data);
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static(content_type(name)),
@@ -314,10 +368,7 @@ mod tests {
     #[test]
     fn the_smallest_accepted_encoding_wins() {
         let all = headers(&[("accept-encoding", "gzip, deflate, br, zstd")]);
-        assert_eq!(
-            accepted(&all),
-            vec![Encoding::Brotli, Encoding::Zstd, Encoding::Gzip]
-        );
+        assert_eq!(accepted(&all), vec![Encoding::Brotli, Encoding::Gzip]);
         let gzip = headers(&[("accept-encoding", "gzip;q=1.0, identity;q=0.5")]);
         assert_eq!(accepted(&gzip), vec![Encoding::Gzip]);
         assert!(accepted(&HeaderMap::new()).is_empty());
@@ -357,6 +408,65 @@ mod tests {
     #[test]
     fn hashes_are_lower_case_hex() {
         assert_eq!(hex(&[0x00, 0xab, 0xff]), "00abff");
+    }
+
+    async fn body(response: Response) -> Vec<u8> {
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("an embedded body")
+            .to_vec()
+    }
+
+    #[test]
+    fn only_the_compressed_copies_of_text_assets_are_embedded() {
+        let names: Vec<_> = Dist::iter().collect();
+        assert!(names.iter().any(|n| n == "index.html.br"));
+        assert!(names.iter().any(|n| n == "index.html.gz"));
+        assert!(!names.iter().any(|n| n == "index.html"));
+        assert!(!names.iter().any(|n| n.ends_with(".zst")));
+        assert!(!names.iter().any(|n| n.ends_with(".wasm") || n.ends_with(".js")));
+    }
+
+    #[tokio::test]
+    async fn a_text_asset_goes_out_in_the_encoding_the_client_takes() {
+        let on_disk = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist/index.html"))
+            .expect("web/dist/index.html");
+
+        let br = file("index.html", &headers(&[("accept-encoding", "gzip, br")])).expect("index");
+        assert_eq!(br.headers()[header::CONTENT_ENCODING], "br");
+        let br_tag = br.headers()[header::ETAG].clone();
+
+        let gzip = file("index.html", &headers(&[("accept-encoding", "gzip")])).expect("index");
+        assert_eq!(gzip.headers()[header::CONTENT_ENCODING], "gzip");
+        let gzip_tag = gzip.headers()[header::ETAG].clone();
+        let mut unpacked = Vec::new();
+        flate2::read::GzDecoder::new(body(gzip).await.as_slice())
+            .read_to_end(&mut unpacked)
+            .expect("gzip");
+        assert_eq!(unpacked, on_disk);
+
+        let plain = file("index.html", &HeaderMap::new()).expect("index");
+        assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(plain.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        let plain_tag = plain.headers()[header::ETAG].clone();
+        assert_eq!(body(plain).await, on_disk);
+        // Again, from what was unpacked the first time.
+        assert_eq!(body(file("index.html", &HeaderMap::new()).expect("index")).await, on_disk);
+
+        assert_ne!(plain_tag, gzip_tag);
+        assert_ne!(plain_tag, br_tag);
+        assert_ne!(gzip_tag, br_tag);
+        let mut conditional = HeaderMap::new();
+        conditional.insert(header::IF_NONE_MATCH, plain_tag);
+        assert_eq!(
+            file("index.html", &conditional).expect("index").status(),
+            StatusCode::NOT_MODIFIED
+        );
+    }
+
+    #[test]
+    fn a_missing_file_is_no_file() {
+        assert!(file("assets/nothing-here.js", &HeaderMap::new()).is_none());
     }
 
     #[test]
