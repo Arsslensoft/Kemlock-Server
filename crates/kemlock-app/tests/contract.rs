@@ -818,10 +818,21 @@ async fn an_account_whose_record_was_dropped_enrols_again_and_keeps_its_keys() {
             .await
             .is_ok()
     );
+    // With the old password the client can't finish the login: OPAQUE refuses it before the
+    // server sees anything.
+    let (state, request) =
+        kemlock_crypto::opaque::client_login_start(&PASSWORD).expect("client login start");
+    let started = world
+        .sign_in()
+        .start(kemlock_app::OpaqueStartInput {
+            email: EMAIL.to_owned(),
+            request,
+            jkt: JKT.to_owned(),
+        })
+        .await
+        .expect("the login starts");
     assert!(
-        sign_in_with(&world, EMAIL, &PASSWORD, device("Pixel"), JKT)
-            .await
-            .is_err()
+        kemlock_crypto::opaque::client_login_finish(state, &PASSWORD, &started.response).is_err()
     );
 }
 
