@@ -18,6 +18,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::routing::post;
+use kemlock_app::notices::{Notice, RecoveryCodeShownNotice};
 use kemlock_app::ports::{Event, EventLog, TwoFactorRepo};
 use kemlock_app::two_step::ProtectedError;
 use serde::Deserialize;
@@ -100,7 +101,8 @@ pub(crate) async fn refuse_if_kemlock_guarded<S: BwStore>(
 }
 
 /// Puts a read of the recovery code in the event log, as the Kemlock API does: the code is a proof
-/// that works without the owner's second step. A failure to record is logged, never the request's.
+/// that works without the owner's second step, and mails the owner as it does. A failure to record
+/// is logged, never the request's, and a mail that can't be sent doesn't fail it either.
 pub(crate) async fn record_recovery_code_read<S: BwStore>(app: &App<S>, authed: &Authed) {
     let event = Event {
         actor: Some(authed.user.id),
@@ -112,6 +114,13 @@ pub(crate) async fn record_recovery_code_read<S: BwStore>(app: &App<S>, authed: 
     if let Err(e) = EventLog::record(&app.store, event).await {
         tracing::warn!(error = %e, "couldn't record that the recovery code was read");
     }
+    app.notices
+        .send(Notice::RecoveryCodeShown(RecoveryCodeShownNotice {
+            to: authed.user.email.clone(),
+            at: app.now(),
+            made: false,
+        }))
+        .await;
 }
 
 /// `POST /api/accounts/request-otp`.

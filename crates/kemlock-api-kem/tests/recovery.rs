@@ -13,7 +13,7 @@ use common::{
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{TwoStepRuntime, two_step_router};
-use kemlock_app::notices::Notices;
+use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::two_step::TwoStepSettings;
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
@@ -33,7 +33,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
-    let app = App::new(true);
+    rig_on(App::new(true))
+}
+
+fn rig_on(app: App) -> Rig {
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: Notices::logging(),
@@ -380,4 +383,63 @@ async fn the_master_password_shows_the_recovery_code_and_makes_one_on_the_first_
     )
     .await;
     assert!(mixed.status.is_client_error(), "{:?}", mixed.status);
+}
+
+/// Keeps what it is asked to mail.
+#[derive(Default)]
+struct Mailbox(std::sync::Mutex<Vec<Notice>>);
+
+impl Outbox for Mailbox {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.0.lock().expect("lock").push(notice);
+        })
+    }
+}
+
+#[tokio::test]
+async fn making_or_showing_the_recovery_code_mails_the_owner() {
+    let mailbox = std::sync::Arc::new(Mailbox::default());
+    let rig = rig_on(App::mailing(true, mailbox.clone()));
+    let device = rig.device();
+    let session = register_and_sign_in(&device, EMAIL).await;
+    let shown = || {
+        mailbox
+            .0
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter_map(|n| match n {
+                Notice::RecoveryCodeShown(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(shown().is_empty());
+
+    // The account has no code, so the first ask makes one, and the mail says so.
+    rig.app.clock.advance(Duration::minutes(2));
+    let proof = password_proof(&device, &PASSWORD, true).await;
+    let made = recovery_code_with(&device, &session, proof).await;
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.json());
+    let notices = shown();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].to.as_str(), EMAIL);
+    assert!(notices[0].made);
+
+    // The next ask shows it as it is.
+    rig.app.clock.advance(Duration::minutes(2));
+    let proof = password_proof(&device, &PASSWORD, true).await;
+    let again = recovery_code_with(&device, &session, proof).await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.json());
+    let notices = shown();
+    assert_eq!(notices.len(), 2);
+    assert!(!notices[1].made);
+
+    // A refused ask mails nothing.
+    rig.app.clock.advance(Duration::minutes(2));
+    let proof = password_proof(&device, &PASSWORD, false).await;
+    let wrong = recovery_code_with(&device, &session, proof).await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(shown().len(), 2);
 }

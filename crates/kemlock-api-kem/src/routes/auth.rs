@@ -19,7 +19,8 @@ use crate::state::{Api, Crypto, Store};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use kemlock_app::ports::{TokenSigner, TwoFactorMethod, TwoFactorRepo};
+use kemlock_app::notices::{Notice, RecoveryCodeShownNotice};
+use kemlock_app::ports::{Clock, TokenSigner, TwoFactorMethod, TwoFactorRepo, UserRepo};
 use kemlock_app::sign_in::credential_id;
 use kemlock_app::{
     AppError, OpaqueFinishInput, OpaqueStartInput, RegisterInput, RegisterStartInput,
@@ -515,11 +516,21 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             action = "account.recovery_code_made";
         }
         // The code is a proof that works without the owner's second step, so a read of it is on
-        // the log. There is no mail for it: the two-step-changed notice is about a method being
-        // turned on or off.
-        api.sessions()
+        // the log, and the owner is mailed. A mail that can't be sent never fails the call.
+        let sessions = api.sessions();
+        sessions
             .record(action, authed.actor.user, Some(authed.actor.device))
             .await;
+        if let Ok(Some(user)) = UserRepo::by_id(&api.store, authed.actor.user).await {
+            api.hub
+                .notices()
+                .send(Notice::RecoveryCodeShown(RecoveryCodeShownNotice {
+                    to: user.email,
+                    at: Clock::now(&sessions.env),
+                    made: action == "account.recovery_code_made",
+                }))
+                .await;
+        }
         Ok(Json(RecoveryCodeResponse { code }))
     }
 }
