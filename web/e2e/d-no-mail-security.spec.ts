@@ -35,8 +35,9 @@ test('security on a server without mail', async ({ page }) => {
   await expect(app.locator('.tag')).toHaveText('Off', { timeout: 30_000 });
   await expect(app.getByRole('button', { name: 'Set up' })).toBeVisible();
 
-  // With no second step on, the master password makes the recovery code.
-  await page.getByRole('button', { name: 'Make a recovery code' }).click();
+  // With no second step on, the master password shows the recovery code (the admin has one from
+  // when the app went on; an account without one would read "Make a recovery code").
+  await page.getByRole('button', { name: /^(Make a recovery code|Show the code)$/ }).click();
   const recoveryForm = page.locator('form.panel-body').filter({ has: page.getByRole('button', { name: 'Show the code' }) });
   await recoveryForm.getByLabel('Your master password, to prove it is you').fill(ADMIN.password);
   await recoveryForm.getByRole('button', { name: 'Show the code' }).click();

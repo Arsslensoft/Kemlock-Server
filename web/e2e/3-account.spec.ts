@@ -99,7 +99,7 @@ test('account security, spaces and devices & apps', async ({ page }) => {
   // Account security: the admin turned on an authenticator app during setup.
   await chooseFromAccountMenu(page, 'Security');
   await expect(page.getByRole('heading', { name: 'Account security', level: 1 })).toBeVisible();
-  await expect(page.getByText('Authenticator app')).toBeVisible();
+  await expect(page.getByText('Authenticator app', { exact: true })).toBeVisible();
   // The app's own row: the second-step card lists the recovery code as On too.
   await expect(
     page.locator('.row', { hasText: 'Authenticator app' }).getByText('On', { exact: true }),

@@ -150,26 +150,10 @@ test('Profile: the name, the address and the master password', async ({ page }) 
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('button', { name: `Account menu for ${ADMIN.name}` })).toBeVisible();
 
-  // The address: a new one asks the master password, and nothing changes until the link is opened.
-  await page.getByLabel('Email', { exact: true }).fill('sam.new@example.co');
-  const section = page.getByRole('region', { name: 'Name and email' });
-  await expect(section.getByLabel('Current master password')).toBeVisible();
-  await expect(section.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await section.getByLabel('Current master password').fill(ADMIN.password);
-  // The admin has an authenticator app on, so a new address asks a fresh code beside the password.
-  await expect(section.getByLabel('Second-step code')).toBeVisible();
-  await expect(section.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await section.getByLabel('Second-step code').fill(await nextCode());
-  await section.getByRole('button', { name: 'Save' }).click();
-  // With the server's mail on, a link is sent and the change waits; with it off, the server says so.
-  const sent = page.getByText(/We sent an email to sam\.new@example\.co/);
-  await expect(sent.or(page.getByText(/This server sends no email/))).toBeVisible({ timeout: 60_000 });
-  if (await sent.isVisible()) {
-    await expect(page.getByText(/Waiting for the link sent to sam\.new@example\.co/)).toBeVisible();
-    await expect(page.getByLabel('Email', { exact: true })).toHaveValue(ADMIN.email);
-    await page.getByRole('button', { name: 'Cancel the change' }).click();
-    await expect(page.getByText('The change of address is cancelled.')).toBeVisible();
-  }
+  // The address: a new one is confirmed by a mailed link, so where the server sends no mail the
+  // field is read-only and says why (the test server has no SMTP).
+  await expect(page.getByLabel('Email', { exact: true })).not.toBeEditable();
+  await expect(page.getByText(/This server can't send mail, so a new address can't be checked/)).toBeVisible();
 
   // The master password: checks first, then the change and the way back.
   const pw = page.getByRole('region', { name: 'Master password' });
