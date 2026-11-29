@@ -11,7 +11,9 @@ const setupOff: TwoStepSetupDto = {
   emailOffered: true,
 };
 
-function card(over: Partial<SecondStepsProps> = {}, mail = true) {
+type CardOver = Omit<Partial<SecondStepsProps>, 'actions'> & { actions?: Partial<SecondStepsProps['actions']> };
+
+function card(over: CardOver = {}, mail = true) {
   const ok = () => vi.fn(async () => true);
   const actions: SecondStepsProps['actions'] = {
     addSecurityKey: ok(),
@@ -107,6 +109,7 @@ describe('adding a second step beside one that is on', () => {
     expect(props.actions.askProof).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
   });
+});
 
 describe('SecondStepsCard', () => {
   it('registers a security key under a name and lists it with a way to remove it', async () => {
@@ -245,7 +248,7 @@ describe('answering a fresh proof with a security key', () => {
       card({
         securityKeys: [{ id: 3, name: 'Desk key' }],
         keyProof: vi.fn(async () => answer),
-        actions: { addSecurityKey } as SecondStepsProps['actions'],
+        actions: { addSecurityKey },
       });
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Add a key' }));
@@ -257,7 +260,7 @@ describe('answering a fresh proof with a security key', () => {
 
     it('drops the answer given with the code that turns the email method on', async () => {
       const emailConfirm = failed();
-      card({ totpOn: true, keyProof: vi.fn(async () => answer), actions: { emailConfirm } as SecondStepsProps['actions'] });
+      card({ totpOn: true, keyProof: vi.fn(async () => answer), actions: { emailConfirm } });
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Set up' }));
       await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
@@ -275,7 +278,7 @@ describe('answering a fresh proof with a security key', () => {
       card({
         setup: { ...setupOff, email: 'sam@example.co' },
         keyProof: vi.fn(async () => answer),
-        actions: { emailOff } as SecondStepsProps['actions'],
+        actions: { emailOff },
       });
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Turn off' }));
@@ -287,7 +290,7 @@ describe('answering a fresh proof with a security key', () => {
 
     it('drops the answer that was to show the recovery code', async () => {
       const showRecoveryCode = vi.fn(async () => undefined);
-      card({ hasRecoveryCode: true, keyProof: vi.fn(async () => answer), actions: { showRecoveryCode } as SecondStepsProps['actions'] });
+      card({ hasRecoveryCode: true, keyProof: vi.fn(async () => answer), actions: { showRecoveryCode } });
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Show the code' }));
       await user.click(screen.getByRole('button', { name: 'Use a security key' }));
