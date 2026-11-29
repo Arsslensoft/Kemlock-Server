@@ -4,7 +4,9 @@ import { api } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import type { DeleteAccountProps } from './DeleteAccountCard';
 import { deleteAccount } from './deleteAccountModel';
+import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
+import { useCanMail } from './useWireProof';
 
 const eraseApi = createEraseAccountApi(api);
 
@@ -15,17 +17,22 @@ const eraseApi = createEraseAccountApi(api);
  */
 export function useDeleteAccount(email: string, secondStep: boolean, onGone: () => void) {
   const { run, pending, error } = useRun();
+  const keyProof = useKeyProof(run);
+  const canMail = useCanMail();
 
   const props: DeleteAccountProps = {
     email,
     secondStep,
     busy: pending,
+    keyProof,
     actions: {
       askProof: () =>
-        eraseApi
-          .proofRequest()
-          .then(() => true)
-          .catch(() => false),
+        canMail
+          ? eraseApi
+              .proofRequest()
+              .then(() => true)
+              .catch(() => false)
+          : Promise.resolve(false),
       erase: async (typed, password, proof) => {
         const done = await run(() =>
           deleteAccount(

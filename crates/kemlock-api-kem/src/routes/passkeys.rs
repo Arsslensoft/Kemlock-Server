@@ -25,7 +25,9 @@ use super::new_device::announce;
 use super::two_step::{
     ProofRequest, announce_change, proof_steps, require_proof, require_proof_to_add,
 };
-use crate::dto::{DeviceDto, FreshProof, KeyAssertion, TokenResponse, decode};
+use crate::dto::{
+    DeviceDto, FreshProof, KeyAssertion, PasswordAnswer, PasswordProof, TokenResponse, decode,
+};
 use crate::extract::{Authed, Body, DPOP_NONCE, Proof};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
@@ -566,6 +568,7 @@ where
     // authenticator is. The proof is spent here, last before the change.
     require_proof_to_add(
         &api,
+        &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         None,
@@ -715,16 +718,23 @@ where
     let credential = credential_bytes(&request.credential)?;
     require_proof_to_add(
         &api,
+        &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         None,
         request.proof.as_ref(),
     )
     .await?;
+    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
     let list = security_keys(&api, &runtime)
         .finish_registration(authed.actor.user, None, &request.name, &credential)
         .await
         .map_err(AppError::from)?;
+    // The first second step an account turns on gives it a recovery code, as in Vaultwarden; a
+    // code made before then (with the master password alone) is replaced.
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user, had_step)
+        .await?;
     announce_change(&api, &authed, "security-key", true).await;
     Ok(Json(SecurityKeysResponse::from_list(list)))
 }
@@ -743,7 +753,9 @@ where
     W: WebAuthn + Clone + 'static,
     M: Send + Sync + 'static,
 {
-    guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let list = security_keys(&api, &runtime)
         .keys(authed.actor.user)
         .await?;
@@ -771,6 +783,7 @@ where
     let request: ProofRequest = body.json()?;
     require_proof(
         &api,
+        &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         &request.proof,
@@ -1288,6 +1301,8 @@ fn doc_key_step() {}
         ProofRequest,
         FreshProof,
         KeyAssertion,
+        PasswordProof,
+        PasswordAnswer,
         KeyStepOptionsRequest,
         RequestOptionsResponse,
         KeyStepRequest,

@@ -3,12 +3,16 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { TextInput } from './controls';
+import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain, ProofHint } from './proofMail';
 
 export interface SignedWritesProps {
   /** Whether the vault takes signed writes only; undefined while it is read. */
   required: boolean | undefined;
   /** A second step is on, so a fresh proof is asked beside the password to turn it off. */
   secondStep: boolean;
+  /** Answers the second step's proof with a security key or passkey; undefined when the account has none. */
+  keyProof?: KeyProof | undefined;
   busy: boolean;
   actions: {
     /** Turns it on; true when it is done. */
@@ -16,7 +20,7 @@ export interface SignedWritesProps {
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
     /** Turns it off with the password; true when it is done. `proof` only with a second step. */
-    turnOff: (password: string, proof?: string) => Promise<boolean>;
+    turnOff: (password: string, proof?: StepProof) => Promise<boolean>;
   };
 }
 
@@ -25,12 +29,12 @@ export interface SignedWritesProps {
  * item that is not signed by this account (docs/crypto.md, "The signed-only flag"). Turning it on
  * is one press; turning it off asks the password again, since it lets unsigned writes back in.
  */
-export function SignedWritesCard({ required, secondStep, busy, actions }: SignedWritesProps) {
+export function SignedWritesCard({ required, secondStep, busy, keyProof, actions }: SignedWritesProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
-  const [proof, setProof] = useState('');
-  const ready = password !== '' && (!secondStep || proof.trim() !== '');
+  const [proof, setProof] = useState<StepProof>('');
+  const ready = password !== '' && (!secondStep || !proofBlank(proof));
 
   return (
     <section className="card" aria-labelledby="h-signed">
@@ -69,8 +73,15 @@ export function SignedWritesCard({ required, secondStep, busy, actions }: Signed
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready) return;
-            void actions.turnOff(password, secondStep ? proof.trim() : undefined).then((done) => {
-              if (done) setOpen(false);
+            void actions.turnOff(password, secondStep ? proofValue(proof) : undefined).then((done) => {
+              if (done) {
+                setOpen(false);
+                setPassword('');
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
             });
           }}
         >
@@ -78,8 +89,8 @@ export function SignedWritesCard({ required, secondStep, busy, actions }: Signed
           <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
           {secondStep ? (
             <>
-              <p className="hint">{t('security.kit.proofSent')}</p>
-              <TextInput label={t('security.proof.code')} value={proof} onChange={setProof} mono required />
+              <ProofHint sent="security.kit.proofSent" />
+              <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
             </>
           ) : null}
           <div className="actions">
@@ -87,11 +98,16 @@ export function SignedWritesCard({ required, secondStep, busy, actions }: Signed
               {t('security.signed.confirmOff')}
             </Button>
             {secondStep ? (
-              <Button isDisabled={busy} onPress={() => void actions.askProof()}>
-                {t('security.proof.again')}
-              </Button>
+              <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
             ) : null}
-            <Button isDisabled={busy} onPress={() => setOpen(false)}>
+            <Button
+              isDisabled={busy}
+              onPress={() => {
+                setOpen(false);
+                setPassword('');
+                setProof('');
+              }}
+            >
               {t('action.cancel')}
             </Button>
           </div>

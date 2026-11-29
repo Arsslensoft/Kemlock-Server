@@ -1,8 +1,9 @@
 // The personal API key for the Bitwarden CLI and scripts (crates/kemlock-api-kem/src/routes/
 // api_key.rs). Showing the secret and replacing it take the same fresh proof turning a second step
-// off does (`POST .../two-factor/proof`).
+// off does (`POST .../two-factor/proof`): a code, a security key's answer, or the master password.
 import type { Api } from './client';
 import { ApiError } from './errors';
+import type { Proof } from './twoStep';
 
 /** `GET /kem/v1/account/api-key`: what the key looks like without its secret. */
 export interface ApiKeyInfoDto {
@@ -35,9 +36,9 @@ export function createApiKeyApi(http: Http) {
       }
     },
     /** The secret; the server makes the key when there is none. */
-    reveal: (proof: string) => http.request<ApiKeyDto>({ method: 'POST', path, body: { proof } }),
+    reveal: (proof: Proof) => http.request<ApiKeyDto>({ method: 'POST', path, body: { proof } }),
     /** A new secret: the old one stops signing in. */
-    rotate: (proof: string) => http.request<ApiKeyDto>({ method: 'POST', path: `${path}/rotate`, body: { proof } }),
+    rotate: (proof: Proof) => http.request<ApiKeyDto>({ method: 'POST', path: `${path}/rotate`, body: { proof } }),
     /** Mails the one-time code that proves the owner. */
     proofRequest: () => http.send({ method: 'POST', path: '/kem/v1/account/two-factor/proof' }),
   };

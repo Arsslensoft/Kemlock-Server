@@ -11,8 +11,8 @@ use crate::b64url;
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{
-    DeviceRepo, EventLog, SecretSeal, StoreError, TokenRepo, TokenSigner, TwoFactorMethod,
-    TwoFactorRepo, UserRepo,
+    DeviceRepo, EventLog, SecretSeal, StoreError, TokenRepo, TokenSigner, TwoFactor, TwoFactorRepo,
+    UserRepo,
 };
 use crate::privacy::ensure_not_pending;
 use crate::register::MAX_NAME_LEN;
@@ -28,6 +28,7 @@ use crate::sso::ports::{
 };
 use crate::sso::rules::map_groups;
 use crate::sso::state::{PURPOSE_CODE, SsoCode, open_value};
+use crate::two_step::StepFilter;
 use kemlock_domain::{AccountMode, DeviceKind, Email, KdfParams, Role, User, UserId};
 use subtle::ConstantTimeEq;
 use time::OffsetDateTime;
@@ -46,6 +47,9 @@ pub struct SsoFinish<U, F, R, O, G, S, D, T, K, E, V, W> {
     pub seal: S,
     pub sessions: Sessions<D, T, K, E, V, W>,
     pub config: SsoConfig,
+    /// Which of an account's two-step methods the second-step answer lists: the ones this server
+    /// can answer.
+    pub steps: StepFilter,
 }
 
 #[derive(Clone, Debug)]
@@ -179,13 +183,15 @@ where
         }
 
         // 5. Kemlock's own second step, unless the provider did multi-factor authentication.
-        let methods: Vec<TwoFactorMethod> = self
+        // Any method that is on is a second step, even one this server can't answer: the list the
+        // person is shown keeps to what it can (and may be empty, the recovery code being the way
+        // in).
+        let rows: Vec<TwoFactor> = self
             .two_factor
             .list(user.id)
             .await?
             .into_iter()
             .filter(|t| t.enabled)
-            .map(|t| t.method)
             .collect();
         // What the provider's `amr` says is how the provider's user signed in, not that they own this
         // account: it is taken in place of Kemlock's own second step only for a confirmed identity.
@@ -193,7 +199,7 @@ where
         // second step is asked at every sign-in with it, not only at the one that linked it (which
         // may have been abandoned at the challenge, leaving the link behind).
         let provider_did_mfa = amr_shows_mfa(&claims.amr) && amr_trusted;
-        if !methods.is_empty() && !provider_did_mfa {
+        if !rows.is_empty() && !provider_did_mfa {
             // The device is registered only after the second step, as after a password.
             let device = input.device.resolve(user.id, &self.sessions.env);
             let challenge = Challenge {
@@ -215,7 +221,7 @@ where
             return Ok(SsoSignedIn {
                 outcome: SignedIn::SecondStep(SecondStep {
                     challenge: self.seal.seal(PURPOSE_CHALLENGE, &challenge.encode()),
-                    methods,
+                    methods: self.steps.methods(&self.seal, &rows),
                 }),
                 user: user.id,
                 new_account,
@@ -250,7 +256,7 @@ where
             outcome: SignedIn::Tokens(tokens),
             user: user.id,
             new_account,
-            mfa_via_sso: !methods.is_empty() && provider_did_mfa,
+            mfa_via_sso: !rows.is_empty() && provider_did_mfa,
         })
     }
 

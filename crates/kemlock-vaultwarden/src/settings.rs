@@ -24,8 +24,6 @@ pub const SECRET_SETTINGS: &[&str] = &[
     "push_installation_id",
     "push_installation_key",
     "sso_client_secret",
-    "yubico_secret_key",
-    "duo_skey",
     "smtp_password",
 ];
 
@@ -43,6 +41,16 @@ pub const IGNORED_SETTINGS: &[&str] = &[
     "reload_templates",
     "use_syslog",
     "log_file",
+    // YubiKey OTPs (Yubico's cloud): a YubiKey works as a security key.
+    "yubico_client_id",
+    "yubico_secret_key",
+    "yubico_server",
+    "_enable_yubico",
+    // Duo is not supported either.
+    "duo_host",
+    "duo_ikey",
+    "duo_skey",
+    "_enable_duo",
 ];
 
 /// The settings of a `config.json` that are carried over: genuine Vaultwarden setting names whose
@@ -182,6 +190,28 @@ mod tests {
         for leaked in ["hunter2", "argon2id", "abc"] {
             assert!(!printed.contains(leaked), "{leaked}");
         }
+    }
+
+    #[test]
+    fn yubico_and_duo_settings_are_ignored_not_asked_for_again() {
+        let config = r#"{
+            "yubico_client_id": "12345",
+            "yubico_secret_key": "c2VjcmV0",
+            "duo_ikey": "DIXXXXXXXXXXXXXXXXXX",
+            "duo_skey": "secret"
+        }"#;
+        let mapped = map_settings(Some(config)).expect("maps");
+        assert!(mapped.values.is_empty());
+        assert!(mapped.secrets.is_empty());
+        assert_eq!(
+            mapped.ignored,
+            vec![
+                "duo_ikey",
+                "duo_skey",
+                "yubico_client_id",
+                "yubico_secret_key"
+            ]
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
-//! The emailed-code, YubiKey and Duo second steps through the router, in-process, with a real DPoP
-//! client and a pretend mail sender, Yubico and Duo. The setups are rows written the way the move
-//! from Vaultwarden writes them (its JSON, sealed).
+//! The emailed-code second step through the router, in-process, with a real DPoP client and a
+//! pretend mail sender. The setups are rows written the way the move from Vaultwarden writes them
+//! (its JSON, sealed). YubiKey OTPs and Duo are gone: their routes answer 404, and a row left from
+//! before is on but never offered at sign-in.
 
 mod common;
 #[path = "../../kemlock-app/tests/passkey_fakes/mod.rs"]
@@ -14,19 +15,17 @@ use kemlock_api_kem::{TwoStepApiDoc, TwoStepRuntime, two_step_router};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
-    Duo, DuoError, DuoKeys, DuoPrompt, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY,
-    RecoveryCodeRepo, TwoStepSettings, Yubico, YubicoError,
+    MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, RecoveryCodeRepo, TwoStepSettings,
 };
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use utoipa::OpenApi;
 
 const EMAIL: &str = "sam@example.org";
-const OTP: &str = "cccccccccccckhvfhkbjtkjlkhdfhjcehcbvlnbtjhgv";
 
 /// What was mailed: setup and sign-in codes, proofs for turning a step off, and the notices that a
 /// step changed (method, on).
@@ -84,77 +83,17 @@ impl Mailbox {
     }
 }
 
-struct FakeYubico;
+/// An outbox whose mail can be switched on and off, as SMTP saved in the admin console is.
+#[derive(Clone)]
+struct Switchable(Mailbox, Arc<AtomicBool>);
 
-impl Yubico for FakeYubico {
-    fn verify<'a>(&'a self, otp: &'a str) -> BoxFuture<'a, Result<(), YubicoError>> {
-        Box::pin(async move {
-            if otp == OTP {
-                Ok(())
-            } else {
-                Err(YubicoError::Rejected)
-            }
-        })
-    }
-}
-
-/// `(username, device, state)` of the prompts started.
-type Started = (String, String, String);
-
-#[derive(Clone, Default)]
-struct FakeDuo(Arc<Mutex<Vec<Started>>>);
-
-impl FakeDuo {
-    fn last(&self) -> Started {
-        self.0
-            .lock()
-            .expect("the lock")
-            .last()
-            .cloned()
-            .expect("a prompt was started")
-    }
-}
-
-impl Duo for FakeDuo {
-    fn check_keys<'a>(&'a self, _keys: &'a DuoKeys) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async { Ok(()) })
+impl Outbox for Switchable {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        self.0.deliver(notice)
     }
 
-    fn auth_url<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-    ) -> BoxFuture<'a, Result<String, DuoError>> {
-        Box::pin(async move {
-            self.0.lock().expect("the lock").push((
-                prompt.username.to_owned(),
-                prompt.device.to_owned(),
-                prompt.state.to_owned(),
-            ));
-            Ok(format!(
-                "https://{}/oauth/v1/authorize?state={}&client={}",
-                prompt.keys.host, prompt.state, prompt.client
-            ))
-        })
-    }
-
-    fn verify<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-        code: &'a str,
-    ) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async move {
-            let known = self
-                .0
-                .lock()
-                .expect("the lock")
-                .iter()
-                .any(|p| p.0 == prompt.username && p.1 == prompt.device && p.2 == prompt.state);
-            if known && code == "duo-says-yes" {
-                Ok(())
-            } else {
-                Err(DuoError::Rejected)
-            }
-        })
+    fn sends_mail(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
     }
 }
 
@@ -162,27 +101,17 @@ struct Rig {
     app: App,
     router: Router,
     mailbox: Mailbox,
-    duo: FakeDuo,
     calls: AtomicUsize,
 }
 
 fn rig() -> Rig {
     let mailbox = Mailbox::default();
     let app = App::mailing(true, Arc::new(mailbox.clone()));
-    let duo = FakeDuo::default();
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-        yubico: Arc::new(FakeYubico),
-        duo: Arc::new(duo.clone()),
         settings: TwoStepSettings {
             email_enabled: true,
-            yubico_enabled: true,
-            duo_global: Some(DuoKeys {
-                host: "api-global.duosecurity.com".to_owned(),
-                ik: "DIGLOBALGLOBALGLOBAL".to_owned(),
-                sk: "global-secret-key".to_owned(),
-            }),
             ..TwoStepSettings::default()
         },
     };
@@ -194,7 +123,6 @@ fn rig() -> Rig {
         app,
         router,
         mailbox,
-        duo,
         calls: AtomicUsize::new(0),
     }
 }
@@ -359,120 +287,40 @@ async fn codes_are_not_mailed_without_limit() {
 }
 
 #[tokio::test]
-async fn a_yubikey_otp_answers_the_second_step() {
-    let rig = rig();
-    rig.account_with(
-        TwoFactorMethod::YubiKey,
-        PURPOSE_YUBIKEY,
-        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
-    )
-    .await;
-    let (device, challenge) = rig.asked(json!(["yubikey"])).await;
-    let refused = rig
-        .call(
-            &device,
-            "/kem/v1/auth/two-factor/yubikey",
-            json!({"challenge": challenge, "code": OTP.replacen("cccccccccccc", "dddddddddddd", 1)}),
-        )
-        .await;
-    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
-    let signed = rig
-        .call(
-            &device,
-            "/kem/v1/auth/two-factor/yubikey",
-            json!({"challenge": challenge, "code": OTP}),
-        )
-        .await;
-    assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
-}
-
-#[tokio::test]
-async fn duo_answers_the_second_step_after_a_prompt() {
-    let rig = rig();
-    // An empty setup, as Vaultwarden keeps for an account on the global integration.
-    rig.account_with(TwoFactorMethod::Duo, PURPOSE_DUO, "")
-        .await;
-    let (device, challenge) = rig.asked(json!(["duo"])).await;
-
-    let bad_client = rig
-        .call(
-            &device,
-            "/kem/v1/auth/two-factor/duo/start",
-            json!({"challenge": challenge, "client": "evil"}),
-        )
-        .await;
-    assert_eq!(bad_client.status, StatusCode::BAD_REQUEST);
-
-    let started = rig
-        .call(
-            &device,
-            "/kem/v1/auth/two-factor/duo/start",
-            json!({"challenge": challenge, "client": "desktop"}),
-        )
-        .await;
-    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
-    let (username, _, state) = rig.duo.last();
-    assert_eq!(username, EMAIL);
-    assert_eq!(
-        started.json()["authUrl"],
-        format!(
-            "https://api-global.duosecurity.com/oauth/v1/authorize?state={state}&client=desktop"
-        )
-    );
-
-    let wrong = rig
-        .call(
-            &device,
-            "/kem/v1/auth/two-factor/duo",
-            json!({"challenge": challenge, "code": "duo-says-yes|another-state", "client": "desktop"}),
-        )
-        .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    // That used the prompt up: start another and answer it.
-    rig.call(
-        &device,
-        "/kem/v1/auth/two-factor/duo/start",
-        json!({"challenge": challenge, "client": "desktop"}),
-    )
-    .await;
-    let (_, _, state) = rig.duo.last();
-    let signed = rig
-        .call(
-            &device,
-            "/kem/v1/auth/two-factor/duo",
-            json!({"challenge": challenge, "code": format!("duo-says-yes|{state}"), "client": "desktop"}),
-        )
-        .await;
-    assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
-}
-
-#[tokio::test]
 async fn wrong_answers_count_against_the_account_and_slow_it_down() {
     let rig = rig();
     rig.account_with(
-        TwoFactorMethod::YubiKey,
-        PURPOSE_YUBIKEY,
-        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
     )
     .await;
-    let (device, challenge) = rig.asked(json!(["yubikey"])).await;
-    let wrong = OTP.replacen("cccccccccccc", "dddddddddddd", 1);
+    let (device, challenge) = rig.asked(json!(["email"])).await;
+    let sent = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email/send",
+            json!({"challenge": challenge}),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    let (_, code) = rig.mailbox.last();
     for _ in 0..5 {
         let reply = rig
             .call(
                 &device,
-                "/kem/v1/auth/two-factor/yubikey",
-                json!({"challenge": challenge, "code": wrong}),
+                "/kem/v1/auth/two-factor/email",
+                json!({"challenge": challenge, "code": "wrong!"}),
             )
             .await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     }
-    // The sixth is turned away before it is looked at, even with the right OTP.
+    // The sixth is turned away before it is looked at, whatever the code.
     let blocked = rig
         .call(
             &device,
-            "/kem/v1/auth/two-factor/yubikey",
-            json!({"challenge": challenge, "code": OTP}),
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": challenge, "code": code}),
         )
         .await;
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
@@ -493,7 +341,7 @@ async fn the_account_lists_its_own_second_steps() {
     assert_eq!(none.status, StatusCode::OK, "{:?}", none.json());
     assert_eq!(none.json(), json!({"methods": [], "recoveryCodes": false}));
 
-    // An email step that is on, and a YubiKey that was set up but is off.
+    // An email step that is on, and a leftover YubiKey row that is off.
     for (method, purpose, enabled, row) in [
         (
             TwoFactorMethod::Email,
@@ -555,18 +403,78 @@ async fn the_account_lists_its_own_second_steps() {
 }
 
 #[tokio::test]
+async fn the_emailed_code_is_offered_while_the_mailer_is_set_up() {
+    let mailbox = Mailbox::default();
+    let mailing = Arc::new(AtomicBool::new(false));
+    let outbox = Switchable(mailbox.clone(), mailing.clone());
+    let app = App::mailing(true, Arc::new(outbox.clone()));
+    let notices = Notices::with_outbox(Arc::new(outbox));
+    let runtime = TwoStepRuntime {
+        challenges: FakePasskeys::default(),
+        notices: notices.clone(),
+        // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+        settings: TwoStepSettings {
+            email_follows_mailer: true,
+            email_mail: MailReady::of(&notices),
+            ..TwoStepSettings::default()
+        },
+    };
+    let router = app
+        .router
+        .clone()
+        .merge(two_step_router(app.api.clone(), runtime));
+    let device = Client::new(router, app.clock.clone(), DpopSigner::es256());
+    let session = register_and_sign_in(&device, EMAIL).await;
+    let offered = |reply: Reply| reply.json()["emailOffered"].clone();
+
+    // The server starts with no SMTP: nothing is offered, and a setup is refused.
+    let off = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.json());
+    assert_eq!(offered(off), json!(false));
+
+    // SMTP saved in the admin console afterwards turns it on, with no restart.
+    mailing.store(true, Ordering::Relaxed);
+    let on = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(offered(on), json!(true));
+
+    // And taking it away turns it off again.
+    mailing.store(false, Ordering::Relaxed);
+    let off = device.get_authed(SETUP, &session.access_token).await;
+    assert_eq!(offered(off), json!(false));
+}
+
+#[tokio::test]
+async fn reading_the_second_steps_does_not_spend_the_sign_in_budget() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    // The web reads both on every tab return; from one address that is far more than the 10 a
+    // minute sign-ins get, and none of it may be refused.
+    for round in 0..20 {
+        for uri in [LIST, SETUP] {
+            let read = device.get_authed(uri, &session.access_token).await;
+            assert_eq!(read.status, StatusCode::OK, "{uri} #{round}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_routes_are_in_the_openapi_document() {
     let doc = serde_json::to_value(TwoStepApiDoc::openapi()).expect("serialises");
     for path in [
         "/kem/v1/auth/two-factor/email/send",
-        "/kem/v1/auth/two-factor/duo/start",
         "/kem/v1/auth/two-factor/email",
-        "/kem/v1/auth/two-factor/yubikey",
-        "/kem/v1/auth/two-factor/duo",
     ] {
         assert!(doc["paths"][path]["post"].is_object(), "{path}");
     }
+    for path in [
+        "/kem/v1/auth/two-factor/yubikey",
+        "/kem/v1/auth/two-factor/duo",
+        "/kem/v1/auth/two-factor/duo/start",
+    ] {
+        assert!(doc["paths"][path].is_null(), "{path} is gone");
+    }
     assert!(doc["paths"]["/kem/v1/account/two-step"]["get"].is_object());
+    assert!(doc["paths"]["/kem/v1/account/two-factor/totp"]["delete"].is_object());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -630,13 +538,14 @@ async fn the_setup_read_says_what_is_set_up_and_what_the_server_offers() {
         .authed(&device, "GET", SETUP, &session.access_token, None)
         .await;
     assert_eq!(shown.status, StatusCode::OK, "{:?}", shown.json());
-    assert_eq!(
-        shown.json(),
-        json!({
-            "email": null, "yubikey": null, "duo": null,
-            "emailOffered": true, "yubikeyOffered": true, "duoServerKeys": true,
-        })
-    );
+    assert_eq!(shown.json(), json!({"email": null, "emailOffered": true}));
+    // Only the emailed code is read: the YubiKey and Duo fields are gone.
+    let body = shown.json();
+    let keys = body.as_object().expect("an object");
+    for gone in ["yubikey", "yubikeyOffered", "duo", "duoServerKeys"] {
+        assert!(!keys.contains_key(gone), "{gone} is no longer answered");
+    }
+    assert_eq!(keys.len(), 2);
 }
 
 #[tokio::test]
@@ -769,54 +678,81 @@ async fn an_emailed_code_is_set_up_with_the_code_and_turned_off_only_with_a_proo
 async fn a_second_step_beside_another_needs_a_proof_and_a_method_is_not_replaced() {
     let rig = rig();
     rig.account_with(
-        TwoFactorMethod::YubiKey,
-        PURPOSE_YUBIKEY,
-        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"old.address@example.org","last_token":null,"token_sent":1700000000,"attempts":0}"#,
     )
     .await;
-    // Another device of the same account: the password, then the YubiKey.
-    let (device, challenge) = rig.asked(json!(["yubikey"])).await;
+    // Another device of the same account: the password, then the emailed code.
+    let (device, challenge) = rig.asked(json!(["email"])).await;
+    let sent = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email/send",
+            json!({"challenge": challenge}),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    let (_, code) = rig.mailbox.last();
     let signed = rig
         .call(
             &device,
-            "/kem/v1/auth/two-factor/yubikey",
-            json!({"challenge": challenge, "code": OTP}),
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": challenge, "code": code}),
         )
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
     let session = Session::from_tokens(&signed.json());
     let token = session.access_token.as_str();
-    // Duo is a second method: without a proof it is refused; the YubiKey method is on, so
-    // replacing it is refused (409) even with one.
-    for (method, uri, body, status) in [
-        (
-            "PUT",
-            format!("{FACTOR}/duo"),
-            json!({}),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "PUT",
-            format!("{FACTOR}/yubikey"),
-            json!({"otps": [OTP]}),
-            StatusCode::CONFLICT,
-        ),
-    ] {
-        let refused = rig.authed(&device, method, &uri, token, Some(body)).await;
-        assert_eq!(
-            refused.status,
-            status,
-            "{method} {uri}: {:?}",
-            refused.json()
-        );
-    }
+    // The authenticator app is a second method: without a proof it is refused; the emailed code is
+    // on, so pointing it elsewhere is refused (409) even then.
+    let enrol = rig
+        .authed(&device, "POST", &format!("{FACTOR}/totp"), token, None)
+        .await;
+    assert_eq!(enrol.status, StatusCode::OK, "{:?}", enrol.json());
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let refused = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{FACTOR}/totp/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+        )
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+    let repoint = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{FACTOR}/email"),
+            token,
+            Some(json!({"address": "thief@example.org"})),
+        )
+        .await;
+    assert_eq!(repoint.status, StatusCode::CONFLICT, "{:?}", repoint.json());
     let shown = rig.authed(&device, "GET", SETUP, token, None).await;
     assert_eq!(
-        shown.json()["yubikey"]["keys"],
-        json!(["cccccccccccc"]),
+        shown.json()["email"],
+        "old.address@example.org",
         "replacing was refused"
     );
-    assert_eq!(shown.json()["duo"], Value::Null, "no Duo without a proof");
+    let listed = rig.authed(&device, "GET", LIST, token, None).await;
+    assert!(
+        !listed.json()["methods"].as_array().is_some_and(|m| m
+            .iter()
+            .any(|e| e["method"] == "totp" && e["enabled"] == true)),
+        "no authenticator app without a proof: {:?}",
+        listed.json()
+    );
 }
 
 #[tokio::test]
@@ -900,141 +836,6 @@ async fn at_most_five_setup_codes_are_mailed_in_a_while() {
 }
 
 #[tokio::test]
-async fn yubikeys_are_checked_with_yubico_and_removed_only_with_a_proof() {
-    let rig = rig();
-    let (device, session) = rig.plain().await;
-    let token = session.access_token.as_str();
-    let uri = format!("{FACTOR}/yubikey");
-
-    let rejected = rig
-        .authed(
-            &device,
-            "PUT",
-            &uri,
-            token,
-            Some(json!({"otps": ["x".repeat(44)]})),
-        )
-        .await;
-    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
-    let set = rig
-        .authed(
-            &device,
-            "PUT",
-            &uri,
-            token,
-            Some(json!({"otps": [OTP], "nfc": true})),
-        )
-        .await;
-    assert_eq!(set.status, StatusCode::OK, "{:?}", set.json());
-    assert_eq!(set.json(), json!({"keys": [&OTP[..12]], "nfc": true}));
-    assert_eq!(rig.mailbox.changes(), vec![("yubikey", true)]);
-
-    let bare = rig
-        .authed(
-            &device,
-            "DELETE",
-            &uri,
-            token,
-            Some(json!({"proof": "000000"})),
-        )
-        .await;
-    assert_eq!(bare.status, StatusCode::BAD_REQUEST);
-    let asked = rig
-        .authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
-        .await;
-    assert_eq!(asked.status, StatusCode::NO_CONTENT);
-    let off = rig
-        .authed(
-            &device,
-            "DELETE",
-            &uri,
-            token,
-            Some(json!({"proof": rig.mailbox.last_proof()})),
-        )
-        .await;
-    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.json());
-    let shown = rig.authed(&device, "GET", SETUP, token, None).await;
-    assert_eq!(shown.json()["yubikey"], Value::Null);
-}
-
-#[tokio::test]
-async fn duo_keys_must_be_on_duos_own_api_host_and_are_removed_only_with_a_proof() {
-    let rig = rig();
-    let (device, session) = rig.plain().await;
-    let token = session.access_token.as_str();
-    let uri = format!("{FACTOR}/duo");
-
-    for host in [
-        "evil.example",
-        "api-x.duosecurity.com.evil.example",
-        "127.0.0.1",
-        "api-.duosecurity.com",
-    ] {
-        let refused = rig
-            .authed(
-                &device,
-                "PUT",
-                &uri,
-                token,
-                Some(json!({"host": host, "clientId": "DIXX", "clientSecret": "sekret"})),
-            )
-            .await;
-        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{host}");
-    }
-    let shown = rig.authed(&device, "GET", SETUP, token, None).await;
-    assert_eq!(
-        shown.json()["duo"],
-        Value::Null,
-        "a refused host sets nothing up"
-    );
-
-    let own = rig
-        .authed(
-            &device,
-            "PUT",
-            &uri,
-            token,
-            Some(json!({
-                "host": "api-1234abcd.duosecurity.com",
-                "clientId": "DIXX",
-                "clientSecret": "sekret",
-            })),
-        )
-        .await;
-    assert_eq!(own.status, StatusCode::OK, "{:?}", own.json());
-    assert_eq!(
-        own.json(),
-        json!({"integration": "own", "host": "api-1234abcd.duosecurity.com"})
-    );
-    let body = String::from_utf8_lossy(&own.body).into_owned();
-    assert!(!body.contains("sekret"), "the secret is not echoed");
-
-    let bare = rig
-        .authed(
-            &device,
-            "DELETE",
-            &uri,
-            token,
-            Some(json!({"proof": "000000"})),
-        )
-        .await;
-    assert_eq!(bare.status, StatusCode::BAD_REQUEST);
-    rig.authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
-        .await;
-    let off = rig
-        .authed(
-            &device,
-            "DELETE",
-            &uri,
-            token,
-            Some(json!({"proof": rig.mailbox.last_proof()})),
-        )
-        .await;
-    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.json());
-    assert_eq!(rig.mailbox.changes(), vec![("duo", true), ("duo", false)]);
-}
-
-#[tokio::test]
 async fn the_new_routes_are_in_the_openapi_document() {
     let doc = serde_json::to_value(TwoStepApiDoc::openapi()).expect("serialises");
     for (path, method) in [
@@ -1043,12 +844,14 @@ async fn the_new_routes_are_in_the_openapi_document() {
         ("/kem/v1/account/two-factor/email", "post"),
         ("/kem/v1/account/two-factor/email", "delete"),
         ("/kem/v1/account/two-factor/email/confirm", "post"),
-        ("/kem/v1/account/two-factor/yubikey", "put"),
-        ("/kem/v1/account/two-factor/yubikey", "delete"),
-        ("/kem/v1/account/two-factor/duo", "put"),
-        ("/kem/v1/account/two-factor/duo", "delete"),
     ] {
         assert!(doc["paths"][path][method].is_object(), "{method} {path}");
+    }
+    for path in [
+        "/kem/v1/account/two-factor/yubikey",
+        "/kem/v1/account/two-factor/duo",
+    ] {
+        assert!(doc["paths"][path].is_null(), "{path} is gone");
     }
 }
 
@@ -1058,7 +861,7 @@ async fn a_second_step_is_added_beside_another_after_a_fresh_proof_that_works_on
     let (device, session) = rig.plain().await;
     let token = session.access_token.as_str();
     let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
-    // A YubiKey is on already.
+    // A YubiKey row left from before is on already: it still counts as a second step.
     rig.app
         .store
         .put(&TwoFactor {
@@ -1117,14 +920,36 @@ async fn a_second_step_is_added_beside_another_after_a_fresh_proof_that_works_on
     assert_eq!(added.status, StatusCode::NO_CONTENT, "{:?}", added.json());
     let shown = rig.authed(&device, "GET", SETUP, token, None).await;
     assert_eq!(shown.json()["email"], "mfa@example.org");
-    assert_eq!(shown.json()["yubikey"]["keys"], json!(["cccccccccccc"]));
+    let listed = rig.authed(&device, "GET", LIST, token, None).await;
+    assert!(
+        listed.json()["methods"].as_array().is_some_and(|m| m
+            .iter()
+            .any(|e| e["method"] == "yubikey" && e["enabled"] == true)),
+        "the leftover row is untouched: {:?}",
+        listed.json()
+    );
     assert_eq!(rig.mailbox.changes(), vec![("email", true)]);
     assert!(rig.actions().contains(&"account.two_step_added"));
 
-    // The proof is spent: it adds nothing else (Duo here), and a missing one is refused too.
-    let duo = format!("{FACTOR}/duo");
+    // The proof is spent: it adds nothing else (the authenticator app here), and a missing one is
+    // refused too.
+    let enrol = rig
+        .authed(&device, "POST", &format!("{FACTOR}/totp"), token, None)
+        .await;
+    assert_eq!(enrol.status, StatusCode::OK, "{:?}", enrol.json());
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let totp_confirm = format!("{FACTOR}/totp/confirm");
     let replayed = rig
-        .authed(&device, "PUT", &duo, token, Some(json!({"proof": proof})))
+        .authed(
+            &device,
+            "POST",
+            &totp_confirm,
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret), "proof": proof})),
+        )
         .await;
     assert_eq!(
         replayed.status,
@@ -1132,7 +957,7 @@ async fn a_second_step_is_added_beside_another_after_a_fresh_proof_that_works_on
         "{:?}",
         replayed.json()
     );
-    // A fresh one adds Duo (the server's keys) beside both.
+    // A fresh one adds it beside both.
     rig.app.clock.advance(time::Duration::seconds(31));
     let asked = rig
         .authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
@@ -1141,36 +966,29 @@ async fn a_second_step_is_added_beside_another_after_a_fresh_proof_that_works_on
     let added = rig
         .authed(
             &device,
-            "PUT",
-            &duo,
+            "POST",
+            &totp_confirm,
             token,
-            Some(json!({"proof": rig.mailbox.last_proof()})),
+            Some(json!({
+                "code": common::totp_now(&rig.app, &secret),
+                "proof": rig.mailbox.last_proof(),
+            })),
         )
         .await;
-    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
-    assert_eq!(rig.mailbox.changes(), vec![("email", true), ("duo", true)]);
+    assert_eq!(added.status, StatusCode::NO_CONTENT, "{:?}", added.json());
+    assert_eq!(rig.mailbox.changes(), vec![("email", true), ("totp", true)]);
 
-    // A method that is on is not replaced, proof or not: remove it first.
-    rig.app.clock.advance(time::Duration::seconds(31));
-    let asked = rig
-        .authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
-        .await;
-    assert_eq!(asked.status, StatusCode::NO_CONTENT);
-    let replaced = rig
+    // A method that is on is not replaced, proof or not: it is removed first.
+    let repoint = rig
         .authed(
             &device,
-            "PUT",
-            &format!("{FACTOR}/yubikey"),
+            "POST",
+            &format!("{FACTOR}/email"),
             token,
-            Some(json!({"otps": [OTP], "proof": rig.mailbox.last_proof()})),
+            Some(json!({"address": "thief@example.org"})),
         )
         .await;
-    assert_eq!(
-        replaced.status,
-        StatusCode::CONFLICT,
-        "{:?}",
-        replaced.json()
-    );
+    assert_eq!(repoint.status, StatusCode::CONFLICT, "{:?}", repoint.json());
 }
 
 #[tokio::test]
@@ -1199,20 +1017,7 @@ async fn a_request_that_fails_its_own_checks_does_not_spend_the_proof() {
     assert_eq!(asked.status, StatusCode::NO_CONTENT);
     let proof = rig.mailbox.last_proof();
 
-    // Duo keys off Duo's own host fail before the proof is looked at; so does a wrong setup code.
-    let duo = format!("{FACTOR}/duo");
-    let bad = rig
-        .authed(
-            &device,
-            "PUT",
-            &duo,
-            token,
-            Some(json!({
-                "host": "evil.example", "clientId": "DIX", "clientSecret": "s", "proof": proof
-            })),
-        )
-        .await;
-    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{:?}", bad.json());
+    // A wrong setup code fails before the proof is looked at.
     let begun = rig
         .authed(
             &device,
@@ -1314,4 +1119,253 @@ async fn an_authenticator_app_is_added_beside_another_step_with_a_mailed_proof()
         "{:?}",
         listed.json()
     );
+}
+
+#[tokio::test]
+async fn the_authenticator_app_is_turned_off_with_a_proof() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let totp = format!("{FACTOR}/totp");
+
+    // Nothing to turn off is a 404, before a proof is asked.
+    let none = rig
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": "000000"})),
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND, "{:?}", none.json());
+
+    let enrol = rig.authed(&device, "POST", &totp, token, None).await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let on = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{totp}/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+        )
+        .await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
+
+    // A wrong proof leaves it on.
+    let wrong = rig
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": "not-a-code"})),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    let listed = rig
+        .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
+        .await;
+    assert!(
+        listed.json()["methods"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|e| e["method"] == "totp"))
+    );
+
+    // A mailed code is the proof; the row goes, the change is recorded and announced.
+    let asked = rig
+        .authed(&device, "POST", &format!("{FACTOR}/proof"), token, None)
+        .await;
+    assert_eq!(asked.status, StatusCode::NO_CONTENT);
+    let off = rig
+        .authed(
+            &device,
+            "DELETE",
+            &totp,
+            token,
+            Some(json!({"proof": rig.mailbox.last_proof()})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.json());
+    let listed = rig
+        .authed(&device, "GET", "/kem/v1/account/two-step", token, None)
+        .await;
+    assert!(
+        !listed.json()["methods"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|e| e["method"] == "totp"))
+    );
+    assert!(rig.actions().contains(&"account.two_step_removed"));
+    assert!(rig.mailbox.changes().contains(&("totp", false)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// YubiKey OTP and Duo are gone: no routes, no setup fields, and a row left from before is on but
+// never offered.
+
+impl Rig {
+    /// A row of `method` for `user`, as the move from Vaultwarden (or an older server) left it.
+    async fn seed(
+        &self,
+        user: UserId,
+        method: TwoFactorMethod,
+        purpose: &str,
+        json: &str,
+        enabled: bool,
+    ) {
+        self.app
+            .store
+            .put(&TwoFactor {
+                user,
+                method,
+                sealed_secret: self.app.crypto.seal(purpose, json.as_bytes()),
+                enabled,
+                created_at: self.app.clock.now(),
+            })
+            .await
+            .expect("the row is stored");
+    }
+}
+
+const LEGACY_YUBIKEY: &str = r#"{"keys":["cccccccccccc"],"nfc":false}"#;
+const EMAIL_ROW: &str = r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#;
+
+#[tokio::test]
+async fn the_yubikey_and_duo_routes_are_gone() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+
+    // Setting up and taking off, signed in.
+    for method in ["PUT", "DELETE"] {
+        for uri in [format!("{FACTOR}/yubikey"), format!("{FACTOR}/duo")] {
+            let gone = rig
+                .authed(&device, method, &uri, token, Some(json!({})))
+                .await;
+            assert_eq!(gone.status, StatusCode::NOT_FOUND, "{method} {uri}");
+        }
+    }
+    // Answering the second step, with a challenge from a sign-in that asks for one.
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    rig.seed(user, TwoFactorMethod::Email, PURPOSE_EMAIL, EMAIL_ROW, true)
+        .await;
+    let (asked, challenge) = rig.asked(json!(["email"])).await;
+    for uri in [
+        "/kem/v1/auth/two-factor/yubikey",
+        "/kem/v1/auth/two-factor/duo",
+        "/kem/v1/auth/two-factor/duo/start",
+    ] {
+        let gone = rig
+            .call(&asked, uri, json!({"challenge": challenge, "code": "x"}))
+            .await;
+        assert_eq!(gone.status, StatusCode::NOT_FOUND, "POST {uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_leftover_yubikey_or_duo_row_is_never_offered_at_sign_in() {
+    for (method, purpose, row) in [
+        (TwoFactorMethod::YubiKey, PURPOSE_YUBIKEY, LEGACY_YUBIKEY),
+        // An empty setup, as Vaultwarden kept for an account on the global Duo integration.
+        (TwoFactorMethod::Duo, PURPOSE_DUO, ""),
+    ] {
+        // Beside an emailed code that is on, only the emailed code is listed.
+        let rig = rig();
+        let session = rig.account_with(method, purpose, row).await;
+        let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+        // On its own, the account still owes a second step, with none to offer.
+        let (_device, challenge) = rig.asked(json!([])).await;
+        assert!(challenge.is_string(), "{method:?}: {challenge:?}");
+
+        rig.seed(user, TwoFactorMethod::Email, PURPOSE_EMAIL, EMAIL_ROW, true)
+            .await;
+        rig.asked(json!(["email"])).await;
+    }
+}
+
+#[tokio::test]
+async fn the_recovery_code_is_the_way_in_when_only_a_leftover_row_is_on() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    // An authenticator app gives the account its recovery code.
+    let enrol = rig
+        .authed(&device, "POST", &format!("{FACTOR}/totp"), token, None)
+        .await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let on = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{FACTOR}/totp/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+        )
+        .await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
+    let shown = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{FACTOR}/recovery-code"),
+            token,
+            Some(json!({"proof": common::totp_now(&rig.app, &secret)})),
+        )
+        .await;
+    assert_eq!(shown.status, StatusCode::OK, "{:?}", shown.json());
+    let code = shown.json()["code"].as_str().expect("a code").to_owned();
+
+    // Leftover rows beside the app are not listed at sign-in; with the app gone, none is.
+    rig.seed(
+        user,
+        TwoFactorMethod::YubiKey,
+        PURPOSE_YUBIKEY,
+        LEGACY_YUBIKEY,
+        true,
+    )
+    .await;
+    rig.seed(user, TwoFactorMethod::Duo, PURPOSE_DUO, "", true)
+        .await;
+    let (_beside, _) = rig.asked(json!(["totp"])).await;
+    TwoFactorRepo::remove(&rig.app.store, user, TwoFactorMethod::Totp)
+        .await
+        .expect("the app is removed");
+    let (device, challenge) = rig.asked(json!([])).await;
+
+    // The recovery code answers it, switches the leftover rows off with the rest, and is spent.
+    let wrong = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/recovery",
+            json!({"challenge": challenge, "code": "A".repeat(32)}),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{:?}", wrong.json());
+    let signed = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/recovery",
+            json!({"challenge": challenge, "code": code}),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
+    assert!(rig.app.store.two_factor_of(user).is_empty());
+    let again = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/recovery",
+            json!({"challenge": challenge, "code": code}),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::UNAUTHORIZED);
+    let plain = sign_in_reply(&rig.device(), EMAIL, test_device()).await;
+    assert_eq!(plain.json()["status"], "signed_in", "{:?}", plain.json());
 }

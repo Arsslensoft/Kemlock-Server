@@ -3,29 +3,33 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { TextInput } from './controls';
+import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain, ProofHint } from './proofMail';
 import { confirmsEmail } from './deleteAccountModel';
 
 export interface DeleteAccountProps {
   email: string;
   /** A second step is on, so a fresh proof is asked beside the password. */
   secondStep: boolean;
+  /** Answers the second step's proof with a security key or passkey; undefined when the account has none. */
+  keyProof?: KeyProof | undefined;
   busy: boolean;
   actions: {
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
     /** Erases the account and signs out; true when it is done. `proof` only with a second step. */
-    erase: (typed: string, password: string, proof?: string) => Promise<boolean>;
+    erase: (typed: string, password: string, proof?: StepProof) => Promise<boolean>;
   };
 }
 
 /** The danger zone: type your address, prove it is you, and the account and its data are erased. */
-export function DeleteAccountCard({ email, secondStep, busy, actions }: DeleteAccountProps) {
+export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }: DeleteAccountProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [password, setPassword] = useState('');
-  const [proof, setProof] = useState('');
-  const ready = confirmsEmail(typed, email) && password !== '' && (!secondStep || proof.trim() !== '');
+  const [proof, setProof] = useState<StepProof>('');
+  const ready = confirmsEmail(typed, email) && password !== '' && (!secondStep || !proofBlank(proof));
 
   return (
     <section className="card" aria-labelledby="h-delete">
@@ -56,7 +60,16 @@ export function DeleteAccountCard({ email, secondStep, busy, actions }: DeleteAc
           className="panel-body"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ready) void actions.erase(typed, password, secondStep ? proof.trim() : undefined);
+            if (!ready) return;
+            void actions.erase(typed, password, secondStep ? proofValue(proof) : undefined).then((done) => {
+              if (done) {
+                setPassword('');
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
+            });
           }}
         >
           <Notice tone="warn">{t('security.delete.warn')}</Notice>
@@ -65,8 +78,8 @@ export function DeleteAccountCard({ email, secondStep, busy, actions }: DeleteAc
           <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
           {secondStep ? (
             <>
-              <p className="hint">{t('security.kit.proofSent')}</p>
-              <TextInput label={t('security.proof.code')} value={proof} onChange={setProof} mono required />
+              <ProofHint sent="security.kit.proofSent" />
+              <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
             </>
           ) : null}
           <div className="actions">
@@ -74,11 +87,16 @@ export function DeleteAccountCard({ email, secondStep, busy, actions }: DeleteAc
               {t('security.delete.confirm')}
             </Button>
             {secondStep ? (
-              <Button isDisabled={busy} onPress={() => void actions.askProof()}>
-                {t('security.proof.again')}
-              </Button>
+              <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
             ) : null}
-            <Button isDisabled={busy} onPress={() => setOpen(false)}>
+            <Button
+              isDisabled={busy}
+              onPress={() => {
+                setOpen(false);
+                setPassword('');
+                setProof('');
+              }}
+            >
               {t('action.cancel')}
             </Button>
           </div>

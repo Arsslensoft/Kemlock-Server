@@ -9,6 +9,7 @@ import { makeBundleB64 } from '@/test/bundles';
 import { fakeSharingCrypto } from '@/test/fake-space-crypto';
 import type { EmergencyCardProps } from './EmergencyCard';
 import { bundleIsGranteesOwn, confirmEmergencyContact, daysLeft, groupSecret } from './emergencyModel';
+import { ProofMailProvider } from './proofMail';
 import { SecurityView, type SecurityViewProps } from './SecurityView';
 
 const GRANTOR = '70000000-0000-4000-8000-000000000001';
@@ -66,7 +67,29 @@ function emergencyProps(over: Partial<EmergencyCardProps> = {}): EmergencyCardPr
   };
 }
 
-function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<EmergencyCardProps> = {}) {
+/** The second-step card's props where a security key can answer a proof. */
+function withKey(answer: unknown): NonNullable<SecurityViewProps['secondSteps']> {
+  const ok = () => vi.fn(async () => true);
+  return {
+    setup: { email: null, emailOffered: true },
+    securityKeys: [],
+    securityKeysAvailable: false,
+    hasRecoveryCode: true,
+    busy: false,
+    keyProof: vi.fn(async () => answer as never),
+    actions: {
+      addSecurityKey: ok(),
+      askProof: ok(),
+      removeSecurityKey: ok(),
+      emailBegin: ok(),
+      emailConfirm: ok(),
+      emailOff: ok(),
+      showRecoveryCode: vi.fn(async () => null),
+    },
+  };
+}
+
+function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<EmergencyCardProps> = {}, mail = true) {
   const props: SecurityViewProps = {
     email: 'sam@example.co',
     host: 'vault.example.org',
@@ -79,7 +102,11 @@ function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<Emer
     emergency: emergencyProps(emergency),
     ...over,
   };
-  renderWithIntl(<SecurityView {...props} />);
+  renderWithIntl(
+    <ProofMailProvider value={mail}>
+      <SecurityView {...props} />
+    </ProofMailProvider>,
+  );
   return props;
 }
 
@@ -161,7 +188,23 @@ describe('SecurityView', () => {
     expect(screen.getByText(/sam@example.co/)).toBeInTheDocument();
     expect(screen.getByText('Authenticator app')).toBeInTheDocument();
     expect(screen.getByText('Off')).toBeInTheDocument();
-    expect(screen.getByText('YubiKey OTP')).toBeInTheDocument();
+    expect(screen.getByText('Email code')).toBeInTheDocument();
+    expect(screen.queryByText('YubiKey OTP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Duo')).not.toBeInTheDocument();
+  });
+
+  it('does not offer or crash on a legacy YubiKey or Duo method the server still lists', () => {
+    const methods = enabledMethods({
+      methods: [
+        { method: 'yubikey', enabled: true },
+        { method: 'duo', enabled: true },
+      ],
+      recoveryCodes: false,
+    });
+    security({ methods });
+    expect(screen.getByRole('heading', { name: 'Account security', level: 1 })).toBeInTheDocument();
+    expect(screen.queryByText('YubiKey OTP')).not.toBeInTheDocument();
+    expect(screen.queryByText('Duo')).not.toBeInTheDocument();
   });
 
   it('shows the authenticator as on, without a way to set it up again', () => {
@@ -190,6 +233,14 @@ describe('SecurityView', () => {
     await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', 'ABCD EFGH'));
   });
 
+  it('offers no master password beside another second step: that step proves it', () => {
+    security({
+      methods: ['email'],
+      totp: { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x' } },
+    });
+    expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
+  });
+
   it('asks for no proof when no other second step is on', () => {
     security({ methods: [], totp: { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x' } } });
     expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
@@ -199,6 +250,90 @@ describe('SecurityView', () => {
     const props = security();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Set up' }));
     expect(props.onStartTotp).toHaveBeenCalled();
+  });
+
+  it('says a failed read of the second steps and reads again, instead of hiding the status', async () => {
+    const retry = vi.fn();
+    security({ methods: undefined, loadFailed: { retry } });
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not read which second steps are on/);
+    // Nothing is shown as off, and nothing offers a set-up, while it is not known.
+    expect(screen.queryByText('Off')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(retry).toHaveBeenCalled();
+  });
+
+  it('turns the authenticator app off on a fresh proof', async () => {
+    const onTurnOffTotp = vi.fn(async () => true);
+    security({ methods: ['totp'], onTurnOffTotp });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(onTurnOffTotp).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('The code from the email'), ' 123456 ');
+    await user.click(screen.getByRole('button', { name: 'Turn it off' }));
+    await vi.waitFor(() => expect(onTurnOffTotp).toHaveBeenCalledWith('123456'));
+  });
+
+  it('drops a security key\'s answer when turning the app off failed, and keeps a typed code', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const onTurnOffTotp = vi.fn(async () => false);
+    security({ methods: ['totp'], onTurnOffTotp, secondSteps: withKey(answer) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+    await user.click(await screen.findByRole('button', { name: 'Turn it off' }));
+    await vi.waitFor(() => expect(onTurnOffTotp).toHaveBeenCalledWith(answer));
+    // The answer worked once: the code field is back, and the button waits for a new proof.
+    expect(await screen.findByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turn it off' })).toBeDisabled();
+    // A typed code stays for another try.
+    await user.type(screen.getByLabelText('The code from the email'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Turn it off' }));
+    await vi.waitFor(() => expect(onTurnOffTotp).toHaveBeenLastCalledWith('123456'));
+    expect(screen.getByLabelText('The code from the email')).toHaveValue('123456');
+  });
+
+  it('drops a security key\'s answer when adding the app beside another step failed', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const onConfirmTotp = vi.fn(async () => false);
+    const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' };
+    security({ methods: ['email'], totp: { open: true, enrol }, onConfirmTotp, secondSteps: withKey(answer) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+    await user.type(screen.getByLabelText('Code from your authenticator app'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Turn on two-step login' }));
+    await vi.waitFor(() => expect(onConfirmTotp).toHaveBeenCalledWith('123456', answer));
+    expect(await screen.findByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+  });
+
+  it('says a code was mailed to turn the app off only where the server mails', async () => {
+    const onTurnOffTotp = vi.fn(async () => true);
+    security({ methods: ['totp'], onTurnOffTotp });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(screen.getByText(/we mailed a code to your address/)).toBeInTheDocument();
+  });
+
+  it('does not claim a mailed code to turn the app off where the server sends no mail', async () => {
+    const onTurnOffTotp = vi.fn(async () => true);
+    security({ methods: ['totp'], onTurnOffTotp }, {}, false);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(screen.queryByText(/we mailed a code/)).not.toBeInTheDocument();
+    expect(screen.getByText(/This server doesn't send mail/)).toBeInTheDocument();
+  });
+
+  it('does not claim a mailed code to add the app beside another step where the server sends no mail', () => {
+    const totp = { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x?secret=KQ7M4XZPABCD' } };
+    security({ methods: ['email'], totp }, {}, false);
+    expect(screen.queryByText(/We mailed one to your address/)).not.toBeInTheDocument();
+    expect(screen.getByText(/This server doesn't send mail/)).toBeInTheDocument();
+  });
+
+  it('says a code was mailed to add the app beside another step where the server mails', () => {
+    const totp = { open: true, enrol: { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/x?secret=KQ7M4XZPABCD' } };
+    security({ methods: ['email'], totp });
+    expect(screen.getByText(/We mailed one to your address/)).toBeInTheDocument();
   });
 });
 

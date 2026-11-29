@@ -32,6 +32,10 @@ impl MailOutbox {
 }
 
 impl Outbox for MailOutbox {
+    fn sends_mail(&self) -> bool {
+        self.mailer.is_set_up()
+    }
+
     fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let kind = notice.kind();
@@ -84,6 +88,20 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].to, "ada@example.com");
         assert!(sent[0].text.contains("246810"));
+    }
+
+    #[test]
+    fn the_notices_mail_only_while_the_mailer_is_set_up() {
+        let logging = MailOutbox::new(
+            Arc::new(super::super::LogMailer),
+            Branding::new("https://x.example"),
+        );
+        assert!(!logging.into_notices().mails());
+        let sending = MailOutbox::new(
+            Arc::new(Recorder::default()),
+            Branding::new("https://x.example"),
+        );
+        assert!(sending.into_notices().mails());
     }
 
     #[tokio::test]

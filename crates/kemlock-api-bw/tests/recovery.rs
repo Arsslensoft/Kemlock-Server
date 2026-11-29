@@ -240,3 +240,39 @@ async fn the_recovery_code_ends_remembered_devices_and_mails_the_owner() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["TwoFactorProviders"], json!(["0"]));
 }
+
+#[tokio::test]
+async fn showing_the_recovery_code_mails_the_owner() {
+    let mailbox = std::sync::Arc::new(Mailbox::default());
+    let h = Harness::with_mail(mailbox.clone(), false).await;
+    let (token, _) = h.signed_in(EMAIL).await;
+    let shown = || {
+        mailbox
+            .0
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter_map(|n| match n {
+                Notice::RecoveryCodeShown(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // No second step, so no code, and nothing to tell.
+    get_recover(&h, &token, json!({"masterPasswordHash": HASH})).await;
+    assert!(shown().is_empty());
+
+    turn_on_authenticator(&h, &token).await;
+    let (status, body) = get_recover(&h, &token, json!({"masterPasswordHash": HASH})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let notices = shown();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].to.as_str(), EMAIL);
+    assert_eq!(notices[0].at, h.env.time());
+    assert!(!notices[0].made);
+
+    // A refused ask mails nothing.
+    get_recover(&h, &token, json!({"masterPasswordHash": "wrong"})).await;
+    assert_eq!(shown().len(), 1);
+}

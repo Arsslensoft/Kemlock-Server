@@ -1,18 +1,17 @@
-//! Emailed codes, YubiKey OTPs and Duo as second steps, over fakes: the code and the services the
-//! use cases call out to are scripted. Rows written the way the move from Vaultwarden writes them
-//! (Vaultwarden's own JSON, sealed) sign in as the rows the use cases make.
+//! Emailed codes as a second step, over fakes: the code and the mailer the use cases call out to
+//! are scripted. Rows written the way the move from Vaultwarden writes them (Vaultwarden's own
+//! JSON, sealed) sign in as the rows the use cases make. Legacy YubiKey OTP and Duo rows are never
+//! usable and are only cleared.
 
 mod fakes;
 mod passkey_fakes;
 
 use fakes::*;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
-use kemlock_app::passkeys::ChallengeKind;
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
-    Duo, DuoError, DuoKeys, DuoPrompt, DuoStatus, PROTECTED_REQUEST_DELAY_SECS, PURPOSE_DUO,
-    PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError, TwoStep, TwoStepInput, TwoStepSettings,
-    TwoStepSignIn, Yubico, YubicoError, obscure_email,
+    PROTECTED_REQUEST_DELAY_SECS, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError,
+    StepFilter, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn, obscure_email,
 };
 use kemlock_app::{AppError, SecondStep, SignedIn};
 use kemlock_domain::{User, UserId};
@@ -35,8 +34,6 @@ type StepIn = TwoStepSignIn<
 
 const EMAIL: &str = "ada@example.org";
 const JKT: &str = "device-key-thumbprint";
-const OTP: &str = "cccccccccccckhvfhkbjtkjlkhdfhjcehcbvlnbtjhgv";
-const YUBI_ID: &str = "cccccccccccc";
 
 /// What the mail sender was asked to send.
 #[derive(Clone, Default)]
@@ -91,133 +88,9 @@ impl Mailbox {
     }
 }
 
-/// Yubico's service: it accepts the OTPs it was told about.
-#[derive(Clone, Default)]
-struct FakeYubico {
-    accepted: Arc<Mutex<Vec<String>>>,
-    asked: Arc<Mutex<Vec<String>>>,
-}
-
-impl FakeYubico {
-    fn accept(&self, otp: &str) {
-        self.accepted.lock().expect("the lock").push(otp.to_owned());
-    }
-
-    fn asked(&self) -> usize {
-        self.asked.lock().expect("the lock").len()
-    }
-}
-
-impl Yubico for FakeYubico {
-    fn verify<'a>(&'a self, otp: &'a str) -> BoxFuture<'a, Result<(), YubicoError>> {
-        Box::pin(async move {
-            self.asked.lock().expect("the lock").push(otp.to_owned());
-            if self
-                .accepted
-                .lock()
-                .expect("the lock")
-                .iter()
-                .any(|o| o == otp)
-            {
-                Ok(())
-            } else {
-                Err(YubicoError::Rejected)
-            }
-        })
-    }
-}
-
-/// A prompt Duo was asked to start: the username, the device, the state and the host.
-type Started = (String, String, String, String);
-
-/// Duo: a prompt is for a person and a device, and the code `duo-says-yes` answers it.
-#[derive(Clone, Default)]
-struct FakeDuo {
-    prompts: Arc<Mutex<Vec<Started>>>,
-}
-
-impl FakeDuo {
-    fn last_prompt(&self) -> Started {
-        self.prompts
-            .lock()
-            .expect("the lock")
-            .last()
-            .cloned()
-            .expect("a prompt was started")
-    }
-}
-
-impl Duo for FakeDuo {
-    fn check_keys<'a>(&'a self, keys: &'a DuoKeys) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async move {
-            if keys.host.contains("bad") {
-                Err(DuoError::Rejected)
-            } else {
-                Ok(())
-            }
-        })
-    }
-
-    fn auth_url<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-    ) -> BoxFuture<'a, Result<String, DuoError>> {
-        Box::pin(async move {
-            self.prompts.lock().expect("the lock").push((
-                prompt.username.to_owned(),
-                prompt.device.to_owned(),
-                prompt.state.to_owned(),
-                prompt.keys.host.clone(),
-            ));
-            Ok(format!(
-                "https://{}/oauth/v1/authorize?state={}",
-                prompt.keys.host, prompt.state
-            ))
-        })
-    }
-
-    fn verify<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-        code: &'a str,
-    ) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async move {
-            let known = self
-                .prompts
-                .lock()
-                .expect("the lock")
-                .iter()
-                .any(|p| p.0 == prompt.username && p.1 == prompt.device && p.2 == prompt.state);
-            if known && code == "duo-says-yes" {
-                Ok(())
-            } else {
-                Err(DuoError::Rejected)
-            }
-        })
-    }
-}
-
-fn global_duo() -> DuoKeys {
-    DuoKeys {
-        host: "api-global.duosecurity.com".to_owned(),
-        ik: "DIGLOBALGLOBALGLOBAL".to_owned(),
-        sk: "global-secret-key".to_owned(),
-    }
-}
-
-fn own_duo() -> DuoKeys {
-    DuoKeys {
-        host: "api-own.duosecurity.com".to_owned(),
-        ik: "DIOWNOWNOWNOWNOWNOWN".to_owned(),
-        sk: "own-secret".to_owned(),
-    }
-}
-
 struct Fx {
     world: World,
     mailbox: Mailbox,
-    yubico: FakeYubico,
-    duo: FakeDuo,
     passkeys: FakePasskeys,
     settings: TwoStepSettings,
 }
@@ -227,13 +100,9 @@ impl Fx {
         Fx {
             world: World::new().with_signups(),
             mailbox: Mailbox::default(),
-            yubico: FakeYubico::default(),
-            duo: FakeDuo::default(),
             passkeys: FakePasskeys::default(),
             settings: TwoStepSettings {
                 email_enabled: true,
-                yubico_enabled: true,
-                duo_global: Some(global_duo()),
                 ..TwoStepSettings::default()
             },
         }
@@ -251,8 +120,6 @@ impl Fx {
             env: self.world.env.clone(),
             challenges: self.passkeys.clone(),
             notices: Notices::with_outbox(Arc::new(self.mailbox.clone())),
-            yubico: Arc::new(self.yubico.clone()),
-            duo: Arc::new(self.duo.clone()),
             settings: self.settings.clone(),
         }
     }
@@ -296,7 +163,6 @@ impl Fx {
             method,
             code: code.to_owned(),
             jkt: JKT.to_owned(),
-            client: "web".to_owned(),
         }
     }
 
@@ -533,7 +399,7 @@ async fn an_email_setup_from_vaultwarden_signs_in_and_keeps_its_address() {
     assert_eq!(step.methods, vec![TwoFactorMethod::Email]);
     assert_eq!(
         fx.steps()
-            .login_options(&user, TwoFactorMethod::Email, "web", "d")
+            .login_options(&user, TwoFactorMethod::Email)
             .await,
         Ok(serde_json::json!({"Email": "ol*********@example.org"}))
     );
@@ -558,359 +424,132 @@ fn addresses_are_hidden_but_two_characters() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// YubiKey.
+// Legacy YubiKey and Duo rows: not supported any more, so never usable, never listed, and only
+// ever cleared.
 
-fn other_otp() -> String {
-    "ddddddddddddkhvfhkbjtkjlkhdfhjcehcbvlnbtjhgv".to_owned()
-}
-
-#[tokio::test]
-async fn yubikeys_are_registered_from_their_otps_and_answer_the_second_step() {
-    let fx = Fx::new();
-    let user = fx.user().await;
-    fx.yubico.accept(OTP);
-    fx.yubico.accept(&other_otp());
-
-    assert_eq!(
-        fx.steps().yubikey_set(user.id, &[], false).await,
-        Err(AppError::Invalid("A key is required."))
-    );
-    assert_eq!(
-        fx.steps()
-            .yubikey_set(
-                user.id,
-                &["eeeeeeeeeeeekhvfhkbjtkjlkhdfhjcehcbvlnbtjhgv".to_owned()],
-                false
-            )
-            .await,
-        Err(AppError::Invalid("Invalid Yubikey OTP provided")),
-        "an OTP Yubico doesn't know is no key"
-    );
-    let data = fx
-        .steps()
-        .yubikey_set(user.id, &[OTP.to_owned(), "ffffffffffff".to_owned()], true)
-        .await
-        .expect("the keys are registered");
-    assert_eq!(
-        data.keys,
-        vec![YUBI_ID.to_owned(), "ffffffffffff".to_owned()]
-    );
-    assert!(data.nfc);
-    // Both OTPs were asked about (the unknown one and the good one); the bare id wasn't.
-    assert_eq!(fx.yubico.asked(), 2);
-
-    let step = fx.password_step().await;
-    assert_eq!(step.methods, vec![TwoFactorMethod::YubiKey]);
-    assert_eq!(
-        fx.steps()
-            .login_options(&user, TwoFactorMethod::YubiKey, "web", "d")
-            .await,
-        Ok(serde_json::json!({"Nfc": true}))
-    );
-    // Not registered, wrong length, refused by Yubico.
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::YubiKey, &other_otp()))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized)
-    );
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::YubiKey, "cccccccccccc"))
-            .await
-            .map(|_| ()),
-        Err(AppError::Invalid("Invalid Yubikey OTP length"))
-    );
-    let replayed = OTP.replace("khvf", "xxxx");
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::YubiKey, &replayed))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized)
-    );
-    let tokens = fx
-        .step()
-        .verify(fx.input(&step, TwoFactorMethod::YubiKey, OTP))
-        .await
-        .expect("signed in");
-    assert_eq!(tokens.user, user.id);
-}
-
-#[tokio::test]
-async fn a_yubikey_setup_from_vaultwarden_signs_in() {
-    let fx = Fx::new();
-    let user = fx.user().await;
-    fx.imported(
-        user.id,
-        TwoFactorMethod::YubiKey,
-        PURPOSE_YUBIKEY,
-        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
-    )
-    .await;
-    fx.yubico.accept(OTP);
-    assert_eq!(
-        fx.steps()
-            .yubikey_keys(user.id)
-            .await
-            .expect("reads")
-            .map(|d| d.keys),
-        Some(vec![YUBI_ID.to_owned()])
-    );
-    let step = fx.password_step().await;
-    fx.step()
-        .verify(fx.input(&step, TwoFactorMethod::YubiKey, OTP))
-        .await
-        .expect("signed in with the imported key");
-}
-
-#[tokio::test]
-async fn yubikeys_need_yubico_set_up() {
-    let mut fx = Fx::new();
-    fx.settings.yubico_enabled = false;
-    let user = fx.user().await;
-    assert_eq!(
-        fx.steps()
-            .yubikey_set(user.id, &[OTP.to_owned()], false)
-            .await,
-        Err(AppError::Invalid("Yubico support is disabled"))
-    );
-    // An imported key is not usable either, as Vaultwarden has it.
-    fx.imported(
-        user.id,
-        TwoFactorMethod::YubiKey,
-        PURPOSE_YUBIKEY,
-        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
-    )
-    .await;
-    fx.yubico.accept(OTP);
-    let step = fx.password_step().await;
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::YubiKey, OTP))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized)
-    );
-    fx.steps().yubikey_remove(user.id).await.expect("removed");
-    assert!(fx.world.store.two_factor_of(user.id).is_empty());
-}
-
-// ---------------------------------------------------------------------------------------------
-// Duo.
-
-#[tokio::test]
-async fn duo_answers_the_second_step_with_the_servers_keys() {
-    let fx = Fx::new();
-    let user = fx.user().await;
-    assert_eq!(
-        fx.steps().duo_status(user.id).await,
-        Ok(DuoStatus::Disabled {
-            global_available: true
-        })
-    );
-    let status = fx.steps().duo_set(user.id, None).await.expect("on");
-    assert_eq!(status, DuoStatus::Global(global_duo()));
-
-    let step = fx.password_step().await;
-    assert_eq!(step.methods, vec![TwoFactorMethod::Duo]);
-    let url = fx
-        .step()
-        .duo_url(&step.challenge, JKT, "web")
-        .await
-        .expect("a prompt starts");
-    let (username, device, state, host) = fx.duo.last_prompt();
-    assert_eq!(username, EMAIL);
-    assert_eq!(host, "api-global.duosecurity.com");
-    assert!(url.contains(&state));
-    assert_eq!(state.len(), 64);
-
-    // Another state uses the prompt up; answers that aren't `<code>|<state>` are refused outright.
-    for answer in ["duo-says-yes", "duo-says-yes|a|b"] {
-        assert_eq!(
-            fx.step()
-                .verify(fx.input(&step, TwoFactorMethod::Duo, answer))
-                .await
-                .map(|_| ()),
-            Err(AppError::Unauthorized),
-            "{answer}"
-        );
+impl Fx {
+    /// A row as an account that kept one from before would have it: sealed under its own purpose.
+    fn legacy_row(&self, user: UserId, method: TwoFactorMethod, purpose: &str) -> TwoFactor {
+        TwoFactor {
+            user,
+            method,
+            sealed_secret: self.world.seal.seal(purpose, b"{}"),
+            enabled: true,
+            created_at: self.world.env.now(),
+        }
     }
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::Duo, "duo-says-yes|another-state"))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized)
-    );
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(
-                &step,
-                TwoFactorMethod::Duo,
-                &format!("duo-says-yes|{state}")
-            ))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized),
-        "the wrong state used the prompt up"
-    );
-
-    // A wrong code uses a prompt up too.
-    fx.step()
-        .duo_url(&step.challenge, JKT, "web")
-        .await
-        .expect("a second prompt");
-    let (_, _, state, _) = fx.duo.last_prompt();
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::Duo, &format!("wrong-code|{state}")))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized)
-    );
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(
-                &step,
-                TwoFactorMethod::Duo,
-                &format!("duo-says-yes|{state}")
-            ))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized),
-        "the wrong code used the prompt up"
-    );
-
-    fx.step()
-        .duo_url(&step.challenge, JKT, "web")
-        .await
-        .expect("a third prompt");
-    let (_, device_again, state, _) = fx.duo.last_prompt();
-    assert_eq!(
-        device_again, device,
-        "a prompt is for the device in the challenge"
-    );
-    let tokens = fx
-        .step()
-        .verify(fx.input(
-            &step,
-            TwoFactorMethod::Duo,
-            &format!("duo-says-yes|{state}"),
-        ))
-        .await
-        .expect("signed in");
-    assert_eq!(tokens.user, user.id);
 }
 
 #[tokio::test]
-async fn an_account_may_save_keys_of_its_own_and_they_are_checked_with_duo() {
+async fn legacy_yubikey_and_duo_rows_are_never_usable_or_listed() {
     let fx = Fx::new();
-    let user = fx.user().await;
-    let bad = DuoKeys {
-        host: "api-bad.duosecurity.com".to_owned(),
-        ..own_duo()
-    };
-    assert_eq!(
-        fx.steps().duo_set(user.id, Some(bad)).await,
-        Err(AppError::Invalid("Failed to validate Duo credentials"))
+    let user = fx.user().await.id;
+    let yubikey = fx.legacy_row(user, TwoFactorMethod::YubiKey, PURPOSE_YUBIKEY);
+    let duo = fx.legacy_row(user, TwoFactorMethod::Duo, PURPOSE_DUO);
+    let email = fx.legacy_row(user, TwoFactorMethod::Email, PURPOSE_EMAIL);
+    let totp = fx.legacy_row(user, TwoFactorMethod::Totp, "totp");
+    assert!(yubikey.enabled && duo.enabled, "the rows are on");
+
+    let steps = fx.steps();
+    assert!(!steps.usable(&yubikey), "a YubiKey OTP row is not usable");
+    assert!(!steps.usable(&duo), "a Duo row is not usable");
+    assert!(
+        steps.usable(&email),
+        "email is offered, so its row is usable"
     );
-    assert!(fx.world.store.two_factor_of(user.id).is_empty());
+    assert!(steps.usable(&totp));
+
+    let rows = [yubikey, duo, email, totp];
+    let seal = &fx.world.seal;
     assert_eq!(
-        fx.steps().duo_set(user.id, Some(own_duo())).await,
-        Ok(DuoStatus::User(own_duo()))
+        StepFilter::new(fx.settings.clone()).methods(seal, &rows),
+        vec![TwoFactorMethod::Email, TwoFactorMethod::Totp]
     );
-    let step = fx.password_step().await;
-    fx.step()
-        .duo_url(&step.challenge, JKT, "desktop")
-        .await
-        .expect("a prompt");
-    assert_eq!(fx.duo.last_prompt().3, "api-own.duosecurity.com");
-    fx.steps().duo_remove(user.id).await.expect("off");
-    assert!(fx.world.store.two_factor_of(user.id).is_empty());
+    assert_eq!(
+        StepFilter::everything().methods(seal, &rows),
+        vec![TwoFactorMethod::Email, TwoFactorMethod::Totp]
+    );
+    // Without a mailer the email row drops out too; the legacy rows stay out whatever is set up.
+    assert_eq!(
+        StepFilter::new(TwoStepSettings::default()).methods(seal, &rows),
+        vec![TwoFactorMethod::Totp]
+    );
 }
 
 #[tokio::test]
-async fn duo_setups_from_vaultwarden_use_their_own_keys_or_the_global_ones() {
+async fn an_account_with_only_legacy_yubikey_and_duo_rows_owes_a_second_step_with_no_methods() {
     let fx = Fx::new();
     let user = fx.user().await;
-    // Vaultwarden keeps an empty string for an account that uses the global integration.
-    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
-        .await;
-    assert_eq!(
-        fx.steps().duo_status(user.id).await,
-        Ok(DuoStatus::Global(global_duo()))
-    );
     fx.imported(
         user.id,
-        TwoFactorMethod::Duo,
-        PURPOSE_DUO,
-        r#"{"host":"api-own.duosecurity.com","ik":"DIOWNOWNOWNOWNOWNOWN","sk":"own-secret"}"#,
+        TwoFactorMethod::YubiKey,
+        PURPOSE_YUBIKEY,
+        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
     )
     .await;
-    let step = fx.password_step().await;
-    assert_eq!(step.methods, vec![TwoFactorMethod::Duo]);
-    fx.step()
-        .duo_url(&step.challenge, JKT, "web")
-        .await
-        .expect("a prompt");
-    let (_, _, state, host) = fx.duo.last_prompt();
-    assert_eq!(host, "api-own.duosecurity.com");
-    fx.step()
-        .verify(fx.input(
-            &step,
-            TwoFactorMethod::Duo,
-            &format!("duo-says-yes|{state}"),
-        ))
-        .await
-        .expect("signed in with the imported setup");
-}
-
-#[tokio::test]
-async fn duo_with_no_keys_anywhere_is_not_usable() {
-    let mut fx = Fx::new();
-    fx.settings.duo_global = None;
-    let user = fx.user().await;
-    assert_eq!(
-        fx.steps().duo_set(user.id, None).await,
-        Err(AppError::Invalid("this server has no Duo keys to use"))
-    );
     fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
         .await;
+    // Listed by neither kind of filter, yet the account still owes a second step: the recovery code
+    // is the way in.
     let step = fx.password_step().await;
-    assert_eq!(
-        fx.step().duo_url(&step.challenge, JKT, "web").await,
-        Err(AppError::Invalid("Can't fetch Duo Keys"))
-    );
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::Duo, "duo-says-yes|x"))
-            .await
-            .map(|_| ()),
-        Err(AppError::Unauthorized)
-    );
+    assert!(step.methods.is_empty());
+    assert!(!step.challenge.is_empty());
+    let step = match sign_in_listing_with(
+        &fx.world,
+        StepFilter::new(fx.settings.clone()),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right")
+    {
+        SignedIn::SecondStep(step) => step,
+        other => panic!("a second step was expected, got {other:?}"),
+    };
+    assert!(step.methods.is_empty());
+    assert!(!step.challenge.is_empty());
 }
 
 #[tokio::test]
-async fn a_prompt_is_kept_five_minutes() {
+async fn yubikey_remove_and_duo_remove_clear_the_legacy_rows_and_leave_the_rest() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.steps().duo_set(user.id, None).await.expect("on");
-    let step = fx.password_step().await;
-    fx.step()
-        .duo_url(&step.challenge, JKT, "web")
-        .await
-        .expect("a prompt");
-    let (_, device, state, _) = fx.duo.last_prompt();
-    assert!(fx.passkeys.has_challenge(user.id, ChallengeKind::DuoPrompt));
-    fx.world.env.clock.advance(Duration::seconds(301));
-    assert_eq!(
-        fx.steps()
-            .duo_verify(&user, "web", &device, &format!("duo-says-yes|{state}"))
-            .await,
-        Err(AppError::Unauthorized)
-    );
+    fx.imported(
+        user.id,
+        TwoFactorMethod::YubiKey,
+        PURPOSE_YUBIKEY,
+        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
+    )
+    .await;
+    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+        .await;
+    fx.enable_email(user.id).await;
+    assert_eq!(fx.world.store.two_factor_of(user.id).len(), 3);
+
+    fx.steps().yubikey_remove(user.id).await.expect("removed");
+    let methods: Vec<_> = fx
+        .world
+        .store
+        .two_factor_of(user.id)
+        .iter()
+        .map(|r| r.method)
+        .collect();
+    assert_eq!(methods.len(), 2);
+    assert!(!methods.contains(&TwoFactorMethod::YubiKey));
+    assert!(methods.contains(&TwoFactorMethod::Duo));
+    assert!(methods.contains(&TwoFactorMethod::Email));
+
+    fx.steps().duo_remove(user.id).await.expect("removed");
+    let rows = fx.world.store.two_factor_of(user.id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].method, TwoFactorMethod::Email);
+
+    // Nothing left to clear is no error.
+    fx.steps().yubikey_remove(user.id).await.expect("none left");
+    fx.steps().duo_remove(user.id).await.expect("none left");
+    assert_eq!(fx.world.store.two_factor_of(user.id).len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -918,6 +557,53 @@ async fn a_prompt_is_kept_five_minutes() {
 
 #[tokio::test]
 async fn an_account_lists_every_method_it_has_and_the_password_endpoint_refuses_them() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.imported(
+        user.id,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+    )
+    .await;
+    fx.imported(user.id, TwoFactorMethod::Totp, "totp", "secret")
+        .await;
+    let step = fx.password_step().await;
+    let mut methods = step.methods.clone();
+    methods.sort_by_key(|m| m.as_str());
+    assert_eq!(methods, vec![TwoFactorMethod::Email, TwoFactorMethod::Totp]);
+    let refused = fx
+        .world
+        .sign_in()
+        .second_step(kemlock_app::SecondStepInput {
+            challenge: step.challenge.clone(),
+            method: TwoFactorMethod::Email,
+            code: "123456".to_owned(),
+            jkt: JKT.to_owned(),
+        })
+        .await;
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(AppError::Invalid(
+            "this method is answered at its own endpoint"
+        ))
+    );
+    // An authenticator app isn't one of these methods.
+    assert_eq!(
+        fx.step()
+            .verify(fx.input(&step, TwoFactorMethod::Totp, "123456"))
+            .await
+            .map(|_| ()),
+        Err(AppError::Invalid(
+            "this method is answered at its own endpoint"
+        ))
+    );
+}
+
+#[tokio::test]
+async fn the_second_step_lists_only_methods_this_server_can_answer() {
+    // A server that can't mail: of an account with email, a legacy YubiKey, a legacy Duo and an
+    // authenticator app on, only the authenticator app is listed.
     let fx = Fx::new();
     let user = fx.user().await;
     fx.imported(
@@ -934,42 +620,75 @@ async fn an_account_lists_every_method_it_has_and_the_password_endpoint_refuses_
         r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
     )
     .await;
-    let step = fx.password_step().await;
-    let mut methods = step.methods.clone();
-    methods.sort_by_key(|m| m.as_str());
-    assert_eq!(
-        methods,
-        vec![TwoFactorMethod::Email, TwoFactorMethod::YubiKey]
-    );
-    for method in [TwoFactorMethod::Email, TwoFactorMethod::YubiKey] {
-        let refused = fx
-            .world
-            .sign_in()
-            .second_step(kemlock_app::SecondStepInput {
-                challenge: step.challenge.clone(),
-                method,
-                code: "123456".to_owned(),
-                jkt: JKT.to_owned(),
-            })
-            .await;
-        assert_eq!(
-            refused.map(|_| ()),
-            Err(AppError::Invalid(
-                "this method is answered at its own endpoint"
-            )),
-            "{method:?}"
-        );
+    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+        .await;
+    fx.imported(user.id, TwoFactorMethod::Totp, "totp", "secret")
+        .await;
+    let bare = StepFilter::new(TwoStepSettings::default());
+    let listed = match sign_in_listing_with(
+        &fx.world,
+        bare.clone(),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right")
+    {
+        SignedIn::SecondStep(step) => step.methods,
+        other => panic!("a second step was expected, got {other:?}"),
+    };
+    assert_eq!(listed, vec![TwoFactorMethod::Totp]);
+
+    // With the mailer set up, email is listed too; the legacy YubiKey and Duo rows never are.
+    let mut listed = match sign_in_listing_with(
+        &fx.world,
+        StepFilter::new(fx.settings.clone()),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right")
+    {
+        SignedIn::SecondStep(step) => step.methods,
+        other => panic!("a second step was expected, got {other:?}"),
+    };
+    listed.sort_by_key(|m| m.as_str());
+    assert_eq!(listed, vec![TwoFactorMethod::Email, TwoFactorMethod::Totp]);
+}
+
+#[tokio::test]
+async fn an_account_with_only_methods_this_server_cannot_answer_still_owes_a_second_step() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.imported(
+        user.id,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+    )
+    .await;
+    // Never tokens, never skipped: an empty list, so the recovery code can still be entered.
+    let answer = sign_in_listing_with(
+        &fx.world,
+        StepFilter::new(TwoStepSettings::default()),
+        EMAIL,
+        &PASSWORD,
+        device("Pixel"),
+        JKT,
+    )
+    .await
+    .expect("the password is right");
+    match answer {
+        SignedIn::SecondStep(step) => {
+            assert!(step.methods.is_empty());
+            assert!(!step.challenge.is_empty());
+        }
+        other => panic!("a second step was expected, got {other:?}"),
     }
-    // An authenticator app isn't one of these methods.
-    assert_eq!(
-        fx.step()
-            .verify(fx.input(&step, TwoFactorMethod::Totp, "123456"))
-            .await
-            .map(|_| ()),
-        Err(AppError::Invalid(
-            "this method is answered at its own endpoint"
-        ))
-    );
 }
 
 // ---------------------------------------------------------------------------------------------

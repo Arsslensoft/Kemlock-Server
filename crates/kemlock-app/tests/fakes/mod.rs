@@ -19,7 +19,7 @@ use kemlock_app::sso::{
     MembershipFacts, RequireSso, SpaceMembership, SsoSettings, SsoSettingsRepo, VerifiedDomain,
     VerifiedDomainRepo,
 };
-use kemlock_app::two_step::RecoveryCodeRepo;
+use kemlock_app::two_step::{RecoveryCodeRepo, StepFilter};
 use kemlock_app::{
     Actor, AuthConfig, Authenticate, ConfirmTotp, DeviceInfo, EnrolTotp, FinishSetup, FirstRun,
     Hasher, OpaqueFinishInput, OpaqueStartInput, Prelogin, PutBatch, PutItem, Refresh, Register,
@@ -1155,6 +1155,11 @@ impl World {
     }
 
     pub(crate) fn sign_in(&self) -> FakeSignIn {
+        self.sign_in_listing(StepFilter::everything())
+    }
+
+    /// A sign-in that lists only the second-step methods `steps` lets through.
+    pub(crate) fn sign_in_listing(&self, steps: StepFilter) -> FakeSignIn {
         SignIn {
             users: self.store.clone(),
             two_factor: self.store.clone(),
@@ -1165,6 +1170,7 @@ impl World {
             sso: RequireSso {
                 membership: self.store.clone(),
             },
+            steps,
         }
     }
 
@@ -1437,9 +1443,29 @@ pub(crate) async fn sign_in_with(
     device: DeviceInfo,
     jkt: &str,
 ) -> Result<SignedIn, kemlock_app::AppError> {
+    sign_in_listing_with(
+        world,
+        StepFilter::everything(),
+        email,
+        password,
+        device,
+        jkt,
+    )
+    .await
+}
+
+/// [`sign_in_with`] for a server that lists only the second-step methods `steps` lets through.
+pub(crate) async fn sign_in_listing_with(
+    world: &World,
+    steps: StepFilter,
+    email: &str,
+    password: &[u8],
+    device: DeviceInfo,
+    jkt: &str,
+) -> Result<SignedIn, kemlock_app::AppError> {
     let (login_state, finalization) = login_messages(world, email, password, jkt).await?;
     world
-        .sign_in()
+        .sign_in_listing(steps)
         .finish(OpaqueFinishInput {
             email: email.to_owned(),
             login_state,

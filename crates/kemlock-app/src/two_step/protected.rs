@@ -99,7 +99,7 @@ where
     /// Mails a one-time code to the account's address, replacing any earlier code once 30 seconds
     /// have passed since it was sent.
     pub async fn protected_request(&self, user: &User) -> Result<(), ProtectedError> {
-        if !self.settings.email_enabled {
+        if !self.email_on() {
             return Err(ProtectedError::Disabled);
         }
         let now = self.env.now();

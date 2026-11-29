@@ -62,6 +62,17 @@ pub struct TwoStepChangedNotice {
     pub on: bool,
 }
 
+/// The recovery code of the account was shown to a signed-in device, or made because the account
+/// had none. The code works without the owner's second step, so the mail tells the owner, and a
+/// read they didn't make doesn't go unnoticed. It carries no code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryCodeShownNotice {
+    pub to: Email,
+    pub at: OffsetDateTime,
+    /// Made now (true) or shown as it was (false).
+    pub made: bool,
+}
+
 /// The one-time code of a protected action (exporting the vault, deleting the account, showing the
 /// recovery code) when the person asked for a code instead of giving the master password. Never
 /// logged.
@@ -258,6 +269,8 @@ pub enum Notice {
     TwoStepRecovered(TwoStepRecoveredNotice),
     /// A second step was turned on or off.
     TwoStepChanged(TwoStepChangedNotice),
+    /// The recovery code was shown or made.
+    RecoveryCodeShown(RecoveryCodeShownNotice),
     /// The link that confirms a new sign-in address, mailed to that address.
     EmailChange(EmailChangeNotice),
     /// A new sign-in address was asked for, mailed to the one in force.
@@ -295,6 +308,7 @@ impl Notice {
             Notice::ProtectedAction(_) => "protected-action",
             Notice::TwoStepRecovered(_) => "two-step-recovered",
             Notice::TwoStepChanged(_) => "two-step-changed",
+            Notice::RecoveryCodeShown(_) => "recovery-code-shown",
             Notice::EmailChange(_) => "email-change",
             Notice::EmailChangeRequested(_) => "email-change-requested",
             Notice::EmailTaken(_) => "email-taken",
@@ -316,6 +330,12 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Delivers notices. A failure is the outbox's to log; it never reaches the use case.
 pub trait Outbox: Send + Sync {
     fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()>;
+
+    /// Whether mail really goes out through this outbox right now: false for one that only logs.
+    /// Asked at each use, so an SMTP server set up after the start counts.
+    fn sends_mail(&self) -> bool {
+        true
+    }
 
     /// Delivers the notice and says whether it went out, for the few callers that refuse to go on
     /// without it (Vaultwarden's `REQUIRE_DEVICE_EMAIL`). The default can't tell, so it says yes.
@@ -354,10 +374,12 @@ impl Notices {
         }
     }
 
-    /// Whether notices are really mailed: an outbox is set (SMTP is configured). Vaultwarden's
-    /// `mail_enabled`.
+    /// Whether notices are really mailed: an outbox is set and it sends (SMTP is configured, now,
+    /// not only at the start). Vaultwarden's `mail_enabled`.
     pub fn mails(&self) -> bool {
-        self.outbox.is_some()
+        self.outbox
+            .as_ref()
+            .is_some_and(|outbox| outbox.sends_mail())
     }
 
     /// Sends a notice and says whether it went out. Without an outbox nothing is sent and nothing
@@ -459,6 +481,21 @@ mod tests {
     fn only_a_sender_with_an_outbox_mails() {
         assert!(!Notices::logging().mails());
         assert!(Notices::with_outbox(Arc::new(Collect::default())).mails());
+    }
+
+    #[test]
+    fn an_outbox_that_only_logs_is_not_mailing() {
+        struct Logs;
+        impl Outbox for Logs {
+            fn deliver(&self, _notice: Notice) -> BoxFuture<'_, ()> {
+                Box::pin(async {})
+            }
+
+            fn sends_mail(&self) -> bool {
+                false
+            }
+        }
+        assert!(!Notices::with_outbox(Arc::new(Logs)).mails());
     }
 
     #[tokio::test]

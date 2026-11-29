@@ -18,9 +18,7 @@ use kemlock_app::b64url;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::passkeys::{CredentialKind, RegistrationStart, WebAuthn};
 use kemlock_app::ports::TwoFactorRepo;
-use kemlock_app::two_step::{
-    Duo, DuoError, DuoKeys, DuoPrompt, TwoStepSettings, Yubico, YubicoError,
-};
+use kemlock_app::two_step::TwoStepSettings;
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::UserId;
 use kemlock_identity::WebAuthnRp;
@@ -32,7 +30,6 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 use vwfix::ALICE;
 
-const OTP: &str = "cccccccccccckhvfhkbjtkjlkhdfhjcehcbvlnbtjhgv";
 /// The `totp_recover` the moved account had in Vaultwarden.
 const RECOVERY: &str = "MOVEDCODEMOVEDCODEMOVEDCODE22222";
 
@@ -56,72 +53,11 @@ impl Outbox for Mailbox {
     }
 }
 
-struct FakeYubico;
-
-impl Yubico for FakeYubico {
-    fn verify<'a>(&'a self, otp: &'a str) -> BoxFuture<'a, Result<(), YubicoError>> {
-        Box::pin(async move {
-            if otp == OTP {
-                Ok(())
-            } else {
-                Err(YubicoError::Rejected)
-            }
-        })
-    }
-}
-
-/// `(device, state, host)` of the prompts started.
-type Started = (String, String, String);
-
-#[derive(Clone, Default)]
-struct FakeDuo(Arc<Mutex<Vec<Started>>>);
-
-impl Duo for FakeDuo {
-    fn check_keys<'a>(&'a self, _keys: &'a DuoKeys) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn auth_url<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-    ) -> BoxFuture<'a, Result<String, DuoError>> {
-        Box::pin(async move {
-            self.0.lock().expect("the lock").push((
-                prompt.device.to_owned(),
-                prompt.state.to_owned(),
-                prompt.keys.host.clone(),
-            ));
-            Ok(format!("https://{}/prompt", prompt.keys.host))
-        })
-    }
-
-    fn verify<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-        code: &'a str,
-    ) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async move {
-            let known = self
-                .0
-                .lock()
-                .expect("the lock")
-                .iter()
-                .any(|p| p.0 == prompt.device && p.1 == prompt.state);
-            if known && prompt.username == "alice@example.org" && code == "duo-says-yes" {
-                Ok(())
-            } else {
-                Err(DuoError::Rejected)
-            }
-        })
-    }
-}
-
 /// A server that was moved: alice's `twofactor` rows are what the test gave her.
 struct Moved {
     h: Harness,
     store: SqlStore,
     mailbox: Mailbox,
-    duo: FakeDuo,
     // The folders the move used, kept until the test ends.
     _folders: (tempfile::TempDir, tempfile::TempDir, tempfile::TempDir),
 }
@@ -165,14 +101,11 @@ async fn moved(rows: &[(i64, String)], settings: TwoStepSettings) -> Moved {
     .await
     .expect("a store");
     let mailbox = Mailbox::default();
-    let duo = FakeDuo::default();
     let h = Harness::on_two_step(
         store.clone(),
         TwoStepParts {
             settings,
             notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-            yubico: Arc::new(FakeYubico),
-            duo: Arc::new(duo.clone()),
         },
         true,
     )
@@ -198,7 +131,6 @@ async fn moved(rows: &[(i64, String)], settings: TwoStepSettings) -> Moved {
         h,
         store,
         mailbox,
-        duo,
         _folders: (vw, store_dir, dest),
     }
 }
@@ -206,12 +138,6 @@ async fn moved(rows: &[(i64, String)], settings: TwoStepSettings) -> Moved {
 fn everything_on() -> TwoStepSettings {
     TwoStepSettings {
         email_enabled: true,
-        yubico_enabled: true,
-        duo_global: Some(DuoKeys {
-            host: "api-global.duosecurity.com".to_owned(),
-            ik: "DIGLOBALGLOBALGLOBAL".to_owned(),
-            sk: "global-secret-key".to_owned(),
-        }),
         ..TwoStepSettings::default()
     }
 }
@@ -293,88 +219,49 @@ async fn an_email_setup_moves_with_its_address_and_signs_in() {
     assert!(body["access_token"].is_string());
 }
 
+/// The account that has only the legacy rows can't answer them: the server asks nothing it can
+/// check, the password alone doesn't open the account, and the recovery code it had is the way in.
+async fn only_the_recovery_code_opens(m: &Moved) {
+    let (status, body) = m.first_step().await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        body["message"],
+        "No enabled and usable two factor providers are available for this account"
+    );
+    assert!(body["access_token"].is_null());
+    // A code for a provider that was never offered is no way in either.
+    assert_eq!(m.second_step("3", "x").await.0, 400);
+    assert_eq!(m.second_step("2", "x|y").await.0, 400);
+    let (status, body) = m.second_step("8", RECOVERY).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["access_token"].is_string());
+    assert!(m.methods().await.is_empty());
+}
+
 #[tokio::test]
-async fn a_yubikey_setup_moves_with_its_keys_and_signs_in() {
+async fn a_yubikey_setup_moves_as_a_row_that_cannot_answer_and_the_recovery_code_opens_it() {
     let m = moved(
         &[(3, r#"{"keys":["cccccccccccc"],"nfc":true}"#.to_owned())],
         everything_on(),
     )
     .await;
     assert_eq!(m.methods().await, vec!["yubikey"]);
-    let (status, body) = m.first_step().await;
-    assert_eq!(status, 400, "{body}");
-    assert_eq!(body["TwoFactorProviders"], json!(["3"]));
-    assert_eq!(body["TwoFactorProviders2"], json!({"3": {"Nfc": true}}));
-    // A key that wasn't registered is no key, whatever Yubico says.
-    let other = OTP.replacen("cccccccccccc", "dddddddddddd", 1);
-    assert_eq!(m.second_step("3", &other).await.0, 400);
-    let (status, body) = m.second_step("3", OTP).await;
-    assert_eq!(status, 200, "{body}");
+    only_the_recovery_code_opens(&m).await;
 }
 
 #[tokio::test]
-async fn a_duo_setup_without_keys_of_its_own_uses_the_servers_and_signs_in() {
+async fn a_duo_setup_moves_as_a_row_that_cannot_answer_and_the_recovery_code_opens_it() {
     // Vaultwarden keeps an empty string for an account on the global integration.
     let m = moved(&[(2, String::new())], everything_on()).await;
     assert_eq!(m.methods().await, vec!["duo"]);
-    let (status, body) = m.first_step().await;
-    assert_eq!(status, 400, "{body}");
-    assert_eq!(body["TwoFactorProviders"], json!(["2"]));
-    let (_, state, host) = m
-        .duo
-        .0
-        .lock()
-        .expect("the lock")
-        .last()
-        .cloned()
-        .expect("a prompt");
-    assert_eq!(host, "api-global.duosecurity.com");
-    let (status, body) = m.second_step("2", &format!("duo-says-yes|{state}")).await;
-    assert_eq!(status, 200, "{body}");
-}
+    only_the_recovery_code_opens(&m).await;
 
-#[tokio::test]
-async fn a_duo_setup_with_keys_of_its_own_keeps_them() {
+    // And the account's own keys are kept the same way.
     let own =
         r#"{"host":"api-own.duosecurity.com","ik":"DIOWNOWNOWNOWNOWNOWN","sk":"own-secret-key"}"#;
-    // The server has no Duo keys: the account's own are all there is.
-    let m = moved(
-        &[(2, own.to_owned())],
-        TwoStepSettings {
-            email_enabled: true,
-            ..TwoStepSettings::default()
-        },
-    )
-    .await;
-    let (status, body) = m.first_step().await;
-    assert_eq!(status, 400, "{body}");
-    let (_, state, host) = m
-        .duo
-        .0
-        .lock()
-        .expect("the lock")
-        .last()
-        .cloned()
-        .expect("a prompt");
-    assert_eq!(host, "api-own.duosecurity.com");
-    let (status, body) = m.second_step("2", &format!("duo-says-yes|{state}")).await;
-    assert_eq!(status, 200, "{body}");
-
-    // The same data through get-duo shows the keys hidden but four characters.
-    let token = body["access_token"].as_str().expect("a token").to_owned();
-    let (status, body) =
-        m.h.json(
-            "POST",
-            "/api/two-factor/get-duo",
-            Some(&token),
-            Some(json!({"masterPasswordHash": HASH})),
-        )
-        .await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        body["duo"],
-        json!({"enabled": true, "host": "api-************", "clientSecret": "own-************", "clientId": "DIOW************"})
-    );
+    let m = moved(&[(2, own.to_owned())], everything_on()).await;
+    assert_eq!(m.methods().await, vec!["duo"]);
+    only_the_recovery_code_opens(&m).await;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -517,13 +404,14 @@ async fn an_account_with_every_kind_of_setup_keeps_them_all() {
     );
     let (status, body) = m.first_step().await;
     assert_eq!(status, 400, "{body}");
-    assert_eq!(body["TwoFactorProviders"], json!(["1", "2", "3", "7"]));
+    // The Duo and YubiKey rows are kept but not offered.
+    assert_eq!(body["TwoFactorProviders"], json!(["1", "7"]));
 }
 
 #[tokio::test]
 async fn an_account_without_a_usable_second_step_is_never_let_in_without_one() {
-    // The server has no mailer, Yubico or Duo yet: the moved account can't sign in until it has,
-    // and the password alone is not enough.
+    // The server has no mailer, and Yubico and Duo are no longer supported: the moved account can't
+    // sign in until it has a second step it can answer, and the password alone is not enough.
     let m = moved(
         &[
             (

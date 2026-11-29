@@ -2,7 +2,8 @@
 // password again. No React in here, so it is tested with fakes.
 import type { OwnerSigningApi } from '@/api/ownerSigning';
 import type { Api } from '@/api/client';
-import { type ReauthDeps, reauthenticate } from './deleteAccountModel';
+import type { StepProof } from './ProofInput';
+import { type ReauthDeps, reauthenticate } from './reauth';
 
 export interface SignedWritesDeps extends ReauthDeps {
   api: Pick<OwnerSigningApi, 'require' | 'clear'> & Pick<Api, 'prelogin' | 'opaqueStart'>;
@@ -22,10 +23,10 @@ export function requireSignedWrites(deps: Pick<SignedWritesDeps, 'api'>, userId:
  */
 export async function clearSignedWrites(
   deps: SignedWritesDeps,
-  input: { userId: string; email: string; password: string; proof?: string | undefined; secondStep: boolean },
+  input: { userId: string; email: string; password: string; proof?: StepProof | undefined; secondStep: boolean },
 ): Promise<boolean> {
-  const proof = input.proof?.trim() ?? '';
-  if (input.password === '' || (input.secondStep && proof === '')) return false;
+  const proof = typeof input.proof === 'string' ? input.proof.trim() : input.proof;
+  if (input.password === '' || (input.secondStep && (proof === undefined || proof === ''))) return false;
   const password = await reauthenticate(deps, input.email, input.password);
   await deps.api.clear(ownVault(input.userId), password, input.secondStep ? proof : undefined);
   return true;

@@ -359,6 +359,15 @@ export function createApi(deps: ApiDeps) {
         body: proof ? { code, proof } : { code },
       }),
 
+    /** `DELETE /kem/v1/account/two-factor/totp`: turns the authenticator app off, on a fresh proof. */
+    totpOff: (proof: Proof) =>
+      none({
+        method: 'DELETE',
+        path: `${BASE}/account/two-factor/totp`,
+        mode: 'auth',
+        body: { proof },
+      }),
+
     /** `GET /kem/v1/account/keys`: the wrapped root key and key material, for a browser that did not make the account. */
     accountKeys: () =>
       json<AccountKeysResponse>({ method: 'GET', path: `${BASE}/account/keys`, mode: 'auth' }),

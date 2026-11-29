@@ -8,9 +8,19 @@
 //! apps stay signed in) and its root key are untouched, and the app signs in again through OPAQUE
 //! on `/kem/v1`.
 //!
+//! The same exchange enrols again after the Bitwarden master password was changed: that change
+//! drops the account's OPAQUE record and the root-key wrap made under it (the record would still
+//! prove the old password), and leaves the keys the account published, which are sealed under the
+//! root key and so still open. Such an account has no record, so `start` and `finish` take it; the
+//! keys it holds stay as they are, and only the record, the KDF settings and the wrap are new.
+//!
 //! The hash alone proves the password, not the second step. An account with a two-step method
-//! therefore also needs a current code at `finish`, or anyone who guessed the password could replace
-//! the account's published keys.
+//! therefore also needs a code at `finish`, or anyone who guessed the password could replace the
+//! account's published keys. The code is an authenticator app's current code or the account's
+//! recovery code (which switches every method off, as it does at sign-in): `start` lists only the
+//! methods whose code `finish` takes, which is the authenticator app. An account whose methods are
+//! all others (an emailed code, a security key) has an empty list and uses its recovery code, or
+//! signs in to the web vault first.
 
 use super::ports::{BwAccount, BwAccountRepo};
 use crate::config::AuthConfig;
@@ -21,6 +31,7 @@ use crate::ports::{
 };
 use crate::register::{RegisterInput, check_keys};
 use crate::sealed::{PURPOSE_TOTP, open_bound};
+use crate::two_step::{RecoveryCodeRepo, spend_code};
 use kemlock_domain::{AccountMode, Email, KdfParams, User, UserId};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
@@ -75,8 +86,12 @@ pub struct EnrolStarted {
     pub response: Vec<u8>,
     /// The sealed ticket to send back with the last message.
     pub ticket: Vec<u8>,
-    /// The second-step methods the account has; `finish` needs a code when any is there.
+    /// The second-step methods whose code `finish` takes (the authenticator app), when the account
+    /// has them.
     pub two_factor: Vec<TwoFactorMethod>,
+    /// Whether `finish` takes the account's recovery code: true whenever the account has any method
+    /// on, so a client that sees it sends a code even when no method above is one it can answer.
+    pub recovery: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -89,7 +104,8 @@ pub struct EnrolFinishInput {
     pub bundle_signature: Vec<u8>,
     pub sealed_private_keys: Vec<u8>,
     pub wrapped_root_key: Vec<u8>,
-    /// A current TOTP code, for an account that has the method.
+    /// A current TOTP code, or the account's recovery code, for an account that has a two-step
+    /// method on.
     pub two_factor_code: Option<String>,
     /// The thumbprint of the DPoP key that signed the request.
     pub jkt: String,
@@ -141,7 +157,7 @@ where
     H: BwPasswordCheck,
     P: PasswordAuth,
     S: SecretSeal,
-    F: TwoFactorRepo,
+    F: TwoFactorRepo + RecoveryCodeRepo,
     O: Totp,
     V: EventLog,
     E: Platform,
@@ -149,7 +165,8 @@ where
     /// Checks the Bitwarden hash and answers OPAQUE's first registration message. An unknown
     /// email, an account that isn't Compatible and a wrong hash all answer `Unauthorized`, so the
     /// route can't be used to find accounts; a right hash on an account that has enrolled already
-    /// is `Duplicate`.
+    /// is `Duplicate`. An account that has keys but no record (its password was changed through the
+    /// Bitwarden API) enrols again.
     pub async fn start(&self, input: EnrolStartInput) -> Result<EnrolStarted, AppError> {
         if input.master_password_hash.is_empty()
             || input.master_password_hash.len() > MAX_PASSWORD_HASH_LEN
@@ -166,7 +183,7 @@ where
         ) {
             return Err(AppError::Unauthorized);
         }
-        if user.opaque_record.is_some() || !user.public_bundle.is_empty() {
+        if user.opaque_record.is_some() {
             return Err(AppError::Duplicate);
         }
         let response = self
@@ -178,18 +195,22 @@ where
             user: user.id,
             jkt: input.jkt,
         };
-        let methods = self.two_step_methods(user.id).await?;
+        let (methods, recovery) = self.two_step_methods(user.id).await?;
         Ok(EnrolStarted {
             user: user.id,
             key: account.akey,
             response,
             ticket: self.seal.seal(PURPOSE_BW_ENROL, &ticket.encode()),
             two_factor: methods,
+            recovery,
         })
     }
 
     /// Stores the OPAQUE record and the account's keys, after the same checks a registration
-    /// makes. The account's mode, security stamp and Bitwarden record stay as they were.
+    /// makes. The account's mode, security stamp and Bitwarden record stay as they were. An
+    /// account that has keys already (it enrolled before and its record was dropped) keeps them:
+    /// the upload is checked, and its record, KDF settings and root-key wrap are taken, but not
+    /// its bundle, signature, sealed private keys or key version.
     pub async fn finish(&self, input: EnrolFinishInput) -> Result<UserId, AppError> {
         let ticket = self.open_ticket(&input.ticket)?;
         let now = self.env.now();
@@ -204,11 +225,9 @@ where
         if user.mode != AccountMode::Compatible || self.accounts.get(user.id).await?.is_none() {
             return Err(AppError::Unauthorized);
         }
-        if user.opaque_record.is_some() || !user.public_bundle.is_empty() {
+        if user.opaque_record.is_some() {
             return Err(AppError::Duplicate);
         }
-        self.require_second_step(user.id, input.two_factor_code.as_deref())
-            .await?;
         check_keys(&RegisterInput {
             user: user.id,
             email: user.email.as_str().to_owned(),
@@ -222,14 +241,21 @@ where
             setup_grant: None,
         })?;
         let record = self.auth.registration_record(&input.upload)?;
+        // Last, so an upload that is refused spends nothing: the recovery code removes every
+        // method.
+        self.require_second_step(user.id, input.two_factor_code.as_deref())
+            .await?;
 
+        let first_keys = user.public_bundle.is_empty();
         user.opaque_record = Some(record);
         user.kdf = input.kdf;
         user.wrapped_root_key = input.wrapped_root_key;
-        user.public_bundle = input.public_bundle;
-        user.bundle_signature = input.bundle_signature;
-        user.sealed_private_keys = input.sealed_private_keys;
-        user.key_version = crate::register::FIRST_KEY_VERSION;
+        if first_keys {
+            user.public_bundle = input.public_bundle;
+            user.bundle_signature = input.bundle_signature;
+            user.sealed_private_keys = input.sealed_private_keys;
+            user.key_version = crate::register::FIRST_KEY_VERSION;
+        }
         user.updated_at = now;
         self.users.update(&user).await?;
 
@@ -281,19 +307,32 @@ where
         Ok((user, account))
     }
 
-    async fn two_step_methods(&self, user: UserId) -> Result<Vec<TwoFactorMethod>, AppError> {
-        Ok(self
+    /// What `finish` takes: the authenticator app when it is on, and the recovery code when any
+    /// method is.
+    async fn two_step_methods(
+        &self,
+        user: UserId,
+    ) -> Result<(Vec<TwoFactorMethod>, bool), AppError> {
+        let enabled: Vec<_> = self
             .two_factor
             .list(user)
             .await?
             .into_iter()
             .filter(|t| t.enabled)
+            .collect();
+        let methods = enabled
+            .iter()
+            .filter(|t| t.method == TwoFactorMethod::Totp)
             .map(|t| t.method)
-            .collect())
+            .collect();
+        Ok((methods, !enabled.is_empty()))
     }
 
-    /// An account with a two-step method needs a current code for it. A security key can't be
-    /// used here, so such an account signs in to the web vault first.
+    /// An account with a two-step method on needs a code: its authenticator app's current code, or
+    /// its recovery code. A code that looks like an authenticator's (digits only, at most ten) is
+    /// taken as one when the account has the method; any other is taken as the recovery code. An
+    /// account whose methods can't be answered here (a security key only, say) and sent no code is
+    /// told to sign in to the web vault first.
     async fn require_second_step(&self, user: UserId, code: Option<&str>) -> Result<(), AppError> {
         let enabled: Vec<_> = self
             .two_factor
@@ -305,10 +344,21 @@ where
         if enabled.is_empty() {
             return Ok(());
         }
-        let Some(totp) = enabled.iter().find(|t| t.method == TwoFactorMethod::Totp) else {
-            return Err(AppError::Forbidden);
+        let totp = enabled.iter().find(|t| t.method == TwoFactorMethod::Totp);
+        let Some(code) = code else {
+            return Err(if totp.is_some() {
+                AppError::Unauthorized
+            } else {
+                AppError::Forbidden
+            });
         };
-        let code = code.ok_or(AppError::Unauthorized)?;
+        let looks_like_totp = {
+            let typed = code.trim();
+            !typed.is_empty() && typed.len() <= 10 && typed.bytes().all(|b| b.is_ascii_digit())
+        };
+        let Some(totp) = totp.filter(|_| looks_like_totp) else {
+            return self.spend_recovery_code(user, code).await;
+        };
         let secret = open_bound(&self.seal, PURPOSE_TOTP, user, &totp.sealed_secret)
             .map_err(|_| AppError::Store("a stored TOTP secret does not open".to_owned()))?;
         let step = self
@@ -317,6 +367,22 @@ where
             .ok_or(AppError::Unauthorized)?;
         if !self.two_factor.accept_totp_step(user, step).await? {
             return Err(AppError::Unauthorized);
+        }
+        Ok(())
+    }
+
+    /// The recovery code: it switches every method off and is spent, as at sign-in.
+    async fn spend_recovery_code(&self, user: UserId, code: &str) -> Result<(), AppError> {
+        spend_code(&self.two_factor, &self.two_factor, &self.seal, user, code).await?;
+        let event = Event {
+            actor: Some(user),
+            device: None,
+            action: "auth.two_step_recovered",
+            target: None,
+            at: self.env.now(),
+        };
+        if let Err(e) = self.events.record(event).await {
+            tracing::warn!(error = %e, "could not record a recovery code's use");
         }
         Ok(())
     }

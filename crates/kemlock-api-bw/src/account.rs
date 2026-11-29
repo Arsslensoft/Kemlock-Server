@@ -251,6 +251,13 @@ pub(crate) async fn kdf_upgrade<S: BwStore>(
     Ok(true)
 }
 
+/// Whether the account has a Kemlock side: an OPAQUE record, or the keys a Kemlock enrolment
+/// published (which stay when a change of the Bitwarden password drops the record, until the app
+/// enrols again).
+pub(crate) fn kemlock_enrolled(user: &User) -> bool {
+    user.opaque_record.is_some() || !user.public_bundle.is_empty()
+}
+
 /// The user's name as Vaultwarden shows it: its own, which defaults to the email.
 pub(crate) fn user_name(user: &User) -> String {
     user.name
@@ -283,7 +290,10 @@ pub(crate) async fn profile_json<S: BwStore>(
     user: &User,
     account: &BwAccount,
 ) -> BwResult<Value> {
-    let two_factor = !TwoFactorRepo::list(&app.store, user.id).await?.is_empty();
+    let two_factor = TwoFactorRepo::list(&app.store, user.id)
+        .await?
+        .iter()
+        .any(|f| f.enabled);
     let status = i32::from(account.password_hash.is_empty());
     let (organizations, organizations_new) = crate::orgs::profile_orgs(app, user.id).await?;
     Ok(json!({

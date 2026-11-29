@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import type { Proof } from '@/api/twoStep';
+import { useEffect, useState } from 'react';
 import type { TotpEnrolResponse } from '@/api/types';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
@@ -17,7 +16,8 @@ import { SignedWritesCard, type SignedWritesProps } from './SignedWritesCard';
 import { RecoveryKitCard, type RecoveryKitProps } from './RecoveryKitCard';
 import { RotateKeysCard, type RotateKeysProps } from './RotateKeysCard';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
-import { ProofInput, proofBlank, proofValue } from './ProofInput';
+import { ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofHint } from './proofMail';
 import type { Described } from './errors';
 
 export interface TotpState {
@@ -36,14 +36,18 @@ export interface SecurityViewProps {
   busy: boolean;
   error?: Described | undefined;
   totpError?: Described | undefined;
+  /** A read of the second steps failed: said above, with a button that reads again. */
+  loadFailed?: { retry: () => void } | undefined;
+  /** Turns the authenticator app off on a fresh proof; true when it went through. */
+  onTurnOffTotp?: ((proof: UiProof) => Promise<boolean>) | undefined;
   onStartTotp: () => void;
   onCancelTotp: () => void;
   /** `proof` is the recovery code, given when another second step is on already. */
-  onConfirmTotp: (code: string, proof?: Proof) => void;
+  onConfirmTotp: (code: string, proof?: UiProof) => void | Promise<boolean>;
   emergency: EmergencyCardProps;
   /** The account's passkeys; omitted where passkeys are not offered. */
   passkeys?: PasskeysCardProps | undefined;
-  /** The emailed code, YubiKeys, Duo, security keys and the recovery code; omitted, they read "Later". */
+  /** The emailed code, security keys and the recovery code; omitted, they read "Later". */
   secondSteps?: SecondStepsProps | undefined;
   /** The Recovery Kit: make, make again, remove. */
   recoveryKit?: RecoveryKitProps | undefined;
@@ -58,7 +62,7 @@ export interface SecurityViewProps {
 }
 
 /** The methods drawn as "Later" where the screen is given no way to set them up. */
-const LATER = ['yubikey', 'duo', 'email', 'recovery'] as const;
+const LATER = ['email', 'recovery'] as const;
 
 export function SecurityView({
   email,
@@ -68,6 +72,8 @@ export function SecurityView({
   busy,
   error,
   totpError,
+  loadFailed,
+  onTurnOffTotp,
   onStartTotp,
   onCancelTotp,
   onConfirmTotp,
@@ -84,7 +90,15 @@ export function SecurityView({
   const totpOn = methods?.includes('totp') ?? false;
   // Another second step that is on asks for the recovery code before an app is added beside it.
   const othersOn = methods?.some((m) => m !== 'totp') ?? false;
-  const [recovery, setRecovery] = useState<Proof>('');
+  const [recovery, setRecovery] = useState<UiProof>('');
+  // Turning the app off asks a fresh proof, as turning the other methods off does.
+  const [turningOff, setTurningOff] = useState(false);
+  const [offProof, setOffProof] = useState<UiProof>('');
+  // The recovery code typed beside the app's panel is dropped when the panel closes, done or not.
+  useEffect(() => {
+    if (!totp.open) setRecovery('');
+  }, [totp.open]);
+  const canMail = secondSteps?.setup?.emailOffered ?? false;
   const later: readonly (typeof LATER)[number][] = secondSteps ? [] : LATER;
 
   return (
@@ -97,6 +111,17 @@ export function SecurityView({
       {error ? (
         <Notice tone="error" live>
           <p>{t(error.id, error.values)}</p>
+        </Notice>
+      ) : null}
+
+      {loadFailed ? (
+        <Notice tone="error" live>
+          <p>{t('security.loadFailed')}</p>
+          <div>
+            <Button size="small" onPress={loadFailed.retry}>
+              {t('action.retry')}
+            </Button>
+          </div>
         </Notice>
       ) : null}
 
@@ -146,7 +171,64 @@ export function SecurityView({
                   {t('security.setUp')}
                 </Button>
               ) : null}
+              {totpOn && onTurnOffTotp && !turningOff ? (
+                <Button
+                  size="small"
+                  isDisabled={busy}
+                  onPress={() => {
+                    setTurningOff(true);
+                    setOffProof('');
+                    // A code is mailed when the server can mail; else the app's own code is the proof.
+                    if (canMail) void secondSteps?.actions.askProof();
+                  }}
+                >
+                  {t('security.turnOff')}
+                </Button>
+              ) : null}
             </div>
+            {totpOn && onTurnOffTotp && turningOff ? (
+              <form
+                className="panel-body"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void onTurnOffTotp(proofValue(offProof)).then((done) => {
+                    if (done) {
+                      setTurningOff(false);
+                      setOffProof('');
+                    } else {
+                      // A security key's answer works once, so it is not kept for another try.
+                      setOffProof(keepAfterFailure);
+                    }
+                  });
+                }}
+              >
+                {totpError ? (
+                  <Notice tone="error" live>
+                    <p>{t(totpError.id, totpError.values)}</p>
+                  </Notice>
+                ) : null}
+                <ProofHint sent="security.totp.offProof" />
+                <ProofInput value={offProof} onChange={setOffProof} keyProof={secondSteps?.keyProof} busy={busy} />
+                <div className="actions">
+                  <Button type="submit" variant="danger" isDisabled={busy || proofBlank(offProof)}>
+                    {t('security.proof.confirm')}
+                  </Button>
+                  {canMail ? (
+                    <Button isDisabled={busy} onPress={() => void secondSteps?.actions.askProof()}>
+                      {t('security.proof.again')}
+                    </Button>
+                  ) : null}
+                  <Button
+                    onPress={() => {
+                      setTurningOff(false);
+                      setOffProof('');
+                    }}
+                  >
+                    {t('action.cancel')}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
             {totp.open ? (
               <div className="panel-body">
                 {totpError ? (
@@ -180,7 +262,7 @@ export function SecurityView({
                 <p className="hint">{t('twoStep.keepApp')}</p>
                 {othersOn ? (
                   <>
-                    <p className="hint">{t('security.totp.proof')}</p>
+                    <ProofHint sent="security.totp.proof" />
                     <ProofInput
                       label={t('security.totp.recovery')}
                       value={recovery}
@@ -193,11 +275,24 @@ export function SecurityView({
                 <CodeForm
                   label={t('twoStep.codeLabel')}
                   submitLabel={t('twoStep.submit')}
-                  onSubmit={(code) => (proofBlank(recovery) ? onConfirmTotp(code) : onConfirmTotp(code, proofValue(recovery)))}
+                  onSubmit={(code) => {
+                    const answered = proofBlank(recovery) ? onConfirmTotp(code) : onConfirmTotp(code, proofValue(recovery));
+                    // A security key's answer works once, so it is not kept for another try.
+                    void Promise.resolve(answered).then((done) => {
+                      if (done === false) setRecovery(keepAfterFailure);
+                    });
+                  }}
                   pending={busy || !totp.enrol}
                 />
                 <div className="actions">
-                  <Button onPress={onCancelTotp}>{t('action.cancel')}</Button>
+                  <Button
+                    onPress={() => {
+                      setRecovery('');
+                      onCancelTotp();
+                    }}
+                  >
+                    {t('action.cancel')}
+                  </Button>
                 </div>
               </div>
             ) : null}

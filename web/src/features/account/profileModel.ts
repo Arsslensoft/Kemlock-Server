@@ -19,7 +19,7 @@ import { NEW_ACCOUNT_KDF } from '@/features/setup/registerAccount';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { CredentialsError } from '@/lib/errors';
 import { MASTER_PASSWORD_MIN } from '@/lib/schemas';
-import { reauthenticate } from './deleteAccountModel';
+import { reauthenticate } from './reauth';
 
 /** The current password was not it: the OPAQUE exchange failed here, or the server refused the proof. */
 export class WrongPasswordError extends Error {

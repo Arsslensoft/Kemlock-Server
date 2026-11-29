@@ -99,8 +99,8 @@ pub struct AppParts<S> {
     /// Seals and opens the two-step secrets (`server.key`, purpose `totp`).
     pub seal: ServerSeal,
     pub blobs: Arc<dyn BlobStore>,
-    /// The emailed code, YubiKey and Duo second steps (providers 1, 3 and 2): their settings and
-    /// the services they call. The default offers none of them.
+    /// The emailed code second step (provider 1): its settings and
+    /// the service it calls. The default offers none of it.
     pub two_step: TwoStepParts,
     pub settings: BwSettings,
     /// The WebAuthn relying party for security keys (provider 7). `None` leaves them off: the

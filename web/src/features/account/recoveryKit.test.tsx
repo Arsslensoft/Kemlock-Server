@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RecoveryKitDto } from '@/api/recoveryKit';
 import { renderWithIntl } from '@/test/render';
 import { RecoveryKitCard, type RecoveryKitProps } from './RecoveryKitCard';
+import { ProofMailProvider } from './proofMail';
 
 const KIT: RecoveryKitDto = {
   kitId: 'ABCDEFGH',
@@ -17,7 +18,7 @@ const KIT: RecoveryKitDto = {
 const PIECES = [1, 2, 3].map((n) => `BMCKIT1-ABCDEFGH-23${n}-${'ABCD'.repeat(13)}-WXYZ`);
 const CONFIRM = 'Type any one piece to show you kept it';
 
-function card(over: Partial<RecoveryKitProps> = {}) {
+function card(over: Partial<RecoveryKitProps> = {}, mail = true) {
   const props: RecoveryKitProps = {
     kit: null,
     making: null,
@@ -31,7 +32,11 @@ function card(over: Partial<RecoveryKitProps> = {}) {
     },
     ...over,
   };
-  renderWithIntl(<RecoveryKitCard {...props} />);
+  renderWithIntl(
+    <ProofMailProvider value={mail}>
+      <RecoveryKitCard {...props} />
+    </ProofMailProvider>,
+  );
   return props;
 }
 
@@ -86,6 +91,33 @@ describe('RecoveryKitCard', () => {
     await user.type(screen.getByLabelText('The code from the email'), '654321');
     await user.click(confirm);
     expect(props.actions.remove).toHaveBeenCalledWith('654321');
+  });
+
+  it('removes the kit on the master password where the server cannot mail', async () => {
+    const props = card({ kit: KIT }, false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByLabelText('Your master password, to prove it is you')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Remove the kit' }));
+    expect(props.actions.remove).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+  });
+
+  it('sends the master password with a kit that replaces another, while no second step is on', async () => {
+    const props = card({ kit: KIT, making: { pieces: PIECES, mismatch: false } });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(CONFIRM), PIECES[0] as string);
+    await user.click(screen.getByRole('button', { name: 'Use my master password' }));
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'I kept them: replace the old kit' }));
+    expect(props.actions.confirm).toHaveBeenCalledWith(PIECES[0], { masterPassword: 'hunter2' });
+  });
+
+  it('offers no master password while a second step is on', async () => {
+    card({ kit: KIT, secondStepOn: true });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
   });
 
   it('warns when the kit is for an older key', () => {

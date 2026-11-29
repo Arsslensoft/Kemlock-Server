@@ -2,6 +2,7 @@
 // has set up, whether each is on, and whether it holds a recovery code. Never a secret.
 import type { Api } from './client';
 
+/** `yubikey` and `duo` are legacy: an old account may still list them, but nothing here offers or handles them. */
 export type TwoStepMethodName = 'totp' | 'webauthn' | 'email' | 'yubikey' | 'duo';
 
 export interface TwoStepMethodDto {
@@ -34,12 +35,8 @@ export function enabledMethods(list: TwoStepListDto): string[] {
 export interface TwoStepSetupDto {
   /** The address codes go to, when the method is on. */
   email: string | null;
-  yubikey: { keys: string[]; nfc: boolean } | null;
-  duo: { integration: 'own' | 'server'; host: string | null } | null;
-  /** Whether this server can mail a code, check a YubiKey OTP, or offers Duo keys of its own. */
+  /** Whether this server can mail a code. */
   emailOffered: boolean;
-  yubikeyOffered: boolean;
-  duoServerKeys: boolean;
 }
 
 /** One security key: its slot (1 to 5) and the name it was given. */
@@ -54,23 +51,19 @@ export interface SecurityKeysDto {
   keys: SecurityKeyDto[];
 }
 
-/** The account's own Duo integration; none of the three means the server's. */
-export interface DuoKeysInput {
-  host: string;
-  clientId: string;
-  clientSecret: string;
-}
-
 type SetupHttp = Pick<Api, 'request' | 'send'>;
 
 const factor = '/kem/v1/account/two-factor';
 
 /**
- * A fresh proof: a code as typed, or the answer of a security key or passkey to the options of
- * `proofKeyOptions`, which the server takes as `{ webauthn }`.
+ * A fresh proof: a code as typed, the answer of a security key or passkey to the options of
+ * `proofKeyOptions`, which the server takes as `{ webauthn }`, or the master password as the last
+ * two messages of a fresh OPAQUE login, `{ password: { loginState, finalization } }`. The password
+ * proof works once and is made from what was typed right before the request, never held.
  */
 export type WebauthnProof = { webauthn: Record<string, unknown> };
-export type Proof = string | WebauthnProof;
+export type PasswordWireProof = { password: { loginState: string; finalization: string } };
+export type Proof = string | WebauthnProof | PasswordWireProof;
 
 /** A request that turns a method on carries `proof` only when a second step is on already. */
 function withProof<T extends object>(body: T, proof: Proof | undefined): T & { proof?: Proof } {
@@ -80,7 +73,7 @@ function withProof<T extends object>(body: T, proof: Proof | undefined): T & { p
 /**
  * Setting the other second steps up from a signed-in device
  * (crates/kemlock-api-kem/src/routes/two_step.rs and passkeys.rs). A secret goes only where the
- * server must see it to check it: a Duo key, a YubiKey OTP, a mailed code.
+ * server must see it to check it: a mailed code.
  */
 export function createSecondStepsApi(http: SetupHttp) {
   return {
@@ -99,23 +92,6 @@ export function createSecondStepsApi(http: SetupHttp) {
         .then((r) => r.options),
 
     emailOff: (proof: Proof) => http.send({ method: 'DELETE', path: `${factor}/email`, body: { proof } }),
-
-    yubikeySet: (otps: string[], nfc: boolean, proof?: Proof) =>
-      http.request<{ keys: string[]; nfc: boolean }>({
-        method: 'PUT',
-        path: `${factor}/yubikey`,
-        body: withProof({ otps, nfc }, proof),
-      }),
-    yubikeyOff: (proof: Proof) =>
-      http.send({ method: 'DELETE', path: `${factor}/yubikey`, body: { proof } }),
-
-    duoSet: (keys: DuoKeysInput | null, proof?: Proof) =>
-      http.request<{ integration: 'own' | 'server'; host: string | null }>({
-        method: 'PUT',
-        path: `${factor}/duo`,
-        body: withProof(keys ? { ...keys } : {}, proof),
-      }),
-    duoOff: (proof: Proof) => http.send({ method: 'DELETE', path: `${factor}/duo`, body: { proof } }),
 
     securityKeys: () => http.request<SecurityKeysDto>({ method: 'GET', path: `${factor}/webauthn` }),
     securityKeyOptions: () =>
@@ -137,7 +113,8 @@ export function createSecondStepsApi(http: SetupHttp) {
 
     /**
      * The account's recovery code, or null when it has none (or has spent it). `proof` is a fresh
-     * proof that is not the recovery code itself: a mailed code or an authenticator code.
+     * proof that is not the recovery code itself: a mailed code, an authenticator code, a security
+     * key's answer or the master password. The server makes the code first when the account has none.
      */
     recoveryCode: (proof: Proof) =>
       http

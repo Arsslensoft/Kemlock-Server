@@ -21,7 +21,7 @@ use kemlock_api_kem::{
 use kemlock_app::bitwarden::{BwAccount, BwAccountRepo};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::StoreError;
-use kemlock_app::two_step::{NoDuo, NoYubico, TwoStepSettings};
+use kemlock_app::two_step::TwoStepSettings;
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
 use privacy_fakes::{FakePrivacy, FakeSends};
@@ -121,8 +121,6 @@ fn rig() -> Rig {
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-        yubico: Arc::new(NoYubico),
-        duo: Arc::new(NoDuo),
         // Mail is on, so a proof can be mailed.
         settings: TwoStepSettings {
             email_enabled: true,
@@ -390,6 +388,13 @@ impl Rig {
     }
 }
 
+impl Rig {
+    /// The master password as a fresh proof: `{"password": {...}}` over a new login's two messages.
+    async fn password_proof(&self, device: &Client) -> Value {
+        json!({"password": self.reauth(device).await})
+    }
+}
+
 fn with_proof(mut body: Value, proof: &str) -> Value {
     body["proof"] = json!(proof);
     body
@@ -486,4 +491,181 @@ async fn with_a_second_step_on_the_password_needs_a_fresh_proof_beside_it() {
         .await;
     assert_eq!(erased.status, StatusCode::NO_CONTENT, "{:?}", erased.json());
     assert_eq!(rig.privacy.lock().erased, vec![user]);
+}
+
+#[tokio::test]
+async fn the_master_password_shows_and_replaces_the_key_with_no_mail_and_no_second_step() {
+    let rig = rig();
+    let (device, session, user) = rig.person(true).await;
+    let token = session.access_token.as_str();
+
+    let proof = rig.password_proof(&device).await;
+    let made = rig
+        .call(&device, "POST", KEY, token, Some(json!({"proof": proof})))
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.json());
+    let secret = made.json()["clientSecret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    assert_eq!(
+        rig.accounts
+            .get(user)
+            .await
+            .expect("the store")
+            .expect("the record")
+            .api_key,
+        Some(secret.clone())
+    );
+    assert!(rig.actions().contains(&"account.api_key_created"));
+
+    let proof = rig.password_proof(&device).await;
+    let rotated = rig
+        .call(
+            &device,
+            "POST",
+            ROTATE,
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.json());
+    assert_ne!(rotated.json()["clientSecret"], json!(secret));
+    assert!(
+        rig.mailbox.0.lock().expect("the lock").is_empty(),
+        "no code was mailed"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_master_password_shows_nothing_and_is_counted() {
+    let rig = rig();
+    let (device, session, user) = rig.person(true).await;
+    let token = session.access_token.as_str();
+    rig.app.api.limits.account.set_limit(3);
+    let peer = SocketAddr::from(([10, 9, 0, 1], 40_000));
+    let send = |proof: Value| {
+        device.send(
+            "POST",
+            KEY,
+            Req {
+                access_token: Some(token),
+                body: Some(json!({"proof": proof})),
+                peer: Some(peer),
+                ..Req::default()
+            },
+        )
+    };
+
+    // Three wrong passwords from one address, each a fresh login with its last message made up.
+    for n in 1..=3 {
+        let mut proof = rig.password_proof(&device).await;
+        proof["password"]["finalization"] = json!(b64(&[9u8; 64]));
+        let wrong = send(proof).await;
+        assert_eq!(
+            wrong.status,
+            StatusCode::UNAUTHORIZED,
+            "try {n}: {:?}",
+            wrong.json()
+        );
+    }
+    // They are counted: the right password from that address waits now.
+    let proof = rig.password_proof(&device).await;
+    let waiting = send(proof).await;
+    assert_eq!(
+        waiting.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        waiting.json()
+    );
+    assert!(
+        rig.accounts
+            .get(user)
+            .await
+            .expect("the store")
+            .expect("the record")
+            .api_key
+            .is_none(),
+        "nothing was made"
+    );
+}
+
+#[tokio::test]
+async fn a_login_state_proves_the_password_once() {
+    let rig = rig();
+    let (device, session, _user) = rig.person(true).await;
+    let token = session.access_token.as_str();
+    let proof = rig.password_proof(&device).await;
+
+    let first = rig
+        .call(
+            &device,
+            "POST",
+            KEY,
+            token,
+            Some(json!({"proof": proof.clone()})),
+        )
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    let again = rig
+        .call(&device, "POST", KEY, token, Some(json!({"proof": proof})))
+        .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.json());
+}
+
+#[tokio::test]
+async fn with_a_second_step_on_the_password_is_no_proof_and_is_no_second_step_beside_itself() {
+    use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
+    let rig = rig();
+    let (device, session, user) = rig.person(true).await;
+    let token = session.access_token.as_str();
+    rig.app
+        .store
+        .put(&TwoFactor {
+            user,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: rig
+                .app
+                .crypto
+                .seal(kemlock_app::sealed::PURPOSE_TOTP, b"12345678901234567890"),
+            enabled: true,
+            created_at: rig.app.clock.now(),
+        })
+        .await
+        .expect("the row is stored");
+
+    // With a second step on, the password is no proof: a session and a password alone must not
+    // take a step off or show the key. It is refused before it is spent.
+    let proof = rig.password_proof(&device).await;
+    let shown = rig
+        .call(&device, "POST", KEY, token, Some(json!({"proof": proof})))
+        .await;
+    assert_eq!(shown.status, StatusCode::BAD_REQUEST, "{:?}", shown.json());
+    assert!(shown.json().get("clientSecret").is_none());
+    let proof = rig.password_proof(&device).await;
+    let off = rig
+        .call(
+            &device,
+            "DELETE",
+            "/kem/v1/account/two-factor/email",
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert!(off.status.is_client_error(), "{:?}", off.status);
+
+    // Erasing asks the password and, beside it, a proof of the second step: the password is not
+    // that proof, or the second step would prove nothing.
+    let mut body = rig.reauth(&device).await;
+    body["proof"] = rig.password_proof(&device).await;
+    let refused = rig
+        .call(&device, "DELETE", ACCOUNT, token, Some(body))
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+    assert!(rig.privacy.lock().erased.is_empty(), "nothing was erased");
 }

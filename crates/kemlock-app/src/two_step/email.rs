@@ -28,7 +28,7 @@ where
     C: ChallengeRepo,
 {
     fn email_allowed(&self) -> Result<(), AppError> {
-        if self.settings.email_enabled {
+        if self.email_on() {
             Ok(())
         } else {
             Err(AppError::Invalid(

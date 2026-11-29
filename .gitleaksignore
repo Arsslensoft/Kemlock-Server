@@ -4,6 +4,10 @@
 # A made-up authenticator secret (KQ7M4XZPABCD) in the second-step proof tests.
 eae84fb6abb4676dd66878f666215a59a3d9d1df:web/src/features/account/security.test.tsx:generic-api-key:162
 eae84fb6abb4676dd66878f666215a59a3d9d1df:web/src/features/account/security.test.tsx:generic-api-key:172
+50c11ea030ef84d971bc56c57694eefdc51b4e7f:web/src/features/account/security.test.tsx:generic-api-key:196
+fc099a5cc9fe222ede152e3327e2315ae1a09c39:web/src/features/account/security.test.tsx:generic-api-key:255
+fc099a5cc9fe222ede152e3327e2315ae1a09c39:web/src/features/account/security.test.tsx:generic-api-key:262
+4a249074be90f89fd00b419b82598b548dd27ab8:web/src/features/account/security.test.tsx:generic-api-key:300
 
 # A PEM template around a key the test generates in memory; no key is committed.
 5a1babe7bc6d135f261aad25cef90718a8c21ed3:web/src/features/vault/forms/keyForms.test.tsx:private-key:168

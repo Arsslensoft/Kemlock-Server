@@ -3,41 +3,41 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createSecondStepsApi, type TwoStepSetupDto } from '@/api/twoStep';
 import { renderWithIntl } from '@/test/render';
+import { ProofMailProvider } from './proofMail';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
 
 const setupOff: TwoStepSetupDto = {
   email: null,
-  yubikey: null,
-  duo: null,
   emailOffered: true,
-  yubikeyOffered: true,
-  duoServerKeys: false,
 };
 
-function card(over: Partial<SecondStepsProps> = {}) {
+type CardOver = Omit<Partial<SecondStepsProps>, 'actions'> & { actions?: Partial<SecondStepsProps['actions']> };
+
+function card(over: CardOver = {}, mail = true) {
   const ok = () => vi.fn(async () => true);
+  const actions: SecondStepsProps['actions'] = {
+    addSecurityKey: ok(),
+    askProof: ok(),
+    removeSecurityKey: ok(),
+    emailBegin: ok(),
+    emailConfirm: ok(),
+    emailOff: ok(),
+    showRecoveryCode: vi.fn(async () => 'ABCDEFGH23456723ABCDEFGH23456723'),
+  };
   const props: SecondStepsProps = {
     setup: setupOff,
     securityKeys: [],
     securityKeysAvailable: true,
     hasRecoveryCode: false,
     busy: false,
-    actions: {
-      addSecurityKey: ok(),
-      askProof: ok(),
-      removeSecurityKey: ok(),
-      emailBegin: ok(),
-      emailConfirm: ok(),
-      emailOff: ok(),
-      yubikeySet: ok(),
-      yubikeyOff: ok(),
-      duoSet: ok(),
-      duoOff: ok(),
-      showRecoveryCode: vi.fn(async () => 'ABCDEFGH23456723ABCDEFGH23456723'),
-    },
     ...over,
+    actions: { ...actions, ...over.actions },
   };
-  renderWithIntl(<SecondStepsCard {...props} />);
+  renderWithIntl(
+    <ProofMailProvider value={mail}>
+      <SecondStepsCard {...props} />
+    </ProofMailProvider>,
+  );
   return props;
 }
 
@@ -50,16 +50,12 @@ describe('the second-steps API', () => {
     await steps.setup();
     await steps.emailBegin('a@b.co');
     await steps.emailConfirm('a@b.co', '123456');
-    await steps.yubikeySet(['ccccccccccccx'], true);
-    await steps.duoSet(null);
     await steps.securityKeyRemove(2, '731904');
     await steps.proofRequest();
     await steps.emailOff('731904');
     await steps.recoveryCode('731904');
     expect(request.mock.calls.map(([c]) => `${c.method} ${c.path}`)).toEqual([
       'GET /kem/v1/account/two-step/setup',
-      'PUT /kem/v1/account/two-factor/yubikey',
-      'PUT /kem/v1/account/two-factor/duo',
       'DELETE /kem/v1/account/two-factor/webauthn/2',
       'POST /kem/v1/account/two-factor/recovery-code',
     ]);
@@ -69,10 +65,9 @@ describe('the second-steps API', () => {
       'POST /kem/v1/account/two-factor/proof',
       'DELETE /kem/v1/account/two-factor/email',
     ]);
-    expect(request.mock.calls[3]?.[0]).toMatchObject({ body: { proof: '731904' } });
+    expect(request.mock.calls[1]?.[0]).toMatchObject({ body: { proof: '731904' } });
     expect(send.mock.calls[3]?.[0]).toMatchObject({ body: { proof: '731904' } });
-    expect(request.mock.calls[2]?.[0]).toMatchObject({ body: {} });
-    expect(request.mock.calls[4]?.[0]).toMatchObject({ body: { proof: '731904' } });
+    expect(request.mock.calls[2]?.[0]).toMatchObject({ body: { proof: '731904' } });
   });
 });
 
@@ -84,23 +79,16 @@ describe('adding a second step beside one that is on', () => {
     const steps = createSecondStepsApi({ request, send } as never);
     await steps.emailConfirm('a@b.co', '123456', '731904');
     await steps.emailConfirm('a@b.co', '123456');
-    await steps.yubikeySet(['x'], false, '731904');
-    await steps.duoSet(null, '731904');
-    await steps.duoSet({ host: 'h', clientId: 'i', clientSecret: 's' }, '731904');
     await steps.securityKeyConfirm('Key', { id: 'c' }, '731904');
     expect(send.mock.calls[0]?.[0].body).toEqual({ address: 'a@b.co', code: '123456', proof: '731904' });
     expect(send.mock.calls[1]?.[0].body).toEqual({ address: 'a@b.co', code: '123456' });
-    expect(request.mock.calls[0]?.[0].body).toEqual({ otps: ['x'], nfc: false, proof: '731904' });
-    expect(request.mock.calls[1]?.[0].body).toEqual({ proof: '731904' });
-    expect(request.mock.calls[2]?.[0].body).toEqual({ host: 'h', clientId: 'i', clientSecret: 's', proof: '731904' });
-    expect(request.mock.calls[3]?.[0].body).toEqual({ name: 'Key', credential: { id: 'c' }, proof: '731904' });
+    expect(request.mock.calls[0]?.[0].body).toEqual({ name: 'Key', credential: { id: 'c' }, proof: '731904' });
   });
 
   it('asks for the proof, mails it, and sends it with the code that turns the email method on', async () => {
-    const props = card({ setup: { ...setupOff, yubikey: { keys: ['cccccccccccc'], nfc: false } } });
+    const props = card({ totpOn: true });
     const user = userEvent.setup();
-    // The Set up buttons are, in order: Duo, email (YubiKey is on).
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
     await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
     await user.click(screen.getByRole('button', { name: 'Send a code' }));
     await vi.waitFor(() => expect(props.actions.askProof).toHaveBeenCalledTimes(1));
@@ -117,36 +105,9 @@ describe('adding a second step beside one that is on', () => {
   it('does not ask for a proof when no second step is on', async () => {
     const props = card();
     const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
     expect(props.actions.askProof).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
-  });
-
-  it('holds the Duo save back until the proof is typed, then sends it', async () => {
-    const props = card({ setup: { ...setupOff, email: 'sam@example.co', duoServerKeys: true } });
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
-    expect(props.actions.askProof).toHaveBeenCalledTimes(1);
-    const save = screen.getByRole('button', { name: /Use the server/ });
-    expect(save).toBeDisabled();
-    await user.type(screen.getByLabelText('The code from the email'), '731904');
-    await user.click(screen.getByRole('button', { name: /Use the server/ }));
-    expect(props.actions.duoSet).toHaveBeenCalledWith(null, '731904');
-  });
-
-  it('counts an authenticator app that is on as a second step', async () => {
-    const props = card({ totpOn: true });
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[0] as HTMLElement);
-    expect(props.actions.askProof).toHaveBeenCalledTimes(1);
-    await user.type(screen.getByLabelText('Key 1'), 'ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi');
-    await user.type(screen.getByLabelText('The code from the email'), '731904');
-    await user.click(screen.getByRole('button', { name: 'Save the keys' }));
-    expect(props.actions.yubikeySet).toHaveBeenCalledWith(
-      ['ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi', '', '', '', ''],
-      false,
-      '731904',
-    );
   });
 });
 
@@ -173,8 +134,7 @@ describe('SecondStepsCard', () => {
   it('mails a code to an address, then turns the method on with the code', async () => {
     const props = card();
     const user = userEvent.setup();
-    // The Set up buttons are, in order: YubiKey, Duo, email.
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[2] as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
     await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
     await user.click(screen.getByRole('button', { name: 'Send a code' }));
     expect(props.actions.emailBegin).toHaveBeenCalledWith('sam@example.co');
@@ -194,46 +154,27 @@ describe('SecondStepsCard', () => {
     expect(props.actions.emailOff).toHaveBeenCalledWith('731904');
   });
 
-  it('says so when the server can not mail or check a YubiKey', () => {
-    card({ setup: { ...setupOff, emailOffered: false, yubikeyOffered: false } });
+  it('says so when the server can not send mail', () => {
+    card({ setup: { ...setupOff, emailOffered: false } });
     expect(screen.getByText(/can not send mail/)).toBeInTheDocument();
-    expect(screen.getByText(/no Yubico API key/)).toBeInTheDocument();
   });
 
-  it('sends the OTPs of the keys touched, and which keys are read over NFC', async () => {
-    const props = card();
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[0] as HTMLElement);
-    await user.type(screen.getByLabelText('Key 1'), 'ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi');
-    await user.click(screen.getByLabelText('These keys are read over NFC'));
-    await user.click(screen.getByRole('button', { name: 'Save the keys' }));
-    expect(props.actions.yubikeySet).toHaveBeenCalledWith(
-      ['ccccccccccccdefghijklmnopqrstuvwxyzabcdefghi', '', '', '', ''],
-      true,
-    );
+  it('offers no YubiKey OTP or Duo setup, only the security key a YubiKey works as', () => {
+    card();
+    expect(screen.queryByText(/YubiKey OTP/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Duo/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Key 1')).not.toBeInTheDocument();
+    expect(screen.getByText('A YubiKey works here as a security key.')).toBeInTheDocument();
+    // The only Set up button is the emailed code's.
+    expect(screen.getAllByRole('button', { name: 'Set up' })).toHaveLength(1);
   });
 
-  it('sets Duo up with the server keys when none are typed, else with the account keys', async () => {
-    const props = card({ setup: { ...setupOff, duoServerKeys: true } });
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
-    await user.click(screen.getByRole('button', { name: /Use the server/ }));
-    expect(props.actions.duoSet).toHaveBeenCalledWith(null);
-  });
-
-  it('sends the account’s own Duo keys', async () => {
-    const props = card();
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('button', { name: 'Set up' })[1] as HTMLElement);
-    await user.type(screen.getByLabelText('API hostname'), 'api-1.duosecurity.com');
-    await user.type(screen.getByLabelText('Client id (integration key)'), 'DIXX');
-    await user.type(screen.getByLabelText('Client secret'), 'sekret');
-    await user.click(screen.getByRole('button', { name: 'Save and turn on' }));
-    expect(props.actions.duoSet).toHaveBeenCalledWith({
-      host: 'api-1.duosecurity.com',
-      clientId: 'DIXX',
-      clientSecret: 'sekret',
-    });
+  it('does not crash on a legacy YubiKey or Duo entry the server still sends', () => {
+    // The wire shape of an account that had a YubiKey OTP and Duo before they were dropped.
+    const legacy = { ...setupOff, yubikey: { keys: ['cccccccccccc'], nfc: false }, duo: null } as TwoStepSetupDto;
+    card({ setup: legacy });
+    expect(screen.getByText('Security key')).toBeInTheDocument();
+    expect(screen.queryByText(/YubiKey OTP/)).not.toBeInTheDocument();
   });
 
   it('shows the recovery code only on request, in groups of four, and hides it again', async () => {
@@ -292,6 +233,73 @@ describe('answering a fresh proof with a security key', () => {
     expect(screen.queryByRole('button', { name: 'Use a security key' })).not.toBeInTheDocument();
   });
 
+  describe('after a failed try', () => {
+    const failed = () => vi.fn(async () => false);
+
+    // The answer worked once: the code field is back, and the button waits for a new proof.
+    async function expectDropped(button: string, fields = 1) {
+      await vi.waitFor(() => expect(screen.getAllByLabelText('The code from the email')).toHaveLength(fields));
+      expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: button })).toBeDisabled();
+    }
+
+    it('drops the answer of a key that was being added', async () => {
+      const addSecurityKey = failed();
+      card({
+        securityKeys: [{ id: 3, name: 'Desk key' }],
+        keyProof: vi.fn(async () => answer),
+        actions: { addSecurityKey },
+      });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Add a key' }));
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Register the key' }));
+      expect(addSecurityKey).toHaveBeenCalledWith(expect.any(String), answer);
+      await expectDropped('Register the key');
+    });
+
+    it('drops the answer given with the code that turns the email method on', async () => {
+      const emailConfirm = failed();
+      card({ totpOn: true, keyProof: vi.fn(async () => answer), actions: { emailConfirm } });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Set up' }));
+      await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
+      await user.click(screen.getByRole('button', { name: 'Send a code' }));
+      const fields = await screen.findAllByLabelText('The code from the email');
+      await user.type(fields[0] as HTMLElement, '482913');
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Turn on' }));
+      expect(emailConfirm).toHaveBeenCalledWith('sam@example.co', '482913', answer);
+      await expectDropped('Turn on', 2);
+    });
+
+    it('drops the answer that was to turn a method off', async () => {
+      const emailOff = failed();
+      card({
+        setup: { ...setupOff, email: 'sam@example.co' },
+        keyProof: vi.fn(async () => answer),
+        actions: { emailOff },
+      });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Turn off' }));
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Turn it off' }));
+      expect(emailOff).toHaveBeenCalledWith(answer);
+      await expectDropped('Turn it off');
+    });
+
+    it('drops the answer that was to show the recovery code', async () => {
+      const showRecoveryCode = vi.fn(async () => undefined);
+      card({ hasRecoveryCode: true, keyProof: vi.fn(async () => answer), actions: { showRecoveryCode } });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Show the code' }));
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Show the code' }));
+      expect(showRecoveryCode).toHaveBeenCalledWith(answer);
+      await expectDropped('Show the code');
+    });
+  });
+
   it('shows the recovery code after a key answer', async () => {
     const keyProof = vi.fn(async () => answer);
     const props = card({ hasRecoveryCode: true, keyProof });
@@ -300,5 +308,47 @@ describe('answering a fresh proof with a security key', () => {
     await user.click(screen.getByRole('button', { name: 'Use a security key' }));
     await user.click(await screen.findByRole('button', { name: 'Show the code' }));
     expect(props.actions.showRecoveryCode).toHaveBeenCalledWith(answer);
+  });
+});
+
+describe('the recovery code on a server with no mail', () => {
+  const PASSWORD = 'Your master password, to prove it is you';
+
+  it('offers to make one when the account has none, and sends the master password as the proof', async () => {
+    const props = card({ hasRecoveryCode: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Make a recovery code' }));
+    await user.click(screen.getByRole('button', { name: 'Use my master password' }));
+    await user.type(screen.getByLabelText(PASSWORD), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Make a recovery code' }));
+    expect(props.actions.showRecoveryCode).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+    expect(await screen.findByTestId('recovery-code')).toBeInTheDocument();
+  });
+
+  it('says "Show the code" once there is one', () => {
+    card({ hasRecoveryCode: true });
+    expect(screen.getByRole('button', { name: 'Show the code' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Make a recovery code' })).not.toBeInTheDocument();
+  });
+
+  it('opens on the master password, mails nothing and offers no second code, where the server cannot mail', async () => {
+    const props = card({ hasRecoveryCode: true, setup: { ...setupOff, emailOffered: false } }, false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Show the code' }));
+    expect(await screen.findByLabelText(PASSWORD)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/We mailed/)).not.toBeInTheDocument();
+    expect(screen.getByText(/doesn't send mail/)).toBeInTheDocument();
+    expect(screen.getByText(/adding another while one is on asks for a current code from your authenticator app/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(PASSWORD), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Show the code' }));
+    expect(props.actions.showRecoveryCode).toHaveBeenCalledWith({ masterPassword: 'hunter2' });
+  });
+
+  it('offers no master password while a second step is on: that step proves it', async () => {
+    card({ hasRecoveryCode: true, secondStepOn: true });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show the code' }));
+    expect(screen.getByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
   });
 });

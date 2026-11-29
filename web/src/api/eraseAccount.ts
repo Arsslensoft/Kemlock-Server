@@ -2,6 +2,7 @@
 // the body carries a fresh OPAQUE login (the password again) and, when the account has a second
 // step on, a fresh proof beside it, the one turning a second step off takes.
 import type { Api } from './client';
+import type { Proof } from './twoStep';
 
 type Http = Pick<Api, 'send'>;
 
@@ -17,7 +18,7 @@ export function createEraseAccountApi(http: Http) {
      * Erases the account, its vault, files, Sends and devices. Refused while it is the only owner
      * of a space with others in it, and when a second step is on and `proof` is missing.
      */
-    erase: (password: PasswordProof, proof?: string) =>
+    erase: (password: PasswordProof, proof?: Proof) =>
       http.send({
         method: 'DELETE',
         path: '/kem/v1/account',

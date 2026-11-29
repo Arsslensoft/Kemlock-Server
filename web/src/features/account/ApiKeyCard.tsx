@@ -4,7 +4,8 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
-import { TextInput } from './controls';
+import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain, ProofHint } from './proofMail';
 
 export interface ApiKeyProps {
   /** undefined while loading; null when the account has no Bitwarden sign-in, so no key */
@@ -13,23 +14,27 @@ export interface ApiKeyProps {
   secret: string | null;
   /** What the last call did, for the notice. */
   changed: 'created' | 'rotated' | null;
+  /** Answers a fresh proof with a security key or passkey; undefined when the account has none. */
+  keyProof?: KeyProof | undefined;
+  /** Whether a second step is on: the master password proves only while none is. */
+  secondStepOn?: boolean;
   busy: boolean;
   actions: {
-    /** Mails the one-time code that proves the owner. */
+    /** Mails the one-time code that proves the owner (where the server mails). */
     askProof: () => Promise<boolean>;
     /** Shows the secret (made first when there is none); true when it worked. */
-    reveal: (proof: string) => Promise<boolean>;
+    reveal: (proof: UiProof) => Promise<boolean>;
     /** Replaces the secret and shows the new one. */
-    rotate: (proof: string) => Promise<boolean>;
+    rotate: (proof: UiProof) => Promise<boolean>;
     hide: () => void;
   };
 }
 
 /** The personal API key, for the Bitwarden CLI and scripts: its id, its secret after a proof, a new secret. */
-export function ApiKeyCard({ info, secret, changed, busy, actions }: ApiKeyProps) {
+export function ApiKeyCard({ info, secret, changed, busy, keyProof, secondStepOn = false, actions }: ApiKeyProps) {
   const t = useT();
   const [mode, setMode] = useState<'reveal' | 'rotate' | null>(null);
-  const [proof, setProof] = useState('');
+  const [proof, setProof] = useState<UiProof>('');
 
   function begin(next: 'reveal' | 'rotate') {
     setProof('');
@@ -104,26 +109,37 @@ export function ApiKeyCard({ info, secret, changed, busy, actions }: ApiKeyProps
           onSubmit={(event) => {
             event.preventDefault();
             const run = mode === 'rotate' ? actions.rotate : actions.reveal;
-            void run(proof.trim()).then((done) => {
-              if (done) setMode(null);
+            void run(proofValue(proof)).then((done) => {
+              if (done) {
+                setMode(null);
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
             });
           }}
         >
           <p className="hint">{mode === 'rotate' ? t('security.apiKey.rotateBody') : t('security.apiKey.proofBody')}</p>
-          <p className="hint">{t('security.kit.proofSent')}</p>
-          <TextInput label={t('security.proof.code')} value={proof} onChange={setProof} mono required />
+          <ProofHint sent="security.kit.proofSent" password={!secondStepOn} />
+          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} masterPassword={!secondStepOn} />
           <div className="actions">
             <Button
               type="submit"
               variant={mode === 'rotate' ? 'danger' : 'primary'}
-              isDisabled={busy || proof.trim() === ''}
+              isDisabled={busy || proofBlank(proof)}
             >
               {mode === 'rotate' ? t('security.apiKey.rotateConfirm') : t('security.apiKey.showConfirm')}
             </Button>
-            <Button isDisabled={busy} onPress={() => void actions.askProof()}>
-              {t('security.proof.again')}
+            <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
+            <Button
+              onPress={() => {
+                setMode(null);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
             </Button>
-            <Button onPress={() => setMode(null)}>{t('action.cancel')}</Button>
           </div>
         </form>
       ) : null}

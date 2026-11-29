@@ -19,6 +19,7 @@ use kemlock_app::ports::{
     Clock, CryptoError, DeviceRepo, RefreshToken, TokenApi, TokenRepo, TwoFactorMethod,
     TwoFactorRepo,
 };
+use kemlock_app::two_step::RecoveryCodes;
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn};
 use kemlock_domain::api_use::ApiKind;
 use kemlock_domain::manifest::SignedManifest;
@@ -773,6 +774,69 @@ async fn an_account_that_enrolled_cannot_enrol_again() {
 }
 
 #[tokio::test]
+async fn an_account_whose_record_was_dropped_enrols_again_and_keeps_its_keys() {
+    let (world, user) = compatible_world().await;
+    let (ticket, upload) = start_and_upload(&world).await;
+    enrol(&world)
+        .finish(finish_input(user, ticket, upload))
+        .await
+        .expect("enrols");
+
+    // The Bitwarden master password was changed: the record and the wrap made under the old
+    // password are gone, the keys stay.
+    let mut dropped = world.store.user(user).expect("the account");
+    let key_version = dropped.key_version;
+    dropped.opaque_record = None;
+    dropped.wrapped_root_key.clear();
+    world.store.put_user(dropped);
+
+    let new_password = [6u8; 32];
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&new_password).expect("client start");
+    let started = enrol(&world)
+        .start(start_input(BW_HASH, request))
+        .await
+        .expect("an account with no record enrols");
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &new_password, &started.response)
+            .expect("client finish");
+    let mut input = finish_input(user, started.ticket, upload);
+    input.sealed_private_keys = vec![0x44; 64];
+    input.wrapped_root_key = vec![0x66; kemlock_app::register::WRAPPED_ROOT_KEY_LEN];
+    enrol(&world).finish(input).await.expect("enrols again");
+
+    let after = world.store.user(user).expect("the account");
+    assert!(after.opaque_record.is_some());
+    assert_eq!(after.wrapped_root_key, vec![0x66; 92], "the new wrap");
+    assert_eq!(after.public_bundle, bundle(user), "the keys stay");
+    assert_eq!(after.sealed_private_keys, vec![0x22; 64], "the keys stay");
+    assert_eq!(after.key_version, key_version);
+
+    // The new password signs in, the old one no longer does.
+    assert!(
+        sign_in_with(&world, EMAIL, &new_password, device("Pixel"), JKT)
+            .await
+            .is_ok()
+    );
+    // With the old password the client can't finish the login: OPAQUE refuses it before the
+    // server sees anything.
+    let (state, request) =
+        kemlock_crypto::opaque::client_login_start(&PASSWORD).expect("client login start");
+    let started = world
+        .sign_in()
+        .start(kemlock_app::OpaqueStartInput {
+            email: EMAIL.to_owned(),
+            request,
+            jkt: JKT.to_owned(),
+        })
+        .await
+        .expect("the login starts");
+    assert!(
+        kemlock_crypto::opaque::client_login_finish(state, &PASSWORD, &started.response).is_err()
+    );
+}
+
+#[tokio::test]
 async fn a_ticket_is_for_one_key_and_a_few_minutes() {
     let (world, user) = compatible_world().await;
     let (ticket, upload) = start_and_upload(&world).await;
@@ -844,17 +908,20 @@ async fn an_account_with_an_authenticator_needs_a_current_code() {
         .await
         .expect("confirmed");
 
-    let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
-        .expect("client start")
-        .1;
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("client start");
     let started = enrol(&world)
         .start(start_input(BW_HASH, request))
         .await
         .expect("the hash is right");
     assert_eq!(started.two_factor, vec![TwoFactorMethod::Totp]);
+    assert!(started.recovery);
 
-    // The upload doesn't matter until the code is right.
-    let upload = vec![0u8; 8];
+    // A sound upload is refused without the code, and with a wrong one: the upload is checked
+    // first, then the second step.
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &started.response)
+            .expect("client finish");
     let without = enrol(&world)
         .finish(finish_input(user, started.ticket.clone(), upload.clone()))
         .await;
@@ -905,6 +972,125 @@ async fn a_security_key_only_account_signs_in_to_the_web_vault_first() {
             .await,
         Err(AppError::Forbidden)
     );
+}
+
+/// Turns `method` on for `user` and gives the account its recovery code.
+async fn with_method_and_recovery_code(
+    world: &World,
+    user: UserId,
+    method: TwoFactorMethod,
+) -> String {
+    TwoFactorRepo::put(
+        &world.store,
+        &kemlock_app::ports::TwoFactor {
+            user,
+            method,
+            sealed_secret: vec![1; 40],
+            enabled: true,
+            created_at: world.env.now(),
+        },
+    )
+    .await
+    .expect("a two-step enrolment");
+    let codes = RecoveryCodes {
+        recovery: world.store.clone(),
+        two_factor: world.store.clone(),
+        seal: world.seal.clone(),
+        env: world.env.clone(),
+    };
+    codes.ensure(user).await.expect("a code is made");
+    codes.show(user).await.expect("readable").expect("a code")
+}
+
+#[tokio::test]
+async fn the_start_answer_lists_what_finish_takes() {
+    let (world, user) = compatible_world().await;
+    with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
+    let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
+        .expect("client start")
+        .1;
+    let started = enrol(&world)
+        .start(start_input(BW_HASH, request))
+        .await
+        .expect("the hash is right");
+    // An emailed code isn't taken here, so it isn't offered; the recovery code is, so the client
+    // knows to send one.
+    assert!(started.two_factor.is_empty());
+    assert!(started.recovery);
+}
+
+#[tokio::test]
+async fn the_start_answer_asks_for_no_code_of_an_account_without_a_step() {
+    let (world, _user) = compatible_world().await;
+    let request = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
+        .expect("client start")
+        .1;
+    let started = enrol(&world)
+        .start(start_input(BW_HASH, request))
+        .await
+        .expect("the hash is right");
+    assert!(started.two_factor.is_empty());
+    assert!(!started.recovery);
+}
+
+#[tokio::test]
+async fn a_refused_upload_spends_neither_the_recovery_code_nor_the_methods() {
+    let (world, user) = compatible_world().await;
+    let recovery = with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
+    let (ticket, upload) = start_and_upload(&world).await;
+
+    // The right recovery code with a bundle that is refused.
+    let mut bad = finish_input(user, ticket.clone(), upload.clone());
+    bad.wrapped_root_key = vec![0; 3];
+    bad.two_factor_code = Some(recovery.clone());
+    assert!(matches!(
+        enrol(&world).finish(bad).await,
+        Err(AppError::Invalid(_))
+    ));
+    assert_eq!(world.store.user(user).expect("account").opaque_record, None);
+    assert_eq!(world.store.two_factor_of(user).len(), 1);
+
+    // The code is still good.
+    let mut input = finish_input(user, ticket, upload);
+    input.two_factor_code = Some(recovery);
+    enrol(&world).finish(input).await.expect("enrols");
+    assert!(world.store.two_factor_of(user).is_empty());
+}
+
+#[tokio::test]
+async fn the_recovery_code_finishes_the_enrolment_of_an_account_with_another_method() {
+    let (world, user) = compatible_world().await;
+    let recovery = with_method_and_recovery_code(&world, user, TwoFactorMethod::Email).await;
+
+    // Without a code, or with a wrong one, nothing is enrolled.
+    let (ticket, upload) = start_and_upload(&world).await;
+    assert_eq!(
+        enrol(&world)
+            .finish(finish_input(user, ticket.clone(), upload.clone()))
+            .await,
+        Err(AppError::Forbidden)
+    );
+    let mut wrong = finish_input(user, ticket.clone(), upload.clone());
+    wrong.two_factor_code = Some("NOT-THE-CODE".to_owned());
+    assert_eq!(
+        enrol(&world).finish(wrong).await,
+        Err(AppError::Unauthorized)
+    );
+    assert_eq!(world.store.user(user).expect("account").opaque_record, None);
+
+    // The right one (spaces and case don't matter) enrols, and switches the methods off.
+    let mut input = finish_input(user, ticket, upload);
+    input.two_factor_code = Some(recovery.to_lowercase());
+    enrol(&world).finish(input).await.expect("enrols");
+    assert!(
+        world
+            .store
+            .user(user)
+            .expect("account")
+            .opaque_record
+            .is_some()
+    );
+    assert!(world.store.two_factor_of(user).is_empty());
 }
 
 #[tokio::test]

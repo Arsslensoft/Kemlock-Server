@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import type { DuoKeysInput, Proof, SecurityKeyDto, TwoStepSetupDto } from '@/api/twoStep';
+import type { SecurityKeyDto, TwoStepSetupDto } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain, ProofHint } from './proofMail';
 
 /** What a change answers: true when it went through, so the panel that asked can close. */
 type Done = Promise<boolean>;
@@ -20,24 +21,22 @@ export interface SecondStepsProps {
   hasRecoveryCode: boolean | undefined;
   /** Whether an authenticator app is on: the card can't see it, and it counts as a second step. */
   totpOn?: boolean;
+  /** Whether any second step is on, as the server lists them; the master password proves only while none is. */
+  secondStepOn?: boolean | undefined;
   /** Answers a fresh proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
   busy: boolean;
   actions: {
     /** With another second step on, `proof` is the fresh proof that adding one asks for. */
-    addSecurityKey: (name: string, proof?: Proof) => Done;
+    addSecurityKey: (name: string, proof?: UiProof) => Done;
     /** Mails the one-time code that proves the owner, for turning a second step off. */
     askProof: () => Done;
-    removeSecurityKey: (slot: number, proof: Proof) => Done;
+    removeSecurityKey: (slot: number, proof: UiProof) => Done;
     emailBegin: (address: string) => Done;
-    emailConfirm: (address: string, code: string, proof?: Proof) => Done;
-    emailOff: (proof: Proof) => Done;
-    yubikeySet: (otps: string[], nfc: boolean, proof?: Proof) => Done;
-    yubikeyOff: (proof: Proof) => Done;
-    duoSet: (keys: DuoKeysInput | null, proof?: Proof) => Done;
-    duoOff: (proof: Proof) => Done;
+    emailConfirm: (address: string, code: string, proof?: UiProof) => Done;
+    emailOff: (proof: UiProof) => Done;
     /** The recovery code, or null when the account has none; undefined when the call failed. */
-    showRecoveryCode: (proof: Proof) => Promise<string | null | undefined>;
+    showRecoveryCode: (proof: UiProof) => Promise<string | null | undefined>;
   };
 }
 
@@ -49,28 +48,25 @@ function ProofField({
   busy,
   keyProof,
 }: {
-  value: Proof;
-  onChange: (next: Proof) => void;
+  value: UiProof;
+  onChange: (next: UiProof) => void;
   onAgain: () => void;
   busy: boolean;
   keyProof?: KeyProof | undefined;
 }) {
-  const t = useT();
   return (
     <>
-      <p className="hint">{t('security.proofAdd.sent')}</p>
+      <ProofHint sent="security.proofAdd.sent" />
       <ProofInput value={value} onChange={onChange} keyProof={keyProof} busy={busy} required={false} />
       <div className="actions">
-        <Button isDisabled={busy} onPress={onAgain}>
-          {t('security.proof.again')}
-        </Button>
+        <ProofAgain busy={busy} onPress={onAgain} />
       </div>
     </>
   );
 }
 
 /** What is being turned off, until its proof comes. */
-type Removal = { kind: 'email' | 'yubikey' | 'duo' } | { kind: 'key'; slot: number };
+type Removal = { kind: 'email' } | { kind: 'key'; slot: number };
 
 function Tag({ on }: { on: boolean | undefined }) {
   const t = useT();
@@ -85,6 +81,7 @@ export function SecondStepsCard({
   securityKeysAvailable,
   hasRecoveryCode,
   totpOn = false,
+  secondStepOn,
   busy,
   keyProof,
   actions,
@@ -92,12 +89,12 @@ export function SecondStepsCard({
   const t = useT();
   const loading = setup === undefined;
   // Beside a second step that is on, adding one asks for the same fresh proof as turning one off.
-  const anotherOn =
-    totpOn || Boolean(setup?.email || setup?.yubikey || setup?.duo) || (securityKeys?.length ?? 0) > 0;
+  const anotherOn = totpOn || Boolean(setup?.email) || (securityKeys?.length ?? 0) > 0;
+  const stepOn = secondStepOn ?? anotherOn;
   const askProof = () => void actions.askProof();
   // Turning a second step off asks for a fresh proof: a code mailed to the account's address.
   const [removing, setRemoving] = useState<Removal | null>(null);
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<UiProof>('');
   function askToRemove(what: Removal) {
     setRemoving(what);
     setProof('');
@@ -109,12 +106,14 @@ export function SecondStepsCard({
     const done =
       removing.kind === 'key'
         ? await actions.removeSecurityKey(removing.slot, code)
-        : removing.kind === 'email'
-          ? await actions.emailOff(code)
-          : removing.kind === 'yubikey'
-            ? await actions.yubikeyOff(code)
-            : await actions.duoOff(code);
-    if (done) setRemoving(null);
+        : await actions.emailOff(code);
+    if (done) {
+      setRemoving(null);
+      setProof('');
+    } else {
+      // A security key's answer works once, so it is not kept for another try.
+      setProof(keepAfterFailure);
+    }
   }
   return (
     <>
@@ -127,24 +126,6 @@ export function SecondStepsCard({
         onAskProof={askProof}
         onAdd={actions.addSecurityKey}
         onRemove={(slot) => askToRemove({ kind: 'key', slot })}
-      />
-      <YubikeyRows
-        setup={setup}
-        busy={busy}
-        proofNeeded={anotherOn}
-        keyProof={keyProof}
-        onAskProof={askProof}
-        onSet={actions.yubikeySet}
-        onOff={() => askToRemove({ kind: 'yubikey' })}
-      />
-      <DuoRows
-        setup={setup}
-        busy={busy}
-        proofNeeded={anotherOn}
-        keyProof={keyProof}
-        onAskProof={askProof}
-        onSet={actions.duoSet}
-        onOff={() => askToRemove({ kind: 'duo' })}
       />
       <EmailRows
         setup={setup}
@@ -164,27 +145,35 @@ export function SecondStepsCard({
             void remove();
           }}
         >
-          <p className="hint">{t('security.proof.sent')}</p>
+          <ProofHint sent="security.proof.sent" />
           <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
           <div className="actions">
             <Button type="submit" variant="danger" isDisabled={busy || proofBlank(proof)}>
               {t('security.proof.confirm')}
             </Button>
-            <Button isDisabled={busy} onPress={() => void actions.askProof()}>
-              {t('security.proof.again')}
+            <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
+            <Button
+              onPress={() => {
+                setRemoving(null);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
             </Button>
-            <Button onPress={() => setRemoving(null)}>{t('action.cancel')}</Button>
           </div>
         </form>
       ) : null}
       <RecoveryRows
         has={loading ? undefined : hasRecoveryCode}
         busy={busy}
+        password={!stepOn}
         keyProof={keyProof}
         onAskProof={askProof}
         onShow={actions.showRecoveryCode}
       />
-      <p className="hint">{t('security.secondSteps.beside')}</p>
+      <p className="hint">
+        {setup?.emailOffered === false ? t('security.secondSteps.besideNoMail') : t('security.secondSteps.beside')}
+      </p>
     </>
   );
 }
@@ -205,13 +194,13 @@ function SecurityKeysRows({
   proofNeeded: boolean;
   keyProof?: KeyProof | undefined;
   onAskProof: () => void;
-  onAdd: (name: string, proof?: Proof) => Done;
+  onAdd: (name: string, proof?: UiProof) => Done;
   onRemove: (slot: number) => void;
 }) {
   const t = useT();
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<UiProof>('');
   return (
     <>
       <div className="row">
@@ -235,6 +224,7 @@ function SecurityKeysRows({
         ) : null}
       </div>
       {!available ? <p className="hint">{t('security.passkeys.unavailable')}</p> : null}
+      <p className="hint">{t('security.webauthn.yubikeyHint')}</p>
       {naming ? (
         <form
           className="panel-body"
@@ -243,7 +233,11 @@ function SecurityKeysRows({
             const given = name.trim() === '' ? t('security.webauthn.defaultName') : name.trim();
             const code = proofValue(proof);
             void (!proofBlank(code) ? onAdd(given, code) : onAdd(given)).then((done) => {
-              if (!done) return;
+              if (!done) {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+                return;
+              }
               setNaming(false);
               setName('');
               setProof('');
@@ -257,7 +251,14 @@ function SecurityKeysRows({
             <Button type="submit" variant="primary" isDisabled={busy || (proofNeeded && proofBlank(proof))}>
               {t('security.webauthn.make')}
             </Button>
-            <Button onPress={() => setNaming(false)}>{t('action.cancel')}</Button>
+            <Button
+              onPress={() => {
+                setNaming(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
           </div>
         </form>
       ) : null}
@@ -278,203 +279,6 @@ function SecurityKeysRows({
   );
 }
 
-function YubikeyRows({
-  setup,
-  busy,
-  proofNeeded,
-  keyProof,
-  onAskProof,
-  onSet,
-  onOff,
-}: {
-  setup: TwoStepSetupDto | undefined;
-  busy: boolean;
-  proofNeeded: boolean;
-  keyProof?: KeyProof | undefined;
-  onAskProof: () => void;
-  onSet: (otps: string[], nfc: boolean, proof?: Proof) => Done;
-  onOff: () => void;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [proof, setProof] = useState<Proof>('');
-  const [otps, setOtps] = useState<string[]>(['', '', '', '', '']);
-  const [nfc, setNfc] = useState(false);
-  const on = setup === undefined ? undefined : setup.yubikey !== null;
-  return (
-    <>
-      <div className="row">
-        <div className="grow">
-          <div>{t('security.method.yubikey')}</div>
-          <div className="hint">{t('security.method.yubikey.hint')}</div>
-        </div>
-        <Tag on={on} />
-        {setup && !on && !open && setup.yubikeyOffered ? (
-          <Button
-            size="small"
-            isDisabled={busy}
-            onPress={() => {
-              setOpen(true);
-              setProof('');
-              if (proofNeeded) onAskProof();
-            }}
-          >
-            {t('security.setUp')}
-          </Button>
-        ) : null}
-        {on ? (
-          <Button size="small" isDisabled={busy} onPress={onOff}>
-            {t('security.turnOff')}
-          </Button>
-        ) : null}
-      </div>
-      {setup && !setup.yubikeyOffered ? <p className="hint">{t('security.yubikey.notOffered')}</p> : null}
-      {setup?.yubikey ? (
-        <div className="row" data-testid="yubikey-ids">
-          <div className="grow mono">{setup.yubikey.keys.join(' · ')}</div>
-        </div>
-      ) : null}
-      {open ? (
-        <form
-          className="panel-body"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const code = proofValue(proof);
-            void (!proofBlank(code) ? onSet(otps, nfc, code) : onSet(otps, nfc)).then((done) => {
-              if (!done) return;
-              setOpen(false);
-              setOtps(['', '', '', '', '']);
-              setProof('');
-            });
-          }}
-        >
-          <p className="hint">{t('security.yubikey.how')}</p>
-          {otps.map((value, index) => (
-            <TextInput
-              key={index}
-              mono
-              label={t('security.yubikey.field', { n: index + 1 })}
-              value={value}
-              onChange={(next) => setOtps(otps.map((old, i) => (i === index ? next : old)))}
-            />
-          ))}
-          <label className="check">
-            <input type="checkbox" checked={nfc} onChange={(event) => setNfc(event.target.checked)} />
-            {t('security.yubikey.nfc')}
-          </label>
-          {proofNeeded ? <ProofField value={proof} onChange={setProof} onAgain={onAskProof} busy={busy} keyProof={keyProof} /> : null}
-          <div className="actions">
-            <Button
-              type="submit"
-              variant="primary"
-              isDisabled={busy || otps.every((o) => o.trim() === '') || (proofNeeded && proofBlank(proof))}
-            >
-              {t('security.yubikey.save')}
-            </Button>
-            <Button onPress={() => setOpen(false)}>{t('action.cancel')}</Button>
-          </div>
-        </form>
-      ) : null}
-    </>
-  );
-}
-
-function DuoRows({
-  setup,
-  busy,
-  proofNeeded,
-  keyProof,
-  onAskProof,
-  onSet,
-  onOff,
-}: {
-  setup: TwoStepSetupDto | undefined;
-  busy: boolean;
-  proofNeeded: boolean;
-  keyProof?: KeyProof | undefined;
-  onAskProof: () => void;
-  onSet: (keys: DuoKeysInput | null, proof?: Proof) => Done;
-  onOff: () => void;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const [proof, setProof] = useState<Proof>('');
-  const [host, setHost] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
-  const on = setup === undefined ? undefined : setup.duo !== null;
-  const own = host.trim() !== '' || clientId.trim() !== '' || clientSecret.trim() !== '';
-  return (
-    <>
-      <div className="row">
-        <div className="grow">
-          <div>{t('security.method.duo')}</div>
-          <div className="hint">
-            {setup?.duo
-              ? setup.duo.integration === 'own'
-                ? t('security.duo.own', { host: setup.duo.host ?? '' })
-                : t('security.duo.server')
-              : t('security.method.duo.hint')}
-          </div>
-        </div>
-        <Tag on={on} />
-        {setup && !on && !open ? (
-          <Button
-            size="small"
-            isDisabled={busy}
-            onPress={() => {
-              setOpen(true);
-              setProof('');
-              if (proofNeeded) onAskProof();
-            }}
-          >
-            {t('security.setUp')}
-          </Button>
-        ) : null}
-        {on ? (
-          <Button size="small" isDisabled={busy} onPress={onOff}>
-            {t('security.turnOff')}
-          </Button>
-        ) : null}
-      </div>
-      {open ? (
-        <form
-          className="panel-body"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const keys = own ? { host: host.trim(), clientId: clientId.trim(), clientSecret: clientSecret.trim() } : null;
-            const code = proofValue(proof);
-            void (!proofBlank(code) ? onSet(keys, code) : onSet(keys)).then((done) => {
-              if (!done) return;
-              setOpen(false);
-              setProof('');
-              setHost('');
-              setClientId('');
-              setClientSecret('');
-            });
-          }}
-        >
-          <p className="hint">{setup?.duoServerKeys ? t('security.duo.howServer') : t('security.duo.how')}</p>
-          <TextInput label={t('security.duo.host')} value={host} onChange={setHost} mono />
-          <TextInput label={t('security.duo.clientId')} value={clientId} onChange={setClientId} mono />
-          <TextInput label={t('security.duo.clientSecret')} value={clientSecret} onChange={setClientSecret} mono />
-          {proofNeeded ? <ProofField value={proof} onChange={setProof} onAgain={onAskProof} busy={busy} keyProof={keyProof} /> : null}
-          <div className="actions">
-            <Button
-              type="submit"
-              variant="primary"
-              isDisabled={busy || (!own && !setup?.duoServerKeys) || (proofNeeded && proofBlank(proof))}
-            >
-              {own || !setup?.duoServerKeys ? t('security.duo.save') : t('security.duo.useServer')}
-            </Button>
-            <Button onPress={() => setOpen(false)}>{t('action.cancel')}</Button>
-          </div>
-        </form>
-      ) : null}
-    </>
-  );
-}
-
 function EmailRows({
   setup,
   busy,
@@ -491,14 +295,14 @@ function EmailRows({
   keyProof?: KeyProof | undefined;
   onAskProof: () => void;
   onBegin: (address: string) => Done;
-  onConfirm: (address: string, code: string, proof?: Proof) => Done;
+  onConfirm: (address: string, code: string, proof?: UiProof) => Done;
   onOff: () => void;
 }) {
   const t = useT();
   const [stage, setStage] = useState<'closed' | 'address' | 'code'>('closed');
   const [address, setAddress] = useState('');
   const [code, setCode] = useState('');
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<UiProof>('');
   const on = setup === undefined ? undefined : setup.email !== null;
   function close() {
     setStage('closed');
@@ -560,6 +364,8 @@ function EmailRows({
               : onConfirm(address.trim(), code.trim());
             void answered.then((done) => {
               if (done) close();
+              // A security key's answer works once, so it is not kept for another try.
+              else setProof(keepAfterFailure);
             });
           }}
         >
@@ -585,21 +391,24 @@ function EmailRows({
 function RecoveryRows({
   has,
   busy,
+  password,
   keyProof,
   onAskProof,
   onShow,
 }: {
   has: boolean | undefined;
   busy: boolean;
+  /** No second step is on, so the master password can be the proof. */
+  password: boolean;
   keyProof?: KeyProof | undefined;
   onAskProof: () => void;
-  onShow: (proof: Proof) => Promise<string | null | undefined>;
+  onShow: (proof: UiProof) => Promise<string | null | undefined>;
 }) {
   const t = useT();
   const [code, setCode] = useState<string | null | undefined>(undefined);
   // The code proves removals and additions, so showing it asks for a fresh proof first.
   const [asking, setAsking] = useState(false);
-  const [proof, setProof] = useState<Proof>('');
+  const [proof, setProof] = useState<UiProof>('');
   return (
     <>
       <div className="row">
@@ -608,7 +417,7 @@ function RecoveryRows({
           <div className="hint">{t('security.method.recovery.hint')}</div>
         </div>
         <Tag on={has} />
-        {has && code === undefined && !asking ? (
+        {code === undefined && !asking ? (
           <Button
             size="small"
             isDisabled={busy}
@@ -618,7 +427,7 @@ function RecoveryRows({
               onAskProof();
             }}
           >
-            {t('security.recovery.show')}
+            {has === false ? t('security.recovery.make') : t('security.recovery.show')}
           </Button>
         ) : null}
       </div>
@@ -628,23 +437,32 @@ function RecoveryRows({
           onSubmit={(event) => {
             event.preventDefault();
             void onShow(proofValue(proof)).then((shown) => {
-              if (shown === undefined) return;
+              if (shown === undefined) {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+                return;
+              }
               setCode(shown);
               setAsking(false);
               setProof('');
             });
           }}
         >
-          <p className="hint">{t('security.recovery.proof')}</p>
-          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
+          <ProofHint sent="security.recovery.proof" password={password} />
+          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} masterPassword={password} />
           <div className="actions">
             <Button type="submit" variant="primary" isDisabled={busy || proofBlank(proof)}>
-              {t('security.recovery.show')}
+              {has === false ? t('security.recovery.make') : t('security.recovery.show')}
             </Button>
-            <Button isDisabled={busy} onPress={onAskProof}>
-              {t('security.proof.again')}
+            <ProofAgain busy={busy} onPress={onAskProof} />
+            <Button
+              onPress={() => {
+                setAsking(false);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
             </Button>
-            <Button onPress={() => setAsking(false)}>{t('action.cancel')}</Button>
           </div>
         </form>
       ) : null}

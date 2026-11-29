@@ -125,7 +125,8 @@ the mail client. Every change that writes also needs the password again, as eras
 wrong password counts against the account like a wrong sign-in. With a second step on, a fresh
 proof of it is asked beside the password, exactly as erasing the account asks it: `proof` is the code mailed by
 `POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, the recovery code,
-or a security key's or passkey's answer as `{"webauthn": …}`, and works once. The profile says
+or a security key's or passkey's answer as `{"webauthn": …}`, and works once. The master password
+is not that proof here, since it is asked already. The profile says
 whether one is on (`twoStep`). A request with a second step on and no proof is refused with
 `400 invalid-request` before the login state is spent; the proof is checked once the password is. A
 stolen session and a guessed password are therefore not enough to take the account's password or
@@ -220,7 +221,8 @@ Who may change what:
 - An account an identity provider owns (an SSO identity is linked) cannot change its name or its
   address: `403 sso-managed`. It may change its master password, if it has one.
 - An account shared with the Bitwarden apps (`compatible`) holds its password hash and key in the
-  Bitwarden account record, so its password and address are changed there: `403 compatible-account`.
+  Bitwarden account record, so this API leaves them alone: `403 compatible-account`. Its master
+  password is changed through the Bitwarden API, with a Bitwarden app or the Bitwarden CLI (below).
 - An account with no master password (single sign-on made it) has none to change, and a new address
   needs one: `403 no-password`. Adding a password to such an account is a separate change.
 
@@ -230,6 +232,41 @@ ticket, or a login state that was used or has run out; `401 unauthorized` for a 
 disabled or being deleted (never which); `409 email-taken` when someone took the address between the
 ask and the link (the ask is then dropped); `409 account-changed` for a write that lost a race with
 another write of the account; `429 rate-limited` for the fourth ask in an hour.
+
+**A Compatible account's master password.** The Bitwarden API has Vaultwarden's
+`POST /api/accounts/password` (`masterPasswordHash`, `newMasterPasswordHash`, `masterPasswordHint`,
+`key`). It checks the old hash, hashes the new one with the server's PBKDF2 as registration does,
+and stores the hash, the hint and `key`, the user key wrapped under the new master key. The user
+key is the root key and does not change, so nothing in the vault is re-encrypted. The security stamp
+moves, which ends every session of the account on both APIs: the refresh tokens of every device
+are revoked, the other Bitwarden apps' live connections are told to sign out (the device that asked
+is not pushed to, as in Vaultwarden, but its token goes stale with the stamp like the rest, and
+Bitwarden clients sign out after a password change), and the Kemlock app's tokens stop working with
+the stamp. An account that
+also enrolled OPAQUE (`POST /kem/v1/auth/bitwarden/start` and `finish`) holds a record that still
+proves the old password, and a wrap of the root key under it; both are dropped in the same write,
+so the old password signs in nowhere. The keys the account published (bundle, signature, sealed
+private keys, key version) stay: they are sealed under the root key. The Kemlock app signs in again
+with the new Bitwarden hash and enrols again; that enrolment takes a record, KDF settings and wrap
+and keeps the keys the account has, and asks for the second step's code (or the recovery code)
+when one is on, as the first enrolment does. `POST /api/accounts/kdf` keeps the password, so it
+leaves the OPAQUE record as it is. The password change is in the event log as
+`account.password_changed`, and as Vaultwarden's `UserChangedPassword` for the clients. Not served:
+`POST /api/accounts/key-management/rotate-user-account-keys` and `POST /api/accounts/keys`, which
+rotate the user key itself (rotation is Kemlock's own operation, above, and refused for these accounts).
+
+**Second steps on a Compatible account.** A second step is changed only by someone who holds more
+than a session and the password. The Bitwarden API's two-step routes take the master password hash
+alone, as Vaultwarden's do, and the Kemlock API takes the recovery code as a fresh proof, so for an
+account that has a second step on and a Kemlock enrolment (an OPAQUE record, or the keys one
+published) the routes that read the recovery code or a method's key, or turn a method on or off
+(`get-recover`, `get-authenticator`, `get-email`, `send-email`, `get-webauthn`,
+`get-webauthn-challenge` and the `PUT`, `POST` and `DELETE` of `authenticator`, `email` and
+`webauthn`), refuse with the Vaultwarden-shaped error "Manage two-step login from the Kemlock web
+vault" before the password is looked at. Signing in with a second step, and listing the methods, are
+as before. An account that never enrolled with the Kemlock API, or one with no second step on, keeps
+Vaultwarden's behaviour exactly. Reading the recovery code through the Bitwarden API is in the event
+log as `account.recovery_code_shown`, as the Kemlock API's read is.
 
 ### The account's private keys
 
@@ -303,9 +340,13 @@ Regenerating makes a new kit id and key and replaces the stored wrap, so every o
 working. Pieces are not recoverable: lose 2 of 3 and the kit is gone; make a new one while signed in.
 
 The routes (all need a session; the changes need a fresh proof, as turning a second step off does: the
-code of `POST /kem/v1/account/two-factor/proof`, a current authenticator code, or the answer of a
+code of `POST /kem/v1/account/two-factor/proof`, a current authenticator code, the answer of a
 security key or passkey as `{"webauthn": ...}`, to the options of
-`POST /kem/v1/account/two-factor/proof/webauthn/options`; the challenge is single use and lasts two minutes):
+`POST /kem/v1/account/two-factor/proof/webauthn/options`; the challenge is single use and lasts two minutes;
+or the master password as `{"password": {"loginState": ..., "finalization": ...}}`, the last two
+messages of a fresh OPAQUE login, which is how an account on a server with no mail and with no
+second step proves it, as Bitwarden and Vaultwarden take the master password; with a second step
+on it is refused, so a session and a password alone can't take a step off):
 
 | Route | |
 |---|---|
@@ -3193,8 +3234,9 @@ mounted secret. Secrets the server must read are sealed as
 aad = lp(purpose))`, with purposes such as `"opaque-setup"`, `"totp"`, `"token-signing-key"`,
 `"smtp-password"`.
 
-Secrets that belong to one account (its TOTP seed, the sealed lists and settings of its email,
-YubiKey, Duo and security-key methods, and its recovery code) are sealed under the purpose
+Secrets that belong to one account (its TOTP seed, the sealed lists and settings of its email
+and security-key methods, any stored YubiKey or Duo row that is kept but never used, and its
+recovery code) are sealed under the purpose
 `purpose ‖ ":" ‖ account id` (the id in its hyphenated lower-case form, for example
 `"totp:2f9c0d1e-…"`), so a sealed value copied into another account's row by someone who can write
 the database but doesn't hold `server.key` doesn't open there. Values stored before that was done

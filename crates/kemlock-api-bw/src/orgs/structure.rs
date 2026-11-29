@@ -602,7 +602,11 @@ pub(crate) async fn put_policy<S: BwStore>(
             {
                 continue;
             }
-            if TwoFactorRepo::list(&app.store, *user).await?.is_empty() {
+            if !TwoFactorRepo::list(&app.store, *user)
+                .await?
+                .iter()
+                .any(|f| f.enabled)
+            {
                 let mut revoked = member.clone();
                 revoked.revoke();
                 app.put_member(org, *user, &revoked, ctx.me).await?;

@@ -19,7 +19,8 @@ use crate::state::{Api, Crypto, Store};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use kemlock_app::ports::{TokenSigner, TwoFactorMethod};
+use kemlock_app::notices::{Notice, RecoveryCodeShownNotice};
+use kemlock_app::ports::{Clock, TokenSigner, TwoFactorMethod, TwoFactorRepo, UserRepo};
 use kemlock_app::sign_in::credential_id;
 use kemlock_app::{
     AppError, OpaqueFinishInput, OpaqueStartInput, RegisterInput, RegisterStartInput,
@@ -427,24 +428,62 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         // Beside another second step that is on, the recovery code proves it is the owner.
         super::two_step::require_proof_to_add_via_api(
             &api,
+            &authed,
             authed.actor.user,
             Some(kemlock_app::ports::TwoFactorMethod::Totp),
             request.proof.as_ref(),
         )
         .await?;
+        let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
         api.confirm_totp()
             .execute(authed.actor.user, &request.code)
             .await?;
-        // The first second step an account turns on gives it a recovery code, as in Vaultwarden.
-        api.recovery_codes().ensure(authed.actor.user).await?;
+        // The first second step an account turns on gives it a recovery code, as in Vaultwarden;
+        // a code made before then (with the master password alone) is replaced.
+        api.recovery_codes()
+            .ensure_for_first_step(authed.actor.user, had_step)
+            .await?;
         super::two_step::announce_change(&api, &authed, "totp", true).await;
+        Ok(StatusCode::NO_CONTENT)
+    }
+
+    /// `DELETE /kem/v1/account/two-factor/totp`: turns the authenticator app off, with a fresh
+    /// proof of the owner (a code, the recovery code, a mailed code, a security key or the master
+    /// password) as the other methods take.
+    pub(crate) async fn handle_totp_off(
+        State(api): State<Self>,
+        authed: Authed,
+        body: Body,
+    ) -> Result<StatusCode, Problem> {
+        let request: super::two_step::ProofRequest = body.json()?;
+        let user = authed.actor.user;
+        let now = api.now();
+        guard(&api.limits.sign_in, &ip_key(authed.ip), now)?;
+        guard(&api.limits.sign_in, &format!("totp:{user}"), now)?;
+        // Nothing to turn off is said before the proof is spent.
+        let on = TwoFactorRepo::list(&api.store, user)
+            .await
+            .map_err(AppError::from)?
+            .into_iter()
+            .any(|row| row.method == TwoFactorMethod::Totp && row.enabled);
+        if !on {
+            return Err(AppError::NotFound.into());
+        }
+        super::two_step::require_proof_via_api(&api, &authed, user, &request.proof, true).await?;
+        TwoFactorRepo::remove(&api.store, user, TwoFactorMethod::Totp)
+            .await
+            .map_err(AppError::from)?;
+        super::two_step::announce_change(&api, &authed, "totp", false).await;
         Ok(StatusCode::NO_CONTENT)
     }
 
     /// `POST /kem/v1/account/two-factor/recovery-code`: the account's recovery code, for a signed-in
     /// device that proves it is the owner with a fresh proof that is not the recovery code (it
-    /// proves removals and additions, so a session alone must not be able to read it). The
-    /// Bitwarden API shows the same code for the master password.
+    /// proves removals and additions, so a session alone must not be able to read it): a code, a
+    /// security key's answer or the master password, which is how an account with no mail and no
+    /// second step proves it. An account with no code gets one made after the proof checks, so an
+    /// owner can always have one, as Bitwarden lets them. The Bitwarden API shows the same code
+    /// for the master password.
     pub(crate) async fn handle_recovery_code(
         State(api): State<Self>,
         authed: Authed,
@@ -462,15 +501,35 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             &format!("recovery-code:{}", authed.actor.user),
             now,
         )?;
-        let code = api.recovery_codes().show(authed.actor.user).await?;
-        // Nothing to give away without a code.
-        if code.is_some() {
-            super::two_step::require_proof_for_recovery_code(
-                &api,
-                authed.actor.user,
-                request.proof.as_ref(),
-            )
-            .await?;
+        super::two_step::require_proof_for_recovery_code(
+            &api,
+            &authed,
+            authed.actor.user,
+            request.proof.as_ref(),
+        )
+        .await?;
+        let mut code = api.recovery_codes().show(authed.actor.user).await?;
+        let mut action = "account.recovery_code_shown";
+        if code.is_none() {
+            api.recovery_codes().ensure(authed.actor.user).await?;
+            code = api.recovery_codes().show(authed.actor.user).await?;
+            action = "account.recovery_code_made";
+        }
+        // The code is a proof that works without the owner's second step, so a read of it is on
+        // the log, and the owner is mailed. A mail that can't be sent never fails the call.
+        let sessions = api.sessions();
+        sessions
+            .record(action, authed.actor.user, Some(authed.actor.device))
+            .await;
+        if let Ok(Some(user)) = UserRepo::by_id(&api.store, authed.actor.user).await {
+            api.hub
+                .notices()
+                .send(Notice::RecoveryCodeShown(RecoveryCodeShownNotice {
+                    to: user.email,
+                    at: Clock::now(&sessions.env),
+                    made: action == "account.recovery_code_made",
+                }))
+                .await;
         }
         Ok(Json(RecoveryCodeResponse { code }))
     }

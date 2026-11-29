@@ -6,7 +6,9 @@ import { useSessionState } from '@/app/session';
 import { vaultCrypto } from '@/crypto-port';
 import type { SignedWritesProps } from './SignedWritesCard';
 import { clearSignedWrites, ownVault, requireSignedWrites } from './signedWritesModel';
+import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
+import { useCanMail } from './useWireProof';
 
 const owners = createOwnerSigningApi(api);
 const eraseApi = createEraseAccountApi(api);
@@ -21,6 +23,8 @@ export function useSignedWrites(email: string, secondStep: boolean) {
     enabled: userId != null,
   });
   const { run, pending, error } = useRun();
+  const keyProof = useKeyProof(run);
+  const canMail = useCanMail();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['security', 'signed-writes'] });
   const wiring = {
     api: { require: owners.require, clear: owners.clear, prelogin: api.prelogin, opaqueStart: api.opaqueStart },
@@ -31,6 +35,7 @@ export function useSignedWrites(email: string, secondStep: boolean) {
     required: state.isPending ? undefined : (state.data ?? false),
     secondStep,
     busy: pending,
+    keyProof,
     actions: {
       turnOn: async () => {
         if (userId == null) return false;
@@ -39,10 +44,12 @@ export function useSignedWrites(email: string, secondStep: boolean) {
         return done === true;
       },
       askProof: () =>
-        eraseApi
-          .proofRequest()
-          .then(() => true)
-          .catch(() => false),
+        canMail
+          ? eraseApi
+              .proofRequest()
+              .then(() => true)
+              .catch(() => false)
+          : Promise.resolve(false),
       turnOff: async (password, proof) => {
         if (userId == null) return false;
         const done = await run(() => clearSignedWrites(wiring, { userId, email, password, proof, secondStep }));

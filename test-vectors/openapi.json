@@ -363,7 +363,7 @@
             "type": "string"
           },
           "twoFactorCode": {
-            "description": "A current authenticator-app code, for an account with that second step.",
+            "description": "A current authenticator-app code, or the account's recovery code, for an account with a\nsecond step on.",
             "type": [
               "string",
               "null"
@@ -426,7 +426,7 @@
             "type": "string"
           },
           "twoFactor": {
-            "description": "The second-step methods the account has (`\"totp\"` or `\"webauthn\"`). With any, `finish`\nneeds `twoFactorCode`.",
+            "description": "What `finish` takes as `twoFactorCode`: `\"totp\"` when the account has the authenticator app\n(its current code), and `\"recovery\"` whenever the account has any second step on (its\nrecovery code, which switches its methods off). An empty list means no code is needed. An\naccount with only an emailed code or a security key lists just `\"recovery\"`.",
             "items": {
               "type": "string"
             },
@@ -1484,73 +1484,6 @@
         ],
         "type": "object"
       },
-      "DuoSetRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "clientId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "clientSecret": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "host": {
-            "description": "The account's own Duo integration; leave out all three to use the server's.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "proof": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, as a removal takes: needed when another second step is on already."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "DuoShown": {
-        "properties": {
-          "host": {
-            "description": "The Duo host, when the account uses its own keys.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "integration": {
-            "description": "`own` for the account's keys, `server` for the server's integration.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "integration"
-        ],
-        "type": "object"
-      },
-      "DuoStartResponse": {
-        "properties": {
-          "authUrl": {
-            "description": "Where to send the person: Duo's prompt. Duo's redirect comes back with a `code` and a\n`state`; answer with `<code>|<state>`.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "authUrl"
-        ],
-        "type": "object"
-      },
       "DuplicateGroupDto": {
         "properties": {
           "items": {
@@ -2137,7 +2070,7 @@
         "type": "object"
       },
       "FreshProof": {
-        "description": "A fresh proof that it is the account's owner at a keyboard, not only a session. Either a code\n(the mailed one, a current code of the authenticator app, or, where the route takes it, the\nrecovery code) as a string, or the answer of a security key or passkey as\n`{ \"webauthn\": <PublicKeyCredential.toJSON()> }`, to the options at\n`POST /kem/v1/account/two-factor/proof/webauthn/options`.",
+        "description": "A fresh proof that it is the account's owner at a keyboard, not only a session. Either a code\n(the mailed one, a current code of the authenticator app, or, where the route takes it, the\nrecovery code) as a string, or the answer of a security key or passkey as\n`{ \"webauthn\": <PublicKeyCredential.toJSON()> }`, to the options at\n`POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as\n`{ \"password\": { \"loginState\": ..., \"finalization\": ... } }`, the last two messages of a fresh\nOPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password\nis how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take\nit. It is a proof only while the account has no second step on (with one on, that step or a\nmailed code proves it), and routes that ask the password beside a proof of the second step\nrefuse it as that proof.",
         "oneOf": [
           {
             "description": "A code, as typed.",
@@ -2146,6 +2079,10 @@
           {
             "$ref": "#/components/schemas/KeyAssertion",
             "description": "A security key's or passkey's assertion."
+          },
+          {
+            "$ref": "#/components/schemas/PasswordProof",
+            "description": "The master password, as the end of a fresh OPAQUE login."
           }
         ]
       },
@@ -3700,6 +3637,38 @@
         ],
         "type": "object"
       },
+      "PasswordAnswer": {
+        "additionalProperties": false,
+        "description": "The last two messages of a fresh OPAQUE login, as the body of a request that proves the\npassword again takes them.",
+        "properties": {
+          "finalization": {
+            "description": "The client's OPAQUE `CredentialFinalization`.",
+            "type": "string"
+          },
+          "loginState": {
+            "description": "What `POST /auth/opaque/start` answered, unread.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loginState",
+          "finalization"
+        ],
+        "type": "object"
+      },
+      "PasswordProof": {
+        "additionalProperties": false,
+        "description": "The master password as a fresh proof.",
+        "properties": {
+          "password": {
+            "$ref": "#/components/schemas/PasswordAnswer"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "PendingApprovalDto": {
         "properties": {
           "ageSeconds": {
@@ -4446,6 +4415,10 @@
             "description": "The account has a master password to change.",
             "type": "boolean"
           },
+          "mail": {
+            "description": "The server can send mail now. Without it a new sign-in address can't be checked, so\nchanging it is refused (409 `mail-off`).",
+            "type": "boolean"
+          },
           "name": {
             "description": "The display name, or null when the account has none.",
             "type": [
@@ -4479,7 +4452,8 @@
           "sso",
           "hasPassword",
           "compatible",
-          "twoStep"
+          "twoStep",
+          "mail"
         ],
         "type": "object"
       },
@@ -4489,7 +4463,7 @@
         "properties": {
           "proof": {
             "$ref": "#/components/schemas/FreshProof",
-            "description": "The code that was mailed (it works once), a current code of the authenticator app, the\nrecovery code where the route takes it, or `{\"webauthn\": ...}`, the answer of a security key\nor passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`."
+            "description": "The code that was mailed (it works once), a current code of the authenticator app, the\nrecovery code where the route takes it, `{\"webauthn\": ...}`, the answer of a security key\nor passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`, or\n`{\"password\": {\"loginState\": ..., \"finalization\": ...}}`, the master password as the end of\na fresh OPAQUE login."
           }
         },
         "required": [
@@ -4549,7 +4523,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof that is not the recovery code itself: a code mailed by\n`POST /kem/v1/account/two-factor/proof`, or a current code of the authenticator app. Not\nneeded while the account holds no recovery code."
+                "description": "A fresh proof that is not the recovery code itself: a code mailed by\n`POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, a security\nkey's answer, or, while no second step is on, the master password. Always needed; an account with no recovery code gets\none made once it checks."
               },
               {
                 "type": "null"
@@ -5929,13 +5903,6 @@
           "challenge": {
             "description": "The sealed challenge the password step answered with.",
             "type": "string"
-          },
-          "client": {
-            "description": "The client's kind, which Duo's redirect page needs: `web` (the default), `b.any(|row| row.enabled)ser`,\n`desktop`, `mobile` or `cli`. Send the same when the prompt is answered.",
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -5949,15 +5916,8 @@
           "challenge": {
             "type": "string"
           },
-          "client": {
-            "description": "As in the request that started the prompt.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "code": {
-            "description": "The emailed code, the YubiKey OTP, or `<code>|<state>` from Duo.",
+            "description": "The emailed code.",
             "type": "string"
           }
         },
@@ -6267,7 +6227,7 @@
             "type": "boolean"
           },
           "method": {
-            "description": "`totp`, `webauthn`, `email`, `yubikey` or `duo`.",
+            "description": "`totp`, `webauthn` or `email`; or a leftover `yubikey` or `duo`, which is never asked for.",
             "type": "string"
           }
         },
@@ -6278,22 +6238,8 @@
         "type": "object"
       },
       "TwoStepSetupResponse": {
-        "description": "What the account has set up beyond the list: never a secret. The address, the public ids of\nYubiKeys and the host of a Duo integration.",
+        "description": "What the account has set up beyond the list: never a secret. The address codes go to.",
         "properties": {
-          "duo": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/DuoShown"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "duoServerKeys": {
-            "description": "Whether this server has a Duo integration an account can use without keys of its own.",
-            "type": "boolean"
-          },
           "email": {
             "description": "The address codes go to, when the method is on.",
             "type": [
@@ -6304,26 +6250,10 @@
           "emailOffered": {
             "description": "Whether this server can mail a code.",
             "type": "boolean"
-          },
-          "yubikey": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/YubikeyShown"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "yubikeyOffered": {
-            "description": "Whether this server can check a YubiKey OTP.",
-            "type": "boolean"
           }
         },
         "required": [
-          "emailOffered",
-          "yubikeyOffered",
-          "duoServerKeys"
+          "emailOffered"
         ],
         "type": "object"
       },
@@ -6474,56 +6404,6 @@
         "required": [
           "entry",
           "signature"
-        ],
-        "type": "object"
-      },
-      "YubikeySetRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "nfc": {
-            "description": "Whether the keys are read over NFC.",
-            "type": "boolean"
-          },
-          "otps": {
-            "description": "One OTP per key (or, for a key already checked, its 12-character public id); at most five.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "proof": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, as a removal takes: needed when another second step is on already."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "otps"
-        ],
-        "type": "object"
-      },
-      "YubikeyShown": {
-        "properties": {
-          "keys": {
-            "description": "The public ids of the registered keys.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "nfc": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "keys",
-          "nfc"
         ],
         "type": "object"
       }
@@ -9257,191 +9137,6 @@
         ]
       }
     },
-    "/kem/v1/account/two-factor/duo": {
-      "delete": {
-        "operationId": "doc_duo_off",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProofRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "The method is off"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "account"
-        ]
-      },
-      "put": {
-        "operationId": "doc_duo_set",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DuoSetRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DuoShown"
-                }
-              }
-            },
-            "description": "Duo is on"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Keys Duo did not accept, no server keys to use, or a second step is on and the fresh proof is missing or wrong"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The Duo method is on already: remove it (with a proof), then add it"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "account"
-        ]
-      }
-    },
     "/kem/v1/account/two-factor/email": {
       "delete": {
         "operationId": "doc_email_off",
@@ -9893,7 +9588,7 @@
                 }
               }
             },
-            "description": "The recovery code (null before the account's first second step, or once it was spent). While the account holds one, the request carries a fresh `proof` that is not the recovery code: a mailed code or a current code of the authenticator app"
+            "description": "The recovery code; one is made first when the account has none. The request carries a fresh `proof` that is not the recovery code: a mailed code, a current code of the authenticator app, a security key's answer, or, while no second step is on, the master password as `{\"password\": {\"loginState\", \"finalization\"}}`"
           },
           "400": {
             "content": {
@@ -9903,7 +9598,7 @@
                 }
               }
             },
-            "description": "The account holds a code and the proof is missing, wrong or has run out"
+            "description": "The proof is missing, wrong or has run out"
           },
           "401": {
             "content": {
@@ -9961,6 +9656,104 @@
       }
     },
     "/kem/v1/account/two-factor/totp": {
+      "delete": {
+        "operationId": "doc_totp_off",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProofRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The authenticator app is off"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The fresh proof is missing or wrong"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The authenticator app is not on"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      },
       "post": {
         "operationId": "doc_totp_enrol",
         "responses": {
@@ -10472,191 +10265,6 @@
         ]
       }
     },
-    "/kem/v1/account/two-factor/yubikey": {
-      "delete": {
-        "operationId": "doc_yubikey_off",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProofRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "The method and its keys are gone"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "account"
-        ]
-      },
-      "put": {
-        "operationId": "doc_yubikey_set",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/YubikeySetRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/YubikeyShown"
-                }
-              }
-            },
-            "description": "The keys, replacing any the account had"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "An OTP Yubico did not accept, Yubico is not set up, or a second step is on and the fresh proof is missing or wrong"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The YubiKey method is on already: remove it (with a proof), then add it"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "account"
-        ]
-      }
-    },
     "/kem/v1/account/two-step": {
       "get": {
         "operationId": "doc_list",
@@ -10724,7 +10332,7 @@
                 }
               }
             },
-            "description": "What the account set up: the address, the YubiKey ids, the Duo integration, and what the server offers"
+            "description": "What the account set up: the address, and what the server offers"
           },
           "401": {
             "content": {
@@ -12844,166 +12452,6 @@
         ]
       }
     },
-    "/kem/v1/auth/two-factor/duo": {
-      "post": {
-        "operationId": "doc_duo",
-        "parameters": [
-          {
-            "description": "A DPoP proof signed by the key that passed the first step",
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StepCodeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
-                }
-              }
-            },
-            "description": "Signed in"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Wrong state, or Duo didn't accept the code: a prompt is answered once"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many wrong answers"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/kem/v1/auth/two-factor/duo/start": {
-      "post": {
-        "operationId": "doc_duo_start",
-        "parameters": [
-          {
-            "description": "A DPoP proof signed by the key that passed the first step",
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StepChallengeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DuoStartResponse"
-                }
-              }
-            },
-            "description": "Where to send the person for Duo's prompt"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account has no usable Duo setup, or Duo can't be reached"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Another device key"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "tags": [
-          "auth"
-        ]
-      }
-    },
     "/kem/v1/auth/two-factor/email": {
       "post": {
         "operationId": "doc_email",
@@ -13353,77 +12801,6 @@
                 }
               }
             }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/kem/v1/auth/two-factor/yubikey": {
-      "post": {
-        "operationId": "doc_yubikey",
-        "parameters": [
-          {
-            "description": "A DPoP proof signed by the key that passed the first step",
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StepCodeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
-                }
-              }
-            },
-            "description": "Signed in"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "An OTP from a key that isn't registered, or Yubico didn't accept it"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many wrong OTPs"
           },
           "500": {
             "content": {

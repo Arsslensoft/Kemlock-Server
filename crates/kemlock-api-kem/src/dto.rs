@@ -465,8 +465,9 @@ pub struct TotpConfirmRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecoveryCodeRequest {
     /// A fresh proof that is not the recovery code itself: a code mailed by
-    /// `POST /kem/v1/account/two-factor/proof`, or a current code of the authenticator app. Not
-    /// needed while the account holds no recovery code.
+    /// `POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, a security
+    /// key's answer, or, while no second step is on, the master password. Always needed; an account with no recovery code gets
+    /// one made once it checks.
     pub proof: Option<FreshProof>,
 }
 
@@ -787,7 +788,13 @@ pub struct ResolveResponse {
 /// (the mailed one, a current code of the authenticator app, or, where the route takes it, the
 /// recovery code) as a string, or the answer of a security key or passkey as
 /// `{ "webauthn": <PublicKeyCredential.toJSON()> }`, to the options at
-/// `POST /kem/v1/account/two-factor/proof/webauthn/options`.
+/// `POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as
+/// `{ "password": { "loginState": ..., "finalization": ... } }`, the last two messages of a fresh
+/// OPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password
+/// is how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take
+/// it. It is a proof only while the account has no second step on (with one on, that step or a
+/// mailed code proves it), and routes that ask the password beside a proof of the second step
+/// refuse it as that proof.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(untagged)]
 pub enum FreshProof {
@@ -795,6 +802,26 @@ pub enum FreshProof {
     Code(String),
     /// A security key's or passkey's assertion.
     Assertion(KeyAssertion),
+    /// The master password, as the end of a fresh OPAQUE login.
+    Password(PasswordProof),
+}
+
+/// The master password as a fresh proof.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordProof {
+    pub password: PasswordAnswer,
+}
+
+/// The last two messages of a fresh OPAQUE login, as the body of a request that proves the
+/// password again takes them.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PasswordAnswer {
+    /// What `POST /auth/opaque/start` answered, unread.
+    pub login_state: String,
+    /// The client's OPAQUE `CredentialFinalization`.
+    pub finalization: String,
 }
 
 /// The answer of a security key or passkey, as the browser makes it.

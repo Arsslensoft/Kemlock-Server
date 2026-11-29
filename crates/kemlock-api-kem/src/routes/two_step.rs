@@ -1,10 +1,8 @@
-//! Emailed codes, YubiKeys and Duo as the second step of a Kemlock sign-in.
+//! Emailed codes as the second step of a Kemlock sign-in.
 //!
 //! - `POST /kem/v1/auth/two-factor/email/send` mails a code to the address the account set up.
-//! - `POST /kem/v1/auth/two-factor/duo/start` starts a Duo prompt and answers the address to send
-//!   the person to; Duo's redirect brings back a code and a state.
-//! - `POST /kem/v1/auth/two-factor/email`, `.../yubikey` and `.../duo` answer the second step with
-//!   the emailed code, a YubiKey OTP, or `<code>|<state>` from Duo, and answer tokens.
+//! - `POST /kem/v1/auth/two-factor/email` answers the second step with the emailed code, and
+//!   answers tokens.
 //! - `POST /kem/v1/auth/two-factor/recovery` answers the second step with the account's recovery
 //!   code (shown at `POST /kem/v1/account/two-factor/recovery-code`, behind a fresh proof): every method goes off, the code
 //!   is spent, and the answer is tokens.
@@ -13,10 +11,10 @@
 //! has set up with whether it is on, and whether it holds a recovery code.
 //!
 //! An authenticator app answers at `/kem/v1/auth/two-factor` and a security key at
-//! `.../webauthn`. The routes need ports the rest of the API doesn't (the mail sender, Yubico,
-//! Duo and the stored challenges), so the router is built apart, from the API state and a
+//! `.../webauthn`. The routes need ports the rest of the API doesn't (the mail sender
+//! and the stored challenges), so the router is built apart, from the API state and a
 //! [`TwoStepRuntime`], and merged into the main router by the server: see [`two_step_router`].
-//! A signed-in device sets a method up at `/kem/v1/account/two-factor/{email,yubikey,duo}` and
+//! A signed-in device sets a method up at `/kem/v1/account/two-factor/email` and
 //! reads what it set up at `GET /kem/v1/account/two-step/setup`. A session alone may add the first
 //! step; beside one that is on, the request that turns the method on carries a fresh `proof`, the
 //! one a removal takes, and a method that is on already is refused (remove it, then add it) The Bitwarden API's `/api/two-factor/...` does the same
@@ -37,15 +35,14 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use kemlock_app::notices::{Notice, Notices, TwoStepChangedNotice};
 
 use kemlock_app::passkeys::ChallengeRepo;
 use kemlock_app::ports::{Clock, TokenSigner, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
-    Duo, DuoKeys, DuoStatus, NoDuo, NoYubico, ProtectedError, TwoStep, TwoStepInput,
-    TwoStepSettings, TwoStepSignIn, Yubico,
+    ProtectedError, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn,
 };
 use kemlock_app::{AppError, Sessions, b64url};
 use kemlock_crypto::hash;
@@ -55,12 +52,10 @@ use utoipa::{OpenApi, ToSchema};
 
 /// The ports the second-step routes need beyond the rest of the API.
 pub struct TwoStepRuntime<R> {
-    /// Where a Duo prompt keeps its state until its answer comes (`ChallengeKind::DuoPrompt`).
+    /// Where an address waiting for its first code keeps its state.
     pub challenges: R,
     /// Sends the emailed codes.
     pub notices: Notices,
-    pub yubico: Arc<dyn Yubico>,
-    pub duo: Arc<dyn Duo>,
     pub settings: TwoStepSettings,
 }
 
@@ -81,34 +76,21 @@ impl<R> std::fmt::Debug for TwoStepRuntime<R> {
 pub(crate) struct StepChallengeRequest {
     /// The sealed challenge the password step answered with.
     pub(crate) challenge: String,
-    /// The client's kind, which Duo's redirect page needs: `web` (the default), `b.any(|row| row.enabled)ser`,
-    /// `desktop`, `mobile` or `cli`. Send the same when the prompt is answered.
-    pub(crate) client: Option<String>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct DuoStartResponse {
-    /// Where to send the person: Duo's prompt. Duo's redirect comes back with a `code` and a
-    /// `state`; answer with `<code>|<state>`.
-    pub(crate) auth_url: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct StepCodeRequest {
     pub(crate) challenge: String,
-    /// The emailed code, the YubiKey OTP, or `<code>|<state>` from Duo.
+    /// The emailed code.
     pub(crate) code: String,
-    /// As in the request that started the prompt.
-    pub(crate) client: Option<String>,
 }
 
 /// One second step the account has set up.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TwoStepMethodEntry {
-    /// `totp`, `webauthn`, `email`, `yubikey` or `duo`.
+    /// `totp`, `webauthn` or `email`; or a leftover `yubikey` or `duo`, which is never asked for.
     pub(crate) method: String,
     /// Whether the method is on: it is asked for at sign-in.
     pub(crate) enabled: bool,
@@ -121,20 +103,6 @@ pub(crate) struct TwoStepListResponse {
     pub(crate) methods: Vec<TwoStepMethodEntry>,
     /// Whether the account holds a recovery code.
     pub(crate) recovery_codes: bool,
-}
-
-/// The client kinds Duo's redirect page tells apart.
-fn client_kind(raw: Option<&str>) -> Result<&'static str, Problem> {
-    match raw.map(str::trim) {
-        None | Some("" | "web") => Ok("web"),
-        Some("browser") => Ok("browser"),
-        Some("desktop") => Ok("desktop"),
-        Some("mobile") => Ok("mobile"),
-        Some("cli") => Ok("cli"),
-        Some(_) => Err(Problem::bad_request(
-            "client must be web, browser, desktop, mobile or cli",
-        )),
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -157,8 +125,6 @@ where
             env: api.crypto.clone(),
             challenges: runtime.challenges.clone(),
             notices: runtime.notices.clone(),
-            yubico: runtime.yubico.clone(),
-            duo: runtime.duo.clone(),
             settings: runtime.settings.clone(),
         },
         sessions: Sessions {
@@ -222,29 +188,6 @@ where
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /kem/v1/auth/two-factor/duo/start`: the address of Duo's prompt.
-async fn handle_duo_start<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    proof: Proof,
-    body: Body,
-) -> Result<Json<DuoStartResponse>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    let request: StepChallengeRequest = body.json()?;
-    let challenge = decode("challenge", &request.challenge)?;
-    let client = client_kind(request.client.as_deref())?;
-    limit_second_step(&api, proof.ip, &challenge, api.now())?;
-    let auth_url = step(&api, &runtime)
-        .duo_url(&challenge, &proof.jkt, client)
-        .await?;
-    Ok(Json(DuoStartResponse { auth_url }))
-}
-
 /// The answer to a second step, for tokens. A wrong code counts against the account (5 in 15
 /// minutes, then doubling delays), whichever challenge or address it comes from.
 async fn answer<S, P, K, R>(
@@ -262,7 +205,6 @@ where
 {
     let request: StepCodeRequest = body.json()?;
     let challenge = decode("challenge", &request.challenge)?;
-    let client = client_kind(request.client.as_deref())?;
     let now = api.now();
     limit_second_step(api, proof.ip, &challenge, now)?;
     let step = step(api, runtime);
@@ -277,7 +219,6 @@ where
             method,
             code: request.code,
             jkt: proof.jkt,
-            client: client.to_owned(),
         })
         .await;
     attempts::settle_second_step(api, user, &finished).await;
@@ -302,38 +243,6 @@ where
     R: ChallengeRepo + Clone + 'static,
 {
     answer(&api, &runtime, proof, body, TwoFactorMethod::Email).await
-}
-
-/// `POST /kem/v1/auth/two-factor/yubikey`.
-async fn handle_yubikey<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    proof: Proof,
-    body: Body,
-) -> Result<Json<TokenResponse>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    answer(&api, &runtime, proof, body, TwoFactorMethod::YubiKey).await
-}
-
-/// `POST /kem/v1/auth/two-factor/duo`.
-async fn handle_duo<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    proof: Proof,
-    body: Body,
-) -> Result<Json<TokenResponse>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    answer(&api, &runtime, proof, body, TwoFactorMethod::Duo).await
 }
 
 /// `POST /kem/v1/auth/two-factor/recovery`: the account's recovery code as the second step. It
@@ -377,8 +286,10 @@ where
 {
     let user = authed.actor.user;
     let now = api.now();
-    guard(&api.limits.sign_in, &ip_key(authed.ip), now)?;
-    guard(&api.limits.sign_in, &format!("two-step-list:{user}"), now)?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    guard(&api.limits.proof, &ip_key(authed.ip), now)?;
+    guard(&api.limits.proof, &format!("two-step-list:{user}"), now)?;
     let mut methods: Vec<TwoStepMethodEntry> = TwoFactorRepo::list(&api.store, user)
         .await
         .map_err(AppError::from)?
@@ -427,61 +338,14 @@ pub(crate) struct EmailConfirmRequest {
     pub(crate) proof: Option<FreshProof>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct YubikeySetRequest {
-    /// One OTP per key (or, for a key already checked, its 12-character public id); at most five.
-    pub(crate) otps: Vec<String>,
-    /// Whether the keys are read over NFC.
-    #[serde(default)]
-    pub(crate) nfc: bool,
-    /// A fresh proof, as a removal takes: needed when another second step is on already.
-    pub(crate) proof: Option<FreshProof>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DuoSetRequest {
-    /// The account's own Duo integration; leave out all three to use the server's.
-    pub(crate) host: Option<String>,
-    pub(crate) client_id: Option<String>,
-    pub(crate) client_secret: Option<String>,
-    /// A fresh proof, as a removal takes: needed when another second step is on already.
-    pub(crate) proof: Option<FreshProof>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct YubikeyShown {
-    /// The public ids of the registered keys.
-    pub(crate) keys: Vec<String>,
-    pub(crate) nfc: bool,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct DuoShown {
-    /// `own` for the account's keys, `server` for the server's integration.
-    pub(crate) integration: &'static str,
-    /// The Duo host, when the account uses its own keys.
-    pub(crate) host: Option<String>,
-}
-
-/// What the account has set up beyond the list: never a secret. The address, the public ids of
-/// YubiKeys and the host of a Duo integration.
+/// What the account has set up beyond the list: never a secret. The address codes go to.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TwoStepSetupResponse {
     /// The address codes go to, when the method is on.
     pub(crate) email: Option<String>,
-    pub(crate) yubikey: Option<YubikeyShown>,
-    pub(crate) duo: Option<DuoShown>,
     /// Whether this server can mail a code.
     pub(crate) email_offered: bool,
-    /// Whether this server can check a YubiKey OTP.
-    pub(crate) yubikey_offered: bool,
-    /// Whether this server has a Duo integration an account can use without keys of its own.
-    pub(crate) duo_server_keys: bool,
 }
 
 fn two_step_of<S, P, K, R>(api: &Api<S, P, K>, runtime: &TwoStepRuntime<R>) -> TwoStep<S, P, P, R>
@@ -495,8 +359,7 @@ where
 }
 
 /// Replacing a method that is on is removing it (with a fresh proof) and then adding it, so
-/// asking for it again is refused (409): a stolen session can't swap a Duo integration, a YubiKey
-/// id or an address for ones it controls.
+/// asking for it again is refused (409): a stolen session can't swap an address for ones it controls.
 async fn refuse_if_on<S, P, K>(
     api: &Api<S, P, K>,
     user: kemlock_domain::UserId,
@@ -541,12 +404,14 @@ const PROOF_NEEDED: &str = "a fresh proof is needed to add a second step beside 
 
 /// What lets a method be turned on. With no method on, a session alone may add the first step.
 /// With one or more on, the request must carry a fresh proof, the one a removal takes (a mailed
-/// code, a current code of the authenticator app, or the recovery code), so a stolen session
+/// code, a current code of the authenticator app, the recovery code, a security key's answer or the
+/// master password), so a stolen session
 /// can't add a step it controls beside the owner's. `own`, when it is on, is refused first (409).
 ///
 /// Call it after the request is checked and last before the change: a proof is spent here.
 pub(crate) async fn require_proof_to_add<S, P, K, R>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     own: Option<TwoFactorMethod>,
@@ -568,7 +433,7 @@ where
     let proof = proof
         .filter(|p| !p.is_blank())
         .ok_or(AppError::Invalid(PROOF_NEEDED))?;
-    require_proof(api, steps, user, proof).await
+    require_proof(api, authed, steps, user, proof).await
 }
 
 /// How a route on the main router checks a mailed proof: [`two_step_router`] registers the store of
@@ -576,6 +441,7 @@ where
 pub(crate) trait MailedProof: std::fmt::Debug + Send + Sync {
     fn check(
         &self,
+        authed: Authed,
         user: kemlock_domain::UserId,
         proof: FreshProof,
         recovery: bool,
@@ -637,6 +503,56 @@ where
     }
 }
 
+/// Checks the master password as a proof: the end of a fresh OPAQUE login, as erasing the account
+/// takes it. The login state is spent and a wrong password counts against the account, from this
+/// address, like a wrong sign-in does. It is a proof only while no second step is on: with one on,
+/// a session and a guessed or phished password must not be enough to take a step off, so the step
+/// itself (or a mailed code) proves it, and this refusal spends nothing.
+async fn check_password<S, P, K>(
+    api: &Api<S, P, K>,
+    authed: &Authed,
+    user: kemlock_domain::UserId,
+    proof: &crate::dto::PasswordProof,
+) -> Result<(), Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    if !methods_on(api, user).await?.is_empty() {
+        return Err(AppError::Invalid(
+            "with a second step on, prove it with that step or a mailed code, not the password",
+        )
+        .into());
+    }
+    let account = api
+        .store
+        .by_id(user)
+        .await
+        .map_err(AppError::from)?
+        .ok_or(AppError::Unauthorized)?;
+    super::reauth::reauthenticate(
+        api,
+        authed,
+        &account,
+        &proof.password.login_state,
+        &proof.password.finalization,
+    )
+    .await
+}
+
+/// For a route that asks the password beside a proof of the second step: the password can't be
+/// that proof, or the second step would prove nothing.
+pub(crate) fn refuse_password_proof(proof: &FreshProof) -> Result<(), Problem> {
+    if matches!(proof, FreshProof::Password(_)) {
+        return Err(AppError::Invalid(
+            "the password is asked already: the proof must be of the second step",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 struct Mailed<S, P, K, R> {
     api: std::sync::Weak<crate::state::Inner<S, P, K>>,
     challenges: R,
@@ -657,6 +573,7 @@ where
 {
     fn check(
         &self,
+        authed: Authed,
         user: kemlock_domain::UserId,
         proof: FreshProof,
         recovery: bool,
@@ -666,7 +583,7 @@ where
                 return Err(AppError::Unauthorized.into());
             };
             let steps = proof_steps(&api, self.challenges.clone());
-            check_proof(&api, &steps, user, &proof, recovery).await
+            check_proof(&api, &authed, &steps, user, &proof, recovery).await
         })
     }
 }
@@ -676,6 +593,7 @@ where
 /// recovery code, when `recovery`) proves it.
 pub(crate) async fn require_proof_via_api<S, P, K>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     user: kemlock_domain::UserId,
     proof: &FreshProof,
     recovery: bool,
@@ -686,11 +604,14 @@ where
     K: TokenSigner + Clone + 'static,
 {
     if let Some(mailed) = api.proofs.get() {
-        return mailed.check(user, proof.clone(), recovery).await;
+        return mailed
+            .check(authed.clone(), user, proof.clone(), recovery)
+            .await;
     }
     let proof = match proof {
         FreshProof::Code(code) => code.as_str(),
         FreshProof::Assertion(assertion) => return check_assertion(api, user, assertion).await,
+        FreshProof::Password(password) => return check_password(api, authed, user, password).await,
     };
     // Reserved before the code is looked at; only a right code gives the attempt back.
     attempts::reserve_step_up(api, user, api.now()).await?;
@@ -704,6 +625,7 @@ where
 /// [`require_proof_to_add`] for the authenticator app, which is confirmed on the main router.
 pub(crate) async fn require_proof_to_add_via_api<S, P, K>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     user: kemlock_domain::UserId,
     own: Option<TwoFactorMethod>,
     proof: Option<&FreshProof>,
@@ -723,12 +645,14 @@ where
     let proof = proof
         .filter(|p| !p.is_blank())
         .ok_or(AppError::Invalid(PROOF_NEEDED))?;
-    require_proof_via_api(api, user, proof, true).await
+    require_proof_via_api(api, authed, user, proof, true).await
 }
 
-/// Showing the recovery code takes a proof that is not the recovery code.
+/// Showing the recovery code takes a proof that is not the recovery code: a code of the
+/// authenticator app or mailed, a security key's answer, or the master password.
 pub(crate) async fn require_proof_for_recovery_code<S, P, K>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     user: kemlock_domain::UserId,
     proof: Option<&FreshProof>,
 ) -> Result<(), Problem>
@@ -740,7 +664,7 @@ where
     let proof = proof.filter(|p| !p.is_blank()).ok_or(AppError::Invalid(
         "a fresh proof is needed to show the recovery code",
     ))?;
-    require_proof_via_api(api, user, proof, false).await
+    require_proof_via_api(api, authed, user, proof, false).await
 }
 
 fn limit_setup<S, P, K>(api: &Api<S, P, K>, authed: &Authed, what: &str) -> Result<(), Problem>
@@ -765,8 +689,10 @@ where
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ProofRequest {
     /// The code that was mailed (it works once), a current code of the authenticator app, the
-    /// recovery code where the route takes it, or `{"webauthn": ...}`, the answer of a security key
-    /// or passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`.
+    /// recovery code where the route takes it, `{"webauthn": ...}`, the answer of a security key
+    /// or passkey to the options at `POST /kem/v1/account/two-factor/proof/webauthn/options`, or
+    /// `{"password": {"loginState": ..., "finalization": ...}}`, the master password as the end of
+    /// a fresh OPAQUE login.
     pub(crate) proof: FreshProof,
 }
 
@@ -797,8 +723,6 @@ where
         env: api.crypto.clone(),
         challenges,
         notices: Notices::default(),
-        yubico: Arc::new(NoYubico),
-        duo: Arc::new(NoDuo),
         settings: TwoStepSettings::default(),
     }
 }
@@ -858,6 +782,7 @@ where
 /// Checks the proof, and uses a mailed code up. A wrong proof counts against the account.
 pub(crate) async fn require_proof<S, P, K, R>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     proof: &FreshProof,
@@ -868,12 +793,13 @@ where
     K: TokenSigner + Clone + 'static,
     R: ChallengeRepo + Clone + 'static,
 {
-    check_proof(api, steps, user, proof, true).await
+    check_proof(api, authed, steps, user, proof, true).await
 }
 
 /// [`require_proof`], with the recovery code accepted or not (`recovery`).
 async fn check_proof<S, P, K, R>(
     api: &Api<S, P, K>,
+    authed: &Authed,
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     proof: &FreshProof,
@@ -888,6 +814,7 @@ where
     let code = match proof {
         FreshProof::Code(code) => code.trim(),
         FreshProof::Assertion(assertion) => return check_assertion(api, user, assertion).await,
+        FreshProof::Password(password) => return check_password(api, authed, user, password).await,
     };
     // Reserved before the code is looked at; only a right code gives the attempt back.
     attempts::reserve_step_up(api, user, api.now()).await?;
@@ -985,32 +912,21 @@ where
     K: TokenSigner + Clone + 'static,
     R: ChallengeRepo + Clone + 'static,
 {
-    limit_setup(&api, &authed, "two-step-setup")?;
+    // A read, not a credential check: it spends the proof budget, so tab returns don't use up the
+    // sign-in one.
+    let now = api.now();
+    guard(&api.limits.proof, &ip_key(authed.ip), now)?;
+    guard(
+        &api.limits.proof,
+        &format!("two-step-setup:{}", authed.actor.user),
+        now,
+    )?;
     let user = authed.actor.user;
     let steps = two_step_of(&api, &runtime);
     let email = steps.email_address(user).await?;
-    let yubikey = steps.yubikey_keys(user).await?.map(|data| YubikeyShown {
-        keys: data.keys,
-        nfc: data.nfc,
-    });
-    let duo = match steps.duo_status(user).await? {
-        DuoStatus::Global(_) => Some(DuoShown {
-            integration: "server",
-            host: None,
-        }),
-        DuoStatus::User(keys) => Some(DuoShown {
-            integration: "own",
-            host: Some(keys.host),
-        }),
-        DuoStatus::Disabled { .. } => None,
-    };
     Ok(Json(TwoStepSetupResponse {
         email,
-        yubikey,
-        duo,
-        email_offered: runtime.settings.email_enabled,
-        yubikey_offered: runtime.settings.yubico_enabled,
-        duo_server_keys: runtime.settings.duo_global.is_some(),
+        email_offered: runtime.settings.email_offered(),
     }))
 }
 
@@ -1066,6 +982,7 @@ where
         .await?;
     if let Err(refused) = require_proof_to_add(
         &api,
+        &authed,
         &steps,
         authed.actor.user,
         Some(TwoFactorMethod::Email),
@@ -1076,8 +993,11 @@ where
         steps.email_retry(authed.actor.user, &checked).await?;
         return Err(refused);
     }
+    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
     steps.email_store(authed.actor.user, checked).await?;
-    api.recovery_codes().ensure(authed.actor.user).await?;
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user, had_step)
+        .await?;
     announce_change(&api, &authed, "email", true).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1099,6 +1019,7 @@ where
     let request: ProofRequest = body.json()?;
     require_proof(
         &api,
+        &authed,
         &two_step_of(&api, &runtime),
         authed.actor.user,
         &request.proof,
@@ -1108,152 +1029,6 @@ where
         .email_disable(authed.actor.user)
         .await?;
     announce_change(&api, &authed, "email", false).await;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// `PUT /kem/v1/account/two-factor/yubikey`: the account's keys, replacing any it had.
-async fn handle_yubikey_set<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    authed: Authed,
-    body: Body,
-) -> Result<Json<YubikeyShown>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    let request: YubikeySetRequest = body.json()?;
-    limit_setup(&api, &authed, "yubikey-setup")?;
-    if request.otps.iter().all(|otp| otp.trim().is_empty()) {
-        return Err(AppError::Invalid("A key is required.").into());
-    }
-    // Yubico checks the OTPs first, then the proof is spent, then the keys are stored.
-    let steps = two_step_of(&api, &runtime);
-    let checked = steps.yubikey_check(&request.otps, request.nfc).await?;
-    require_proof_to_add(
-        &api,
-        &steps,
-        authed.actor.user,
-        Some(TwoFactorMethod::YubiKey),
-        request.proof.as_ref(),
-    )
-    .await?;
-    let data = steps.yubikey_store(authed.actor.user, checked).await?;
-    api.recovery_codes().ensure(authed.actor.user).await?;
-    announce_change(&api, &authed, "yubikey", true).await;
-    Ok(Json(YubikeyShown {
-        keys: data.keys,
-        nfc: data.nfc,
-    }))
-}
-
-/// `DELETE /kem/v1/account/two-factor/yubikey`: the method and all its keys.
-async fn handle_yubikey_off<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    authed: Authed,
-    body: Body,
-) -> Result<StatusCode, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    limit_setup(&api, &authed, "yubikey-setup")?;
-    let request: ProofRequest = body.json()?;
-    require_proof(
-        &api,
-        &two_step_of(&api, &runtime),
-        authed.actor.user,
-        &request.proof,
-    )
-    .await?;
-    two_step_of(&api, &runtime)
-        .yubikey_remove(authed.actor.user)
-        .await?;
-    announce_change(&api, &authed, "yubikey", false).await;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// `PUT /kem/v1/account/two-factor/duo`: Duo on, with the keys given (checked with Duo) or the
-/// server's.
-async fn handle_duo_set<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    authed: Authed,
-    body: Body,
-) -> Result<Json<DuoShown>, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    let request: DuoSetRequest = body.json()?;
-    limit_setup(&api, &authed, "duo-setup")?;
-    let custom = match (request.host, request.client_id, request.client_secret) {
-        (None, None, None) => None,
-        (host, ik, sk) => Some(DuoKeys {
-            host: host.unwrap_or_default(),
-            ik: ik.unwrap_or_default(),
-            sk: sk.unwrap_or_default(),
-        }),
-    };
-    // Duo checks the keys first, then the proof is spent, then the method is turned on.
-    let steps = two_step_of(&api, &runtime);
-    let plain = steps.duo_check(custom.as_ref()).await?;
-    require_proof_to_add(
-        &api,
-        &steps,
-        authed.actor.user,
-        Some(TwoFactorMethod::Duo),
-        request.proof.as_ref(),
-    )
-    .await?;
-    let status = steps.duo_store(authed.actor.user, &plain).await?;
-    api.recovery_codes().ensure(authed.actor.user).await?;
-    announce_change(&api, &authed, "duo", true).await;
-    Ok(Json(match status {
-        DuoStatus::User(keys) => DuoShown {
-            integration: "own",
-            host: Some(keys.host),
-        },
-        _ => DuoShown {
-            integration: "server",
-            host: None,
-        },
-    }))
-}
-
-/// `DELETE /kem/v1/account/two-factor/duo`.
-async fn handle_duo_off<S, P, K, R>(
-    State(api): State<Api<S, P, K>>,
-    Extension(runtime): Extension<Arc<TwoStepRuntime<R>>>,
-    authed: Authed,
-    body: Body,
-) -> Result<StatusCode, Problem>
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-    R: ChallengeRepo + Clone + 'static,
-{
-    limit_setup(&api, &authed, "duo-setup")?;
-    let request: ProofRequest = body.json()?;
-    require_proof(
-        &api,
-        &two_step_of(&api, &runtime),
-        authed.actor.user,
-        &request.proof,
-    )
-    .await?;
-    two_step_of(&api, &runtime)
-        .duo_remove(authed.actor.user)
-        .await?;
-    announce_change(&api, &authed, "duo", false).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1275,11 +1050,11 @@ where
     response
 }
 
-/// The second-step routes for emailed codes, YubiKeys and Duo. Merge the result into the main
+/// The second-step routes for emailed codes. Merge the result into the main
 /// router:
 ///
 /// ```ignore
-/// router(api.clone()).merge(two_step_router(api, TwoStepRuntime { challenges, notices, yubico, duo, settings }))
+/// router(api.clone()).merge(two_step_router(api, TwoStepRuntime { challenges, notices, settings }))
 /// ```
 pub fn two_step_router<S, P, K, R>(api: Api<S, P, K>, runtime: TwoStepRuntime<R>) -> Router
 where
@@ -1300,20 +1075,8 @@ where
             post(handle_email_send::<S, P, K, R>),
         )
         .route(
-            "/kem/v1/auth/two-factor/duo/start",
-            post(handle_duo_start::<S, P, K, R>),
-        )
-        .route(
             "/kem/v1/auth/two-factor/email",
             post(handle_email::<S, P, K, R>),
-        )
-        .route(
-            "/kem/v1/auth/two-factor/yubikey",
-            post(handle_yubikey::<S, P, K, R>),
-        )
-        .route(
-            "/kem/v1/auth/two-factor/duo",
-            post(handle_duo::<S, P, K, R>),
         )
         .route(
             "/kem/v1/auth/two-factor/recovery",
@@ -1335,14 +1098,6 @@ where
         .route(
             "/kem/v1/account/two-factor/email/confirm",
             post(handle_email_confirm::<S, P, K, R>),
-        )
-        .route(
-            "/kem/v1/account/two-factor/yubikey",
-            put(handle_yubikey_set::<S, P, K, R>).delete(handle_yubikey_off::<S, P, K, R>),
-        )
-        .route(
-            "/kem/v1/account/two-factor/duo",
-            put(handle_duo_set::<S, P, K, R>).delete(handle_duo_off::<S, P, K, R>),
         )
         .layer(Extension(Arc::new(runtime)))
         .layer(middleware::from_fn_with_state(
@@ -1370,19 +1125,6 @@ where
 fn doc_email_send() {}
 
 #[utoipa::path(
-    post, path = "/kem/v1/auth/two-factor/duo/start", tag = "auth",
-    params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
-    request_body = StepChallengeRequest,
-    responses(
-        (status = 200, description = "Where to send the person for Duo's prompt", body = DuoStartResponse),
-        (status = 400, description = "The account has no usable Duo setup, or Duo can't be reached", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Another device key", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_duo_start() {}
-
-#[utoipa::path(
     post, path = "/kem/v1/auth/two-factor/email", tag = "auth",
     params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
     request_body = StepCodeRequest,
@@ -1394,32 +1136,6 @@ fn doc_duo_start() {}
 )]
 #[allow(dead_code)]
 fn doc_email() {}
-
-#[utoipa::path(
-    post, path = "/kem/v1/auth/two-factor/yubikey", tag = "auth",
-    params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
-    request_body = StepCodeRequest,
-    responses(
-        (status = 200, description = "Signed in", body = TokenResponse),
-        (status = 401, description = "An OTP from a key that isn't registered, or Yubico didn't accept it", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 429, description = "Too many wrong OTPs", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_yubikey() {}
-
-#[utoipa::path(
-    post, path = "/kem/v1/auth/two-factor/duo", tag = "auth",
-    params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the first step")),
-    request_body = StepCodeRequest,
-    responses(
-        (status = 200, description = "Signed in", body = TokenResponse),
-        (status = 401, description = "Wrong state, or Duo didn't accept the code: a prompt is answered once", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_duo() {}
 
 #[utoipa::path(
     post, path = "/kem/v1/auth/two-factor/recovery", tag = "auth",
@@ -1450,7 +1166,7 @@ fn doc_list() {}
     get, path = "/kem/v1/account/two-step/setup", tag = "account",
     security(("dpop" = [])),
     responses(
-        (status = 200, description = "What the account set up: the address, the YubiKey ids, the Duo integration, and what the server offers", body = TwoStepSetupResponse),
+        (status = 200, description = "What the account set up: the address, and what the server offers", body = TwoStepSetupResponse),
         (status = 401, description = "No valid access token", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1505,59 +1221,25 @@ fn doc_proof_request() {}
 fn doc_email_off() {}
 
 #[utoipa::path(
-    put, path = "/kem/v1/account/two-factor/yubikey", tag = "account",
+    delete, path = "/kem/v1/account/two-factor/totp", tag = "account",
     security(("dpop" = [])),
-    request_body = YubikeySetRequest,
+    request_body = ProofRequest,
     responses(
-        (status = 200, description = "The keys, replacing any the account had", body = YubikeyShown),
-        (status = 400, description = "An OTP Yubico did not accept, Yubico is not set up, or a second step is on and the fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "The YubiKey method is on already: remove it (with a proof), then add it", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 204, description = "The authenticator app is off"),
+        (status = 400, description = "The fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "The authenticator app is not on", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
-fn doc_yubikey_set() {}
+fn doc_totp_off() {}
 
-#[utoipa::path(
-    delete, path = "/kem/v1/account/two-factor/yubikey", tag = "account",
-    security(("dpop" = [])),
-    request_body = ProofRequest,
-    responses((status = 204, description = "The method and its keys are gone"))
-)]
-#[allow(dead_code)]
-fn doc_yubikey_off() {}
-
-#[utoipa::path(
-    put, path = "/kem/v1/account/two-factor/duo", tag = "account",
-    security(("dpop" = [])),
-    request_body = DuoSetRequest,
-    responses(
-        (status = 200, description = "Duo is on", body = DuoShown),
-        (status = 400, description = "Keys Duo did not accept, no server keys to use, or a second step is on and the fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "The Duo method is on already: remove it (with a proof), then add it", body = ProblemDoc, content_type = "application/problem+json"),
-    )
-)]
-#[allow(dead_code)]
-fn doc_duo_set() {}
-
-#[utoipa::path(
-    delete, path = "/kem/v1/account/two-factor/duo", tag = "account",
-    security(("dpop" = [])),
-    request_body = ProofRequest,
-    responses((status = 204, description = "The method is off"))
-)]
-#[allow(dead_code)]
-fn doc_duo_off() {}
-
-/// The OpenAPI paths of the emailed-code, YubiKey and Duo routes, for the server to merge into
+/// The OpenAPI paths of the emailed-code routes, for the server to merge into
 /// `/kem/v1/openapi.json`.
 #[derive(Debug, OpenApi)]
 #[openapi(
     paths(
         doc_email_send,
-        doc_duo_start,
         doc_email,
-        doc_yubikey,
-        doc_duo,
         doc_recovery,
         doc_list,
         doc_setup_show,
@@ -1565,15 +1247,11 @@ fn doc_duo_off() {}
         doc_email_begin,
         doc_email_confirm,
         doc_email_off,
-        doc_yubikey_set,
-        doc_yubikey_off,
-        doc_duo_set,
-        doc_duo_off
+        doc_totp_off,
     ),
     components(schemas(
         ProblemDoc,
         StepChallengeRequest,
-        DuoStartResponse,
         StepCodeRequest,
         TwoStepMethodEntry,
         TwoStepListResponse,
@@ -1582,12 +1260,10 @@ fn doc_duo_off() {}
         ProofRequest,
         crate::dto::FreshProof,
         crate::dto::KeyAssertion,
-        YubikeyShown,
-        DuoShown,
+        crate::dto::PasswordProof,
+        crate::dto::PasswordAnswer,
         EmailBeginRequest,
         EmailConfirmRequest,
-        YubikeySetRequest,
-        DuoSetRequest
     ))
 )]
 pub struct TwoStepApiDoc;

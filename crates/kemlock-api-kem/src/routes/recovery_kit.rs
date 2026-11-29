@@ -204,6 +204,7 @@ where
     }
     require_proof(
         &api,
+        &authed,
         &proof_steps(&api, repos.0.clone()),
         authed.actor.user,
         &request.proof,
@@ -239,6 +240,7 @@ where
     }
     require_proof(
         &api,
+        &authed,
         &proof_steps(&api, repos.0.clone()),
         authed.actor.user,
         &request.proof,

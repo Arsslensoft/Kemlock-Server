@@ -375,6 +375,10 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+/* A note set straight in a card, between its rows, lines up with the rows' text. */
+.card:not(.pad) > .hint:not(.panel-body) {
+  padding: 0 20px 14px;
+}
 .lbl {
   font-size: 12px;
   font-weight: 600;

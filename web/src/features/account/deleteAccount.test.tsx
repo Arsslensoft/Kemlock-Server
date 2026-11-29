@@ -65,6 +65,22 @@ describe('DeleteAccountCard', () => {
     await user.click(confirm);
     expect(props.actions.erase).toHaveBeenCalledWith(EMAIL, 'hunter2', '123456');
   });
+
+  it('drops a security key\'s answer after a failed try', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const props = card({ secondStep: true, keyProof: vi.fn(async () => answer) });
+    vi.mocked(props.actions.erase).mockResolvedValue(false);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete my account' }));
+    await user.type(screen.getByLabelText(`Type ${EMAIL} to confirm`), EMAIL);
+    await user.type(screen.getByLabelText('Your master password'), 'hunter2');
+    await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete the account for good' }));
+    expect(props.actions.erase).toHaveBeenCalledWith(EMAIL, 'hunter2', answer);
+    expect(await screen.findByLabelText('The code from the email')).toBeInTheDocument();
+    expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete the account for good' })).toBeDisabled();
+  });
 });
 
 function deps(over: Partial<DeleteDeps['api']> = {}) {

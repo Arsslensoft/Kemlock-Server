@@ -110,7 +110,7 @@ where
         .route("/kem/v1/auth/token", post(A::<S, P, K>::handle_token))
         .route(
             "/kem/v1/account/two-factor/totp",
-            post(A::<S, P, K>::handle_totp_enrol),
+            post(A::<S, P, K>::handle_totp_enrol).delete(A::<S, P, K>::handle_totp_off),
         )
         .route(
             "/kem/v1/account/two-factor/totp/confirm",

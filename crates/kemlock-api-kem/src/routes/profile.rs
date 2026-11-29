@@ -71,7 +71,7 @@ impl From<ProfileError> for Problem {
             ),
             ProfileError::CompatibleAccount => forbidden(
                 "compatible-account",
-                "This account is shared with Bitwarden apps: change it there",
+                "This account is shared with Bitwarden apps: change it in a Bitwarden app or the Bitwarden CLI",
             ),
             ProfileError::NoPassword => {
                 forbidden("no-password", "This account has no master password")
@@ -129,10 +129,13 @@ pub(crate) struct ProfileDto {
     /// The account has a second step on: changing the master password or the address asks a fresh
     /// proof of it (a code, a security key or a passkey) beside the password.
     two_step: bool,
+    /// The server can send mail now. Without it a new sign-in address can't be checked, so
+    /// changing it is refused (409 `mail-off`).
+    mail: bool,
 }
 
 impl ProfileDto {
-    fn of(view: &ProfileView, two_step: bool) -> Self {
+    fn of(view: &ProfileView, two_step: bool, mail: bool) -> Self {
         Self {
             user_id: view.user.0,
             email: view.email.as_str().to_owned(),
@@ -142,6 +145,7 @@ impl ProfileDto {
             compatible: view.compatible,
             pending_email: view.pending_email.as_ref().map(|e| e.as_str().to_owned()),
             two_step,
+            mail,
         }
     }
 }
@@ -433,7 +437,10 @@ where
         return Ok(None);
     }
     match given.filter(|proof| !proof.is_blank()) {
-        Some(proof) => Ok(Some(proof)),
+        Some(proof) => {
+            super::two_step::refuse_password_proof(proof)?;
+            Ok(Some(proof))
+        }
         None => Err(AppError::Invalid(
             "a fresh proof of the second step is needed beside the password",
         )
@@ -457,7 +464,11 @@ where
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let view = profile(&api, &repos).show(authed.actor.user).await?;
     let two_step = second_step_on(&api, authed.actor.user).await?;
-    Ok(Json(ProfileDto::of(&view, two_step)))
+    Ok(Json(ProfileDto::of(
+        &view,
+        two_step,
+        api.hub.notices().mails(),
+    )))
 }
 
 async fn handle_rename<S, P, K, R>(
@@ -486,7 +497,11 @@ where
     )
     .await;
     let two_step = second_step_on(&api, authed.actor.user).await?;
-    Ok(Json(ProfileDto::of(&view, two_step)))
+    Ok(Json(ProfileDto::of(
+        &view,
+        two_step,
+        api.hub.notices().mails(),
+    )))
 }
 
 async fn handle_credentials_start<S, P, K, R>(
@@ -549,7 +564,7 @@ where
     // With a second step on, the password alone is not enough: a stolen session and a guessed
     // password must not change it.
     if let Some(proof) = proof {
-        require_proof_via_api(&api, user, proof, true).await?;
+        require_proof_via_api(&api, &authed, user, proof, true).await?;
     }
     let changed = credentials
         .change_password(user, new, &ticket, &authed.jkt, request.sign_out_others)
@@ -614,7 +629,7 @@ where
     )
     .await?;
     if let Some(proof) = proof {
-        require_proof_via_api(&api, user, proof, true).await?;
+        require_proof_via_api(&api, &authed, user, proof, true).await?;
     }
     let asked = changes
         .request(user, &request.email, new, &ticket, &authed.jkt)

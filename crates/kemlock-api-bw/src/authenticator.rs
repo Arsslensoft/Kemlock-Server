@@ -194,6 +194,7 @@ async fn get_authenticator<S: BwStore>(
     body: Bytes,
 ) -> JsonResult {
     let data: PasswordOrOtp = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     // The password or a mailed code; the code stays good for the calls that follow.
     crate::protected::validate(
         &app,
@@ -234,6 +235,7 @@ async fn activate_authenticator<S: BwStore>(
     body: Bytes,
 ) -> JsonResult {
     let data: EnableData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     let token = token_text(&data.token)?;
     let user = authed.user.id;
     // The token says what state the method was in when it was issued; it must still be that state,
@@ -307,6 +309,7 @@ async fn disable_authenticator<S: BwStore>(
     body: Bytes,
 ) -> EmptyResult {
     let data: DisableData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     let user = authed.user.id;
     let enabled_now = enabled_enrolment(&app, user).await?.is_some();
     validate_token(

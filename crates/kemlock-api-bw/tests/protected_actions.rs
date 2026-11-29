@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use common::{HASH, Harness};
 use kemlock_api_bw::TwoStepParts;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
-use kemlock_app::two_step::{NoDuo, NoYubico, TwoStepSettings};
+use kemlock_app::two_step::TwoStepSettings;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use time::Duration;
@@ -58,8 +58,6 @@ async fn harness(mail: bool) -> (Harness, Mailbox) {
                 ..TwoStepSettings::default()
             },
             notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-            yubico: Arc::new(NoYubico),
-            duo: Arc::new(NoDuo),
         },
         false,
     )
