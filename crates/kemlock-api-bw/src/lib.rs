@@ -49,6 +49,7 @@ mod invite_links;
 mod ip_limit;
 mod kdf_change;
 mod live;
+mod master_password;
 mod orgs;
 pub mod password;
 mod pem;

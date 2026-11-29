@@ -71,7 +71,7 @@ impl From<ProfileError> for Problem {
             ),
             ProfileError::CompatibleAccount => forbidden(
                 "compatible-account",
-                "This account is shared with Bitwarden apps: change it there",
+                "This account is shared with Bitwarden apps: change it in a Bitwarden app or the Bitwarden CLI",
             ),
             ProfileError::NoPassword => {
                 forbidden("no-password", "This account has no master password")

@@ -138,6 +138,8 @@ fn device_type_of(device: DeviceKind) -> i32 {
 
 /// Vaultwarden's `EventType` numbers for what the organization code logs.
 pub(crate) mod kind {
+    /// `EventType::UserChangedPassword`.
+    pub(crate) const USER_CHANGED_PASSWORD: i32 = 1001;
     pub(crate) const CIPHER_CREATED: i32 = 1100;
     pub(crate) const CIPHER_UPDATED: i32 = 1101;
     pub(crate) const CIPHER_DELETED: i32 = 1102;

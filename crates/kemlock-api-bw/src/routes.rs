@@ -376,6 +376,15 @@ async fn post_kdf<S: BwStore>(
     empty(crate::kdf_change::change_kdf(&app, &authed, data).await)
 }
 
+async fn post_password<S: BwStore>(
+    State(app): State<App<S>>,
+    authed: Authed,
+    body: Bytes,
+) -> EmptyResult {
+    let data: crate::master_password::ChangePasswordData = parse(&body)?;
+    empty(crate::master_password::change_password(&app, &authed, data).await)
+}
+
 async fn known_device<S: BwStore>(State(app): State<App<S>>, headers: HeaderMap) -> JsonResult {
     // The email comes as unpadded base64url in `X-Request-Email`; padding some clients add is dropped.
     let email = header_text(&headers, "x-request-email")
@@ -777,6 +786,7 @@ pub fn router<S: BwStore>(app: App<S>) -> Router {
         .route("/api/accounts/api-key", post(post_api_key::<S>))
         .route("/api/accounts/rotate-api-key", post(rotate_api_key::<S>))
         .route("/api/accounts/kdf", post(post_kdf::<S>))
+        .route("/api/accounts/password", post(post_password::<S>))
         .route(
             "/api/accounts/key-management/user-key-id",
             post(post_user_key_id::<S>),

@@ -47,11 +47,11 @@
   "profile.pw.changed": "Your master password is changed.",
   "profile.pw.changedOthers": "Your master password is changed, and your other devices are signed out.",
   "profile.pw.none": "This account has no master password. It opens with a trusted device, a passkey or a Recovery Kit.",
-  "profile.pw.compatible": "This account is shared with Bitwarden apps, which hold its master password. Change it in one of them.",
+  "profile.pw.compatible": "This account is shared with Bitwarden apps, which hold its master password. Change it in a Bitwarden app or the Bitwarden CLI, then sign in to the Kemlock app again.",
 
   "profile.error.wrong": "That is not your current master password.",
   "profile.error.sso": "Your identity provider owns your name and email. Change them there.",
-  "profile.error.compatible": "This account is shared with Bitwarden apps. Change this in one of them.",
+  "profile.error.compatible": "This account is shared with Bitwarden apps. Change this in a Bitwarden app or the Bitwarden CLI.",
   "profile.error.noPassword": "This account has no master password to check, so this can't be done here.",
   "profile.error.mailOff": "This server sends no email, so an address can't be confirmed. Ask the admin.",
   "profile.error.mailFailed": "We could not send the link. Try again in a moment.",

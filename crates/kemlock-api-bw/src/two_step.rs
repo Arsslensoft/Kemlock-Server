@@ -174,6 +174,7 @@ async fn get_recover<S: BwStore>(
     body: Bytes,
 ) -> JsonResult {
     let data: PasswordData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     crate::protected::validate(
         &app,
         &authed,
@@ -186,6 +187,9 @@ async fn get_recover<S: BwStore>(
         .show(authed.user.id)
         .await
         .map_err(failed)?;
+    if code.is_some() {
+        crate::protected::record_recovery_code_read(&app, &authed).await;
+    }
     Ok(Json(json!({"code": code, "object": "twoFactorRecover"})))
 }
 
@@ -198,6 +202,7 @@ async fn get_email<S: BwStore>(
     body: Bytes,
 ) -> JsonResult {
     let data: PasswordData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     // The password or a mailed one-time code, which stays good for the calls that follow.
     crate::protected::validate(
         &app,
@@ -232,6 +237,7 @@ async fn send_email<S: BwStore>(
     body: Bytes,
 ) -> JsonResult {
     let data: SendEmailData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     check_token(&app, &authed, &data.user_verification_token)?;
     steps(&app)
         .email_begin(authed.user.id, &data.email)
@@ -255,6 +261,7 @@ async fn activate_email<S: BwStore>(
     body: Bytes,
 ) -> JsonResult {
     let data: EmailData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     check_token(&app, &authed, &data.user_verification_token)?;
     steps(&app)
         .email_confirm(authed.user.id, &data.email, &data.token)
@@ -271,6 +278,7 @@ async fn disable_email<S: BwStore>(
     body: Bytes,
 ) -> Result<axum::http::StatusCode, BwError> {
     let data: TokenData = parse(&body)?;
+    crate::protected::refuse_if_kemlock_guarded(&app, &authed).await?;
     check_token(&app, &authed, &data.user_verification_token)?;
     steps(&app)
         .email_disable(authed.user.id)

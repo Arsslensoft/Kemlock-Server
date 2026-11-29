@@ -8,6 +8,12 @@
 //! apps stay signed in) and its root key are untouched, and the app signs in again through OPAQUE
 //! on `/kem/v1`.
 //!
+//! The same exchange enrols again after the Bitwarden master password was changed: that change
+//! drops the account's OPAQUE record and the root-key wrap made under it (the record would still
+//! prove the old password), and leaves the keys the account published, which are sealed under the
+//! root key and so still open. Such an account has no record, so `start` and `finish` take it; the
+//! keys it holds stay as they are, and only the record, the KDF settings and the wrap are new.
+//!
 //! The hash alone proves the password, not the second step. An account with a two-step method
 //! therefore also needs a code at `finish`, or anyone who guessed the password could replace the
 //! account's published keys. The code is an authenticator app's current code or the account's
@@ -159,7 +165,8 @@ where
     /// Checks the Bitwarden hash and answers OPAQUE's first registration message. An unknown
     /// email, an account that isn't Compatible and a wrong hash all answer `Unauthorized`, so the
     /// route can't be used to find accounts; a right hash on an account that has enrolled already
-    /// is `Duplicate`.
+    /// is `Duplicate`. An account that has keys but no record (its password was changed through the
+    /// Bitwarden API) enrols again.
     pub async fn start(&self, input: EnrolStartInput) -> Result<EnrolStarted, AppError> {
         if input.master_password_hash.is_empty()
             || input.master_password_hash.len() > MAX_PASSWORD_HASH_LEN
@@ -176,7 +183,7 @@ where
         ) {
             return Err(AppError::Unauthorized);
         }
-        if user.opaque_record.is_some() || !user.public_bundle.is_empty() {
+        if user.opaque_record.is_some() {
             return Err(AppError::Duplicate);
         }
         let response = self
@@ -200,7 +207,10 @@ where
     }
 
     /// Stores the OPAQUE record and the account's keys, after the same checks a registration
-    /// makes. The account's mode, security stamp and Bitwarden record stay as they were.
+    /// makes. The account's mode, security stamp and Bitwarden record stay as they were. An
+    /// account that has keys already (it enrolled before and its record was dropped) keeps them:
+    /// the upload is checked, and its record, KDF settings and root-key wrap are taken, but not
+    /// its bundle, signature, sealed private keys or key version.
     pub async fn finish(&self, input: EnrolFinishInput) -> Result<UserId, AppError> {
         let ticket = self.open_ticket(&input.ticket)?;
         let now = self.env.now();
@@ -215,7 +225,7 @@ where
         if user.mode != AccountMode::Compatible || self.accounts.get(user.id).await?.is_none() {
             return Err(AppError::Unauthorized);
         }
-        if user.opaque_record.is_some() || !user.public_bundle.is_empty() {
+        if user.opaque_record.is_some() {
             return Err(AppError::Duplicate);
         }
         check_keys(&RegisterInput {
@@ -236,13 +246,16 @@ where
         self.require_second_step(user.id, input.two_factor_code.as_deref())
             .await?;
 
+        let first_keys = user.public_bundle.is_empty();
         user.opaque_record = Some(record);
         user.kdf = input.kdf;
         user.wrapped_root_key = input.wrapped_root_key;
-        user.public_bundle = input.public_bundle;
-        user.bundle_signature = input.bundle_signature;
-        user.sealed_private_keys = input.sealed_private_keys;
-        user.key_version = crate::register::FIRST_KEY_VERSION;
+        if first_keys {
+            user.public_bundle = input.public_bundle;
+            user.bundle_signature = input.bundle_signature;
+            user.sealed_private_keys = input.sealed_private_keys;
+            user.key_version = crate::register::FIRST_KEY_VERSION;
+        }
         user.updated_at = now;
         self.users.update(&user).await?;
 

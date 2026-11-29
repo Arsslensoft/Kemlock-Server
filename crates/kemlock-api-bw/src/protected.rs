@@ -18,6 +18,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::routing::post;
+use kemlock_app::ports::{Event, EventLog, TwoFactorRepo};
 use kemlock_app::two_step::ProtectedError;
 use serde::Deserialize;
 
@@ -65,6 +66,51 @@ pub(crate) async fn validate<S: BwStore>(
             .await
             .map_err(failed),
         _ => Err(BwError::msg("No validation provided")),
+    }
+}
+
+/// What a Bitwarden client is told when it manages the second steps of an account the Kemlock API
+/// guards.
+const KEMLOCK_MANAGED: &str = "Manage two-step login from the Kemlock web vault";
+
+/// Refuses the two-step management calls (reading the recovery code or a method's key, turning a
+/// method on or off) for an account that has a second step on and a Kemlock enrolment.
+///
+/// The Kemlock API's rule is that neither a stolen session nor the password alone changes second
+/// steps, and it takes the recovery code as a fresh proof. These calls take the master password
+/// hash and nothing else, so on such an account they would hand over the recovery code, or a
+/// method's secret, and with it the second steps. A Compatible account that never enrolled with
+/// the Kemlock API keeps Vaultwarden's behaviour exactly, as does one with no second step on.
+pub(crate) async fn refuse_if_kemlock_guarded<S: BwStore>(
+    app: &App<S>,
+    authed: &Authed,
+) -> BwResult<()> {
+    if !crate::account::kemlock_enrolled(&authed.user) {
+        return Ok(());
+    }
+    let on = TwoFactorRepo::list(&app.store, authed.user.id)
+        .await?
+        .iter()
+        .any(|f| f.enabled);
+    if on {
+        Err(BwError::msg(KEMLOCK_MANAGED))
+    } else {
+        Ok(())
+    }
+}
+
+/// Puts a read of the recovery code in the event log, as the Kemlock API does: the code is a proof
+/// that works without the owner's second step. A failure to record is logged, never the request's.
+pub(crate) async fn record_recovery_code_read<S: BwStore>(app: &App<S>, authed: &Authed) {
+    let event = Event {
+        actor: Some(authed.user.id),
+        device: Some(authed.device.id),
+        action: "account.recovery_code_shown",
+        target: None,
+        at: app.now(),
+    };
+    if let Err(e) = EventLog::record(&app.store, event).await {
+        tracing::warn!(error = %e, "couldn't record that the recovery code was read");
     }
 }
 

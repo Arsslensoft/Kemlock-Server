@@ -297,6 +297,6 @@ describe('changing the master password', () => {
     );
     open();
     await submit(userEvent.setup());
-    expect(await screen.findByText('This account is shared with Bitwarden apps. Change this in one of them.')).toBeInTheDocument();
+    expect(await screen.findByText('This account is shared with Bitwarden apps. Change this in a Bitwarden app or the Bitwarden CLI.')).toBeInTheDocument();
   });
 });

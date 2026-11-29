@@ -386,6 +386,23 @@ only second step was one of them signs in with its recovery code, then sets up a
 a security key (a YubiKey works as one) or emailed codes. `yubico_*` and `duo_*` values in an
 imported `config.json` are ignored.
 
+### Moved accounts: master password and two-step login
+
+A moved account is shared between Bitwarden apps and Kemlock (a Compatible account). Its master
+password is changed in a Bitwarden app or the Bitwarden CLI, through `POST /api/accounts/password` as
+in Vaultwarden; Kemlock's own web vault leaves it alone (`compatible-account`), and Bitwarden's web
+vault is not served here. The change signs the account out everywhere, the Kemlock apps included.
+If the account has already signed in to a Kemlock app, that app signs in again with the new password
+and enrols again (it asks for a second-step code if the account has one); the vault is not
+re-encrypted, since the key does not change.
+
+For a moved account that has a second step on and has signed in to a Kemlock app, a Bitwarden app can
+no longer read the recovery code, show an authenticator's key or turn a method on or off; it is told
+"Manage two-step login from the Kemlock web vault". Otherwise a stolen Bitwarden session and the
+password would be enough to take the second steps over, which the Kemlock API does not allow. Accounts
+that never signed in to a Kemlock app, and accounts with no second step on, work as in Vaultwarden.
+Reading the recovery code from a Bitwarden app is in the event log.
+
 ## Podman (Quadlet)
 
 ```bash
