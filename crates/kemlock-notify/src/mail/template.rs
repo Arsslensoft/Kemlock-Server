@@ -13,7 +13,7 @@ use kemlock_app::notices::{
     BwEmergencyInviteNotice, BwOrgInviteNotice, EmailChangeNotice, EmailChangeRequestedNotice,
     EmailChangedNotice, EmailTakenNotice, EmergencyContactRekeyedNotice, InvitationNotice,
     KeysRotatedNotice, Notice, PasswordChangedNotice, ProtectedActionNotice, RegisterVerifyNotice,
-    SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
+    RecoveryCodeShownNotice, SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
 use kemlock_domain::unlock::EmergencyKind;
@@ -371,6 +371,35 @@ fn two_step_changed(notice: &TwoStepChangedNotice, brand: &Branding) -> Rendered
     finish(notice.to.as_str(), subject, &body, brand)
 }
 
+fn recovery_code_shown(notice: &RecoveryCodeShownNotice, brand: &Branding) -> Rendered {
+    let (lead, subject) = if notice.made {
+        (
+            format!(
+                "On {}, a recovery code was made for your account and shown on a signed-in \
+                 device.",
+                when(notice.at)
+            ),
+            format!(
+                "A recovery code was made for your {} account",
+                brand.app_name
+            ),
+        )
+    } else {
+        (
+            format!(
+                "On {}, the recovery code of your account was shown on a signed-in device.",
+                when(notice.at)
+            ),
+            format!("Your {} recovery code was shown", brand.app_name),
+        )
+    };
+    let body = Body::new(&[
+        &lead,
+        "The recovery code signs in without your second step, so keep it somewhere safe. If this was you, there is nothing to do. If it wasn't, someone is signed in to your account: sign in, change your password and check your devices.",
+    ]);
+    finish(notice.to.as_str(), subject, &body, brand)
+}
+
 fn protected_action(notice: &ProtectedActionNotice, brand: &Branding) -> Rendered {
     let lead = format!("Your verification code is {}", plain(&notice.code));
     let body = Body::new(&[
@@ -639,6 +668,7 @@ pub fn render(notice: &Notice, brand: &Branding) -> Rendered {
         Notice::ProtectedAction(n) => protected_action(n, brand),
         Notice::TwoStepRecovered(n) => two_step_recovered(n, brand),
         Notice::TwoStepChanged(n) => two_step_changed(n, brand),
+        Notice::RecoveryCodeShown(n) => recovery_code_shown(n, brand),
         Notice::EmailChange(n) => email_change(n, brand),
         Notice::EmailChangeRequested(n) => email_change_requested(n, brand),
         Notice::EmailTaken(n) => email_taken(n, brand),
@@ -895,6 +925,36 @@ mod tests {
         );
         assert!(r.text.contains("Duo was turned off"), "{}", r.text);
         assert!(r.text.contains("2026-11-26 09:05 UTC"));
+    }
+
+    #[test]
+    fn a_shown_or_made_recovery_code_is_dated_and_carries_no_code() {
+        let render_for = |made| {
+            render(
+                &Notice::RecoveryCodeShown(RecoveryCodeShownNotice {
+                    to: email(),
+                    at: datetime!(2026-11-26 10:05 +01:00),
+                    made,
+                }),
+                &brand(),
+            )
+        };
+        let shown = render_for(false);
+        assert_eq!(shown.to, "ada@example.com");
+        assert_eq!(shown.subject, "Your Kemlock recovery code was shown");
+        assert!(shown.text.contains("2026-11-26 09:05 UTC"), "{}", shown.text);
+        assert!(shown.text.contains("was shown on a signed-in device"));
+        assert!(shown.html.contains("2026-11-26 09:05 UTC"));
+        let made = render_for(true);
+        assert_eq!(
+            made.subject,
+            "A recovery code was made for your Kemlock account"
+        );
+        assert!(
+            made.text.contains("was made for your account"),
+            "{}",
+            made.text
+        );
     }
 
     #[test]

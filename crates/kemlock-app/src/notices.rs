@@ -62,6 +62,17 @@ pub struct TwoStepChangedNotice {
     pub on: bool,
 }
 
+/// The recovery code of the account was shown to a signed-in device, or made because the account
+/// had none. The code works without the owner's second step, so the mail tells the owner, and a
+/// read they didn't make doesn't go unnoticed. It carries no code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryCodeShownNotice {
+    pub to: Email,
+    pub at: OffsetDateTime,
+    /// Made now (true) or shown as it was (false).
+    pub made: bool,
+}
+
 /// The one-time code of a protected action (exporting the vault, deleting the account, showing the
 /// recovery code) when the person asked for a code instead of giving the master password. Never
 /// logged.
@@ -258,6 +269,8 @@ pub enum Notice {
     TwoStepRecovered(TwoStepRecoveredNotice),
     /// A second step was turned on or off.
     TwoStepChanged(TwoStepChangedNotice),
+    /// The recovery code was shown or made.
+    RecoveryCodeShown(RecoveryCodeShownNotice),
     /// The link that confirms a new sign-in address, mailed to that address.
     EmailChange(EmailChangeNotice),
     /// A new sign-in address was asked for, mailed to the one in force.
@@ -295,6 +308,7 @@ impl Notice {
             Notice::ProtectedAction(_) => "protected-action",
             Notice::TwoStepRecovered(_) => "two-step-recovered",
             Notice::TwoStepChanged(_) => "two-step-changed",
+            Notice::RecoveryCodeShown(_) => "recovery-code-shown",
             Notice::EmailChange(_) => "email-change",
             Notice::EmailChangeRequested(_) => "email-change-requested",
             Notice::EmailTaken(_) => "email-taken",
