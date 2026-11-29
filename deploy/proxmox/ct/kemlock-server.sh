@@ -35,7 +35,9 @@ elif [[ -n "$_cs_core_commit" ]]; then
       echo "kemlock-server: could not download build.func at ${_cs_core_commit}" >&2
       exit 1
     fi
-    if ! echo "${_cs_core_sha256}  ${_cs_tmp}" | sha256sum -c --status -; then
+    # Compared by hand, not with `sha256sum -c --status`: an update runs this inside the
+    # container, and BusyBox's sha256sum (Alpine) has no --status.
+    if [[ "$(sha256sum "$_cs_tmp" | awk '{print $1}')" != "$_cs_core_sha256" ]]; then
       rm -f "$_cs_tmp"
       echo "kemlock-server: build.func at ${_cs_core_commit} does not match the pinned SHA-256; stopping" >&2
       exit 1
@@ -132,7 +134,7 @@ kemlock_stage_release() {
   msg_info "Downloading and verifying the release"
   if ! KEMLOCK_VERSION="$(/usr/local/bin/kemlock-fetch-release "$KEMLOCK_STAGE")"; then
     rm -rf "$KEMLOCK_STAGE"
-    msg_error "The release could not be downloaded or did not verify (SHA-256 or cosign signature); the running version is unchanged"
+    msg_error "The release could not be downloaded or did not verify (the reason is above); the running version is unchanged"
     exit 1
   fi
   msg_ok "Verified ${APP} ${KEMLOCK_VERSION} (SHA-256 and cosign signature checked)"

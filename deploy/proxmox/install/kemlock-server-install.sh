@@ -134,7 +134,7 @@ if ! "$cosign" verify-blob "${tmp}/${asset}" \
   --bundle "${tmp}/${asset}.sigstore.json" \
   --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
-  echo "the cosign signature of ${asset} does not verify" >&2
+  echo "the cosign signature of ${asset} does not verify, or cosign could not fetch Sigstore's trusted root: the container must reach https://tuf-repo-cdn.sigstore.dev (deploy/proxmox/README.md)" >&2
   exit 1
 fi
 mkdir -p "${tmp}/unpacked"
