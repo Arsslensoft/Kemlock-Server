@@ -42,14 +42,11 @@ An image built locally needs the licence notices first: run `tools/third-party-n
 needs `cargo-about` and the web vault's `npm ci --omit=dev`) before `docker build`, which stops
 with that hint otherwise. `--target binaries` does not need it.
 
-Two-step login keeps every method Vaultwarden has: an authenticator app, security keys (WebAuthn and
-the older U2F), emailed codes, YubiKey OTPs and Duo. A moved account keeps its setups. Emailed codes
-are offered when `SMTP_HOST` is set (`_ENABLE_EMAIL_2FA`, `EMAIL_TOKEN_SIZE`, `EMAIL_EXPIRATION_TIME`
-and `EMAIL_ATTEMPTS_LIMIT` as in Vaultwarden). YubiKeys need `YUBICO_CLIENT_ID` and
-`YUBICO_SECRET_KEY` (`YUBICO_SERVER` for another validation server), and an account that never saved
-Duo keys of its own uses `DUO_HOST`, `DUO_IKEY` and `DUO_SKEY`. These are read from the environment
-and then from `config.json` in the data folder, so a Vaultwarden data folder that was configured in
-its admin page carries them over.
+Two-step login offers an authenticator app, security keys (WebAuthn and the older U2F) and emailed
+codes. A moved account keeps its setups. Emailed codes are offered when `SMTP_HOST` is set
+(`_ENABLE_EMAIL_2FA`, `EMAIL_TOKEN_SIZE`, `EMAIL_EXPIRATION_TIME` and `EMAIL_ATTEMPTS_LIMIT` as in
+Vaultwarden). Yubico cloud OTP and Duo are not supported, and `YUBICO_*`, `DUO_*`,
+`_ENABLE_YUBICO` and `_ENABLE_DUO` do nothing. Use a YubiKey as a security key (FIDO2) instead.
 
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)
 
@@ -380,6 +377,14 @@ already holds the same accounts from a move made before these records existed, t
 them all; run the command line once with `--adopt-existing` to overwrite them on purpose (it prints
 a warning, records the ids, and from then on the console may rerun the move). The console never
 offers that.
+
+**YubiKey OTP and Duo.** Kemlock does not offer them. The Bitwarden API still answers the `yubikey`
+and `duo` routes as Vaultwarden does with neither configured (a "disabled" error) and never lists
+two-step types 2 and 3. A YubiKey or Duo setup that came with a move (or an earlier install) is kept
+in the database but can never be used: it is not listed at sign-in, on either API. An account whose
+only second step was one of them signs in with its recovery code, then sets up an authenticator app,
+a security key (a YubiKey works as one) or emailed codes. `yubico_*` and `duo_*` values in an
+imported `config.json` are ignored.
 
 ## Podman (Quadlet)
 

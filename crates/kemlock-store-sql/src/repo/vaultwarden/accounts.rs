@@ -451,8 +451,8 @@ impl Setups {
 ///   keys whose credentials the WebAuthn relying party reads (a U2F key keeps the key handle as its
 ///   credential id, which the relying party's `appid` extension answers for).
 ///
-/// The Duo integration an account without keys of its own uses, and Yubico's, are server settings
-/// (`DUO_*`, `YUBICO_*`, or `config.json`), not part of any row.
+/// Duo and YubiKey OTPs are no longer supported: their rows are kept so the data isn't lost, but
+/// are never usable, so they are not offered at sign-in.
 pub(super) async fn rebuild_two_factor(ctx: &Ctx, users: &BTreeSet<Uuid>) -> Res<()> {
     if users.is_empty() {
         return Ok(());

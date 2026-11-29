@@ -264,14 +264,10 @@ pub(crate) fn time_of_day(t: OffsetDateTime) -> String {
     )
 }
 
-/// What Vaultwarden says when an emailed code, a YubiKey or Duo doesn't check out.
-fn login_refused(method: TwoFactorMethod, error: AppError, caller: &Caller) -> BwError {
+/// What Vaultwarden says when an emailed code doesn't check out.
+fn login_refused(error: AppError, caller: &Caller) -> BwError {
     match error {
-        AppError::Unauthorized => BwError::msg(match method {
-            TwoFactorMethod::Email => format!("Token is invalid! IP: {}", caller.ip),
-            TwoFactorMethod::YubiKey => "Failed to verify Yubikey against OTP server".to_owned(),
-            _ => "Error validating duo authentication".to_owned(),
-        }),
+        AppError::Unauthorized => BwError::msg(format!("Token is invalid! IP: {}", caller.ip)),
         other => crate::two_step::failed(other),
     }
 }
@@ -394,8 +390,7 @@ impl<S: BwStore> App<S> {
 
     /// The second step's 400, with what each provider needs to be answered: the request options a
     /// security key (7) is asked to answer (a new challenge each time, which replaces the one
-    /// before it), the hidden address of an email (1), the address of Duo's prompt (2) and
-    /// whether a YubiKey reads over NFC (3).
+    /// before it), the hidden address of an email (1).
     async fn two_factor_challenge(
         &self,
         user: &User,
@@ -406,20 +401,14 @@ impl<S: BwStore> App<S> {
             return Ok(two_factor_required(usable));
         }
         let steps = crate::two_step::steps(self);
-        let client = data.client_id.as_deref().unwrap_or_default();
-        let device = data.device_identifier.as_deref().unwrap_or_default();
         let mut options = Map::new();
         for provider in usable {
             let value = match method_of_provider(*provider) {
                 Some(TwoFactorMethod::WebAuthn) => {
                     crate::webauthn::login_options(self, user.id).await?
                 }
-                Some(
-                    method @ (TwoFactorMethod::Email
-                    | TwoFactorMethod::YubiKey
-                    | TwoFactorMethod::Duo),
-                ) => steps
-                    .login_options(user, method, client, device)
+                Some(method @ TwoFactorMethod::Email) => steps
+                    .login_options(user, method)
                     .await
                     .map_err(crate::two_step::failed)?,
                 _ => Value::Null,
@@ -619,7 +608,7 @@ impl<S: BwStore> App<S> {
             return Ok(None);
         }
         // What this server can answer: an authenticator app (0), an emailed code (1) when it can
-        // mail, Duo (2) and a YubiKey (3) when their services are set up, and a security key (7)
+        // mail, and a security key (7)
         // when a WebAuthn relying party is configured. The recovery code (8) is never listed, as in
         // Vaultwarden, but is taken whatever the list says (below).
         let steps = crate::two_step::steps(self);
@@ -634,10 +623,16 @@ impl<S: BwStore> App<S> {
         usable.sort_unstable();
         // As Vaultwarden: methods are on but none can be answered here (email with the mailer off,
         // say), and the account is refused, whatever else the client sends.
-        let Some(first) = usable.first().copied() else {
-            return Err(BwError::msg(
-                "No enabled and usable two factor providers are available for this account",
-            ));
+        // The recovery code (8) is still taken then: it is the way in for an account whose only
+        // methods are ones this server can't answer, such as a YubiKey row kept from before.
+        let first = match (usable.first().copied(), data.two_factor_provider) {
+            (Some(first), _) => first,
+            (None, Some(8)) => 8,
+            (None, _) => {
+                return Err(BwError::msg(
+                    "No enabled and usable two factor providers are available for this account",
+                ));
+            }
         };
         let selected = data.two_factor_provider.unwrap_or(first);
         if ![5, 8].contains(&selected) && !usable.contains(&selected) {
@@ -734,19 +729,11 @@ impl<S: BwStore> App<S> {
                     })?;
                 self.recovered(user, data, caller, now).await;
             }
-            1..=3 => {
-                let method = method_of_provider(selected)
-                    .ok_or_else(|| BwError::msg("Invalid two factor provider"))?;
+            1 => {
                 steps
-                    .verify_login(
-                        user,
-                        method,
-                        code,
-                        data.client_id.as_deref().unwrap_or_default(),
-                        data.device_identifier.as_deref().unwrap_or_default(),
-                    )
+                    .verify_login(user, TwoFactorMethod::Email, code)
                     .await
-                    .map_err(|e| login_refused(method, e, caller))?;
+                    .map_err(|e| login_refused(e, caller))?;
             }
             _ => return Err(BwError::msg("Invalid two factor provider")),
         }

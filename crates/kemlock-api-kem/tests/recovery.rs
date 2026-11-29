@@ -14,12 +14,11 @@ use common::{
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{TwoStepRuntime, two_step_router};
 use kemlock_app::notices::Notices;
-use kemlock_app::two_step::{NoDuo, NoYubico, TwoStepSettings};
+use kemlock_app::two_step::TwoStepSettings;
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use time::Duration;
 
@@ -38,8 +37,6 @@ fn rig() -> Rig {
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: Notices::logging(),
-        yubico: Arc::new(NoYubico),
-        duo: Arc::new(NoDuo),
         settings: TwoStepSettings::default(),
     };
     let router = app

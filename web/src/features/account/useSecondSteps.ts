@@ -79,12 +79,6 @@ export function useSecondSteps(hasRecoveryCode: boolean | undefined, totpOn = fa
       emailConfirm: (address, code, proof) =>
         change(async () => stepsApi.emailConfirm(address, code, proof === undefined ? undefined : await wire(proof))),
       emailOff: (proof) => change(async () => stepsApi.emailOff(await wire(proof))),
-      yubikeySet: (otps, nfc, proof) =>
-        change(async () => stepsApi.yubikeySet(otps, nfc, proof === undefined ? undefined : await wire(proof))),
-      yubikeyOff: (proof) => change(async () => stepsApi.yubikeyOff(await wire(proof))),
-      duoSet: (input, proof) =>
-        change(async () => stepsApi.duoSet(input, proof === undefined ? undefined : await wire(proof))),
-      duoOff: (proof) => change(async () => stepsApi.duoOff(await wire(proof))),
       showRecoveryCode: async (proof) => {
         const code = await run(async () => stepsApi.recoveryCode(await wire(proof)));
         // The server makes the code first when the account has none: the list says it has one now.

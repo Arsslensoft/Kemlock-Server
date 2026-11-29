@@ -1,25 +1,23 @@
-//! Emailed codes (type 1), Duo (2) and YubiKeys (3) as Bitwarden's second step, as Vaultwarden
-//! 1.37.5 serves them, beside security keys (7, in `webauthn`) and authenticator apps (0).
+//! Emailed codes (type 1) as Bitwarden's second step, as Vaultwarden 1.37.5 serves them, beside
+//! security keys (7, in `webauthn`) and authenticator apps (0). Duo (2) and YubiKeys (3) are not
+//! supported: their routes answer as Vaultwarden does with no Duo integration and no Yubico keys,
+//! and types 2 and 3 are never listed.
 //!
 //! - `GET /api/two-factor` lists the account's usable providers.
 //! - Recovery code: `POST /api/two-factor/get-recover` shows it; every method's setup makes it.
 //! - Email: `POST /api/two-factor/get-email`, `send-email`, `PUT .../email` (which takes the code
 //!   that was mailed), `DELETE .../email`; and `POST /api/two-factor/send-email-login`, which the
 //!   web vault calls at sign-in to have the code mailed.
-//! - Duo: `POST .../get-duo`, `POST`/`PUT .../duo`, `DELETE .../duo`.
-//! - YubiKey: `POST .../get-yubikey`, `POST`/`PUT .../yubikey`, `DELETE .../yubikey`.
+//! - Duo and YubiKey, as stubs: `POST .../get-duo`, `POST`/`PUT .../duo`, `POST .../get-yubikey`
+//!   and `POST`/`PUT .../yubikey` refuse; `DELETE` of either clears a row left from before.
 //!
 //! The `get-*` calls check the master password (or a mailed one-time code) and hand out a
 //! `userVerificationToken` that the calls after stand in for it. Their answers are Vaultwarden's,
-//! quirks included: Duo's keys are shown as `<global_secret>` or hidden but four characters, and
-//! an account with no keys of its own that could use the server's is shown a note to leave the
-//! fields alone.
+//! quirks included.
 //!
 //! At sign-in the 400 that asks for a second step carries, under `TwoFactorProviders2`, the hidden
-//! address of an email (`Email`), whether a YubiKey reads over NFC (`Nfc`) and the address of Duo's
-//! prompt (`AuthUrl`); the answer is the `twoFactorToken` of that provider (a Duo answer is
-//! `<code>|<state>`). The use cases are `kemlock_app::two_step::TwoStep`, the same the Kemlock API
-//! runs.
+//! address of an email (`Email`); the answer is the `twoFactorToken` of that provider. The use
+//! cases are `kemlock_app::two_step::TwoStep`, the same the Kemlock API runs.
 
 use crate::app::{App, Authed, BwStore};
 use crate::error::{BwError, BwResult};
@@ -33,16 +31,9 @@ use axum::routing::{get, post, put};
 use kemlock_app::error::AppError;
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::{TwoFactorMethod, TwoFactorRepo};
-use kemlock_app::two_step::{
-    Duo, DuoKeys, DuoStatus, GLOBAL_KEYS_MARK, NoDuo, NoYubico, RecoveryCodes, TwoStep,
-    TwoStepSettings, Yubico, YubikeyData, provider_type,
-};
+use kemlock_app::two_step::{RecoveryCodes, TwoStep, TwoStepSettings, provider_type};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
-
-/// What the web vault shows in place of the global Duo keys' fields when an account could use them.
-const DISABLED_MESSAGE: &str = "<To use the global Duo keys, please leave these fields untouched>";
 
 /// The second steps beyond an authenticator app and a security key, as the Bitwarden API is given
 /// them: whether each is offered, and the services they call.
@@ -51,18 +42,14 @@ pub struct TwoStepParts {
     pub settings: TwoStepSettings,
     /// Sends the emailed codes.
     pub notices: Notices,
-    pub yubico: Arc<dyn Yubico>,
-    pub duo: Arc<dyn Duo>,
 }
 
 impl Default for TwoStepParts {
-    /// Nothing offered: no mail, no Yubico, no Duo.
+    /// Nothing offered: no mail.
     fn default() -> Self {
         TwoStepParts {
             settings: TwoStepSettings::default(),
             notices: Notices::logging(),
-            yubico: Arc::new(NoYubico),
-            duo: Arc::new(NoDuo),
         }
     }
 }
@@ -85,8 +72,6 @@ pub(crate) fn steps<S: BwStore>(app: &App<S>) -> Steps<'_, S> {
         env: EnvPlatform(app.env.clone()),
         challenges: app.store.clone(),
         notices: app.two_step.notices.clone(),
-        yubico: app.two_step.yubico.clone(),
-        duo: app.two_step.duo.clone(),
         settings: app.two_step.settings.clone(),
     }
 }
@@ -159,6 +144,9 @@ async fn list<S: BwStore>(State(app): State<App<S>>, authed: Authed) -> JsonResu
         .iter()
         .filter(|f| match f.method {
             TwoFactorMethod::WebAuthn => app.webauthn.is_some(),
+            // Legacy rows: Vaultwarden with no Duo integration and no Yubico keys never lists
+            // types 2 and 3.
+            TwoFactorMethod::YubiKey | TwoFactorMethod::Duo => false,
             _ => steps.usable(f) || !f.enabled,
         })
         .map(|f| (provider_type(f.method), f.enabled))
@@ -293,35 +281,10 @@ async fn disable_email<S: BwStore>(
 
 // --- Duo -------------------------------------------------------------------------------------
 
-/// The fields the web vault shows for an account's Duo setup, and whether the method is on.
-fn duo_shown(status: &DuoStatus) -> (bool, Option<DuoKeys>) {
-    let mark = |text: &str| DuoKeys {
-        host: text.to_owned(),
-        ik: text.to_owned(),
-        sk: text.to_owned(),
-    };
-    match status {
-        DuoStatus::Global(_) => (true, Some(mark(GLOBAL_KEYS_MARK))),
-        DuoStatus::User(keys) => (true, Some(keys.obscured())),
-        DuoStatus::Disabled {
-            global_available: true,
-        } => (false, Some(mark(DISABLED_MESSAGE))),
-        DuoStatus::Disabled {
-            global_available: false,
-        } => (false, None),
-    }
-}
+/// What the web vault shows in place of the global Duo keys' fields when an account could use them.
+const DISABLED_MESSAGE: &str = "<To use the global Duo keys, please leave these fields untouched>";
 
-fn duo_json(enabled: bool, shown: Option<&DuoKeys>) -> Value {
-    json!({
-        "enabled": enabled,
-        "host": shown.map(|k| k.host.as_str()),
-        "clientSecret": shown.map(|k| k.sk.as_str()),
-        "clientId": shown.map(|k| k.ik.as_str()),
-    })
-}
-
-/// `POST /api/two-factor/get-duo`.
+/// `POST /api/two-factor/get-duo`: as Vaultwarden answers with no Duo integration and none saved.
 async fn get_duo<S: BwStore>(State(app): State<App<S>>, authed: Authed, body: Bytes) -> JsonResult {
     let data: PasswordData = parse(&body)?;
     // The password or a mailed one-time code, which stays good for the calls that follow.
@@ -333,13 +296,8 @@ async fn get_duo<S: BwStore>(State(app): State<App<S>>, authed: Authed, body: By
         false,
     )
     .await?;
-    let status = steps(&app)
-        .duo_status(authed.user.id)
-        .await
-        .map_err(failed)?;
-    let (enabled, shown) = duo_shown(&status);
     Ok(Json(json!({
-        "duo": duo_json(enabled, shown.as_ref()),
+        "duo": {"enabled": false, "host": null, "clientSecret": null, "clientId": null},
         "userVerificationToken": issue_token(&app, authed.user.id)?,
     })))
 }
@@ -358,8 +316,9 @@ fn untouched(text: &str) -> bool {
     text.trim().is_empty() || text == DISABLED_MESSAGE
 }
 
-/// `POST` and `PUT /api/two-factor/duo`: keys of the account's own (checked with Duo), or, with
-/// the fields left alone, the server's.
+/// `POST` and `PUT /api/two-factor/duo`: with the token checked, the refusals of a server with no
+/// Duo integration: no keys to use when the fields are left alone, and keys that can't be
+/// validated when they are given. Nothing is saved.
 async fn activate_duo<S: BwStore>(
     State(app): State<App<S>>,
     authed: Authed,
@@ -367,26 +326,14 @@ async fn activate_duo<S: BwStore>(
 ) -> JsonResult {
     let data: DuoData = parse(&body)?;
     check_token(&app, &authed, &data.user_verification_token)?;
-    let custom =
-        if untouched(&data.host) || untouched(&data.client_secret) || untouched(&data.client_id) {
-            None
-        } else {
-            Some(DuoKeys {
-                host: data.host.clone(),
-                ik: data.client_id.clone(),
-                sk: data.client_secret.clone(),
-            })
-        };
-    let status = steps(&app)
-        .duo_set(authed.user.id, custom)
-        .await
-        .map_err(failed)?;
-    ensure_recovery_code(&app, authed.user.id).await?;
-    let (_, shown) = duo_shown(&status);
-    Ok(Json(json!({"duo": duo_json(true, shown.as_ref())})))
+    if untouched(&data.host) || untouched(&data.client_secret) || untouched(&data.client_id) {
+        Err(BwError::msg("this server has no Duo keys to use"))
+    } else {
+        Err(BwError::msg("Failed to validate Duo credentials"))
+    }
 }
 
-/// `DELETE /api/two-factor/duo`.
+/// `DELETE /api/two-factor/duo`: clears a Duo row an account kept from before.
 async fn disable_duo<S: BwStore>(
     State(app): State<App<S>>,
     authed: Authed,
@@ -403,69 +350,25 @@ async fn disable_duo<S: BwStore>(
 
 // --- YubiKey ---------------------------------------------------------------------------------
 
-/// The keys as the web vault reads them: `Key1`, `Key2`, ... beside `enabled` and `nfc`.
-fn yubikey_json(keys: &[String], nfc: bool) -> Value {
-    let mut out = serde_json::Map::new();
-    for (index, key) in keys.iter().enumerate() {
-        out.insert(format!("Key{}", index + 1), Value::String(key.clone()));
-    }
-    out.insert("enabled".to_owned(), Value::Bool(!keys.is_empty()));
-    out.insert("nfc".to_owned(), Value::Bool(nfc));
-    Value::Object(out)
-}
+/// What Vaultwarden answers while Yubico isn't set up.
+const YUBICO_DISABLED: &str = "Yubico support is disabled";
 
-fn yubico_on<S: BwStore>(app: &App<S>) -> BwResult<()> {
-    if app.two_step.settings.yubico_enabled {
-        Ok(())
-    } else {
-        Err(BwError::msg("Yubico support is disabled"))
-    }
-}
-
-/// `POST /api/two-factor/get-yubikey`.
-async fn get_yubikey<S: BwStore>(
-    State(app): State<App<S>>,
-    authed: Authed,
-    body: Bytes,
-) -> JsonResult {
-    yubico_on(&app)?;
-    let data: PasswordData = parse(&body)?;
-    // The password or a mailed one-time code, which stays good for the calls that follow.
-    crate::protected::validate(
-        &app,
-        &authed,
-        data.master_password_hash.as_deref(),
-        data.otp.as_deref(),
-        false,
-    )
-    .await?;
-    let keys = steps(&app)
-        .yubikey_keys(authed.user.id)
-        .await
-        .map_err(failed)?;
-    let shown = match keys {
-        Some(YubikeyData { keys, nfc }) => yubikey_json(&keys, nfc),
-        None => json!({"enabled": false}),
-    };
-    Ok(Json(json!({
-        "yubiKey": shown,
-        "userVerificationToken": issue_token(&app, authed.user.id)?,
-    })))
+/// `POST /api/two-factor/get-yubikey`: Vaultwarden with no Yubico keys refuses before anything.
+async fn get_yubikey() -> JsonResult {
+    Err(BwError::msg(YUBICO_DISABLED))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct YubikeyForm {
-    key1: Option<String>,
-    key2: Option<String>,
-    key3: Option<String>,
-    key4: Option<String>,
-    key5: Option<String>,
-    nfc: bool,
+    /// Required, as Vaultwarden's form has it; never used.
+    #[serde(rename = "nfc")]
+    _nfc: bool,
     user_verification_token: String,
 }
 
-/// `POST` and `PUT /api/two-factor/yubikey`: registers the keys that made these OTPs.
+/// `POST` and `PUT /api/two-factor/yubikey`: with the token checked, the answer is the refusal of
+/// a server with no Yubico keys. Nothing is registered.
 async fn activate_yubikey<S: BwStore>(
     State(app): State<App<S>>,
     authed: Authed,
@@ -473,22 +376,10 @@ async fn activate_yubikey<S: BwStore>(
 ) -> JsonResult {
     let data: YubikeyForm = parse(&body)?;
     check_token(&app, &authed, &data.user_verification_token)?;
-    let entries: Vec<String> = [data.key1, data.key2, data.key3, data.key4, data.key5]
-        .into_iter()
-        .flatten()
-        .filter(|k| !k.is_empty())
-        .collect();
-    let saved = steps(&app)
-        .yubikey_set(authed.user.id, &entries, data.nfc)
-        .await
-        .map_err(failed)?;
-    ensure_recovery_code(&app, authed.user.id).await?;
-    Ok(Json(
-        json!({"yubiKey": yubikey_json(&saved.keys, saved.nfc)}),
-    ))
+    Err(BwError::msg(YUBICO_DISABLED))
 }
 
-/// `DELETE /api/two-factor/yubikey`.
+/// `DELETE /api/two-factor/yubikey`: clears a YubiKey row an account kept from before.
 async fn delete_yubikeys<S: BwStore>(
     State(app): State<App<S>>,
     authed: Authed,
@@ -521,7 +412,7 @@ pub(crate) fn routes<S: BwStore>() -> Router<App<S>> {
                 .post(activate_duo::<S>)
                 .delete(disable_duo::<S>),
         )
-        .route("/api/two-factor/get-yubikey", post(get_yubikey::<S>))
+        .route("/api/two-factor/get-yubikey", post(get_yubikey))
         .route(
             "/api/two-factor/yubikey",
             put(activate_yubikey::<S>)
@@ -535,68 +426,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duo_is_shown_as_vaultwarden_shows_it() {
-        let own = DuoKeys {
-            host: "api-1234.duosecurity.com".to_owned(),
-            ik: "DIXXXXXXXXXXXXXXXXXX".to_owned(),
-            sk: "secret-secret".to_owned(),
-        };
-        let (enabled, shown) = duo_shown(&DuoStatus::User(own.clone()));
-        assert!(enabled);
-        assert_eq!(
-            duo_json(enabled, shown.as_ref()),
-            json!({
-                "enabled": true,
-                "host": "api-************",
-                "clientSecret": "secr************",
-                "clientId": "DIXX************",
-            })
-        );
-        let (enabled, shown) = duo_shown(&DuoStatus::Global(own));
-        assert_eq!(
-            duo_json(enabled, shown.as_ref()),
-            json!({
-                "enabled": true,
-                "host": "<global_secret>",
-                "clientSecret": "<global_secret>",
-                "clientId": "<global_secret>",
-            })
-        );
-        let (enabled, shown) = duo_shown(&DuoStatus::Disabled {
-            global_available: true,
-        });
-        assert!(!enabled);
-        assert_eq!(duo_json(enabled, shown.as_ref())["host"], DISABLED_MESSAGE);
-        let (enabled, shown) = duo_shown(&DuoStatus::Disabled {
-            global_available: false,
-        });
-        assert_eq!(
-            duo_json(enabled, shown.as_ref()),
-            json!({"enabled": false, "host": null, "clientSecret": null, "clientId": null})
-        );
-    }
-
-    #[test]
     fn untouched_fields_are_blank_or_the_note() {
         assert!(untouched(""));
         assert!(untouched("  "));
         assert!(untouched(DISABLED_MESSAGE));
         assert!(!untouched("api-1234.duosecurity.com"));
-    }
-
-    #[test]
-    fn yubikeys_are_listed_as_numbered_keys() {
-        assert_eq!(
-            yubikey_json(
-                &["cccccccccccc".to_owned(), "dddddddddddd".to_owned()],
-                true
-            ),
-            json!({"Key1": "cccccccccccc", "Key2": "dddddddddddd", "enabled": true, "nfc": true})
-        );
-        assert_eq!(
-            yubikey_json(&[], false),
-            json!({"enabled": false, "nfc": false})
-        );
     }
 
     #[test]

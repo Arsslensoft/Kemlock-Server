@@ -47,7 +47,7 @@ export interface SecurityViewProps {
   emergency: EmergencyCardProps;
   /** The account's passkeys; omitted where passkeys are not offered. */
   passkeys?: PasskeysCardProps | undefined;
-  /** The emailed code, YubiKeys, Duo, security keys and the recovery code; omitted, they read "Later". */
+  /** The emailed code, security keys and the recovery code; omitted, they read "Later". */
   secondSteps?: SecondStepsProps | undefined;
   /** The Recovery Kit: make, make again, remove. */
   recoveryKit?: RecoveryKitProps | undefined;
@@ -62,7 +62,7 @@ export interface SecurityViewProps {
 }
 
 /** The methods drawn as "Later" where the screen is given no way to set them up. */
-const LATER = ['yubikey', 'duo', 'email', 'recovery'] as const;
+const LATER = ['email', 'recovery'] as const;
 
 export function SecurityView({
   email,

@@ -253,7 +253,7 @@ where
     // Mail, live sync between replicas, the push relay and Bitwarden's hub (`SMTP_*`, `KEMLOCK_PUSH_*`).
     let notifications =
         notify::start(config, &|name| std::env::var(name).ok(), &store, &crypto).await?;
-    // Emailed codes, YubiKeys and Duo: Vaultwarden's settings, from the environment and config.json.
+    // Emailed codes: Vaultwarden's settings, from the environment and config.json.
     let two_step = two_step::wire(
         config,
         &|name| std::env::var(name).ok(),

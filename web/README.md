@@ -109,8 +109,8 @@ Built and wired to the server: sign-in (password, SSO, a passkey, an approval fr
 also from the unlock screen, or with 2 of the 3 pieces of a Recovery Kit) and setup (with a security key or passkey), the vault with the item
 forms for every kind (logins, notes, one-time codes, backup codes, cards, identities, SSH keys, PGP
 keys, certificates and contacts), the Trash, Sends, spaces, import and export, duplicates, health,
-devices and approvals, account security (an authenticator app, passkeys, security keys, YubiKey,
-Duo, an emailed code, the recovery code, the Recovery Kit, emergency contacts) and the admin console (users and
+devices and approvals, account security (an authenticator app, passkeys, security keys,
+an emailed code, the recovery code, the Recovery Kit, emergency contacts) and the admin console (users and
 invitations, event log, settings, SSO, migration, federation).
 
 The Send list marks an item Send with its item's kind and icon: each text Send's payload is opened in the page

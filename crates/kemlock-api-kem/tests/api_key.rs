@@ -21,7 +21,7 @@ use kemlock_api_kem::{
 use kemlock_app::bitwarden::{BwAccount, BwAccountRepo};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::StoreError;
-use kemlock_app::two_step::{NoDuo, NoYubico, TwoStepSettings};
+use kemlock_app::two_step::TwoStepSettings;
 use kemlock_domain::UserId;
 use passkey_fakes::FakePasskeys;
 use privacy_fakes::{FakePrivacy, FakeSends};
@@ -121,8 +121,6 @@ fn rig() -> Rig {
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-        yubico: Arc::new(NoYubico),
-        duo: Arc::new(NoDuo),
         // Mail is on, so a proof can be mailed.
         settings: TwoStepSettings {
             email_enabled: true,

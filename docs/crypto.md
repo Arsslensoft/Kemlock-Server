@@ -3198,8 +3198,9 @@ mounted secret. Secrets the server must read are sealed as
 aad = lp(purpose))`, with purposes such as `"opaque-setup"`, `"totp"`, `"token-signing-key"`,
 `"smtp-password"`.
 
-Secrets that belong to one account (its TOTP seed, the sealed lists and settings of its email,
-YubiKey, Duo and security-key methods, and its recovery code) are sealed under the purpose
+Secrets that belong to one account (its TOTP seed, the sealed lists and settings of its email
+and security-key methods, any stored YubiKey or Duo row that is kept but never used, and its
+recovery code) are sealed under the purpose
 `purpose ‖ ":" ‖ account id` (the id in its hyphenated lower-case form, for example
 `"totp:2f9c0d1e-…"`), so a sealed value copied into another account's row by someone who can write
 the database but doesn't hold `server.key` doesn't open there. Values stored before that was done

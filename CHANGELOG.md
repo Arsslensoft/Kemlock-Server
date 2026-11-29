@@ -10,6 +10,13 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+### Removed
+
+- YubiKey OTP (Yubico cloud) and Duo two-step methods, with `YUBICO_*`, `DUO_*`, `_ENABLE_YUBICO` and
+  `_ENABLE_DUO`. Use a YubiKey as a security key (FIDO2). Stored YubiKey and Duo rows are kept but
+  never listed or usable, on either API; an account whose only second step was one signs in with its
+  recovery code (docs/self-hosting.md, "Moving from Vaultwarden").
+
 ## [0.1.5] - 2026-11-27
 
 The fixes of two security audits of 2026-11-26 (#46). Apps must follow the client-visible changes

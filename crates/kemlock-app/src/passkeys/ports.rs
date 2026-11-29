@@ -74,7 +74,8 @@ pub enum ChallengeKind {
     SecurityKeyLogin,
     /// An address waiting for the first emailed code, before the method is on (`two_step`).
     EmailSetup,
-    /// A Duo prompt waiting for its answer (`two_step`).
+    /// Legacy: a Duo prompt waiting for its answer (Duo is no longer supported; stored values
+    /// still parse).
     DuoPrompt,
     /// A one-time code mailed for a protected action, waiting to be entered (`two_step`).
     ProtectedAction,
