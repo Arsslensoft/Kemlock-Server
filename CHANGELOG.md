@@ -10,6 +10,45 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-11-29
+
+Account security works on every server, with or without mail (#50). The Kemlock app, the browser
+extension and Amethystora Vault answer every second step this server offers from kemlock-core
+`df4261e` on.
+
+### Added
+
+- The recovery code is made and shown from the web vault's account security page
+  (`POST /kem/v1/account/two-factor/recovery-code`, with a fresh proof). It is made with the first second step, its
+  reading is in the event log as `account.recovery_code_shown`, and the account is mailed when mail
+  is set up.
+- The authenticator app can be turned off from the web vault (`DELETE /kem/v1/account/two-factor/totp`).
+- A fresh proof can be the master password (`{"password": {"loginState", "finalization"}}`, a fresh
+  OPAQUE login) while no second step is on, so an account on a server without mail can set up its
+  first step and its API key.
+- `POST /api/accounts/password` changes a Compatible account's master password through the Bitwarden
+  API. It ends every session and drops the account's OPAQUE record, so the Kemlock app enrols again.
+
+### Changed
+
+- Sign-in and the security page list only the second steps the server can answer: emailed codes
+  follow the mailer as it is now, and YubiKey OTP and Duo rows are never listed. An account whose
+  steps are all unlisted signs in with its recovery code.
+- The Bitwarden API's two-step routes refuse with "Manage two-step login from the Kemlock web vault"
+  for an account enrolled with the Kemlock API that has a second step on, so a master password hash
+  alone can no longer read the recovery code or turn a step off.
+- Enrolling a Compatible account with the Kemlock API offers the authenticator code and the recovery
+  code, and checks the upload before the recovery code is spent.
+- The account security page's reads use the `limits.proof` rate bucket.
+
+### Fixed
+
+- On a server without mail, the account security page could not make the recovery code, set up the
+  authenticator app or an API key for the Bitwarden CLI: each asked for an emailed code. It now says
+  why when the page fails to load, and the text under the recovery code is aligned.
+- The SSO end-to-end environment set the sign-in limit above the server's cap of 100, so the limit
+  silently stayed at 10.
+
 ### Removed
 
 - YubiKey OTP (Yubico cloud) and Duo two-step methods, with `YUBICO_*`, `DUO_*`, `_ENABLE_YUBICO` and
@@ -284,7 +323,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.2...v0.1.3
