@@ -134,7 +134,7 @@ pub fn mount_with_webauthn<S: BwStore>(
 }
 
 /// [`mount_with_webauthn`] with the second steps beyond an authenticator app and a security key:
-/// emailed codes (provider 1), Duo (2) and YubiKeys (3), with their settings and services. They
+/// emailed codes (provider 1) and Duo (2), with their settings and services. They
 /// are served at `/api/two-factor/...` and at the token endpoint when `two_step` offers them.
 #[allow(clippy::too_many_arguments)]
 pub fn mount_full<S: BwStore>(

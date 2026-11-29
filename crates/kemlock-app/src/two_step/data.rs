@@ -16,7 +16,8 @@ use subtle::ConstantTimeEq;
 
 /// `SecretSeal` purpose of an email setup's row.
 pub const PURPOSE_EMAIL: &str = "two-step-email";
-/// `SecretSeal` purpose of a YubiKey setup's row.
+/// `SecretSeal` purpose of a legacy YubiKey row (YubiKey OTPs are no longer supported; imports
+/// still keep the row).
 pub const PURPOSE_YUBIKEY: &str = "two-step-yubikey";
 /// `SecretSeal` purpose of a Duo setup's row.
 pub const PURPOSE_DUO: &str = "two-step-duo";
@@ -29,7 +30,7 @@ pub(crate) const PURPOSE_DUO_PROMPT: &str = "two-step-duo-prompt";
 pub const PROVIDER_EMAIL: i32 = 1;
 /// Bitwarden's number for Duo.
 pub const PROVIDER_DUO: i32 = 2;
-/// Bitwarden's number for a YubiKey.
+/// Bitwarden's number for a YubiKey (legacy: never offered).
 pub const PROVIDER_YUBIKEY: i32 = 3;
 
 /// Bitwarden's number for a method: 0 an authenticator app, 1 email, 2 Duo, 3 a YubiKey, 7 a
@@ -88,17 +89,6 @@ impl EmailData {
         self.last_token = None;
         self.attempts = 0;
     }
-}
-
-/// What a YubiKey setup keeps: Vaultwarden's `YubikeyMetadata`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct YubikeyData {
-    /// The public ids (the first 12 characters of an OTP) of the registered keys.
-    #[serde(rename = "keys", alias = "Keys")]
-    pub keys: Vec<String>,
-    /// Whether the keys are read over NFC.
-    #[serde(rename = "nfc", alias = "Nfc")]
-    pub nfc: bool,
 }
 
 /// A Duo integration: its API host and the integration key and secret.
@@ -292,14 +282,5 @@ mod tests {
         assert_eq!(data.last_token, None);
         assert_eq!(data.attempts, 2);
         assert_eq!(serde_json::to_string(&data).expect("writes"), json);
-    }
-
-    #[test]
-    fn yubikey_data_reads_both_spellings() {
-        let lower: YubikeyData =
-            serde_json::from_str(r#"{"keys":["cccccccccccc"],"nfc":true}"#).expect("reads");
-        let upper: YubikeyData =
-            serde_json::from_str(r#"{"Keys":["cccccccccccc"],"Nfc":true}"#).expect("reads");
-        assert_eq!(lower, upper);
     }
 }

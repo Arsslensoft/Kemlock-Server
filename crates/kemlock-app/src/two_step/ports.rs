@@ -3,33 +3,6 @@
 use super::data::DuoKeys;
 use crate::notices::{BoxFuture, Notices};
 
-/// Why Yubico's service didn't accept an OTP.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum YubicoError {
-    /// The service said no: a made-up, replayed or damaged OTP, or an answer it didn't sign.
-    #[error("the OTP was refused")]
-    Rejected,
-    /// The service couldn't be asked, or isn't set up.
-    #[error("Yubico's service couldn't be asked: {0}")]
-    Unavailable(String),
-}
-
-/// Checks a YubiKey OTP with Yubico's validation service (`YUBICO_CLIENT_ID`,
-/// `YUBICO_SECRET_KEY`, `YUBICO_SERVER`). Object safe, so the server holds one behind an `Arc`.
-pub trait Yubico: Send + Sync {
-    fn verify<'a>(&'a self, otp: &'a str) -> BoxFuture<'a, Result<(), YubicoError>>;
-}
-
-/// A Yubico that isn't set up: it refuses everything.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoYubico;
-
-impl Yubico for NoYubico {
-    fn verify<'a>(&'a self, _otp: &'a str) -> BoxFuture<'a, Result<(), YubicoError>> {
-        Box::pin(async { Err(YubicoError::Unavailable("Yubico isn't set up".to_owned())) })
-    }
-}
-
 /// Why Duo didn't accept a prompt or an answer.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DuoError {
@@ -122,9 +95,6 @@ pub struct TwoStepSettings {
     pub email_expiration_secs: u32,
     /// How many wrong entries a code survives (`EMAIL_ATTEMPTS_LIMIT`, 3).
     pub email_attempts_limit: u8,
-    /// Whether YubiKeys are offered: the client id and the secret key are set
-    /// (`YUBICO_CLIENT_ID`, `YUBICO_SECRET_KEY`, `_ENABLE_YUBICO`).
-    pub yubico_enabled: bool,
     /// The Duo integration every account uses unless it saved its own (`DUO_HOST`, `DUO_IKEY`,
     /// `DUO_SKEY`, `_ENABLE_DUO`); `None` when there is none.
     pub duo_global: Option<DuoKeys>,
@@ -185,7 +155,6 @@ impl Default for TwoStepSettings {
             email_token_size: 6,
             email_expiration_secs: 600,
             email_attempts_limit: 3,
-            yubico_enabled: false,
             duo_global: None,
         }
     }

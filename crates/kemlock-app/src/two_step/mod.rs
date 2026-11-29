@@ -1,7 +1,7 @@
 //! The two-step methods beyond an authenticator app and a security key: emailed codes (Bitwarden's
-//! type 1), Duo (2) and YubiKey OTPs (3), as Vaultwarden 1.37.5 has them.
+//! type 1) and Duo (2), as Vaultwarden 1.37.5 has them.
 //!
-//! Each is one `two_factor` row (method `email`, `duo` or `yubikey`) whose data is Vaultwarden's
+//! Each is one `two_factor` row (method `email` or `duo`) whose data is Vaultwarden's
 //! own JSON sealed under `server.key` ([`data`]), so a setup moved from Vaultwarden works as it
 //! did. [`TwoStep`] is the use case both APIs share: setting a method up and taking it off, and
 //! checking its code at sign-in. [`TwoStepSignIn`] is the Kemlock API's second step with them.
@@ -10,11 +10,13 @@
 //!   sender (so through the mailer), lives `EMAIL_EXPIRATION_TIME` seconds and survives
 //!   `EMAIL_ATTEMPTS_LIMIT` wrong entries. A new address is confirmed with a first code before
 //!   the method is on.
-//! - **YubiKey**: the account keeps the public ids of up to five keys; an OTP is checked
-//!   against Yubico's service ([`Yubico`]).
 //! - **Duo**: the Universal Prompt (OIDC). The person is sent to Duo's address and comes back
 //!   with a code and a state, which Duo's token endpoint trades for the result ([`Duo`]). An
 //!   account uses the integration keys it saved, or the server's.
+//!
+//! YubiKey OTPs (Bitwarden's type 3, checked with Yubico's cloud) are not supported: a YubiKey
+//! works as a security key. A `yubikey` row an account kept from before is never usable, so it is
+//! never offered at sign-in; [`TwoStep::yubikey_remove`] clears it.
 
 mod data;
 mod duo;
@@ -27,15 +29,12 @@ mod yubikey;
 
 pub use data::{
     DuoKeys, EmailData, GLOBAL_KEYS_MARK, PROVIDER_DUO, PROVIDER_EMAIL, PROVIDER_YUBIKEY,
-    PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, YubikeyData, method_of_provider, obscure_email,
-    provider_type,
+    PURPOSE_DUO, PURPOSE_EMAIL, method_of_provider, obscure_email, provider_type,
 };
 pub use duo::DuoStatus;
 use duo::duo_usable_with;
 pub use email::EmailChecked;
-pub use ports::{
-    Duo, DuoError, DuoPrompt, MailReady, NoDuo, NoYubico, TwoStepSettings, Yubico, YubicoError,
-};
+pub use ports::{Duo, DuoError, DuoPrompt, MailReady, NoDuo, TwoStepSettings};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
 pub use recovery::{
     PURPOSE_LEGACY_RECOVERY, PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code,
@@ -51,7 +50,7 @@ use kemlock_domain::User;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// The emailed-code, YubiKey and Duo methods over their ports.
+/// The emailed-code and Duo methods over their ports.
 pub struct TwoStep<F, S, E, C> {
     pub two_factor: F,
     pub seal: S,
@@ -60,7 +59,6 @@ pub struct TwoStep<F, S, E, C> {
     pub challenges: C,
     /// Sends the emailed codes.
     pub notices: Notices,
-    pub yubico: Arc<dyn Yubico>,
     pub duo: Arc<dyn Duo>,
     pub settings: TwoStepSettings,
 }
@@ -92,8 +90,7 @@ where
     }
 
     /// What the 400 that asks for a second step carries under `TwoFactorProviders2` for this
-    /// method: the address (hidden) of an email, whether a YubiKey reads over NFC, the address of
-    /// Duo's prompt; `null` for the rest.
+    /// method: the address (hidden) of an email, the address of Duo's prompt; `null` for the rest.
     pub async fn login_options(
         &self,
         user: &User,
@@ -109,22 +106,17 @@ where
                     .ok_or(AppError::Invalid("no email address is set up"))?;
                 Ok(json!({ "Email": obscure_email(&address) }))
             }
-            TwoFactorMethod::YubiKey => {
-                let data = self
-                    .yubikey_keys(user.id)
-                    .await?
-                    .ok_or(AppError::Invalid("no YubiKey is registered"))?;
-                Ok(json!({ "Nfc": data.nfc }))
-            }
             TwoFactorMethod::Duo => {
                 let url = self.duo_start(user, client, device).await?;
                 Ok(json!({ "AuthUrl": url }))
             }
-            TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn => Ok(Value::Null),
+            TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn | TwoFactorMethod::YubiKey => {
+                Ok(Value::Null)
+            }
         }
     }
 
-    /// Checks the code of an emailed code, a YubiKey or Duo. `device` is the client's device
+    /// Checks the code of an emailed code or Duo. `device` is the client's device
     /// identifier and `client` its kind, which Duo binds its prompt to. Wrong is `Unauthorized`.
     pub async fn verify_login(
         &self,
@@ -136,11 +128,11 @@ where
     ) -> Result<(), AppError> {
         match method {
             TwoFactorMethod::Email => self.email_verify(user.id, code).await,
-            TwoFactorMethod::YubiKey => self.yubikey_verify(user.id, code).await,
             TwoFactorMethod::Duo => self.duo_verify(user, client, device, code).await,
             TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn => Err(AppError::Invalid(
                 "this method is answered at its own endpoint",
             )),
+            TwoFactorMethod::YubiKey => Err(AppError::Invalid("YubiKey OTPs are not supported")),
         }
     }
 }
@@ -158,14 +150,15 @@ pub fn usable_with<S: SecretSeal>(
     match factor.method {
         TwoFactorMethod::Totp | TwoFactorMethod::WebAuthn => true,
         TwoFactorMethod::Email => settings.email_offered(),
-        TwoFactorMethod::YubiKey => settings.yubico_enabled,
+        // Legacy: YubiKey OTPs aren't checked any more, so a row that is left is never usable.
+        TwoFactorMethod::YubiKey => false,
         TwoFactorMethod::Duo => duo_usable_with(settings, seal, factor),
     }
 }
 
 /// How the Kemlock API's sign-in, SSO and enrolment use cases tell the second step they ask for:
 /// only the methods this server can answer are listed, so a client is never offered an emailed
-/// code the server can't mail, or a YubiKey or Duo it has no service for. The account still owes a
+/// code the server can't mail, or a Duo it has no service for. The account still owes a
 /// second step while any method is on, listed or not: with none listed, the recovery code is the
 /// way in.
 #[derive(Clone, Debug, Default)]
@@ -191,7 +184,7 @@ impl StepFilter {
         rows.iter()
             .filter(|row| match &self.settings {
                 Some(settings) => usable_with(settings, seal, row),
-                None => row.enabled,
+                None => row.enabled && row.method != TwoFactorMethod::YubiKey,
             })
             .map(|row| row.method)
             .collect()

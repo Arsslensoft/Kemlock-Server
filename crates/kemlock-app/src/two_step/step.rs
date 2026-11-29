@@ -1,4 +1,4 @@
-//! An emailed code, a YubiKey OTP or Duo as the second step of a Kemlock sign-in.
+//! An emailed code or Duo as the second step of a Kemlock sign-in.
 //!
 //! The first step (OPAQUE, or an identity provider) ended in a sealed two-step challenge that names
 //! the account, the device and the DPoP key. Here that challenge asks for an emailed code or a
@@ -33,9 +33,9 @@ pub struct TwoStepSignIn<U, F, S, E, C, D, T, K, V> {
 #[derive(Clone, Debug)]
 pub struct TwoStepInput {
     pub challenge: Vec<u8>,
-    /// `Email`, `YubiKey` or `Duo`.
+    /// `Email` or `Duo`.
     pub method: TwoFactorMethod,
-    /// The emailed code, the YubiKey OTP, or what Duo's redirect brought back (`<code>|<state>`).
+    /// The emailed code, or what Duo's redirect brought back (`<code>|<state>`).
     pub code: String,
     /// The thumbprint of the DPoP key that signed this request; must be the one that passed the
     /// password.
@@ -127,7 +127,7 @@ where
     pub async fn verify(&self, input: TwoStepInput) -> Result<TokenPair, AppError> {
         if !matches!(
             input.method,
-            TwoFactorMethod::Email | TwoFactorMethod::YubiKey | TwoFactorMethod::Duo
+            TwoFactorMethod::Email | TwoFactorMethod::Duo
         ) {
             return Err(AppError::Invalid(
                 "this method is answered at its own endpoint",

@@ -736,7 +736,9 @@ pub enum TwoFactorMethod {
     WebAuthn,
     /// A code sent to an email address, as Bitwarden's type 1.
     Email,
-    /// A YubiKey OTP checked with Yubico's API, as Bitwarden's type 3.
+    /// Legacy: a YubiKey OTP checked with Yubico's API, as Bitwarden's type 3. No longer supported
+    /// (a YubiKey works as a security key), but the value stays so stored rows still parse; it is
+    /// never offered at sign-in.
     YubiKey,
     /// Duo's Universal Prompt, as Bitwarden's type 2.
     Duo,

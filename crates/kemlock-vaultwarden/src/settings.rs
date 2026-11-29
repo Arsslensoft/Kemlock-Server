@@ -24,7 +24,6 @@ pub const SECRET_SETTINGS: &[&str] = &[
     "push_installation_id",
     "push_installation_key",
     "sso_client_secret",
-    "yubico_secret_key",
     "duo_skey",
     "smtp_password",
 ];
@@ -43,6 +42,11 @@ pub const IGNORED_SETTINGS: &[&str] = &[
     "reload_templates",
     "use_syslog",
     "log_file",
+    // YubiKey OTPs (Yubico's cloud) are not supported: a YubiKey works as a security key.
+    "yubico_client_id",
+    "yubico_secret_key",
+    "yubico_server",
+    "_enable_yubico",
 ];
 
 /// The settings of a `config.json` that are carried over: genuine Vaultwarden setting names whose

@@ -329,7 +329,7 @@ where
                 }
             }
             // These have their own calls: a security key answers a challenge of its own
-            // (`SecurityKeyStep`), and an emailed code, a YubiKey OTP or Duo need the mailer or
+            // (`SecurityKeyStep`), and an emailed code or Duo need the mailer or
             // an outside service (`TwoStepSignIn`).
             TwoFactorMethod::WebAuthn
             | TwoFactorMethod::Email

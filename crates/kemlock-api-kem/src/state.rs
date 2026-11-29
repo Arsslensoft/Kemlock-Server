@@ -266,7 +266,7 @@ pub struct Inner<S, P, K> {
     /// `passkeys_router`, which holds the relying party and the stored keys. Unset, no such proof
     /// is accepted.
     pub(crate) assertions: std::sync::OnceLock<Arc<dyn crate::routes::two_step::AssertionChecker>>,
-    /// The settings of the second-step methods (whether this server can mail, has Yubico or Duo),
+    /// The settings of the second-step methods (whether this server can mail or has Duo),
     /// which decide the methods a password or single sign-on sign-in lists. Set once by the
     /// server (`set_two_step_settings`); unset, every method that is on is listed.
     pub(crate) two_step_settings: std::sync::OnceLock<TwoStepSettings>,

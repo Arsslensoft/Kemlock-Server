@@ -1,9 +1,9 @@
-//! The second steps beyond an authenticator app and a security key, wired: emailed codes, YubiKey
-//! OTPs and Duo, for both APIs.
+//! The second steps beyond an authenticator app and a security key, wired: emailed codes and Duo,
+//! for both APIs.
 //!
 //! The settings are Vaultwarden's, read from the environment first and then from `config.json` in
 //! the data folder (the file Vaultwarden's admin page writes, so a server moved with its data folder
-//! keeps its Duo and Yubico setup; its names are the lower-case ones):
+//! keeps its Duo setup; its names are the lower-case ones):
 //!
 //! | setting | default |
 //! |---|---|
@@ -11,19 +11,21 @@
 //! | `EMAIL_TOKEN_SIZE` | 6 (at least 6) |
 //! | `EMAIL_EXPIRATION_TIME` | 600 seconds |
 //! | `EMAIL_ATTEMPTS_LIMIT` | 3 |
-//! | `_ENABLE_YUBICO` | on; needs `YUBICO_CLIENT_ID` and `YUBICO_SECRET_KEY` (`YUBICO_SERVER` is the verify endpoint, Yubico's by default) |
 //! | `_ENABLE_DUO` | on; the global integration needs `DUO_HOST`, `DUO_IKEY` and `DUO_SKEY` |
 //!
 //! An account that saved Duo keys of its own uses those; one moved from Vaultwarden without any uses
 //! the global ones.
+//!
+//! YubiKey OTPs (`YUBICO_*`) are not supported: a YubiKey works as a security key, and those
+//! settings are ignored.
 
 use crate::app::RunError;
 use crate::config::Config;
 use kemlock_api_bw::TwoStepParts;
 use kemlock_api_kem::TwoStepRuntime;
 use kemlock_app::notices::Notices;
-use kemlock_app::two_step::{Duo, DuoKeys, MailReady, NoYubico, TwoStepSettings, Yubico};
-use kemlock_identity::{DuoClient, YubicoClient};
+use kemlock_app::two_step::{Duo, DuoKeys, MailReady, TwoStepSettings};
+use kemlock_identity::DuoClient;
 use kemlock_notify::mail::SmtpConfig;
 use kemlock_store_sql::SqlStore;
 use serde_json::{Map, Value};
@@ -120,9 +122,6 @@ pub fn settings_from(
         // Codes are off now but may come on with the mailer: they get the shortest size allowed.
         email_token_size = MIN_TOKEN_SIZE;
     }
-    let yubico_enabled = flag(get, "_ENABLE_YUBICO")?.unwrap_or(true)
-        && get("YUBICO_CLIENT_ID").is_some()
-        && get("YUBICO_SECRET_KEY").is_some();
     let duo_global = if flag(get, "_ENABLE_DUO")?.unwrap_or(true) {
         match (get("DUO_HOST"), get("DUO_IKEY"), get("DUO_SKEY")) {
             (Some(host), Some(ik), Some(sk)) => Some(DuoKeys { host, ik, sk }),
@@ -137,7 +136,6 @@ pub fn settings_from(
         email_token_size,
         email_expiration_secs: number(get, "EMAIL_EXPIRATION_TIME", 600u32)?,
         email_attempts_limit: number(get, "EMAIL_ATTEMPTS_LIMIT", 3u8)?,
-        yubico_enabled,
         duo_global,
         email_mail: kemlock_app::two_step::MailReady::default(),
     })
@@ -147,7 +145,6 @@ pub fn settings_from(
 pub struct TwoStepWiring {
     pub settings: TwoStepSettings,
     pub notices: Notices,
-    pub yubico: Arc<dyn Yubico>,
     pub duo: Arc<dyn Duo>,
 }
 
@@ -165,7 +162,6 @@ impl TwoStepWiring {
         TwoStepParts {
             settings: self.settings.clone(),
             notices: self.notices.clone(),
-            yubico: self.yubico.clone(),
             duo: self.duo.clone(),
         }
     }
@@ -175,7 +171,6 @@ impl TwoStepWiring {
         TwoStepRuntime {
             challenges: store,
             notices: self.notices.clone(),
-            yubico: self.yubico.clone(),
             duo: self.duo.clone(),
             settings: self.settings.clone(),
         }
@@ -198,22 +193,6 @@ pub fn wire(
     // What the live mailer says, asked at each use by everything holding a copy of the settings.
     settings.email_mail = MailReady::of(&notices);
 
-    let yubico: Arc<dyn Yubico> = if settings.yubico_enabled {
-        match YubicoClient::new(
-            &get("YUBICO_CLIENT_ID").unwrap_or_default(),
-            &get("YUBICO_SECRET_KEY").unwrap_or_default(),
-            get("YUBICO_SERVER").as_deref(),
-        ) {
-            Ok(client) => Arc::new(client),
-            Err(why) => {
-                tracing::warn!(%why, "YubiKeys are off: Yubico isn't set up correctly");
-                settings.yubico_enabled = false;
-                Arc::new(NoYubico)
-            }
-        }
-    } else {
-        Arc::new(NoYubico)
-    };
     let duo = DuoClient::new(&config.domain)
         .map_err(|e| RunError::Config(format!("DOMAIN (Duo): {e}")))?;
     if settings.email_enabled {
@@ -222,7 +201,6 @@ pub fn wire(
     Ok(TwoStepWiring {
         settings,
         notices,
-        yubico,
         duo: Arc::new(duo),
     })
 }
@@ -311,32 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn yubikeys_need_both_halves_of_the_yubico_account() {
-        let id = ("YUBICO_CLIENT_ID", "12345");
-        let key = ("YUBICO_SECRET_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAA=");
-        assert!(
-            !settings_from(&lookup(&[id]), false)
-                .expect("valid")
-                .yubico_enabled
-        );
-        assert!(
-            !settings_from(&lookup(&[key]), false)
-                .expect("valid")
-                .yubico_enabled
-        );
-        assert!(
-            settings_from(&lookup(&[id, key]), false)
-                .expect("valid")
-                .yubico_enabled
-        );
-        assert!(
-            !settings_from(&lookup(&[id, key, ("_ENABLE_YUBICO", "false")]), false)
-                .expect("valid")
-                .yubico_enabled
-        );
-    }
-
-    #[test]
     fn the_global_duo_integration_needs_all_three_parts() {
         let host = ("DUO_HOST", "api-1234.duosecurity.com");
         let ik = ("DUO_IKEY", "DIXXXXXXXXXXXXXXXXXX");
@@ -371,8 +323,8 @@ mod tests {
             "duo_skey": "file-secret",
             "email_token_size": 8,
             "_enable_email_2fa": true,
-            "yubico_client_id": 12345,
-            "yubico_secret_key": ""
+            "email_expiration_time": 900,
+            "duo_proxy": ""
         }) {
             Value::Object(map) => map,
             other => panic!("an object, got {other}"),
@@ -389,9 +341,9 @@ mod tests {
         assert_eq!(settings.email_token_size, 8);
         assert!(settings.email_enabled);
         // A number is read as text; an empty string is no value at all.
-        assert_eq!(get("YUBICO_CLIENT_ID").as_deref(), Some("12345"));
-        assert_eq!(get("YUBICO_SECRET_KEY"), None);
-        assert!(!settings.yubico_enabled);
+        assert_eq!(get("EMAIL_EXPIRATION_TIME").as_deref(), Some("900"));
+        assert_eq!(get("DUO_PROXY"), None);
+        assert_eq!(settings.email_expiration_secs, 900);
     }
 
     #[test]
