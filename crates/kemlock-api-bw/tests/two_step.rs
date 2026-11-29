@@ -1,5 +1,7 @@
-//! Emailed codes, Duo and YubiKeys on the Bitwarden API: the setup routes the web vault calls, the
-//! second step's 400 and the answers to it, with a pretend mail sender, Yubico and Duo.
+//! Emailed codes on the Bitwarden API: the setup routes the web vault calls, the second step's 400
+//! and the answers to it, with a pretend mail sender; and Duo and YubiKeys, which are no longer
+//! supported: their routes answer as Vaultwarden with no Duo integration and no Yubico keys, and
+//! a row an account kept from before is never listed nor offered.
 
 mod common;
 
@@ -9,10 +11,7 @@ use common::{HASH, Harness, SERVER_KEY};
 use kemlock_api_bw::TwoStepParts;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{TwoFactor, TwoFactorMethod, TwoFactorRepo};
-use kemlock_app::two_step::{
-    Duo, DuoError, DuoKeys, DuoPrompt, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY,
-    TwoStepSettings, Yubico, YubicoError,
-};
+use kemlock_app::two_step::{PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, TwoStepSettings};
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::UserId;
 use serde_json::{Value, json};
@@ -54,132 +53,29 @@ impl Mailbox {
     }
 }
 
-#[derive(Clone, Default)]
-struct FakeYubico(Arc<Mutex<Vec<String>>>);
-
-impl Yubico for FakeYubico {
-    fn verify<'a>(&'a self, otp: &'a str) -> BoxFuture<'a, Result<(), YubicoError>> {
-        Box::pin(async move {
-            if self.0.lock().expect("the lock").iter().any(|o| o == otp) {
-                Ok(())
-            } else {
-                Err(YubicoError::Rejected)
-            }
-        })
-    }
-}
-
-/// A prompt as Duo was asked to start it: the username, the device, the state and the host.
-type Started = (String, String, String, String);
-
-#[derive(Clone, Default)]
-struct FakeDuo(Arc<Mutex<Vec<Started>>>);
-
-impl FakeDuo {
-    fn last(&self) -> Started {
-        self.0
-            .lock()
-            .expect("the lock")
-            .last()
-            .cloned()
-            .expect("a prompt was started")
-    }
-}
-
-impl Duo for FakeDuo {
-    fn check_keys<'a>(&'a self, keys: &'a DuoKeys) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async move {
-            if keys.host.contains("bad") {
-                Err(DuoError::Rejected)
-            } else {
-                Ok(())
-            }
-        })
-    }
-
-    fn auth_url<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-    ) -> BoxFuture<'a, Result<String, DuoError>> {
-        Box::pin(async move {
-            self.0.lock().expect("the lock").push((
-                prompt.username.to_owned(),
-                prompt.device.to_owned(),
-                prompt.state.to_owned(),
-                prompt.keys.host.clone(),
-            ));
-            Ok(format!(
-                "https://{}/oauth/v1/authorize?state={}",
-                prompt.keys.host, prompt.state
-            ))
-        })
-    }
-
-    fn verify<'a>(
-        &'a self,
-        prompt: &'a DuoPrompt<'a>,
-        code: &'a str,
-    ) -> BoxFuture<'a, Result<(), DuoError>> {
-        Box::pin(async move {
-            let known = self
-                .0
-                .lock()
-                .expect("the lock")
-                .iter()
-                .any(|p| p.0 == prompt.username && p.1 == prompt.device && p.2 == prompt.state);
-            if known && code == "duo-says-yes" {
-                Ok(())
-            } else {
-                Err(DuoError::Rejected)
-            }
-        })
-    }
-}
-
-fn global_duo() -> DuoKeys {
-    DuoKeys {
-        host: "api-global.duosecurity.com".to_owned(),
-        ik: "DIGLOBALGLOBALGLOBAL".to_owned(),
-        sk: "global-secret-key".to_owned(),
-    }
-}
-
 struct Fx {
     h: Harness,
     mailbox: Mailbox,
-    yubico: FakeYubico,
-    duo: FakeDuo,
 }
 
 impl Fx {
     async fn with(settings: TwoStepSettings) -> Self {
         let mailbox = Mailbox::default();
-        let yubico = FakeYubico::default();
-        let duo = FakeDuo::default();
         let h = Harness::with_two_step(
             TwoStepParts {
                 settings,
                 notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-                yubico: Arc::new(yubico.clone()),
-                duo: Arc::new(duo.clone()),
             },
             false,
         )
         .await;
-        Fx {
-            h,
-            mailbox,
-            yubico,
-            duo,
-        }
+        Fx { h, mailbox }
     }
 
-    /// A server with every method on.
+    /// A server that can mail.
     async fn new() -> Self {
         Fx::with(TwoStepSettings {
             email_enabled: true,
-            yubico_enabled: true,
-            duo_global: Some(global_duo()),
             ..TwoStepSettings::default()
         })
         .await
@@ -199,6 +95,14 @@ impl Fx {
         )
         .await
         .expect("the row is stored");
+    }
+
+    /// How many two-step rows the account has, on or off.
+    async fn rows(&self, user: UserId) -> usize {
+        TwoFactorRepo::list(&self.h.store, user)
+            .await
+            .expect("the rows are read")
+            .len()
     }
 
     async fn post(&self, token: &str, path: &str, body: Value) -> (StatusCode, Value) {
@@ -507,34 +411,54 @@ async fn a_setup_that_was_never_confirmed_is_no_second_step() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// YubiKey.
+// YubiKey: no longer supported, answered as Vaultwarden with no Yubico keys answers.
 
 #[tokio::test]
-async fn a_yubikey_is_registered_and_answers_the_second_step() {
+async fn the_yubikey_routes_answer_as_a_server_with_no_yubico_keys() {
     let fx = Fx::new().await;
-    fx.yubico.0.lock().expect("the lock").push(OTP.to_owned());
     let (token, _) = fx.h.signed_in(EMAIL).await;
 
-    let (status, body) = fx
-        .post(&token, "get-yubikey", json!({"masterPasswordHash": HASH}))
+    // The page's own call refuses before it looks at anything.
+    for body in [json!({"masterPasswordHash": HASH}), json!({"masterPasswordHash": "wrong"}), json!({})] {
+        let (status, answer) = fx.post(&token, "get-yubikey", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["message"], "Yubico support is disabled");
+    }
+
+    // The save needs the form's fields and the token the password check hands out, then refuses.
+    let (_, body) = fx
+        .post(&token, "get-email", json!({"masterPasswordHash": HASH}))
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["yubiKey"], json!({"enabled": false}));
     let verification = body["userVerificationToken"]
         .as_str()
         .expect("a token")
         .to_owned();
-
-    // An OTP Yubico doesn't know, then the real one.
+    let (status, _) = fx
+        .post(
+            &token,
+            "yubikey",
+            json!({"key1": OTP, "key2": "", "userVerificationToken": verification}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no `nfc`");
     let (status, body) = fx
         .post(
             &token,
             "yubikey",
-            json!({"key1": "eeeeeeeeeeeekhvfhkbjtkjlkhdfhjcehcbvlnbtjhgv", "key2": "", "nfc": false, "userVerificationToken": verification}),
+            json!({"key1": OTP, "key2": "", "nfc": false, "userVerificationToken": "not a token"}),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["message"], "Invalid Yubikey OTP provided");
+    assert_eq!(body["message"], "Invalid user verification token");
+    let (status, body) = fx
+        .post(
+            &token,
+            "yubikey",
+            json!({"key1": OTP, "key2": "", "nfc": false, "userVerificationToken": verification}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["message"], "Yubico support is disabled");
     let (status, body) = fx
         .h
         .json(
@@ -544,186 +468,31 @@ async fn a_yubikey_is_registered_and_answers_the_second_step() {
             Some(json!({"key1": OTP, "key2": "ffffffffffff", "nfc": true, "userVerificationToken": verification})),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"yubiKey": {"Key1": "cccccccccccc", "Key2": "ffffffffffff", "enabled": true, "nfc": true}})
-    );
-    let (_, body) = fx
-        .post(&token, "get-yubikey", json!({"masterPasswordHash": HASH}))
-        .await;
-    assert_eq!(body["yubiKey"]["Key1"], "cccccccccccc");
-    assert_eq!(body["yubiKey"]["enabled"], true);
-
-    let (status, body) = fx.first_step().await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["TwoFactorProviders"], json!(["3"]));
-    assert_eq!(body["TwoFactorProviders2"], json!({"3": {"Nfc": true}}));
-    // A key that isn't registered, a short OTP, the right one.
-    let other = OTP.replacen("cccccccccccc", "dddddddddddd", 1);
-    fx.yubico.0.lock().expect("the lock").push(other.clone());
-    for wrong in [other.as_str(), "short"] {
-        let (status, _) = fx.second_step("3", wrong).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
-    }
-    let (status, body) = fx.second_step("3", OTP).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let (status, _) =
-        fx.h.json(
-            "DELETE",
-            "/api/two-factor/yubikey",
-            Some(&token),
-            Some(json!({"userVerificationToken": verification})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = fx.first_step().await;
-    assert_eq!(status, StatusCode::OK);
-}
-
-#[tokio::test]
-async fn yubikeys_need_yubico_set_up() {
-    let fx = Fx::with(TwoStepSettings::default()).await;
-    let (token, _) = fx.h.signed_in(EMAIL).await;
-    let (status, body) = fx
-        .post(&token, "get-yubikey", json!({"masterPasswordHash": HASH}))
-        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["message"], "Yubico support is disabled");
-}
 
-#[tokio::test]
-async fn a_key_is_required_to_register_yubikeys() {
-    let fx = Fx::new().await;
-    let (token, _) = fx.h.signed_in(EMAIL).await;
-    let (_, body) = fx
-        .post(&token, "get-yubikey", json!({"masterPasswordHash": HASH}))
-        .await;
-    let verification = body["userVerificationToken"].as_str().expect("a token");
-    let (status, body) = fx
-        .post(
-            &token,
-            "yubikey",
-            json!({"nfc": false, "userVerificationToken": verification}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["message"], "A key is required.");
+    // Nothing was registered: no method, no second step.
+    let (_, listed) =
+        fx.h.json("GET", "/api/two-factor", Some(&token), None)
+            .await;
+    assert_eq!(listed["data"], json!([]));
+    let (status, _) = fx.first_step().await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 // ---------------------------------------------------------------------------------------------
-// Duo.
+// Duo: no longer supported, answered as Vaultwarden with no Duo integration answers.
 
 #[tokio::test]
-async fn duo_uses_the_servers_keys_and_answers_the_second_step() {
+async fn the_duo_routes_answer_as_a_server_with_no_duo_integration() {
     let fx = Fx::new().await;
     let (token, _) = fx.h.signed_in(EMAIL).await;
 
     let (status, body) = fx
-        .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
+        .post(&token, "get-duo", json!({"masterPasswordHash": "wrong"}))
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body["duo"],
-        json!({"enabled": false, "host": NOTE, "clientSecret": NOTE, "clientId": NOTE})
-    );
-    let verification = body["userVerificationToken"]
-        .as_str()
-        .expect("a token")
-        .to_owned();
-
-    // The fields left alone mean the global integration.
-    let (status, body) = fx
-        .post(
-            &token,
-            "duo",
-            json!({"host": NOTE, "clientSecret": NOTE, "clientId": NOTE, "userVerificationToken": verification}),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"duo": {"enabled": true, "host": "<global_secret>", "clientSecret": "<global_secret>", "clientId": "<global_secret>"}})
-    );
-
-    // Signing in asks for a prompt: the 400 carries Duo's address.
-    let (status, body) = fx.first_step().await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["TwoFactorProviders"], json!(["2"]));
-    let (username, device, state, host) = fx.duo.last();
-    assert_eq!(username, EMAIL);
-    assert_eq!(device, DEVICE);
-    assert_eq!(host, "api-global.duosecurity.com");
-    assert_eq!(
-        body["TwoFactorProviders2"],
-        json!({"2": {"AuthUrl": format!("https://api-global.duosecurity.com/oauth/v1/authorize?state={state}")}})
-    );
-    // Duo's answer is `<code>|<state>`.
-    let (status, body) = fx.second_step("2", "duo-says-yes|another-state").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["message"], "Error validating duo authentication");
-    // That used the prompt up: the 400 above did not start another, so ask again.
-    let (status, _) = fx.first_step().await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (_, _, state, _) = fx.duo.last();
-    let (status, body) = fx.second_step("2", &format!("duo-says-yes|{state}")).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-}
-
-#[tokio::test]
-async fn an_account_saves_its_own_duo_keys_after_duo_checks_them() {
-    let fx = Fx::new().await;
-    let (token, _) = fx.h.signed_in(EMAIL).await;
-    let (_, body) = fx
-        .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
-        .await;
-    let verification = body["userVerificationToken"]
-        .as_str()
-        .expect("a token")
-        .to_owned();
-    let own = |host: &str| json!({"host": host, "clientSecret": "own-secret-key", "clientId": "DIOWNOWNOWNOWNOWNOWN", "userVerificationToken": verification});
-    let (status, body) = fx.post(&token, "duo", own("api-bad.duosecurity.com")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["message"], "Failed to validate Duo credentials");
-    let (status, body) =
-        fx.h.json(
-            "PUT",
-            "/api/two-factor/duo",
-            Some(&token),
-            Some(own("api-own.duosecurity.com")),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body,
-        json!({"duo": {"enabled": true, "host": "api-************", "clientSecret": "own-************", "clientId": "DIOW************"}})
-    );
-    let (_, body) = fx
-        .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
-        .await;
-    assert_eq!(body["duo"]["enabled"], true);
-    assert_eq!(body["duo"]["host"], "api-************");
-
-    let (status, _) =
-        fx.h.json(
-            "DELETE",
-            "/api/two-factor/duo",
-            Some(&token),
-            Some(json!({"userVerificationToken": verification})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, body) = fx
-        .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
-        .await;
-    assert_eq!(body["duo"]["enabled"], false);
-}
-
-#[tokio::test]
-async fn duo_without_keys_anywhere_shows_nothing() {
-    let fx = Fx::with(TwoStepSettings::default()).await;
-    let (token, _) = fx.h.signed_in(EMAIL).await;
+    assert_eq!(body["message"], "Invalid password");
     let (status, body) = fx
         .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
         .await;
@@ -732,23 +501,109 @@ async fn duo_without_keys_anywhere_shows_nothing() {
         body["duo"],
         json!({"enabled": false, "host": null, "clientSecret": null, "clientId": null})
     );
+    let verification = body["userVerificationToken"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+
+    // The token is checked first.
+    let (status, body) = fx
+        .post(
+            &token,
+            "duo",
+            json!({"host": "api-own.duosecurity.com", "clientSecret": "own-secret-key", "clientId": "DIOWNOWNOWNOWNOWNOWN", "userVerificationToken": "not a token"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["message"], "Invalid user verification token");
+
+    // Fields left alone mean the global keys, which this server has none of.
+    for (host, secret, id) in [
+        (NOTE, NOTE, NOTE),
+        ("", "own-secret-key", "DIOWNOWNOWNOWNOWNOWN"),
+        ("api-own.duosecurity.com", "  ", "DIOWNOWNOWNOWNOWNOWN"),
+        ("api-own.duosecurity.com", "own-secret-key", NOTE),
+    ] {
+        let (status, body) = fx
+            .post(
+                &token,
+                "duo",
+                json!({"host": host, "clientSecret": secret, "clientId": id, "userVerificationToken": verification}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{host}");
+        assert_eq!(body["message"], "this server has no Duo keys to use");
+    }
+    // Keys of the account's own can't be validated, whichever way they are sent.
+    let own = json!({"host": "api-own.duosecurity.com", "clientSecret": "own-secret-key", "clientId": "DIOWNOWNOWNOWNOWNOWN", "userVerificationToken": verification});
+    let (status, body) = fx.post(&token, "duo", own.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["message"], "Failed to validate Duo credentials");
+    let (status, body) = fx
+        .h
+        .json("PUT", "/api/two-factor/duo", Some(&token), Some(own))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["message"], "Failed to validate Duo credentials");
+
+    // Nothing was saved.
+    let (_, body) = fx
+        .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
+        .await;
+    assert_eq!(body["duo"]["enabled"], false);
+    let (_, listed) =
+        fx.h.json("GET", "/api/two-factor", Some(&token), None)
+            .await;
+    assert_eq!(listed["data"], json!([]));
+    let (status, _) = fx.first_step().await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_duo_or_yubikey_row_an_account_kept_can_still_be_taken_off() {
+    let fx = Fx::new().await;
+    let (token, user) = fx.h.signed_in(EMAIL).await;
+    fx.imported(
+        user,
+        TwoFactorMethod::YubiKey,
+        PURPOSE_YUBIKEY,
+        r#"{"keys":["cccccccccccc"],"nfc":false}"#,
+    )
+    .await;
+    fx.imported(user, TwoFactorMethod::Duo, PURPOSE_DUO, "").await;
+    let (_, body) = fx
+        .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
+        .await;
+    let verification = body["userVerificationToken"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    // Both rows are there and shut the account's password-only sign-in.
+    assert_eq!(fx.rows(user).await, 2);
+    assert_eq!(fx.first_step().await.0, StatusCode::BAD_REQUEST);
+
+    for path in ["yubikey", "duo"] {
+        let (status, _) =
+            fx.h.json(
+                "DELETE",
+                &format!("/api/two-factor/{path}"),
+                Some(&token),
+                Some(json!({"userVerificationToken": verification})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    assert_eq!(fx.rows(user).await, 0);
+    assert_eq!(fx.first_step().await.0, StatusCode::OK);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Accounts moved from Vaultwarden, and the providers together.
 
 #[tokio::test]
-async fn an_account_moved_with_every_method_lists_them_all_and_signs_in_with_each() {
+async fn the_list_and_the_sign_in_leave_out_a_yubikey_and_a_duo_row_the_account_kept() {
     let fx = Fx::new().await;
-    let user = fx.h.account(EMAIL, HASH).await;
-    fx.yubico.0.lock().expect("the lock").push(OTP.to_owned());
-    fx.imported(
-        user,
-        TwoFactorMethod::Email,
-        PURPOSE_EMAIL,
-        r#"{"email":"old.address@example.com","last_token":null,"token_sent":1700000000,"attempts":0}"#,
-    )
-    .await;
+    let (token, user) = fx.h.signed_in(EMAIL).await;
     fx.imported(
         user,
         TwoFactorMethod::YubiKey,
@@ -760,23 +615,40 @@ async fn an_account_moved_with_every_method_lists_them_all_and_signs_in_with_eac
     fx.imported(user, TwoFactorMethod::Duo, PURPOSE_DUO, "")
         .await;
 
-    let (status, body) = fx.first_step().await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["TwoFactorProviders"], json!(["1", "2", "3"]));
-    let options = &body["TwoFactorProviders2"];
-    assert_eq!(options["1"], json!({"Email": "ol*********@example.com"}));
-    assert_eq!(options["3"], json!({"Nfc": false}));
-    assert!(
-        options["2"]["AuthUrl"]
-            .as_str()
-            .expect("an address")
-            .starts_with("https://api-global.duosecurity.com/")
+    // Neither is listed, enabled as they are.
+    let (status, body) =
+        fx.h.json("GET", "/api/two-factor", Some(&token), None)
+            .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"data": [], "object": "list", "continuationToken": null})
     );
 
-    // The old YubiKey, then the old email address, then Duo: each answers.
-    let (status, body) = fx.second_step("3", OTP).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // With an emailed code on beside them, only that is listed and offered.
+    fx.imported(
+        user,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"old.address@example.com","last_token":null,"token_sent":1700000000,"attempts":0}"#,
+    )
+    .await;
+    let (_, body) =
+        fx.h.json("GET", "/api/two-factor", Some(&token), None)
+            .await;
+    assert_eq!(
+        body["data"],
+        json!([{"enabled": true, "type": 1, "object": "twoFactorProvider"}])
+    );
+    let (status, body) = fx.first_step().await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["TwoFactorProviders"], json!(["1"]));
+    assert_eq!(
+        body["TwoFactorProviders2"],
+        json!({"1": {"Email": "ol*********@example.com"}})
+    );
 
+    // The old email address still answers.
     fx.h.json(
         "POST",
         "/api/two-factor/send-email-login",
@@ -788,27 +660,6 @@ async fn an_account_moved_with_every_method_lists_them_all_and_signs_in_with_eac
     assert_eq!(to, "old.address@example.com");
     let (status, body) = fx.second_step("1", &code).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-
-    let (_, _) = fx.first_step().await;
-    let (_, _, state, _) = fx.duo.last();
-    let (status, body) = fx.second_step("2", &format!("duo-says-yes|{state}")).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    // The list the web vault shows has all three, in Bitwarden's order.
-    let (status, answer) = fx.second_step("3", OTP).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    let token = answer["access_token"].as_str().expect("a token").to_owned();
-    let (_, body) =
-        fx.h.json("GET", "/api/two-factor", Some(&token), None)
-            .await;
-    assert_eq!(
-        body["data"],
-        json!([
-            {"enabled": true, "type": 1, "object": "twoFactorProvider"},
-            {"enabled": true, "type": 2, "object": "twoFactorProvider"},
-            {"enabled": true, "type": 3, "object": "twoFactorProvider"},
-        ])
-    );
 }
 
 #[tokio::test]
@@ -817,20 +668,115 @@ async fn a_provider_the_account_does_not_have_is_answered_with_the_choices() {
     let user = fx.h.account(EMAIL, HASH).await;
     fx.imported(
         user,
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"old.address@example.com","last_token":null,"token_sent":1700000000,"attempts":0}"#,
+    )
+    .await;
+    let (status, body) = fx.second_step("0", "123456").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error_description"], "Two factor required.");
+    assert_eq!(body["TwoFactorProviders"], json!(["1"]));
+    // Remember (5) and recovery (8) are special: they are looked at, not offered. A provider that
+    // is not one of those and not on the account is simply asked again, Duo (2) and YubiKey (3)
+    // among them: they are never offered.
+    for provider in ["2", "3"] {
+        let (status, body) = fx.second_step(provider, "x|y").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{provider}");
+        assert_eq!(body["TwoFactorProviders"], json!(["1"]), "{provider}");
+    }
+}
+
+#[tokio::test]
+async fn an_account_with_only_a_yubikey_row_is_let_in_by_its_recovery_code_alone() {
+    let fx = Fx::new().await;
+    let (token, user) = fx.h.signed_in(EMAIL).await;
+
+    // The account got a recovery code when it had a method on: an emailed code, set up and taken
+    // off again; the code stays.
+    let (_, body) = fx
+        .post(&token, "get-email", json!({"masterPasswordHash": HASH}))
+        .await;
+    let verification = body["userVerificationToken"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    let (status, _) = fx
+        .post(
+            &token,
+            "send-email",
+            json!({"email": "mfa@example.com", "userVerificationToken": verification}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, mailed) = fx.mailbox.last();
+    let (status, body) = fx
+        .h
+        .json(
+            "PUT",
+            "/api/two-factor/email",
+            Some(&token),
+            Some(json!({"email": "mfa@example.com", "token": mailed, "userVerificationToken": verification})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, shown) = fx
+        .post(&token, "get-recover", json!({"masterPasswordHash": HASH}))
+        .await;
+    let recovery = shown["code"].as_str().expect("a code").to_owned();
+    let (status, _) =
+        fx.h.json(
+            "DELETE",
+            "/api/two-factor/email",
+            Some(&token),
+            Some(json!({"userVerificationToken": verification})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Now only a YubiKey row is left, as a move from Vaultwarden leaves it.
+    fx.imported(
+        user,
         TwoFactorMethod::YubiKey,
         PURPOSE_YUBIKEY,
         r#"{"keys":["cccccccccccc"],"nfc":false}"#,
     )
     .await;
-    let (status, body) = fx.second_step("1", "123456").await;
+    let no_providers = "No enabled and usable two factor providers are available for this account";
+    let (status, body) = fx.first_step().await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error_description"], "Two factor required.");
-    assert_eq!(body["TwoFactorProviders"], json!(["3"]));
-    // Remember (5) and recovery (8) are special: they are looked at, not offered. A provider that
-    // is not one of those and not on the account is simply asked again.
-    let (status, body) = fx.second_step("2", "x|y").await;
+    assert_eq!(body["message"], no_providers);
+    assert!(body["TwoFactorProviders"].is_null(), "{body}");
+    // A YubiKey code is no answer, nor is a provider that was never offered.
+    for provider in ["3", "2", "1"] {
+        let (status, body) = fx.second_step(provider, OTP).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{provider}");
+        assert_eq!(body["message"], no_providers, "{provider}");
+        assert!(body["access_token"].is_null(), "{provider}");
+    }
+
+    // The recovery code (8) is taken: a wrong one is refused, the right one signs in and switches
+    // the row off with the code spent.
+    let (status, body) = fx.second_step("8", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["TwoFactorProviders"], json!(["3"]));
+    assert_eq!(body["message"], "Two-step token is invalid. Try again.");
+    let (status, body) = fx.second_step("8", &recovery).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let recovered = body["access_token"].as_str().expect("a token").to_owned();
+    let (_, listed) = fx
+        .h
+        .json("GET", "/api/two-factor", Some(&recovered), None)
+        .await;
+    assert_eq!(listed["data"], json!([]));
+    assert!(
+        TwoFactorRepo::list(&fx.h.store, user)
+            .await
+            .expect("reads")
+            .is_empty(),
+        "the legacy row went with the rest"
+    );
+    let (status, _) = fx.first_step().await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
