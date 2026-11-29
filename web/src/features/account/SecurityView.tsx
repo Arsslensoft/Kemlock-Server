@@ -16,7 +16,7 @@ import { SignedWritesCard, type SignedWritesProps } from './SignedWritesCard';
 import { RecoveryKitCard, type RecoveryKitProps } from './RecoveryKitCard';
 import { RotateKeysCard, type RotateKeysProps } from './RotateKeysCard';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
-import { ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
+import { ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofHint } from './proofMail';
 import type { Described } from './errors';
 
@@ -43,7 +43,7 @@ export interface SecurityViewProps {
   onStartTotp: () => void;
   onCancelTotp: () => void;
   /** `proof` is the recovery code, given when another second step is on already. */
-  onConfirmTotp: (code: string, proof?: UiProof) => void;
+  onConfirmTotp: (code: string, proof?: UiProof) => void | Promise<boolean>;
   emergency: EmergencyCardProps;
   /** The account's passkeys; omitted where passkeys are not offered. */
   passkeys?: PasskeysCardProps | undefined;
@@ -195,10 +195,11 @@ export function SecurityView({
                     if (done) {
                       setTurningOff(false);
                       setOffProof('');
+                    } else {
+                      // A security key's answer works once, so it is not kept for another try.
+                      setOffProof(keepAfterFailure);
                     }
                   });
-                  // A proof works once, whether the change went through or not.
-                  setOffProof('');
                 }}
               >
                 {totpError ? (
@@ -274,7 +275,13 @@ export function SecurityView({
                 <CodeForm
                   label={t('twoStep.codeLabel')}
                   submitLabel={t('twoStep.submit')}
-                  onSubmit={(code) => (proofBlank(recovery) ? onConfirmTotp(code) : onConfirmTotp(code, proofValue(recovery)))}
+                  onSubmit={(code) => {
+                    const answered = proofBlank(recovery) ? onConfirmTotp(code) : onConfirmTotp(code, proofValue(recovery));
+                    // A security key's answer works once, so it is not kept for another try.
+                    void Promise.resolve(answered).then((done) => {
+                      if (done === false) setRecovery(keepAfterFailure);
+                    });
+                  }}
                   pending={busy || !totp.enrol}
                 />
                 <div className="actions">

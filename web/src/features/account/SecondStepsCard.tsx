@@ -4,7 +4,7 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
 
 /** What a change answers: true when it went through, so the panel that asked can close. */
@@ -110,6 +110,9 @@ export function SecondStepsCard({
     if (done) {
       setRemoving(null);
       setProof('');
+    } else {
+      // A security key's answer works once, so it is not kept for another try.
+      setProof(keepAfterFailure);
     }
   }
   return (
@@ -230,7 +233,11 @@ function SecurityKeysRows({
             const given = name.trim() === '' ? t('security.webauthn.defaultName') : name.trim();
             const code = proofValue(proof);
             void (!proofBlank(code) ? onAdd(given, code) : onAdd(given)).then((done) => {
-              if (!done) return;
+              if (!done) {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+                return;
+              }
               setNaming(false);
               setName('');
               setProof('');
@@ -357,6 +364,8 @@ function EmailRows({
               : onConfirm(address.trim(), code.trim());
             void answered.then((done) => {
               if (done) close();
+              // A security key's answer works once, so it is not kept for another try.
+              else setProof(keepAfterFailure);
             });
           }}
         >
@@ -428,7 +437,11 @@ function RecoveryRows({
           onSubmit={(event) => {
             event.preventDefault();
             void onShow(proofValue(proof)).then((shown) => {
-              if (shown === undefined) return;
+              if (shown === undefined) {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+                return;
+              }
               setCode(shown);
               setAsking(false);
               setProof('');

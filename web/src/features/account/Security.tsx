@@ -167,14 +167,14 @@ export default function Security() {
           });
         }}
         onCancelTotp={() => setTotp({ open: false, enrol: undefined })}
-        onConfirmTotp={(code, proof) => {
-          void totpRun
-            .run(async () => api.totpConfirm(code, proof === undefined ? undefined : await wire(proof)).then(() => true))
-            .then(async (done) => {
-              if (!done) return;
-              setTotp({ open: false, enrol: undefined });
-              await queryClient.invalidateQueries({ queryKey: ['security', 'methods'] });
-            });
+        onConfirmTotp={async (code, proof) => {
+          const done = await totpRun.run(async () =>
+            api.totpConfirm(code, proof === undefined ? undefined : await wire(proof)).then(() => true),
+          );
+          if (!done) return false;
+          setTotp({ open: false, enrol: undefined });
+          await queryClient.invalidateQueries({ queryKey: ['security', 'methods'] });
+          return true;
         }}
         passkeys={
           passkeysAvailable()

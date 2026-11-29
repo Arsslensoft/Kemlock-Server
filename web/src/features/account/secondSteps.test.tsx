@@ -13,22 +13,23 @@ const setupOff: TwoStepSetupDto = {
 
 function card(over: Partial<SecondStepsProps> = {}, mail = true) {
   const ok = () => vi.fn(async () => true);
+  const actions: SecondStepsProps['actions'] = {
+    addSecurityKey: ok(),
+    askProof: ok(),
+    removeSecurityKey: ok(),
+    emailBegin: ok(),
+    emailConfirm: ok(),
+    emailOff: ok(),
+    showRecoveryCode: vi.fn(async () => 'ABCDEFGH23456723ABCDEFGH23456723'),
+  };
   const props: SecondStepsProps = {
     setup: setupOff,
     securityKeys: [],
     securityKeysAvailable: true,
     hasRecoveryCode: false,
     busy: false,
-    actions: {
-      addSecurityKey: ok(),
-      askProof: ok(),
-      removeSecurityKey: ok(),
-      emailBegin: ok(),
-      emailConfirm: ok(),
-      emailOff: ok(),
-      showRecoveryCode: vi.fn(async () => 'ABCDEFGH23456723ABCDEFGH23456723'),
-    },
     ...over,
+    actions: { ...actions, ...over.actions },
   };
   renderWithIntl(
     <ProofMailProvider value={mail}>
@@ -227,6 +228,73 @@ describe('answering a fresh proof with a security key', () => {
     card({ setup: { ...setupOff, email: 'sam@example.co' } });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Turn off' }));
     expect(screen.queryByRole('button', { name: 'Use a security key' })).not.toBeInTheDocument();
+  });
+
+  describe('after a failed try', () => {
+    const failed = () => vi.fn(async () => false);
+
+    // The answer worked once: the code field is back, and the button waits for a new proof.
+    async function expectDropped(button: string, fields = 1) {
+      await vi.waitFor(() => expect(screen.getAllByLabelText('The code from the email')).toHaveLength(fields));
+      expect(screen.queryByText(/Security key confirmed/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: button })).toBeDisabled();
+    }
+
+    it('drops the answer of a key that was being added', async () => {
+      const addSecurityKey = failed();
+      card({
+        securityKeys: [{ id: 3, name: 'Desk key' }],
+        keyProof: vi.fn(async () => answer),
+        actions: { addSecurityKey } as SecondStepsProps['actions'],
+      });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Add a key' }));
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Register the key' }));
+      expect(addSecurityKey).toHaveBeenCalledWith(expect.any(String), answer);
+      await expectDropped('Register the key');
+    });
+
+    it('drops the answer given with the code that turns the email method on', async () => {
+      const emailConfirm = failed();
+      card({ totpOn: true, keyProof: vi.fn(async () => answer), actions: { emailConfirm } as SecondStepsProps['actions'] });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Set up' }));
+      await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
+      await user.click(screen.getByRole('button', { name: 'Send a code' }));
+      const fields = await screen.findAllByLabelText('The code from the email');
+      await user.type(fields[0] as HTMLElement, '482913');
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Turn on' }));
+      expect(emailConfirm).toHaveBeenCalledWith('sam@example.co', '482913', answer);
+      await expectDropped('Turn on', 2);
+    });
+
+    it('drops the answer that was to turn a method off', async () => {
+      const emailOff = failed();
+      card({
+        setup: { ...setupOff, email: 'sam@example.co' },
+        keyProof: vi.fn(async () => answer),
+        actions: { emailOff } as SecondStepsProps['actions'],
+      });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Turn off' }));
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Turn it off' }));
+      expect(emailOff).toHaveBeenCalledWith(answer);
+      await expectDropped('Turn it off');
+    });
+
+    it('drops the answer that was to show the recovery code', async () => {
+      const showRecoveryCode = vi.fn(async () => undefined);
+      card({ hasRecoveryCode: true, keyProof: vi.fn(async () => answer), actions: { showRecoveryCode } as SecondStepsProps['actions'] });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Show the code' }));
+      await user.click(screen.getByRole('button', { name: 'Use a security key' }));
+      await user.click(await screen.findByRole('button', { name: 'Show the code' }));
+      expect(showRecoveryCode).toHaveBeenCalledWith(answer);
+      await expectDropped('Show the code');
+    });
   });
 
   it('shows the recovery code after a key answer', async () => {
