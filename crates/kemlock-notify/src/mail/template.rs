@@ -943,11 +943,7 @@ mod tests {
         let shown = render_for(false);
         assert_eq!(shown.to, "ada@example.com");
         assert_eq!(shown.subject, "Your Kemlock recovery code was shown");
-        assert!(
-            shown.text.contains("2026-11-26 09:05 UTC"),
-            "{}",
-            shown.text
-        );
+        assert!(shown.text.contains("2026-11-26 09:05 UTC"));
         assert!(shown.text.contains("was shown on a signed-in device"));
         assert!(shown.html.contains("2026-11-26 09:05 UTC"));
         let made = render_for(true);
@@ -955,11 +951,7 @@ mod tests {
             made.subject,
             "A recovery code was made for your Kemlock account"
         );
-        assert!(
-            made.text.contains("was made for your account"),
-            "{}",
-            made.text
-        );
+        assert!(made.text.contains("was made for your account"));
     }
 
     #[test]
