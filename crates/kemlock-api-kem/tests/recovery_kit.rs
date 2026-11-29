@@ -14,7 +14,7 @@ use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::passkeys::{ChallengeKind, ChallengeRepo};
 use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::recovery_kit::RecoveryKitRepo;
-use kemlock_app::two_step::{NoDuo, NoYubico, TwoStepSettings};
+use kemlock_app::two_step::TwoStepSettings;
 use kemlock_crypto::recovery_kit::{WRAPPED_LEN, make_kit};
 use kemlock_domain::{RecoveryKit, UserId};
 use passkey_fakes::FakePasskeys;
@@ -142,8 +142,6 @@ fn rig_with(email_enabled: bool) -> Rig {
     let runtime = TwoStepRuntime {
         challenges: challenges.clone(),
         notices: Notices::with_outbox(Arc::new(mailbox.clone())),
-        yubico: Arc::new(NoYubico),
-        duo: Arc::new(NoDuo),
         settings: TwoStepSettings {
             email_enabled,
             ..TwoStepSettings::default()
