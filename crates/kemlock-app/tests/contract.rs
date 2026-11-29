@@ -774,6 +774,58 @@ async fn an_account_that_enrolled_cannot_enrol_again() {
 }
 
 #[tokio::test]
+async fn an_account_whose_record_was_dropped_enrols_again_and_keeps_its_keys() {
+    let (world, user) = compatible_world().await;
+    let (ticket, upload) = start_and_upload(&world).await;
+    enrol(&world)
+        .finish(finish_input(user, ticket, upload))
+        .await
+        .expect("enrols");
+
+    // The Bitwarden master password was changed: the record and the wrap made under the old
+    // password are gone, the keys stay.
+    let mut dropped = world.store.user(user).expect("the account");
+    let key_version = dropped.key_version;
+    dropped.opaque_record = None;
+    dropped.wrapped_root_key.clear();
+    world.store.put_user(dropped);
+
+    let new_password = [6u8; 32];
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&new_password).expect("client start");
+    let started = enrol(&world)
+        .start(start_input(BW_HASH, request))
+        .await
+        .expect("an account with no record enrols");
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &new_password, &started.response)
+            .expect("client finish");
+    let mut input = finish_input(user, started.ticket, upload);
+    input.sealed_private_keys = vec![0x44; 64];
+    input.wrapped_root_key = vec![0x66; kemlock_app::register::WRAPPED_ROOT_KEY_LEN];
+    enrol(&world).finish(input).await.expect("enrols again");
+
+    let after = world.store.user(user).expect("the account");
+    assert!(after.opaque_record.is_some());
+    assert_eq!(after.wrapped_root_key, vec![0x66; 92], "the new wrap");
+    assert_eq!(after.public_bundle, bundle(user), "the keys stay");
+    assert_eq!(after.sealed_private_keys, vec![0x22; 64], "the keys stay");
+    assert_eq!(after.key_version, key_version);
+
+    // The new password signs in, the old one no longer does.
+    assert!(
+        sign_in_with(&world, EMAIL, &new_password, device("Pixel"), JKT)
+            .await
+            .is_ok()
+    );
+    assert!(
+        sign_in_with(&world, EMAIL, &PASSWORD, device("Pixel"), JKT)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn a_ticket_is_for_one_key_and_a_few_minutes() {
     let (world, user) = compatible_world().await;
     let (ticket, upload) = start_and_upload(&world).await;
