@@ -13,7 +13,9 @@ pub enum ProfileError {
     /// The account is shared with the Bitwarden apps, whose password hash and key live in the
     /// Bitwarden account record: its password is changed through the Bitwarden API (a Bitwarden app
     /// or the CLI), which also drops the account's OPAQUE record.
-    #[error("the account is shared with Bitwarden apps: change it in a Bitwarden app or the Bitwarden CLI")]
+    #[error(
+        "the account is shared with Bitwarden apps: change it in a Bitwarden app or the Bitwarden CLI"
+    )]
     CompatibleAccount,
     /// The account signs in without a master password (single sign-on made it), so there is none
     /// to change.

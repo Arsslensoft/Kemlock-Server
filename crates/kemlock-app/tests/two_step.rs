@@ -453,7 +453,10 @@ async fn legacy_yubikey_and_duo_rows_are_never_usable_or_listed() {
     let steps = fx.steps();
     assert!(!steps.usable(&yubikey), "a YubiKey OTP row is not usable");
     assert!(!steps.usable(&duo), "a Duo row is not usable");
-    assert!(steps.usable(&email), "email is offered, so its row is usable");
+    assert!(
+        steps.usable(&email),
+        "email is offered, so its row is usable"
+    );
     assert!(steps.usable(&totp));
 
     let rows = [yubikey, duo, email, totp];

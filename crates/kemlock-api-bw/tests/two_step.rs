@@ -419,7 +419,11 @@ async fn the_yubikey_routes_answer_as_a_server_with_no_yubico_keys() {
     let (token, _) = fx.h.signed_in(EMAIL).await;
 
     // The page's own call refuses before it looks at anything.
-    for body in [json!({"masterPasswordHash": HASH}), json!({"masterPasswordHash": "wrong"}), json!({})] {
+    for body in [
+        json!({"masterPasswordHash": HASH}),
+        json!({"masterPasswordHash": "wrong"}),
+        json!({}),
+    ] {
         let (status, answer) = fx.post(&token, "get-yubikey", body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
         assert_eq!(answer["message"], "Yubico support is disabled");
@@ -539,10 +543,9 @@ async fn the_duo_routes_answer_as_a_server_with_no_duo_integration() {
     let (status, body) = fx.post(&token, "duo", own.clone()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["message"], "Failed to validate Duo credentials");
-    let (status, body) = fx
-        .h
-        .json("PUT", "/api/two-factor/duo", Some(&token), Some(own))
-        .await;
+    let (status, body) =
+        fx.h.json("PUT", "/api/two-factor/duo", Some(&token), Some(own))
+            .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["message"], "Failed to validate Duo credentials");
 
@@ -570,7 +573,8 @@ async fn a_duo_or_yubikey_row_an_account_kept_can_still_be_taken_off() {
         r#"{"keys":["cccccccccccc"],"nfc":false}"#,
     )
     .await;
-    fx.imported(user, TwoFactorMethod::Duo, PURPOSE_DUO, "").await;
+    fx.imported(user, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+        .await;
     let (_, body) = fx
         .post(&token, "get-duo", json!({"masterPasswordHash": HASH}))
         .await;
@@ -757,16 +761,17 @@ async fn an_account_with_only_a_yubikey_row_is_let_in_by_its_recovery_code_alone
 
     // The recovery code (8) is taken: a wrong one is refused, the right one signs in and switches
     // the row off with the code spent.
-    let (status, body) = fx.second_step("8", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").await;
+    let (status, body) = fx
+        .second_step("8", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["message"], "Two-step token is invalid. Try again.");
     let (status, body) = fx.second_step("8", &recovery).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let recovered = body["access_token"].as_str().expect("a token").to_owned();
-    let (_, listed) = fx
-        .h
-        .json("GET", "/api/two-factor", Some(&recovered), None)
-        .await;
+    let (_, listed) =
+        fx.h.json("GET", "/api/two-factor", Some(&recovered), None)
+            .await;
     assert_eq!(listed["data"], json!([]));
     assert!(
         TwoFactorRepo::list(&fx.h.store, user)

@@ -88,9 +88,7 @@ async fn enrol_opaque(h: &Harness, user: UserId, record: bool) {
     account.bundle_signature = vec![4; 8];
     account.sealed_private_keys = vec![5; 8];
     account.key_version = 1;
-    UserRepo::update(&h.store, &account)
-        .await
-        .expect("updates");
+    UserRepo::update(&h.store, &account).await.expect("updates");
 }
 
 async fn recovery_code(h: &Harness, token: &str) -> (StatusCode, Value) {
@@ -109,7 +107,11 @@ fn management_calls(key: &str) -> Vec<(&'static str, &'static str, Value)> {
     let verification = json!("a.verification.token");
     vec![
         ("POST", "/api/two-factor/get-recover", password.clone()),
-        ("POST", "/api/two-factor/get-authenticator", password.clone()),
+        (
+            "POST",
+            "/api/two-factor/get-authenticator",
+            password.clone(),
+        ),
         (
             "PUT",
             "/api/two-factor/authenticator",

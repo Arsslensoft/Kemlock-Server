@@ -738,12 +738,7 @@ async fn a_second_step_beside_another_needs_a_proof_and_a_method_is_not_replaced
             Some(json!({"address": "thief@example.org"})),
         )
         .await;
-    assert_eq!(
-        repoint.status,
-        StatusCode::CONFLICT,
-        "{:?}",
-        repoint.json()
-    );
+    assert_eq!(repoint.status, StatusCode::CONFLICT, "{:?}", repoint.json());
     let shown = rig.authed(&device, "GET", SETUP, token, None).await;
     assert_eq!(
         shown.json()["email"],
@@ -752,9 +747,9 @@ async fn a_second_step_beside_another_needs_a_proof_and_a_method_is_not_replaced
     );
     let listed = rig.authed(&device, "GET", LIST, token, None).await;
     assert!(
-        !listed.json()["methods"]
-            .as_array()
-            .is_some_and(|m| m.iter().any(|e| e["method"] == "totp" && e["enabled"] == true)),
+        !listed.json()["methods"].as_array().is_some_and(|m| m
+            .iter()
+            .any(|e| e["method"] == "totp" && e["enabled"] == true)),
         "no authenticator app without a proof: {:?}",
         listed.json()
     );
@@ -993,12 +988,7 @@ async fn a_second_step_is_added_beside_another_after_a_fresh_proof_that_works_on
             Some(json!({"address": "thief@example.org"})),
         )
         .await;
-    assert_eq!(
-        repoint.status,
-        StatusCode::CONFLICT,
-        "{:?}",
-        repoint.json()
-    );
+    assert_eq!(repoint.status, StatusCode::CONFLICT, "{:?}", repoint.json());
 }
 
 #[tokio::test]
