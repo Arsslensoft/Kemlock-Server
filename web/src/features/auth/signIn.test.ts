@@ -267,4 +267,34 @@ describe('password sign-in', () => {
     // come from a different realm than the test's own Uint8Array under jsdom.
     expect([...key].every((byte) => byte === 0)).toBe(true);
   });
+
+  it('releases worker handles when password verification fails', async () => {
+    const { signIn } = setup({ status: 'signed_in', tokens });
+    const finishSpy = vi.spyOn(crypto, 'opaqueLoginFinish').mockRejectedValueOnce(new Error('InvalidLogin'));
+    const releaseSpy = vi.spyOn(crypto, 'release');
+    await expect(signIn.password('sam@example.co', 'wrong')).rejects.toBeInstanceOf(CredentialsError);
+    // Both the OPAQUE login state and the master key handle are released in the worker.
+    expect(releaseSpy).toHaveBeenCalledTimes(2);
+    finishSpy.mockRestore();
+    releaseSpy.mockRestore();
+  });
+
+  it('releases master and export key handles when a second-step sign-in is abandoned', async () => {
+    const { signIn } = setup({ status: 'two_factor_required', challenge: 'chal', methods: ['totp'] });
+    const releaseSpy = vi.spyOn(crypto, 'release');
+    await signIn.password('sam@example.co', 'pw');
+    expect(releaseSpy).not.toHaveBeenCalled();
+    signIn.abandon();
+    expect(releaseSpy).toHaveBeenCalledTimes(2);
+    releaseSpy.mockRestore();
+  });
+
+  it('releases master and export key handles if unlock fails', async () => {
+    const { api, signIn } = setup({ status: 'signed_in', tokens });
+    api.accountKeys.mockRejectedValueOnce(new Error('server down'));
+    const releaseSpy = vi.spyOn(crypto, 'release');
+    await expect(signIn.password('sam@example.co', 'pw')).rejects.toThrow('server down');
+    expect(releaseSpy).toHaveBeenCalledTimes(2);
+    releaseSpy.mockRestore();
+  });
 });

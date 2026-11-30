@@ -7,7 +7,7 @@ import { NetworkError, isApiError } from '@/api/errors';
 import type { SecurityKeyStepApi } from '@/api/passkeys';
 import type { DeviceDto, TokenResponse } from '@/api/types';
 import type { Session } from '@/app/session';
-import type { CryptoPort } from '@/crypto-port';
+import type { CryptoPort, OpaqueState } from '@/crypto-port';
 import { decodeB64, encodeB64, wipe } from '@/lib/b64url';
 import { rememberDeviceId } from '@/lib/device';
 import { CredentialsError } from '@/lib/errors';
@@ -15,7 +15,8 @@ import { PasskeyError, SecurityKeyRejectedError, assertWithPasskey } from '@/lib
 
 export interface SignInDeps {
   api: Pick<Api, 'prelogin' | 'opaqueStart' | 'opaqueFinish' | 'twoFactor' | 'accountKeys'>;
-  crypto: Pick<CryptoPort, 'masterKey' | 'opaqueLoginStart' | 'opaqueLoginFinish' | 'unlock'>;
+  crypto: Pick<CryptoPort, 'masterKey' | 'opaqueLoginStart' | 'opaqueLoginFinish' | 'unlock'> &
+    Partial<Pick<CryptoPort, 'release'>>;
   /** The security key as a second step. */
   securityKey: SecurityKeyStepApi;
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
@@ -42,13 +43,23 @@ export function createSignIn(deps: SignInDeps) {
   let email = '';
   let masterKey: Uint8Array | undefined;
   let exportKey: Uint8Array | undefined;
+  let loginState: OpaqueState | undefined;
   let wrappedRootKey: Uint8Array | undefined;
   let sealedPrivateKeys: Uint8Array | undefined;
   let challenge: string | undefined;
 
+  function releaseHandle(handle: Uint8Array | OpaqueState | undefined): void {
+    if (handle === undefined) return;
+    const copy = handle instanceof Uint8Array ? handle.slice() : handle;
+    void deps.crypto.release?.(copy).catch(() => undefined);
+  }
+
   function forget(): void {
+    releaseHandle(loginState);
+    releaseHandle(masterKey);
+    releaseHandle(exportKey);
     wipe(masterKey, exportKey);
-    masterKey = exportKey = wrappedRootKey = sealedPrivateKeys = undefined;
+    loginState = masterKey = exportKey = wrappedRootKey = sealedPrivateKeys = undefined;
     challenge = undefined;
   }
 
@@ -79,6 +90,10 @@ export function createSignIn(deps: SignInDeps) {
         ...(keyVersion !== undefined ? { keyVersion } : {}),
         ...(sealed ? { sealedPrivateKeys: sealed } : {}),
       });
+      // `unlock` consumed masterKey and exportKey in the worker on success; wipe their JS handles
+      // and clear them before `forget()` so they are not released twice.
+      wipe(masterKey, exportKey);
+      masterKey = exportKey = undefined;
     } catch (error) {
       deps.session.end();
       throw error;
@@ -99,12 +114,14 @@ export function createSignIn(deps: SignInDeps) {
     wrapped?: Uint8Array,
     sealed?: Uint8Array,
   ): Promise<SignInStatus> {
+    forget();
     email = address;
     masterKey = key;
     wrappedRootKey = wrapped;
     sealedPrivateKeys = sealed;
     try {
       const first = await deps.crypto.opaqueLoginStart(key);
+      loginState = first.state;
       const started = await deps.api.opaqueStart({
         email: address,
         request: encodeB64(first.request),
@@ -116,6 +133,7 @@ export function createSignIn(deps: SignInDeps) {
         .catch(() => {
           throw new CredentialsError();
         });
+      loginState = undefined;
       exportKey = last.exportKey;
       const result = await deps.api.opaqueFinish({
         email: address,

@@ -77,6 +77,7 @@ export function SpaceListView({
                   </div>
                 </div>
                 {row.trust ? <span className="tag warn">{t('space.chain.tag')}</span> : null}
+                {row.unsignedPending ? <span className="tag warn">{t('space.keys.unsigned.tag')}</span> : null}
                 {row.keysPending ? <span className="tag warn">{t('space.keysPending')}</span> : null}
                 <Button
                   size="small"

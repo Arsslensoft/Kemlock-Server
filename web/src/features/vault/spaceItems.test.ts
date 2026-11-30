@@ -188,4 +188,20 @@ describe('items of a space', () => {
     const lost = await openDto(crypto, { ...dto, collectionId: null });
     expect(lost?.data).toBeNull();
   });
+
+  it('flags items decrypted under an unsigned space or collection key', async () => {
+    const { store, deps } = setup();
+    const made = await saveItem(deps, store, {
+      kind: 'login',
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      fields: { name: 'Legacy Secret' },
+    });
+    const fresh = new VaultStore();
+    const items = await syncVault(
+      { ...deps, isUnsignedKey: (space, col) => space === SPACE && col === COLLECTION },
+      fresh,
+    );
+    expect(items[0]).toMatchObject({ id: made.id, unsignedKey: true });
+  });
 });

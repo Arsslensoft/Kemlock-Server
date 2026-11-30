@@ -13,8 +13,12 @@ vi.mock('./boxes', async (importOriginal) => {
   const original = await importOriginal<typeof import('./boxes')>();
   return {
     ...original,
-    openUnchainedKeys: async (...args: Parameters<typeof original.openUnchainedKeys>) => {
-      const readOnly = await original.openUnchainedKeys(...args);
+    openUnchainedKeys: async (
+      ctx: Parameters<typeof original.openUnchainedKeys>[0],
+      served: Parameters<typeof original.openUnchainedKeys>[1],
+      options?: Parameters<typeof original.openUnchainedKeys>[2],
+    ) => {
+      const readOnly = await original.openUnchainedKeys(ctx, served, { acceptUnsigned: true, ...options });
       return state.signed ? [] : readOnly;
     },
   };
@@ -120,6 +124,17 @@ describe('createSpaceKeyLoader', () => {
     await expect(loader.ensure(SPACE)).rejects.toThrow('offline');
     await loader.ensure(SPACE);
     expect(d.api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('tracks unsigned keys opened by ensure and clears them on forget', async () => {
+    state.signed = false;
+    const d = deps(view('member', []));
+    const loader = createSpaceKeyLoader(d);
+    expect(loader.isUnsignedKey(SPACE, C1)).toBe(false);
+    await loader.ensure(SPACE);
+    expect(loader.isUnsignedKey(SPACE, C1)).toBe(true);
+    loader.forget();
+    expect(loader.isUnsignedKey(SPACE, C1)).toBe(false);
   });
 });
 

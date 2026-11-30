@@ -306,8 +306,8 @@ export interface CryptoPort {
   ownFingerprint(): Promise<string>;
   /** The key version the account is unlocked at. */
   ownKeyVersion(): Promise<number>;
-  /** Drops a handle that will not be used (a one-time key whose request was refused). */
-  release(handle: Uint8Array): Promise<void>;
+  /** Drops a handle that will not be used (master key, export key, OPAQUE state, device key, etc.). */
+  release(handle: Uint8Array | OpaqueState): Promise<void>;
   /** Seals an item of a space's collection under the collection's key. */
   sealSpaceItem(input: SealSpaceItemInput): Promise<SealedItem>;
   openSpaceItem(input: OpenSpaceItemInput): Promise<string>;
@@ -533,7 +533,10 @@ export function fromWorker(api: CryptoApi): CryptoPort {
     verifyBundle: (publicBundle, bundleSignature) =>
       api.verifyBundle(encodeB64(publicBundle), encodeB64(bundleSignature)),
     lock: () => api.lock(),
-    release: (handle) => api.release(handleOf<'device-key'>(handle)),
+    release: (handle) =>
+      api.release(
+        handle instanceof Uint8Array ? handleOf<'device-key'>(handle) : (handle as OpaqueStateHandle),
+      ),
     async newDeviceKey() {
       const made = await api.newDeviceKey();
       return { handle: handleBytes(made.handle), publicKey: decodeB64(made.publicKey) };

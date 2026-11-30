@@ -250,12 +250,14 @@ export interface SpaceRow {
   keysPending: boolean;
   /** How far the space's chain can be trusted, when it has one or couldn't be checked. */
   trust?: Exclude<SpaceTrust['kind'], 'unchained'>;
+  /** True when the space's keys carry no signature and await explicit confirmation here. */
+  unsignedPending?: boolean;
 }
 
 async function openSpaceName(
   deps: SpaceDeps,
   summary: SpaceSummaryDto,
-): Promise<{ name: string | null; trust: SpaceTrust }> {
+): Promise<{ name: string | null; trust: SpaceTrust; unsignedPending?: boolean }> {
   const spaceId = summary.space.id;
   let me: string;
   try {
@@ -294,7 +296,10 @@ async function openSpaceName(
       }),
       trust,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof KeyBoxRefused && error.reason === 'unsigned-unconfirmed') {
+      return { name: null, trust, unsignedPending: true };
+    }
     return { name: null, trust };
   }
 }
@@ -303,7 +308,7 @@ export async function loadSpaceList(deps: SpaceDeps): Promise<SpaceRow[]> {
   const summaries = await deps.api.list();
   return Promise.all(
     summaries.map(async (summary) => {
-      const { name, trust } = await openSpaceName(deps, summary);
+      const { name, trust, unsignedPending } = await openSpaceName(deps, summary);
       return {
         id: summary.space.id,
         name,
@@ -313,6 +318,7 @@ export async function loadSpaceList(deps: SpaceDeps): Promise<SpaceRow[]> {
         ...(trust.kind === 'unverified' || trust.kind === 'first-contact'
           ? { trust: trust.kind }
           : {}),
+        ...(unsignedPending ? { unsignedPending: true } : {}),
       };
     }),
   );
@@ -397,6 +403,34 @@ export interface SpaceDetail {
    * browser can't trace yet (`startPin` asks for it).
    */
   compare?: string;
+  /** True when the space's keys carry no signature and await explicit confirmation here. */
+  unsignedPending?: boolean;
+}
+
+/**
+ * The person chose to open a space whose keys carry no signature as unverified and read-only
+ * (boxes.ts). Opens and remembers those boxes in this browser; fails if the space now has a chain
+ * or any signed box (the server cannot mix forged unsigned boxes into a signed space).
+ */
+export async function acceptUnsignedSpace(deps: SpaceDeps, spaceId: string): Promise<void> {
+  const [served, servedMembers] = await Promise.all([deps.api.get(spaceId), deps.api.members(spaceId)]);
+  const me = signedInAccount(deps, served.me.user);
+  const trust = await checkSpaceChain(deps, spaceId, me);
+  if (trust.kind !== 'unchained') throw new SpaceNotChecked(trust.kind);
+  const ctx = {
+    ...lazyContext(deps, spaceId, me),
+    members: async () => servedMembers,
+    access: async () => ({ grants: served.grants, groups: served.groups }),
+  };
+  await openUnchainedKeys(
+    ctx,
+    {
+      me: served.me,
+      spaceKeyVersion: served.space.keyVersion,
+      collectionKeys: served.collectionKeys,
+    },
+    { acceptUnsigned: true },
+  );
 }
 
 export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise<SpaceDetail> {
@@ -408,6 +442,7 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
   let readable = false;
   let legacyKeys: string[] = [];
   let compare: string | undefined;
+  let unsignedPending = false;
   let nameVersion = (_kind: 'space' | 'collection' | 'group', _id: string) => served.space.keyVersion;
   if (trust.kind === 'verified') {
     // The space as its chain gives it; keys open at the chain's version, under its commitments.
@@ -422,7 +457,7 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
     }
   } else if (trust.kind === 'unchained' && served.me.sealedSpaceKey) {
     // Each key opens only after its sealer's signature is checked (boxes.ts); one sealed before keys
-    // were signed is accepted once and flagged.
+    // were signed awaits explicit confirmation on a fresh browser, and is flagged read-only once accepted.
     try {
       const ctx = {
         ...lazyContext(deps, spaceId, me),
@@ -439,7 +474,10 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
       readable = false;
       // A sealer nobody here has compared: what would put it right is a person comparing their
       // fingerprint, as for first contact with a chain.
-      if (error instanceof KeyBoxRefused && error.compare) compare = error.compare.user;
+      if (error instanceof KeyBoxRefused) {
+        if (error.compare) compare = error.compare.user;
+        if (error.reason === 'unsigned-unconfirmed') unsignedPending = true;
+      }
     }
   }
   const unverified: NonNullable<SpaceDetail['unverified']> = [];
@@ -479,6 +517,7 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
     trust,
     ...(legacyKeys.length > 0 ? { legacyKeys } : {}),
     ...(compare ? { compare } : {}),
+    ...(unsignedPending ? { unsignedPending: true } : {}),
     ...(unverified.length > 0 ? { unverified } : {}),
     name: await title('space', space.id, space.name),
     collections: await Promise.all(

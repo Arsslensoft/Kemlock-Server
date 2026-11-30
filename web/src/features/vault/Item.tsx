@@ -161,7 +161,7 @@ export default function Item() {
         <div className="head-title">
           <div className="title-row">
             <h1 className="page-title">{name}</h1>
-            <LockBadge />
+            {item.unsignedKey ? null : <LockBadge />}
           </div>
           <p className="lede">
             {t('item.meta', { kind: t(kindLabel(item.kind)), revision: item.revision })}
@@ -210,6 +210,12 @@ export default function Item() {
       {item.data === null ? (
         <Notice tone="warn">
           <p>{t('item.unreadable')}</p>
+        </Notice>
+      ) : null}
+      {item.unsignedKey ? (
+        <Notice tone="warn">
+          <b>{t('item.unsignedKey.title')}</b>
+          <p>{t('item.unsignedKey.body')}</p>
         </Notice>
       ) : null}
       {readable && !writable && !trashed ? (

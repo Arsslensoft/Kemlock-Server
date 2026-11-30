@@ -5,6 +5,7 @@ import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { floorStore, spaceDeps } from '@/features/spaces/deps';
 import { writableCollectionsKey } from '@/features/spaces/refresh';
+import { isOpenedUnsigned } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
@@ -45,6 +46,8 @@ const deps: VaultDeps = {
   api: trackedApi(signedApi(api, vaultCrypto), manifestKeeper),
   crypto: vaultCrypto,
   ensureSpaceKeys: spaceKeys.ensure,
+  isUnsignedKey: (spaceId, collectionId) =>
+    spaceKeys.isUnsignedKey(spaceId, collectionId) || isOpenedUnsigned(spaceId, collectionId),
   writes: writeChecker,
   // What a member taken out of a space could still sign, and what opens under a marked key, is held
   // to the last manifest this browser accepted.

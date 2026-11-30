@@ -23,6 +23,7 @@ import {
   ChainRefused,
   ReplaceBlocked,
   SpaceNotChecked,
+  acceptUnsignedSpace,
   changeRole,
   confirmMember,
   createCollection,
@@ -193,6 +194,12 @@ export default function SpaceDetail() {
         acceptFirstContact: () => {
           if (!detail) return;
           void change(() => acceptFirstContact(spaceDeps, spaceId, signedInAccount(spaceDeps, detail.view.me.user)));
+        },
+        acceptUnsigned: () => {
+          if (!detail) return;
+          void change(() => acceptUnsignedSpace(spaceDeps, spaceId)).then((done) => {
+            if (done !== undefined) void queryClient.invalidateQueries({ queryKey: ['vault'] });
+          });
         },
         replaceKeys: () => {
           if (!detail) return;

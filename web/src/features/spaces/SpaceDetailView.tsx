@@ -42,6 +42,8 @@ export interface ConfirmState {
 export interface SpaceActions extends StructureActions {
   /** The person compared the fingerprint first contact asked for and it matched. */
   acceptFirstContact?: () => void;
+  /** The person chose to open an unchained space's unsigned keys as unverified and read-only. */
+  acceptUnsigned?: () => void;
   /** Replaces the keys that wait for it, for a space with a verified chain. */
   replaceKeys?: () => void;
   /** Seals again the items still under an old key version. */
@@ -524,7 +526,23 @@ export function SpaceDetailView({
           <p>{t('space.keys.legacy.body')}</p>
         </Notice>
       ) : null}
-      {!detail.readable && (!detail.trust || detail.trust.kind === 'unchained') ? (
+      {detail.unsignedPending ? (
+        <Notice tone="warn">
+          <b>{t('space.keys.unsigned.title')}</b>
+          <p>{t('space.keys.unsigned.body')}</p>
+          {actions.acceptUnsigned ? (
+            <div className="actions">
+              <Button isDisabled={busy} onPress={actions.acceptUnsigned}>
+                {t('space.keys.unsigned.accept')}
+              </Button>
+            </div>
+          ) : null}
+        </Notice>
+      ) : null}
+      {!detail.readable &&
+      !detail.unsignedPending &&
+      !detail.compare &&
+      (!detail.trust || detail.trust.kind === 'unchained') ? (
         <Notice tone="warn">
           <p>{me.state === 'confirmed' ? t('sharing.unavailable') : t('space.detail.notConfirmed')}</p>
         </Notice>
