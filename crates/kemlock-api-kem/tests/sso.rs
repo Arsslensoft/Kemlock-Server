@@ -34,6 +34,7 @@ fn sso() -> Sso {
 fn sso_on(app: App) -> Sso {
     let repos = FakeSsoRepos::default();
     let mut settings = SsoSettings::new(ISSUER, "kemlock", app.crypto.now());
+    settings.require_verified_domain = false;
     settings.set_client_secret(&app.crypto, "s3cret");
     repos.set_settings(settings);
     let provider = ScriptedProvider::new();

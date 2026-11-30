@@ -231,6 +231,7 @@ pub(crate) async fn enable_sso(
         .expect("32 bytes");
     let crypto = ServerCrypto::new(ServerSeal::new(&key), OpaqueServer::generate());
     let mut settings = SsoSettings::new(issuer, client_id, crypto.now());
+    settings.require_verified_domain = false;
     settings.set_client_secret(&crypto, client_secret);
     settings.scopes = scopes.iter().map(|s| (*s).to_owned()).collect();
     built
