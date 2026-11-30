@@ -40,8 +40,28 @@ use time::OffsetDateTime;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::time::Instant;
 
-/// Anonymous sockets one address may hold.
+/// Anonymous sockets one client prefix (exact IPv4 or IPv6 `/56`) may hold.
 pub const MAX_ANONYMOUS_PER_IP: usize = 25;
+
+/// Global cap on concurrent anonymous sockets across all clients.
+pub const MAX_ANONYMOUS_TOTAL: usize = 2_000;
+
+/// Maximum length of the anonymous hub `token` query parameter (login request IDs are UUIDs).
+pub const MAX_ANONYMOUS_TOKEN_LEN: usize = 128;
+
+/// Buckets client addresses by exact IPv4 (including IPv4-mapped IPv6) or IPv6 `/56` prefix so a
+/// single IPv6 `/64` cannot bypass per-address limits.
+fn bucket_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let mut octets = v6.octets();
+            octets[7] = 0;
+            octets[8..].fill(0);
+            IpAddr::V6(std::net::Ipv6Addr::from(octets))
+        }
+        v4 => v4,
+    }
+}
 
 /// The most a client may send in one WebSocket message or frame. What a client says on this hub is
 /// a handshake and SignalR keep-alives, a few dozen bytes, so anything larger is refused before it
@@ -123,10 +143,16 @@ enum Event {
     Everyone,
 }
 
+#[derive(Default)]
+struct AnonSlots {
+    total: usize,
+    per_prefix: HashMap<IpAddr, usize>,
+}
+
 struct Inner {
     events: broadcast::Sender<Event>,
     anonymous: Mutex<HashMap<String, broadcast::Sender<Arc<Message>>>>,
-    per_ip: Mutex<HashMap<IpAddr, usize>>,
+    anon_slots: Mutex<AnonSlots>,
     /// Accounts told of a change in detail a moment ago, whose next `SyncVault` is skipped.
     covered: Mutex<HashMap<UserId, Instant>>,
     open: AtomicUsize,
@@ -160,7 +186,7 @@ impl BwHub {
             inner: Arc::new(Inner {
                 events,
                 anonymous: Mutex::new(HashMap::new()),
-                per_ip: Mutex::new(HashMap::new()),
+                anon_slots: Mutex::new(AnonSlots::default()),
                 covered: Mutex::new(HashMap::new()),
                 open: AtomicUsize::new(0),
                 audience,
@@ -250,17 +276,23 @@ impl BwHub {
             .subscribe()
     }
 
-    /// Takes an anonymous slot for `ip`, or `None` at the limit.
+    /// Takes an anonymous slot for `ip`'s `/56` (or IPv4) prefix under both per-prefix and
+    /// global caps, or `None` at either limit.
     fn take_ip_slot(&self, ip: IpAddr) -> Option<IpSlot> {
-        let mut per_ip = locked(&self.inner.per_ip);
-        let count = per_ip.entry(ip).or_insert(0);
+        let key = bucket_key(ip);
+        let mut slots = locked(&self.inner.anon_slots);
+        if slots.total >= MAX_ANONYMOUS_TOTAL {
+            return None;
+        }
+        let count = slots.per_prefix.entry(key).or_insert(0);
         if *count >= MAX_ANONYMOUS_PER_IP {
             return None;
         }
         *count += 1;
+        slots.total += 1;
         Some(IpSlot {
             hub: self.clone(),
-            ip,
+            ip: key,
         })
     }
 }
@@ -282,7 +314,7 @@ impl Tap {
     }
 }
 
-/// An anonymous socket's place under its address's limit, given back on drop.
+/// An anonymous socket's place under its prefix and global limits, given back on drop.
 struct IpSlot {
     hub: BwHub,
     ip: IpAddr,
@@ -290,11 +322,12 @@ struct IpSlot {
 
 impl Drop for IpSlot {
     fn drop(&mut self) {
-        let mut per_ip = locked(&self.hub.inner.per_ip);
-        if let Some(count) = per_ip.get_mut(&self.ip) {
+        let mut slots = locked(&self.hub.inner.anon_slots);
+        slots.total = slots.total.saturating_sub(1);
+        if let Some(count) = slots.per_prefix.get_mut(&self.ip) {
             *count = count.saturating_sub(1);
             if *count == 0 {
-                per_ip.remove(&self.ip);
+                slots.per_prefix.remove(&self.ip);
             }
         }
     }
@@ -639,6 +672,9 @@ async fn anonymous_socket(
     ClientIp(ip): ClientIp,
     request: Request,
 ) -> Response {
+    if query.token.is_empty() || query.token.len() > MAX_ANONYMOUS_TOKEN_LEN {
+        return (StatusCode::BAD_REQUEST, "Invalid token").into_response();
+    }
     let Some(slot) = state.hub.take_ip_slot(ip) else {
         return (StatusCode::TOO_MANY_REQUESTS, "Too many connections").into_response();
     };

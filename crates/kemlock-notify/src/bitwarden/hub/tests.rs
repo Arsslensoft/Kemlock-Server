@@ -841,3 +841,60 @@ async fn a_transient_failure_of_the_recheck_does_not_close_the_socket() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(hub.connections(), 1, "several rechecks said Unknown");
 }
+
+#[tokio::test]
+async fn anonymous_hub_buckets_ipv6_by_slash_56_caps_total_and_bounds_token_length() {
+    let hub = BwHub::new(Arc::new(UserOnly), HubConfig::default());
+
+    // Distinct IPv6 addresses within one /56 share the same per-prefix cap.
+    let mut slots = Vec::new();
+    for i in 0..MAX_ANONYMOUS_PER_IP {
+        let ip: IpAddr = format!("2001:db8:aaaa:bb00::{:x}", i + 1)
+            .parse()
+            .expect("ipv6");
+        slots.push(hub.take_ip_slot(ip).expect("under /56 limit"));
+    }
+    let another_in_same_56: IpAddr = "2001:db8:aaaa:bb00:ffff::99".parse().expect("ipv6");
+    assert!(
+        hub.take_ip_slot(another_in_same_56).is_none(),
+        "another address in the same /56 must be rejected"
+    );
+    // A different /56 still gets a slot.
+    let other_56: IpAddr = "2001:db8:aaaa:bc00::1".parse().expect("ipv6");
+    assert!(hub.take_ip_slot(other_56).is_some());
+    drop(slots);
+
+    // Global cap across many distinct IPv4 addresses.
+    let mut all = Vec::new();
+    for n in 0..MAX_ANONYMOUS_TOTAL {
+        let ip = IpAddr::V4(Ipv4Addr::new(
+            198,
+            51,
+            u8::try_from((n / 250) % 250).expect("u8"),
+            u8::try_from((n % 250) + 1).expect("u8"),
+        ));
+        all.push(hub.take_ip_slot(ip).expect("under global cap"));
+    }
+    assert!(
+        hub.take_ip_slot(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)))
+            .is_none(),
+        "global anonymous socket cap must reject connections past MAX_ANONYMOUS_TOTAL"
+    );
+    drop(all);
+
+    // Oversized or empty query.token is refused with 400 before upgrading.
+    let rig = rig().await;
+    let long_token = "a".repeat(MAX_ANONYMOUS_TOKEN_LEN + 1);
+    for bad in ["", long_token.as_str()] {
+        let url = format!(
+            "ws://{}/notifications/anonymous-hub?token={bad}",
+            rig.address
+        );
+        let res = connect_async(url).await;
+        assert!(
+            matches!(res, Err(tungstenite::Error::Http(ref r)) if r.status() == 400),
+            "expected 400 for token len {}, got {res:?}",
+            bad.len()
+        );
+    }
+}
