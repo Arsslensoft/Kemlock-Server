@@ -48,6 +48,10 @@ pub async fn add_security_headers(
     request: Request,
     next: Next,
 ) -> Response {
+    let no_store = {
+        let path = request.uri().path();
+        path.starts_with("/kem/v1/") || path.starts_with("/admin/v1/")
+    };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     let mut set_if_missing = |name: header::HeaderName, value: &'static str| {
@@ -58,6 +62,9 @@ pub async fn add_security_headers(
     set_if_missing(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set_if_missing(header::REFERRER_POLICY, "no-referrer");
     set_if_missing(header::X_FRAME_OPTIONS, "DENY");
+    if no_store {
+        set_if_missing(header::CACHE_CONTROL, "no-store");
+    }
     if settings.hsts {
         set_if_missing(header::STRICT_TRANSPORT_SECURITY, HSTS);
     }
@@ -132,5 +139,30 @@ mod tests {
         // Not found, too: an unrouted path is a response like any other.
         let headers = headers_of(app(SecurityHeaders { hsts: false }), "/nowhere").await;
         assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+    }
+
+    #[tokio::test]
+    async fn api_and_admin_routes_carry_cache_control_no_store() {
+        let router = Router::new()
+            .route("/kem/v1/vault/items", get(|| async { "{}" }))
+            .route("/admin/v1/users", get(|| async { "{}" }))
+            .route(
+                "/kem/v1/custom",
+                get(|| async { ([(header::CACHE_CONTROL, "private, max-age=60")], "{}") }),
+            )
+            .route("/plain", get(|| async { "ok" }))
+            .layer(from_fn_with_state(
+                SecurityHeaders { hsts: false },
+                add_security_headers,
+            ));
+
+        let kem = headers_of(router.clone(), "/kem/v1/vault/items").await;
+        assert_eq!(kem[header::CACHE_CONTROL], "no-store");
+        let admin = headers_of(router.clone(), "/admin/v1/users").await;
+        assert_eq!(admin[header::CACHE_CONTROL], "no-store");
+        let custom = headers_of(router.clone(), "/kem/v1/custom").await;
+        assert_eq!(custom[header::CACHE_CONTROL], "private, max-age=60");
+        let plain = headers_of(router, "/plain").await;
+        assert!(!plain.contains_key(header::CACHE_CONTROL));
     }
 }
