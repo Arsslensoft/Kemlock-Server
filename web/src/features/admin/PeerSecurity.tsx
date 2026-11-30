@@ -465,16 +465,17 @@ export function PeerSecurityView(props: PeerSecurityViewProps) {
   );
 }
 
-/** Saves a response as a file, for a descriptor. */
-async function saveDescriptor(response: Response, name: string): Promise<void> {
+/** Saves a response as a file, for a descriptor. Deferred revoke avoids aborting downloads in Safari. */
+export async function saveDescriptor(response: Response, name: string): Promise<void> {
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
   link.download = name;
+  link.rel = 'noopener';
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export default function PeerSecurityPage() {

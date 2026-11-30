@@ -187,13 +187,14 @@ export function useReauth(
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Described>();
   const [ways, setWays] = useState<StepUpMethods>();
-  const waiter = useRef<Waiter | undefined>(undefined);
+  const waiters = useRef<Waiter[]>([]);
 
   const granted = useCallback((result: { token: string; expiresAt: number }) => {
     rememberGrant(result.token, result.expiresAt);
     setOpen(false);
-    waiter.current?.resolve(result.token);
-    waiter.current = undefined;
+    const queued = waiters.current;
+    waiters.current = [];
+    for (const w of queued) w.resolve(result.token);
   }, []);
 
   const canPasskey = Boolean(api.stepUpPasskeyOptions && api.stepUpPasskeyFinish && passkey.available());
@@ -216,7 +217,9 @@ export function useReauth(
   const ask = useCallback(
     () =>
       new Promise<string>((resolve, reject) => {
-        waiter.current = { resolve, reject };
+        const alreadyOpen = waiters.current.length > 0;
+        waiters.current.push({ resolve, reject });
+        if (alreadyOpen) return;
         setError(undefined);
         setWays(undefined);
         setOpen(true);
@@ -224,7 +227,7 @@ export function useReauth(
           // If the lookup fails, offer both rather than nothing; the server still decides.
           .catch((): StepUpMethods => ({ totp: true, passkey: true, securityKey: false }))
           .then((found) => {
-            if (!waiter.current) return;
+            if (waiters.current.length === 0) return;
             setWays(found);
             // A passkey is the only way: open the browser's prompt instead of making them press for it.
             if ((found.passkey || found.securityKey) && !found.totp && canPasskey) askPasskey(false);
@@ -256,8 +259,9 @@ export function useReauth(
       code={codeOffered}
       onCancel={() => {
         setOpen(false);
-        waiter.current?.reject(new ReauthCancelled());
-        waiter.current = undefined;
+        const queued = waiters.current;
+        waiters.current = [];
+        for (const w of queued) w.reject(new ReauthCancelled());
       }}
       onSubmit={(code) => {
         setPending(true);

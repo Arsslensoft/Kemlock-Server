@@ -128,6 +128,40 @@ describe('useReauth', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('ReauthCancelled'));
     expect(action).toHaveBeenCalledTimes(1);
   });
+
+  it('resolves all concurrent step-up callers without hanging earlier ones', async () => {
+    const reauth = vi.fn(async () => ({ token: 'G-CONCURRENT', expiresAt: Math.floor(Date.now() / 1000) + 300 }));
+    function DualHarness() {
+      const { guard, dialog } = useReauth({ stepUpTotp: reauth }, undefined, async () => ({ totp: true, passkey: false }));
+      const [results, setResults] = useState<string[]>([]);
+      const runTwo = () => {
+        const call = (label: string) =>
+          guard(async (grant) => {
+            if (!grant) throw problem;
+            return `${label}:${grant}`;
+          });
+        void Promise.all([call('first'), call('second')]).then(setResults);
+      };
+      return (
+        <>
+          <button type="button" onClick={runTwo}>
+            run both
+          </button>
+          <p role="status">{results.join(',')}</p>
+          {dialog}
+        </>
+      );
+    }
+    renderWithIntl(<DualHarness />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'run both' }));
+    await user.type(await screen.findByLabelText('Code from your authenticator app'), '654321');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('first:G-CONCURRENT,second:G-CONCURRENT'),
+    );
+    expect(reauth).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the passkey step-up', () => {
