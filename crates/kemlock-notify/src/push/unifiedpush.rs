@@ -66,34 +66,58 @@ fn public_v4(ip: Ipv4Addr) -> bool {
         || a >= 240)
 }
 
-fn public_v6(ip: Ipv6Addr) -> bool {
+/// Extracts an embedded IPv4 address carried inside an IPv6 transition prefix:
+/// IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96`), IPv4-translated (`::ffff:0:0:0/96`),
+/// NAT64 (`64:ff9b::/96` and `64:ff9b:1::/48`), and 6to4 (`2002::/16`).
+fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     if let Some(v4) = ip.to_ipv4_mapped() {
-        return public_v4(v4);
+        return Some(v4);
     }
     let s = ip.segments();
-    // ::/96 (IPv4-compatible) and 64:ff9b::/96 (NAT64) carry an IPv4 address in the last 32 bits.
-    let embedded = Ipv4Addr::new(
+    let tail = Ipv4Addr::new(
         (s[6] >> 8) as u8,
         (s[6] & 0xff) as u8,
         (s[7] >> 8) as u8,
         (s[7] & 0xff) as u8,
     );
-    if s[..6] == [0; 6] || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return public_v4(embedded);
+    if s[..6] == [0; 6]
+        || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+        || s[..3] == [0x64, 0xff9b, 1]
+        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
+    {
+        return Some(tail);
     }
-    // 64:ff9b:1::/48 (local-use NAT64) carries one in the last 32 bits too.
-    if s[..3] == [0x64, 0xff9b, 1] {
-        return public_v4(embedded);
-    }
-    // 2002::/16 (6to4) carries one in bits 16 to 48.
     if s[0] == 0x2002 {
-        return public_v4(Ipv4Addr::new(
+        return Some(Ipv4Addr::new(
             (s[1] >> 8) as u8,
             (s[1] & 0xff) as u8,
             (s[2] >> 8) as u8,
             (s[2] & 0xff) as u8,
         ));
     }
+    None
+}
+
+/// Whether `ip` is in AWS EC2's IPv6 instance metadata prefix (`fd00:ec2::/32`).
+fn is_aws_imds_v6(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    s[0] == 0xfd00 && s[1] == 0x0ec2
+}
+
+/// Whether `ip` is in Teredo (`2001:0000::/32`).
+fn is_teredo(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    s[0] == 0x2001 && s[1] == 0
+}
+
+fn public_v6(ip: Ipv6Addr) -> bool {
+    if is_teredo(ip) || is_aws_imds_v6(ip) {
+        return false;
+    }
+    if let Some(v4) = embedded_v4(ip) {
+        return public_v4(v4);
+    }
+    let s = ip.segments();
     !(ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_multicast()
@@ -104,8 +128,6 @@ fn public_v6(ip: Ipv6Addr) -> bool {
         || (s[0] & 0xffc0) == 0xfec0
         // 2001:db8::/32, documentation.
         || (s[0] == 0x2001 && s[1] == 0x0db8)
-        // ::ffff:0:0:0/96, IPv4-translated (deprecated).
-        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
         // 100::/64, discard-only.
         || s[..4] == [0x100, 0, 0, 0]
         // 2001:2::/48, benchmarking.
@@ -125,16 +147,21 @@ enum Delivery {
 }
 
 /// Whether `ip` is on a private network an operator may choose to reach: RFC 1918 IPv4, unique
-/// local IPv6, or an IPv6 address that carries a private IPv4 one. Never loopback, link-local,
-/// unspecified or multicast addresses, which are not public either.
+/// local IPv6 (excluding AWS EC2 IPv6 IMDS `fd00:ec2::/32`), or an IPv6 address that carries a
+/// private IPv4 one. Never loopback, link-local, unspecified, multicast, Teredo, or cloud IMDS.
 pub(crate) fn is_lan_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_private(),
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => v4.is_private(),
-            // fc00::/7, unique local.
-            None => (v6.segments()[0] & 0xfe00) == 0xfc00,
-        },
+        IpAddr::V6(v6) => {
+            if is_aws_imds_v6(v6) || is_teredo(v6) {
+                return false;
+            }
+            if let Some(v4) = embedded_v4(v6) {
+                return v4.is_private();
+            }
+            // fc00::/7, unique local (excluding fd00:ec2::/32 above).
+            (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
     }
 }
 
@@ -670,5 +697,26 @@ mod tests {
         let outcome = sender.send_sync(&targets).await;
         assert_eq!(outcome.accepted, targets.len());
         assert_eq!(seen.requests.lock().expect("lock").len(), targets.len());
+    }
+
+    #[test]
+    fn aws_ipv6_imds_teredo_and_embedded_imds_are_blocked() {
+        for blocked in [
+            "fd00:ec2::254",
+            "fd00:ec2::1",
+            "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::169.254.169.254",
+            "2002:a9fe:a9fe::1",
+            "::169.254.169.254",
+            "::ffff:0:169.254.169.254",
+        ] {
+            let addr: IpAddr = blocked.parse().expect("ip");
+            assert!(!is_public_ip(addr), "public must reject {blocked}");
+            assert!(!is_lan_ip(addr), "lan must reject {blocked}");
+        }
+        // Regular ULA LAN and mapped private IPv4 remain allowed when allow_private is on.
+        assert!(is_lan_ip("fd00:1234::1".parse().expect("ip")));
+        assert!(is_lan_ip("::ffff:10.0.0.5".parse().expect("ip")));
     }
 }
