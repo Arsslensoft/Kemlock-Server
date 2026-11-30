@@ -67,8 +67,9 @@ fn public_v4(ip: Ipv4Addr) -> bool {
 }
 
 /// Extracts an embedded IPv4 address carried inside an IPv6 transition prefix:
-/// IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96`), IPv4-translated (`::ffff:0:0:0/96`),
-/// NAT64 (`64:ff9b::/96` and `64:ff9b:1::/48`), and 6to4 (`2002::/16`).
+/// IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96`), NAT64 (`64:ff9b::/96` and
+/// `64:ff9b:1::/48`), and 6to4 (`2002::/16`). Deprecated SIIT IPv4-translated (`::ffff:0:0:0/96`)
+/// is never public or LAN-routable and is rejected separately.
 fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return Some(v4);
@@ -80,11 +81,7 @@ fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
         (s[7] >> 8) as u8,
         (s[7] & 0xff) as u8,
     );
-    if s[..6] == [0; 6]
-        || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
-        || s[..3] == [0x64, 0xff9b, 1]
-        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
-    {
+    if s[..6] == [0; 6] || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || s[..3] == [0x64, 0xff9b, 1] {
         return Some(tail);
     }
     if s[0] == 0x2002 {
@@ -104,14 +101,14 @@ fn is_aws_imds_v6(ip: Ipv6Addr) -> bool {
     s[0] == 0xfd00 && s[1] == 0x0ec2
 }
 
-/// Whether `ip` is in Teredo (`2001:0000::/32`).
-fn is_teredo(ip: Ipv6Addr) -> bool {
+/// Whether `ip` is in Teredo (`2001:0000::/32`) or deprecated IPv4-translated (`::ffff:0:0:0/96`).
+fn is_unroutable_transition_v6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
-    s[0] == 0x2001 && s[1] == 0
+    (s[0] == 0x2001 && s[1] == 0) || s[..6] == [0, 0, 0, 0, 0xffff, 0]
 }
 
 fn public_v6(ip: Ipv6Addr) -> bool {
-    if is_teredo(ip) || is_aws_imds_v6(ip) {
+    if is_unroutable_transition_v6(ip) || is_aws_imds_v6(ip) {
         return false;
     }
     if let Some(v4) = embedded_v4(ip) {
@@ -148,12 +145,12 @@ enum Delivery {
 
 /// Whether `ip` is on a private network an operator may choose to reach: RFC 1918 IPv4, unique
 /// local IPv6 (excluding AWS EC2 IPv6 IMDS `fd00:ec2::/32`), or an IPv6 address that carries a
-/// private IPv4 one. Never loopback, link-local, unspecified, multicast, Teredo, or cloud IMDS.
+/// private IPv4 one. Never loopback, link-local, unspecified, multicast, Teredo, SIIT, or IMDS.
 pub(crate) fn is_lan_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_private(),
         IpAddr::V6(v6) => {
-            if is_aws_imds_v6(v6) || is_teredo(v6) {
+            if is_aws_imds_v6(v6) || is_unroutable_transition_v6(v6) {
                 return false;
             }
             if let Some(v4) = embedded_v4(v6) {
