@@ -3,6 +3,8 @@
 // everything here with the key from the link's fragment. The key never goes to the server.
 import { type ReactNode, useEffect, useState } from 'react';
 import { createSendAccessApi } from '@/api/sends';
+import { onForget } from '@/app/forget';
+import { forgetSendLink } from '@/app/sendLink';
 import { api } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { type MessageId, useT } from '@/i18n';
@@ -292,9 +294,9 @@ export function ItemView({ envelope, onCopy }: { envelope: ItemEnvelope; onCopy:
 
 const realDeps: RecipientDeps = { access: createSendAccessApi(api), crypto: vaultCrypto };
 
-/** Hands the decrypted bytes to the browser as a download. Nothing is kept afterwards. */
-export function saveFile(name: string, mime: string, bytes: Uint8Array): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+/** Hands the decrypted bytes to the browser as a download. Always uses octet-stream so untrusted MIME types cannot render active content on this origin. */
+export function saveFile(name: string, _mime: string, bytes: Uint8Array): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/octet-stream' }));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = name;
@@ -309,21 +311,51 @@ const NOOP = () => undefined;
 
 // StrictMode runs an effect twice in development, and each open counts as a view of the Send, so
 // the first open of a link is shared by whoever asks for it while the screen is mounted.
-const firstOpens = new WeakMap<RecipientDeps, Map<string, Promise<RecipientResult>>>();
+interface FirstOpenEntry {
+  promise: Promise<RecipientResult>;
+  refs: number;
+}
+let firstOpens = new WeakMap<RecipientDeps, Map<string, FirstOpenEntry>>();
+let mountedScreens = 0;
 
-function firstOpen(deps: RecipientDeps, link: SendLink): Promise<RecipientResult> {
+onForget(() => {
+  firstOpens = new WeakMap();
+});
+
+function acquireFirstOpen(
+  deps: RecipientDeps,
+  link: SendLink,
+): { promise: Promise<RecipientResult>; release: () => void } {
   let byLink = firstOpens.get(deps);
   if (!byLink) {
     byLink = new Map();
     firstOpens.set(deps, byLink);
   }
   const id = `${link.accessId}/${link.key}`;
-  let pending = byLink.get(id);
-  if (!pending) {
-    pending = openSend(deps, link);
-    byLink.set(id, pending);
+  let entry = byLink.get(id);
+  if (!entry) {
+    entry = { promise: openSend(deps, link), refs: 0 };
+    byLink.set(id, entry);
   }
-  return pending;
+  entry.refs += 1;
+  const heldEntry = entry;
+  const heldMap = byLink;
+  let released = false;
+  return {
+    promise: heldEntry.promise,
+    release: () => {
+      if (released) return;
+      released = true;
+      heldEntry.refs -= 1;
+      // Defer eviction by one microtask so React StrictMode's synchronous unmount-remount shares
+      // the single access, while a real unmount evicts the decrypted payload from memory.
+      queueMicrotask(() => {
+        if (heldEntry.refs <= 0 && heldMap.get(id) === heldEntry) {
+          heldMap.delete(id);
+        }
+      });
+    },
+  };
 }
 
 /** The route-less screen `main.tsx` shows for a Send link. */
@@ -343,6 +375,17 @@ export default function SendAccess({
   const accessId = link?.accessId;
   const key = link?.key;
 
+  // Release the link fragment held in module memory once no SendAccess screen remains mounted.
+  useEffect(() => {
+    mountedScreens += 1;
+    return () => {
+      mountedScreens -= 1;
+      queueMicrotask(() => {
+        if (mountedScreens <= 0) forgetSendLink();
+      });
+    };
+  }, []);
+
   // The first call counts one access. A Send with a password answers that it wants one, and the
   // person types it; nothing else asks the server again.
   useEffect(() => {
@@ -353,11 +396,13 @@ export default function SendAccess({
     let live = true;
     setState({ phase: 'opening' });
     setFileError(undefined);
-    void firstOpen(deps, { accessId, key }).then((result) => {
+    const open = acquireFirstOpen(deps, { accessId, key });
+    void open.promise.then((result) => {
       if (live) setState(stateOf(result));
     });
     return () => {
       live = false;
+      open.release();
     };
     // `deps` is fixed for a mounted screen.
   }, [accessId, key]); // eslint-disable-line react-hooks/exhaustive-deps

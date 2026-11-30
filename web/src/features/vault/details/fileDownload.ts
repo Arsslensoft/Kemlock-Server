@@ -22,9 +22,9 @@ export async function fetchFile(
   return openKma1(file.key, await files.download(itemId, file.serverId));
 }
 
-/** Hands bytes to the browser as a download. */
-export function saveBytes(name: string, type: string, bytes: Uint8Array): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: type || 'application/octet-stream' }));
+/** Hands bytes to the browser as a download. Always uses octet-stream so untrusted MIME types cannot render active content on this origin. */
+export function saveBytes(name: string, _type: string, bytes: Uint8Array): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/octet-stream' }));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = name || 'file';

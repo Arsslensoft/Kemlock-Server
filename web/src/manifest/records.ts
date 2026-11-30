@@ -1,8 +1,12 @@
 // What this browser remembers of each owner's manifest: the last one it accepted, so a server that
 // later serves a lower counter (or none) is caught, and the ids it saw deleted. It lives in
-// IndexedDB, beside the DPoP key's database but not in it (that one is the worker's), and outlives
-// the session on purpose: a rollback is a comparison with what was seen before. A browser that has
-// no IndexedDB keeps it for the life of the page only.
+// IndexedDB, sealed by the worker under the account's user key (`sealLocal`) the way space anchors
+// and key boxes are (src/spaces/anchors.ts, src/spaces/boxstore.ts), and outlives the session on
+// purpose: a rollback is a comparison with what was seen before. The in-memory fallback is cleared
+// on lock and sign-out (`onForget`).
+import { onForget } from '@/app/forget';
+import { type Reseal, registerLocalStore } from '@/local/registry';
+import type { LocalSeal } from '@/spaces/anchors';
 import type { DeletedRecord } from './compare';
 
 export interface ManifestRecord {
@@ -17,12 +21,16 @@ export interface RecordStore {
   /**
    * Keeps `record` unless the one held has a higher counter: the highest counter seen is what a
    * server is held to, so a stale tab or a slow write can never lower it. The comparison and the
-   * write are one step.
+   * write are atomic against concurrent tabs.
    */
   put(key: string, record: ManifestRecord): Promise<void>;
 }
 
-export function memoryRecordStore(): RecordStore {
+export interface MemoryRecordStore extends RecordStore {
+  clear(): void;
+}
+
+export function memoryRecordStore(): MemoryRecordStore {
   const records = new Map<string, ManifestRecord>();
   return {
     get: async (key) => records.get(key),
@@ -30,11 +38,36 @@ export function memoryRecordStore(): RecordStore {
       const held = records.get(key);
       if (!held || held.counter <= record.counter) records.set(key, record);
     },
+    clear: () => records.clear(),
   };
 }
 
 const DATABASE = 'kemlock-manifests';
 const STORE = 'records';
+
+const labelOf = (key: string) => `manifest/${key}`;
+/** Keys have the shape `<account>|<owner>`. */
+const accountOf = (key: string) => key.split('|')[0];
+
+function isManifestRecord(value: unknown): value is ManifestRecord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.manifest === 'string' &&
+    typeof v.counter === 'number' &&
+    Number.isSafeInteger(v.counter) &&
+    typeof v.deleted === 'object' &&
+    v.deleted !== null &&
+    !Array.isArray(v.deleted)
+  );
+}
+
+/** Reads a kept manifest record from its sealed JSON text; anything else is an error. */
+export function parseManifestRecord(text: string): ManifestRecord {
+  const value: unknown = JSON.parse(text);
+  if (!isManifestRecord(value)) throw new Error('the kept manifest record is damaged');
+  return { manifest: value.manifest, counter: value.counter, deleted: value.deleted };
+}
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -66,44 +99,125 @@ async function withStore<T>(
   }
 }
 
-/** The records in IndexedDB. A read or write that fails is an error for the caller to weigh. */
-export function indexedDbRecordStore(factory: IDBFactory): RecordStore {
+/**
+ * The records in IndexedDB, sealed by `seal`. A read or write that fails is an error for the caller
+ * to weigh. Legacy unsealed records written by an older version are read and re-sealed on write.
+ */
+export function indexedDbRecordStore(factory: IDBFactory, seal: LocalSeal): RecordStore {
+  async function decodeRaw(key: string, raw: unknown): Promise<ManifestRecord | undefined> {
+    if (raw === undefined) return undefined;
+    if (typeof raw === 'string') {
+      const text = await seal.openLocal(labelOf(key), raw);
+      return parseManifestRecord(text);
+    }
+    // Upgrade path for records stored before sealing: accept once and let the next write seal them.
+    if (isManifestRecord(raw)) return raw;
+    throw new Error('the kept manifest record is damaged');
+  }
+
   return {
     async get(key) {
-      return (await withStore(factory, 'readonly', (s) => s.get(key))) as ManifestRecord | undefined;
+      const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+      const record = await decodeRaw(key, raw);
+      if (record && typeof raw !== 'string') {
+        // Best-effort in-place migration from legacy plaintext to sealed storage.
+        void this.put(key, record).catch(() => undefined);
+      }
+      return record;
     },
     async put(key, record) {
-      const db = await open(factory);
-      try {
-        // One transaction reads the held record and writes the new one, so two tabs that both
-        // read before either wrote cannot leave the lower counter standing.
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(STORE, 'readwrite');
-          const store = tx.objectStore(STORE);
-          const read = store.get(key);
-          read.onsuccess = () => {
-            const held = read.result as ManifestRecord | undefined;
-            if (!held || held.counter <= record.counter) store.put(record, key);
-          };
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
-          tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
-        });
-      } finally {
-        db.close();
+      const sealed = await seal.sealLocal(labelOf(key), JSON.stringify(record));
+      // Compare-and-swap loop: never hold an IndexedDB transaction open across worker crypto calls,
+      // while ensuring a concurrent higher-counter write from another tab is never overwritten.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const rawBefore: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+        let held: ManifestRecord | undefined;
+        try {
+          held = await decodeRaw(key, rawBefore);
+        } catch {
+          // A record sealed under old keys after rotation on another device is replaced by the new one.
+          held = undefined;
+        }
+        if (held && held.counter > record.counter) return;
+
+        const db = await open(factory);
+        let written = false;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            const store = tx.objectStore(STORE);
+            const read = store.get(key);
+            read.onsuccess = () => {
+              if (read.result === rawBefore) {
+                store.put(sealed, key);
+                written = true;
+              }
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
+            tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
+          });
+        } finally {
+          db.close();
+        }
+        if (written) return;
       }
     },
   };
 }
 
 /**
- * The store the app uses: IndexedDB when the browser has it, with the page's own memory behind it,
- * so a browser that blocks storage still checks a manifest against the one it saw a moment ago.
+ * Seals again, through `reseal`, every value kept for `account` in `kemlock-manifests`. A value
+ * that doesn't open is left as it is. Used by a root-key rotation while the worker holds both the
+ * old and the new keys.
  */
-export function browserRecordStore(factory: IDBFactory | undefined): RecordStore {
+export async function resealManifestRecords(factory: IDBFactory, account: string, reseal: Reseal): Promise<void> {
+  const db = await open(factory);
+  try {
+    const keys = await request<IDBValidKey[]>(db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys());
+    const values = await request<unknown[]>(db.transaction(STORE, 'readonly').objectStore(STORE).getAll());
+    const moved: Array<[string, string]> = [];
+    for (const [i, key] of keys.entries()) {
+      const value = values[i];
+      if (typeof key !== 'string' || accountOf(key) !== account || typeof value !== 'string') continue;
+      try {
+        moved.push([key, await reseal(labelOf(key), value)]);
+      } catch {
+        // Doesn't open now: not this account's, or damaged. Left as it is.
+      }
+    }
+    if (moved.length === 0) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const objects = tx.objectStore(STORE);
+      for (const [key, value] of moved) objects.put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
+      tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+registerLocalStore({
+  name: 'manifests',
+  async resealAll(account, reseal) {
+    if (typeof indexedDB === 'undefined') return;
+    await resealManifestRecords(indexedDB, account, reseal);
+  },
+});
+
+/**
+ * The store the app uses: IndexedDB (sealed by the worker) when the browser has it, with the page's
+ * own memory behind it (cleared on lock/sign-out), so a browser that blocks storage still checks a
+ * manifest against the one it saw a moment ago.
+ */
+export function browserRecordStore(factory: IDBFactory | undefined, seal: LocalSeal): RecordStore {
   const memory = memoryRecordStore();
+  onForget(() => memory.clear());
   if (!factory) return memory;
-  const persistent = indexedDbRecordStore(factory);
+  const persistent = indexedDbRecordStore(factory, seal);
   return {
     async get(key) {
       const local = await memory.get(key);

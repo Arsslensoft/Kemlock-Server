@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeB64 } from '@/lib/b64url';
+import { forgetLoaded } from './forget';
 import { absorbSendLinkFromAddress, forgetSendLink, heldSendLink, subscribeSendLink } from './sendLink';
 
 const ACCESS_ID = encodeB64(new Uint8Array(16).fill(7));
@@ -92,5 +93,12 @@ describe('following the address', () => {
     stop();
     window.dispatchEvent(new Event('hashchange'));
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('is forgotten when the vault locks or signs out', () => {
+    open(`/#/send/${ACCESS_ID}/${KEY}`);
+    expect(heldSendLink()?.link?.key).toBe(KEY);
+    forgetLoaded();
+    expect(heldSendLink()).toBeUndefined();
   });
 });
