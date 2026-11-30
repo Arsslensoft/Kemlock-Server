@@ -344,6 +344,11 @@ where
             if !settings.link_by_email {
                 return Err(SsoError::LinkingNotAllowed);
             }
+            // Server administrators are never auto-linked by email (M31): an unlinked admin
+            // account must not be taken over via an IdP claiming the same address, even without 2FA.
+            if user.role == kemlock_domain::Role::Admin {
+                return Err(SsoError::LinkingNotAllowed);
+            }
             // A disabled account is refused before anything is linked to it.
             if self.users.account_disabled(user.id).await? {
                 return Err(AppError::AccountDisabled.into());

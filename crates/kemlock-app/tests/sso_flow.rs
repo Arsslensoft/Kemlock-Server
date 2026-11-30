@@ -68,6 +68,10 @@ impl Sso {
         let world = World::new().with_signups();
         let repos = FakeSsoRepos::default();
         let mut settings = SsoSettings::new(ISSUER, "kemlock", world.env.now());
+        // Existing flow tests exercise linking and unverified domains explicitly; production
+        // defaults in SsoSettings::new are link_by_email=false, require_verified_domain=true.
+        settings.link_by_email = true;
+        settings.require_verified_domain = false;
         settings.set_client_secret(&world.seal, "s3cret");
         repos.set_settings(settings);
         Sso {
@@ -1685,4 +1689,37 @@ async fn logout_without_a_provider_is_refused() {
         sso.logout().execute("t").await,
         Err(SsoError::NotConfigured)
     );
+}
+
+/// M31: Even when `link_by_email` is enabled and an Admin account has no 2FA, SSO sign-in must
+/// never auto-link to a server administrator account by email.
+#[tokio::test]
+async fn admin_account_without_2fa_is_never_auto_linked_by_email() {
+    let sso = Sso::new();
+    let admin_email = "admin@example.org";
+    let admin = User {
+        id: UserId::random(),
+        email: Email::parse(admin_email).expect("email"),
+        name: Some("Admin".to_owned()),
+        mode: kemlock_domain::AccountMode::KemlockOnly,
+        role: Role::Admin,
+        kdf: kemlock_domain::KdfParams::new_account([9u8; 16]),
+        opaque_record: Some(vec![1; 32]),
+        wrapped_root_key: vec![2; 92],
+        public_bundle: Vec::new(),
+        bundle_signature: Vec::new(),
+        sealed_private_keys: Vec::new(),
+        key_version: 1,
+        security_stamp: Uuid::new_v4(),
+        created_at: sso.world.env.now(),
+        updated_at: sso.world.env.now(),
+    };
+    sso.world.store.put_user(admin);
+    sso.provider.say(claims("attacker-sub", admin_email));
+
+    let err = sso
+        .sign_in("provider-code-1")
+        .await
+        .expect_err("admin must not be auto-linked by email");
+    assert_eq!(err, SsoError::LinkingNotAllowed);
 }

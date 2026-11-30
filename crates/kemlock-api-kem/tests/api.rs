@@ -258,6 +258,12 @@ async fn methods_list_sso_when_a_provider_is_set_up_for_the_domain() {
     assert_eq!(methods("sam@example.org").await, json!(["password"]));
 
     let mut settings = SsoSettings::new("https://idp.test", "kemlock", app.crypto.now());
+    // Default requires a verified domain, so SSO is not offered before verification.
+    app.store.set_sso(settings.clone());
+    assert_eq!(methods("sam@example.org").await, json!(["password"]));
+
+    // When verified domains are not required, any domain is offered SSO.
+    settings.require_verified_domain = false;
     app.store.set_sso(settings.clone());
     assert_eq!(methods("sam@example.org").await, json!(["password", "sso"]));
     // The answer is the same for an account that doesn't exist.
@@ -303,6 +309,7 @@ async fn methods_name_the_provider_the_same_for_every_email() {
         "kemlock",
         app.crypto.now(),
     );
+    settings.require_verified_domain = false;
     settings.display_name = "Example Co".to_owned();
     app.store.set_sso(settings.clone());
     let known = answer("sam@example.org").await;

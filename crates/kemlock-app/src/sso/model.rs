@@ -92,9 +92,9 @@ impl SsoSettings {
             sealed_client_secret: None,
             scopes: DEFAULT_SCOPES.iter().map(|s| (*s).to_owned()).collect(),
             allow_unknown_email_verification: false,
-            link_by_email: true,
+            link_by_email: false,
             create_accounts: true,
-            require_verified_domain: false,
+            require_verified_domain: true,
             group_rules: Vec::new(),
             updated_at: now,
         }
@@ -326,7 +326,16 @@ mod tests {
 
     #[test]
     fn a_public_client_has_no_secret() {
-        let client = settings().client_config(&XorSeal).expect("config");
+        let s = settings();
+        assert!(
+            !s.link_by_email,
+            "new SSO settings must not auto-link by email by default"
+        );
+        assert!(
+            s.require_verified_domain,
+            "new SSO settings must require verified domain by default"
+        );
+        let client = s.client_config(&XorSeal).expect("config");
         assert_eq!(client.client_secret, None);
     }
 

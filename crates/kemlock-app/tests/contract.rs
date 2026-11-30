@@ -574,6 +574,7 @@ type Enrol = BitwardenEnrol<
     FakeStore,
     FakeTotp,
     FakeStore,
+    FakeStore,
     FakeEnv,
 >;
 
@@ -586,6 +587,9 @@ fn enrol(world: &World) -> Enrol {
         seal: world.seal.clone(),
         two_factor: world.store.clone(),
         totp: world.totp.clone(),
+        sso: kemlock_app::sso::RequireSso {
+            membership: world.store.clone(),
+        },
         events: world.store.clone(),
         env: world.env.clone(),
         config: world.config,
@@ -718,7 +722,8 @@ async fn the_start_answer_names_the_account_and_gives_its_wrapped_user_key() {
 
     assert_eq!(started.user, user);
     assert_eq!(
-        started.key, akey,
+        started.key.as_deref(),
+        Some(akey.as_str()),
         "the Bitwarden user key, wrapped as stored"
     );
 }
@@ -916,6 +921,10 @@ async fn an_account_with_an_authenticator_needs_a_current_code() {
         .expect("the hash is right");
     assert_eq!(started.two_factor, vec![TwoFactorMethod::Totp]);
     assert!(started.recovery);
+    assert!(
+        started.key.is_none(),
+        "akey must be withheld until 2FA completes"
+    );
 
     // A sound upload is refused without the code, and with a wrong one: the upload is checked
     // first, then the second step.
@@ -1132,5 +1141,112 @@ async fn an_account_without_keys_has_none_to_give() {
     assert_eq!(
         keys.execute(UserId::random()).await,
         Err(AppError::Unauthorized)
+    );
+}
+
+#[tokio::test]
+async fn enrol_refuses_disabled_erasing_and_require_sso_accounts_and_runs_decoy_on_miss() {
+    use kemlock_app::sso::{SpaceMembership, SpaceRole};
+    use kemlock_domain::SpaceId;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // 1. Decoy PBKDF2 runs on unknown email and non-Compatible accounts.
+    let (world, _user) = compatible_world().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    struct CountingCheck(Arc<AtomicUsize>);
+    impl BwPasswordCheck for CountingCheck {
+        fn matches(&self, secret: &[u8], _salt: &[u8], stored: &[u8], _iterations: u32) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            !stored.is_empty() && secret == stored
+        }
+    }
+    let counting = BitwardenEnrol {
+        users: world.store.clone(),
+        accounts: world.store.clone(),
+        check: CountingCheck(Arc::clone(&calls)),
+        auth: world.password.clone(),
+        seal: world.seal.clone(),
+        two_factor: world.store.clone(),
+        totp: world.totp.clone(),
+        sso: kemlock_app::sso::RequireSso {
+            membership: world.store.clone(),
+        },
+        events: world.store.clone(),
+        env: world.env.clone(),
+        config: world.config,
+    };
+    let req = kemlock_crypto::opaque::client_registration_start(&PASSWORD)
+        .expect("start")
+        .1;
+    let mut unknown = start_input(BW_HASH, req.clone());
+    unknown.email = "ghost@example.org".to_owned();
+    assert_eq!(
+        counting.start(unknown).await.map(|_| ()),
+        Err(AppError::Unauthorized)
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "decoy PBKDF2 must run on unknown email"
+    );
+
+    // 2. Disabled account is refused at both start and finish.
+    let (world, user) = compatible_world().await;
+    let (ticket, upload) = start_and_upload(&world).await;
+    world.store.set_account_disabled(user, true);
+    assert_eq!(
+        enrol(&world)
+            .start(start_input(BW_HASH, req.clone()))
+            .await
+            .map(|_| ()),
+        Err(AppError::AccountDisabled)
+    );
+    assert_eq!(
+        enrol(&world)
+            .finish(finish_input(user, ticket, upload))
+            .await,
+        Err(AppError::AccountDisabled)
+    );
+
+    // 3. Account with pending erasure is refused at both start and finish.
+    let (world, user) = compatible_world().await;
+    let (ticket, upload) = start_and_upload(&world).await;
+    world.store.set_erasure_pending(user, true);
+    assert!(matches!(
+        enrol(&world).start(start_input(BW_HASH, req.clone())).await,
+        Err(AppError::AccountBeingDeleted)
+    ));
+    assert!(matches!(
+        enrol(&world)
+            .finish(finish_input(user, ticket, upload))
+            .await,
+        Err(AppError::AccountBeingDeleted)
+    ));
+
+    // 4. Account bound by Require SSO is refused at both start and finish.
+    let (world, user) = compatible_world().await;
+    let (ticket, upload) = start_and_upload(&world).await;
+    let space = SpaceId::random();
+    world.store.set_memberships(
+        user,
+        vec![SpaceMembership {
+            space,
+            role: SpaceRole::Member,
+            require_sso: true,
+        }],
+    );
+    assert_eq!(
+        enrol(&world)
+            .start(start_input(BW_HASH, req))
+            .await
+            .map(|_| ()),
+        Err(AppError::SsoRequired { space })
+    );
+    assert_eq!(
+        enrol(&world)
+            .finish(finish_input(user, ticket, upload))
+            .await,
+        Err(AppError::SsoRequired { space })
     );
 }

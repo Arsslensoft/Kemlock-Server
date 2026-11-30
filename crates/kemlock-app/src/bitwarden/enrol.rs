@@ -29,8 +29,10 @@ use crate::platform::Platform;
 use crate::ports::{
     Event, EventLog, PasswordAuth, SecretSeal, Totp, TwoFactorMethod, TwoFactorRepo, UserRepo,
 };
+use crate::privacy::ensure_not_pending;
 use crate::register::{RegisterInput, check_keys};
 use crate::sealed::{PURPOSE_TOTP, open_bound};
+use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
 use crate::two_step::{RecoveryCodeRepo, spend_code};
 use kemlock_domain::{AccountMode, Email, KdfParams, User, UserId};
 use subtle::ConstantTimeEq;
@@ -48,10 +50,18 @@ pub trait BwPasswordCheck: Send + Sync {
     /// Whether `stored` is the hash of `secret` under `salt` and `iterations`, in constant time.
     /// An empty `stored` (an account with no password) never matches.
     fn matches(&self, secret: &[u8], salt: &[u8], stored: &[u8], iterations: u32) -> bool;
+
+    /// Runs an equivalent-cost decoy PBKDF2 check when an account is not found or not Compatible,
+    /// closing the timing oracle between existing and non-existing accounts.
+    fn decoy(&self, secret: &[u8]) {
+        const DECOY_SALT: [u8; 64] = [0x5au8; 64];
+        const DECOY_STORED: [u8; 32] = [0xa5u8; 32];
+        let _ = std::hint::black_box(self.matches(secret, &DECOY_SALT, &DECOY_STORED, 600_000));
+    }
 }
 
 #[derive(Debug)]
-pub struct BitwardenEnrol<U, B, H, P, S, F, O, V, E> {
+pub struct BitwardenEnrol<U, B, H, P, S, F, O, M, V, E> {
     pub users: U,
     pub accounts: B,
     pub check: H,
@@ -59,6 +69,7 @@ pub struct BitwardenEnrol<U, B, H, P, S, F, O, V, E> {
     pub seal: S,
     pub two_factor: F,
     pub totp: O,
+    pub sso: RequireSso<M>,
     pub events: V,
     pub env: E,
     pub config: AuthConfig,
@@ -79,9 +90,10 @@ pub struct EnrolStartInput {
 pub struct EnrolStarted {
     /// The account being enrolled.
     pub user: UserId,
-    /// The account's Bitwarden user key wrapped under its master key, as the Bitwarden API's
-    /// `key` (`akey`) carries it, so the client can build the finish upload without a sync.
-    pub key: String,
+    /// The account's Bitwarden user key wrapped under its master key (`akey`), returned only when
+    /// no second step is required. Withheld (`None`) while 2FA is enabled so a caller with only
+    /// the password never obtains the wrapped vault key before 2FA completes.
+    pub key: Option<String>,
     /// OPAQUE's `RegistrationResponse`.
     pub response: Vec<u8>,
     /// The sealed ticket to send back with the last message.
@@ -150,7 +162,7 @@ fn same(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 
-impl<U, B, H, P, S, F, O, V, E> BitwardenEnrol<U, B, H, P, S, F, O, V, E>
+impl<U, B, H, P, S, F, O, M, V, E> BitwardenEnrol<U, B, H, P, S, F, O, M, V, E>
 where
     U: UserRepo,
     B: BwAccountRepo,
@@ -159,22 +171,30 @@ where
     S: SecretSeal,
     F: TwoFactorRepo + RecoveryCodeRepo,
     O: Totp,
+    M: MembershipFacts,
     V: EventLog,
     E: Platform,
 {
     /// Checks the Bitwarden hash and answers OPAQUE's first registration message. An unknown
-    /// email, an account that isn't Compatible and a wrong hash all answer `Unauthorized`, so the
-    /// route can't be used to find accounts; a right hash on an account that has enrolled already
-    /// is `Duplicate`. An account that has keys but no record (its password was changed through the
-    /// Bitwarden API) enrols again.
+    /// email, an account that isn't Compatible and a wrong hash all run equivalent PBKDF2 work
+    /// and answer `Unauthorized`, so the route can't be used to find accounts; disabled,
+    /// erasing, or Require-SSO accounts are refused after the password checks out; a right hash
+    /// on an account that has enrolled already is `Duplicate`. An account that has keys but no
+    /// record (its password was changed through the Bitwarden API) enrols again.
     pub async fn start(&self, input: EnrolStartInput) -> Result<EnrolStarted, AppError> {
         if input.master_password_hash.is_empty()
             || input.master_password_hash.len() > MAX_PASSWORD_HASH_LEN
         {
             return Err(AppError::Invalid("the master password hash is malformed"));
         }
-        let email = Email::parse(&input.email).map_err(|_| AppError::Unauthorized)?;
-        let (user, account) = self.compatible(&email).await?;
+        let Ok(email) = Email::parse(&input.email) else {
+            self.check.decoy(input.master_password_hash.as_bytes());
+            return Err(AppError::Unauthorized);
+        };
+        let Some((user, account)) = self.compatible(&email).await? else {
+            self.check.decoy(input.master_password_hash.as_bytes());
+            return Err(AppError::Unauthorized);
+        };
         if !self.check.matches(
             input.master_password_hash.as_bytes(),
             &account.salt,
@@ -183,6 +203,11 @@ where
         ) {
             return Err(AppError::Unauthorized);
         }
+        if self.users.account_disabled(user.id).await? {
+            return Err(AppError::AccountDisabled);
+        }
+        ensure_not_pending(&self.users, user.id).await?;
+        self.sso.check(&user, SignInMethod::Password).await?;
         if user.opaque_record.is_some() {
             return Err(AppError::Duplicate);
         }
@@ -198,7 +223,8 @@ where
         let (methods, recovery) = self.two_step_methods(user.id).await?;
         Ok(EnrolStarted {
             user: user.id,
-            key: account.akey,
+            // Withhold `akey` while 2FA is active so password-only callers cannot read it pre-2FA.
+            key: if recovery { None } else { Some(account.akey) },
             response,
             ticket: self.seal.seal(PURPOSE_BW_ENROL, &ticket.encode()),
             two_factor: methods,
@@ -225,6 +251,11 @@ where
         if user.mode != AccountMode::Compatible || self.accounts.get(user.id).await?.is_none() {
             return Err(AppError::Unauthorized);
         }
+        if self.users.account_disabled(user.id).await? {
+            return Err(AppError::AccountDisabled);
+        }
+        ensure_not_pending(&self.users, user.id).await?;
+        self.sso.check(&user, SignInMethod::Password).await?;
         if user.opaque_record.is_some() {
             return Err(AppError::Duplicate);
         }
@@ -290,21 +321,21 @@ where
         Ok(ticket)
     }
 
-    /// The Compatible account behind an email, with its Bitwarden record. Anything else is
-    /// `Unauthorized`.
-    async fn compatible(&self, email: &Email) -> Result<(User, BwAccount), AppError> {
-        let user = self
+    /// The Compatible account behind an email, with its Bitwarden record, or `None` for anything
+    /// else (so `start` can run a decoy PBKDF2 before refusing).
+    async fn compatible(&self, email: &Email) -> Result<Option<(User, BwAccount)>, AppError> {
+        let Some(user) = self
             .users
             .by_email(email)
             .await?
             .filter(|u| u.mode == AccountMode::Compatible)
-            .ok_or(AppError::Unauthorized)?;
-        let account = self
-            .accounts
-            .get(user.id)
-            .await?
-            .ok_or(AppError::Unauthorized)?;
-        Ok((user, account))
+        else {
+            return Ok(None);
+        };
+        let Some(account) = self.accounts.get(user.id).await? else {
+            return Ok(None);
+        };
+        Ok(Some((user, account)))
     }
 
     /// What `finish` takes: the authenticator app when it is on, and the recovery code when any
