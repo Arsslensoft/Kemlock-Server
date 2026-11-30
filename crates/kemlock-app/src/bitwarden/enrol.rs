@@ -50,14 +50,6 @@ pub trait BwPasswordCheck: Send + Sync {
     /// Whether `stored` is the hash of `secret` under `salt` and `iterations`, in constant time.
     /// An empty `stored` (an account with no password) never matches.
     fn matches(&self, secret: &[u8], salt: &[u8], stored: &[u8], iterations: u32) -> bool;
-
-    /// Runs an equivalent-cost decoy PBKDF2 check when an account is not found or not Compatible,
-    /// closing the timing oracle between existing and non-existing accounts.
-    fn decoy(&self, secret: &[u8]) {
-        const DECOY_SALT: [u8; 64] = [0x5au8; 64];
-        const DECOY_STORED: [u8; 32] = [0xa5u8; 32];
-        let _ = std::hint::black_box(self.matches(secret, &DECOY_SALT, &DECOY_STORED, 600_000));
-    }
 }
 
 #[derive(Debug)]
@@ -188,11 +180,11 @@ where
             return Err(AppError::Invalid("the master password hash is malformed"));
         }
         let Ok(email) = Email::parse(&input.email) else {
-            self.check.decoy(input.master_password_hash.as_bytes());
+            self.decoy(input.master_password_hash.as_bytes());
             return Err(AppError::Unauthorized);
         };
         let Some((user, account)) = self.compatible(&email).await? else {
-            self.check.decoy(input.master_password_hash.as_bytes());
+            self.decoy(input.master_password_hash.as_bytes());
             return Err(AppError::Unauthorized);
         };
         if !self.check.matches(
@@ -336,6 +328,14 @@ where
             return Ok(None);
         };
         Ok(Some((user, account)))
+    }
+
+    /// Runs an equivalent-cost decoy PBKDF2 check with random salt and target bytes when an
+    /// account is not found or not Compatible, closing the timing oracle without hard-coded salts.
+    fn decoy(&self, secret: &[u8]) {
+        let salt = self.env.bytes::<64>();
+        let stored = self.env.bytes::<32>();
+        let _ = std::hint::black_box(self.check.matches(secret, &salt, &stored, 600_000));
     }
 
     /// What `finish` takes: the authenticator app when it is on, and the recovery code when any

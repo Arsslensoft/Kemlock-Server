@@ -505,7 +505,7 @@ mod tests {
     async fn approve_due_delivers_notices_through_the_configured_mailer() {
         use kemlock_app::emergency::EmergencyRepo;
         use kemlock_app::notices::{BoxFuture, Notice, Outbox};
-        use kemlock_app::ports::UserRepo;
+        use kemlock_app::ports::{Random, UserRepo};
         use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, EmergencyState, GrantId};
         use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
         use std::sync::Mutex;
@@ -531,7 +531,7 @@ mod tests {
             name: None,
             mode: AccountMode::KemlockOnly,
             role: Role::User,
-            kdf: KdfParams::new_account([1u8; 16]),
+            kdf: KdfParams::new_account(env.bytes::<16>()),
             opaque_record: None,
             wrapped_root_key: Vec::new(),
             public_bundle: Vec::new(),
