@@ -206,16 +206,7 @@ pub(crate) async fn verify<S: BwStore>(
 ) -> BwResult<()> {
     crate::protected::refuse_if_kemlock_guarded(app, authed).await?;
     match (master_password_hash, token) {
-        (Some(hash), _) => {
-            if app
-                .password_matches(&authed.account, hash, Some(authed.ip))
-                .await?
-            {
-                Ok(())
-            } else {
-                Err(BwError::msg("Invalid password"))
-            }
-        }
+        (Some(hash), _) => crate::identity::check_authenticated_password(app, authed, hash).await,
         (None, Some(token)) => {
             if token_is_valid(app, authed.user.id, token) {
                 Ok(())

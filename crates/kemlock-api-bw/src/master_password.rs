@@ -20,7 +20,7 @@
 
 use crate::app::{App, Authed, BwStore};
 use crate::env::random_uuid;
-use crate::error::{BwError, BwResult};
+use crate::error::BwResult;
 use crate::events::{Acting, kind};
 use crate::password::hash_password;
 use kemlock_app::bitwarden::BwAccountRepo;
@@ -43,12 +43,7 @@ pub(crate) async fn change_password<S: BwStore>(
     data: ChangePasswordData,
 ) -> BwResult<()> {
     let mut account = authed.account.clone();
-    if !app
-        .password_matches(&account, &data.master_password_hash, Some(authed.ip))
-        .await?
-    {
-        return Err(BwError::msg("Invalid password"));
-    }
+    crate::identity::check_authenticated_password(app, authed, &data.master_password_hash).await?;
 
     // Vaultwarden's `set_password`: the server's rounds over the new hash, and the new wrapped key.
     account.password_hint = data

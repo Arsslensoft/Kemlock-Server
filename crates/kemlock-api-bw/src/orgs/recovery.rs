@@ -287,8 +287,13 @@ pub(crate) async fn recover<S: BwStore>(
     }
     if reset_password || reset_two_factor {
         // Every session the member had ends: a new password and an emptied second step are a
-        // sign-in nobody holds a token for.
+        // sign-in nobody holds a token for. When the password changed, clear the Kemlock OPAQUE
+        // record and root-key wrap derived from the old password too.
         account_user.security_stamp = random_uuid(app.env.as_ref());
+        if reset_password {
+            account_user.opaque_record = None;
+            account_user.wrapped_root_key = Vec::new();
+        }
         account_user.updated_at = app.now();
         UserRepo::update(&app.store, &account_user).await?;
         for device in DeviceRepo::list(&app.store, user).await? {

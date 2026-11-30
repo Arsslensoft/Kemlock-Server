@@ -616,8 +616,10 @@ pub(crate) async fn register<S: BwStore>(
     request: Registration,
     ip: IpAddr,
 ) -> BwResult<()> {
-    // The token of an invitation to an organization that names this address was mailed to it (as a
-    // Vaultwarden invitation is), so it proves the address as the verification link does.
+    // An organization invite token lets legacy clients submit registration without a separate
+    // verification token when `SIGNUPS_VERIFY` is off, and accepts the invitation once created,
+    // but it is NEVER proof of email ownership when `SIGNUPS_VERIFY` is on (an organization
+    // administrator can read the token directly from `invite-link` without accessing the mailbox).
     let org_proof = request
         .org_invite_token
         .as_deref()
@@ -639,7 +641,7 @@ pub(crate) async fn register<S: BwStore>(
             }
             (claims.verified, claims.name)
         }
-        None if org_proof => (true, None),
+        None if org_proof => (false, None),
         None => {
             return Err(BwError::msg("Registration is missing required parameters"));
         }
@@ -654,12 +656,10 @@ pub(crate) async fn register<S: BwStore>(
         return Err(BwError::msg(REGISTRATION_REFUSED));
     }
     // Where the server verifies sign-ups, the token has to be the one mailed to the address: the
-    // asker never sees it. A server invitation, or an organization's, was mailed to the address too,
-    // so it proves it.
-    if crate::signup_hold::verifies(app)
-        && !verified
-        && !org_proof
-        && !matches!(admission, Admission::Invited(_))
+    // asker never sees it (a server administrator's invitation token via `InviteGate` also proves
+    // admission). An organization's `orgInviteToken` is exposed to the inviter via `invite-link`
+    // and never counts as email verification proof.
+    if crate::signup_hold::verifies(app) && !verified && !matches!(admission, Admission::Invited(_))
     {
         return Err(BwError::msg(
             "Email verification is required: open the link mailed to the address to finish registering",

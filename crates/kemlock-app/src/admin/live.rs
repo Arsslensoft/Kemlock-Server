@@ -161,6 +161,23 @@ impl Live {
             .unwrap_or_else(PoisonError::into_inner) = domains;
     }
 
+    /// Whether `email`'s domain is allowed by `SIGNUPS_DOMAINS_WHITELIST` (true when no whitelist
+    /// is configured).
+    pub fn domain_allowed(&self, email: &Email) -> bool {
+        let domains = self
+            .0
+            .signup_domains
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if domains.is_empty() {
+            return true;
+        }
+        let address = email.as_str();
+        address
+            .rsplit_once('@')
+            .is_some_and(|(_, domain)| domains.iter().any(|d| d.eq_ignore_ascii_case(domain)))
+    }
+
     /// Whether `email` may register without an invitation. With a domain whitelist set, only
     /// its domains may, whatever `signups_allowed` says (Vaultwarden's rule: the whitelist
     /// overrides the switch); with none, everyone may while sign-ups are on.

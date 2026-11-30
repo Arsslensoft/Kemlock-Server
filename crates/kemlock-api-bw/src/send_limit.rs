@@ -36,10 +36,22 @@ impl SendAccessLimit {
         if windows.len() >= MAX_SENDS && !windows.contains_key(&send) {
             windows.retain(|_, w| now - w.started < WINDOW_SECS);
             if windows.len() >= MAX_SENDS {
-                let mut starts: Vec<i64> = windows.values().map(|w| w.started).collect();
-                starts.sort_unstable();
-                let cut = starts[starts.len() / 2];
-                windows.retain(|_, w| w.started > cut);
+                // Never evict active exhausted windows: an attacker flooding bogus Sends must not
+                // reset the brute-force lock on a target Send. Evict only non-exhausted windows,
+                // oldest first; if every tracked window is exhausted, fail closed.
+                let mut non_exhausted: Vec<(i64, Uuid)> = windows
+                    .iter()
+                    .filter(|(_, w)| w.count < ATTEMPTS_PER_WINDOW)
+                    .map(|(id, w)| (w.started, *id))
+                    .collect();
+                if non_exhausted.is_empty() {
+                    return Err(1);
+                }
+                non_exhausted.sort_unstable();
+                let drop_count = (non_exhausted.len() / 2).max(1);
+                for (_, id) in non_exhausted.into_iter().take(drop_count) {
+                    windows.remove(&id);
+                }
             }
         }
         let window = windows.entry(send).or_insert(Window {
@@ -86,5 +98,25 @@ mod tests {
         }
         let held = limit.windows.lock().expect("the map").len();
         assert!(held <= MAX_SENDS, "{held}");
+    }
+
+    #[test]
+    fn exhausted_windows_are_not_evicted_by_flood_of_other_sends() {
+        let limit = SendAccessLimit::default();
+        let target = Uuid::from_u128(0xdead_beef);
+        for _ in 0..ATTEMPTS_PER_WINDOW {
+            assert_eq!(limit.attempt(target, 5_000), Ok(()));
+        }
+        assert!(limit.attempt(target, 5_001).is_err());
+
+        // Flood more than MAX_SENDS other Sends at a newer timestamp.
+        for n in 1..=u128::try_from(MAX_SENDS + 500).expect("a count") {
+            assert_eq!(limit.attempt(Uuid::from_u128(n), 5_005), Ok(()));
+        }
+        // Target Send's exhausted window must still be enforced!
+        assert!(
+            limit.attempt(target, 5_010).is_err(),
+            "exhausted Send window must survive eviction of other entries"
+        );
     }
 }

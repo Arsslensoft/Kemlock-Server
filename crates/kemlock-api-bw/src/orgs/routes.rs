@@ -436,14 +436,7 @@ async fn check_proof<S: BwStore>(
 ) -> BwResult<()> {
     match (data.master_password_hash.as_deref(), data.otp.as_deref()) {
         (Some(hash), None) => {
-            if app
-                .password_matches(&authed.account, hash, Some(authed.ip))
-                .await?
-            {
-                Ok(())
-            } else {
-                Err(BwError::msg("Invalid password"))
-            }
+            crate::identity::check_authenticated_password(app, authed, hash).await
         }
         (None, Some(_)) => Err(BwError::msg(
             "Protected action token not found, try sending the code again or restart the process",
@@ -1637,7 +1630,9 @@ pub(crate) fn routes<S: BwStore>() -> Router<App<S>> {
         )
         .route(
             "/api/organizations/{org_id}/users/{member_id}/accept",
-            post(accept_invite::<S>),
+            post(accept_invite::<S>).layer(axum::extract::DefaultBodyLimit::max(
+                crate::routes::UNAUTHENTICATED_BODY_LIMIT,
+            )),
         )
         .route(
             "/api/organizations/{org_id}/users/{member_id}/invite-link",

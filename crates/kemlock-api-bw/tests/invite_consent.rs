@@ -964,11 +964,12 @@ async fn a_wrong_hash_at_accept_counts_with_the_password_grant_and_a_junk_token_
     );
 }
 
-/// On a server that verifies sign-ups by mail, the token of an invitation to an organization that
-/// names the address was mailed to it, so it proves the address as the verification link does: the
-/// registration finishes with it alone, and any other token does not.
+/// On a server that verifies sign-ups by mail (`SIGNUPS_VERIFY=true`), an `orgInviteToken` read
+/// from `invite-link` is NEVER proof of email ownership (any signed-in user can create an org,
+/// invite an arbitrary email, and read that token). Registration still requires the mailed
+/// `emailVerificationToken`; once verified, the `orgInviteToken` accepts the org invitation.
 #[tokio::test]
-async fn on_a_verifying_server_the_organization_invitation_proves_the_address() {
+async fn on_a_verifying_server_org_invite_token_does_not_bypass_email_verification() {
     let mailbox = Arc::new(Mailbox::default());
     let h = Harness::with_mail_set(mailbox.clone(), |s| s.signups_verify = true).await;
     let (eve, _) = h.signed_in("eve@example.com").await;
@@ -985,29 +986,173 @@ async fn on_a_verifying_server_the_organization_invitation_proves_the_address() 
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let token = body["token"].as_str().expect("a token").to_owned();
-    let finish = |email: &'static str, org_token: String| {
-        let h = &h;
-        async move {
-            h.json(
-                "POST",
-                "/identity/accounts/register/finish",
-                None,
-                Some(json!({
-                    "email": email,
-                    "masterPasswordHash": HASH,
-                    "kdf": 0, "kdfIterations": 600_000,
-                    "userSymmetricKey": common::USER_KEY,
-                    "orgInviteToken": org_token
-                })),
-            )
-            .await
-        }
-    };
-    // A token for another address proves nothing for this one.
-    let (status, body) = finish("other@example.com", token.clone()).await;
+
+    // Trying to register with `orgInviteToken` alone (no mailed emailVerificationToken) is refused.
+    let (status, body) = h
+        .json(
+            "POST",
+            "/identity/accounts/register/finish",
+            None,
+            Some(json!({
+                "email": "new@example.com",
+                "masterPasswordHash": HASH,
+                "kdf": 0, "kdfIterations": 600_000,
+                "userSymmetricKey": common::USER_KEY,
+                "orgInviteToken": token
+            })),
+        )
+        .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    // The one that names the address does.
-    let (status, body) = finish("new@example.com", token).await;
+    assert_eq!(
+        body["message"],
+        "Email verification is required: open the link mailed to the address to finish registering"
+    );
+
+    // Completing email verification via the mailed link, along with `orgInviteToken`, succeeds and
+    // accepts the organization invitation.
+    let (status, _, _) = h
+        .send(
+            "POST",
+            "/identity/accounts/register/send-verification-email",
+            &[("content-type", "application/json")],
+            axum::body::Body::from(json!({"email": "new@example.com"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let mailed_token = mailbox
+        .notices()
+        .into_iter()
+        .find_map(|n| match n {
+            Notice::RegisterVerify(v) if v.to.as_str() == "new@example.com" => Some(v.token),
+            _ => None,
+        })
+        .expect("a mailed verification token");
+    let (status, body) = h
+        .json(
+            "POST",
+            "/identity/accounts/register/finish",
+            None,
+            Some(json!({
+                "email": "new@example.com",
+                "masterPasswordHash": HASH,
+                "kdf": 0, "kdfIterations": 600_000,
+                "userSymmetricKey": common::USER_KEY,
+                "emailVerificationToken": mailed_token,
+                "orgInviteToken": token
+            })),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(status_of(&h, &eve, &org, "new@example.com").await, Some(1));
+}
+
+/// KS-1: A regular user's org invitation cannot bypass `SIGNUPS_ALLOWED=false` or
+/// `SIGNUPS_DOMAINS_WHITELIST`, and even an admin org invitation respects
+/// `SIGNUPS_DOMAINS_WHITELIST` and `invitations_allowed`.
+#[tokio::test]
+async fn org_invites_cannot_bypass_closed_signups_or_domain_whitelist() {
+    use kemlock_app::admin::Live;
+    use kemlock_app::ports::UserRepo;
+    use kemlock_domain::Role;
+
+    let live = Live::new(false);
+    let shared = live.clone();
+    let h = Harness::with(move |s| {
+        s.signups_allowed = false;
+        s.live = Some(shared);
+    })
+    .await;
+
+    // Regular user creates an org and invites a stranger while SIGNUPS_ALLOWED=false.
+    let (eve, _) = h.signed_in("eve@example.com").await;
+    let org = organization(&h, &eve).await;
+    invite(&h, &eve, &org, "stranger@evil.example").await;
+    let pending = member_of(&h, &eve, &org, "stranger@evil.example").await;
+    let (status, body) = h
+        .json(
+            "GET",
+            &format!("/api/organizations/{org}/users/{pending}/invite-link"),
+            Some(&eve),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let org_token = body["token"].as_str().expect("token").to_owned();
+
+    // Both send-verification-email and register/finish with orgInviteToken are refused.
+    let (status, _, _) = h
+        .send(
+            "POST",
+            "/identity/accounts/register/send-verification-email",
+            &[("content-type", "application/json")],
+            axum::body::Body::from(json!({"email": "stranger@evil.example"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = h
+        .json(
+            "POST",
+            "/identity/accounts/register/finish",
+            None,
+            Some(json!({
+                "email": "stranger@evil.example",
+                "masterPasswordHash": HASH,
+                "kdf": 0, "kdfIterations": 600_000,
+                "userSymmetricKey": common::USER_KEY,
+                "orgInviteToken": org_token
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["message"],
+        "Registration not allowed or user already exists"
+    );
+
+    // Promote a server admin; with SIGNUPS_DOMAINS_WHITELIST=corp.example, even an admin org
+    // invitation cannot admit a non-whitelisted domain.
+    let (admin, admin_id) = h.signed_in("admin@corp.example").await;
+    let mut admin_user = UserRepo::by_id(&h.store, admin_id)
+        .await
+        .expect("read")
+        .expect("admin");
+    admin_user.role = Role::Admin;
+    UserRepo::update(&h.store, &admin_user)
+        .await
+        .expect("promote");
+    let admin_org = organization(&h, &admin).await;
+    live.set_signup_domains(["corp.example"]);
+    invite(&h, &admin, &admin_org, "outsider@evil.example").await;
+    let (status, _, _) = h
+        .send(
+            "POST",
+            "/identity/accounts/register/send-verification-email",
+            &[("content-type", "application/json")],
+            axum::body::Body::from(json!({"email": "outsider@evil.example"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn org_accept_route_enforces_unauthenticated_body_limit() {
+    let h = Harness::new().await;
+    let oversized = vec![b'a'; 300 * 1024];
+    let (status, _, _) = h
+        .send(
+            "POST",
+            &format!(
+                "/api/organizations/{}/users/{}/accept",
+                uuid::Uuid::new_v4(),
+                uuid::Uuid::new_v4()
+            ),
+            &[("content-type", "application/json")],
+            axum::body::Body::from(oversized),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "POST .../accept must enforce UNAUTHENTICATED_BODY_LIMIT"
+    );
 }

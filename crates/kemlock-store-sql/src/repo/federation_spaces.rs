@@ -8,17 +8,64 @@
 
 use crate::error::StoreResult;
 use crate::store::SqlStore;
+use crate::tables::federation_wiring::replicated_accounts;
 use crate::tables::space_tables::{collections, groups};
 use kemlock_app::policies::PolicyRepo;
-use kemlock_app::ports::StoreError;
+use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
-use kemlock_domain::spaces::{CollectionId, Grantee, GroupId, MemberState};
-use kemlock_domain::{SpaceId, UserId};
+use kemlock_domain::spaces::{CollectionId, Grantee, GroupId, MemberState, SpaceState};
+use kemlock_domain::{Owner, SpaceId, UserId};
+use kemlock_federation::home::Policy;
+use kemlock_federation::ports::VaultRepo;
 use kemlock_federation::spaces::{PolicyState, SpaceMirror, SpaceRecord, SpaceSnapshot};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use uuid::Uuid;
+
+impl SqlStore {
+    /// Whether `user` is an un-federated local account that a foreign home of `space` has no
+    /// authority to enroll or grant access to.
+    ///
+    /// A local account (exists in `users` and is not a `replicated_accounts` copy) is allowed in
+    /// a foreign space's replicated records only when:
+    /// - it is already a member of `space` locally (e.g. after a failover where this server was
+    ///   previously the home of `space`), or
+    /// - its personal vault is federated to the space's home server (cross-server membership).
+    async fn is_unauthorized_local_target(
+        &self,
+        space: SpaceId,
+        state: &SpaceState,
+        user: UserId,
+    ) -> Result<bool, StoreError> {
+        if UserRepo::by_id(self, user).await?.is_none() {
+            return Ok(false);
+        }
+        let replicated = replicated_accounts::Entity::find_by_id(user.0)
+            .one(self.writer())
+            .await
+            .store()?
+            .is_some();
+        if replicated {
+            return Ok(false);
+        }
+        if state.members.iter().any(|m| m.user == user) {
+            return Ok(false);
+        }
+        let Some(space_fed) = VaultRepo::get_vault(self, Owner::Space(space)).await? else {
+            return Ok(false);
+        };
+        if space_fed.home == self.origin() {
+            return Ok(false);
+        }
+        let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
+        let federated_to_home = personal.is_some_and(|v| {
+            v.policy == Policy::Federated
+                && (v.home == space_fed.home || v.replicas.contains(&space_fed.home))
+        });
+        Ok(!federated_to_home)
+    }
+}
 
 impl SpaceMirror for SqlStore {
     async fn space_snapshot(&self, space: SpaceId) -> Result<Option<SpaceSnapshot>, StoreError> {
@@ -138,25 +185,63 @@ impl SpaceMirror for SqlStore {
             return Ok(());
         };
         match record {
-            SpaceRecord::Member(m) => changes.members.push(m.clone()),
+            SpaceRecord::Member(m) => {
+                if self
+                    .is_unauthorized_local_target(space, &state, m.user)
+                    .await?
+                {
+                    tracing::warn!(%space, user = %m.user, "rejected federated space member targeting an un-federated local account");
+                    return Ok(());
+                }
+                changes.members.push(m.clone());
+            }
             SpaceRecord::MemberGone(user) => changes.members_removed.push(*user),
-            SpaceRecord::Group(g) => changes.groups.push(g.clone()),
+            SpaceRecord::Group(g) => {
+                let mut group = g.clone();
+                let mut kept = BTreeSet::new();
+                for u in group.members {
+                    if self.is_unauthorized_local_target(space, &state, u).await? {
+                        tracing::warn!(%space, user = %u, "dropped un-federated local account from federated space group");
+                    } else {
+                        kept.insert(u);
+                    }
+                }
+                group.members = kept;
+                changes.groups.push(group);
+            }
             SpaceRecord::GroupGone(g) => changes.groups_removed.push(*g),
             SpaceRecord::Collection { collection, grants } => {
+                let mut filtered = Vec::with_capacity(grants.len());
+                for grant in grants {
+                    if let Grantee::Member(u) = grant.grantee
+                        && self.is_unauthorized_local_target(space, &state, u).await?
+                    {
+                        tracing::warn!(%space, user = %u, "dropped federated collection grant targeting an un-federated local account");
+                        continue;
+                    }
+                    filtered.push(*grant);
+                }
                 for old in state
                     .grants
                     .iter()
                     .filter(|g| g.collection == collection.id)
                 {
-                    if !grants.iter().any(|g| g.grantee == old.grantee) {
+                    if !filtered.iter().any(|g| g.grantee == old.grantee) {
                         changes.grants_removed.push((collection.id, old.grantee));
                     }
                 }
                 changes.collections.push(collection.clone());
-                changes.grants.extend(grants.iter().copied());
+                changes.grants.extend(filtered);
             }
             SpaceRecord::CollectionGone(c) => changes.collections_removed.push(*c),
             SpaceRecord::Keys { user, copies } => {
+                if self
+                    .is_unauthorized_local_target(space, &state, *user)
+                    .await?
+                {
+                    tracing::warn!(%space, %user, "rejected federated space key copies targeting an un-federated local account");
+                    return Ok(());
+                }
                 for old in SpaceRepo::key_copies(self, space, *user).await? {
                     if !copies.iter().any(|c| c.collection == old.collection) {
                         changes.key_copies_removed.push((old.collection, *user));

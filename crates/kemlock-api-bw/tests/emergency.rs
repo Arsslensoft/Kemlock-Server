@@ -774,3 +774,78 @@ async fn the_contact_accepts_with_the_master_password_and_gets_no_session() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn emergency_takeover_clears_stale_opaque_record_and_wrapped_root_key() {
+    use kemlock_app::ports::UserRepo;
+    let h = Harness::new().await;
+    let (ada, ada_id) = h.signed_in("ada@example.com").await;
+    let (bob, _) = h.signed_in("bob@example.com").await;
+    assert_eq!(
+        invite(&h, &ada, "bob@example.com", 1, 1).await,
+        StatusCode::OK
+    );
+    let id = id_of(&first_contact(&h, &ada).await);
+    accept_as(&h, "bob@example.com", &id).await;
+    let (status, body) = post(
+        &h,
+        &ada,
+        &format!("{id}/confirm"),
+        Some(json!({"key": "4.wrapped"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Give Ada an OPAQUE record and wrapped root key.
+    let mut user = UserRepo::by_id(&h.store, ada_id)
+        .await
+        .expect("read")
+        .expect("ada");
+    user.opaque_record = Some(vec![7, 8, 9]);
+    user.wrapped_root_key = vec![1, 2, 3];
+    UserRepo::update(&h.store, &user).await.expect("update");
+
+    let (status, body) = h
+        .json(
+            "POST",
+            &format!("/api/emergency-access/{id}/initiate"),
+            Some(&bob),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h
+        .json(
+            "POST",
+            &format!("/api/emergency-access/{id}/approve"),
+            Some(&ada),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = h
+        .json(
+            "POST",
+            &format!("/api/emergency-access/{id}/password"),
+            Some(&bob),
+            Some(json!({
+                "newMasterPasswordHash": "TAKEOVER_HASH",
+                "key": "2.takeover|key|mac"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let after = UserRepo::by_id(&h.store, ada_id)
+        .await
+        .expect("read")
+        .expect("ada");
+    assert!(
+        after.opaque_record.is_none(),
+        "stale OPAQUE record must be cleared on emergency takeover"
+    );
+    assert!(
+        after.wrapped_root_key.is_empty(),
+        "stale wrapped_root_key must be cleared on emergency takeover"
+    );
+}

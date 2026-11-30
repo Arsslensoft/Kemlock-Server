@@ -144,6 +144,37 @@ fn send_blob(key: &str) -> Option<BlobId> {
     uuid::Uuid::parse_str(send).ok().map(BlobId::from_uuid)
 }
 
+struct StreamUpload(kemlock_blob::ObjectUpload);
+
+impl kemlock_api_bw::blob::BlobUploadStream for StreamUpload {
+    fn write<'a>(
+        &'a mut self,
+        chunk: axum::body::Bytes,
+    ) -> BoxFuture<'a, Result<(), kemlock_api_bw::blob::UploadError>> {
+        Box::pin(async move {
+            use kemlock_app::files::BlobUpload;
+            self.0.write(chunk).await.map_err(|e| match e {
+                FileBlobError::TooLarge => kemlock_api_bw::blob::UploadError::TooLarge,
+                other => kemlock_api_bw::blob::UploadError::Store(failure(other)),
+            })
+        })
+    }
+
+    fn finish(self: Box<Self>) -> BoxFuture<'static, Result<u64, BwBlobError>> {
+        Box::pin(async move {
+            use kemlock_app::files::BlobUpload;
+            self.0.finish().await.map_err(failure)
+        })
+    }
+
+    fn abort(self: Box<Self>) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            use kemlock_app::files::BlobUpload;
+            self.0.abort().await;
+        })
+    }
+}
+
 impl BwBlobStore for BitwardenBlobs {
     fn put<'a>(&'a self, key: &'a str, bytes: Vec<u8>) -> BoxFuture<'a, Result<(), BwBlobError>> {
         Box::pin(async move {
@@ -155,6 +186,20 @@ impl BwBlobStore for BitwardenBlobs {
         })
     }
 
+    fn begin<'a>(
+        &'a self,
+        key: &'a str,
+        max_size: u64,
+    ) -> BoxFuture<'a, Result<Box<dyn kemlock_api_bw::blob::BlobUploadStream>, BwBlobError>> {
+        Box::pin(async move {
+            let upload = match send_blob(key) {
+                Some(blob) => self.0.begin_blob_raw(blob, max_size),
+                None => self.0.begin_raw_key(key, max_size).map_err(failure)?,
+            };
+            Ok(Box::new(StreamUpload(upload)) as Box<dyn kemlock_api_bw::blob::BlobUploadStream>)
+        })
+    }
+
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, BwBlobError>> {
         Box::pin(async move {
             let found = match send_blob(key) {
@@ -162,6 +207,20 @@ impl BwBlobStore for BitwardenBlobs {
                 None => self.0.get_raw(key).await,
             };
             found.map_err(failure)
+        })
+    }
+
+    fn open_body<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<axum::body::Body>, BwBlobError>> {
+        Box::pin(async move {
+            let found = match send_blob(key) {
+                Some(blob) => self.0.open_blob_raw(blob).await,
+                None => self.0.open_raw_key(key).await,
+            }
+            .map_err(failure)?;
+            Ok(found.map(|read| axum::body::Body::from_stream(read.body)))
         })
     }
 

@@ -249,3 +249,47 @@ async fn an_account_without_an_enrolment_has_nothing_of_the_kemlock_side_to_drop
     assert!(after.public_bundle.is_empty());
     assert_ne!(after.security_stamp, before.security_stamp);
 }
+
+#[tokio::test]
+async fn wrong_password_on_authenticated_endpoints_counts_against_account_tries() {
+    use kemlock_app::bitwarden::BwTryRepo;
+    let h = Harness::new().await;
+    let (caller, user) = h.signed_in(EMAIL).await;
+
+    // Wrong password on /api/accounts/password
+    let (status, _) = h
+        .json(
+            "POST",
+            "/api/accounts/password",
+            Some(&caller),
+            Some(change("wrong-1", None)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Wrong password on /api/accounts/api-key (protected.rs)
+    let (status, _) = h
+        .json(
+            "POST",
+            "/api/accounts/api-key",
+            Some(&caller),
+            Some(json!({ "masterPasswordHash": "wrong-2" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Reading the counter adds 1, so we should see 3 tries recorded in the account's password counter.
+    let tries = BwTryRepo::count_try(
+        &h.store,
+        user,
+        "password",
+        h.env.time().unix_timestamp(),
+        900,
+    )
+    .await
+    .expect("count");
+    assert_eq!(
+        tries, 3,
+        "wrong passwords on authenticated endpoints must count in BwTryRepo"
+    );
+}

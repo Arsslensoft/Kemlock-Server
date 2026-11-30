@@ -937,6 +937,10 @@ async fn password<S: BwStore>(
     account.akey = new_key;
     BwAccountRepo::update(&app.store, &account).await?;
     grantor.security_stamp = random_uuid(app.env.as_ref());
+    // The takeover replaces the grantor's password and clears 2FA, so drop any OPAQUE record and
+    // root-key wrap tied to the old password.
+    grantor.opaque_record = None;
+    grantor.wrapped_root_key = Vec::new();
     grantor.updated_at = app.now();
     UserRepo::update(&app.store, &grantor).await?;
     for device in DeviceRepo::list(&app.store, grantor.id).await? {

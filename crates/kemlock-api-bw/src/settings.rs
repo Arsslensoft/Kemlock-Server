@@ -160,9 +160,24 @@ impl BwSettings {
     pub(crate) fn signups_open_for(&self, email: &str) -> bool {
         match (&self.live, Email::parse(email)) {
             (Some(live), Ok(email)) => live.signups_open_for(&email),
-            (Some(live), Err(_)) => live.signups_allowed(),
+            (Some(_), Err(_)) => false,
             (None, _) => self.signups_allowed,
         }
+    }
+
+    /// Whether `email`'s domain is allowed by `SIGNUPS_DOMAINS_WHITELIST` (true when no whitelist
+    /// is configured).
+    pub(crate) fn domain_allowed(&self, email: &str) -> bool {
+        match (&self.live, Email::parse(email)) {
+            (Some(live), Ok(email)) => live.domain_allowed(&email),
+            (Some(_), Err(_)) => false,
+            (None, _) => true,
+        }
+    }
+
+    /// Whether invitations are currently allowed.
+    pub(crate) fn invitations_allowed(&self) -> bool {
+        self.live.as_ref().is_none_or(Live::invitations_allowed)
     }
 
     /// How many second-step codes an account may try in a window: the console's setting, else 5.
