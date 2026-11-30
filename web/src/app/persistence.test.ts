@@ -487,7 +487,7 @@ describe('keeping the vault open across a reload', () => {
       expect(next.session.sealedRoot.get()).toBeUndefined();
     });
 
-    it('does not open the vault when the restore finishes after the limit, and shuts the keys', async () => {
+    it('does not open the vault when accountKeys resolves after the limit', async () => {
       const storage = tabStore();
       await signInAndUnlock(storage);
       await fake.lock();
@@ -497,11 +497,59 @@ describe('keeping the vault open across a reload', () => {
       next.api.accountKeys.mockImplementation(
         () => new Promise((resolve) => (answer = resolve as (value: never) => void)),
       );
+      const open = vi.spyOn(fake, 'deviceCopyOpen');
+      const unlock = vi.spyOn(fake, 'unlockWithRoot');
       const lock = vi.spyOn(fake, 'lock');
       await restoreSession(next.deps, 10);
       answer({ keyVersion: 1, sealedPrivateKeys: 'c2s' } as never);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(open).not.toHaveBeenCalled();
+      expect(unlock).not.toHaveBeenCalled();
+      expect(lock).not.toHaveBeenCalled();
+      expect(next.session.getState().status).toBe('locked');
+      open.mockRestore();
+      unlock.mockRestore();
+      lock.mockRestore();
+    });
+
+    it('shuts keys if timeout fires while unlockWithRoot is in flight and vault is still locked', async () => {
+      const storage = tabStore();
+      await signInAndUnlock(storage);
+      await fake.lock();
+      leave(storage);
+      const next = setup(storage);
+      let finishUnlock: () => void = () => undefined;
+      const unlock = vi
+        .spyOn(fake, 'unlockWithRoot')
+        .mockImplementationOnce(() => new Promise<void>((resolve) => (finishUnlock = resolve)));
+      const lock = vi.spyOn(fake, 'lock');
+      await restoreSession(next.deps, 10);
+      finishUnlock();
       await vi.waitFor(() => expect(lock).toHaveBeenCalled());
       expect(next.session.getState().status).toBe('locked');
+      unlock.mockRestore();
+      lock.mockRestore();
+    });
+
+    it('never locks a vault the user manually unlocked after the restore timed out', async () => {
+      const storage = tabStore();
+      await signInAndUnlock(storage);
+      await fake.lock();
+      leave(storage);
+      const next = setup(storage);
+      let finishUnlock: () => void = () => undefined;
+      const unlock = vi
+        .spyOn(fake, 'unlockWithRoot')
+        .mockImplementationOnce(() => new Promise<void>((resolve) => (finishUnlock = resolve)));
+      const lock = vi.spyOn(fake, 'lock');
+      await restoreSession(next.deps, 10);
+      // The user manually unlocks with their master password after the timeout.
+      next.session.unlocked();
+      finishUnlock();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(lock).not.toHaveBeenCalled();
+      expect(next.session.getState().status).toBe('unlocked');
+      unlock.mockRestore();
       lock.mockRestore();
     });
   });

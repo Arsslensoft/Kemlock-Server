@@ -138,6 +138,7 @@ async fn connect_token<S: BwStore>(
         };
         return Ok(crate::sends::send_access_token(
             &app,
+            ip,
             send_id,
             data.password_hash_b64.as_deref(),
         )
@@ -681,29 +682,9 @@ async fn upload_attachment<S: BwStore>(
     State(app): State<App<S>>,
     authed: Authed,
     Path((cipher, attachment)): Path<(String, String)>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> EmptyResult {
-    let mut data = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| BwError::msg(e.to_string()))?
-    {
-        if field.name() == Some("data") {
-            let bytes = field
-                .bytes()
-                .await
-                .map_err(|e| BwError::msg(e.to_string()))?;
-            data = Some(bytes.to_vec());
-        }
-    }
-    let Some(data) = data else {
-        return Err(BwError::status(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Unprocessable Entity",
-        ));
-    };
-    empty(attachments::upload_attachment(&app, &authed, &cipher, &attachment, data).await)
+    empty(attachments::upload_attachment(&app, &authed, &cipher, &attachment, multipart).await)
 }
 
 async fn get_attachment<S: BwStore>(
@@ -732,9 +713,7 @@ async fn download_attachment<S: BwStore>(
         return StatusCode::NOT_FOUND.into_response();
     };
     match attachments::download(&app, &cipher, &attachment, token).await {
-        Some(bytes) => {
-            ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
-        }
+        Some(body) => ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

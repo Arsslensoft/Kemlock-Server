@@ -184,16 +184,17 @@ export function EventsView({
   );
 }
 
-/** Saves text as a file. */
-function download(text: string): void {
+/** Saves text as a file. Deferred revoke avoids aborting downloads in Safari. */
+export function downloadEventsCsv(text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
   link.download = `kemlock-events-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.rel = 'noopener';
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export default function Events() {
@@ -213,7 +214,7 @@ export default function Events() {
   const exportCsv = useMutation({
     mutationFn: async () => {
       const response = await guard((token) => admin.eventsCsv(queryFor(filters, Date.now() / 1000), token));
-      download(await response.text());
+      downloadEventsCsv(await response.text());
       return response.headers.get('X-Export-Truncated') === 'true';
     },
   });

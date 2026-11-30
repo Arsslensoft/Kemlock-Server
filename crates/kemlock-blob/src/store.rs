@@ -104,9 +104,13 @@ impl ObjectBlobStore {
     /// An upload to `blob` of at most `max_size` bytes, held to the `KMA1` rules when `check` is
     /// given and to the size cap alone otherwise.
     fn upload(&self, blob: BlobId, max_size: u64, check: Option<StreamCheck>) -> ObjectUpload {
+        self.upload_path(path_of(blob), max_size, check)
+    }
+
+    fn upload_path(&self, path: Path, max_size: u64, check: Option<StreamCheck>) -> ObjectUpload {
         ObjectUpload {
             store: self.store.clone(),
-            path: path_of(blob),
+            path,
             part_size: self.part_size,
             max_size,
             check,
@@ -166,6 +170,40 @@ impl ObjectBlobStore {
             Backend::Local { folder } => Self::local(folder),
             Backend::S3(s3) => Self::s3(s3, config.presign.then_some(config.presign_ttl)),
         }
+    }
+
+    /// Starts a streaming upload to `key` of at most `max_size` bytes (no `KMA1` header check).
+    pub fn begin_raw_key(&self, key: &str, max_size: u64) -> Result<ObjectUpload, BlobError> {
+        Ok(self.upload_path(raw_path(key)?, max_size, None))
+    }
+
+    /// Opens `key` for streaming download, or `Ok(None)` when absent.
+    pub async fn open_raw_key(&self, key: &str) -> Result<Option<BlobRead>, BlobError> {
+        self.open_path(&raw_path(key)?).await
+    }
+
+    /// Starts a streaming upload to `blob` of at most `max_size` bytes (no `KMA1` header check).
+    pub fn begin_blob_raw(&self, blob: BlobId, max_size: u64) -> ObjectUpload {
+        self.upload(blob, max_size, None)
+    }
+
+    /// Opens `blob` for streaming download, or `Ok(None)` when absent.
+    pub async fn open_blob_raw(&self, blob: BlobId) -> Result<Option<BlobRead>, BlobError> {
+        self.open_path(&path_of(blob)).await
+    }
+
+    async fn open_path(&self, path: &Path) -> Result<Option<BlobRead>, BlobError> {
+        let found = match self.store.get_opts(path, GetOptions::new()).await {
+            Ok(found) => found,
+            Err(object_store::Error::NotFound { .. }) => return Ok(None),
+            Err(e) => return Err(backend(e)),
+        };
+        let size = found.meta.size;
+        let body = match found.payload {
+            GetResultPayload::File(file, _) => file_stream(file, size),
+            GetResultPayload::Stream(stream) => stream.map_err(backend).boxed(),
+        };
+        Ok(Some(BlobRead { size, body }))
     }
 
     /// Stores `bytes` under `key`, replacing what was there. For files that aren't `KMA1`: the

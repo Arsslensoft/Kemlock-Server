@@ -414,8 +414,11 @@
       "BitwardenStartResponse": {
         "properties": {
           "key": {
-            "description": "The account's Bitwarden user key wrapped under its master key, as the Bitwarden API's `key`\n(`akey`) is, so the client can build the `finish` upload without a separate sync.",
-            "type": "string"
+            "description": "The account's Bitwarden user key wrapped under its master key (`akey`), returned only when\nno second step is required. Omitted while 2FA is active so password-only callers never\nobtain the wrapped key pre-2FA.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "response": {
             "description": "OPAQUE's `RegistrationResponse`, base64url.",
@@ -440,7 +443,6 @@
         },
         "required": [
           "userId",
-          "key",
           "response",
           "ticket",
           "twoFactor"

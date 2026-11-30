@@ -901,6 +901,35 @@ pub(crate) async fn check_password<S: BwStore>(
     password: &str,
     ip: IpAddr,
 ) -> BwResult<()> {
+    check_password_with_msg(app, user, account, password, ip, BAD_LOGIN).await
+}
+
+/// Checks an authenticated caller's master password hash, counting attempts against the account's
+/// `BwTryRepo` backoff counter so a stolen session token cannot brute-force the master password.
+pub(crate) async fn check_authenticated_password<S: BwStore>(
+    app: &App<S>,
+    authed: &crate::app::Authed,
+    password: &str,
+) -> BwResult<()> {
+    check_password_with_msg(
+        app,
+        &authed.user,
+        &authed.account,
+        password,
+        authed.ip,
+        "Invalid password",
+    )
+    .await
+}
+
+async fn check_password_with_msg<S: BwStore>(
+    app: &App<S>,
+    user: &User,
+    account: &BwAccount,
+    password: &str,
+    ip: IpAddr,
+    bad_message: &str,
+) -> BwResult<()> {
     let limit = app.settings.password_limit();
     let tries = BwTryRepo::count_try(
         &app.store,
@@ -918,7 +947,7 @@ pub(crate) async fn check_password<S: BwStore>(
         .await;
     }
     if !app.password_matches(account, password, Some(ip)).await? {
-        return Err(BwError::msg(BAD_LOGIN));
+        return Err(BwError::msg(bad_message));
     }
     BwTryRepo::forget_tries(&app.store, user.id, PASSWORD_KIND).await?;
     Ok(())

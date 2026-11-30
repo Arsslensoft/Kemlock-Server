@@ -420,24 +420,39 @@ fn date_of(text: &str) -> BwResult<OffsetDateTime> {
     parse_date(text).ok_or_else(unprocessable)
 }
 
-/// The Send's password, hashed fresh with a random salt; `None` takes it away.
-fn hashed<S: BwStore>(app: &App<S>, password: Option<&str>) -> Option<SendPassword> {
-    password.map(|password| {
-        let salt = random_bytes::<64>(app.env.as_ref()).to_vec();
-        SendPassword {
-            hash: hash_password(password.as_bytes(), &salt, SEND_PASSWORD_ITERATIONS),
-            salt,
-            iterations: SEND_PASSWORD_ITERATIONS,
-        }
-    })
+/// The Send's password, hashed fresh with a random salt through the hashing gate so PBKDF2 never
+/// runs on Tokio async workers; `None` takes it away.
+async fn hashed<S: BwStore>(
+    app: &App<S>,
+    user: UserId,
+    ip: std::net::IpAddr,
+    password: Option<&str>,
+) -> BwResult<Option<SendPassword>> {
+    let Some(password) = password else {
+        return Ok(None);
+    };
+    let salt = random_bytes::<64>(app.env.as_ref()).to_vec();
+    let secret = password.as_bytes().to_vec();
+    let salt_copy = salt.clone();
+    let hash = app
+        .hashing(app.who_of(user, Some(ip)), move || {
+            hash_password(&secret, &salt_copy, SEND_PASSWORD_ITERATIONS)
+        })
+        .await?;
+    Ok(Some(SendPassword {
+        hash,
+        salt,
+        iterations: SEND_PASSWORD_ITERATIONS,
+    }))
 }
 
-/// Whether `password` is the Send's, checked behind the hashing gate (keyed by the Send, as its
-/// attempts are counted, since nothing here names an account).
+/// Whether `password` is the Send's, checked behind the hashing gate keyed by both the Send and the
+/// caller's `/56` prefix so one client cannot saturate the shared PBKDF2 pool.
 async fn password_matches<S: BwStore>(
     app: &App<S>,
     send: &SendRecord,
     password: &str,
+    ip: std::net::IpAddr,
 ) -> BwResult<bool> {
     let Some(p) = send.password.as_ref() else {
         return Ok(false);
@@ -452,7 +467,7 @@ async fn password_matches<S: BwStore>(
     input.extend_from_slice(send.id.as_bytes());
     let who = crate::hash_gate::Who {
         account: Some(kemlock_crypto::hash::hmac_sha256(&app.prelogin_key, &input)),
-        prefix: None,
+        prefix: Some(crate::ip_limit::bucket_key(ip)),
     };
     app.hashing(who, move || {
         verify_password(&secret, &salt, &hash, iterations)
@@ -504,7 +519,12 @@ fn type_data(data: &mut SendData) -> BwResult<String> {
 }
 
 /// `create_send`.
-fn create_send<S: BwStore>(app: &App<S>, mut data: SendData, user: UserId) -> BwResult<SendRecord> {
+async fn create_send<S: BwStore>(
+    app: &App<S>,
+    mut data: SendData,
+    user: UserId,
+    ip: std::net::IpAddr,
+) -> BwResult<SendRecord> {
     let stored = type_data(&mut data)?;
     let now = app.now();
     let deleted_at = date_of(&data.deletion_date)?;
@@ -524,6 +544,7 @@ fn create_send<S: BwStore>(app: &App<S>, mut data: SendData, user: UserId) -> Bw
         Some(text) => Some(date_of(text)?),
         None => None,
     };
+    let password = hashed(app, user, ip, data.password.as_deref()).await?;
     Ok(SendRecord {
         id: random_uuid(app.env.as_ref()),
         user: Some(user),
@@ -533,7 +554,7 @@ fn create_send<S: BwStore>(app: &App<S>, mut data: SendData, user: UserId) -> Bw
         notes: data.notes,
         key: data.key,
         data: stored,
-        password: hashed(app, data.password.as_deref()),
+        password,
         max_access_count,
         access_count: 0,
         created_at: now,
@@ -602,7 +623,7 @@ async fn post_send<S: BwStore>(
     if data.r#type == TYPE_FILE {
         return Err(BwError::msg("File sends should use /api/sends/file/v2"));
     }
-    let send = save(&app, create_send(&app, data, user)?).await?;
+    let send = save(&app, create_send(&app, data, user, authed.ip).await?).await?;
     app.send_changed(
         Some(&authed),
         user,
@@ -662,7 +683,7 @@ async fn post_send_file_v2<S: BwStore>(
         return Err(BwError::msg("Send storage limit exceeded with this file"));
     }
 
-    let mut send = create_send(&app, data, user)?;
+    let mut send = create_send(&app, data, user, authed.ip).await?;
     let file_id = random_hex::<32>(app.env.as_ref());
     let mut file: Value =
         serde_json::from_str(&send.data).map_err(|e| BwError::Server(e.to_string()))?;
@@ -696,31 +717,14 @@ struct SendFileData {
 }
 
 /// `POST /api/sends/{id}/file/{file_id}`: the file's bytes, as the `data` part of a form.
+/// Ownership, policy, Send metadata, and file id/name are verified BEFORE streaming the multipart
+/// payload directly into blob storage without buffering 551 MiB in RAM.
 async fn post_send_file_v2_data<S: BwStore>(
     State(app): State<App<S>>,
     authed: Authed,
     Path((send_id, file_id)): Path<(String, String)>,
     mut multipart: Multipart,
 ) -> EmptyResult {
-    let mut part = None;
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| BwError::msg(e.to_string()))?
-    {
-        if field.name() == Some("data") {
-            let name = field.file_name().map(str::to_owned);
-            let bytes = field
-                .bytes()
-                .await
-                .map_err(|e| BwError::msg(e.to_string()))?;
-            part = Some((name, bytes));
-        }
-    }
-    let Some((uploaded_name, bytes)) = part else {
-        return Err(unprocessable());
-    };
-
     let user = authed.user.id;
     enforce_disable_send_policy(&app, user).await?;
     let send = owned(
@@ -736,32 +740,85 @@ async fn post_send_file_v2_data<S: BwStore>(
     let Ok(file) = serde_json::from_str::<SendFileData>(&send.data) else {
         return Err(BwError::msg("Unable to decode send data as json."));
     };
-
-    match uploaded_name {
-        Some(name) => {
-            // The command-line client names the part more loosely.
-            let cli = authed.device.kind == DeviceKind::KemlockCli;
-            if name != file.file_name && !(cli && file.file_name.ends_with(&name)) {
-                return Err(BwError::msg("Send file name does not match."));
-            }
-        }
-        None => {
-            return Err(BwError::msg(
-                "Send file name does not match or is not provided.",
-            ));
-        }
-    }
     if file_id != file.id {
         return Err(BwError::msg("Send file does not match send data."));
     }
-    if u64::try_from(bytes.len()).ok() != Some(file.size) {
-        return Err(BwError::msg("Send file size does not match."));
+    if i64::try_from(file.size).map_or(true, |s| s > SIZE_525_MB) {
+        return Err(BwError::msg("Send storage limit exceeded with this file"));
     }
 
-    app.blobs
-        .put(&blob_key(send.id, &file.id), bytes.to_vec())
+    let key = blob_key(send.id, &file.id);
+    let mut uploaded = false;
+    while let Some(mut field) = multipart
+        .next_field()
         .await
-        .map_err(|e| BwError::Server(e.to_string()))?;
+        .map_err(|e| BwError::msg(e.to_string()))?
+    {
+        if field.name() != Some("data") {
+            continue;
+        }
+        match field.file_name() {
+            Some(name) => {
+                // The command-line client names the part more loosely.
+                let cli = authed.device.kind == DeviceKind::KemlockCli;
+                if name != file.file_name && !(cli && file.file_name.ends_with(name)) {
+                    return Err(BwError::msg("Send file name does not match."));
+                }
+            }
+            None => {
+                return Err(BwError::msg(
+                    "Send file name does not match or is not provided.",
+                ));
+            }
+        }
+        let mut stream = app
+            .blobs
+            .begin(&key, file.size)
+            .await
+            .map_err(|e| BwError::Server(e.to_string()))?;
+        let mut written: u64 = 0;
+        loop {
+            match field.chunk().await {
+                Ok(Some(chunk)) => {
+                    let next = written.saturating_add(chunk.len() as u64);
+                    if next > file.size {
+                        stream.abort().await;
+                        return Err(BwError::msg("Send file size does not match."));
+                    }
+                    match stream.write(chunk).await {
+                        Ok(()) => written = next,
+                        Err(crate::blob::UploadError::TooLarge) => {
+                            stream.abort().await;
+                            return Err(BwError::msg("Send file size does not match."));
+                        }
+                        Err(crate::blob::UploadError::Store(e)) => {
+                            stream.abort().await;
+                            return Err(BwError::Server(e.to_string()));
+                        }
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    stream.abort().await;
+                    return Err(BwError::msg(e.to_string()));
+                }
+            }
+        }
+        if written != file.size {
+            stream.abort().await;
+            return Err(BwError::msg("Send file size does not match."));
+        }
+        stream
+            .finish()
+            .await
+            .map_err(|e| BwError::Server(e.to_string()))?;
+        uploaded = true;
+        break;
+    }
+    if !uploaded {
+        return Err(unprocessable());
+    }
+
     app.touch(user).await?;
     app.send_changed(Some(&authed), user, Change::Created, send.id, app.now());
     Ok(StatusCode::OK)
@@ -812,7 +869,7 @@ async fn put_send<S: BwStore>(
     send.disabled = data.disabled;
     // Only a password that is there changes it.
     if let Some(password) = &data.password {
-        send.password = hashed(&app, Some(password));
+        send.password = hashed(&app, user, authed.ip, Some(password)).await?;
     }
     let send = save(&app, send).await?;
     app.send_changed(
@@ -940,6 +997,7 @@ async fn post_access<S: BwStore>(
     State(app): State<App<S>>,
     MaybeView(view): MaybeView,
     headers: HeaderMap,
+    _body: Bytes,
 ) -> JsonResult {
     let mut send = reachable(&app, &headers).await?;
     refuse_if_limited_elsewhere(view, &send).await?;
@@ -972,6 +1030,7 @@ async fn post_access_file<S: BwStore>(
     Path(file_id): Path<String>,
     MaybeView(view): MaybeView,
     headers: HeaderMap,
+    _body: Bytes,
 ) -> JsonResult {
     let send = reachable(&app, &headers).await?;
     refuse_if_limited_elsewhere(view, &send).await?;
@@ -1016,9 +1075,9 @@ async fn download_send<S: BwStore>(
     let Ok(id) = Uuid::parse_str(&send_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match app.blobs.get(&blob_key(id, &file_id)).await {
-        Ok(Some(bytes)) => {
-            ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+    match app.blobs.open_body(&blob_key(id, &file_id)).await {
+        Ok(Some(body)) => {
+            ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
         }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1032,9 +1091,22 @@ async fn download_send<S: BwStore>(
 /// `send_access`.
 pub(crate) async fn send_access_token<S: BwStore>(
     app: &App<S>,
+    ip: std::net::IpAddr,
     send_id: &str,
     password_hash_b64: Option<&str>,
 ) -> Response {
+    if let Err(wait) = app.send_ip_limit.check(ip, app.now_secs()) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, wait.to_string())],
+            Json(json!({
+                "kind": "expected_server",
+                "error": "invalid_request",
+                "error_description": "Too many attempts. Try again later.",
+            })),
+        )
+            .into_response();
+    }
     let invalid = |kind: &str| {
         (
             StatusCode::NOT_FOUND,
@@ -1081,7 +1153,7 @@ pub(crate) async fn send_access_token<S: BwStore>(
                     )
                         .into_response();
                 }
-                match password_matches(app, &send, p).await {
+                match password_matches(app, &send, p, ip).await {
                     Ok(true) => {}
                     Ok(false) => return invalid("password_hash_b64_invalid"),
                     Err(error) => return error.into_response(),
@@ -1116,10 +1188,17 @@ pub(crate) fn routes<S: BwStore>() -> Router<App<S>> {
     Router::new()
         .route("/api/sends", get(get_sends::<S>).post(post_send::<S>))
         .route("/api/sends/file/v2", post(post_send_file_v2::<S>))
-        .route("/api/sends/access", post(post_access::<S>))
+        .route(
+            "/api/sends/access",
+            post(post_access::<S>).layer(DefaultBodyLimit::max(
+                crate::routes::UNAUTHENTICATED_BODY_LIMIT,
+            )),
+        )
         .route(
             "/api/sends/access/file/{file_id}",
-            post(post_access_file::<S>),
+            post(post_access_file::<S>).layer(DefaultBodyLimit::max(
+                crate::routes::UNAUTHENTICATED_BODY_LIMIT,
+            )),
         )
         .route(
             "/api/sends/{id}",

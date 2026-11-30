@@ -76,12 +76,7 @@ pub(crate) async fn change_kdf<S: BwStore>(
     data: ChangeKdfData,
 ) -> BwResult<()> {
     let mut account = authed.account.clone();
-    if !app
-        .password_matches(&account, &data.master_password_hash, Some(authed.ip))
-        .await?
-    {
-        return Err(BwError::msg("Invalid password"));
-    }
+    crate::identity::check_authenticated_password(app, authed, &data.master_password_hash).await?;
     let (auth, unlock) = (&data.authentication_data, &data.unlock_data);
     if auth.kdf != unlock.kdf {
         return Err(BwError::msg(
@@ -130,6 +125,15 @@ pub(crate) async fn change_kdf<S: BwStore>(
         .await?;
     account.akey.clone_from(&unlock.master_key_wrapped_user_key);
     BwAccountRepo::update(&app.store, &account).await?;
+    // Changing KDF changes the account's password hash and wrapped user key, so clear any
+    // Kemlock OPAQUE record and wrapped root key derived under the previous credentials.
+    let mut user = authed.user.clone();
+    if user.opaque_record.is_some() || !user.wrapped_root_key.is_empty() {
+        user.opaque_record = None;
+        user.wrapped_root_key = Vec::new();
+        user.updated_at = app.now();
+        kemlock_app::ports::UserRepo::update(&app.store, &user).await?;
+    }
     // Every other device's sign-in ends at once, but for the clients' own migration: it can't
     // refresh, its access token is refused, and it signs in again with the password.
     if !migration {

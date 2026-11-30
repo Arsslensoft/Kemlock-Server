@@ -131,6 +131,8 @@ pub struct Inner<S> {
     pub(crate) sends: Arc<dyn SendStore>,
     /// Counts password attempts at each Send (see [`crate::send_limit`]).
     pub(crate) send_limit: crate::send_limit::SendAccessLimit,
+    /// Per-`/56` IP rate limit on unauthenticated `grant_type=send_access` password checks.
+    pub(crate) send_ip_limit: crate::ip_limit::IpLimit,
     /// Vaultwarden's login rate limiter, per client address, for the unauthenticated routes it
     /// guards (see [`crate::ip_limit`]).
     pub(crate) login_limit: crate::ip_limit::IpLimit,
@@ -225,6 +227,7 @@ impl<S: BwStore> App<S> {
                 .sends
                 .unwrap_or_else(|| Arc::new(MemorySends::default())),
             send_limit: crate::send_limit::SendAccessLimit::default(),
+            send_ip_limit: crate::ip_limit::IpLimit::new(30, 6),
             login_limit,
             unauthenticated_limit,
             prelogin_limit,

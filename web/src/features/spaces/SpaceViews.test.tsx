@@ -499,3 +499,16 @@ describe('SpaceDetailView, items left under an old key', () => {
     expect(screen.getByText(/1 item can't be sealed again here/)).toBeInTheDocument();
   });
 });
+
+describe('SpaceDetailView, unsigned keys awaiting confirmation', () => {
+  it('warns the person and lets them explicitly confirm opening as unverified read-only', async () => {
+    const acceptUnsigned = vi.fn();
+    view({
+      detail: detail({ readable: false, name: null, unsignedPending: true }),
+      actions: { ...actions(), acceptUnsigned },
+    });
+    expect(screen.getByText("This space's keys are not signed")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open as unverified (read-only)' }));
+    expect(acceptUnsigned).toHaveBeenCalledOnce();
+  });
+});

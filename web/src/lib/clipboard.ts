@@ -14,11 +14,15 @@
 // that, the person has almost certainly copied something of their own, and what is left on the
 // clipboard is more likely theirs than ours. A clear that comes when the vault locks or the person
 // signs out is still tried, but is dropped the same way once it is that old.
+import { utf8 } from './b64url';
+import { sha256HexSync } from './hash';
+
 const CLEAR_AFTER_MS = 30_000;
 const GIVE_UP_AFTER_MS = 5 * 60_000;
 
 interface Pending {
-  value: string;
+  /** SHA-256 digest of what this page copied, so the raw secret is never kept in memory. */
+  hash: string;
   /** Milliseconds since the epoch: past this the clear is dropped unless the clipboard can be read. */
   giveUpAt: number;
   /** The time is up: the clear is only waiting for the browser to let it through. */
@@ -51,7 +55,7 @@ async function attemptClear(): Promise<boolean> {
     return true;
   }
   // Copied over by someone else in the meantime: not ours to clear.
-  if (now !== undefined && now !== held.value) {
+  if (now !== undefined && sha256HexSync(utf8(now)) !== held.hash) {
     if (pending === held) pending = undefined;
     return true;
   }
@@ -104,7 +108,7 @@ export async function copyText(text: string, options: { secret?: boolean } = {})
   clearTimer = undefined;
   pending = undefined;
   if (options.secret) {
-    pending = { value: text, giveUpAt: Date.now() + GIVE_UP_AFTER_MS, due: false };
+    pending = { hash: sha256HexSync(utf8(text)), giveUpAt: Date.now() + GIVE_UP_AFTER_MS, due: false };
     listen();
     const mine = pending;
     clearTimer = setTimeout(() => {

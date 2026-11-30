@@ -192,7 +192,7 @@ export const crypto: CryptoPort = {
   // the key, account and request it was sealed for, and a key opens one box at most.
   async release(handle) {
     calls.push('release');
-    deviceKeys.spent.add(fromUtf8(handle));
+    if (handle instanceof Uint8Array) deviceKeys.spent.add(fromUtf8(handle));
   },
   async newDeviceKey() {
     calls.push('newDeviceKey');

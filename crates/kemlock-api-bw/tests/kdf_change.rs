@@ -230,3 +230,39 @@ async fn a_kdf_change_leaves_the_account_and_its_stamp_as_they_were() {
     // The stamp stays: a Bitwarden client signs itself out when its sync shows a new one.
     assert_eq!(after, before);
 }
+
+#[tokio::test]
+async fn a_kdf_change_clears_stale_opaque_record_and_wrapped_root_key() {
+    use kemlock_app::ports::UserRepo;
+    let h = Harness::new().await;
+    let (cli, user_id) = h.signed_in(EMAIL).await;
+    let mut user = UserRepo::by_id(&h.store, user_id)
+        .await
+        .expect("reads")
+        .expect("the account");
+    user.opaque_record = Some(vec![10, 20, 30]);
+    user.wrapped_root_key = vec![40, 50, 60];
+    UserRepo::update(&h.store, &user).await.expect("update");
+
+    let (status, body) = h
+        .json(
+            "POST",
+            "/api/accounts/kdf",
+            Some(&cli),
+            Some(change(HASH, EMAIL, 600_000, 600_000)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let after = UserRepo::by_id(&h.store, user_id)
+        .await
+        .expect("reads")
+        .expect("the account");
+    assert!(
+        after.opaque_record.is_none(),
+        "stale OPAQUE record must be cleared on KDF change"
+    );
+    assert!(
+        after.wrapped_root_key.is_empty(),
+        "stale wrapped_root_key must be cleared on KDF change"
+    );
+}

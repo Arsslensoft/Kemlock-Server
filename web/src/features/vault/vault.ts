@@ -42,6 +42,11 @@ export interface VaultItem {
    * to something that is not an object, too. Absent on an item this browser just wrote.
    */
   opened?: boolean;
+  /**
+   * True when this item was opened using a space or collection key from an unsigned box (not
+   * verified against a member's signature or chain): the UI warns the person not to trust it.
+   */
+  unsignedKey?: boolean;
   /** Sizes of what the server holds, for the "What the server holds" card. */
   sizes: { ciphertext: number; itemKey: number };
 }
@@ -82,6 +87,11 @@ export class VaultStore {
   readonly floors = new Map<string, Map<string, number>>();
   /** Owners whose floor changed since it was last kept. */
   readonly dirtyFloors = new Set<string>();
+  /**
+   * Per owner, items accepted without a valid write signature before this browser saw the owner
+   * sign. Evicted if the owner later proves it signs (e.g. on a subsequent sync page).
+   */
+  readonly unsignedItems = new Map<string, Map<string, ItemDto>>();
   cursor: string | undefined;
 
   reset(): void {
@@ -89,6 +99,7 @@ export class VaultStore {
     this.signedOwners.clear();
     this.floors.clear();
     this.dirtyFloors.clear();
+    this.unsignedItems.clear();
     this.cursor = undefined;
   }
 
@@ -111,6 +122,11 @@ export interface VaultDeps {
    * an item of a space does not open for want of them; absent when keys are not available.
    */
   ensureSpaceKeys?: (spaceId: string) => Promise<void>;
+  /**
+   * Reports whether the space or collection key used to open an item came from an unsigned box, so
+   * the item can be flagged in the UI as opened under an unverified key.
+   */
+  isUnsignedKey?: (spaceId: string, collectionId?: string) => boolean;
   /**
    * Told of every item the server serves in a sync, as the vault takes it in: `opened` says
    * whether its envelope opened. The manifest keeper (src/manifest) is what listens. It must
@@ -354,6 +370,17 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   if (verdict === 'signed') {
     store.signedOwners.add(dto.owner);
+    // Evict any unsigned items of this owner accepted earlier (e.g. from an earlier sync page).
+    const priorUnsigned = store.unsignedItems.get(dto.owner);
+    if (priorUnsigned) {
+      priorUnsigned.delete(dto.id);
+      for (const [id, prevDto] of priorUnsigned) {
+        store.items.delete(id);
+        deps.served?.(prevDto, false, 'unsigned');
+        deps.rejected?.(prevDto, 'unsigned');
+      }
+      store.unsignedItems.delete(dto.owner);
+    }
     if (!former && (floor.get(dto.id) ?? 0) < dto.revision) {
       floor.set(dto.id, dto.revision);
       store.dirtyFloors.add(dto.owner);
@@ -366,16 +393,15 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     deps.served?.(dto, false, verdict);
     return;
   }
-  // A signature that fails is never taken in. An item without one, or one that can't be checked,
-  // is taken in until this browser has seen the item signed (the floor, kept across reloads) or,
-  // for an item the session holds, the owner's writes signed; after that no unsigned revision of it
-  // is, whether above the floor (undoing the signing) or at or below it (an older copy served as
-  // the item's, as a full sync with nothing held would take it).
+  // A signature that fails is never taken in. Once this browser has seen an item signed (the floor,
+  // kept across reloads) or has seen ANY signed write for this owner (`signedOwners`), no unsigned
+  // or unverifiable item for that owner is taken in, whether or not `current` already exists (so a
+  // server cannot inject newly invented UUIDs into an owner whose writes are signed).
   const newerThanSigned = floored !== undefined;
   if (
     verdict === 'invalid' ||
     ((verdict === 'unsigned' || verdict === 'unknown') &&
-      (newerThanSigned || (current && store.signedOwners.has(dto.owner))))
+      (newerThanSigned || store.signedOwners.has(dto.owner)))
   ) {
     deps.served?.(dto, false, verdict);
     deps.rejected?.(dto, verdict);
@@ -383,12 +409,29 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   if (dto.deleted) {
     store.items.delete(dto.id);
+    store.unsignedItems.get(dto.owner)?.delete(dto.id);
     deps.served?.(dto, false, verdict);
     return;
   }
   const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys, acceptedBefore);
+  const space = spaceOf(dto.owner);
+  if (item && space !== null && item.opened && deps.isUnsignedKey?.(space, dto.collectionId ?? undefined)) {
+    item.unsignedKey = true;
+  }
   deps.served?.(dto, item?.opened === true, verdict);
-  if (item) store.items.set(item.id, item);
+  if (item) {
+    store.items.set(item.id, item);
+    if (verdict === 'unsigned' || verdict === 'unknown') {
+      let byOwner = store.unsignedItems.get(dto.owner);
+      if (!byOwner) {
+        byOwner = new Map();
+        store.unsignedItems.set(dto.owner, byOwner);
+      }
+      byOwner.set(dto.id, dto);
+    } else if (verdict === 'signed') {
+      store.unsignedItems.get(dto.owner)?.delete(dto.id);
+    }
+  }
 }
 
 /** Pulls every change since the stored cursor (everything, the first time) into the store. */
@@ -409,7 +452,13 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       throw error;
     }
     if (result.notModified) break;
-    for (const dto of result.page.items) await apply(deps, store, dto);
+    // Process signed items before unsigned items within a page so `signedOwners` is populated
+    // before any unsigned item of the same owner is inspected.
+    const ordered = [
+      ...result.page.items.filter((dto) => Boolean(dto.writeSignature)),
+      ...result.page.items.filter((dto) => !dto.writeSignature),
+    ];
+    for (const dto of ordered) await apply(deps, store, dto);
     await keepFloors(deps, store);
     store.cursor = result.page.cursor;
     since = result.page.cursor;

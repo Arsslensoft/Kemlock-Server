@@ -95,38 +95,69 @@ export async function restoreSession(
 
 async function restore(deps: PersistenceDeps, isLate: () => boolean): Promise<void> {
   const { session, api, crypto } = deps;
-  if (!(await session.restore())) return;
-  if (isLate()) {
-    // The page is showing the sign-in already: it must not turn into a session behind the person.
-    session.end();
-    return;
-  }
-  const claimed = session.currentTab();
-  if (claimed && deps.claimTab) await deps.claimTab(claimed).catch(() => undefined);
-  const held = session.sealedRoot.get();
-  if (!held) return;
-  const { userId, deviceId } = session.getState();
-  const tabId = session.currentTab();
-  if (!userId || !deviceId || !tabId) return;
-  let root: Uint8Array | undefined;
+  // Track any external session transition (manual unlock, lock, sign-out, new sign-in) so a late
+  // restore never overwrites or locks a session the user already took over.
+  let epoch = 0;
+  const stopWatching = session.subscribe(() => {
+    epoch += 1;
+  });
   try {
-    // Also where an expired access token is refreshed; a refresh the server refuses ends the session.
-    const keys = await api.accountKeys();
-    root = await crypto.deviceCopyOpen(userId, deviceId, keys.keyVersion, decodeB64(held.sealed), tabId);
-    await crypto.unlockWithRoot(userId, root, {
-      keyVersion: keys.keyVersion,
-      ...(keys.sealedPrivateKeys ? { sealedPrivateKeys: decodeB64(keys.sealedPrivateKeys) } : {}),
-    });
-    root = undefined;
-  } catch {
-    if (root) await crypto.release(root).catch(() => undefined);
-    session.sealedRoot.clear();
-    return;
+    const beforeRestore = epoch;
+    if (!(await session.restore())) return;
+    if (isLate()) {
+      // Only end the session if no newer transition happened while `restore()` was in flight.
+      if (epoch === beforeRestore + 1 && session.getState().status === 'locked') {
+        session.end();
+      }
+      return;
+    }
+    const afterRestore = epoch;
+    const stale = () => isLate() || epoch !== afterRestore;
+
+    const claimed = session.currentTab();
+    if (claimed && deps.claimTab) await deps.claimTab(claimed).catch(() => undefined);
+    if (stale()) return;
+
+    const held = session.sealedRoot.get();
+    if (!held) return;
+    const { userId, deviceId } = session.getState();
+    const tabId = session.currentTab();
+    if (!userId || !deviceId || !tabId) return;
+
+    let root: Uint8Array | undefined;
+    try {
+      // Also where an expired access token is refreshed; a refresh the server refuses ends the session.
+      const keys = await api.accountKeys();
+      if (stale()) return;
+
+      root = await crypto.deviceCopyOpen(userId, deviceId, keys.keyVersion, decodeB64(held.sealed), tabId);
+      if (stale()) {
+        await crypto.release(root).catch(() => undefined);
+        root = undefined;
+        return;
+      }
+
+      await crypto.unlockWithRoot(userId, root, {
+        keyVersion: keys.keyVersion,
+        ...(keys.sealedPrivateKeys ? { sealedPrivateKeys: decodeB64(keys.sealedPrivateKeys) } : {}),
+      });
+      root = undefined;
+    } catch {
+      if (root) await crypto.release(root).catch(() => undefined);
+      if (epoch === afterRestore) session.sealedRoot.clear();
+      return;
+    }
+
+    if (stale()) {
+      // Only lock the worker if the session is still the locked one we restored (i.e. the user has
+      // NOT manually unlocked or started a new session after the restore timeout).
+      if (epoch === afterRestore && session.getState().status === 'locked') {
+        await crypto.lock().catch(() => undefined);
+      }
+      return;
+    }
+    session.unlocked();
+  } finally {
+    stopWatching();
   }
-  if (isLate()) {
-    // The page is already showing a shut vault: shut the keys the worker just opened to match.
-    await crypto.lock().catch(() => undefined);
-    return;
-  }
-  session.unlocked();
 }

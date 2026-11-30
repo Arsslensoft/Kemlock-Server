@@ -5,11 +5,9 @@ import { clearCopiedSecret } from '@/lib/clipboard';
 import { forgetLoaded } from './forget';
 import { vaultCrypto } from '@/crypto-port';
 import { forgetGrant } from '@/features/admin/reauth';
-import { api, queryClient, session } from './services';
+import { queryClient, session } from './services';
 
-const devicesApi = createDevicesApi(api);
-
-/** How long signing out waits for the server before it ends the session here regardless. */
+/** How long signing out waits for the server before switching to background retries. */
 export const SERVER_SIGN_OUT_MS = 3000;
 
 /** Cached answers that hold no secret and that routing needs before anyone is signed in. */
@@ -89,14 +87,8 @@ export function keepRevoking(
   }, next);
 }
 
-/**
- * Retries the sign-out call over a client of its own, which holds the session's tokens as they were
- * when the person signed out: the page's client forgets them in the same moment. It stops when the
- * person signs in again (the page then has a session of its own, and an old one is not to be ended
- * from here).
- */
-function revokeInBackground(held: Tokens | undefined): void {
-  if (!held) return;
+/** A detached API client holding the captured tokens from a session that is signing out. */
+function createDetachedDevicesApi(held: Tokens) {
   let tokens: Tokens | undefined = held;
   const detached = createApi({
     origin: window.location.origin,
@@ -114,18 +106,56 @@ function revokeInBackground(held: Tokens | undefined): void {
       tokens = undefined;
     },
   });
-  const devices = createDevicesApi(detached);
-  // A new sign-in cancels the tries: the old tokens' revoke must not end the new session.
-  // This runs before the page's own session ends, so a sign-in counts only after it has been seen out.
+  return {
+    devices: createDevicesApi(detached),
+    hasTokens: () => tokens !== undefined,
+  };
+}
+
+/**
+ * Ends this device's session on the server in the background using the tokens captured before the
+ * local session was cleared, so its refresh token stops working without ever delaying locking WASM
+ * keys or clearing UI state. A server that is slow or out of reach is retried in the background
+ * until it answers, the delays run out, or the person signs in again.
+ */
+async function endOnServer(held: Tokens): Promise<void> {
   let cancelled = false;
-  let out = session.getState().status === 'signed-out';
   const stop = session.subscribe(() => {
-    if (session.getState().status === 'signed-out') out = true;
-    else if (out) cancelled = true;
+    if (session.getState().status !== 'signed-out') cancelled = true;
   });
-  // The server refused the refresh token, or the tokens were dropped: nothing is left to end.
+
+  const { devices, hasTokens } = createDetachedDevicesApi(held);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Handle rejections directly on `first` so a late failure after timeout never becomes an
+  // unhandled promise rejection.
+  const first = devices.endSession().then(
+    () => ({ ok: true as const }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  let shouldRetry = false;
+  try {
+    const outcome = await Promise.race([
+      first,
+      new Promise<{ ok: 'timeout' }>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: 'timeout' }), SERVER_SIGN_OUT_MS);
+      }),
+    ]);
+    if (!cancelled) {
+      if (outcome.ok === 'timeout') shouldRetry = true;
+      else if (!outcome.ok && worthRetrying(outcome.error) && hasTokens()) shouldRetry = true;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!shouldRetry || cancelled) {
+    stop();
+    return;
+  }
+
+  const retryClient = createDetachedDevicesApi(held);
   keepRevoking(
-    () => (tokens ? devices.endSession() : Promise.resolve()),
+    () => (retryClient.hasTokens() ? retryClient.devices.endSession() : Promise.resolve()),
     REVOKE_RETRY_MS,
     () => cancelled,
     stop,
@@ -133,50 +163,23 @@ function revokeInBackground(held: Tokens | undefined): void {
 }
 
 /**
- * Ends this device's session on the server, so its refresh token stops working, not just here. The
- * device and its trusted-device key copy stay on the server: for an account with no password that
- * copy is the only way back into the vault. A server that is out of reach, slow, or has ended the
- * session already does not hold the sign-out up; when it was out of reach or too slow, the call is
- * tried again in the background, so the refresh token does not stay valid on the server.
- */
-async function endOnServer(): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const held = session.tokenStore.get();
-  const first = devicesApi.endSession();
-  try {
-    const timedOut = await Promise.race([
-      first.then(() => false),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(true), SERVER_SIGN_OUT_MS);
-      }),
-    ]);
-    // Too slow: it may still arrive, or hang for good, so it is also tried again in the background.
-    // A try that finds the session already ended is answered with a refusal, and that stops it.
-    if (timedOut) revokeInBackground(held);
-  } catch (error) {
-    // The tokens are forgotten here either way.
-    if (worthRetrying(error)) revokeInBackground(held);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Ends the session on the server, then forgets the keys and the tokens. The browser's DPoP key and
- * trusted-device key are left alone: they are shared by every account and every tab of this
- * browser, so resetting them would sign other tabs out and break other accounts' trusted copies
- * (the server unbinds this device's DPoP key when it ends the session). The tab's own reload key
- * goes with the session. With `server: false` the server is not asked, for callers that have just
- * had the server end this session (a device removed from Devices, an account erased).
+ * Locks the keys and forgets the local session immediately, and notifies the server in the
+ * background so the refresh token stops working without holding up sign-out. The browser's DPoP
+ * key and trusted-device key are left alone: they are shared by every account and every tab of
+ * this browser, so resetting them would sign other tabs out and break other accounts' trusted
+ * copies (the server unbinds this device's DPoP key when it ends the session). With `server: false`
+ * the server is not asked, for callers that have just had the server end this session (a device
+ * removed from Devices, an account erased).
  */
 export async function signOut(options: { server?: boolean } = {}): Promise<void> {
   void clearCopiedSecret();
-  // First, while the tokens and the DPoP key still work. Not when the server has just ended it
-  // (this device was removed from Devices, or the account was erased).
-  if (options.server !== false && session.getState().status !== 'signed-out') await endOnServer();
+  const shouldEndOnServer = options.server !== false && session.getState().status !== 'signed-out';
+  const held = shouldEndOnServer ? session.tokenStore.get() : undefined;
+  // Lock WASM keys and clear local UI/session state immediately without waiting on the network.
   await vaultCrypto.lock();
   forgetLoaded();
   session.end();
   forgetGrant();
   queryClient.clear();
+  if (shouldEndOnServer && held) void endOnServer(held);
 }

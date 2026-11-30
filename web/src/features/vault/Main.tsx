@@ -188,6 +188,12 @@ export function ItemListView({
                         </td>
                         <td>
                           <VaultPill label={vaults.labelOf(item.owner)} />
+                          {item.unsignedKey ? (
+                            <>
+                              {' '}
+                              <span className="tag warn">{t('item.unsignedKey.tag')}</span>
+                            </>
+                          ) : null}
                         </td>
                         <td className="details">
                           <DetailsCell item={item} facts={facts} />

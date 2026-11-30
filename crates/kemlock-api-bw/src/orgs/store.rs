@@ -520,10 +520,31 @@ impl<S: BwStore> App<S> {
         Ok(())
     }
 
-    /// Whether an invitation to this email waits in some organization: it lets the address
-    /// register when sign-ups are closed, as Vaultwarden's invitations do.
+    /// Whether a server administrator invited this email to an organization while invitations are
+    /// allowed and the email's domain is permitted by `SIGNUPS_DOMAINS_WHITELIST`.
+    ///
+    /// Regular users' organization invitations never bypass `SIGNUPS_ALLOWED=false` or
+    /// `SIGNUPS_DOMAINS_WHITELIST` (otherwise any signed-in user could create an organization and
+    /// mint unlimited signups for arbitrary addresses).
     pub(crate) async fn has_invitation(&self, email: &str) -> BwResult<bool> {
-        Ok(!self.store.doc_find(KIND_PENDING, email).await?.is_empty())
+        if !self.settings.invitations_allowed() || !self.settings.domain_allowed(email) {
+            return Ok(false);
+        }
+        for (_, raw) in self.store.doc_find(KIND_PENDING, email).await? {
+            let Ok(pending) = serde_json::from_str::<PendingDoc>(&raw) else {
+                continue;
+            };
+            let Ok(inviter_id) = Uuid::parse_str(&pending.invited_by).map(UserId) else {
+                continue;
+            };
+            if let Some(inviter) = UserRepo::by_id(&self.store, inviter_id).await?
+                && inviter.role == kemlock_domain::Role::Admin
+                && !UserRepo::account_disabled(&self.store, inviter_id).await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

@@ -24,6 +24,7 @@
 //
 // Anything else is refused, and the space's keys show as "can't be checked".
 import type { GrantDto, GroupDto, KeyCopyDto, MemberDto, MemberViewDto, SealedByDto } from '@/api/spaces';
+import { onForget } from '@/app/forget';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { parseBundle, uuidBytes } from '@/sharing/bundle';
 import { type BoxStore, type KeyRef, memoryBoxStore } from '@/spaces/boxstore';
@@ -44,7 +45,14 @@ export type BoxRefusal =
   /** An unsigned box that isn't the one accepted before for this key and version. */
   | 'unsigned-changed'
   /** An unsigned box of a key whose signed box was accepted at this version or a later one. */
-  | 'unsigned-downgrade';
+  | 'unsigned-downgrade'
+  /** An unsigned box this browser has not yet accepted, awaiting explicit user confirmation. */
+  | 'unsigned-unconfirmed';
+
+export interface OpenBoxOptions {
+  /** Explicitly accept unseen unsigned boxes (read-only) after the person confirms them. */
+  acceptUnsigned?: boolean;
+}
 
 /** A key box this browser won't open, and why. */
 export class KeyBoxRefused extends Error {
@@ -238,6 +246,41 @@ async function checkSigned(
 }
 
 /**
+ * Tracks which space/collection keys are currently open in the worker from unsigned boxes, so items
+ * opened under them can be flagged in the UI even when the keys were opened directly from the space
+ * page before a vault sync ran. Cleared on lock and sign-out.
+ */
+const openedUnsigned = new Map<string, Set<KeyRef>>();
+
+export function markOpenedKey(spaceId: string, ref: KeyRef, unsigned: boolean): void {
+  if (unsigned) {
+    let set = openedUnsigned.get(spaceId);
+    if (!set) {
+      set = new Set();
+      openedUnsigned.set(spaceId, set);
+    }
+    set.add(ref);
+  } else {
+    const set = openedUnsigned.get(spaceId);
+    if (set) {
+      set.delete(ref);
+      if (set.size === 0) openedUnsigned.delete(spaceId);
+    }
+  }
+}
+
+export function isOpenedUnsigned(spaceId: string, collectionId?: string): boolean {
+  const set = openedUnsigned.get(spaceId);
+  if (!set || set.size === 0) return false;
+  return set.has('space') || (collectionId !== undefined && set.has(`collection:${collectionId}`));
+}
+
+export function clearOpenedUnsigned(): void {
+  openedUnsigned.clear();
+}
+onForget(clearOpenedUnsigned);
+
+/**
  * Opens a box in the worker. `unsigned` marks a box with no signature: the worker then lets the key
  * be read with but seals and writes nothing under it (read-only).
  */
@@ -258,6 +301,7 @@ async function openIn(ctx: BoxContext, box: BoxToOpen, sealed: Uint8Array, unsig
       ...(unsigned ? { unsigned } : {}),
     });
   }
+  markOpenedKey(ctx.spaceId, keyRef(box.key), unsigned);
 }
 
 /**
@@ -265,7 +309,11 @@ async function openIn(ctx: BoxContext, box: BoxToOpen, sealed: Uint8Array, unsig
  * is one from before keys were signed; throws `KeyBoxRefused` for a box that fails them, and what
  * the worker throws when the box doesn't open.
  */
-export async function openKeyBox(ctx: BoxContext, box: BoxToOpen): Promise<{ legacy: boolean }> {
+export async function openKeyBox(
+  ctx: BoxContext,
+  box: BoxToOpen,
+  options?: OpenBoxOptions,
+): Promise<{ legacy: boolean }> {
   const ref = keyRef(box.key);
   const store = storeOf(ctx.deps);
   let bytes: Uint8Array;
@@ -290,12 +338,12 @@ export async function openKeyBox(ctx: BoxContext, box: BoxToOpen): Promise<{ leg
     return { legacy: false };
   }
 
-  // A box from before keys were signed: once per (space, key, version), never in place of a different
-  // one that was accepted, and never once this browser accepted any signed box of the space: every
-  // box made since signing began carries a signature, so one without that this browser hadn't
-  // already accepted is a signature taken away, or a key the server made.
+  // A box from before keys were signed: never in place of a different one that was accepted, never
+  // once this browser accepted any signed box of the space, and never silently on a fresh browser
+  // without explicit confirmation from the person.
   if (kept) throw new KeyBoxRefused(ref, 'unsigned-changed');
   if (await store.hasSigned(ctx.me, ctx.spaceId)) throw new KeyBoxRefused(ref, 'unsigned-downgrade');
+  if (!options?.acceptUnsigned) throw new KeyBoxRefused(ref, 'unsigned-unconfirmed');
   // Read-only: never sealed under or written to.
   await openIn(ctx, box, bytes, true);
   await store.save(ctx.me, ctx.spaceId, ref, box.version, { hash, signed: false });
@@ -314,7 +362,11 @@ export interface UnchainedKeys {
  * Opens the space key and every collection key served to this account, each through `openKeyBox`.
  * Resolves with the keys that are from before keys were signed (`space`, or `collection:<id>`).
  */
-export async function openUnchainedKeys(ctx: BoxContext, served: UnchainedKeys): Promise<KeyRef[]> {
+export async function openUnchainedKeys(
+  ctx: BoxContext,
+  served: UnchainedKeys,
+  options?: OpenBoxOptions,
+): Promise<KeyRef[]> {
   const sealed = served.me.sealedSpaceKey;
   if (!sealed) throw new Error('the space key is not sealed to this account yet');
   const boxes: BoxToOpen[] = [
@@ -331,13 +383,13 @@ export async function openUnchainedKeys(ctx: BoxContext, served: UnchainedKeys):
       sealedBy: copy.sealedBy,
     })),
   ];
-  // The boxes from before keys were signed come first: once a signed box has been accepted, an
-  // unsigned one this browser hadn't already accepted is refused, and one pass of a space that is
-  // part way through being signed must not depend on the order the server lists its keys in.
-  const ordered = [...boxes.filter((b) => !b.sealedBy), ...boxes.filter((b) => b.sealedBy)];
+  // Signed boxes MUST come first: if any box in the space is signed, `hasSigned` becomes true before
+  // any unsigned box is inspected, so a server cannot smuggle a newly forged unsigned box alongside
+  // signed boxes on a fresh browser (previously accepted unsigned boxes still open by hash match).
+  const ordered = [...boxes.filter((b) => b.sealedBy), ...boxes.filter((b) => !b.sealedBy)];
   const legacy: KeyRef[] = [];
   for (const box of ordered) {
-    const opened = await openKeyBox(ctx, box);
+    const opened = await openKeyBox(ctx, box, options);
     if (opened.legacy) legacy.push(keyRef(box.key));
   }
   return legacy;

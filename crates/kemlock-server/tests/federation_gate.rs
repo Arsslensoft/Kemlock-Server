@@ -1382,22 +1382,30 @@ async fn a_space_planted_with_require_sso_does_not_bind_an_account_that_lives_he
     let (space, _) = make_space(&a, &[&owner, &shadow], true).await;
     replicate_space(&a, &b, space).await;
 
-    // The membership row is applied at B, as any home's record is...
+    // KS-2: A foreign home's attempt to enroll an un-federated local account is rejected at
+    // ingestion: no membership row, grant, or key copy is persisted for `victim` at B.
     let held = SpaceRepo::memberships(b.store(), victim.id)
         .await
         .expect("memberships");
-    assert_eq!(
-        held.len(),
-        1,
-        "the home's record about the member is applied"
+    assert!(
+        held.is_empty(),
+        "a foreign home cannot enroll an un-federated local account"
     );
-    // ...and binds nothing: not Require SSO at sign-in, not the single-space rule.
+    // And even via Bitwarden's OrgMembership, foreign spaces bind nothing here.
     assert!(
         MembershipFacts::spaces_of(b.store(), victim.id)
             .await
             .expect("facts")
             .is_empty(),
         "a foreign home's space is not a space of this server's account"
+    );
+    assert!(
+        kemlock_api_bw::OrgMembership(b.store().clone())
+            .spaces_of(victim.id)
+            .await
+            .expect("bw facts")
+            .is_empty(),
+        "Bitwarden OrgMembership ignores foreign spaces"
     );
     assert!(
         SpaceFacts {
@@ -1475,6 +1483,16 @@ async fn an_account_of_one_server_is_a_member_of_a_space_at_another_and_its_spac
             .expect("keys")
             .len(),
         1
+    );
+    // Even though X is legitimately a member of the foreign space at A, Bitwarden's
+    // OrgMembership still excludes foreign spaces from binding X's local sign-ins on B.
+    assert!(
+        kemlock_api_bw::OrgMembership(b.store().clone())
+            .spaces_of(x.id)
+            .await
+            .expect("bw facts")
+            .is_empty(),
+        "foreign space must not bind Bitwarden Require SSO on B"
     );
 
     // An item written into the space at A reaches B, where X is a member.
@@ -2185,4 +2203,111 @@ async fn a_replica_cannot_delete_or_replay_what_the_account_signed() {
             .revision,
         Revision(1)
     );
+}
+
+/// KS-5: `sends_router` in `kemlock-server` must receive `Extension(federated.view)` so that a
+/// federated replica refuses `maxAccess`-limited Kemlock Sends with `503 send-home-unavailable`.
+#[tokio::test]
+async fn replica_refuses_view_limited_kemlock_send_with_503_through_server_router() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use kemlock_app::sends::{SendRepo, access_id};
+    use kemlock_domain::sends::{NewSend, SendId, SendKind, SendLimits, SendOptions, SendRecord};
+    use tower::ServiceExt;
+
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("ks5-home", &fabric).await;
+    let b = Node::new("ks5-replica", &fabric).await;
+    pair(&a, &b).await;
+
+    let alice = new_user("alice-ks5@example.org");
+    UserRepo::insert(a.store(), &alice).await.expect("alice");
+    a.facade
+        .set_policy(Owner::User(alice.id), Policy::Federated, vec![b.id])
+        .await
+        .expect("federate");
+    a.visit(&b).await;
+    b.facade
+        .accept_offer(Owner::User(alice.id))
+        .await
+        .expect("accept");
+    a.visit(&b).await;
+    b.visit(&a).await;
+
+    let now = OffsetDateTime::now_utc();
+    let send = SendRecord::create(
+        NewSend {
+            id: SendId::random(),
+            kind: SendKind::Text,
+            payload: vec![1, 2, 3, 4],
+            sealed_key: vec![5, 6, 7, 8],
+            meta: vec![9, 10, 11, 12],
+            file: None,
+            options: SendOptions {
+                max_access: Some(1),
+                expires_at: None,
+                deletion_at: now + time::Duration::days(7),
+                disabled: false,
+                hide_email: false,
+            },
+        },
+        alice.id,
+        None,
+        None,
+        SendLimits::default(),
+        now,
+    )
+    .expect("valid send");
+    let access_id = access_id(send.id);
+    // Insert the replicated Send on both home and replica (simulating replication).
+    SendRepo::add_send(a.store(), &send)
+        .await
+        .expect("insert on home");
+    SendRepo::add_send(b.store(), &send)
+        .await
+        .expect("insert on replica");
+
+    // Replica's full server router must refuse the maxAccess=1 Send with 503 send-home-unavailable.
+    let resp = b
+        .built
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/kem/v1/send-access/{access_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .expect("req"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+        .await
+        .expect("bytes");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert!(
+        json["type"]
+            .as_str()
+            .is_some_and(|t| t.ends_with("send-home-unavailable")),
+        "expected send-home-unavailable problem, got {json}"
+    );
+
+    // Home server opens the Send normally (200 OK).
+    let home_resp = a
+        .built
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/kem/v1/send-access/{access_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .expect("req"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(home_resp.status(), StatusCode::OK);
 }

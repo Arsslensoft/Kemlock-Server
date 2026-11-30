@@ -824,8 +824,19 @@ async fn sharing_a_personal_cipher_moves_it_into_the_organization() {
 
 #[tokio::test]
 async fn an_invitation_to_an_unknown_address_waits_for_its_registration() {
+    use kemlock_app::ports::UserRepo;
+    use kemlock_domain::Role;
+
     let h = Harness::with(|settings| settings.signups_allowed = false).await;
-    let (ada, _) = h.signed_in("ada@example.com").await;
+    let (ada, ada_id) = h.signed_in("ada@example.com").await;
+    let mut ada_user = UserRepo::by_id(&h.store, ada_id)
+        .await
+        .expect("read")
+        .expect("ada");
+    ada_user.role = Role::Admin;
+    UserRepo::update(&h.store, &ada_user)
+        .await
+        .expect("promote admin");
     let (org, _) = organization(&h, &ada).await;
 
     // Closed sign-ups refuse an address nobody invited.

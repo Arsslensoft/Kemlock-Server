@@ -19,6 +19,7 @@ import type { Session } from '@/app/session';
 import { encodeB64 } from '@/lib/b64url';
 import { rememberDeviceId } from '@/lib/device';
 import { SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
+import { webAddress } from '@/lib/web-address';
 
 const KEY = 'kemlock.sso';
 /** Where the provider's trip ends: a path of this server, which the web vault serves. */
@@ -70,9 +71,13 @@ export async function beginSso(
     state,
     redirect: `${deps.origin}${SSO_RETURN_PATH}`,
   });
+  const authorizationUrl = webAddress(started.authorizationUrl, { httpsOnly: true });
+  if (!authorizationUrl) {
+    throw new Error('the sign-in provider returned an invalid authorization address');
+  }
   const stash: Stash = { verifier, state, email, next };
   store(deps).setItem(KEY, JSON.stringify(stash));
-  return started.authorizationUrl;
+  return authorizationUrl;
 }
 
 export type SsoOutcome =

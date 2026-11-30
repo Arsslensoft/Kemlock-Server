@@ -14,7 +14,9 @@ fn methods(world: &World) -> SignInMethods<fakes::FakeStore> {
 }
 
 fn provider(world: &World) -> SsoSettings {
-    SsoSettings::new("https://idp.test", "kemlock", world.env.now())
+    let mut settings = SsoSettings::new("https://idp.test", "kemlock", world.env.now());
+    settings.require_verified_domain = false;
+    settings
 }
 
 #[tokio::test]

@@ -10,6 +10,10 @@ id = "RUSTSEC-2026-0387"
 reason = "crypto-bigint 0.5 timing: reached through pgp in the client-side importer (pgp 0.21.1 is the newest release) and, in the server, through opaque-ke 4.0.1 then ecdsa and elliptic-curve 0.13.8. Not exploitable as configured: the OPAQUE suite is Ristretto255 on curve25519-dalek, and voprf uses elliptic-curve only for hash2curve message expansion, with no bigint arithmetic on secrets. Review this ignore if the OPAQUE suite moves to a P-256 curve."
 
 [[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+reason = "curve25519-dalek AVX-512 backend bug: curve25519-dalek 5 is updated to 5.1.0 (patched); 4.1.3 remains only via opaque-ke 4.0.1 and pgp 0.21.1 (no 5.x release yet), and in 4.1.3 the affected AVX-512 backend is compiled on nightly only, whereas Kemlock Server builds on pinned stable Rust."
+
+[[IgnoredVulns]]
 id = "RUSTSEC-2026-0374"
 reason = "basic-toml unmaintained; no fixed release and no known vulnerability."
 

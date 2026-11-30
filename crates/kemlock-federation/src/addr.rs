@@ -78,34 +78,58 @@ fn public_v4(ip: Ipv4Addr) -> bool {
         || a >= 240)
 }
 
-fn public_v6(ip: Ipv6Addr) -> bool {
+/// Extracts an embedded IPv4 address from IPv6 transition prefixes: IPv4-mapped (`::ffff:0:0/96`),
+/// IPv4-compatible (`::/96`, excluding `::1` loopback), IPv4-translated (`::ffff:0:0:0/96`),
+/// NAT64 (`64:ff9b::/96` and `64:ff9b:1::/48`), and 6to4 (`2002::/16`).
+fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     if let Some(v4) = ip.to_ipv4_mapped() {
-        return public_v4(v4);
+        return Some(v4);
     }
     let s = ip.segments();
-    // ::/96 (IPv4-compatible) and 64:ff9b::/96 (NAT64) carry an IPv4 address in the last 32 bits.
-    let embedded = Ipv4Addr::new(
+    let tail = Ipv4Addr::new(
         (s[6] >> 8) as u8,
         (s[6] & 0xff) as u8,
         (s[7] >> 8) as u8,
         (s[7] & 0xff) as u8,
     );
-    if s[..6] == [0; 6] || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return public_v4(embedded);
+    if (!ip.is_loopback() && s[..6] == [0; 6])
+        || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
+        || s[..3] == [0x64, 0xff9b, 1]
+        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
+    {
+        return Some(tail);
     }
-    // 64:ff9b:1::/48 (local-use NAT64) carries one in the last 32 bits too.
-    if s[..3] == [0x64, 0xff9b, 1] {
-        return public_v4(embedded);
-    }
-    // 2002::/16 (6to4) carries one in bits 16 to 48.
     if s[0] == 0x2002 {
-        return public_v4(Ipv4Addr::new(
+        return Some(Ipv4Addr::new(
             (s[1] >> 8) as u8,
             (s[1] & 0xff) as u8,
             (s[2] >> 8) as u8,
             (s[2] & 0xff) as u8,
         ));
     }
+    None
+}
+
+/// Whether `ip` is in AWS EC2's IPv6 instance metadata prefix (`fd00:ec2::/32`).
+fn is_aws_imds_v6(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    s[0] == 0xfd00 && s[1] == 0x0ec2
+}
+
+/// Whether `ip` is in Teredo (`2001:0000::/32`).
+fn is_teredo(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    s[0] == 0x2001 && s[1] == 0
+}
+
+fn public_v6(ip: Ipv6Addr) -> bool {
+    if is_teredo(ip) || is_aws_imds_v6(ip) {
+        return false;
+    }
+    if let Some(v4) = embedded_v4(ip) {
+        return public_v4(v4);
+    }
+    let s = ip.segments();
     !(ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_multicast()
@@ -116,8 +140,6 @@ fn public_v6(ip: Ipv6Addr) -> bool {
         || (s[0] & 0xffc0) == 0xfec0
         // 2001:db8::/32, documentation.
         || (s[0] == 0x2001 && s[1] == 0x0db8)
-        // ::ffff:0:0:0/96, IPv4-translated (deprecated).
-        || s[..6] == [0, 0, 0, 0, 0xffff, 0]
         // 100::/64, discard-only.
         || s[..4] == [0x100, 0, 0, 0]
         // 2001:2::/48, benchmarking.
@@ -127,15 +149,19 @@ fn public_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// Whether `ip` is one no peer is ever at, so a name the admin typed may not resolve to it: the
-/// unspecified address, multicast, broadcast and link-local ranges (169.254.0.0/16 holds the cloud
-/// metadata address), also inside an IPv6 address that carries an IPv4 one.
+/// unspecified address, multicast, broadcast, link-local ranges (169.254.0.0/16 holds the cloud
+/// metadata address), AWS EC2 IPv6 IMDS (`fd00:ec2::/32`), Teredo (`2001:0000::/32`), and any
+/// embedded IPv4 address (mapped, compatible, NAT64, 6to4, translated) that maps to one.
 pub fn is_never_dialled(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() || v4.is_link_local()
         }
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
+            if is_aws_imds_v6(v6) || is_teredo(v6) {
+                return true;
+            }
+            if let Some(v4) = embedded_v4(v6) {
                 return is_never_dialled(IpAddr::V4(v4));
             }
             let s = v6.segments();
@@ -423,8 +449,16 @@ mod tests {
             "ff02::1",
             "::",
             "::ffff:169.254.169.254",
+            "fd00:ec2::254",
+            "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::169.254.169.254",
+            "2002:a9fe:a9fe::1",
+            "::169.254.169.254",
+            "::ffff:0:169.254.169.254",
         ] {
             assert!(is_never_dialled(ip(text)), "{text}");
+            assert!(!is_public_ip(ip(text)), "{text}");
         }
         // A home lab is still the admin's to allow.
         for text in [

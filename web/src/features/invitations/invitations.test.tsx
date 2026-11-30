@@ -214,6 +214,24 @@ describe('the link that proves a new address', () => {
     expect(screen.getByRole('button', { name: 'Copy the verification code' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
   });
+
+  it('copies the verification code as a secret that clears on lock/sign-out', async () => {
+    const { clearCopiedSecret } = await import('@/lib/clipboard');
+    open(<FinishSignup />, '/finish-signup', { email: 'new@example.org', token: 'verify-secret-token' });
+    const user = userEvent.setup();
+    let clipValue = '';
+    const writeText = vi.fn(async (text: string) => {
+      clipValue = text;
+    });
+    const permissions = { query: vi.fn(async () => ({ state: 'prompt' })) };
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    Object.defineProperty(navigator, 'permissions', { value: permissions, configurable: true });
+    await user.click(screen.getByRole('button', { name: 'Copy the verification code' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(clipValue).toBe('verify-secret-token');
+    await clearCopiedSecret();
+    expect(clipValue).toBe('');
+  });
 });
 
 describe('reading a link', () => {

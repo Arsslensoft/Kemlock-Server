@@ -231,6 +231,83 @@ describe('tokens', () => {
     await expect(t.api.sync()).rejects.toMatchObject({ status: 401 });
     expect(t.fetch).not.toHaveBeenCalled();
   });
+
+  it('does not clobber a newer session when an in-flight refresh succeeds', async () => {
+    const newer: Tokens = { ...fresh, access: 'access-new', refresh: 'refresh-new' };
+    let stored: Tokens | undefined = fresh;
+    let finishRefresh: (res: Response) => void = () => undefined;
+    let call = 0;
+    const doFetch = vi.fn(async () => {
+      call += 1;
+      if (call === 1) return problem(401, 'unauthorized');
+      return new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      });
+    });
+    const onSessionEnded = vi.fn();
+    const api = createApi({
+      origin: ORIGIN,
+      fetch: doFetch as unknown as typeof globalThis.fetch,
+      dpop: async () => 'proof',
+      onSessionEnded,
+      now: () => 1_000_000,
+      tokens: {
+        get: () => stored,
+        set: (next) => {
+          stored = next;
+        },
+        clear: () => {
+          stored = undefined;
+        },
+      },
+    });
+    const pending = api.sync();
+    await vi.waitFor(() => expect(doFetch).toHaveBeenCalledTimes(2));
+    // User signed out and signed into a new session while refresh was in flight.
+    stored = newer;
+    finishRefresh(jsonResponse(tokenBody));
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(stored).toBe(newer);
+    expect(onSessionEnded).not.toHaveBeenCalled();
+  });
+
+  it('does not kill a newer session when an in-flight refresh fails with 401', async () => {
+    const newer: Tokens = { ...fresh, access: 'access-new', refresh: 'refresh-new' };
+    let stored: Tokens | undefined = fresh;
+    let finishRefresh: (res: Response) => void = () => undefined;
+    let call = 0;
+    const doFetch = vi.fn(async () => {
+      call += 1;
+      if (call === 1) return problem(401, 'unauthorized');
+      return new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      });
+    });
+    const onSessionEnded = vi.fn();
+    const api = createApi({
+      origin: ORIGIN,
+      fetch: doFetch as unknown as typeof globalThis.fetch,
+      dpop: async () => 'proof',
+      onSessionEnded,
+      now: () => 1_000_000,
+      tokens: {
+        get: () => stored,
+        set: (next) => {
+          stored = next;
+        },
+        clear: () => {
+          stored = undefined;
+        },
+      },
+    });
+    const pending = api.sync();
+    await vi.waitFor(() => expect(doFetch).toHaveBeenCalledTimes(2));
+    stored = newer;
+    finishRefresh(problem(401, 'unauthorized'));
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(stored).toBe(newer);
+    expect(onSessionEnded).not.toHaveBeenCalled();
+  });
 });
 
 describe('items', () => {

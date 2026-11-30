@@ -16,8 +16,9 @@
 
 use crate::adapters::ServerCrypto;
 use crate::files::Files;
-use kemlock_app::devices::{LogNotices, PurgeApprovals};
+use kemlock_app::devices::PurgeApprovals;
 use kemlock_app::emergency::ApproveDue;
+use kemlock_app::notices::Notices;
 use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_app::sso::DomainProofs;
 use kemlock_crypto::rand;
@@ -131,10 +132,12 @@ pub async fn purge_tombstones_once(
 }
 
 /// One run of the emergency-access timer, under its lease: approves every request whose wait has
-/// ended and tells both parties. `Ok(Some(n))` is how many it approved.
+/// ended and tells both parties via the server's real `Notices` mailer. `Ok(Some(n))` is how many
+/// it approved.
 pub async fn approve_due_once(
     store: &SqlStore,
     env: &ServerCrypto,
+    notices: &Notices,
     holder: &str,
 ) -> Result<Option<u64>, JobError> {
     under_lease(
@@ -146,7 +149,7 @@ pub async fn approve_due_once(
             ApproveDue {
                 users: store.clone(),
                 grants: store.clone(),
-                notices: LogNotices,
+                notices: notices.clone(),
                 env: env.clone(),
                 events: store.clone(),
             }
@@ -281,16 +284,16 @@ fn report(job: &str, outcome: Result<Option<u64>, JobError>, did: &str) {
 
 /// Starts every job: the tombstone purge, the emergency-access timer, the device-approval purge
 /// and the orphaned-file purge. They stop with [`Jobs::abort`] or with the runtime.
-pub fn spawn_all(store: &SqlStore, env: &ServerCrypto, files: Files) -> Jobs {
+pub fn spawn_all(store: &SqlStore, env: &ServerCrypto, files: Files, notices: &Notices) -> Jobs {
     let holder = holder_name();
     let files = Arc::new(files);
     let mut handles = vec![spawn_purge(store.clone())];
 
-    let (s, e, h) = (store.clone(), env.clone(), holder.clone());
+    let (s, e, n, h) = (store.clone(), env.clone(), notices.clone(), holder.clone());
     handles.push(spawn_every(FIRST_RUN_AFTER, APPROVE_DUE_EVERY, move || {
-        let (s, e, h) = (s.clone(), e.clone(), h.clone());
+        let (s, e, n, h) = (s.clone(), e.clone(), n.clone(), h.clone());
         async move {
-            let outcome = approve_due_once(&s, &e, &h).await;
+            let outcome = approve_due_once(&s, &e, &n, &h).await;
             report(
                 "emergency timer",
                 outcome,
@@ -466,15 +469,20 @@ mod tests {
     async fn the_emergency_timer_runs_under_its_lease() {
         let store = store().await;
         let env = crypto();
+        let notices = Notices::logging();
 
         // Nothing is due, and the run says so.
         assert_eq!(
-            approve_due_once(&store, &env, "me").await.expect("runs"),
+            approve_due_once(&store, &env, &notices, "me")
+                .await
+                .expect("runs"),
             Some(0)
         );
         // The lease was given back, so another run goes ahead.
         assert_eq!(
-            approve_due_once(&store, &env, "me").await.expect("runs"),
+            approve_due_once(&store, &env, &notices, "me")
+                .await
+                .expect("runs"),
             Some(0)
         );
 
@@ -486,8 +494,85 @@ mod tests {
             Ok(true)
         );
         assert_eq!(
-            approve_due_once(&store, &env, "me").await.expect("runs"),
+            approve_due_once(&store, &env, &notices, "me")
+                .await
+                .expect("runs"),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn approve_due_delivers_notices_through_the_configured_mailer() {
+        use kemlock_app::emergency::EmergencyRepo;
+        use kemlock_app::notices::{BoxFuture, Notice, Outbox};
+        use kemlock_app::ports::{Random, UserRepo};
+        use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, EmergencyState, GrantId};
+        use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<Notice>>);
+        impl Outbox for Capture {
+            fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+                Box::pin(async move {
+                    self.0.lock().expect("lock").push(notice);
+                })
+            }
+        }
+
+        let store = store().await;
+        let env = crypto();
+        let outbox = Arc::new(Capture::default());
+        let notices = Notices::with_outbox(outbox.clone());
+        let now = OffsetDateTime::now_utc();
+        let make_user = |email: &str| User {
+            id: UserId::random(),
+            email: Email::parse(email).expect("email"),
+            name: None,
+            mode: AccountMode::KemlockOnly,
+            role: Role::User,
+            kdf: KdfParams::new_account(env.bytes::<16>()),
+            opaque_record: None,
+            wrapped_root_key: Vec::new(),
+            public_bundle: Vec::new(),
+            bundle_signature: Vec::new(),
+            sealed_private_keys: Vec::new(),
+            key_version: 0,
+            security_stamp: uuid::Uuid::new_v4(),
+            created_at: now,
+            updated_at: now,
+        };
+        let grantor = make_user("grantor@example.org");
+        let grantee = make_user("grantee@example.org");
+        UserRepo::insert(&store, &grantor).await.expect("grantor");
+        UserRepo::insert(&store, &grantee).await.expect("grantee");
+
+        let mut grant = EmergencyGrant::invite(
+            GrantId::random(),
+            grantor.id,
+            grantee.email.clone(),
+            EmergencyKind::Takeover,
+            1,
+            now - time::Duration::days(5),
+        )
+        .expect("invite");
+        grant.grantee = Some(grantee.id);
+        grant.state = EmergencyState::RecoveryInitiated;
+        grant.recovery_initiated_at = Some(now - time::Duration::days(2));
+        grant.updated_at = now - time::Duration::days(2);
+        EmergencyRepo::insert_grant(&store, &grant)
+            .await
+            .expect("insert grant");
+
+        let approved = approve_due_once(&store, &env, &notices, "me")
+            .await
+            .expect("runs");
+        assert_eq!(approved, Some(1));
+        let sent = outbox.0.lock().expect("lock");
+        assert_eq!(
+            sent.len(),
+            2,
+            "both grantor and grantee must receive emergency approval notices"
         );
     }
 

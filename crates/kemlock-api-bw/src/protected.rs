@@ -53,14 +53,7 @@ pub(crate) async fn validate<S: BwStore>(
 ) -> BwResult<()> {
     match (master_password_hash, otp) {
         (Some(hash), None) => {
-            if app
-                .password_matches(&authed.account, hash, Some(authed.ip))
-                .await?
-            {
-                Ok(())
-            } else {
-                Err(BwError::msg("Invalid password"))
-            }
+            crate::identity::check_authenticated_password(app, authed, hash).await
         }
         (None, Some(otp)) => crate::two_step::steps(app)
             .protected_validate(authed.user.id, otp, delete_if_valid)

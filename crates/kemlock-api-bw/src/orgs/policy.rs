@@ -176,8 +176,20 @@ pub struct OrgMembership<S>(pub S);
 impl<S: BwStore> MembershipFacts for OrgMembership<S> {
     async fn spaces_of(&self, user: UserId) -> Result<Vec<SpaceMembership>, StoreError> {
         use kemlock_app::spaces::SpaceRepo;
+        let memberships = SpaceRepo::memberships(&self.0, user).await?;
+        let ids: Vec<SpaceId> = memberships.iter().map(|m| m.space).collect();
+        // A space homed at a foreign federated server binds nobody here: only spaces binding on
+        // this server may enforce Require SSO on local sign-ins.
+        let binding: std::collections::BTreeSet<SpaceId> =
+            SpaceRepo::spaces_binding_here(&self.0, &ids)
+                .await?
+                .into_iter()
+                .collect();
         let mut out = Vec::new();
-        for member in SpaceRepo::memberships(&self.0, user).await? {
+        for member in memberships {
+            if !binding.contains(&member.space) {
+                continue;
+            }
             // A policy binds the members who joined: an invitation, or an acceptance no admin has
             // confirmed, is no membership, and whoever sent it could otherwise close the
             // invitee's password sign-in.

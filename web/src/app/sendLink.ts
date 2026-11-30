@@ -7,6 +7,7 @@
 // page cannot remove that. A reload of the page does not open the Send again: the link has to be
 // used again.
 import { type SendLink, isSendHash, parseSendLink } from '@/features/send/recipient';
+import { onForget } from './forget';
 
 /** The link this page was opened with; `link` is null when it had the shape of one but not the lengths. */
 export interface HeldSendLink {
@@ -71,3 +72,7 @@ export function forgetSendLink(): void {
   lastHash = undefined;
   for (const listener of listeners) listener();
 }
+
+onForget(forgetSendLink);
+
+onForget(forgetSendLink);

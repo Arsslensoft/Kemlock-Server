@@ -35,7 +35,7 @@ function setup(finish: Record<string, unknown>) {
   const session = createSession();
   const sso = {
     start: vi.fn(async (_body: Started) => ({
-      authorizationUrl: 'http://idp/auth?x=1',
+      authorizationUrl: 'https://idp.example.org/auth?x=1',
       providerName: 'Keycloak',
     })),
     finish: vi.fn(async (_body: { code: string; verifier: string }) => ({
@@ -77,11 +77,26 @@ async function begin(env: ReturnType<typeof setup>): Promise<Started> {
 describe('single sign-on', () => {
   it('starts with a PKCE challenge, a state of its own and a redirect to a path of this server', async () => {
     const env = setup({});
-    expect(await beginSso(env.deps, 'sam@example.co')).toBe('http://idp/auth?x=1');
+    expect(await beginSso(env.deps, 'sam@example.co')).toBe('https://idp.example.org/auth?x=1');
     const body = env.sso.start.mock.calls[0]?.[0];
     expect(body?.redirect).toBe(`https://vault.example.org${SSO_RETURN_PATH}`);
     expect(body?.state.length).toBeGreaterThanOrEqual(16);
     expect(body?.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('rejects non-https or javascript authorization URLs without storing PKCE state', async () => {
+    for (const bad of [
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'http://idp.example.org/auth?x=1',
+      'not-a-url',
+      '',
+    ]) {
+      const env = setup({});
+      env.sso.start.mockResolvedValueOnce({ authorizationUrl: bad, providerName: 'Keycloak' });
+      await expect(beginSso(env.deps, 'sam@example.co')).rejects.toThrow(/invalid authorization address/);
+      expect(env.deps.storage.getItem('kemlock.sso')).toBeNull();
+    }
   });
 
   it('trades the code for tokens with the verifier it kept, and leaves the vault shut', async () => {

@@ -31,6 +31,7 @@ import {
   ChainConflict,
   type SpaceDeps,
   SpaceNotChecked,
+  acceptUnsignedSpace,
   canManageUsers,
   canReplaceKeys,
   changeRole,
@@ -92,13 +93,21 @@ describe('who reaches a collection', () => {
 });
 
 describe('the space list', () => {
-  it('opens the name of each space it holds the key to', async () => {
+  it('flags an unconfirmed unsigned space without opening it, and opens its name once confirmed', async () => {
     const { spaceDeps, crypto } = deps();
+    // On a fresh browser, an unsigned space key is not silently opened or pinned.
+    const pendingRows = await loadSpaceList(spaceDeps);
+    expect(pendingRows).toEqual([
+      { id: SPACE, name: null, role: 'owner', state: 'confirmed', keysPending: false, unsignedPending: true },
+    ]);
+    expect(crypto.calls).not.toContain(`openSpace:${SPACE}:unsigned`);
+
+    // Once the person explicitly confirms opening it as unverified, its name opens read-only.
+    await acceptUnsignedSpace(spaceDeps, SPACE);
     const rows = await loadSpaceList(spaceDeps);
     expect(rows).toEqual([
       { id: SPACE, name: 'Example Co', role: 'owner', state: 'confirmed', keysPending: false },
     ]);
-    // The default summary carries no signature: the key opens, read-only.
     expect(crypto.calls).toContain(`openSpace:${SPACE}:unsigned`);
   });
 
@@ -112,10 +121,18 @@ describe('the space list', () => {
 });
 
 describe('reading one space', () => {
-  it('opens the space key, every collection key and each name', async () => {
+  it('awaits confirmation for unsigned keys on a fresh browser, then opens them read-only', async () => {
     const { spaceDeps, crypto } = deps();
+    const unconfirmed = await loadSpaceDetail(spaceDeps, SPACE);
+    expect(unconfirmed.readable).toBe(false);
+    expect(unconfirmed.unsignedPending).toBe(true);
+    expect(unconfirmed.name).toBeNull();
+    expect(crypto.calls.some((call) => call.startsWith(`openCollection:${INFRA}`))).toBe(false);
+
+    await acceptUnsignedSpace(spaceDeps, SPACE);
     const loaded = await loadSpaceDetail(spaceDeps, SPACE);
     expect(loaded.readable).toBe(true);
+    expect(loaded.unsignedPending).toBeUndefined();
     expect(loaded.name).toBe('Example Co');
     expect(loaded.collections.map((c) => c.title)).toEqual(['Infrastructure', 'Finance']);
     expect(loaded.groups.map((g) => g.title)).toEqual(['Ops']);
@@ -264,6 +281,7 @@ describe('pinning a member', () => {
     api.members.mockResolvedValue(roster);
     const lee = roster.find((m) => m.user === LEE) as MemberViewDto;
     const box = utf8('ck-infra');
+    const spaceBox = utf8('sealed-space-key');
     const signature = fakeBoxSignature({
       sealerBundle: decodeB64(lee.publicBundle),
       spaceId: SPACE,
@@ -272,8 +290,20 @@ describe('pinning a member', () => {
       recipientId: uuidBytes(ME),
       sealed: box,
     });
+    const spaceSignature = fakeBoxSignature({
+      sealerBundle: decodeB64(lee.publicBundle),
+      spaceId: SPACE,
+      keyVersion: 1,
+      recipientId: uuidBytes(ME),
+      sealed: spaceBox,
+    });
     api.get.mockResolvedValue(
       spaceView({
+        me: {
+          ...spaceView().me,
+          sealedSpaceKey: encodeB64(spaceBox),
+          sealedBy: { account: LEE, keyVersion: 1, signature: encodeB64(spaceSignature) },
+        },
         collectionKeys: [
           {
             collection: INFRA,

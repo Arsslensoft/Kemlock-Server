@@ -71,7 +71,7 @@ pub fn router() -> Router {
 }
 
 async fn serve(uri: Uri, headers: HeaderMap) -> Response {
-    secure(respond(uri.path(), &headers))
+    secure(respond(uri.path(), &headers).await)
 }
 
 /// The headers every web vault response carries, whatever its status.
@@ -102,7 +102,7 @@ fn secure(mut response: Response) -> Response {
     response
 }
 
-fn respond(path: &str, headers: &HeaderMap) -> Response {
+async fn respond(path: &str, headers: &HeaderMap) -> Response {
     let trimmed = path.trim_start_matches('/');
     if trimmed == "kem" || trimmed.starts_with("kem/") {
         return Problem::not_found().into_response();
@@ -112,14 +112,14 @@ fn respond(path: &str, headers: &HeaderMap) -> Response {
     } else {
         trimmed
     };
-    if let Some(response) = file(name, headers) {
+    if let Some(response) = file(name, headers).await {
         return response;
     }
     let last = name.rsplit('/').next().unwrap_or(name);
     if last.contains('.') || name.starts_with("assets/") {
         return text(StatusCode::NOT_FOUND, "not found");
     }
-    file("index.html", headers).unwrap_or_else(|| {
+    file("index.html", headers).await.unwrap_or_else(|| {
         text(
             StatusCode::NOT_FOUND,
             "the web vault is not built into this server",
@@ -240,24 +240,36 @@ fn unpacked() -> &'static Mutex<HashMap<String, Arc<[u8]>>> {
 }
 
 /// A text asset as it was before compression, from its embedded gzip copy.
-fn gunzip(name: &str, packed: &[u8]) -> Option<Arc<[u8]>> {
+/// Decompresses off the Tokio worker pool and without holding the global cache mutex.
+async fn gunzip(name: &str, packed: Cow<'static, [u8]>) -> Option<Arc<[u8]>> {
+    {
+        let cache = unpacked()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(data) = cache.get(name) {
+            return Some(Arc::clone(data));
+        }
+    }
+    let decoded = tokio::task::spawn_blocking(move || {
+        let mut data = Vec::new();
+        flate2::read::GzDecoder::new(packed.as_ref())
+            .read_to_end(&mut data)
+            .ok()?;
+        Some(Arc::<[u8]>::from(data))
+    })
+    .await
+    .ok()??;
     let mut cache = unpacked()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(data) = cache.get(name) {
-        return Some(Arc::clone(data));
-    }
-    let mut data = Vec::new();
-    flate2::read::GzDecoder::new(packed)
-        .read_to_end(&mut data)
-        .ok()?;
-    let data: Arc<[u8]> = data.into();
-    cache.insert(name.to_owned(), Arc::clone(&data));
-    Some(data)
+    let entry = cache
+        .entry(name.to_owned())
+        .or_insert_with(|| Arc::clone(&decoded));
+    Some(Arc::clone(entry))
 }
 
 /// One embedded file, in the best encoding the client takes; `None` when there is no such file.
-fn file(name: &str, headers: &HeaderMap) -> Option<Response> {
+async fn file(name: &str, headers: &HeaderMap) -> Option<Response> {
     if name.contains("..") || name.contains('\\') {
         return None;
     }
@@ -285,8 +297,8 @@ fn file(name: &str, headers: &HeaderMap) -> Option<Response> {
             // representation does.
             None => {
                 let packed = Dist::get(&format!("{name}.gz"))?;
-                let data = gunzip(name, &packed.data)?;
                 let etag = format!("{}-identity", hex(&packed.metadata.sha256_hash()));
+                let data = gunzip(name, packed.data).await?;
                 (None, Body::from(bytes::Bytes::from_owner(data)), etag)
             }
         },
@@ -424,19 +436,30 @@ mod tests {
         assert!(names.iter().any(|n| n == "index.html.gz"));
         assert!(!names.iter().any(|n| n == "index.html"));
         assert!(!names.iter().any(|n| n.ends_with(".zst")));
-        assert!(!names.iter().any(|n| n.ends_with(".wasm") || n.ends_with(".js")));
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.ends_with(".wasm") || n.ends_with(".js"))
+        );
     }
 
     #[tokio::test]
     async fn a_text_asset_goes_out_in_the_encoding_the_client_takes() {
-        let on_disk = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist/index.html"))
-            .expect("web/dist/index.html");
+        let on_disk = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/dist/index.html"
+        ))
+        .expect("web/dist/index.html");
 
-        let br = file("index.html", &headers(&[("accept-encoding", "gzip, br")])).expect("index");
+        let br = file("index.html", &headers(&[("accept-encoding", "gzip, br")]))
+            .await
+            .expect("index");
         assert_eq!(br.headers()[header::CONTENT_ENCODING], "br");
         let br_tag = br.headers()[header::ETAG].clone();
 
-        let gzip = file("index.html", &headers(&[("accept-encoding", "gzip")])).expect("index");
+        let gzip = file("index.html", &headers(&[("accept-encoding", "gzip")]))
+            .await
+            .expect("index");
         assert_eq!(gzip.headers()[header::CONTENT_ENCODING], "gzip");
         let gzip_tag = gzip.headers()[header::ETAG].clone();
         let mut unpacked = Vec::new();
@@ -445,13 +468,19 @@ mod tests {
             .expect("gzip");
         assert_eq!(unpacked, on_disk);
 
-        let plain = file("index.html", &HeaderMap::new()).expect("index");
+        let plain = file("index.html", &HeaderMap::new()).await.expect("index");
         assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
-        assert_eq!(plain.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(
+            plain.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
         let plain_tag = plain.headers()[header::ETAG].clone();
         assert_eq!(body(plain).await, on_disk);
         // Again, from what was unpacked the first time.
-        assert_eq!(body(file("index.html", &HeaderMap::new()).expect("index")).await, on_disk);
+        assert_eq!(
+            body(file("index.html", &HeaderMap::new()).await.expect("index")).await,
+            on_disk
+        );
 
         assert_ne!(plain_tag, gzip_tag);
         assert_ne!(plain_tag, br_tag);
@@ -459,20 +488,27 @@ mod tests {
         let mut conditional = HeaderMap::new();
         conditional.insert(header::IF_NONE_MATCH, plain_tag);
         assert_eq!(
-            file("index.html", &conditional).expect("index").status(),
+            file("index.html", &conditional)
+                .await
+                .expect("index")
+                .status(),
             StatusCode::NOT_MODIFIED
         );
     }
 
-    #[test]
-    fn a_missing_file_is_no_file() {
-        assert!(file("assets/nothing-here.js", &HeaderMap::new()).is_none());
+    #[tokio::test]
+    async fn a_missing_file_is_no_file() {
+        assert!(
+            file("assets/nothing-here.js", &HeaderMap::new())
+                .await
+                .is_none()
+        );
     }
 
-    #[test]
-    fn a_file_name_that_climbs_out_is_no_file() {
-        assert!(file("../Cargo.toml", &HeaderMap::new()).is_none());
-        assert!(file("assets\\app.js", &HeaderMap::new()).is_none());
+    #[tokio::test]
+    async fn a_file_name_that_climbs_out_is_no_file() {
+        assert!(file("../Cargo.toml", &HeaderMap::new()).await.is_none());
+        assert!(file("assets\\app.js", &HeaderMap::new()).await.is_none());
     }
 
     #[tokio::test]

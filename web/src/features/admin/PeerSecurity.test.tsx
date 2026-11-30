@@ -5,7 +5,7 @@ import type { SuiteSetting } from '@/api/admin';
 import { I18nProvider } from '@/i18n';
 import { renderWithIntl } from '@/test/render';
 import { NOW, PEER_SECURITY, SELF_SECURITY, fakeLabels } from './fixtures';
-import { PeerSecurityView, SUITES, moveSuite, orderHint } from './PeerSecurity';
+import { PeerSecurityView, SUITES, moveSuite, orderHint, saveDescriptor } from './PeerSecurity';
 
 const on = (name: string, enabled = true, available = true): SuiteSetting => ({ name, on: enabled, available });
 
@@ -190,5 +190,25 @@ describe('PeerSecurityView', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'VPS' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke and pair again' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'This server publishes' })).toBeInTheDocument();
+  });
+});
+
+describe('saveDescriptor', () => {
+  it('defers URL.revokeObjectURL instead of revoking synchronously', async () => {
+    vi.useFakeTimers();
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:desc');
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      await saveDescriptor(new Response('cbor'), 'descriptor.cbor');
+      expect(revokeUrl).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(10_000);
+      expect(revokeUrl).toHaveBeenCalledWith('blob:desc');
+    } finally {
+      createUrl.mockRestore();
+      revokeUrl.mockRestore();
+      click.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

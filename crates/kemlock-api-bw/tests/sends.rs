@@ -704,3 +704,86 @@ async fn a_replica_answers_a_send_with_a_view_limit_as_unavailable_and_serves_on
         "the refused access counted no view"
     );
 }
+
+#[tokio::test]
+async fn unauthenticated_send_access_routes_enforce_body_limit_and_upload_prechecks() {
+    let h = Harness::new().await;
+    let (owner, _) = h.signed_in("ada@example.com").await;
+
+    // KS-4: /api/sends/access and /api/sends/access/file/{id} must enforce UNAUTHENTICATED_BODY_LIMIT (256 KiB).
+    let oversized = vec![b'x'; 300 * 1024];
+    for path in ["/api/sends/access", "/api/sends/access/file/abc"] {
+        let (status, _, _) = h
+            .send(
+                "POST",
+                path,
+                &[("content-type", "application/json")],
+                Body::from(oversized.clone()),
+            )
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "{path} must reject >256 KiB bodies"
+        );
+    }
+
+    // KS-4: Uploading to a nonexistent Send fails ownership check BEFORE reading multipart fields.
+    let auth = format!("Bearer {owner}");
+    let (status, _, bytes) = h
+        .send(
+            "POST",
+            &format!("/api/sends/{}/file/bogus", uuid::Uuid::new_v4()),
+            &[
+                ("content-type", "multipart/form-data; boundary=b"),
+                ("authorization", auth.as_str()),
+            ],
+            Body::from("--b--\r\n"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["message"], "Send not found. Unable to save the file.");
+}
+
+#[tokio::test]
+async fn send_access_grant_is_rate_limited_per_ipv6_slash_56() {
+    let h = Harness::new().await;
+    let (owner, _) = h.signed_in("ada@example.com").await;
+    let mut body = text_send("2.guarded");
+    body["password"] = json!("client-hash");
+    let send = create(&h, &owner, body).await;
+    let access_id = send["accessId"].as_str().expect("accessId").to_owned();
+
+    // 30 requests across distinct IPv6 addresses in the same /56 exhaust the per-/56 limit.
+    let mut hit_429 = false;
+    for i in 0u16..40 {
+        let ip: std::net::IpAddr = format!("2001:db8:1234:5600::{:x}", i + 1)
+            .parse()
+            .expect("ipv6");
+        let form = format!(
+            "grant_type=send_access&client_id=send&send_id={access_id}&password_hash_b64=wrong"
+        );
+        let mut req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/identity/connect/token")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(form))
+            .expect("req");
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::new(
+                ip, 443,
+            )));
+        let resp = tower::ServiceExt::oneshot(h.router.clone(), req)
+            .await
+            .expect("resp");
+        if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            hit_429 = true;
+            break;
+        }
+    }
+    assert!(
+        hit_429,
+        "distinct IPv6 addresses within one /56 must share the send_access rate limit"
+    );
+}

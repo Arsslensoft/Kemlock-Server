@@ -23,17 +23,34 @@ function Scanner({ onText, onStop }: { onText: (text: string) => void; onStop: (
     let stopped = false;
     let stream: MediaStream | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const stopStream = () => {
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = undefined;
+    };
     void (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        const acquired = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
         const element = video.current;
-        if (!element || stopped) return;
+        if (!element || stopped) {
+          acquired.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = acquired;
         element.srcObject = stream;
         await element.play();
+        if (stopped) {
+          stopStream();
+          return;
+        }
         const read = await createQrReader();
+        if (stopped) {
+          stopStream();
+          return;
+        }
         const look = async () => {
           if (stopped) return;
           const text = await read(element).catch(() => undefined);
+          if (stopped) return;
           if (text) {
             latest.current.onText(text);
             return;
@@ -42,13 +59,14 @@ function Scanner({ onText, onStop }: { onText: (text: string) => void; onStop: (
         };
         void look();
       } catch {
-        latest.current.onStop();
+        stopStream();
+        if (!stopped) latest.current.onStop();
       }
     })();
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
-      stream?.getTracks().forEach((track) => track.stop());
+      stopStream();
     };
   }, []);
   return (

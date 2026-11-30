@@ -147,9 +147,11 @@ pub(crate) struct BitwardenStartRequest {
 pub(crate) struct BitwardenStartResponse {
     /// The account's id.
     pub(crate) user_id: Uuid,
-    /// The account's Bitwarden user key wrapped under its master key, as the Bitwarden API's `key`
-    /// (`akey`) is, so the client can build the `finish` upload without a separate sync.
-    pub(crate) key: String,
+    /// The account's Bitwarden user key wrapped under its master key (`akey`), returned only when
+    /// no second step is required. Omitted while 2FA is active so password-only callers never
+    /// obtain the wrapped key pre-2FA.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) key: Option<String>,
     /// OPAQUE's `RegistrationResponse`, base64url.
     pub(crate) response: String,
     /// Sealed state: send it back unread with the last message. Valid for 5 minutes and for the
@@ -278,7 +280,7 @@ where
         }
     }
 
-    fn bitwarden_enrol(&self) -> BitwardenEnrol<S, S, Pbkdf2Check, P, P, S, P, S, P> {
+    fn bitwarden_enrol(&self) -> BitwardenEnrol<S, S, Pbkdf2Check, P, P, S, P, S, S, P> {
         BitwardenEnrol {
             users: self.store.clone(),
             accounts: self.store.clone(),
@@ -287,6 +289,9 @@ where
             seal: self.crypto.clone(),
             two_factor: self.store.clone(),
             totp: self.crypto.clone(),
+            sso: kemlock_app::sso::RequireSso {
+                membership: self.store.clone(),
+            },
             events: self.store.clone(),
             env: self.crypto.clone(),
             config: self.auth_config(),

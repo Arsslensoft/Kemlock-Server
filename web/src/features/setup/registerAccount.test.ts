@@ -68,16 +68,30 @@ describe('registerAccount', () => {
     expect(NEW_ACCOUNT_KDF).toEqual({ memoryKib: 65536, iterations: 3, parallelism: 4 });
   });
 
-  it('leaves no master key behind when the server refuses', async () => {
+  it('leaves no master key behind and releases worker handles when the server refuses', async () => {
     const { api, deps } = setup();
     api.registerStart.mockRejectedValueOnce(new Error('refused'));
     let key: Uint8Array | undefined;
-    const spy = vi.spyOn(crypto, 'masterKey').mockImplementation(async (pw, kdf) => {
+    const mkSpy = vi.spyOn(crypto, 'masterKey').mockImplementation(async (pw, kdf) => {
       key = new Uint8Array([1, 2, 3]);
       return key ?? new Uint8Array([pw.length, kdf.iterations]);
     });
+    const releaseSpy = vi.spyOn(crypto, 'release');
     await expect(registerAccount(deps, { email: 'a@b.co', name: 'A', password: 'x'.repeat(12) })).rejects.toThrow('refused');
     expect(key).toEqual(new Uint8Array([0, 0, 0]));
-    spy.mockRestore();
+    // Both masterKey and OPAQUE registration state handles are released in the worker.
+    expect(releaseSpy).toHaveBeenCalledTimes(2);
+    mkSpy.mockRestore();
+    releaseSpy.mockRestore();
+  });
+
+  it('releases exportKey and masterKey handles when newAccount fails', async () => {
+    const { deps } = setup();
+    const newAcctSpy = vi.spyOn(crypto, 'newAccount').mockRejectedValueOnce(new Error('wasm fail'));
+    const releaseSpy = vi.spyOn(crypto, 'release');
+    await expect(registerAccount(deps, { email: 'a@b.co', name: 'A', password: 'x'.repeat(12) })).rejects.toThrow('wasm fail');
+    expect(releaseSpy).toHaveBeenCalledTimes(2);
+    newAcctSpy.mockRestore();
+    releaseSpy.mockRestore();
   });
 });

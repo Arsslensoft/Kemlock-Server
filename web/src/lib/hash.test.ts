@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from './hash';
+import { sha256Hex, sha256HexSync } from './hash';
 
 describe('sha256Hex', () => {
   it('is the SHA-256 of the bytes, in lower-case hex', async () => {
@@ -14,5 +14,13 @@ describe('sha256Hex', () => {
     const two = await sha256Hex(Uint8Array.of(2));
     expect(one).toMatch(/^[0-9a-f]{64}$/);
     expect(one).not.toBe(two);
+  });
+
+  it('matches synchronous SHA-256 across empty, short, and multi-block inputs', async () => {
+    const enc = new TextEncoder();
+    for (const sample of ['', 'abc', 'hunter2', 'a'.repeat(55), 'a'.repeat(56), 'a'.repeat(64), 'é🔐'.repeat(40)]) {
+      const bytes = enc.encode(sample);
+      expect(sha256HexSync(bytes)).toBe(await sha256Hex(bytes));
+    }
   });
 });

@@ -1,7 +1,7 @@
 // Makes an account in the browser: OPAQUE registration, then the key bundle, then one request that
 // stores it all. The master password never leaves this function except through the worker.
 import type { Api } from '@/api/client';
-import type { CryptoPort } from '@/crypto-port';
+import type { CryptoPort, OpaqueState } from '@/crypto-port';
 import { decodeB64, encodeB64, wipe } from '@/lib/b64url';
 
 /** New accounts' Argon2id settings (docs/crypto.md, "Master key"). */
@@ -12,7 +12,8 @@ export interface RegisterDeps {
   crypto: Pick<
     CryptoPort,
     'masterKey' | 'opaqueRegisterStart' | 'opaqueRegisterFinish' | 'newAccount'
-  >;
+  > &
+    Partial<Pick<CryptoPort, 'release'>>;
   randomBytes?: (length: number) => Uint8Array;
   newId?: () => string;
 }
@@ -47,9 +48,16 @@ export async function registerAccount(
     ...NEW_ACCOUNT_KDF,
     salt,
   });
+  let opaqueState: OpaqueState | undefined;
   let exportKey: Uint8Array | undefined;
+  const releaseHandle = (handle: Uint8Array | OpaqueState | undefined) => {
+    if (handle === undefined) return;
+    const copy = handle instanceof Uint8Array ? handle.slice() : handle;
+    void deps.crypto.release?.(copy).catch(() => undefined);
+  };
   try {
     const first = await deps.crypto.opaqueRegisterStart(masterKey);
+    opaqueState = first.state;
     const started = await deps.api.registerStart({
       email: input.email,
       request: encodeB64(first.request),
@@ -60,8 +68,12 @@ export async function registerAccount(
       masterKey,
       decodeB64(started.response),
     );
+    opaqueState = undefined;
     exportKey = second.exportKey;
     const keys = await deps.crypto.newAccount(userId, masterKey, exportKey);
+    // `newAccount` consumed exportKey in the worker on success; wipe and clear it so finally does not release it again.
+    wipe(exportKey);
+    exportKey = undefined;
     const done = await deps.api.registerFinish({
       userId,
       email: input.email,
@@ -82,9 +94,12 @@ export async function registerAccount(
       sealedPrivateKeys: keys.sealedPrivateKeys,
     };
   } catch (error) {
+    releaseHandle(masterKey);
     wipe(masterKey);
     throw error;
   } finally {
+    releaseHandle(opaqueState);
+    releaseHandle(exportKey);
     wipe(exportKey);
   }
 }

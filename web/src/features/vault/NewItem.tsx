@@ -3,11 +3,12 @@
 // address, so a New menu entry, a chip and a link all open the same page. The form is in forms/;
 // what it makes is saved by saveFlow.ts.
 import { Link, useCanGoBack, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { isApiError } from '@/api/errors';
 import { session } from '@/app/services';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
-import { buttonClass } from '@/ui/Button';
+import { Button, buttonClass } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import '@/styles/itemForms.css';
 import { type AttachmentEntry, serverFileIds } from './attachments';
@@ -52,20 +53,48 @@ export default function NewItem() {
   const [picked, setWhere] = useState<string | undefined>(undefined);
   const collections = useWritableCollections();
   const [pending, setPending] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<Described>();
   // The item an earlier try saved before something after it failed, and the files it sent: Save goes
   // on from them, so the item is never made twice and no file is sent twice.
   const [savedItem, setSavedItem] = useState<VaultItem>();
+  // Snapshot of the revision this edit form opened with. Keeping `existing` pinned to it prevents
+  // a background or 409 refetch from silently advancing the base revision and overwriting remote
+  // edits on a second Save without the person's explicit choice.
+  const [baseItem, setBaseItem] = useState<VaultItem | undefined>(() => (itemId ? item : undefined));
+  const [staleConflict, setStaleConflict] = useState(false);
+  const [formKey, setFormKey] = useState(0);
   const [uploaded, setUploaded] = useState<AttachmentEntry[]>([]);
   const [linkFailures, setLinkFailures] = useState<string[]>([]);
   const editing = itemId !== undefined;
+
+  useEffect(() => {
+    if (!editing) {
+      setBaseItem(undefined);
+      setStaleConflict(false);
+      return;
+    }
+    if (item && (!baseItem || baseItem.id !== item.id)) {
+      setBaseItem(item);
+      setStaleConflict(false);
+    }
+  }, [editing, item, baseItem]);
+
   const copyOf = search.copyOf;
   const found = copyOf !== undefined ? copying.item : undefined;
   // An item that can't be read, or that is not copied (a passkey, a file), has nothing to fill a form from.
   const source = found && canCopy(found) ? found : undefined;
   const chosen = search.kind ?? (source && isKnownKind(source.kind) ? source.kind : undefined);
   const kind: KnownKind = editing && item && isKnownKind(item.kind) ? item.kind : (chosen ?? 'login');
-  const existing = item ?? savedItem;
+  const pinnedExisting = editing ? (savedItem ?? (baseItem?.id === itemId ? baseItem : item)) : savedItem;
+  const existing = pinnedExisting;
+  const remoteChanged =
+    editing &&
+    item !== undefined &&
+    existing !== undefined &&
+    item.id === existing.id &&
+    item.revision > existing.revision;
+  const hasConflict = staleConflict || remoteChanged;
   const sourceHome =
     source?.collectionId && source.kind !== 'contact'
       ? collections.data?.find((c) => c.collectionId === source.collectionId)
@@ -129,7 +158,32 @@ export default function NewItem() {
   const seed = source ? copySeed(source) : undefined;
   const incoming = item ? incomingLinks(item.id, env.items) : [];
 
+  function reloadLatest() {
+    if (!item) return;
+    setBaseItem(item);
+    setSavedItem(undefined);
+    setUploaded([]);
+    setStaleConflict(false);
+    setError(undefined);
+    const refreshedIncoming = incomingLinks(item.id, env.items);
+    opened.current = {
+      links: [...new Set([...formLinks(item.data), ...refreshedIncoming])].sort(),
+      files: serverFileIds(item.data),
+    };
+    setFormKey((k) => k + 1);
+  }
+
+  function acknowledgeOverwrite() {
+    if (!item) return;
+    setBaseItem(item);
+    setSavedItem(undefined);
+    setStaleConflict(false);
+    setError(undefined);
+  }
+
   async function submit(result: FormResult) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setPending(true);
     setError(undefined);
     setLinkFailures([]);
@@ -165,11 +219,14 @@ export default function NewItem() {
       if (caught instanceof UploadError) {
         setSavedItem(caught.saved);
         setUploaded(caught.uploaded);
+        if (isApiError(caught.reason, 'stale-revision')) setStaleConflict(true);
         setError(describeError(caught.reason));
       } else {
+        if (isApiError(caught, 'stale-revision')) setStaleConflict(true);
         setError(describeError(caught));
       }
     } finally {
+      busyRef.current = false;
       setPending(false);
     }
   }
@@ -230,6 +287,24 @@ export default function NewItem() {
         </div>
       ) : null}
 
+      {hasConflict ? (
+        <Notice tone="warn" live>
+          <p>{t('newItem.conflict')}</p>
+          {item ? (
+            <div className="actions">
+              <Button size="small" onPress={reloadLatest}>
+                {t('newItem.conflict.reload')}
+              </Button>
+              {remoteChanged ? (
+                <Button size="small" onPress={acknowledgeOverwrite}>
+                  {t('newItem.conflict.overwrite')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </Notice>
+      ) : null}
+
       {linkFailures.length > 0 ? (
         <Notice tone="warn" live>
           <p>{t('itemForm.links.failed', { names: linkFailures.join(', ') })}</p>
@@ -238,8 +313,9 @@ export default function NewItem() {
 
       <FormEnvContext.Provider value={env}>
         <KindForm
+          key={formKey}
           kind={kind}
-          item={item}
+          item={editing ? existing : item}
           existing={existing}
           seed={seed}
           incoming={incoming}

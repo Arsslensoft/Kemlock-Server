@@ -435,3 +435,11 @@ describe('What the server holds for an item in a collection', () => {
     expect(await screen.findByTestId('server-record')).toHaveTextContent('collection 00000000-0000-4000-8000-0000000000cc');
   });
 });
+
+describe('an item opened under an unsigned key', () => {
+  it('warns the person and hides the end-to-end encryption badge', () => {
+    show(make('login', github, { unsignedKey: true }));
+    expect(screen.getByText('Opened with an unsigned key')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /End-to-end encrypted/i })).not.toBeInTheDocument();
+  });
+});

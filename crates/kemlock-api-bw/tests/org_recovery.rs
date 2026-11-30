@@ -359,3 +359,49 @@ async fn who_may_reset_whom_and_when() {
     let (status, got) = recover(&h, &dan, &org, bob_id, body).await;
     assert_eq!(status, StatusCode::OK, "{got}");
 }
+
+#[tokio::test]
+async fn admin_password_reset_clears_stale_opaque_record_and_wrapped_root_key() {
+    use kemlock_app::ports::UserRepo;
+    let h = Harness::new().await;
+    let (ada, _) = h.signed_in("ada@example.com").await;
+    let (bob, bob_id) = h.signed_in("bob@example.com").await;
+    let org = organization(&h, &ada).await;
+    add_member(&h, &ada, &org, bob_id, "bob@example.com", 2).await;
+    set_policy(&h, &ada, &org, true, json!({"autoEnrollEnabled": false})).await;
+    let (status, body) = enroll(&h, &bob, &org, bob_id, "4.bobresetkey").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Simulate an enrolled Compatible account holding an OPAQUE record and wrapped root key.
+    let mut user = UserRepo::by_id(&h.store, bob_id)
+        .await
+        .expect("read")
+        .expect("bob");
+    user.opaque_record = Some(vec![1, 2, 3, 4]);
+    user.wrapped_root_key = vec![5, 6, 7, 8];
+    UserRepo::update(&h.store, &user).await.expect("update");
+
+    let (status, body) = recover(
+        &h,
+        &ada,
+        &org,
+        bob_id,
+        json!({"resetMasterPassword": true, "resetTwoFactor": true,
+            "newMasterPasswordHash": "NEWHASH", "key": "2.newkey|x|y"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let after = UserRepo::by_id(&h.store, bob_id)
+        .await
+        .expect("read")
+        .expect("bob");
+    assert!(
+        after.opaque_record.is_none(),
+        "stale OPAQUE record must be cleared on admin password reset"
+    );
+    assert!(
+        after.wrapped_root_key.is_empty(),
+        "stale wrapped_root_key must be cleared on admin password reset"
+    );
+}

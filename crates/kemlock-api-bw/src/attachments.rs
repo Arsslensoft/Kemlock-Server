@@ -285,14 +285,16 @@ pub(crate) async fn create_attachment<S: BwStore>(
     Ok(out)
 }
 
-/// `POST /api/ciphers/{id}/attachment/{attachmentId}`: the file. Its size must be within 1 MiB of
-/// what was declared, and then it is the size the cipher shows.
+/// `POST /api/ciphers/{id}/attachment/{attachmentId}`: the file. Ownership, existence, and quota
+/// are verified BEFORE reading the multipart body, and bytes stream directly into the blob store
+/// without buffering the whole upload in memory. Its size must be within 1 MiB of what was
+/// declared, and then it is the size the cipher shows.
 pub(crate) async fn upload_attachment<S: BwStore>(
     app: &App<S>,
     authed: &Authed,
     cipher_id: &str,
     attachment_id: &str,
-    data: Vec<u8>,
+    mut multipart: axum::extract::Multipart,
 ) -> BwResult<()> {
     if !valid_attachment_id(attachment_id) {
         return Err(BwError::NotFound);
@@ -312,32 +314,117 @@ pub(crate) async fn upload_attachment<S: BwStore>(
         other => other,
     })?;
     let declared = find_attachment(target.cipher(), attachment_id)?.size;
-    let size =
-        i64::try_from(data.len()).map_err(|_| BwError::msg("Attachment data size overflow"))?;
-    // A quota that was lowered since the slot was opened refuses the bytes. Vaultwarden's
-    // `save_attachment` leaves the slot where it is (only a size mismatch deletes it), so it stays.
-    check_quota(target.quota(app, authed).await?, size, declared)?;
-
     let (min, max) = (
-        declared.saturating_sub(LEEWAY),
-        declared.saturating_add(LEEWAY),
+        declared.saturating_sub(LEEWAY).max(0),
+        declared.saturating_add(LEEWAY).min(MAX_FILE_SIZE),
     );
-    if !(min..=max).contains(&size) {
-        // The slot was opened for a file this isn't: it goes, and the upload is refused.
-        target
-            .cipher_mut()
-            .attachments
-            .retain(|a| a.id != attachment_id);
-        target.save(app, authed).await?;
-        return Err(BwError::msg(format!(
-            "Attachment size mismatch (expected within [{min}, {max}], got {size})"
-        )));
+    let quota = target.quota(app, authed).await?;
+    // Fail fast before reading any multipart bytes if even the smallest allowed upload breaks quota.
+    check_quota(quota, min, declared)?;
+
+    let max_u64 = u64::try_from(max).unwrap_or(0);
+    let key = blob_key(&target.cipher().id, attachment_id);
+    let mut uploaded: Option<i64> = None;
+
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| BwError::msg(e.to_string()))?
+    {
+        if field.name() != Some("data") {
+            continue;
+        }
+        let mut stream = app
+            .blobs
+            .begin(&key, max_u64)
+            .await
+            .map_err(|e| BwError::Server(e.to_string()))?;
+        let mut written: u64 = 0;
+        loop {
+            match field.chunk().await {
+                Ok(Some(chunk)) => {
+                    let next = written.saturating_add(chunk.len() as u64);
+                    let next_i64 = i64::try_from(next)
+                        .map_err(|_| BwError::msg("Attachment data size overflow"));
+                    let Ok(next_i64) = next_i64 else {
+                        stream.abort().await;
+                        return Err(BwError::msg("Attachment data size overflow"));
+                    };
+                    // Check quota incrementally so a lowered quota refuses early (slot stays,
+                    // matching Vaultwarden's `save_attachment`).
+                    if let Err(err) = check_quota(quota, next_i64, declared) {
+                        stream.abort().await;
+                        return Err(err);
+                    }
+                    if next > max_u64 {
+                        stream.abort().await;
+                        target
+                            .cipher_mut()
+                            .attachments
+                            .retain(|a| a.id != attachment_id);
+                        target.save(app, authed).await?;
+                        return Err(BwError::msg(format!(
+                            "Attachment size mismatch (expected within [{min}, {max}], got {next_i64})"
+                        )));
+                    }
+                    match stream.write(chunk).await {
+                        Ok(()) => written = next,
+                        Err(crate::blob::UploadError::TooLarge) => {
+                            stream.abort().await;
+                            target
+                                .cipher_mut()
+                                .attachments
+                                .retain(|a| a.id != attachment_id);
+                            target.save(app, authed).await?;
+                            return Err(BwError::msg(format!(
+                                "Attachment size mismatch (expected within [{min}, {max}], got {next_i64})"
+                            )));
+                        }
+                        Err(crate::blob::UploadError::Store(e)) => {
+                            stream.abort().await;
+                            return Err(BwError::Server(e.to_string()));
+                        }
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    stream.abort().await;
+                    return Err(BwError::msg(e.to_string()));
+                }
+            }
+        }
+        let size =
+            i64::try_from(written).map_err(|_| BwError::msg("Attachment data size overflow"))?;
+        if let Err(err) = check_quota(quota, size, declared) {
+            stream.abort().await;
+            return Err(err);
+        }
+        if !(min..=max).contains(&size) {
+            stream.abort().await;
+            target
+                .cipher_mut()
+                .attachments
+                .retain(|a| a.id != attachment_id);
+            target.save(app, authed).await?;
+            return Err(BwError::msg(format!(
+                "Attachment size mismatch (expected within [{min}, {max}], got {size})"
+            )));
+        }
+        stream
+            .finish()
+            .await
+            .map_err(|e| BwError::Server(e.to_string()))?;
+        uploaded = Some(size);
+        break;
     }
 
-    app.blobs
-        .put(&blob_key(&target.cipher().id, attachment_id), data)
-        .await
-        .map_err(|e| BwError::Server(e.to_string()))?;
+    let Some(size) = uploaded else {
+        return Err(BwError::status(
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "Unprocessable Entity",
+        ));
+    };
+
     if size != declared {
         if let Some(attachment) = target
             .cipher_mut()
@@ -375,13 +462,14 @@ pub(crate) async fn get_attachment<S: BwStore>(
 }
 
 /// `GET /attachments/{cipherId}/{attachmentId}?token=…`: the file, for whoever holds a link
-/// less than a minute old. `None` for anything wrong with the link or the file.
+/// less than a minute old, streamed directly from blob storage. `None` for anything wrong with
+/// the link or the file.
 pub(crate) async fn download<S: BwStore>(
     app: &App<S>,
     cipher_id: &str,
     attachment_id: &str,
     token: &str,
-) -> Option<Vec<u8>> {
+) -> Option<axum::body::Body> {
     let claims: FileDownloadClaims = app
         .keys
         .decode(token, &app.settings.issuer("file_download"), app.now_secs())
@@ -393,7 +481,7 @@ pub(crate) async fn download<S: BwStore>(
         return None;
     }
     app.blobs
-        .get(&blob_key(cipher_id, attachment_id))
+        .open_body(&blob_key(cipher_id, attachment_id))
         .await
         .ok()
         .flatten()

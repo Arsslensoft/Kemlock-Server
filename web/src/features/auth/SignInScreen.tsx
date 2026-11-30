@@ -12,6 +12,7 @@ import { thisDevice } from '@/lib/device';
 import { describeError } from '@/lib/errors';
 import { assertWithPasskeyAndPrf, passkeysAvailable } from '@/lib/passkey';
 import { type EmailValues, emailSchema } from '@/lib/schemas';
+import { webAddress } from '@/lib/web-address';
 import { AuthPage } from '@/ui/AuthPage';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/fields';
@@ -195,7 +196,11 @@ export default function SignIn() {
         email,
         next,
       );
-      location.assign(address);
+      const safeAddress = webAddress(address, { httpsOnly: true });
+      if (!safeAddress) {
+        throw new Error('the sign-in provider returned an invalid authorization address');
+      }
+      location.assign(safeAddress);
     } catch (caught) {
       setError(describeSignInError(caught));
       setPending(false);

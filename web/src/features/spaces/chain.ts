@@ -24,6 +24,7 @@ import type { ChainAnchor, ChainAnchorPromotion, ChainMember, ChainView } from '
 import { decodeB64 } from '@/lib/b64url';
 import { type AnchorStore, type PinStore, memoryStores } from '@/spaces/anchors';
 import type { SpaceCrypto } from '@/spaces/crypto';
+import { markOpenedKey } from './boxes';
 
 export interface ChainDeps {
   api: SpacesApi;
@@ -198,6 +199,7 @@ export async function openChainedKey(
     sealed: decodeB64(sealed),
     ...(list ? { list } : {}),
   });
+  markOpenedKey(spaceId, key, false);
 }
 
 /**

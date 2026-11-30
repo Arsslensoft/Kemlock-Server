@@ -124,6 +124,8 @@ pub struct Built {
     pub settings: Arc<SettingsWatch>,
     /// The mail sender the settings switch to another SMTP server.
     pub mailer: SwitchMailer,
+    /// Outgoing email notices used by background jobs (such as `ApproveDue`).
+    pub notices: kemlock_app::notices::Notices,
     /// Makes the push relays follow the saved settings.
     pub push: crate::notify::PushFollower,
     /// What starts the move from Vaultwarden in the background; `run` recovers an orphaned one.
@@ -474,7 +476,6 @@ where
             kemlock_api_fed::home_gate::<SqlStore>,
         ))
         // What the Kemlock API reads of federation: a vault's servers, siblings, copied accounts.
-        .layer(axum::Extension(federated.view.clone()))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
@@ -487,12 +488,13 @@ where
                     federated.home_gate.clone(),
                     kemlock_api_fed::home_gate::<SqlStore>,
                 ))
-                .layer(axum::Extension(federated.view))
                 .layer(axum::middleware::from_fn(chain_timeout)),
         )
-        // And the file routes.
+        // And the file and Send routes (all merged BEFORE attaching `federated.view` so
+        // `sends_router` receives `MaybeView` and enforces federated `maxAccess` limits).
         .merge(files_router)
         .merge(sends_router)
+        .layer(axum::Extension(federated.view))
         .layer(TraceLayer::new_for_http().make_span_with(PathOnlySpan))
         // Outermost, so every route (both APIs, the admin console, federation) has its client
         // address settled and every event a request writes carries it.
@@ -522,6 +524,7 @@ where
         replication: federated.replication,
         settings,
         mailer: notifications.mailer,
+        notices: notifications.notices,
         push: notifications.push_follower,
         migration,
     })
@@ -635,6 +638,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         replication,
         settings,
         mailer,
+        notices,
         push,
         migration,
         ..
@@ -679,7 +683,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     // The background jobs (old tombstones, emergency-access timer, expired device approvals,
     // orphaned files) each run on one replica at a time, under a lease.
-    let background = jobs::spawn_all(&store, &api.crypto, files);
+    let background = jobs::spawn_all(&store, &api.crypto, files, &notices);
     // Retention, backups and accounts whose deletion grace period ended.
     let retention = crate::privacy::spawn_retention(
         store.clone(),

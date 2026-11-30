@@ -3,10 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import type { AccessDto } from '@/api/sends';
+import { forgetLoaded } from '@/app/forget';
+import { absorbSendLinkFromAddress, heldSendLink } from '@/app/sendLink';
 import { encodeB64, utf8 } from '@/lib/b64url';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { renderWithIntl } from '@/test/render';
-import SendAccess from './SendAccess';
+import SendAccess, { saveFile } from './SendAccess';
 import type { RecipientDeps } from './recipient';
 import { makeSend } from './sendCrypto';
 
@@ -152,5 +154,52 @@ describe('SendAccess', () => {
     };
     renderWithIntl(<SendAccess link={{ accessId: ACCESS_ID, key: 'A'.repeat(43) }} deps={deps} />);
     expect(await screen.findByRole('heading', { name: 'This Send is not available' })).toBeInTheDocument();
+  });
+
+  it('evicts cached opens and forgets the held Send link on unmount', async () => {
+    const { key, payload } = await sealed('text', { name: 'Secret', text: 'classified' });
+    const open = vi.fn(async () => access('text', payload));
+    const deps: RecipientDeps = { access: { open, file: vi.fn() }, crypto };
+    window.history.replaceState(null, '', `/#/send/${ACCESS_ID}/${key}`);
+    absorbSendLinkFromAddress();
+    expect(heldSendLink()?.link?.key).toBe(key);
+
+    const view = renderWithIntl(<SendAccess link={{ accessId: ACCESS_ID, key }} deps={deps} />);
+    expect(await screen.findByText('classified')).toBeInTheDocument();
+    expect(open).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    // Eviction and forgetSendLink run on the next microtask so StrictMode double-mounts share one open.
+    await Promise.resolve();
+    expect(heldSendLink()).toBeUndefined();
+
+    // A later mount does not reuse the evicted decrypted result.
+    const second = renderWithIntl(<SendAccess link={{ accessId: ACCESS_ID, key }} deps={deps} />);
+    expect(await screen.findByText('classified')).toBeInTheDocument();
+    expect(open).toHaveBeenCalledTimes(2);
+
+    // Lock / sign-out (`forgetLoaded`) clears cached opens too.
+    forgetLoaded();
+    second.unmount();
+    await Promise.resolve();
+  });
+
+  it('downloads Send files as application/octet-stream regardless of untrusted MIME type', () => {
+    const blobs: Blob[] = [];
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((obj) => {
+      blobs.push(obj as Blob);
+      return 'blob:test';
+    });
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      saveFile('evil.html', 'text/html', utf8('<script>alert(1)</script>'));
+      saveFile('evil.svg', 'image/svg+xml', utf8('<svg onload="alert(1)"/>'));
+      expect(blobs.map((b) => b.type)).toEqual(['application/octet-stream', 'application/octet-stream']);
+    } finally {
+      createUrl.mockRestore();
+      revokeUrl.mockRestore();
+      click.mockRestore();
+    }
   });
 });

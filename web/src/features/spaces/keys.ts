@@ -64,19 +64,29 @@ export async function openSpaceKeysRead(
  */
 export function createSpaceKeyLoader(deps: SpaceDeps) {
   const loaded = new Map<string, Promise<void>>();
+  const unsignedKeys = new Map<string, Set<string>>();
   return {
     ensure(spaceId: string): Promise<void> {
       let pending = loaded.get(spaceId);
       if (!pending) {
-        pending = openSpaceKeys(deps, spaceId).then(() => undefined);
+        pending = openSpaceKeysRead(deps, spaceId).then(({ readOnly }) => {
+          if (readOnly.length > 0) unsignedKeys.set(spaceId, new Set(readOnly));
+          else unsignedKeys.delete(spaceId);
+        });
         // A failure is not remembered: the next item of the space tries again.
         pending.catch(() => loaded.delete(spaceId));
         loaded.set(spaceId, pending);
       }
       return pending;
     },
+    isUnsignedKey(spaceId: string, collectionId?: string): boolean {
+      const keys = unsignedKeys.get(spaceId);
+      if (!keys || keys.size === 0) return false;
+      return keys.has('space') || (collectionId !== undefined && keys.has(`collection:${collectionId}`));
+    },
     forget(): void {
       loaded.clear();
+      unsignedKeys.clear();
     },
   };
 }

@@ -180,8 +180,10 @@ export function createApi(deps: ApiDeps) {
     refreshing ??= (async () => {
       const current = deps.tokens.get();
       if (!current || current.refreshExpiresAt <= now()) {
-        deps.tokens.clear();
-        deps.onSessionEnded?.();
+        if (deps.tokens.get() === current) {
+          deps.tokens.clear();
+          deps.onSessionEnded?.();
+        }
         throw new ApiError(401, undefined, 'The session has ended');
       }
       try {
@@ -192,10 +194,15 @@ export function createApi(deps: ApiDeps) {
           body: { grantType: 'refresh_token', refreshToken: current.refresh },
         });
         const tokens = tokensFromResponse((await res.json()) as TokenResponse, now());
+        // If another session replaced or cleared the tokens while this refresh was in flight,
+        // never clobber the newer session with stale tokens.
+        if (deps.tokens.get() !== current) {
+          throw new ApiError(401, undefined, 'The session has ended');
+        }
         deps.tokens.set(tokens);
         return tokens;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) {
+        if (error instanceof ApiError && error.status === 401 && deps.tokens.get() === current) {
           deps.tokens.clear();
           deps.onSessionEnded?.();
         }

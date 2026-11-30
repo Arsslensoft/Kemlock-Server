@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
-import { DEFAULT_FILTERS, EventsView, queryFor, sinceFor } from './Events';
+import { DEFAULT_FILTERS, EventsView, downloadEventsCsv, queryFor, sinceFor } from './Events';
 import { USERS, event } from './fixtures';
 
 describe('sinceFor', () => {
@@ -148,5 +148,25 @@ describe('EventsView', () => {
     view({ hasMore: true, onMore });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show older events' }));
     expect(onMore).toHaveBeenCalled();
+  });
+});
+
+describe('downloadEventsCsv', () => {
+  it('defers URL.revokeObjectURL instead of revoking synchronously', () => {
+    vi.useFakeTimers();
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:events');
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    try {
+      downloadEventsCsv('a,b\n1,2\n');
+      expect(revokeUrl).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(10_000);
+      expect(revokeUrl).toHaveBeenCalledWith('blob:events');
+    } finally {
+      createUrl.mockRestore();
+      revokeUrl.mockRestore();
+      click.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

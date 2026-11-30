@@ -2,6 +2,8 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_DEFINITIONS } from '@/api/customFields';
+import { ApiError } from '@/api/errors';
+import { I18nProvider } from '@/i18n';
 import { renderWithIntl } from '@/test/render';
 import type { VaultItem } from './vault';
 
@@ -242,5 +244,95 @@ describe('Edit', () => {
     await save();
     await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
     expect(state.save.mock.calls[0]?.[0]).toMatchObject({ existing: state.item });
+  });
+
+  it('does not silently overwrite concurrent remote edits after a 409 conflict without explicit confirmation', async () => {
+    const rev4 = source('login', { name: 'GitHub', username: 'sam', password: 'pw', urls: ['https://github.com'] }, { revision: 4 });
+    const rev5 = source('login', { name: 'GitHub remote', username: 'sam', password: 'new', urls: ['https://github.com'] }, { revision: 5 });
+    state.item = rev4;
+    state.itemId = SOURCE;
+    const staleError = new ApiError(409, {
+      type: 'urn:kemlock:problem:stale-revision',
+      title: 'Stale revision',
+      status: 409,
+    });
+    state.save.mockRejectedValueOnce(staleError).mockRejectedValueOnce(staleError);
+    const { rerender } = renderWithIntl(<NewItem />);
+    await save();
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
+    expect(state.save.mock.calls[0]?.[0].existing?.revision).toBe(4);
+
+    // Simulate vaultQuery refetching revision 5 after the 409 error.
+    state.item = rev5;
+    rerender(
+      <I18nProvider>
+        <NewItem />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/Another app changed this item while you were editing it/)).toBeInTheDocument();
+
+    // Clicking Save again WITHOUT choosing Overwrite still sends revision 4 (no silent overwrite of rev 5).
+    await save();
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(2));
+    expect(state.save.mock.calls[1]?.[0].existing?.revision).toBe(4);
+
+    // Explicitly choosing Overwrite advances existing to revision 5 so Save succeeds intentionally.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Overwrite with my changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(3));
+    expect(state.save.mock.calls[2]?.[0].existing?.revision).toBe(5);
+  });
+
+  it('reloads the latest server values when Reload latest is chosen after a conflict', async () => {
+    const rev4 = source('login', { name: 'Old name', username: 'sam', password: 'pw', urls: [] }, { revision: 4 });
+    const rev5 = source('login', { name: 'Remote name', username: 'sam', password: 'pw', urls: [] }, { revision: 5 });
+    state.item = rev4;
+    state.itemId = SOURCE;
+    const { rerender } = renderWithIntl(<NewItem />);
+    expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('Old name');
+
+    state.item = rev5;
+    rerender(
+      <I18nProvider>
+        <NewItem />
+      </I18nProvider>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Reload latest' }));
+    expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('Remote name');
+    expect(screen.queryByText(/Another app changed this item while you were editing it/)).not.toBeInTheDocument();
+  });
+
+  it('ignores a synchronous double-submit while a save is already in flight', async () => {
+    let finishSave: () => void = () => undefined;
+    state.save.mockImplementation(
+      (input: { kind: string; owner: string; fields: Record<string, unknown> }) =>
+        new Promise((resolve) => {
+          finishSave = () =>
+            resolve({
+              id: NEW_ID,
+              owner: input.owner,
+              kind: input.kind,
+              revision: 1,
+              keyVersion: 1,
+              data: input.fields,
+              sizes: { ciphertext: 1, itemKey: 1 },
+            });
+        }),
+    );
+    state.search = { kind: 'login' };
+    renderWithIntl(<NewItem />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Name', { exact: true }), 'DoubleClick');
+    const button = screen.getByRole('button', { name: 'Save' });
+    // Dispatch two native submit events synchronously before React re-renders disabled state.
+    const form = button.closest('form')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
+    finishSave();
+    await waitFor(() => expect(state.navigate).toHaveBeenCalledTimes(1));
+    expect(state.save).toHaveBeenCalledTimes(1);
   });
 });

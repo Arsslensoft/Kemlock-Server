@@ -226,43 +226,53 @@ describe('a signed key box', () => {
 describe('a key box from before keys were signed', () => {
   const unsigned = { sealed: encodeB64(BOX), sealedBy: null };
 
-  it('is accepted once, remembered and flagged', async () => {
+  it('is refused on a fresh browser until explicitly confirmed, then remembered and flagged', async () => {
     const { ctx, crypto, boxes } = await setup();
-    await expect(openKeyBox(ctx, { key: finance, version: 1, ...unsigned })).resolves.toEqual({
+    // Fresh browser: never silently opened or pinned without explicit confirmation.
+    expect(await refusal(openKeyBox(ctx, { key: finance, version: 1, ...unsigned }))).toBe('unsigned-unconfirmed');
+    expect(crypto.calls.some((call) => call.startsWith('openCollection'))).toBe(false);
+    expect(await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1)).toBeUndefined();
+
+    // Once explicitly confirmed, it opens read-only and is remembered.
+    await expect(openKeyBox(ctx, { key: finance, version: 1, ...unsigned }, { acceptUnsigned: true })).resolves.toEqual({
       legacy: true,
     });
     expect(crypto.calls).toContain(`openCollection:${FINANCE}:unsigned`);
     expect((await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1))?.signed).toBe(false);
-    // The same box opens again, and is still flagged; nobody is asked who sealed it.
+    // The same box opens again without re-confirming, and is still flagged; nobody is asked who sealed it.
     await expect(openKeyBox(ctx, { key: finance, version: 1, sealed: unsigned.sealed, sealedBy: undefined })).resolves
       .toEqual({ legacy: true });
   });
 
   it('is refused when it is another box than the one accepted for that key and version', async () => {
     const { ctx } = await setup();
-    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned });
+    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned }, { acceptUnsigned: true });
     const swapped = { sealed: encodeB64(utf8('a-box-the-server-made')), sealedBy: null };
-    expect(await refusal(openKeyBox(ctx, { key: finance, version: 1, ...swapped }))).toBe('unsigned-changed');
+    expect(
+      await refusal(openKeyBox(ctx, { key: finance, version: 1, ...swapped }, { acceptUnsigned: true })),
+    ).toBe('unsigned-changed');
   });
 
   it('is refused once a signed box of that key was accepted: the signature can not be taken away', async () => {
     const { ctx, lee, crypto } = await setup();
     await openKeyBox(ctx, { key: finance, version: 1, ...signedBy(lee, finance, 1) });
     crypto.calls.length = 0;
-    // The server serves a box of its own as the next version, with no signature.
+    // The server serves a box of its own as the next version, with no signature (even with acceptUnsigned).
     const forged = { sealed: encodeB64(utf8('server-made-key')), sealedBy: null };
-    expect(await refusal(openKeyBox(ctx, { key: finance, version: 2, ...forged }))).toBe('unsigned-downgrade');
+    expect(
+      await refusal(openKeyBox(ctx, { key: finance, version: 2, ...forged }, { acceptUnsigned: true })),
+    ).toBe('unsigned-downgrade');
     expect(crypto.calls.some((call) => call.startsWith('openCollection'))).toBe(false);
     // Nor is a box of another key of the space that this browser hadn't accepted before the first
     // signed one: the space has begun to be signed.
-    expect(await refusal(openKeyBox(ctx, { key: { collection: INFRA }, version: 1, ...unsigned }))).toBe(
-      'unsigned-downgrade',
-    );
+    expect(
+      await refusal(openKeyBox(ctx, { key: { collection: INFRA }, version: 1, ...unsigned }, { acceptUnsigned: true })),
+    ).toBe('unsigned-downgrade');
   });
 
   it('stays open after the space began to be signed, when this browser accepted it before', async () => {
     const { ctx, lee } = await setup();
-    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned });
+    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned }, { acceptUnsigned: true });
     await openKeyBox(ctx, { key: { collection: INFRA }, version: 1, ...signedBy(lee, { collection: INFRA }, 1) });
     await expect(openKeyBox(ctx, { key: finance, version: 1, ...unsigned })).resolves.toEqual({
       legacy: true,
@@ -271,7 +281,7 @@ describe('a key box from before keys were signed', () => {
 
   it('is replaced by a signed box of the same key and version', async () => {
     const { ctx, lee, boxes } = await setup();
-    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned });
+    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned }, { acceptUnsigned: true });
     const replacement = signedBy(lee, finance, 1, { box: utf8('re-sealed-by-lee') });
     await expect(openKeyBox(ctx, { key: finance, version: 1, ...replacement })).resolves.toEqual({
       legacy: false,
@@ -285,7 +295,7 @@ describe('keys opened from an unsigned box', () => {
 
   it('are read-only in the worker, on first sight and on every later visit', async () => {
     const { ctx, crypto } = await setup();
-    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned });
+    await openKeyBox(ctx, { key: finance, version: 1, ...unsigned }, { acceptUnsigned: true });
     expect(crypto.calls).toContain(`openCollection:${FINANCE}:unsigned`);
     crypto.calls.length = 0;
     await openKeyBox(ctx, { key: finance, version: 1, ...unsigned });
@@ -301,11 +311,52 @@ describe('keys opened from an unsigned box', () => {
 });
 
 describe('the keys of a space with no chain', () => {
-  it('lists the keys that are from before keys were signed', async () => {
+  it('processes signed boxes before unsigned boxes and refuses unseen unsigned boxes alongside signed ones', async () => {
+    const { ctx, lee, crypto, boxes } = await setup();
+    const signed = signedBy(lee, { collection: INFRA }, 1);
+    const spaceKey = encodeB64(utf8('space-box'));
+    // A fresh browser receiving both a signed box and an attacker-injected unsigned box refuses the
+    // unsigned box with `unsigned-downgrade` and never opens or pins it.
+    expect(
+      await refusal(
+        openUnchainedKeys(
+          ctx,
+          {
+            me: member(ME, { role: 'owner', sealedSpaceKey: spaceKey, sealedBy: null }),
+            spaceKeyVersion: 1,
+            collectionKeys: [
+              { collection: INFRA, keyVersion: 1, ...signed },
+              { collection: FINANCE, keyVersion: 1, sealed: encodeB64(BOX), sealedBy: null },
+            ],
+          },
+          { acceptUnsigned: true },
+        ),
+      ),
+    ).toBe('unsigned-downgrade');
+    expect(crypto.calls).toContain(`openCollection:${INFRA}`);
+    expect(crypto.calls).not.toContain(`openSpace:${SPACE}:unsigned`);
+    expect(crypto.calls).not.toContain(`openCollection:${FINANCE}:unsigned`);
+    expect(await boxes.load(ME, SPACE, 'space', 1)).toBeUndefined();
+    expect(await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1)).toBeUndefined();
+  });
+
+  it('lists previously accepted legacy keys when a later key becomes signed', async () => {
     const { ctx, lee } = await setup();
+    const spaceKey = member(ME, { role: 'owner', sealedBy: null });
+    // First, the legacy space was explicitly accepted before any key was signed.
+    await openUnchainedKeys(
+      ctx,
+      {
+        me: spaceKey,
+        spaceKeyVersion: 1,
+        collectionKeys: [{ collection: FINANCE, keyVersion: 1, sealed: encodeB64(BOX), sealedBy: null }],
+      },
+      { acceptUnsigned: true },
+    );
+    // Later, INFRA arrives signed; the previously accepted unsigned keys stay open and flagged.
     const signed = signedBy(lee, { collection: INFRA }, 1);
     const legacy = await openUnchainedKeys(ctx, {
-      me: member(ME, { role: 'owner', sealedBy: null }),
+      me: spaceKey,
       spaceKeyVersion: 1,
       collectionKeys: [
         { collection: INFRA, keyVersion: 1, ...signed },
@@ -317,6 +368,7 @@ describe('the keys of a space with no chain', () => {
 
   it('is not opened when the server forges a collection key box and seals it to me', async () => {
     const { deps, api, crypto, lee } = await setup();
+    const signedSpace = signedBy(lee, 'space', 1);
     const real = signedBy(lee, { collection: INFRA }, 1);
     // The server made this key itself; it can't sign as Lee, so it signs with whatever it has.
     const forged = {
@@ -326,7 +378,10 @@ describe('the keys of a space with no chain', () => {
       sealedBy: { account: lee.user, keyVersion: 1, signature: encodeB64(utf8('not-lees')) },
     };
     api.get.mockResolvedValue(
-      spaceView({ collectionKeys: [{ collection: INFRA, keyVersion: 1, ...real }, forged] }),
+      spaceView({
+        me: member(ME, { role: 'owner', sealedSpaceKey: signedSpace.sealed, sealedBy: signedSpace.sealedBy }),
+        collectionKeys: [{ collection: INFRA, keyVersion: 1, ...real }, forged],
+      }),
     );
     await expect(openSpaceKeys(deps, SPACE)).rejects.toBeInstanceOf(KeyBoxRefused);
     expect(crypto.calls).toContain(`openCollection:${INFRA}`);
@@ -334,10 +389,16 @@ describe('the keys of a space with no chain', () => {
 
     // Nor when it leaves the signature off a key it had served signed before.
     const signed = signedBy(lee, { collection: FINANCE }, 1);
-    api.get.mockResolvedValue(spaceView({ collectionKeys: [{ collection: FINANCE, keyVersion: 1, ...signed }] }));
+    api.get.mockResolvedValue(
+      spaceView({
+        me: member(ME, { role: 'owner', sealedSpaceKey: signedSpace.sealed, sealedBy: signedSpace.sealedBy }),
+        collectionKeys: [{ collection: FINANCE, keyVersion: 1, ...signed }],
+      }),
+    );
     await openSpaceKeys(deps, SPACE);
     api.get.mockResolvedValue(
       spaceView({
+        me: member(ME, { role: 'owner', sealedSpaceKey: signedSpace.sealed, sealedBy: signedSpace.sealedBy }),
         collectionKeys: [
           { collection: FINANCE, keyVersion: 2, sealed: encodeB64(utf8('the-servers-own-key')), sealedBy: null },
         ],
@@ -351,7 +412,7 @@ describe('the keys of a space with no chain', () => {
 
 describe('the account the server names as mine', () => {
   it('is checked against the one signed in here and never used in its place', async () => {
-    const { deps, crypto, api } = await setup();
+    const { deps, crypto, api, lee } = await setup();
     const signedIn: SpaceDeps = { ...deps, account: () => ME };
     expect(signedInAccount(signedIn, ME)).toBe(ME);
     expect(() => signedInAccount(signedIn, THEO)).toThrow(WrongAccount);
@@ -361,7 +422,13 @@ describe('the account the server names as mine', () => {
 
     // The server can't reach an empty record by serving another id as mine: a box this browser
     // accepted stays the only one accepted for that key, and the space doesn't open at all.
-    api.get.mockResolvedValue(spaceView());
+    const signedSpace = signedBy(lee, 'space', 1);
+    api.get.mockResolvedValue(
+      spaceView({
+        me: member(ME, { role: 'owner', sealedSpaceKey: signedSpace.sealed, sealedBy: signedSpace.sealedBy }),
+        collectionKeys: [],
+      }),
+    );
     await openSpaceKeys(signedIn, SPACE);
     crypto.calls.length = 0;
     api.get.mockResolvedValue(

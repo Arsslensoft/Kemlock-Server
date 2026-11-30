@@ -27,7 +27,7 @@ const spaceSigner = createSpaceSigner({
 export const manifestKeeper: ManifestKeeper = createManifestKeeper({
   api: createManifestsApi(api),
   crypto: vaultCrypto,
-  records: browserRecordStore(typeof indexedDB === 'undefined' ? undefined : indexedDB),
+  records: browserRecordStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto),
   accountId,
   spaceSigner,
   // The spaces the account is a confirmed member of: what is checked, and where a 404 means "left".

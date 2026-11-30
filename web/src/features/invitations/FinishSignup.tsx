@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useT } from '@/i18n';
+import { copyText } from '@/lib/clipboard';
 import { AuthPage } from '@/ui/AuthPage';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
@@ -18,12 +19,7 @@ export default function FinishSignup() {
 
   async function copy() {
     if (!token) return;
-    try {
-      await navigator.clipboard.writeText(token);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
+    setCopied(await copyText(token, { secret: true }));
   }
 
   return (

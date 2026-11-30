@@ -118,10 +118,30 @@ describe('syncing with write signatures', () => {
     expect(store.items.get(A)?.revision).toBe(3);
   });
 
-  it('still takes in an unsigned item it never held, as the first sync of a new browser must', async () => {
-    const { store, sync } = setup();
+  it('refuses an unsigned item for an owner in signedOwners even when the item was never held', async () => {
+    const { store, sync, rejected } = setup();
     await sync(await signedItem(crypto, await sealed(A, 1)), await sealed(B, 1));
-    expect(store.items.get(B)?.revision).toBe(1);
+    expect(store.items.get(A)?.revision).toBe(1);
+    expect(store.items.has(B)).toBe(false);
+    expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
+  });
+
+  it('refuses an unsigned item listed before a signed item on the same page, or on an earlier page', async () => {
+    // Same page, unsigned first:
+    const samePage = setup();
+    await samePage.sync(await sealed(B, 1), await signedItem(crypto, await sealed(A, 1)));
+    expect(samePage.store.items.get(A)?.revision).toBe(1);
+    expect(samePage.store.items.has(B)).toBe(false);
+    expect(samePage.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
+
+    // Separate pages: unsigned arrives on page 1, signed arrives on page 2 -> page 1 item evicted.
+    const crossPage = setup();
+    await crossPage.sync(await sealed(B, 1));
+    expect(crossPage.store.items.has(B)).toBe(true);
+    await crossPage.sync(await signedItem(crypto, await sealed(A, 1)));
+    expect(crossPage.store.items.get(A)?.revision).toBe(1);
+    expect(crossPage.store.items.has(B)).toBe(false);
+    expect(crossPage.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
   });
 
   it('never takes in a signature that fails', async () => {
@@ -152,12 +172,14 @@ describe('syncing with write signatures', () => {
     expect(await floors.load(ACCOUNT, OWN)).toEqual({ [A]: 3 });
 
     // A reload: nothing is held, the server serves everything again, and an unsigned revision 4
-    // of the item this browser saw signed is not taken in. An unsigned item it never saw signed is.
+    // of the item this browser saw signed is not taken in. Nor is an unsigned item under a new UUID
+    // for an owner whose kept floor proves its writes are signed.
     const second = setup(floors);
     await second.sync(await sealed(A, 4), await sealed(B, 1));
     expect(second.store.items.has(A)).toBe(false);
     expect(second.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A, revision: 4 }), 'unsigned');
-    expect(second.store.items.get(B)?.revision).toBe(1);
+    expect(second.store.items.has(B)).toBe(false);
+    expect(second.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
     // The signed revision it saw is the floor: an unsigned one at or below it is no change of it.
     await second.sync(await signedItem(crypto, await sealed(A, 3)));
     expect(second.store.items.get(A)?.revision).toBe(3);
