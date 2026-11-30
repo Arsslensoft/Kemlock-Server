@@ -173,6 +173,7 @@ test('the lists filter by type and by vault, and Trash and Duplicates say which 
   await expect(page.getByRole('heading', { name: 'Lists beta', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'More actions for Lists beta' }).click();
   await page.getByRole('menuitem', { name: /Move to Trash/ }).click();
+  await expect(page.getByRole('heading', { name: 'Logins', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: /^Trash/ }).click();
   await expect(page.getByRole('heading', { name: 'Trash', level: 1 })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Deleted from' })).toBeVisible();
