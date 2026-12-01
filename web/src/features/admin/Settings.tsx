@@ -72,7 +72,31 @@ const LABELS: Record<string, MessageId> = {
   rate_register_per_hour: 'admin.settings.key.rate_register_per_hour',
   security_contact: 'admin.settings.key.security_contact',
   security_encryption: 'admin.settings.key.security_encryption',
+  space_chain_external_changes: 'admin.settings.key.space_chain_external_changes',
   federation_promotion: 'admin.settings.key.federation_promotion',
+};
+
+/** The words for each choice of a choice setting, by setting and value; a value without any shows as the server sends it. */
+const CHOICE_LABELS: Record<string, Record<string, MessageId>> = {
+  smtp_security: {
+    starttls: 'admin.settings.choice.smtp_security.starttls',
+    force_tls: 'admin.settings.choice.smtp_security.force_tls',
+    off: 'admin.settings.choice.smtp_security.off',
+  },
+  backup_schedule: {
+    off: 'admin.settings.choice.backup_schedule.off',
+    nightly: 'admin.settings.choice.backup_schedule.nightly',
+    '6h': 'admin.settings.choice.backup_schedule.6h',
+  },
+  space_chain_external_changes: {
+    queue: 'admin.settings.choice.space_chain_external_changes.queue',
+    refuse: 'admin.settings.choice.space_chain_external_changes.refuse',
+    unchained: 'admin.settings.choice.space_chain_external_changes.unchained',
+  },
+  federation_promotion: {
+    hold: 'admin.settings.choice.federation_promotion.hold',
+    auto: 'admin.settings.choice.federation_promotion.auto',
+  },
 };
 
 /** The gray line under each switch's label: what turning it on or off does. */
@@ -139,7 +163,10 @@ function Field({
           value={value}
           onChange={onChange}
           hint={hint}
-          options={(setting.choices ?? []).map((choice) => ({ value: choice, label: choice }))}
+          options={(setting.choices ?? []).map((choice) => {
+            const words = CHOICE_LABELS[setting.key]?.[choice];
+            return { value: choice, label: words ? t(words) : choice };
+          })}
         />
       );
     case 'secret':
