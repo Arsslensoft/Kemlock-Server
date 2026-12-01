@@ -51,8 +51,14 @@
 .adm-invite {
   display: flex;
   gap: 8px;
-  align-items: flex-end;
+  /* From the top, not the bottom: the email's error shows under the input and would pull the
+     button down to it. The button is pushed down by the label's height and gap instead. */
+  align-items: flex-start;
   flex-wrap: wrap;
+}
+.adm-invite > .btn {
+  /* A 13px label at the body's 1.5 line height, and the field's 6px gap. */
+  margin-top: calc(13px * 1.5 + 6px);
 }
 .adm-invite .field {
   min-width: 260px;
