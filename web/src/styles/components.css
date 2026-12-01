@@ -375,6 +375,11 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+/* A row being edited holds a labelled input: its buttons line up with the input, not with the
+   middle of the label and input together. */
+.row.editing {
+  align-items: flex-end;
+}
 /* A note set straight in a card, between its rows, lines up with the rows' text. */
 .card:not(.pad) > .hint:not(.panel-body) {
   padding: 0 20px 14px;

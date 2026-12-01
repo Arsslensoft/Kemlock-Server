@@ -296,6 +296,14 @@ describe('SpaceDetailView', () => {
     await waitFor(() => expect(name).toHaveValue(''));
   });
 
+  it('lines the buttons of a collection being renamed up with its input', async () => {
+    view();
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole('button', { name: /^Rename / })[0] as HTMLElement);
+    const row = screen.getByLabelText(/^New name for /).closest('.row');
+    expect(row).toHaveClass('editing');
+  });
+
   it('asks before deleting a collection and only then deletes it', async () => {
     const props = view();
     const user = userEvent.setup();
