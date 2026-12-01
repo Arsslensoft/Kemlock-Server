@@ -364,14 +364,14 @@ export function SsoView({
             <p className="hint adm-pad">{t('admin.sso.domainsHint')}</p>
             {domains.map((entry) => (
               <div className="row" key={entry.domain}>
-                <span className="grow">
-                  <span className="mono">{entry.domain}</span>
-                  <span className="hint">
+                <div className="grow">
+                  <div className="mono">{entry.domain}</div>
+                  <div className="hint">
                     {entry.verified
                       ? t('admin.sso.domain.verified')
                       : t('admin.sso.domain.addTxt', { txt: entry.txtValue })}
-                  </span>
-                </span>
+                  </div>
+                </div>
                 {entry.verified ? null : (
                   <Button
                     size="small"
