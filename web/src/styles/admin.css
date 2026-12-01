@@ -60,6 +60,12 @@
   /* A 13px label at the body's 1.5 line height, and the field's 6px gap. */
   margin-top: calc(13px * 1.5 + 6px);
 }
+/* Narrow, the button wraps under the field and needs no room for a label. */
+@media (max-width: 640px) {
+  .adm-invite > .btn {
+    margin-top: 0;
+  }
+}
 .adm-invite .field {
   min-width: 260px;
 }
@@ -124,7 +130,7 @@
 
 /* A card's buttons sit at the right and are as wide as their words; the shared rule stretches them
    to fill the row, which suits a page's own actions but not a Save under a short form. */
-.adm-pad .actions {
+.adm-pad .actions:not(.adm-pad .stack > .actions) {
   justify-content: flex-end;
 }
 .adm-pad .actions > .btn,
