@@ -269,7 +269,7 @@
   "sites.risky": "Bitwarden calls this rule dangerous if used carelessly. Check what it matches.",
   "sites.preview": "As the login shows them",
   "sites.previewCount": "{count, plural, one {# website} other {# websites}}",
-  "sites.phones": "AutoFill on phones",
+  "sites.phones": "Autofill on phones",
   "sites.nowhere": "Nowhere yet",
   "sites.phonesNote": "Phones see only the site's host, so path rules fill on their host. The browser extension checks the whole address.",
   "sites.apps": "What other apps see",

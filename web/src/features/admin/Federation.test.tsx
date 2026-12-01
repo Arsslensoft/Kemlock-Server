@@ -46,7 +46,7 @@ describe('FederationView', () => {
     view();
     expect(await screen.findByText('words-of-AQIDBA')).toBeInTheDocument();
     expect(screen.getByText('words-of-BQYHCA')).toBeInTheDocument();
-    expect(screen.getByText('Run by Example Co IT, another organisation')).toBeInTheDocument();
+    expect(screen.getByText('Run by Example Co IT, another organization')).toBeInTheDocument();
     expect(screen.getAllByText('Run by you')).toHaveLength(2);
   });
 
