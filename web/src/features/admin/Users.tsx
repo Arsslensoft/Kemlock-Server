@@ -325,7 +325,8 @@ export function UsersView(props: UsersViewProps) {
         {users.length === 0 ? (
           <p className="empty">{t('admin.users.none')}</p>
         ) : (
-          <div className="table-wrap">
+          // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
+          <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.users.heading') })} tabIndex={0}>
             <table className="tbl">
               <thead>
                 <tr>
@@ -421,7 +422,8 @@ export function UsersView(props: UsersViewProps) {
         {spaces.length === 0 ? (
           <p className="empty">{t('admin.users.spaces.none')}</p>
         ) : (
-          <div className="table-wrap">
+          // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
+          <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.users.spaces') })} tabIndex={0}>
             <table className="tbl">
               <thead>
                 <tr>

@@ -151,7 +151,8 @@ export function FederationView({
           </Button>
         </div>
         <p className="hint adm-pad">{t('admin.fed.peersHint')}</p>
-        <div className="table-wrap">
+        {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
+        <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.peers') })} tabIndex={0}>
           <table className="tbl">
             <thead>
               <tr>
@@ -307,7 +308,8 @@ export function FederationView({
           <h2 id="h-vaults">{t('admin.fed.vaults')}</h2>
         </div>
         <p className="hint adm-pad">{t('admin.fed.vaultsHint')}</p>
-        <div className="table-wrap">
+        {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
+        <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.vaults') })} tabIndex={0}>
           <table className="tbl">
             <thead>
               <tr>

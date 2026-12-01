@@ -303,6 +303,13 @@ describe('FederationView', () => {
     expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ serverId: contested.serverId }));
   });
 
+  it('lets the keyboard reach the tables that scroll sideways', () => {
+    view();
+    for (const name of ['Servers in this federation, table', 'Vaults on this server, table']) {
+      expect(screen.getByRole('region', { name })).toHaveAttribute('tabindex', '0');
+    }
+  });
+
   it('shows no contested card when no server is contested', () => {
     view();
     expect(screen.queryByRole('region', { name: 'Contested servers' })).not.toBeInTheDocument();

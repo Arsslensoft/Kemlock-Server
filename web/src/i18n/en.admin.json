@@ -36,6 +36,7 @@
   "admin.settings.hint.kemlock_push_relay": "This server pushes to Kemlock's iPhones (Apple push) and Android phones (UnifiedPush) itself. The relay is only an optional fallback for iPhones on a server with no Apple key, and a server with an Apple key never uses it. It is sent a push token and this server's installation id, never an item or an email.",
 
   "admin.fields": "Custom fields",
+  "admin.table.label": "{name}, table",
   "admin.fields.lede": "Fields people can add to their items. They pick from this list, or make their own if you allow it.",
   "admin.fields.add": "Add a field",
   "admin.fields.col.field": "Field",
