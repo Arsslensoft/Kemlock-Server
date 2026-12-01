@@ -205,7 +205,7 @@
   "devices.signedIn": "Signed in",
   "devices.signOutOthers": "Sign out everyone else",
   "devices.signOutOthers.title": "Sign out every other device?",
-  "devices.signOutOthers.body": "{n, plural, one {# other device or app is} other {# other devices and apps are}} signed out of your account. Each one asks for your password again the next time it is used. This browser stays signed in.",
+  "devices.signOutOthers.body": "{n, plural, one {# other device or app is} other {# other devices and apps are}} signed out of your account. Each one has to sign in again, and a trusted one loses its copy of your key, so it has to be approved or trusted again before it can open your vault. This browser stays signed in.",
   "devices.actionsFor": "Actions for {name}",
   "devices.signOut.thisBrowser": "Sign out of this browser",
   "devices.thisBrowser": "This browser",
