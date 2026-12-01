@@ -11,6 +11,8 @@ export function TextInput({
   hint,
   mono,
   required,
+  min,
+  max,
 }: {
   label: string;
   value: string;
@@ -19,6 +21,9 @@ export function TextInput({
   hint?: ReactNode;
   mono?: boolean;
   required?: boolean;
+  /** The bounds of a number. */
+  min?: number;
+  max?: number;
 }) {
   const id = useId();
   const input = {
@@ -26,6 +31,8 @@ export function TextInput({
     className: mono ? 'mono' : undefined,
     value,
     required,
+    min,
+    max,
     autoComplete: 'off',
     spellCheck: false,
     onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),

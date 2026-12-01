@@ -60,10 +60,13 @@ export function EmergencyCard({
   // The contact whose Remove was pressed, until the dialog is answered.
   const [removing, setRemoving] = useState<GrantViewDto | null>(null);
 
+  const waitDays = Number.parseInt(wait, 10);
+  // Invite waits for an address and a wait the server takes, so pressing it never does nothing.
+  const inviteReady = email.trim() !== '' && Number.isInteger(waitDays) && waitDays >= 1 && waitDays <= 90;
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const waitDays = Number.parseInt(wait, 10);
-    if (email.trim() === '' || !Number.isInteger(waitDays) || waitDays < 1 || waitDays > 90) return;
+    if (!inviteReady) return;
     const done = await actions.invite({ email: email.trim(), kind, waitDays });
     if (done === false) return;
     setEmail('');
@@ -210,8 +213,8 @@ export function EmergencyCard({
               { value: 'takeover', label: t('emergency.kind.takeover') },
             ]}
           />
-          <TextInput label={t('emergency.wait')} type="number" value={wait} onChange={setWait} />
-          <Button type="submit" variant="primary" isDisabled={busy}>
+          <TextInput label={t('emergency.wait')} type="number" min={1} max={90} value={wait} onChange={setWait} />
+          <Button type="submit" variant="primary" isDisabled={busy || !inviteReady}>
             {t('emergency.invite')}
           </Button>
         </form>

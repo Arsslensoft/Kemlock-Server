@@ -356,6 +356,25 @@ describe('EmergencyCard', () => {
     });
   });
 
+  it('holds the invitation until there is an email and a wait of 1 to 90 days', async () => {
+    security({}, { trustedContacts: [viewOf({ state: 'confirmed' })] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a contact' }));
+    const send = screen.getByRole('button', { name: 'Send the invitation' });
+    expect(send).toBeDisabled();
+    await user.type(screen.getByLabelText('Their email'), 'priya@example.co');
+    expect(send).toBeEnabled();
+    const wait = screen.getByLabelText('Days to wait, 1 to 90');
+    expect(wait).toHaveAttribute('min', '1');
+    expect(wait).toHaveAttribute('max', '90');
+    await user.clear(wait);
+    await user.type(wait, '91');
+    expect(send).toBeDisabled();
+    await user.clear(wait);
+    await user.type(wait, '90');
+    expect(send).toBeEnabled();
+  });
+
   it('keeps the invitation form and what was typed when the invitation fails', async () => {
     const invite = vi.fn().mockResolvedValue(false);
     security({}, { trustedContacts: [viewOf({ state: 'confirmed' })], actions: { ...emergencyProps().actions, invite } });

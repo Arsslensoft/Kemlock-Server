@@ -145,7 +145,7 @@ function CollectionsCard({
               })),
             ]}
           />
-          <Button type="submit" variant="primary" isDisabled={busy}>
+          <Button type="submit" variant="primary" isDisabled={busy || name.trim() === ''}>
             {t('space.collections.add')}
           </Button>
         </form>
@@ -277,7 +277,7 @@ function GroupsCard({
             onChange={setChosen}
           />
           <div className="actions">
-            <Button type="submit" variant="primary" isDisabled={busy}>
+            <Button type="submit" variant="primary" isDisabled={busy || name.trim() === ''}>
               {t('space.groups.add')}
             </Button>
           </div>

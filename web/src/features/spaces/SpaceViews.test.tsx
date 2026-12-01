@@ -68,6 +68,19 @@ describe('SpaceListView', () => {
     expect(onOpen).toHaveBeenCalledWith('s1');
   });
 
+  it('holds Make the space until it has a name and a first collection', async () => {
+    renderWithIntl(
+      <SpaceListView rows={[]} loading={false} creating={false} cryptoAvailable onOpen={vi.fn()} onCreate={vi.fn()} />,
+    );
+    const user = userEvent.setup();
+    const make = screen.getByRole('button', { name: 'Make the space' });
+    expect(make).toBeDisabled();
+    await user.type(screen.getByLabelText('Space name'), 'Family');
+    expect(make).toBeDisabled();
+    await user.type(screen.getByLabelText('First collection'), 'Home');
+    expect(make).toBeEnabled();
+  });
+
   it('hands over a trimmed name and first collection', async () => {
     const onCreate = vi.fn();
     renderWithIntl(
@@ -243,6 +256,17 @@ describe('SpaceDetailView', () => {
     await user.type(screen.getByLabelText('New group', { selector: 'input' }), 'Eng');
     await user.click(screen.getByRole('button', { name: 'Add the group' }));
     expect(props.actions.createGroup).toHaveBeenCalledWith('Eng', []);
+  });
+
+  it('holds Add the collection and Add the group until they have a name', async () => {
+    view();
+    expect(screen.getByRole('button', { name: 'Add the collection' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add the group' })).toBeDisabled();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('New collection', { selector: 'input' }), '  ');
+    expect(screen.getByRole('button', { name: 'Add the collection' })).toBeDisabled();
+    await user.type(screen.getByLabelText('New collection', { selector: 'input' }), 'Support');
+    expect(screen.getByRole('button', { name: 'Add the collection' })).toBeEnabled();
   });
 
   it('keeps the invitation form and the email when sending fails, and closes it when it works', async () => {
