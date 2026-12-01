@@ -227,6 +227,8 @@
   "devices.notListed": "This server doesn't list the other apps signed in to your account yet.",
   "devices.trust.trust": "Trust this device",
   "devices.trust.stop": "Stop trusting",
+  "devices.trust.stop.title": "Stop trusting {name}?",
+  "devices.trust.stop.body": "The server deletes the copy of your key it keeps for {name}. If that copy is how it opens your vault, it has to be approved or trusted again first. It stays signed in.",
   "devices.trust.onlyThere": "Only that device can turn this on: open Kemlock on it.",
   "devices.trusted.label": "Trusted device",
   "devices.trusted.since": "Trusted since {when}",

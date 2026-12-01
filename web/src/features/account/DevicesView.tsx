@@ -206,6 +206,7 @@ export function DevicesView({
   const t = useT();
   const [connectOpen, setConnectOpen] = useState(false);
   const [signingOutOthers, setSigningOutOthers] = useState(false);
+  const [untrusting, setUntrusting] = useState<DeviceEntryDto | null>(null);
   const ago = (seconds: number) => timeAgo(new Date(now.getTime() - seconds * 1000).toISOString(), now);
 
   const signOutItem = (label: string, onAction: () => void): RowMenuItem => ({
@@ -376,7 +377,7 @@ export function DevicesView({
                     id: 'untrust',
                     label: t('devices.trust.stop'),
                     icon: <Icon name="shieldOff" />,
-                    onAction: () => onUntrustDevice(device),
+                    onAction: () => setUntrusting(device),
                   };
                 case 'trust':
                   // Only the device that holds the wrapping key can make its copy, so from here
@@ -435,6 +436,23 @@ export function DevicesView({
         }}
       >
         <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+      </ConfirmDialog>
+
+      {/* Another device can't make its copy again from here, so taking it off is asked first. */}
+      <ConfirmDialog
+        isOpen={untrusting !== null}
+        onOpenChange={(open) => {
+          if (!open) setUntrusting(null);
+        }}
+        title={t('devices.trust.stop.title', { name: untrusting?.name ?? '' })}
+        confirmLabel={t('devices.trust.stop')}
+        onConfirm={() => {
+          const device = untrusting;
+          setUntrusting(null);
+          if (device) onUntrustDevice(device);
+        }}
+      >
+        <p>{t('devices.trust.stop.body', { name: untrusting?.name ?? '' })}</p>
       </ConfirmDialog>
 
       <ConnectDialog

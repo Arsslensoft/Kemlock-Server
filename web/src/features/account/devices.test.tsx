@@ -693,6 +693,10 @@ describe('trust in the table', () => {
     const user = userEvent.setup();
     expect(await openMenu(user, 'Sam’s iPhone 16')).toEqual(['Stop trusting', 'Sign out']);
     await user.click(screen.getByRole('menuitem', { name: 'Stop trusting' }));
+    // Asked first: nothing is sent until the dialog is confirmed.
+    expect(props.onUntrustDevice).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Stop trusting Sam’s iPhone 16?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Stop trusting' }));
     expect(props.onUntrustDevice).toHaveBeenCalledWith(phone);
     expect(props.onSignOut).not.toHaveBeenCalled();
   });
@@ -750,6 +754,7 @@ describe('trust in the table', () => {
     const user = userEvent.setup();
     expect(await openMenu(user, 'Workstation')).toEqual(['Stop trusting', 'Sign out']);
     await user.click(screen.getByRole('menuitem', { name: 'Stop trusting' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop trusting' }));
     expect(props.onUntrustDevice).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(await openMenu(user, 'Laptop')).toEqual(['Trust this device', 'Sign out']);
