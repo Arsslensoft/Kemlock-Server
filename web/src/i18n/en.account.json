@@ -410,6 +410,8 @@
   "emergency.rejectFor": "Refuse the request of {name}",
   "emergency.remove": "Remove",
   "emergency.removeFor": "Remove {name}",
+  "emergency.remove.title": "Remove {name} as an emergency contact?",
+  "emergency.remove.body": "{name} will no longer be able to ask for access to your vault. To name them again you send a new invitation and confirm their keys once more.",
   "emergency.grantors": "People who named you",
   "emergency.accept": "Accept",
   "emergency.acceptFor": "Accept the invitation of {name}",

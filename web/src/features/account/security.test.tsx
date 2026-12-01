@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { EmergencyApi, EmergencyGrantDto, GrantViewDto } from '@/api/emergency';
@@ -412,7 +412,15 @@ describe('EmergencyCard', () => {
 
   it('removes a contact', async () => {
     const props = security({}, { trustedContacts: [viewOf()] });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove jordan@example.co' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Remove jordan@example.co' }));
+    // Nothing is removed until the dialog is answered.
+    expect(props.emergency.actions.revoke).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Remove jordan@example.co as an emergency contact?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(props.emergency.actions.revoke).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Remove jordan@example.co' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     expect(props.emergency.actions.revoke).toHaveBeenCalledWith('g1');
   });
 
