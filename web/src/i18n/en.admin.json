@@ -508,6 +508,8 @@
   "admin.sso.domain.verified": "Verified by DNS",
   "admin.sso.domain.addTxt": "Add the TXT record {txt}",
   "admin.sso.domain.remove": "Remove {domain}",
+  "admin.sso.domain.remove.title": "Remove the claim on {domain}?",
+  "admin.sso.domain.remove.body": "{domain} stops counting as a verified email domain here, so with \"Only accept people whose email domain is verified here\" on, people with an address at it can't sign in with SSO until you claim and verify it again. Nobody is signed out.",
   "admin.sso.after": "After SSO, open the vault with",
   "admin.sso.after.trusted": "A trusted device, or the master password",
   "admin.sso.after.trustedHint": "An approval from one of the person's own devices, or a browser they trusted before.",
