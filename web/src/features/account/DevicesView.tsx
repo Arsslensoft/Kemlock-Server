@@ -4,6 +4,7 @@ import type { DeviceEntryDto, KeyCopyResponse } from '@/api/devices';
 import { useT } from '@/i18n';
 import { copyText } from '@/lib/clipboard';
 import { Button, IconButton } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
@@ -204,6 +205,7 @@ export function DevicesView({
 }: DevicesViewProps) {
   const t = useT();
   const [connectOpen, setConnectOpen] = useState(false);
+  const [signingOutOthers, setSigningOutOthers] = useState(false);
   const ago = (seconds: number) => timeAgo(new Date(now.getTime() - seconds * 1000).toISOString(), now);
 
   const signOutItem = (label: string, onAction: () => void): RowMenuItem => ({
@@ -328,7 +330,11 @@ export function DevicesView({
               <Icon name="plus" />
               {t('devices.connect')}
             </Button>
-            <Button size="small" isDisabled={busy || !others || others.length === 0} onPress={onSignOutOthers}>
+            <Button
+              size="small"
+              isDisabled={busy || !others || others.length === 0}
+              onPress={() => setSigningOutOthers(true)}
+            >
               <Icon name="logout" />
               {t('devices.signOutOthers')}
             </Button>
@@ -417,6 +423,19 @@ export function DevicesView({
           })
         )}
       </section>
+
+      <ConfirmDialog
+        isOpen={signingOutOthers}
+        onOpenChange={setSigningOutOthers}
+        title={t('devices.signOutOthers.title')}
+        confirmLabel={t('devices.signOutOthers')}
+        onConfirm={() => {
+          setSigningOutOthers(false);
+          onSignOutOthers();
+        }}
+      >
+        <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+      </ConfirmDialog>
 
       <ConnectDialog
         address={address}

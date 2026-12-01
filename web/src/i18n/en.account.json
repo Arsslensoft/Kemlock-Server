@@ -204,6 +204,8 @@
   "devices.approval.denyFor": "Deny {name}",
   "devices.signedIn": "Signed in",
   "devices.signOutOthers": "Sign out everyone else",
+  "devices.signOutOthers.title": "Sign out every other device?",
+  "devices.signOutOthers.body": "{n, plural, one {# other device or app is} other {# other devices and apps are}} signed out of your account. Each one asks for your password again the next time it is used. This browser stays signed in.",
   "devices.actionsFor": "Actions for {name}",
   "devices.signOut.thisBrowser": "Sign out of this browser",
   "devices.thisBrowser": "This browser",

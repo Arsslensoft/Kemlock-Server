@@ -461,7 +461,13 @@ describe('the header buttons', () => {
 
   it('sign everyone else out, and only while there is someone else', async () => {
     const props = view({ others: [device()] });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Sign out everyone else' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Sign out everyone else' }));
+    // It asks first, and says how many it signs out.
+    expect(props.onSignOutOthers).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out every other device?' });
+    expect(within(dialog).getByText(/1 other device or app is signed out/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out everyone else' }));
     expect(props.onSignOutOthers).toHaveBeenCalled();
   });
 
