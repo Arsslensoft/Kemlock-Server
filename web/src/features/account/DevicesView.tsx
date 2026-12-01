@@ -10,7 +10,7 @@ import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
-import { type ApprovalRow, deviceKindLabelId, deviceApis, deviceMenu, isKemlockApp } from './devicesModel';
+import { type ApprovalRow, deviceKindLabelId, deviceApis, deviceMenu } from './devicesModel';
 import type { Described } from './errors';
 
 export interface DevicesViewProps {
@@ -394,7 +394,7 @@ export function DevicesView({
             });
             return (
               <div className="row" key={device.id}>
-                <Tile kemlock={isKemlockApp(device.kind)}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
+                <Tile kemlock={deviceApis(device).includes('kemlock')}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
                 <div className="grow">
                   <div>
                     {device.name}
