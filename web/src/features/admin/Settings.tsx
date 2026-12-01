@@ -163,6 +163,7 @@ function Field({
           value={value}
           onChange={onChange}
           hint={hint}
+          disabled={setting.readOnly}
           options={(setting.choices ?? []).map((choice) => {
             const words = CHOICE_LABELS[setting.key]?.[choice];
             return { value: choice, label: words ? t(words) : choice };

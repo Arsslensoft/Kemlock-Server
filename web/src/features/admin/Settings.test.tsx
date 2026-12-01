@@ -109,6 +109,12 @@ describe('SettingsView', () => {
     expect(schedule.getAllByRole('option').map((option) => option.textContent)).toEqual(['Off', 'every_whim']);
   });
 
+  it('does not let a choice the environment sets be edited', () => {
+    const fixed = setting({ key: 'smtp_security', group: 'smtp', kind: 'choice', choices: ['starttls', 'off'], value: 'off', readOnly: true });
+    view({ settings: [fixed] });
+    expect(screen.getByLabelText('SMTP security')).toBeDisabled();
+  });
+
   it('words the setting for changes from outside Kemlock apps', () => {
     const chained = setting({
       key: 'space_chain_external_changes',

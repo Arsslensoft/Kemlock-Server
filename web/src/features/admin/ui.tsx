@@ -147,12 +147,14 @@ export function SelectBox({
   onChange,
   options,
   hint,
+  disabled,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: Array<{ value: string; label: string }>;
   hint?: ReactNode;
+  disabled?: boolean;
 }) {
   const id = useId();
   return (
@@ -161,6 +163,7 @@ export function SelectBox({
       <select
         id={id}
         value={value}
+        disabled={disabled}
         aria-describedby={hint ? `${id}-h` : undefined}
         onChange={(event) => onChange(event.target.value)}
       >
