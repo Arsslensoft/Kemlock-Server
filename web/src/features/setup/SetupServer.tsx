@@ -178,12 +178,6 @@ export function SetupServerForm({
             autoComplete="off"
           />
         </div>
-        <div className="actions">
-          <Button size="small" isDisabled>
-            {t('setup.server.mailTest')}
-          </Button>
-          <span className="hint">{t('setup.server.needsApi')}</span>
-        </div>
       </section>
 
       <section className="section" aria-labelledby="h-push">
