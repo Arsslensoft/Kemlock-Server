@@ -489,7 +489,7 @@
   "admin.events": "Event log",
   "admin.events.lede": "What happened and who did it. An event names an item by its id, never by what it holds.",
   "admin.settings": "Server settings",
-  "admin.settings.lede": "The same settings Vaultwarden reads from its environment, kept in the database and changed here.",
+  "admin.settings.lede": "This server's settings, kept in its database and changed here. A setting its environment sets is shown but can't be changed.",
   "admin.settings.planned": "What will be here",
   "admin.settings.mail": "Email: SMTP server, port, security, sender",
   "admin.settings.push": "Push and live sync",
