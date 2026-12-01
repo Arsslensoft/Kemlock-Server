@@ -147,7 +147,7 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
           {t('newItem.favorite')}
         </CheckField>
       </section>
-      <Actions pending={pending || busy} onCancel={onCancel} submitLabel={submitLabel} error={error} />
+      <Actions control={control} pending={pending || busy} onCancel={onCancel} submitLabel={submitLabel} error={error} />
     </form>
   );
 }

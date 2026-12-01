@@ -166,7 +166,7 @@ export function OtpForm({ initial, onSubmit, onCancel, pending, error, submitLab
           {t('newItem.favorite')}
         </CheckField>
       </section>
-      <Actions pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
+      <Actions control={control} pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
     </form>
   );
 }

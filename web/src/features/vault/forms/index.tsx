@@ -15,7 +15,7 @@ import { IdentityForm, identityDefaults, identityFields } from './identity';
 import { LoginForm, loginDefaults, loginFields } from './login';
 import { NoteForm, noteDefaults, noteFields } from './note';
 import { OtpForm, otpDefaults, otpFields } from './otp';
-import type { Described } from './parts';
+import { ChangeRequired, type Described } from './parts';
 import { PasskeyPage } from './passkey';
 import { PgpKeyForm, pgpKeyDefaults, pgpKeyFields } from './PgpKeyForm';
 import { SshKeyForm, sshKeyDefaults, sshKeyFields } from './SshKeyForm';
@@ -54,7 +54,10 @@ export function KindForm(props: Props) {
   const mark = useUnsavedMark();
   return (
     <div style={{ display: 'contents' }} onInput={mark} onChange={mark}>
-      <KindFormBody {...props} />
+      {/* Editing an item that exists: Save waits for a change. A new item or a copy can be saved as it opens. */}
+      <ChangeRequired.Provider value={props.item !== undefined}>
+        <KindFormBody {...props} />
+      </ChangeRequired.Provider>
     </div>
   );
 }
