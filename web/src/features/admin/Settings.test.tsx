@@ -347,6 +347,7 @@ describe('the hint under each switch', () => {
     );
     expect(relay).toHaveAccessibleDescription(/only an optional fallback for iPhones on a server with no Apple key/);
     expect(relay).toHaveAccessibleDescription(/never an item or an email/);
+    expect(relay).toHaveAccessibleDescription(/to leave the relay, use Turn off on the Overview's Push card/);
   });
 
   it("says what Bitwarden's relay is sent: ids and the kind of change, never contents", () => {
