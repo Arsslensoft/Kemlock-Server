@@ -75,7 +75,7 @@ test('a passkey is made, confirms an admin change and signs in with no master pa
   await page.getByRole('link', { name: 'Server settings' }).click();
   await expect(page.getByRole('heading', { name: 'Server settings', level: 1 })).toBeVisible();
   await page.getByLabel(/Who to tell about a problem with this server/).fill('security@example.co');
-  await page.getByRole('button', { name: 'Save Security contact' }).click();
+  await page.getByRole('button', { name: 'Save Security' }).click();
   const check = page.getByRole('dialog');
   await expect(check.getByRole('heading', { name: "Confirm it's you" })).toBeVisible();
   await check.getByRole('button', { name: 'Use a passkey' }).click();
