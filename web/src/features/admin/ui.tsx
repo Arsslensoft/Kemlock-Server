@@ -122,15 +122,16 @@ export function TextBox({
   return (
     <div className="field" data-invalid={error ? true : undefined}>
       <label htmlFor={id}>{label}</label>
+      <div className={suffix ? 'with-suffix' : 'contents'}>
+        {type === 'password' ? <PasswordInput {...input} /> : <input type={type} {...input} />}
+        {suffix ? <span className="unit">{suffix}</span> : null}
+      </div>
+      {/* Under the input, as in every other field, so inputs side by side stay level. */}
       {hint ? (
         <span className="hint" id={`${id}-h`}>
           {hint}
         </span>
       ) : null}
-      <div className={suffix ? 'with-suffix' : 'contents'}>
-        {type === 'password' ? <PasswordInput {...input} /> : <input type={type} {...input} />}
-        {suffix ? <span className="unit">{suffix}</span> : null}
-      </div>
       {error ? (
         <span className="field-error" id={`${id}-e`}>
           {t(error, errorValues)}
@@ -157,11 +158,6 @@ export function SelectBox({
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      {hint ? (
-        <span className="hint" id={`${id}-h`}>
-          {hint}
-        </span>
-      ) : null}
       <select
         id={id}
         value={value}
@@ -174,6 +170,11 @@ export function SelectBox({
           </option>
         ))}
       </select>
+      {hint ? (
+        <span className="hint" id={`${id}-h`}>
+          {hint}
+        </span>
+      ) : null}
     </div>
   );
 }
