@@ -238,11 +238,14 @@ function Group({
   group,
   settings,
   saved,
+  saving,
   onSave,
 }: {
   group: string;
   settings: AdminSetting[];
   saved: boolean;
+  /** This group's save is on its way: a second press would send the same changes again. */
+  saving: boolean;
   onSave: (changes: SettingChanges, group: string) => void;
 }) {
   const t = useT();
@@ -271,7 +274,7 @@ function Group({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (checked.ok && Object.keys(checked.changes).length > 0) onSave(checked.changes, group);
+          if (!saving && checked.ok && Object.keys(checked.changes).length > 0) onSave(checked.changes, group);
         }}
       >
         <div className="adm-g2">
@@ -292,7 +295,7 @@ function Group({
             <Button
               type="submit"
               variant="primary"
-              isDisabled={!dirty}
+              isDisabled={saving || !dirty}
               // Each group has its own Save: the name says which.
               aria-label={t('admin.settings.saveSection', { section: title })}
             >
@@ -344,6 +347,8 @@ export interface SettingsViewProps {
   onSave: (changes: SettingChanges, group: string) => void;
   /** The group that was just saved. */
   savedGroup?: string | undefined;
+  /** The group whose save is on its way, if any. */
+  savingGroup?: string | undefined;
   /** How many times each group has been saved: a save starts the group over, even when the
    *  server sends it back unchanged (a secret replaced by another). */
   saves?: Record<string, number> | undefined;
@@ -352,7 +357,7 @@ export interface SettingsViewProps {
   address?: ServerAddress | undefined;
 }
 
-export function SettingsView({ settings, onSave, savedGroup, saves, error, address }: SettingsViewProps) {
+export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves, error, address }: SettingsViewProps) {
   const t = useT();
   return (
     <>
@@ -365,6 +370,7 @@ export function SettingsView({ settings, onSave, savedGroup, saves, error, addre
           group={view.group}
           settings={view.settings}
           saved={savedGroup === view.group}
+          saving={savingGroup === view.group}
           onSave={onSave}
         />
       ))}
@@ -404,6 +410,7 @@ export default function Settings() {
           save.mutate({ changes, group });
         }}
         savedGroup={saved}
+        savingGroup={save.isPending ? save.variables?.group : undefined}
         saves={saves}
         error={save.error}
         address={address.data}

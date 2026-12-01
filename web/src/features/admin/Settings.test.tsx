@@ -168,6 +168,17 @@ describe('SettingsView', () => {
     expect(onSave).toHaveBeenLastCalledWith({ smtp_host: 'mail.example.org', smtp_password: 'hunter2' }, 'smtp');
   });
 
+  it('holds Save of the group that is being saved, and only that one', async () => {
+    const { onSave } = view({ savingGroup: 'smtp' });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('SMTP server'), 'x');
+    expect(saveOf('Email')).toBeDisabled();
+    await user.click(screen.getByRole('switch', { name: 'Anyone may make an account' }));
+    expect(saveOf('Who can make an account')).toBeEnabled();
+    await user.type(screen.getByLabelText('SMTP server'), '{Enter}');
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
   it('flips a switch and saves it with its group', async () => {
     const { onSave } = view();
     const user = userEvent.setup();
