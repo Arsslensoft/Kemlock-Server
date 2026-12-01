@@ -322,7 +322,7 @@
   "admin.settings.key.user_attachment_limit_kib": "Attachments per person",
   "admin.settings.key.space_attachment_limit_kib": "Attachments per space",
   "admin.settings.key.send_file_limit_kib": "Send files per person",
-  "admin.settings.key.max_file_size_mib": "Largest file, in MiB",
+  "admin.settings.key.max_file_size_mib": "Largest file",
   "admin.settings.key.trash_days": "Days in the trash before deletion (Bitwarden-API items; Kemlock apps empty their own trash)",
   "admin.settings.key.event_log_days": "Days to keep the event log",
   "admin.settings.key.sign_in_log_days": "Days to keep the sign-in log",

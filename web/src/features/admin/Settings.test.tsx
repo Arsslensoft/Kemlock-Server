@@ -141,7 +141,7 @@ describe('SettingsView', () => {
 
   it('shows what the environment sets, and does not let it be edited', () => {
     view();
-    const largest = screen.getByLabelText('Largest file, in MiB');
+    const largest = screen.getByLabelText('Largest file');
     expect(largest).toHaveValue(250);
     expect(largest).toBeDisabled();
     expect(screen.getByText(/Set by KEMLOCK_MAX_FILE_SIZE_MIB/)).toBeInTheDocument();
