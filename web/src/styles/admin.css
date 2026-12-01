@@ -116,6 +116,16 @@
   color: var(--warn-text);
 }
 
+/* A card's buttons sit at the right and are as wide as their words; the shared rule stretches them
+   to fill the row, which suits a page's own actions but not a Save under a short form. */
+.adm-pad .actions {
+  justify-content: flex-end;
+}
+.adm-pad .actions > .btn,
+.adm-pad .actions > .btn.p {
+  flex: none;
+}
+
 /* The Custom fields form: a column, its buttons at the right and as wide as their words. */
 .adm-form {
   display: flex;
