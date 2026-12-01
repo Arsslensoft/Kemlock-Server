@@ -104,15 +104,23 @@ export function deviceApis(device: {
 export type DeviceMenuAction = 'trust' | 'untrust' | 'sign-out';
 
 /**
- * The items of a device row's menu, in order. Trust is for Kemlock apps only: the Bitwarden-API
- * apps (Bitwarden, Amethystora Vault) get Sign out alone. A trusted copy of the key is wrapped by a
- * key only its device holds, so this browser can start trusting itself but no other device: another
- * Kemlock app that is trusted can be taken off, and one that is not still lists Trust this device,
- * which the screen shows off with the reason, because only that app can turn it on.
+ * The items of a device row's menu, in order. A device that holds a trusted copy of the key can
+ * always be taken off it, whatever its kind: the server keeps a copy for any device on the Kemlock
+ * API, Amethystora Vault included. Trust is for devices that speak that API (a Kemlock app, or one
+ * the server saw use it); an app that only speaks the Bitwarden API gets Sign out alone. A trusted
+ * copy of the key is wrapped by a key only its device holds, so this browser can start trusting
+ * itself but no other device: one that is not trusted still lists Trust this device, which the
+ * screen shows off with the reason, because only that app can turn it on.
  */
-export function deviceMenu(device: { kind: DeviceKind; trusted: boolean; current: boolean }): DeviceMenuAction[] {
-  if (!isKemlockApp(device.kind)) return ['sign-out'];
-  return device.trusted ? ['untrust', 'sign-out'] : ['trust', 'sign-out'];
+export function deviceMenu(device: {
+  kind: DeviceKind;
+  trusted: boolean;
+  current: boolean;
+  lastKemlockUseAt?: string | null | undefined;
+  lastBitwardenUseAt?: string | null | undefined;
+}): DeviceMenuAction[] {
+  if (device.trusted) return ['untrust', 'sign-out'];
+  return isKemlockApp(device.kind) || deviceApis(device).includes('kemlock') ? ['trust', 'sign-out'] : ['sign-out'];
 }
 
 /** The message that names what kind of app a device is, for the devices list. */
