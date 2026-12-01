@@ -390,6 +390,35 @@ describe('DevicesView', () => {
     expect(within(row).getByText('Last sync 1 hour ago')).toBeInTheDocument();
   });
 
+  it('names the APIs a device used, not the ones its kind suggests', () => {
+    view({
+      others: [
+        device({
+          id: 'a1',
+          name: 'Amethystora on Kemlock',
+          kind: 'amethystora',
+          lastKemlockUseAt: '2026-11-22T09:01:00Z',
+        }),
+        device({
+          id: 'a2',
+          name: 'Amethystora on both',
+          kind: 'amethystora',
+          lastKemlockUseAt: '2026-11-22T09:01:00Z',
+          lastBitwardenUseAt: '2026-11-22T09:02:00Z',
+        }),
+        device({ id: 'a3', name: 'Amethystora, older server', kind: 'amethystora' }),
+      ],
+    });
+    const kemlock = screen.getByText('Amethystora on Kemlock').closest('.row') as HTMLElement;
+    expect(within(kemlock).getByText('Kemlock API')).toBeInTheDocument();
+    expect(within(kemlock).queryByText('Bitwarden API')).toBeNull();
+    const both = screen.getByText('Amethystora on both').closest('.row') as HTMLElement;
+    expect(within(both).getByText('Kemlock API')).toBeInTheDocument();
+    expect(within(both).getByText('Bitwarden API')).toBeInTheDocument();
+    const older = screen.getByText('Amethystora, older server').closest('.row') as HTMLElement;
+    expect(within(older).getByText('Bitwarden API')).toBeInTheDocument();
+  });
+
   it('names the extension "Kemlock for browsers" and the web vault apart from it', () => {
     view({
       others: [

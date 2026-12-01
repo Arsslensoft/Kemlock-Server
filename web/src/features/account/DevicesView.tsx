@@ -9,7 +9,7 @@ import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
-import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp } from './devicesModel';
+import { type ApprovalRow, deviceKindLabelId, deviceApis, deviceMenu, isKemlockApp } from './devicesModel';
 import type { Described } from './errors';
 
 export interface DevicesViewProps {
@@ -401,9 +401,11 @@ export function DevicesView({
                       : t('devices.neverSynced')}
                   </div>
                 </div>
-                <span className={isKemlockApp(device.kind) ? 'tag ok' : 'tag'}>
-                  {t(isKemlockApp(device.kind) ? 'devices.api.kemlock' : 'devices.api.bitwarden')}
-                </span>
+                {deviceApis(device).map((api) => (
+                  <span key={api} className={api === 'kemlock' ? 'tag ok' : 'tag'}>
+                    {t(api === 'kemlock' ? 'devices.api.kemlock' : 'devices.api.bitwarden')}
+                  </span>
+                ))}
                 <RowMenu
                   label={t('devices.actionsFor', { name: device.name })}
                   items={items}

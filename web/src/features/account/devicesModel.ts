@@ -80,6 +80,26 @@ export function isKemlockApp(kind: DeviceKind): boolean {
   );
 }
 
+/** An API a device is shown speaking, by the badge on its row. */
+export type DeviceApi = 'kemlock' | 'bitwarden';
+
+/**
+ * The APIs a device's row names: the ones the server saw it use, Kemlock first. Amethystora Vault
+ * talks to both, so its kind alone can't say which. A device with no recorded use (an older
+ * server) falls back to what its kind speaks.
+ */
+export function deviceApis(device: {
+  kind: DeviceKind;
+  lastKemlockUseAt?: string | null | undefined;
+  lastBitwardenUseAt?: string | null | undefined;
+}): DeviceApi[] {
+  const apis: DeviceApi[] = [];
+  if (device.lastKemlockUseAt) apis.push('kemlock');
+  if (device.lastBitwardenUseAt) apis.push('bitwarden');
+  if (apis.length > 0) return apis;
+  return [isKemlockApp(device.kind) ? 'kemlock' : 'bitwarden'];
+}
+
 /** What a row's menu can do. */
 export type DeviceMenuAction = 'trust' | 'untrust' | 'sign-out';
 
