@@ -10,6 +10,36 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-11-30
+
+Closes the 2026-11-29 full-stack security audit findings across the backend and web vault (#54),
+fixes Alpine container updates (#53), and updates web and workflow dependencies (#59).
+
+### Security
+
+- **Backend (`KS-1`–`KS-13`):**
+  - Stop treating user-mintable `orgInviteToken` as email-verification or closed-signup proof.
+  - Filter Bitwarden `OrgMembership` by `spaces_binding_here` and reject foreign federated member records targeting local accounts.
+  - Clear `opaque_record` and `wrapped_root_key` on Bitwarden recovery, emergency takeover, and KDF changes.
+  - Verify ownership, existence, policy, and quota before streaming multipart uploads, and apply `UNAUTHENTICATED_BODY_LIMIT` on unauthenticated Send/accept routes.
+  - Attach `Extension(federated.view)` to `sends_router` so replicas enforce `maxAccess` view limits.
+  - Offload Bitwarden Send PBKDF2 to `app.hashing` and enforce per-`/56` rate limits on `send_access`.
+  - Enforce disabled, pending-erasure, `RequireSso`, decoy-PBKDF2, and post-2FA `akey` checks in `BitwardenEnrol`.
+  - Block `fd00:ec2::/32`, Teredo, and embedded-IPv4 SSRF addresses; bucket anonymous Bitwarden WebSocket limits by `/56` with global socket and token caps.
+  - Count authenticated Bitwarden password failures in `BwTryRepo`, wire `Notices` into `ApproveDue`, tighten `SsoSettings::new` defaults and block admin email auto-linking, decompress web assets outside the mutex, and emit `Cache-Control: no-store` on `/kem/v1` and `/admin/v1`.
+- **Web vault (`KW-1`–`KW-13`):**
+  - Open signed space key boxes before unsigned ones, require explicit confirmation for unanchored unsigned keys, flag unsigned-key items, and reject unsigned items for any `signedOwners` entry.
+  - Validate `https:` SSO redirects, release WASM secret handles on forget/error paths, hash clipboard clear values, clear Send link keys/payloads, seal `kemlock-manifests` with `sealLocal`, and guard `restoreSession` and `refresh` epochs.
+  - Force `application/octet-stream` blobs, lock immediately on `signOut`, stop camera streams on unmount, warn on 409 conflicts in `NewItem`, defer `revokeObjectURL`, and serialize concurrent step-up prompts.
+
+### Changed
+
+- Updated `@tanstack/react-query` (`5.108.4`), `react-intl` (`12.2.1`), `intl-messageformat` (`12.2.1`), and `zizmorcore/zizmor-action` (`0.9.2`) (#59).
+
+### Fixed
+
+- Proxmox/Alpine container updates (`ct/kemlock-server.sh`) now verify the pinned `build.func` SHA-256 without GNU-only `sha256sum -c --status -`, report Sigstore `tuf-repo-cdn.sigstore.dev` reachability on cosign failure, and document required egress hosts in `deploy/proxmox/README.md` (#53).
+
 ## [0.1.6] - 2026-11-29
 
 Account security works on every server, with or without mail (#50). The Kemlock app, the browser
