@@ -118,6 +118,12 @@ describe('SetupServerForm', () => {
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ address: 'https://vault.example.org', join: 'invite' });
   });
 
+  it('names a switch by its label alone and describes it by its hint', () => {
+    renderWithIntl(<SetupServerForm initial={defaultBasics('https://vault.example.org')} onSubmit={vi.fn()} />);
+    const backups = screen.getByRole('switch', { name: 'Encrypted backups' });
+    expect(backups).toHaveAccessibleDescription(/encrypted to an age recipient before they're written/);
+  });
+
   it('asks for the server.key confirmation once backups are on', async () => {
     const onSubmit = vi.fn();
     renderWithIntl(<SetupServerForm initial={defaultBasics('https://vault.example.org')} onSubmit={onSubmit} />);

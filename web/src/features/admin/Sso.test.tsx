@@ -96,6 +96,12 @@ describe('SsoView', () => {
     expect(saved.groupRules).toEqual([{ group: '', space: 's1aaaaaaaa', role: 'member', collections: [] }]);
   });
 
+  it('names a check box by its label alone and describes it by its hint', () => {
+    view();
+    const box = screen.getByRole('checkbox', { name: 'Only accept people whose email domain is verified here' });
+    expect(box).toHaveAccessibleDescription(/A domain is verified with a DNS record/);
+  });
+
   it('flips a sign-in option', async () => {
     const { onSave } = view();
     const user = userEvent.setup();

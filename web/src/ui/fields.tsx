@@ -1,7 +1,7 @@
 // Form controls: React Aria Components for behaviour and accessibility, wired to React Hook Form
 // and styled with the canvas tokens in src/styles. Every error is a message id from the Zod
 // schemas (src/lib/schemas.ts), translated here.
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import {
   Checkbox,
   FieldError,
@@ -177,6 +177,8 @@ export function CheckField<T extends FieldValues>({
   const t = useT();
   const { field, fieldState } = useController({ control, name });
   const message = fieldState.error?.message;
+  const labelId = useId();
+  const hintId = useId();
   return (
     <>
       <Checkbox
@@ -186,13 +188,22 @@ export function CheckField<T extends FieldValues>({
         onBlur={field.onBlur}
         isDisabled={disabled}
         name={field.name}
+        // The name is the label alone; the hint is the description.
+        aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}
       >
         <span className="box">
           <Icon name="check" />
         </span>
         <span>
-          <span className="t">{children}</span>
-          {hint ? <span className="hint">{hint}</span> : null}
+          <span className="t" id={labelId}>
+            {children}
+          </span>
+          {hint ? (
+            <span className="hint" id={hintId}>
+              {hint}
+            </span>
+          ) : null}
         </span>
       </Checkbox>
       {message ? (
@@ -216,16 +227,24 @@ export function SwitchField<T extends FieldValues>({
   hint?: ReactNode;
 }) {
   const { field } = useController({ control, name });
+  const hintId = useId();
   return (
     <Switch
       className="switch"
       isSelected={Boolean(field.value)}
       onChange={field.onChange}
       onBlur={field.onBlur}
+      // The name is the label alone; the hint is the description.
+      aria-label={label}
+      aria-describedby={hint ? hintId : undefined}
     >
       <span className="text">
         <span className="t">{label}</span>
-        {hint ? <span className="hint">{hint}</span> : null}
+        {hint ? (
+          <span className="hint" id={hintId}>
+            {hint}
+          </span>
+        ) : null}
       </span>
       <span className="track" />
     </Switch>

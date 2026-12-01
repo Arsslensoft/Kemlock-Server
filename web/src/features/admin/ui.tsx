@@ -232,14 +232,30 @@ export function CheckBox({
   onChange: (value: boolean) => void;
   disabled?: boolean;
 }) {
+  const labelId = useId();
+  const hintId = useId();
   return (
-    <Checkbox className="check" isSelected={checked} onChange={onChange} isDisabled={disabled}>
+    <Checkbox
+      className="check"
+      isSelected={checked}
+      onChange={onChange}
+      isDisabled={disabled}
+      // The name is the label alone; the hint is the description.
+      aria-labelledby={labelId}
+      aria-describedby={hint ? hintId : undefined}
+    >
       <span className="box">
         <Icon name="check" />
       </span>
       <span>
-        <span className="t">{label}</span>
-        {hint ? <span className="hint">{hint}</span> : null}
+        <span className="t" id={labelId}>
+          {label}
+        </span>
+        {hint ? (
+          <span className="hint" id={hintId}>
+            {hint}
+          </span>
+        ) : null}
       </span>
     </Checkbox>
   );
