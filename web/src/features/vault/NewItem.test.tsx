@@ -241,6 +241,9 @@ describe('Edit', () => {
     state.itemId = SOURCE;
     renderWithIntl(<NewItem />);
     expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('GitHub');
+    // Nothing is changed yet, so there is nothing to save.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await userEvent.setup().type(screen.getByLabelText('Name', { exact: true }), ' work');
     await save();
     await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
     expect(state.save.mock.calls[0]?.[0]).toMatchObject({ existing: state.item });
@@ -258,6 +261,7 @@ describe('Edit', () => {
     });
     state.save.mockRejectedValueOnce(staleError).mockRejectedValueOnce(staleError);
     const { rerender } = renderWithIntl(<NewItem />);
+    await userEvent.setup().type(screen.getByLabelText('Name', { exact: true }), ' mine');
     await save();
     await waitFor(() => expect(state.save).toHaveBeenCalledTimes(1));
     expect(state.save.mock.calls[0]?.[0].existing?.revision).toBe(4);

@@ -72,7 +72,31 @@ const LABELS: Record<string, MessageId> = {
   rate_register_per_hour: 'admin.settings.key.rate_register_per_hour',
   security_contact: 'admin.settings.key.security_contact',
   security_encryption: 'admin.settings.key.security_encryption',
+  space_chain_external_changes: 'admin.settings.key.space_chain_external_changes',
   federation_promotion: 'admin.settings.key.federation_promotion',
+};
+
+/** The words for each choice of a choice setting, by setting and value; a value without any shows as the server sends it. */
+const CHOICE_LABELS: Record<string, Record<string, MessageId>> = {
+  smtp_security: {
+    starttls: 'admin.settings.choice.smtp_security.starttls',
+    force_tls: 'admin.settings.choice.smtp_security.force_tls',
+    off: 'admin.settings.choice.smtp_security.off',
+  },
+  backup_schedule: {
+    off: 'admin.settings.choice.backup_schedule.off',
+    nightly: 'admin.settings.choice.backup_schedule.nightly',
+    '6h': 'admin.settings.choice.backup_schedule.6h',
+  },
+  space_chain_external_changes: {
+    queue: 'admin.settings.choice.space_chain_external_changes.queue',
+    refuse: 'admin.settings.choice.space_chain_external_changes.refuse',
+    unchained: 'admin.settings.choice.space_chain_external_changes.unchained',
+  },
+  federation_promotion: {
+    hold: 'admin.settings.choice.federation_promotion.hold',
+    auto: 'admin.settings.choice.federation_promotion.auto',
+  },
 };
 
 /** The gray line under each switch's label: what turning it on or off does. */
@@ -139,7 +163,11 @@ function Field({
           value={value}
           onChange={onChange}
           hint={hint}
-          options={(setting.choices ?? []).map((choice) => ({ value: choice, label: choice }))}
+          disabled={setting.readOnly}
+          options={(setting.choices ?? []).map((choice) => {
+            const words = CHOICE_LABELS[setting.key]?.[choice];
+            return { value: choice, label: words ? t(words) : choice };
+          })}
         />
       );
     case 'secret':
@@ -211,11 +239,14 @@ function Group({
   group,
   settings,
   saved,
+  saving,
   onSave,
 }: {
   group: string;
   settings: AdminSetting[];
   saved: boolean;
+  /** This group's save is on its way: a second press would send the same changes again. */
+  saving: boolean;
   onSave: (changes: SettingChanges, group: string) => void;
 }) {
   const t = useT();
@@ -244,7 +275,7 @@ function Group({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (checked.ok && Object.keys(checked.changes).length > 0) onSave(checked.changes, group);
+          if (!saving && checked.ok && Object.keys(checked.changes).length > 0) onSave(checked.changes, group);
         }}
       >
         <div className="adm-g2">
@@ -265,7 +296,7 @@ function Group({
             <Button
               type="submit"
               variant="primary"
-              isDisabled={!dirty}
+              isDisabled={saving || !dirty}
               // Each group has its own Save: the name says which.
               aria-label={t('admin.settings.saveSection', { section: title })}
             >
@@ -317,6 +348,8 @@ export interface SettingsViewProps {
   onSave: (changes: SettingChanges, group: string) => void;
   /** The group that was just saved. */
   savedGroup?: string | undefined;
+  /** The group whose save is on its way, if any. */
+  savingGroup?: string | undefined;
   /** How many times each group has been saved: a save starts the group over, even when the
    *  server sends it back unchanged (a secret replaced by another). */
   saves?: Record<string, number> | undefined;
@@ -325,7 +358,7 @@ export interface SettingsViewProps {
   address?: ServerAddress | undefined;
 }
 
-export function SettingsView({ settings, onSave, savedGroup, saves, error, address }: SettingsViewProps) {
+export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves, error, address }: SettingsViewProps) {
   const t = useT();
   return (
     <>
@@ -338,6 +371,7 @@ export function SettingsView({ settings, onSave, savedGroup, saves, error, addre
           group={view.group}
           settings={view.settings}
           saved={savedGroup === view.group}
+          saving={savingGroup === view.group}
           onSave={onSave}
         />
       ))}
@@ -377,6 +411,7 @@ export default function Settings() {
           save.mutate({ changes, group });
         }}
         savedGroup={saved}
+        savingGroup={save.isPending ? save.variables?.group : undefined}
         saves={saves}
         error={save.error}
         address={address.data}

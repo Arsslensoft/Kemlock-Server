@@ -112,11 +112,20 @@ describe('device helpers', () => {
     expect(deviceMenu({ kind: 'kemlock-ios', trusted: true, current: false })).toEqual(['untrust', 'sign-out']);
     expect(deviceMenu({ kind: 'kemlock-android', trusted: false, current: false })).toEqual(['trust', 'sign-out']);
     expect(deviceMenu({ kind: 'kemlock-browser', trusted: false, current: false })).toEqual(['trust', 'sign-out']);
-    // Amethystora and Bitwarden: Sign out alone, trusted or not.
+    // Amethystora and Bitwarden that never used the Kemlock API: Sign out alone while not trusted.
     for (const kind of ['amethystora', 'bitwarden', 'other'] as const) {
       expect(deviceMenu({ kind, trusted: false, current: false })).toEqual(['sign-out']);
-      expect(deviceMenu({ kind, trusted: true, current: false })).toEqual(['sign-out']);
     }
+    // A trusted device of any kind can be taken off: the server keeps a copy for any device on the
+    // Kemlock API.
+    for (const kind of ['amethystora', 'bitwarden', 'other'] as const) {
+      expect(deviceMenu({ kind, trusted: true, current: false })).toEqual(['untrust', 'sign-out']);
+    }
+    // An app the server saw use the Kemlock API lists Trust this device, whatever its kind.
+    expect(deviceMenu({ kind: 'amethystora', trusted: false, current: false, lastKemlockUseAt: '2026-01-01T00:00:00Z' })).toEqual([
+      'trust',
+      'sign-out',
+    ]);
   });
 
   it('list the other devices, newest sync first', () => {
@@ -390,6 +399,39 @@ describe('DevicesView', () => {
     expect(within(row).getByText('Last sync 1 hour ago')).toBeInTheDocument();
   });
 
+  it('names the APIs a device used, not the ones its kind suggests', () => {
+    view({
+      others: [
+        device({
+          id: 'a1',
+          name: 'Amethystora on Kemlock',
+          kind: 'amethystora',
+          lastKemlockUseAt: '2026-11-22T09:01:00Z',
+        }),
+        device({
+          id: 'a2',
+          name: 'Amethystora on both',
+          kind: 'amethystora',
+          lastKemlockUseAt: '2026-11-22T09:01:00Z',
+          lastBitwardenUseAt: '2026-11-22T09:02:00Z',
+        }),
+        device({ id: 'a3', name: 'Amethystora, older server', kind: 'amethystora' }),
+      ],
+    });
+    const kemlock = screen.getByText('Amethystora on Kemlock').closest('.row') as HTMLElement;
+    expect(within(kemlock).getByText('Kemlock API')).toBeInTheDocument();
+    expect(within(kemlock).queryByText('Bitwarden API')).toBeNull();
+    const both = screen.getByText('Amethystora on both').closest('.row') as HTMLElement;
+    expect(within(both).getByText('Kemlock API')).toBeInTheDocument();
+    expect(within(both).getByText('Bitwarden API')).toBeInTheDocument();
+    const older = screen.getByText('Amethystora, older server').closest('.row') as HTMLElement;
+    expect(within(older).getByText('Bitwarden API')).toBeInTheDocument();
+    // The tile is Kemlock-coloured for a device on the Kemlock API, not for its kind.
+    expect(kemlock.querySelector('.tile')).not.toHaveClass('faint');
+    expect(both.querySelector('.tile')).not.toHaveClass('faint');
+    expect(older.querySelector('.tile')).toHaveClass('faint');
+  });
+
   it('names the extension "Kemlock for browsers" and the web vault apart from it', () => {
     view({
       others: [
@@ -432,7 +474,13 @@ describe('the header buttons', () => {
 
   it('sign everyone else out, and only while there is someone else', async () => {
     const props = view({ others: [device()] });
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Sign out everyone else' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Sign out everyone else' }));
+    // It asks first, and says how many it signs out.
+    expect(props.onSignOutOthers).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out every other device?' });
+    expect(within(dialog).getByText(/1 other device or app is signed out/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out everyone else' }));
     expect(props.onSignOutOthers).toHaveBeenCalled();
   });
 
@@ -645,6 +693,10 @@ describe('trust in the table', () => {
     const user = userEvent.setup();
     expect(await openMenu(user, 'Sam’s iPhone 16')).toEqual(['Stop trusting', 'Sign out']);
     await user.click(screen.getByRole('menuitem', { name: 'Stop trusting' }));
+    // Asked first: nothing is sent until the dialog is confirmed.
+    expect(props.onUntrustDevice).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Stop trusting Sam’s iPhone 16?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Stop trusting' }));
     expect(props.onUntrustDevice).toHaveBeenCalledWith(phone);
     expect(props.onSignOut).not.toHaveBeenCalled();
   });
@@ -690,6 +742,23 @@ describe('trust in the table', () => {
     await openMenu(user, 'Build server');
     await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
     expect(props.onSignOut).toHaveBeenCalledWith(expect.objectContaining({ id: 'b1' }));
+  });
+
+  it('lets a trusted Amethystora Vault be taken off, and offers the disabled Trust to one on the Kemlock API', async () => {
+    const props = view({
+      others: [
+        device({ id: 'a1', name: 'Workstation', kind: 'amethystora', trusted: true }),
+        device({ id: 'a2', name: 'Laptop', kind: 'amethystora', lastKemlockUseAt: '2026-11-22T09:01:00Z' }),
+      ],
+    });
+    const user = userEvent.setup();
+    expect(await openMenu(user, 'Workstation')).toEqual(['Stop trusting', 'Sign out']);
+    await user.click(screen.getByRole('menuitem', { name: 'Stop trusting' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop trusting' }));
+    expect(props.onUntrustDevice).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(await openMenu(user, 'Laptop')).toEqual(['Trust this device', 'Sign out']);
+    expect(screen.getByRole('menuitem', { name: 'Trust this device' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('shows a shield only by a device that holds a copy, whatever its kind', () => {

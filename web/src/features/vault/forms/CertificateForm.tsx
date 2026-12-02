@@ -156,7 +156,7 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
           {t('newItem.favorite')}
         </CheckField>
       </section>
-      <Actions pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
+      <Actions control={control} pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
     </form>
   );
 }

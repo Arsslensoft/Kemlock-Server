@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
@@ -96,6 +96,12 @@ describe('SsoView', () => {
     expect(saved.groupRules).toEqual([{ group: '', space: 's1aaaaaaaa', role: 'member', collections: [] }]);
   });
 
+  it('names a check box by its label alone and describes it by its hint', () => {
+    view();
+    const box = screen.getByRole('checkbox', { name: 'Only accept people whose email domain is verified here' });
+    expect(box).toHaveAccessibleDescription(/A domain is verified with a DNS record/);
+  });
+
   it('flips a sign-in option', async () => {
     const { onSave } = view();
     const user = userEvent.setup();
@@ -123,6 +129,10 @@ describe('SsoView', () => {
     expect(onVerifyDomain).toHaveBeenCalledWith('example.dev');
     expect(screen.queryByRole('button', { name: 'Check the DNS record of example.co' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove example.co' }));
+    // Nothing is removed until the dialog is confirmed.
+    expect(onRemoveDomain).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the claim on example.co?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
     expect(onRemoveDomain).toHaveBeenCalledWith('example.co');
     await user.type(screen.getByLabelText('Add a domain'), 'Example.org');
     await user.click(screen.getByRole('button', { name: 'Add' }));

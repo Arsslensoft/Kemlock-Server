@@ -4,12 +4,13 @@ import type { DeviceEntryDto, KeyCopyResponse } from '@/api/devices';
 import { useT } from '@/i18n';
 import { copyText } from '@/lib/clipboard';
 import { Button, IconButton } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
-import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp } from './devicesModel';
+import { type ApprovalRow, deviceKindLabelId, deviceApis, deviceMenu } from './devicesModel';
 import type { Described } from './errors';
 
 export interface DevicesViewProps {
@@ -204,6 +205,8 @@ export function DevicesView({
 }: DevicesViewProps) {
   const t = useT();
   const [connectOpen, setConnectOpen] = useState(false);
+  const [signingOutOthers, setSigningOutOthers] = useState(false);
+  const [untrusting, setUntrusting] = useState<DeviceEntryDto | null>(null);
   const ago = (seconds: number) => timeAgo(new Date(now.getTime() - seconds * 1000).toISOString(), now);
 
   const signOutItem = (label: string, onAction: () => void): RowMenuItem => ({
@@ -328,7 +331,11 @@ export function DevicesView({
               <Icon name="plus" />
               {t('devices.connect')}
             </Button>
-            <Button size="small" isDisabled={busy || !others || others.length === 0} onPress={onSignOutOthers}>
+            <Button
+              size="small"
+              isDisabled={busy || !others || others.length === 0}
+              onPress={() => setSigningOutOthers(true)}
+            >
               <Icon name="logout" />
               {t('devices.signOutOthers')}
             </Button>
@@ -370,7 +377,7 @@ export function DevicesView({
                     id: 'untrust',
                     label: t('devices.trust.stop'),
                     icon: <Icon name="shieldOff" />,
-                    onAction: () => onUntrustDevice(device),
+                    onAction: () => setUntrusting(device),
                   };
                 case 'trust':
                   // Only the device that holds the wrapping key can make its copy, so from here
@@ -388,7 +395,7 @@ export function DevicesView({
             });
             return (
               <div className="row" key={device.id}>
-                <Tile kemlock={isKemlockApp(device.kind)}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
+                <Tile kemlock={deviceApis(device).includes('kemlock')}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
                 <div className="grow">
                   <div>
                     {device.name}
@@ -401,9 +408,11 @@ export function DevicesView({
                       : t('devices.neverSynced')}
                   </div>
                 </div>
-                <span className={isKemlockApp(device.kind) ? 'tag ok' : 'tag'}>
-                  {t(isKemlockApp(device.kind) ? 'devices.api.kemlock' : 'devices.api.bitwarden')}
-                </span>
+                {deviceApis(device).map((api) => (
+                  <span key={api} className={api === 'kemlock' ? 'tag ok' : 'tag'}>
+                    {t(api === 'kemlock' ? 'devices.api.kemlock' : 'devices.api.bitwarden')}
+                  </span>
+                ))}
                 <RowMenu
                   label={t('devices.actionsFor', { name: device.name })}
                   items={items}
@@ -415,6 +424,36 @@ export function DevicesView({
           })
         )}
       </section>
+
+      <ConfirmDialog
+        isOpen={signingOutOthers}
+        onOpenChange={setSigningOutOthers}
+        title={t('devices.signOutOthers.title')}
+        confirmLabel={t('devices.signOutOthers')}
+        onConfirm={() => {
+          setSigningOutOthers(false);
+          onSignOutOthers();
+        }}
+      >
+        <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+      </ConfirmDialog>
+
+      {/* Another device can't make its copy again from here, so taking it off is asked first. */}
+      <ConfirmDialog
+        isOpen={untrusting !== null}
+        onOpenChange={(open) => {
+          if (!open) setUntrusting(null);
+        }}
+        title={t('devices.trust.stop.title', { name: untrusting?.name ?? '' })}
+        confirmLabel={t('devices.trust.stop')}
+        onConfirm={() => {
+          const device = untrusting;
+          setUntrusting(null);
+          if (device) onUntrustDevice(device);
+        }}
+      >
+        <p>{t('devices.trust.stop.body', { name: untrusting?.name ?? '' })}</p>
+      </ConfirmDialog>
 
       <ConnectDialog
         address={address}

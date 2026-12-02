@@ -3,6 +3,7 @@ import type { EmergencyKind, GrantViewDto } from '@/api/emergency';
 import { useT } from '@/i18n';
 import type { Fingerprint } from '@/sharing/bundle';
 import { Button } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
@@ -56,11 +57,16 @@ export function EmergencyCard({
   const [email, setEmail] = useState('');
   const [kind, setKind] = useState<EmergencyKind>('view');
   const [wait, setWait] = useState('7');
+  // The contact whose Remove was pressed, until the dialog is answered.
+  const [removing, setRemoving] = useState<GrantViewDto | null>(null);
+
+  const waitDays = Number.parseInt(wait, 10);
+  // Invite waits for an address and a wait the server takes, so pressing it never does nothing.
+  const inviteReady = email.trim() !== '' && Number.isInteger(waitDays) && waitDays >= 1 && waitDays <= 90;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const waitDays = Number.parseInt(wait, 10);
-    if (email.trim() === '' || !Number.isInteger(waitDays) || waitDays < 1 || waitDays > 90) return;
+    if (!inviteReady) return;
     const done = await actions.invite({ email: email.trim(), kind, waitDays });
     if (done === false) return;
     setEmail('');
@@ -186,7 +192,7 @@ export function EmergencyCard({
                 variant="danger"
                 aria-label={t('emergency.removeFor', { name: grant.granteeEmail })}
                 isDisabled={busy}
-                onPress={() => actions.revoke(grant.id)}
+                onPress={() => setRemoving(view)}
               >
                 {t('emergency.remove')}
               </Button>
@@ -207,8 +213,8 @@ export function EmergencyCard({
               { value: 'takeover', label: t('emergency.kind.takeover') },
             ]}
           />
-          <TextInput label={t('emergency.wait')} type="number" value={wait} onChange={setWait} />
-          <Button type="submit" variant="primary" isDisabled={busy}>
+          <TextInput label={t('emergency.wait')} type="number" min={1} max={90} value={wait} onChange={setWait} />
+          <Button type="submit" variant="primary" isDisabled={busy || !inviteReady}>
             {t('emergency.invite')}
           </Button>
         </form>
@@ -272,6 +278,21 @@ export function EmergencyCard({
           })}
         </>
       ) : null}
+
+      <ConfirmDialog
+        isOpen={removing !== null}
+        onOpenChange={(open) => {
+          if (!open) setRemoving(null);
+        }}
+        title={t('emergency.remove.title', { name: removing?.grant.granteeEmail ?? '' })}
+        confirmLabel={t('emergency.remove')}
+        onConfirm={() => {
+          if (removing) actions.revoke(removing.grant.id);
+          setRemoving(null);
+        }}
+      >
+        <p>{t('emergency.remove.body', { name: removing?.grant.granteeEmail ?? '' })}</p>
+      </ConfirmDialog>
 
       {released ? (
         <div className="panel-body">

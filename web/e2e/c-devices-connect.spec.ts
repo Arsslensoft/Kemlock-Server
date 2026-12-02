@@ -148,6 +148,7 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   // Stop trusting the phone: the server is asked for that device, and the shield goes.
   await page.getByRole('button', { name: "Actions for Sam's iPhone 16" }).click();
   await page.getByRole('menuitem', { name: 'Stop trusting' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop trusting' }).click();
   await expect(shield).toHaveCount(0);
   expect(untrusted).toEqual([PHONE]);
 

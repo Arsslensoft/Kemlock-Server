@@ -166,7 +166,8 @@ export function FieldsView({ definitions, onSave, onDelete, onAllowOwn, onReset,
       {error && !open ? <ErrorNotice error={error} /> : null}
 
       <section className="card" aria-label={t('admin.fields')}>
-        <div className="table-wrap">
+        {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
+        <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fields') })} tabIndex={0}>
           <table className="tbl">
             <thead>
               <tr>

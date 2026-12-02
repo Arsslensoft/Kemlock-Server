@@ -332,7 +332,7 @@ test('the admin console: users, events, SSO, settings, migration and federation'
   // Server settings: one group at a time, checked before it is sent.
   await page.getByRole('link', { name: 'Server settings' }).click();
   await expect(page.getByRole('heading', { name: 'Server settings', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Security contact' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible();
   await expect(page.getByLabel(/Who to tell about a problem with this server/)).toBeVisible();
   await expectAccessible(page);
   await page.getByLabel('SMTP port', { exact: true }).fill('70000');

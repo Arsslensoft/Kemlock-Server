@@ -69,7 +69,7 @@ function CollectionsCard({
           const title = collection.title ?? t('space.collection.locked');
           const parentTitle = detail.collections.find((c) => c.id === collection.parent)?.title;
           return (
-            <div className="row" key={collection.id}>
+            <div className={renaming?.id === collection.id ? 'row editing' : 'row'} key={collection.id}>
               <div className="grow">
                 {renaming?.id === collection.id ? (
                   <TextInput
@@ -80,7 +80,7 @@ function CollectionsCard({
                 ) : (
                   <div>{title}</div>
                 )}
-                {parentTitle ? (
+                {parentTitle && renaming?.id !== collection.id ? (
                   <div className="hint">{t('space.collections.inside', { name: parentTitle })}</div>
                 ) : null}
               </div>
@@ -145,7 +145,7 @@ function CollectionsCard({
               })),
             ]}
           />
-          <Button type="submit" variant="primary" isDisabled={busy}>
+          <Button type="submit" variant="primary" isDisabled={busy || name.trim() === ''}>
             {t('space.collections.add')}
           </Button>
         </form>
@@ -277,7 +277,7 @@ function GroupsCard({
             onChange={setChosen}
           />
           <div className="actions">
-            <Button type="submit" variant="primary" isDisabled={busy}>
+            <Button type="submit" variant="primary" isDisabled={busy || name.trim() === ''}>
               {t('space.groups.add')}
             </Button>
           </div>

@@ -51,8 +51,20 @@
 .adm-invite {
   display: flex;
   gap: 8px;
-  align-items: flex-end;
+  /* From the top, not the bottom: the email's error shows under the input and would pull the
+     button down to it. The button is pushed down by the label's height and gap instead. */
+  align-items: flex-start;
   flex-wrap: wrap;
+}
+.adm-invite > .btn {
+  /* A 13px label at the body's 1.5 line height, and the field's 6px gap. */
+  margin-top: calc(13px * 1.5 + 6px);
+}
+/* Narrow, the button wraps under the field and needs no room for a label. */
+@media (max-width: 640px) {
+  .adm-invite > .btn {
+    margin-top: 0;
+  }
 }
 .adm-invite .field {
   min-width: 260px;
@@ -114,6 +126,16 @@
   border-radius: 9px;
   background: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn-text);
+}
+
+/* A card's buttons sit at the right and are as wide as their words; the shared rule stretches them
+   to fill the row, which suits a page's own actions but not a Save under a short form. */
+.adm-pad .actions:not(.adm-pad .stack > .actions) {
+  justify-content: flex-end;
+}
+.adm-pad .actions > .btn,
+.adm-pad .actions > .btn.p {
+  flex: none;
 }
 
 /* The Custom fields form: a column, its buttons at the right and as wide as their words. */

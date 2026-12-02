@@ -3,6 +3,7 @@ import { Fragment, useState } from 'react';
 import { type AddressChange, type FedVault, type FederationOverview, type KeyRotation, type Peer, type PeerState, isCopyFromAnotherServer } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { admin } from './client';
 import { clock, dateTime, bytes, relative, shortId, span } from './format';
@@ -106,6 +107,8 @@ export function FederationView({
   const { self, peers, vaults, consistency } = overview;
   const [promoting, setPromoting] = useState<string | null>(null);
   const [down, setDown] = useState(false);
+  // The contested peer whose Unpair was pressed, until the dialog is answered.
+  const [unpairing, setUnpairing] = useState<Peer | null>(null);
   const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
   const stateOf = (id: string): PeerState =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
@@ -148,7 +151,8 @@ export function FederationView({
           </Button>
         </div>
         <p className="hint adm-pad">{t('admin.fed.peersHint')}</p>
-        <div className="table-wrap">
+        {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
+        <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.peers') })} tabIndex={0}>
           <table className="tbl">
             <thead>
               <tr>
@@ -304,7 +308,8 @@ export function FederationView({
           <h2 id="h-vaults">{t('admin.fed.vaults')}</h2>
         </div>
         <p className="hint adm-pad">{t('admin.fed.vaultsHint')}</p>
-        <div className="table-wrap">
+        {/* It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1). */}
+        <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.fed.vaults') })} tabIndex={0}>
           <table className="tbl">
             <thead>
               <tr>
@@ -546,7 +551,7 @@ export function FederationView({
                         variant="danger"
                         isDisabled={busy}
                         aria-label={t('admin.fed.contested.unpair.of', { peer: peer.name })}
-                        onPress={() => onUnpair(peer)}
+                        onPress={() => setUnpairing(peer)}
                       >
                         {t('admin.fed.contested.unpair')}
                       </Button>
@@ -683,6 +688,20 @@ export function FederationView({
           </div>
         </section>
       </div>
+      <ConfirmDialog
+        isOpen={unpairing !== null}
+        onOpenChange={(open) => {
+          if (!open) setUnpairing(null);
+        }}
+        title={t('admin.fed.contested.unpair.title', { peer: unpairing?.name ?? '' })}
+        confirmLabel={t('admin.fed.contested.unpair')}
+        onConfirm={() => {
+          if (unpairing && onUnpair) onUnpair(unpairing);
+          setUnpairing(null);
+        }}
+      >
+        <p>{t('admin.fed.contested.unpair.body', { peer: unpairing?.name ?? '' })}</p>
+      </ConfirmDialog>
     </>
   );
 }

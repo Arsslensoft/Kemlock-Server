@@ -109,7 +109,7 @@ export function SpaceListView({
             </Notice>
           ) : null}
           <div className="actions">
-            <Button type="submit" variant="primary" isDisabled={creating}>
+            <Button type="submit" variant="primary" isDisabled={creating || name.trim() === '' || first.trim() === ''}>
               {t('space.new.submit')}
             </Button>
           </div>

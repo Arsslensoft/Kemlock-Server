@@ -288,7 +288,7 @@ export function CardForm({ initial, onSubmit, onCancel, pending, error, submitLa
           {t('newItem.favorite')}
         </CheckField>
       </section>
-      <Actions pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
+      <Actions control={control} pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
     </form>
   );
 }

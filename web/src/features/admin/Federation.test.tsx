@@ -46,7 +46,7 @@ describe('FederationView', () => {
     view();
     expect(await screen.findByText('words-of-AQIDBA')).toBeInTheDocument();
     expect(screen.getByText('words-of-BQYHCA')).toBeInTheDocument();
-    expect(screen.getByText('Run by Example Co IT, another organisation')).toBeInTheDocument();
+    expect(screen.getByText('Run by Example Co IT, another organization')).toBeInTheDocument();
     expect(screen.getAllByText('Run by you')).toHaveLength(2);
   });
 
@@ -296,7 +296,18 @@ describe('FederationView', () => {
     await user.click(card.getByRole('button', { name: 'Keep trusting Office server' }));
     expect(onClearContest).toHaveBeenCalledWith(expect.objectContaining({ serverId: contested.serverId }));
     await user.click(card.getByRole('button', { name: 'Unpair Office server to pair it again with a new code' }));
+    // Nothing is unpaired until the dialog is confirmed.
+    expect(onUnpair).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Unpair Office server?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
     expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ serverId: contested.serverId }));
+  });
+
+  it('lets the keyboard reach the tables that scroll sideways', () => {
+    view();
+    for (const name of ['Servers in this federation, table', 'Vaults on this server, table']) {
+      expect(screen.getByRole('region', { name })).toHaveAttribute('tabindex', '0');
+    }
   });
 
   it('shows no contested card when no server is contested', () => {

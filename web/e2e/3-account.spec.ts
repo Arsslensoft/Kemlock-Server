@@ -114,6 +114,7 @@ test('account security, spaces and devices & apps', async ({ page }) => {
   await expect(page.getByText('Invited', { exact: true })).toBeVisible();
   await expectAccessible(page);
   await page.getByRole('button', { name: 'Remove jordan@example.co' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.getByText('You have named no contact.')).toBeVisible();
 
   // Spaces: none yet. Making one seals its keys in this browser's worker and opens the new space.

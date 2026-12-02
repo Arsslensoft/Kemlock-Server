@@ -164,7 +164,7 @@ export function ContactForm({ initial, onSubmit, onCancel, pending, error, submi
           {t('newItem.favorite')}
         </CheckField>
       </section>
-      <Actions pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
+      <Actions control={control} pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
     </form>
   );
 }

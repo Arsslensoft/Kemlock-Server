@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AdminSpace, GroupRole, GroupRule, SsoConfig, SsoUpdate, VerifiedDomain } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { admin } from './client';
@@ -104,6 +105,8 @@ export function SsoView({
   const [form, setForm] = useState<SsoForm>(() => formFrom(config));
   const [tried, setTried] = useState(false);
   const [domain, setDomain] = useState('');
+  // The claim whose Remove was pressed, until the dialog is answered.
+  const [removing, setRemoving] = useState<string | null>(null);
   const saved0 = formFrom(config);
   const dirty = JSON.stringify(form) !== JSON.stringify(saved0);
   // Checked as it is typed: a field that changed shows its error at once, and every field does
@@ -287,7 +290,8 @@ export function SsoView({
             {form.groupRules.length === 0 ? (
               <p className="empty">{t('admin.sso.noRules')}</p>
             ) : (
-              <div className="table-wrap">
+              // It scrolls sideways when narrow, so the keyboard can reach it (WCAG 2.1.1).
+              <div className="table-wrap" role="region" aria-label={t('admin.table.label', { name: t('admin.sso.map') })} tabIndex={0}>
                 <table className="tbl">
                   <thead>
                     <tr>
@@ -364,14 +368,14 @@ export function SsoView({
             <p className="hint adm-pad">{t('admin.sso.domainsHint')}</p>
             {domains.map((entry) => (
               <div className="row" key={entry.domain}>
-                <span className="grow">
-                  <span className="mono">{entry.domain}</span>
-                  <span className="hint">
+                <div className="grow">
+                  <div className="mono">{entry.domain}</div>
+                  <div className="hint">
                     {entry.verified
                       ? t('admin.sso.domain.verified')
                       : t('admin.sso.domain.addTxt', { txt: entry.txtValue })}
-                  </span>
-                </span>
+                  </div>
+                </div>
                 {entry.verified ? null : (
                   <Button
                     size="small"
@@ -384,7 +388,7 @@ export function SsoView({
                 <Button
                   size="small"
                   aria-label={t('admin.sso.domain.remove', { domain: entry.domain })}
-                  onPress={() => onRemoveDomain(entry.domain)}
+                  onPress={() => setRemoving(entry.domain)}
                 >
                   {t('admin.remove')}
                 </Button>
@@ -405,6 +409,21 @@ export function SsoView({
               </div>
             </div>
           </section>
+
+          <ConfirmDialog
+            isOpen={removing !== null}
+            onOpenChange={(open) => {
+              if (!open) setRemoving(null);
+            }}
+            title={t('admin.sso.domain.remove.title', { domain: removing ?? '' })}
+            confirmLabel={t('admin.remove')}
+            onConfirm={() => {
+              if (removing !== null) onRemoveDomain(removing);
+              setRemoving(null);
+            }}
+          >
+            <p>{t('admin.sso.domain.remove.body', { domain: removing ?? '' })}</p>
+          </ConfirmDialog>
 
           <section className="card" aria-labelledby="h-after">
             <div className="adm-head">

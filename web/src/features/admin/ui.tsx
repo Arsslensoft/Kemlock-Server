@@ -122,15 +122,16 @@ export function TextBox({
   return (
     <div className="field" data-invalid={error ? true : undefined}>
       <label htmlFor={id}>{label}</label>
+      <div className={suffix ? 'with-suffix' : 'contents'}>
+        {type === 'password' ? <PasswordInput {...input} /> : <input type={type} {...input} />}
+        {suffix ? <span className="unit">{suffix}</span> : null}
+      </div>
+      {/* Under the input, as in every other field, so inputs side by side stay level. */}
       {hint ? (
         <span className="hint" id={`${id}-h`}>
           {hint}
         </span>
       ) : null}
-      <div className={suffix ? 'with-suffix' : 'contents'}>
-        {type === 'password' ? <PasswordInput {...input} /> : <input type={type} {...input} />}
-        {suffix ? <span className="unit">{suffix}</span> : null}
-      </div>
       {error ? (
         <span className="field-error" id={`${id}-e`}>
           {t(error, errorValues)}
@@ -146,25 +147,23 @@ export function SelectBox({
   onChange,
   options,
   hint,
+  disabled,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: Array<{ value: string; label: string }>;
   hint?: ReactNode;
+  disabled?: boolean;
 }) {
   const id = useId();
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      {hint ? (
-        <span className="hint" id={`${id}-h`}>
-          {hint}
-        </span>
-      ) : null}
       <select
         id={id}
         value={value}
+        disabled={disabled}
         aria-describedby={hint ? `${id}-h` : undefined}
         onChange={(event) => onChange(event.target.value)}
       >
@@ -174,6 +173,11 @@ export function SelectBox({
           </option>
         ))}
       </select>
+      {hint ? (
+        <span className="hint" id={`${id}-h`}>
+          {hint}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -228,14 +232,30 @@ export function CheckBox({
   onChange: (value: boolean) => void;
   disabled?: boolean;
 }) {
+  const labelId = useId();
+  const hintId = useId();
   return (
-    <Checkbox className="check" isSelected={checked} onChange={onChange} isDisabled={disabled}>
+    <Checkbox
+      className="check"
+      isSelected={checked}
+      onChange={onChange}
+      isDisabled={disabled}
+      // The name is the label alone; the hint is the description.
+      aria-labelledby={labelId}
+      aria-describedby={hint ? hintId : undefined}
+    >
       <span className="box">
         <Icon name="check" />
       </span>
       <span>
-        <span className="t">{label}</span>
-        {hint ? <span className="hint">{hint}</span> : null}
+        <span className="t" id={labelId}>
+          {label}
+        </span>
+        {hint ? (
+          <span className="hint" id={hintId}>
+            {hint}
+          </span>
+        ) : null}
       </span>
     </Checkbox>
   );

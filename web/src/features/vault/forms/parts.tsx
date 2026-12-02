@@ -2,6 +2,8 @@
 // own entries (kemlock-core `OtpAccount`, `BackupService`, `PaymentCard`, `Identity`): the item's
 // plaintext is the entry's JSON, so the keys here are the app's (`note`, `pinned`, `addedAt`),
 // not the login's. Keys the form doesn't own stay, because `saveItem` merges over `existing.data`.
+import { createContext, useContext } from 'react';
+import { type Control, type FieldValues, useFormState } from 'react-hook-form';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
@@ -20,14 +22,24 @@ export interface FormProps<T> {
   submitLabel: string;
 }
 
-/** Cancel and Save, normal size, at the right. */
-export function Actions({
+/**
+ * Whether the form edits an item that already exists, so Save has nothing to send until something
+ * changes. A new item, and a copy, can be saved as they open. `KindForm` sets it; a form rendered
+ * alone is not one.
+ */
+export const ChangeRequired = createContext(false);
+
+/** Cancel and Save, normal size, at the right. Save waits for a change when an existing item is edited. */
+export function Actions<T extends FieldValues>({
+  control,
   pending,
   onCancel,
   submitLabel,
   error,
-}: Pick<FormProps<unknown>, 'pending' | 'onCancel' | 'submitLabel' | 'error'>) {
+}: Pick<FormProps<unknown>, 'pending' | 'onCancel' | 'submitLabel' | 'error'> & { control: Control<T> }) {
   const t = useT();
+  const changeRequired = useContext(ChangeRequired);
+  const { isDirty } = useFormState({ control });
   return (
     <>
       {error ? (
@@ -37,7 +49,7 @@ export function Actions({
       ) : null}
       <div className="form-actions">
         <Button onPress={onCancel}>{t('action.cancel')}</Button>
-        <Button type="submit" variant="primary" isDisabled={pending}>
+        <Button type="submit" variant="primary" isDisabled={pending || (changeRequired && !isDirty)}>
           {submitLabel}
         </Button>
       </div>

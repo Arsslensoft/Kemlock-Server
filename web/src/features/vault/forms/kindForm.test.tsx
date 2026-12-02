@@ -61,6 +61,25 @@ describe('a form opened from a copy', () => {
   });
 });
 
+describe('Save of a form', () => {
+  it('waits for a change when an existing item is edited, and goes back to waiting when it is undone', async () => {
+    const note = item(LOGIN, 'note', { name: 'Plan', text: 't' });
+    const { onSubmit, user } = setup({ kind: 'note', item: note, existing: note });
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    expect(saveButton).toBeDisabled();
+    await user.type(screen.getByLabelText('Name'), 'x');
+    expect(saveButton).toBeEnabled();
+    await user.type(screen.getByLabelText('Name'), '{Backspace}');
+    expect(saveButton).toBeDisabled();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('is ready as a new item opens', () => {
+    setup({ kind: 'note' });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+});
+
 describe('a form opened on a login that codes name', () => {
   it('shows each code that names it in linkedLoginId as linked, and hands them back as its links', async () => {
     const login = item(LOGIN, 'login', { name: 'GitHub', urls: ['https://github.com'] });
@@ -87,7 +106,11 @@ describe('a form opened on a login that codes name', () => {
       </FormEnvContext.Provider>,
     );
     expect(screen.getByRole('button', { name: 'Unlink GitHub (MFA code)' })).toBeInTheDocument();
-    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Save' }));
+    const user = userEvent.setup({ delay: null });
+    // An existing item has nothing to save until something changes.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Name'), ' work');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect((onSubmit.mock.calls[0]?.[0] as FormResult).links).toEqual([CODE]);
   });

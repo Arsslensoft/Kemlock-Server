@@ -45,7 +45,9 @@ describe('the settings form', () => {
     expect(groupsOf([promotion, ...SETTINGS]).map((g) => g.group).slice(-2)).toEqual(['security', 'federation']);
     view({ settings: [promotion] });
     const card = within(screen.getByRole('region', { name: 'Federation' }));
-    expect(card.getByLabelText(/hold it for you to accept or refuse/)).toHaveValue('hold');
+    expect(card.getByLabelText("When another server makes itself a vault's home")).toHaveValue('hold');
+    expect(card.getByRole('option', { name: 'Hold it for me to accept or refuse' })).toBeInTheDocument();
+    expect(card.getByRole('option', { name: 'Accept it at once' })).toBeInTheDocument();
     expect(errorOf(promotion, 'auto')).toBeUndefined();
     expect(errorOf(promotion, 'whenever')).toBe('admin.settings.error.choice');
   });
@@ -94,9 +96,40 @@ describe('the settings form', () => {
 describe('SettingsView', () => {
   it('shows a card for every group', () => {
     view();
-    for (const name of ['Email', 'Who can make an account', 'Files', 'Trash', 'Log retention', 'Rate limits', 'Security contact']) {
+    for (const name of ['Email', 'Who can make an account', 'Files', 'Trash', 'Log retention', 'Rate limits', 'Security']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     }
+  });
+
+  it('words each choice, and shows a value it has no words for as the server sends it', () => {
+    view({ settings: [...SETTINGS, setting({ key: 'backup_schedule', group: 'backups', kind: 'choice', choices: ['off', 'every_whim'], value: 'off' })] });
+    const security = within(screen.getByLabelText('SMTP security'));
+    expect(security.getAllByRole('option').map((option) => option.textContent)).toEqual(['STARTTLS', 'TLS', 'None']);
+    const schedule = within(screen.getByLabelText('Schedule'));
+    expect(schedule.getAllByRole('option').map((option) => option.textContent)).toEqual(['Off', 'every_whim']);
+  });
+
+  it('does not let a choice the environment sets be edited', () => {
+    const fixed = setting({ key: 'smtp_security', group: 'smtp', kind: 'choice', choices: ['starttls', 'off'], value: 'off', readOnly: true });
+    view({ settings: [fixed] });
+    expect(screen.getByLabelText('SMTP security')).toBeDisabled();
+  });
+
+  it('words the setting for changes from outside Kemlock apps', () => {
+    const chained = setting({
+      key: 'space_chain_external_changes',
+      group: 'security',
+      kind: 'choice',
+      choices: ['queue', 'refuse', 'unchained'],
+      value: 'queue',
+    });
+    view({ settings: [chained] });
+    const select = within(screen.getByLabelText('Member changes from outside Kemlock apps on a chained space'));
+    expect(select.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Keep for an Owner or Admin to sign',
+      'Refuse them',
+      'Refuse them, and hide chained spaces from those apps',
+    ]);
   });
 
   it('keeps secrets out of the page', () => {
@@ -108,7 +141,7 @@ describe('SettingsView', () => {
 
   it('shows what the environment sets, and does not let it be edited', () => {
     view();
-    const largest = screen.getByLabelText('Largest file, in MiB');
+    const largest = screen.getByLabelText('Largest file');
     expect(largest).toHaveValue(250);
     expect(largest).toBeDisabled();
     expect(screen.getByText(/Set by KEMLOCK_MAX_FILE_SIZE_MIB/)).toBeInTheDocument();
@@ -139,6 +172,17 @@ describe('SettingsView', () => {
     await user.type(screen.getByLabelText('SMTP password'), 'hunter2');
     await user.click(saveOf('Email'));
     expect(onSave).toHaveBeenLastCalledWith({ smtp_host: 'mail.example.org', smtp_password: 'hunter2' }, 'smtp');
+  });
+
+  it('holds Save of the group that is being saved, and only that one', async () => {
+    const { onSave } = view({ savingGroup: 'smtp' });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('SMTP server'), 'x');
+    expect(saveOf('Email')).toBeDisabled();
+    await user.click(screen.getByRole('switch', { name: 'Anyone may make an account' }));
+    expect(saveOf('Who can make an account')).toBeEnabled();
+    await user.type(screen.getByLabelText('SMTP server'), '{Enter}');
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it('flips a switch and saves it with its group', async () => {
@@ -303,6 +347,7 @@ describe('the hint under each switch', () => {
     );
     expect(relay).toHaveAccessibleDescription(/only an optional fallback for iPhones on a server with no Apple key/);
     expect(relay).toHaveAccessibleDescription(/never an item or an email/);
+    expect(relay).toHaveAccessibleDescription(/to leave the relay, use Turn off on the Overview's Push card/);
   });
 
   it("says what Bitwarden's relay is sent: ids and the kind of change, never contents", () => {

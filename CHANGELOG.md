@@ -10,6 +10,29 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-02
+
+Fixes UI and UX gaps in the web vault and admin console found after 0.1.7.
+
+### Fixed
+
+- Admin fields put their hint under the input, so inputs side by side stay level (the SMTP password
+  and the Bitwarden installation key no longer sit lower than their neighbours).
+- Devices & apps badges each device with the APIs the server saw it use, both when it used both:
+  Amethystora Vault, which signs in on the Kemlock API too, is no longer shown as "Bitwarden API".
+  A trusted device of any kind, Amethystora Vault included, can be taken off trust.
+- Server settings name their choices (STARTTLS, TLS, None; Nightly; ...) instead of showing raw
+  values, label the chained-space setting, lock an environment-set choice, hold Save while saving,
+  keep card buttons as wide as their words, and no longer describe themselves as Vaultwarden's.
+- The web vault asks before removing an emergency contact or an SSO domain, signing out every
+  other device, unpairing a server and taking another device off trust, and says what signing out
+  costs a trusted device.
+- Submit buttons that would do nothing (emergency invite, add collection or group, create space)
+  are disabled until the form is filled in, and an item edit's Save waits for a change.
+- Setup no longer shows a disabled "Send a test email" button.
+- Switches and checkboxes are named by their label only, with the hint as their description, and
+  admin tables scroll with the keyboard.
+
 ## [0.1.7] - 2026-11-30
 
 Closes the 2026-11-29 full-stack security audit findings across the backend and web vault (#54),
@@ -353,7 +376,9 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.7...v0.1.8
+[0.1.7]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.3...v0.1.4
