@@ -2,7 +2,7 @@
 
 use crate::convert::{corrupt, from_i64_u32, utc};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId, UserResilience};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
 
@@ -31,6 +31,9 @@ pub struct Model {
     pub security_stamp: Uuid,
     pub created_at: TimeDateTimeWithTimeZone,
     pub updated_at: TimeDateTimeWithTimeZone,
+    pub secret_key_version: i64,
+    pub opaque_epoch: i64,
+    pub allow_web_vault: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -95,10 +98,20 @@ impl Model {
             updated_at: self.updated_at,
         })
     }
+
+    pub(crate) fn resilience(&self) -> Result<UserResilience, StoreError> {
+        let sk_ver = u8::try_from(self.secret_key_version).map_err(|_| corrupt("secret key version"))?;
+        let epoch = from_i64_u32(self.opaque_epoch, "opaque epoch")?;
+        Ok(UserResilience {
+            secret_key_version: sk_ver,
+            opaque_epoch: epoch.max(1),
+            allow_web_vault: self.allow_web_vault,
+        })
+    }
 }
 
-/// Every column set, the id included: fit for an insert. An update drops the id with
-/// `ActiveModel { id: NotSet, ..active(user) }`.
+/// Every column set, the id included: fit for an insert. An update drops the id and resilience
+/// columns when leaving them untouched.
 pub(crate) fn active(user: &User) -> ActiveModel {
     ActiveModel {
         id: Set(user.id.0),
@@ -119,6 +132,9 @@ pub(crate) fn active(user: &User) -> ActiveModel {
         security_stamp: Set(user.security_stamp),
         created_at: Set(utc(user.created_at)),
         updated_at: Set(utc(user.updated_at)),
+        secret_key_version: Set(0),
+        opaque_epoch: Set(1),
+        allow_web_vault: Set(true),
     }
 }
 
@@ -167,6 +183,9 @@ mod tests {
             security_stamp: user.security_stamp,
             created_at: user.created_at,
             updated_at: user.updated_at,
+            secret_key_version: 0,
+            opaque_epoch: 1,
+            allow_web_vault: true,
         }
     }
 

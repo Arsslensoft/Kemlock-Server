@@ -205,7 +205,54 @@ where
         Ok(sealed) => tracing::info!(sealed, "API keys stored in clear are sealed now"),
         Err(e) => tracing::warn!(error = %e, "couldn't seal the API keys stored in clear"),
     }
-    let crypto = ServerCrypto::new(seal, opaque);
+    let crypto = {
+        use kemlock_app::ports::OpaqueEpochRepo;
+        use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus};
+        use std::collections::BTreeMap;
+
+        let stored = store
+            .list_opaque_epochs()
+            .await
+            .map_err(|e| RunError::Store(e.to_string()))?;
+        if stored.is_empty() {
+            let epoch1 = OpaqueEpoch {
+                epoch: 1,
+                status: OpaqueEpochStatus::Active,
+                created_at: time::OffsetDateTime::now_utc(),
+                retired_at: None,
+            };
+            let sealed_setup = crate::adapters::seal_opaque_epoch(&seal, 1, &opaque);
+            store
+                .put_opaque_epoch(&epoch1, &sealed_setup)
+                .await
+                .map_err(|e| RunError::Store(e.to_string()))?;
+            ServerCrypto::new(seal, opaque)
+        } else {
+            let mut active_epoch = 1u32;
+            let mut map = BTreeMap::new();
+            for (meta, sealed_setup) in stored {
+                if meta.status == OpaqueEpochStatus::Retired {
+                    continue;
+                }
+                let srv = crate::adapters::open_opaque_epoch(&seal, meta.epoch, &sealed_setup)
+                    .map_err(|_| {
+                        RunError::Config(format!(
+                            "opaque_epochs row {} could not be opened under server.key",
+                            meta.epoch
+                        ))
+                    })?;
+                if meta.status == OpaqueEpochStatus::Active {
+                    active_epoch = meta.epoch;
+                }
+                map.insert(meta.epoch, srv);
+            }
+            if map.is_empty() {
+                ServerCrypto::new(seal, opaque)
+            } else {
+                ServerCrypto::with_epochs(seal, active_epoch, map)
+            }
+        }
+    };
     // Secrets stored before they were sealed to their accounts are sealed again, bound, and the
     // old form then stops opening: it would let someone who can write the database keep a copy of
     // a secret sealed the old way and paste it into any row. The pass runs once and records it, so
@@ -311,6 +358,27 @@ where
         repo: store.clone(),
         env: api.crypto.clone(),
     }));
+    let env_bool = |name: &str| {
+        std::env::var(name).ok().and_then(|v| {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => Some(true),
+                "0" | "false" | "no" | "off" => Some(false),
+                _ => None,
+            }
+        })
+    };
+    if let Some(v) = env_bool("KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS") {
+        api.live.set_allow_compatible_signups(v);
+    }
+    if let Some(v) = env_bool("KEMLOCK_ALLOW_BW_PASSWORD_GRANT") {
+        api.live.set_allow_bitwarden_password_grant(v);
+    }
+    if let Some(v) = env_bool("KEMLOCK_REQUIRE_2SKD") {
+        api.live.set_require_2skd(v);
+    }
+    if let Some(v) = env_bool("KEMLOCK_ALLOW_WEB_VAULT") {
+        api.live.set_allow_web_vault(v);
+    }
 
     let (blobs, blob_settings) = files::open_blobs(&config.data_folder)?;
     // The move puts attachments and Send files in the file storage the Bitwarden API reads.
@@ -434,6 +502,7 @@ where
         .merge(account_routes)
         // The profile: name, master password and sign-in address.
         .merge(kemlock_api_kem::profile_router(api.clone(), store.clone()))
+        .merge(kemlock_api_kem::resilience_router(api.clone(), store.clone()))
         .merge(kemlock_api_kem::rotation_router(api.clone(), store.clone()))
         // /.well-known/security.txt, from the admin settings.
         .merge(crate::security_txt::router(

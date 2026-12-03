@@ -20,6 +20,9 @@ pub struct NewCredentials {
     pub upload: Vec<u8>,
     pub kdf: KdfParams,
     pub wrapped_root_key: Vec<u8>,
+    /// Optional `secretKeyVersion` (`0` or `1`); when `None`, preserves the account's current version.
+    /// Downgrading from `1` to `0` is refused.
+    pub secret_key_version: Option<u8>,
 }
 
 /// New credentials that passed the checks the server can make: the record, ready to store.
@@ -28,6 +31,7 @@ pub(super) struct Checked {
     pub(super) opaque_record: Vec<u8>,
     pub(super) kdf: KdfParams,
     pub(super) wrapped_root_key: Vec<u8>,
+    pub(super) secret_key_version: Option<u8>,
 }
 
 /// Checks what a client sent, without opening any of it. The settings must be exactly the
@@ -37,6 +41,11 @@ pub(super) fn check<P: PasswordAuth>(
     auth: &P,
     new: NewCredentials,
 ) -> Result<Checked, ProfileError> {
+    if let Some(ver) = new.secret_key_version
+        && ver > 1
+    {
+        return Err(AppError::Invalid("unknown secretKeyVersion").into());
+    }
     if !new.kdf.is_account_default() {
         return Err(
             AppError::Invalid("the KDF settings must be the defaults with a 16-byte salt").into(),
@@ -49,6 +58,7 @@ pub(super) fn check<P: PasswordAuth>(
         opaque_record: auth.registration_record(&new.upload)?,
         kdf: new.kdf,
         wrapped_root_key: new.wrapped_root_key,
+        secret_key_version: new.secret_key_version,
     })
 }
 
@@ -142,7 +152,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
                 (Some(email), credential)
             }
         };
-        let response = self.auth.registration_response(&credential, request)?;
+        let response =
+            self.auth
+                .registration_response_at(self.auth.active_epoch(), &credential, request)?;
         let ticket = Ticket {
             expires_at: (self.env.now() + self.config.challenge_ttl).unix_timestamp(),
             user,
@@ -176,6 +188,16 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         changeable_password(&account)?;
         self.open_for_password(&account, ticket, jkt)?;
         let checked = check(&self.auth, new)?;
+        let mut resilience = self.users.resilience(user).await?;
+        if let Some(target_ver) = checked.secret_key_version {
+            if target_ver < resilience.secret_key_version {
+                return Err(
+                    AppError::Invalid("cannot downgrade Secret Key version from 2SKD").into(),
+                );
+            }
+            resilience.secret_key_version = target_ver;
+        }
+        resilience.opaque_epoch = self.auth.active_epoch();
         let now = self.env.now();
         let after = User {
             opaque_record: Some(checked.opaque_record),
@@ -192,6 +214,7 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         if !self.repo.replace_credentials(&account, &after).await? {
             return Err(ProfileError::AccountChanged);
         }
+        self.users.set_resilience(user, resilience).await?;
         self.notices
             .send(Notice::PasswordChanged(PasswordChangedNotice {
                 to: after.email.clone(),

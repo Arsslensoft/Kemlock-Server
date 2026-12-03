@@ -18,7 +18,7 @@ use crate::sealed::{
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
 use crate::two_step::StepFilter;
-use kemlock_domain::{Device, Email, User, UserId};
+use kemlock_domain::{Device, DeviceKind, Email, User, UserId};
 use subtle::ConstantTimeEq;
 
 #[derive(Debug)]
@@ -122,9 +122,13 @@ where
             Err(_) => None,
         };
         let record = user.as_ref().and_then(|u| u.opaque_record.as_deref());
+        let epoch = match &user {
+            Some(u) => self.users.resilience(u.id).await?.opaque_epoch,
+            None => self.auth.active_epoch(),
+        };
         let (state, response) =
             self.auth
-                .login_start(credential.as_bytes(), record, &input.request)?;
+                .login_start_at(epoch, credential.as_bytes(), record, &input.request)?;
         let expires_at =
             (self.sessions.env.now() + self.sessions.config.challenge_ttl).unix_timestamp();
         let login_state = self.seal.seal(
@@ -180,6 +184,12 @@ where
         // Only now, with the password proved: the answer never tells a stranger which accounts
         // a space has locked to single sign-on.
         self.sso.check(&user, SignInMethod::Password).await?;
+        if input.device.kind == DeviceKind::KemlockWeb {
+            let resilience = self.users.resilience(user.id).await?;
+            if !self.sessions.config.allow_web_vault || !resilience.allow_web_vault {
+                return Err(AppError::WebVaultDisabled);
+            }
+        }
 
         // Any method that is on makes a second step, even one this server can't answer (email with
         // no mailer, say): the list then comes out empty, and the recovery code is the way in.
@@ -246,7 +256,27 @@ where
         if !challenge.via_sso {
             self.sso.check(&user, SignInMethod::Password).await?;
         }
+        if challenge.device_kind == DeviceKind::KemlockWeb {
+            let resilience = self.users.resilience(user.id).await?;
+            if !self.sessions.config.allow_web_vault || !resilience.allow_web_vault {
+                return Err(AppError::WebVaultDisabled);
+            }
+        }
         Ok(())
+    }
+
+    /// Returns `Some(active_epoch)` when `user` has an OPAQUE record registered under an older
+    /// OPRF epoch than the server's active epoch, prompting lazy client re-registration.
+    pub async fn needed_opaque_rekey(&self, user: UserId) -> Result<Option<u32>, AppError> {
+        let Some(account) = self.users.by_id(user).await? else {
+            return Ok(None);
+        };
+        if account.opaque_record.is_none() {
+            return Ok(None);
+        }
+        let resilience = self.users.resilience(user).await?;
+        let active = self.auth.active_epoch();
+        Ok((resilience.opaque_epoch != active).then_some(active))
     }
 
     fn open_challenge(&self, challenge: &[u8]) -> Result<Challenge, AppError> {
@@ -288,6 +318,12 @@ where
             SignInMethod::Password
         };
         self.sso.check(&user, first_step).await?;
+        if challenge.device_kind == DeviceKind::KemlockWeb {
+            let resilience = self.users.resilience(user.id).await?;
+            if !self.sessions.config.allow_web_vault || !resilience.allow_web_vault {
+                return Err(AppError::WebVaultDisabled);
+            }
+        }
         let factor = self
             .two_factor
             .list(user.id)

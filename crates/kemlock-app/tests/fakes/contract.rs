@@ -50,6 +50,10 @@ impl FakeStore {
     pub(crate) fn bw_account_of(&self, user: UserId) -> Option<BwAccount> {
         self.contract.lock().bw.get(&user).cloned()
     }
+
+    pub(crate) fn remove_bw_account(&self, user: UserId) {
+        self.contract.lock().bw.remove(&user);
+    }
 }
 
 impl ManifestRepo for FakeStore {

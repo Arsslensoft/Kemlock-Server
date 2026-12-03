@@ -262,6 +262,7 @@ where
             sealed_private_keys: input.sealed_private_keys.clone(),
             wrapped_root_key: input.wrapped_root_key.clone(),
             setup_grant: None,
+            secret_key_version: 0,
         })?;
         let record = self.auth.registration_record(&input.upload)?;
         // Last, so an upload that is refused spends nothing: the recovery code removes every

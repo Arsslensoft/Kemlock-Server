@@ -243,6 +243,10 @@ impl KdfDto {
 #[serde(rename_all = "camelCase")]
 pub struct PreloginResponse {
     pub kdf: KdfDto,
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    pub secret_key_version: u8,
+    /// Server OPRF epoch (`opaque_epochs.epoch`).
+    pub opaque_epoch: u32,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -299,6 +303,9 @@ pub struct RegisterFinishRequest {
     pub setup_grant: Option<String>,
     /// The invitation token sent with `register/start`; it is consumed once the account exists.
     pub invite_token: Option<String>,
+    /// `0` = `v1` password-only (default), `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    #[serde(default)]
+    pub secret_key_version: u8,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -423,6 +430,10 @@ pub struct SignInResponse {
     pub challenge: Option<String>,
     /// With `two_factor_required`: the account's methods, such as `"totp"`.
     pub methods: Option<Vec<String>>,
+    /// Present when the account's `opaque_record` was registered under an older OPRF epoch than
+    /// the server's active epoch, prompting background re-registration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rekey_opaque_epoch: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

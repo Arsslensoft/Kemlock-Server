@@ -18,7 +18,7 @@
 //! Rows travel as they are stored; the backup never opens or seals a secret. What the tables hold:
 //!
 //! - **Sealed under `server.key`** (restoring needs the same key, which a backup never carries):
-//!   `two_factor.sealed_secret`, `two_factor_recovery.sealed_code`,
+//!   `opaque_epochs.sealed_seed`, `two_factor.sealed_secret`, `two_factor_recovery.sealed_code`,
 //!   `sso_settings.sealed_client_secret`,
 //!   `bw_accounts.api_key` (`sealed:` and the sealed value; a plain one, from an older database,
 //!   is sealed at start-up, or when it is read before then),
@@ -49,7 +49,8 @@ use crate::tables::{
     bw_attachments, bw_devices, bw_docs, bw_tries, bw_user_key_ids, changes, custom_fields,
     dedup_owners, device_api_use, device_key_copies, devices, duplicate_dismissals, email_changes,
     email_confirmations, emergency_access, events, federation, federation_insight, federation_keys,
-    federation_logs, federation_wiring, item_tags, items, passkeys, pending_erasures, policies,
+    federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
+    pending_erasures, policies,
     push_tokens, recovery_kits, refresh_tokens, revoked_families, rotation_previous_keys,
     rotation_staged_items, second_step_attempts, sends, server_meta, settings, sign_in_log,
     signed_manifests, signed_writes, step_up_attempts, sync_horizon, two_factor,
@@ -210,6 +211,7 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         sso::settings::Entity,
         sso::domains::Entity,
         server_meta::Entity,
+        opaque_epochs::Entity,
         settings::Entity,
         custom_fields::Entity,
         events::Entity,

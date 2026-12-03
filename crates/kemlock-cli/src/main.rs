@@ -5,6 +5,7 @@
 
 mod backup_cmd;
 mod import_vaultwarden;
+mod opaque_epoch_cmd;
 
 use kemlock_server::Config;
 use kemlock_server::healthcheck::healthy;
@@ -39,6 +40,8 @@ commands:
                  compare row counts and file hashes with the archive's manifest
   restore --pre-migration <version> --yes
                  put back the SQLite copy made before the upgrade to that version
+  opaque-epoch <list | rotate | purge <epoch> --yes>
+                 inspect, rotate or purge server OPRF epochs (zero-downtime lazy re-keying)
   help           show this text
 
 The commands read the server's configuration: DATABASE_URL, DATA_FOLDER, ROCKET_PORT and the
@@ -60,6 +63,7 @@ enum Command {
     ImportVaultwarden(import_vaultwarden::ImportArgs),
     Backup(backup_cmd::BackupArgs),
     Restore(backup_cmd::RestoreArgs),
+    OpaqueEpoch(opaque_epoch_cmd::OpaqueEpochArgs),
     Help,
 }
 
@@ -101,6 +105,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         }
         "backup" => backup_cmd::parse_backup(rest).map(Command::Backup),
         "restore" => backup_cmd::parse_restore(rest).map(Command::Restore),
+        "opaque-epoch" => opaque_epoch_cmd::parse_args(rest).map(Command::OpaqueEpoch),
         other => Err(format!("unknown command {other:?}")),
     }
 }
@@ -271,6 +276,7 @@ async fn main() -> ExitCode {
         Command::Restore(args) => {
             ExitCode::from(backup_cmd::run_restore_command(&config, args).await)
         }
+        Command::OpaqueEpoch(args) => ExitCode::from(opaque_epoch_cmd::run(&config, args).await),
         Command::Help | Command::ImportVaultwarden(_) => ExitCode::SUCCESS,
     }
 }

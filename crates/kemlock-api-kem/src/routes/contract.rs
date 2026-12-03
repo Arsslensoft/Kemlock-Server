@@ -372,6 +372,13 @@ where
         proof: Proof,
         body: Body,
     ) -> Result<Json<BitwardenStartResponse>, Problem> {
+        if !api.live.allow_bitwarden_password_grant() {
+            return Err(Problem::new(
+                StatusCode::FORBIDDEN,
+                "bitwarden-grant-disabled",
+                "Bitwarden password authentication is disabled on this server",
+            ));
+        }
         let request: BitwardenStartRequest = body.json()?;
         if request.email.len() > Email::MAX_LEN {
             return Err(Problem::bad_request("the email is too long"));

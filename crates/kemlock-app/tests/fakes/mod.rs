@@ -93,6 +93,8 @@ struct StoreInner {
     unconfirmed: HashMap<UserId, ([u8; 32], OffsetDateTime, OffsetDateTime)>,
     /// The `settings` table.
     settings: std::collections::BTreeMap<String, String>,
+    /// Per-account post-breach resilience metadata (`UserResilience`).
+    resilience: HashMap<UserId, kemlock_domain::UserResilience>,
 }
 
 #[derive(Clone)]
@@ -435,6 +437,50 @@ impl UserRepo for FakeStore {
             g.unconfirmed.remove(&id);
         }
         Ok(found)
+    }
+
+    async fn resilience(&self, id: UserId) -> Result<kemlock_domain::UserResilience, StoreError> {
+        Ok(self
+            .lock()
+            .resilience
+            .get(&id)
+            .copied()
+            .unwrap_or_default())
+    }
+
+    async fn set_resilience(
+        &self,
+        id: UserId,
+        resilience: kemlock_domain::UserResilience,
+    ) -> Result<(), StoreError> {
+        self.lock().resilience.insert(id, resilience);
+        Ok(())
+    }
+
+    async fn upgrade_to_kemlock_only(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: kemlock_domain::UserResilience,
+    ) -> Result<bool, StoreError> {
+        let ok = {
+            let mut g = self.lock();
+            match g.users.get_mut(&before.id) {
+                Some(cur)
+                    if cur.updated_at == before.updated_at
+                        && cur.security_stamp == before.security_stamp =>
+                {
+                    *cur = after.clone();
+                    g.resilience.insert(after.id, resilience);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if ok {
+            self.remove_bw_account(before.id);
+        }
+        Ok(ok)
     }
 }
 
@@ -926,21 +972,49 @@ impl SecretSeal for FakeSeal {
 }
 
 #[derive(Clone)]
-pub(crate) struct FakePassword(Arc<OpaqueServer>);
+pub(crate) struct FakePassword(Arc<Mutex<(u32, std::collections::BTreeMap<u32, Arc<OpaqueServer>>)>>);
 
 impl FakePassword {
     pub(crate) fn new() -> Self {
-        FakePassword(Arc::new(OpaqueServer::generate()))
+        let mut map = std::collections::BTreeMap::new();
+        map.insert(1, Arc::new(OpaqueServer::generate()));
+        FakePassword(Arc::new(Mutex::new((1, map))))
+    }
+
+    pub(crate) fn rotate_epoch(&self) -> u32 {
+        let mut g = self.0.lock().expect("the password lock");
+        let next = g.0 + 1;
+        g.1.insert(next, Arc::new(OpaqueServer::generate()));
+        g.0 = next;
+        next
+    }
+
+    fn server_at(&self, epoch: u32) -> Result<Arc<OpaqueServer>, CryptoError> {
+        let g = self.0.lock().expect("the password lock");
+        g.1.get(&epoch).cloned().ok_or(CryptoError::Invalid)
     }
 }
 
 impl PasswordAuth for FakePassword {
+    fn active_epoch(&self) -> u32 {
+        self.0.lock().expect("the password lock").0
+    }
+
     fn registration_response(
         &self,
         credential_id: &[u8],
         request: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        self.0
+        self.registration_response_at(self.active_epoch(), credential_id, request)
+    }
+
+    fn registration_response_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.server_at(epoch)?
             .registration_response(credential_id, request)
             .map_err(|_| CryptoError::Invalid)
     }
@@ -955,7 +1029,17 @@ impl PasswordAuth for FakePassword {
         record: Option<&[u8]>,
         request: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
-        self.0
+        self.login_start_at(self.active_epoch(), credential_id, record, request)
+    }
+
+    fn login_start_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        record: Option<&[u8],>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.server_at(epoch)?
             .login_start(credential_id, record, request)
             .map_err(|_| CryptoError::Invalid)
     }
@@ -1374,6 +1458,7 @@ pub(crate) fn register_input(
         sealed_private_keys: vec![0x22; 64],
         wrapped_root_key: vec![0x33; WRAPPED_ROOT_KEY_LEN],
         setup_grant,
+        secret_key_version: 0,
     }
 }
 

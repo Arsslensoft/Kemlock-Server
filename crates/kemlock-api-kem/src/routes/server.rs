@@ -88,21 +88,27 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             domain: api.config.domain.clone(),
             setup: setup.to_owned(),
             signups_allowed: api.live.signups_allowed(),
-            features: [
-                "opaque",
-                "dpop",
-                "totp",
-                "sync",
-                "live",
-                "manifest",
-                "device-list",
-                "bitwarden-enrol",
-                "account-keys",
-                "sends",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
+            features: {
+                let mut f = vec![
+                    "opaque".to_owned(),
+                    "2skd".to_owned(),
+                    "opaque-epochs".to_owned(),
+                    "upgrade-mode".to_owned(),
+                    "passwordless".to_owned(),
+                    "dpop".to_owned(),
+                    "totp".to_owned(),
+                    "sync".to_owned(),
+                    "live".to_owned(),
+                    "manifest".to_owned(),
+                    "device-list".to_owned(),
+                    "account-keys".to_owned(),
+                    "sends".to_owned(),
+                ];
+                if api.live.allow_bitwarden_password_grant() {
+                    f.push("bitwarden-enrol".to_owned());
+                }
+                f
+            },
             vaults,
         }))
     }
@@ -123,6 +129,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .merge_from(super::invite_link::openapi())
             .merge_from(super::account::document())
             .merge_from(super::profile::ProfileApiDoc::openapi())
+            .merge_from(super::resilience::ResilienceApiDoc::openapi())
             .merge_from(super::rotation::RotationApiDoc::openapi())
             .merge_from(super::push::document())
             .merge_from(super::custom_fields::document())

@@ -376,6 +376,34 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "queue",
         env: "KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES",
     },
+    Definition {
+        key: "allow_compatible_signups",
+        group: "security",
+        kind: Kind::Bool,
+        default: "true",
+        env: "KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS",
+    },
+    Definition {
+        key: "allow_bitwarden_password_grant",
+        group: "security",
+        kind: Kind::Bool,
+        default: "true",
+        env: "KEMLOCK_ALLOW_BW_PASSWORD_GRANT",
+    },
+    Definition {
+        key: "require_2skd",
+        group: "security",
+        kind: Kind::Bool,
+        default: "false",
+        env: "KEMLOCK_REQUIRE_2SKD",
+    },
+    Definition {
+        key: "allow_web_vault",
+        group: "security",
+        kind: Kind::Bool,
+        default: "true",
+        env: "KEMLOCK_ALLOW_WEB_VAULT",
+    },
     // What this server does with a promotion a replica signed for itself and announces unasked
     // (docs/federation.md, "Home epochs, promotion and the fence"): keep it for this server's admin
     // to accept or refuse (the default), or apply it at once. The home of a vault always holds a

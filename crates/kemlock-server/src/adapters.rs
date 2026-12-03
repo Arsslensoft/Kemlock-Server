@@ -4,18 +4,46 @@
 //! in `kemlock-api-kem`, where the API's token format and WebSocket are.
 
 use kemlock_app::Hasher;
-use kemlock_app::ports::{Clock, CryptoError, PasswordAuth, Random, SecretSeal, Totp, Zeroizing};
+use kemlock_app::ports::{
+    Clock, CryptoError, OprfSigner, PasswordAuth, Random, SecretSeal, Totp, Zeroizing,
+};
 use kemlock_crypto::opaque::OpaqueServer;
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_crypto::{hash, rand, totp};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
 use time::OffsetDateTime;
+
+/// Purpose prefix for sealing versioned `opaque_epochs` records under `ServerSeal`.
+pub const OPAQUE_EPOCH_PURPOSE_PREFIX: &str = "opaque-setup-v2:";
+
+pub fn seal_opaque_epoch(seal: &ServerSeal, epoch: u32, opaque: &OpaqueServer) -> Vec<u8> {
+    let bytes = Zeroizing::new(opaque.to_bytes());
+    seal.seal(&format!("{OPAQUE_EPOCH_PURPOSE_PREFIX}{epoch}"), &bytes)
+}
+
+pub fn open_opaque_epoch(
+    seal: &ServerSeal,
+    epoch: u32,
+    sealed: &[u8],
+) -> Result<OpaqueServer, CryptoError> {
+    let bytes = seal
+        .open(&format!("{OPAQUE_EPOCH_PURPOSE_PREFIX}{epoch}"), sealed)
+        .map_err(|_| CryptoError::Invalid)?;
+    OpaqueServer::from_bytes(&bytes).map_err(|_| CryptoError::Invalid)
+}
+
+/// Multi-epoch in-memory OPRF keyring (`LocalOprfSigner`).
+struct EpochKeyring {
+    active: u32,
+    epochs: BTreeMap<u32, Arc<OpaqueServer>>,
+}
 
 /// Every non-store port in one cheap-to-clone value.
 #[derive(Clone)]
 pub struct ServerCrypto {
     seal: Arc<ServerSeal>,
-    opaque: Arc<OpaqueServer>,
+    keyring: Arc<RwLock<EpochKeyring>>,
 }
 
 impl std::fmt::Debug for ServerCrypto {
@@ -26,10 +54,68 @@ impl std::fmt::Debug for ServerCrypto {
 
 impl ServerCrypto {
     pub fn new(seal: ServerSeal, opaque: OpaqueServer) -> Self {
+        let mut epochs = BTreeMap::new();
+        epochs.insert(1, Arc::new(opaque));
         ServerCrypto {
             seal: Arc::new(seal),
-            opaque: Arc::new(opaque),
+            keyring: Arc::new(RwLock::new(EpochKeyring { active: 1, epochs })),
         }
+    }
+
+    /// Builds `ServerCrypto` from a loaded multi-epoch OPRF keyring (`active_epoch` must exist in `epochs`).
+    pub fn with_epochs(
+        seal: ServerSeal,
+        active_epoch: u32,
+        epochs: BTreeMap<u32, OpaqueServer>,
+    ) -> Self {
+        let map: BTreeMap<u32, Arc<OpaqueServer>> =
+            epochs.into_iter().map(|(e, s)| (e, Arc::new(s))).collect();
+        let active = if map.contains_key(&active_epoch) {
+            active_epoch
+        } else {
+            map.keys().next_back().copied().unwrap_or(1)
+        };
+        ServerCrypto {
+            seal: Arc::new(seal),
+            keyring: Arc::new(RwLock::new(EpochKeyring {
+                active,
+                epochs: map,
+            })),
+        }
+    }
+
+    /// Installs a new active OPRF epoch in memory without dropping retiring epochs.
+    pub fn install_epoch(&self, epoch: u32, opaque: OpaqueServer) {
+        let mut guard = self
+            .keyring
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.epochs.insert(epoch, Arc::new(opaque));
+        guard.active = epoch;
+    }
+
+    /// Removes a retired OPRF epoch from memory.
+    pub fn evict_epoch(&self, epoch: u32) -> bool {
+        let mut guard = self
+            .keyring
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.active == epoch {
+            return false;
+        }
+        guard.epochs.remove(&epoch).is_some()
+    }
+
+    fn server_for(&self, epoch: u32) -> Result<Arc<OpaqueServer>, CryptoError> {
+        let guard = self
+            .keyring
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .epochs
+            .get(&epoch)
+            .cloned()
+            .ok_or(CryptoError::Invalid)
     }
 }
 
@@ -76,12 +162,28 @@ impl Totp for ServerCrypto {
 }
 
 impl PasswordAuth for ServerCrypto {
+    fn active_epoch(&self) -> u32 {
+        self.keyring
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active
+    }
+
     fn registration_response(
         &self,
         credential_id: &[u8],
         request: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        self.opaque
+        self.registration_response_at(self.active_epoch(), credential_id, request)
+    }
+
+    fn registration_response_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.server_for(epoch)?
             .registration_response(credential_id, request)
             .map_err(|_| CryptoError::Invalid)
     }
@@ -96,13 +198,48 @@ impl PasswordAuth for ServerCrypto {
         record: Option<&[u8]>,
         request: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
-        self.opaque
+        self.login_start_at(self.active_epoch(), credential_id, record, request)
+    }
+
+    fn login_start_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.server_for(epoch)?
             .login_start(credential_id, record, request)
             .map_err(|_| CryptoError::Invalid)
     }
 
     fn login_finish(&self, state: &[u8], finalization: &[u8]) -> Result<Vec<u8>, CryptoError> {
         OpaqueServer::login_finish(state, finalization).map_err(|_| CryptoError::Invalid)
+    }
+}
+
+impl OprfSigner for ServerCrypto {
+    async fn oprf_active_epoch(&self) -> Result<u32, CryptoError> {
+        Ok(PasswordAuth::active_epoch(self))
+    }
+
+    async fn oprf_registration_response(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        PasswordAuth::registration_response_at(self, epoch, credential_id, request)
+    }
+
+    async fn oprf_login_start(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        PasswordAuth::login_start_at(self, epoch, credential_id, record, request)
     }
 }
 

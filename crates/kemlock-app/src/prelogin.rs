@@ -11,6 +11,13 @@ use kemlock_domain::{Email, KdfParams};
 
 const FAKE_SALT_LABEL: &[u8] = b"kemlock/v1/prelogin-salt";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreloginInfo {
+    pub kdf: KdfParams,
+    pub secret_key_version: u8,
+    pub opaque_epoch: u32,
+}
+
 #[derive(Debug)]
 pub struct Prelogin<U, H> {
     pub users: U,
@@ -21,15 +28,35 @@ pub struct Prelogin<U, H> {
 
 impl<U: UserRepo, H: Hasher> Prelogin<U, H> {
     pub async fn execute(&self, email: &str) -> Result<KdfParams, AppError> {
+        Ok(self.execute_full(email, 0, 1).await?.kdf)
+    }
+
+    /// Returns KDF parameters plus `secret_key_version` and `opaque_epoch`. Unknown emails receive
+    /// `default_secret_key_version` and `active_epoch` so prelogin never leaks account existence.
+    pub async fn execute_full(
+        &self,
+        email: &str,
+        default_secret_key_version: u8,
+        active_epoch: u32,
+    ) -> Result<PreloginInfo, AppError> {
         if email.len() > Email::MAX_LEN * 2 {
             return Err(AppError::Invalid("the email is too long"));
         }
         if let Ok(parsed) = Email::parse(email)
             && let Some(user) = self.users.by_email(&parsed).await?
         {
-            return Ok(user.kdf);
+            let resilience = self.users.resilience(user.id).await?;
+            return Ok(PreloginInfo {
+                kdf: user.kdf,
+                secret_key_version: resilience.secret_key_version,
+                opaque_epoch: resilience.opaque_epoch,
+            });
         }
-        Ok(self.fake(email))
+        Ok(PreloginInfo {
+            kdf: self.fake(email),
+            secret_key_version: default_secret_key_version,
+            opaque_epoch: active_epoch.max(1),
+        })
     }
 
     /// Settings for an email with no account (or none that parses): the defaults and a salt that

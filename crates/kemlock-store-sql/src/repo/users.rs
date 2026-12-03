@@ -5,10 +5,11 @@ use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::user_state;
 use crate::tables::{
-    account_bundles, bw_account_extras, email_confirmations, pending_erasures, users,
+    account_bundles, bw_account_extras, bw_accounts, email_changes, email_confirmations,
+    pending_erasures, refresh_tokens, users,
 };
-use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, UserRepo};
-use kemlock_domain::{Email, User, UserId};
+use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, TokenApi, UserRepo};
+use kemlock_domain::{Email, User, UserId, UserResilience};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
@@ -125,6 +126,9 @@ impl UserRepo for SqlStore {
         }
         let row = users::ActiveModel {
             id: NotSet,
+            secret_key_version: NotSet,
+            opaque_epoch: NotSet,
+            allow_web_vault: NotSet,
             ..users::active(user)
         };
         let result = users::Entity::update_many()
@@ -315,5 +319,157 @@ impl UserRepo for SqlStore {
             .store()?
             .rows_affected;
         Ok((spent == 1).then_some(UserId(row.user_id)))
+    }
+
+    async fn resilience(&self, id: UserId) -> Result<UserResilience, StoreError> {
+        let Some(row) = users::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+        else {
+            return Ok(UserResilience::default());
+        };
+        row.resilience()
+    }
+
+    async fn set_resilience(
+        &self,
+        id: UserId,
+        resilience: UserResilience,
+    ) -> Result<(), StoreError> {
+        let row = users::ActiveModel {
+            secret_key_version: Set(i64::from(resilience.secret_key_version)),
+            opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
+            allow_web_vault: Set(resilience.allow_web_vault),
+            ..Default::default()
+        };
+        users::Entity::update_many()
+            .set(row)
+            .filter(users::Column::Id.eq(id.0))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
+    async fn set_allow_web_vault(&self, id: UserId, allow: bool) -> Result<bool, StoreError> {
+        let row = users::ActiveModel {
+            allow_web_vault: Set(allow),
+            ..Default::default()
+        };
+        let res = users::Entity::update_many()
+            .set(row)
+            .filter(users::Column::Id.eq(id.0))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(res.rows_affected > 0)
+    }
+
+    async fn upgrade_to_kemlock_only(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        if let Some(old) = users::Entity::find_by_id(before.id.0)
+            .one(&txn)
+            .await
+            .store()?
+        {
+            account_bundles::record(
+                &txn,
+                old.id,
+                old.key_version,
+                &old.public_bundle,
+                &old.bundle_signature,
+                old.updated_at,
+            )
+            .await?;
+        }
+        let row = users::ActiveModel {
+            id: NotSet,
+            secret_key_version: Set(i64::from(resilience.secret_key_version)),
+            opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
+            allow_web_vault: Set(resilience.allow_web_vault),
+            ..users::active(after)
+        };
+        let updated = users::Entity::update_many()
+            .set(row)
+            .filter(users::Column::Id.eq(before.id.0))
+            .filter(users::Column::UpdatedAt.eq(utc(before.updated_at)))
+            .filter(users::Column::SecurityStamp.eq(before.security_stamp))
+            .exec(&txn)
+            .await
+            .store()?
+            .rows_affected;
+        if updated == 0 {
+            return Ok(false);
+        }
+        keep_bundle(&txn, after).await?;
+
+        // Drop any pending email change wrapped under the old password/root key.
+        email_changes::Entity::delete_many()
+            .filter(email_changes::Column::UserId.eq(before.id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+
+        // Erase legacy Bitwarden password hash, salt, and personal API key so Bitwarden grants stay closed.
+        let bw_wipe = bw_accounts::ActiveModel {
+            password_hash: Set(Vec::new()),
+            salt: Set(Vec::new()),
+            api_key: Set(None),
+            ..Default::default()
+        };
+        bw_accounts::Entity::update_many()
+            .set(bw_wipe)
+            .filter(bw_accounts::Column::UserId.eq(before.id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+
+        // Revoke all Bitwarden API refresh tokens immediately.
+        refresh_tokens::Entity::delete_many()
+            .filter(refresh_tokens::Column::UserId.eq(before.id.0))
+            .filter(refresh_tokens::Column::Api.eq(TokenApi::Bitwarden.as_i16()))
+            .exec(&txn)
+            .await
+            .store()?;
+
+        txn.commit().await.store()?;
+        Ok(true)
+    }
+
+    async fn remove_password(&self, before: &User, after: &User) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let row = users::ActiveModel {
+            opaque_record: Set(None),
+            wrapped_root_key: Set(Vec::new()),
+            security_stamp: Set(after.security_stamp),
+            updated_at: Set(utc(after.updated_at)),
+            secret_key_version: Set(0),
+            ..Default::default()
+        };
+        let updated = users::Entity::update_many()
+            .set(row)
+            .filter(users::Column::Id.eq(before.id.0))
+            .filter(users::Column::UpdatedAt.eq(utc(before.updated_at)))
+            .filter(users::Column::SecurityStamp.eq(before.security_stamp))
+            .exec(&txn)
+            .await
+            .store()?
+            .rows_affected;
+        if updated == 0 {
+            return Ok(false);
+        }
+        email_changes::Entity::delete_many()
+            .filter(email_changes::Column::UserId.eq(before.id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 }

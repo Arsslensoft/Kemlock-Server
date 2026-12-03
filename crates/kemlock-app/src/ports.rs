@@ -6,8 +6,8 @@
 
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
-    ChangeId, Device, DeviceId, Email, Item, ItemDraft, ItemId, Owner, Revision, ServerId, User,
-    UserId, VersionVector,
+    ChangeId, Device, DeviceId, Email, Item, ItemDraft, ItemId, OpaqueEpoch, OpaqueEpochStatus,
+    Owner, Revision, ServerId, User, UserId, UserResilience, VersionVector,
 };
 use std::future::Future;
 use time::OffsetDateTime;
@@ -173,6 +173,86 @@ pub trait UserRepo: Send + Sync {
     }
 
     fn count_admins(&self) -> impl Future<Output = Result<u64, StoreError>> + Send;
+
+    /// Post-breach resilience settings for `id` (`secret_key_version`, `opaque_epoch`, `allow_web_vault`).
+    fn resilience(
+        &self,
+        _id: UserId,
+    ) -> impl Future<Output = Result<UserResilience, StoreError>> + Send {
+        async { Ok(UserResilience::default()) }
+    }
+
+    /// Persists post-breach resilience settings for `id`.
+    fn set_resilience(
+        &self,
+        _id: UserId,
+        _resilience: UserResilience,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Sets `users.allow_web_vault` for `id`, returning `false` if the account does not exist.
+    fn set_allow_web_vault(
+        &self,
+        id: UserId,
+        allow: bool,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async move {
+            if self.by_id(id).await?.is_none() {
+                return Ok(false);
+            }
+            let mut r = self.resilience(id).await?;
+            r.allow_web_vault = allow;
+            self.set_resilience(id, r).await?;
+            Ok(true)
+        }
+    }
+
+    /// One-way upgrade from `Compatible` to `KemlockOnly`: atomically updates `users` (including
+    /// rotated bundle/keys, `mode = KemlockOnly`, and `resilience`), clears any legacy Bitwarden
+    /// password hash / API key in `bw_accounts`, and revokes Bitwarden tokens. Conditional on
+    /// `before.updated_at` and `before.security_stamp`.
+    fn upgrade_to_kemlock_only(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async move {
+            match self.by_id(before.id).await? {
+                Some(cur)
+                    if cur.updated_at == before.updated_at
+                        && cur.security_stamp == before.security_stamp =>
+                {
+                    self.update(after).await?;
+                    self.set_resilience(after.id, resilience).await?;
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
+        }
+    }
+
+    /// Removes the master password (`opaque_record = None`, `wrapped_root_key = empty`, new
+    /// `security_stamp`), conditional on `before.updated_at` and `before.security_stamp`.
+    fn remove_password(
+        &self,
+        before: &User,
+        after: &User,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async move {
+            match self.by_id(before.id).await? {
+                Some(cur)
+                    if cur.updated_at == before.updated_at
+                        && cur.security_stamp == before.security_stamp =>
+                {
+                    self.update(after).await?;
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
+        }
+    }
     /// Whether the account may not sign in: an admin disabled it, or Vaultwarden had it disabled
     /// before the move. Sign-in and refresh on both APIs ask this and issue nothing to a disabled
     /// account.
@@ -702,6 +782,78 @@ pub trait PasswordAuth: Send + Sync {
     /// Sign-in, last message: the client's `CredentialFinalization` in; the 64-byte session key
     /// out when the password was right.
     fn login_finish(&self, state: &[u8], finalization: &[u8]) -> Result<Vec<u8>, CryptoError>;
+
+    /// Currently active OPRF epoch for new OPAQUE registrations (`1` on single-epoch setups).
+    fn active_epoch(&self) -> u32 {
+        1
+    }
+
+    /// Evaluates an OPAQUE registration request under a specific server OPRF `epoch`.
+    fn registration_response_at(
+        &self,
+        _epoch: u32,
+        credential_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.registration_response(credential_id, request)
+    }
+
+    /// Starts an OPAQUE login under the server OPRF `epoch` the account's record was created with.
+    fn login_start_at(
+        &self,
+        _epoch: u32,
+        credential_id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.login_start(credential_id, record, request)
+    }
+}
+
+/// Async isolated OPRF signer boundary (`resilience-spec.md`, Pillar 3.2): allows OPRF evaluation
+/// to run inside an isolated process, sidecar, or HSM without exposing the OPRF private seed to
+/// the main API memory space.
+pub trait OprfSigner: Send + Sync {
+    fn oprf_active_epoch(&self) -> impl Future<Output = Result<u32, CryptoError>> + Send;
+    fn oprf_registration_response(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        request: &[u8],
+    ) -> impl Future<Output = Result<Vec<u8>, CryptoError>> + Send;
+    fn oprf_login_start(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> impl Future<Output = Result<(Vec<u8>, Vec<u8>), CryptoError>> + Send;
+}
+
+/// Persistence port for versioned OPRF `ServerSetup` records (`opaque_epochs`).
+pub trait OpaqueEpochRepo: Send + Sync {
+    fn list_opaque_epochs(
+        &self,
+    ) -> impl Future<Output = Result<Vec<(OpaqueEpoch, Vec<u8>)>, StoreError>> + Send;
+    fn put_opaque_epoch(
+        &self,
+        epoch: &OpaqueEpoch,
+        sealed_setup: &[u8],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    fn set_opaque_epoch_status(
+        &self,
+        epoch: u32,
+        status: OpaqueEpochStatus,
+        retired_at: Option<OffsetDateTime>,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    fn delete_opaque_epoch(
+        &self,
+        epoch: u32,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    fn count_users_in_opaque_epoch(
+        &self,
+        epoch: u32,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 }
 
 /// What a Kemlock API access token says. Lives 10 minutes and is bound to a DPoP key.

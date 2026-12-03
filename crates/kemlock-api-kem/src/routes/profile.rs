@@ -102,6 +102,16 @@ impl From<ProfileError> for Problem {
                 "mail-failed",
                 "The mail with the link could not be sent",
             ),
+            ProfileError::AlreadyKemlockOnly => Problem::new(
+                StatusCode::CONFLICT,
+                "already-kemlock-only",
+                "This account is already Kemlock-only",
+            ),
+            ProfileError::PasswordlessNotReady => Problem::new(
+                StatusCode::CONFLICT,
+                "passwordless-not-ready",
+                "Removing the master password requires at least 2 PRF passkeys and a current Recovery Kit",
+            ),
             ProfileError::App(e) => Problem::from(e),
         }
     }
@@ -132,6 +142,12 @@ pub(crate) struct ProfileDto {
     /// The server can send mail now. Without it a new sign-in address can't be checked, so
     /// changing it is refused (409 `mail-off`).
     mail: bool,
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    secret_key_version: u8,
+    /// Server OPRF epoch (`opaque_epochs.epoch`).
+    opaque_epoch: u32,
+    /// Whether browser web-vault (`KemlockWeb`) sessions are permitted for this account.
+    allow_web_vault: bool,
 }
 
 impl ProfileDto {
@@ -146,6 +162,9 @@ impl ProfileDto {
             pending_email: view.pending_email.as_ref().map(|e| e.as_str().to_owned()),
             two_step,
             mail,
+            secret_key_version: view.secret_key_version,
+            opaque_epoch: view.opaque_epoch,
+            allow_web_vault: view.allow_web_vault,
         }
     }
 }
@@ -154,7 +173,11 @@ impl ProfileDto {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RenameProfileRequest {
     /// The new name; blank clears it. At most 100 characters.
-    name: String,
+    #[serde(default)]
+    name: Option<String>,
+    /// Optional High-Security toggle restricting browser web-vault access (`KemlockWeb`).
+    #[serde(default)]
+    allow_web_vault: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -203,6 +226,9 @@ pub(crate) struct ChangePasswordRequest {
     /// sessions that leak opened. Send false to keep the other devices signed in.
     #[serde(default = "sign_out_others_by_default")]
     sign_out_others: bool,
+    /// Optional `secretKeyVersion` (`0` or `1`); `1 -> 0` downgrade is refused.
+    #[serde(default)]
+    secret_key_version: Option<u8>,
 }
 
 /// What `signOutOthers` is when the request leaves it out.
@@ -239,6 +265,9 @@ pub(crate) struct ChangeEmailRequest {
     /// A fresh proof of the second step, needed beside the password when the account has one on,
     /// of the same kinds as for changing the password. Works once.
     proof: Option<FreshProof>,
+    /// Optional `secretKeyVersion` (`0` or `1`).
+    #[serde(default)]
+    secret_key_version: Option<u8>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -356,11 +385,13 @@ fn new_credentials(
     upload: &str,
     kdf: &KdfDto,
     wrapped_root_key: &str,
+    secret_key_version: Option<u8>,
 ) -> Result<NewCredentials, Problem> {
     Ok(NewCredentials {
         upload: decode("upload", upload)?,
         kdf: kdf.to_params()?,
         wrapped_root_key: decode("wrappedRootKey", wrapped_root_key)?,
+        secret_key_version,
     })
 }
 
@@ -485,17 +516,39 @@ where
 {
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let request: RenameProfileRequest = body.json()?;
-    let view = profile(&api, &repos)
-        .rename(authed.actor.user, &request.name)
-        .await?;
-    record(
-        &api,
-        authed.actor.user,
-        Some(authed.actor.device),
-        "account.name_changed",
-        None,
-    )
-    .await;
+    if request.name.is_none() && request.allow_web_vault.is_none() {
+        return Err(Problem::bad_request(
+            "at least one of name or allowWebVault must be provided",
+        ));
+    }
+    let prof = profile(&api, &repos);
+    let mut view = None;
+    if let Some(name) = &request.name {
+        view = Some(prof.rename(authed.actor.user, name).await?);
+        record(
+            &api,
+            authed.actor.user,
+            Some(authed.actor.device),
+            "account.name_changed",
+            None,
+        )
+        .await;
+    }
+    if let Some(allow) = request.allow_web_vault {
+        view = Some(prof.set_allow_web_vault(authed.actor.user, allow).await?);
+        record(
+            &api,
+            authed.actor.user,
+            Some(authed.actor.device),
+            "account.web_vault_policy_changed",
+            Some(if allow { "allowed" } else { "disabled" }.to_owned()),
+        )
+        .await;
+    }
+    let view = match view {
+        Some(v) => v,
+        None => prof.show(authed.actor.user).await?,
+    };
     let two_step = second_step_on(&api, authed.actor.user).await?;
     Ok(Json(ProfileDto::of(
         &view,
@@ -545,7 +598,12 @@ where
     R: ProfileRepo + Clone + 'static,
 {
     let request: ChangePasswordRequest = body.json()?;
-    let new = new_credentials(&request.upload, &request.kdf, &request.wrapped_root_key)?;
+    let new = new_credentials(
+        &request.upload,
+        &request.kdf,
+        &request.wrapped_root_key,
+        request.secret_key_version,
+    )?;
     let ticket = decode("ticket", &request.ticket)?;
     let user = authed.actor.user;
     let credentials = credentials(&api, &repos);
@@ -607,7 +665,12 @@ where
     R: ProfileRepo + Clone + 'static,
 {
     let request: ChangeEmailRequest = body.json()?;
-    let new = new_credentials(&request.upload, &request.kdf, &request.wrapped_root_key)?;
+    let new = new_credentials(
+        &request.upload,
+        &request.kdf,
+        &request.wrapped_root_key,
+        request.secret_key_version,
+    )?;
     let ticket = decode("ticket", &request.ticket)?;
     let user = authed.actor.user;
     // What can be known to be wrong is said before the password is spent.

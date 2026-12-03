@@ -78,9 +78,16 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             api.now(),
         )?;
         let request: EmailRequest = body.json()?;
-        let kdf = api.prelogin().execute(&request.email).await?;
+        let default_sk = u8::from(api.live.require_2skd());
+        let active_epoch = api.crypto.active_epoch();
+        let info = api
+            .prelogin()
+            .execute_full(&request.email, default_sk, active_epoch)
+            .await?;
         Ok(Json(PreloginResponse {
-            kdf: KdfDto::from_params(&kdf),
+            kdf: KdfDto::from_params(&info.kdf),
+            secret_key_version: info.secret_key_version,
+            opaque_epoch: info.opaque_epoch,
         }))
     }
 
@@ -172,6 +179,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     sealed_private_keys: decode("sealedPrivateKeys", &request.sealed_private_keys)?,
                     wrapped_root_key: decode("wrappedRootKey", &request.wrapped_root_key)?,
                     setup_grant: request.setup_grant,
+                    secret_key_version: request.secret_key_version,
                 },
                 link.as_ref().map(|link| link.hold),
             )
@@ -302,12 +310,20 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         if let SignedIn::Tokens(tokens) = &signed_in {
             announce(&api, tokens, proof.ip).await;
         }
+        let rekey_opaque_epoch = match &signed_in {
+            SignedIn::Tokens(tokens) => api.sign_in().needed_opaque_rekey(tokens.user).await?,
+            SignedIn::SecondStep(step) => {
+                let u = api.sign_in().challenge_user(&step.challenge)?;
+                api.sign_in().needed_opaque_rekey(u).await?
+            }
+        };
         Ok(Json(match signed_in {
             SignedIn::Tokens(tokens) => SignInResponse {
                 status: "signed_in".to_owned(),
                 tokens: Some(token_response(&tokens, api.now())),
                 challenge: None,
                 methods: None,
+                rekey_opaque_epoch,
             },
             SignedIn::SecondStep(step) => SignInResponse {
                 status: "two_factor_required".to_owned(),
@@ -319,6 +335,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                         .map(|m| method_name(m).to_owned())
                         .collect(),
                 ),
+                rekey_opaque_epoch,
             },
         }))
     }

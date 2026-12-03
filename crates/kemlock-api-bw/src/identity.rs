@@ -778,6 +778,16 @@ pub(crate) async fn token<S: BwStore>(
             result
         }
         "password" => {
+            if app
+                .settings
+                .live
+                .as_ref()
+                .is_some_and(|live| !live.allow_bitwarden_password_grant())
+            {
+                return Err(BwError::msg(
+                    "Bitwarden password sign-in is disabled on this server; sign in with Kemlock",
+                ));
+            }
             check_is_some(data.client_id.as_ref(), "client_id cannot be blank")?;
             check_is_some(data.password.as_ref(), "password cannot be blank")?;
             check_is_some(data.scope.as_ref(), "scope cannot be blank")?;

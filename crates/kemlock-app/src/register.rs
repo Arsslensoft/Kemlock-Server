@@ -17,7 +17,9 @@ use crate::first_admin::FirstAdminRepo;
 use crate::first_run::SetupState;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{PasswordAuth, UserRepo};
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, SetupError, User, UserId};
+use kemlock_domain::{
+    AccountMode, Email, KdfParams, Role, SetupError, User, UserId, UserResilience,
+};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
@@ -68,6 +70,8 @@ pub struct RegisterInput {
     pub sealed_private_keys: Vec<u8>,
     pub wrapped_root_key: Vec<u8>,
     pub setup_grant: Option<String>,
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    pub secret_key_version: u8,
 }
 
 /// A hold to write with the account: it may not sign in or be used until the link whose token
@@ -97,9 +101,10 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
         if !granted && !self.config.signups_allowed {
             return Err(AppError::Forbidden);
         }
+        let epoch = self.auth.active_epoch();
         Ok(self
             .auth
-            .registration_response(email.as_str().as_bytes(), &input.request)?)
+            .registration_response_at(epoch, email.as_str().as_bytes(), &input.request)?)
     }
 
     /// Registration, last message: stores the account.
@@ -115,6 +120,14 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
         hold: Option<EmailHold>,
     ) -> Result<Registered, AppError> {
         let email = Email::parse(&input.email).map_err(|_| AppError::Invalid("not an email"))?;
+        if input.secret_key_version > 1 {
+            return Err(AppError::Invalid("unknown secretKeyVersion"));
+        }
+        if self.config.require_2skd && input.secret_key_version == 0 {
+            return Err(AppError::Invalid(
+                "a client Secret Key (2SKD) is required for new accounts",
+            ));
+        }
         check_keys(&input)?;
         let now = self.env.now();
 
@@ -192,6 +205,19 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
                 .await?;
         } else {
             self.users.insert(&user).await?;
+        }
+        let active_epoch = self.auth.active_epoch();
+        if input.secret_key_version != 0 || active_epoch != 1 {
+            self.users
+                .set_resilience(
+                    user.id,
+                    UserResilience {
+                        secret_key_version: input.secret_key_version,
+                        opaque_epoch: active_epoch,
+                        allow_web_vault: true,
+                    },
+                )
+                .await?;
         }
         Ok(Registered {
             user: user.id,
@@ -274,6 +300,7 @@ mod tests {
             sealed_private_keys: vec![0; 40],
             wrapped_root_key: vec![0; WRAPPED_ROOT_KEY_LEN],
             setup_grant: None,
+            secret_key_version: 0,
         }
     }
 

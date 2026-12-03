@@ -147,6 +147,64 @@ impl User {
     }
 }
 
+/// Per-account post-breach resilience settings stored alongside `users`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserResilience {
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` client Secret Key + password).
+    pub secret_key_version: u8,
+    /// Server OPRF epoch (`opaque_epochs.epoch`) that `opaque_record` was registered under.
+    pub opaque_epoch: u32,
+    /// Whether browser web-vault (`KemlockWeb`) sessions may sign in or unlock this account.
+    pub allow_web_vault: bool,
+}
+
+impl Default for UserResilience {
+    fn default() -> Self {
+        UserResilience {
+            secret_key_version: 0,
+            opaque_epoch: 1,
+            allow_web_vault: true,
+        }
+    }
+}
+
+/// Lifecycle state of a server OPRF `ServerSetup` epoch (`resilience-spec.md`, Pillar 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpaqueEpochStatus {
+    Active,
+    Retiring,
+    Retired,
+}
+
+impl OpaqueEpochStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OpaqueEpochStatus::Active => "active",
+            OpaqueEpochStatus::Retiring => "retiring",
+            OpaqueEpochStatus::Retired => "retired",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(OpaqueEpochStatus::Active),
+            "retiring" => Some(OpaqueEpochStatus::Retiring),
+            "retired" => Some(OpaqueEpochStatus::Retired),
+            _ => None,
+        }
+    }
+}
+
+/// Metadata for a versioned server OPRF epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueEpoch {
+    pub epoch: u32,
+    pub status: OpaqueEpochStatus,
+    pub created_at: OffsetDateTime,
+    pub retired_at: Option<OffsetDateTime>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

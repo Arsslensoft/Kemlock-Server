@@ -72,8 +72,19 @@ impl Totp for TestCrypto {
 }
 
 impl PasswordAuth for TestCrypto {
+    fn active_epoch(&self) -> u32 {
+        self.password.active_epoch()
+    }
     fn registration_response(&self, id: &[u8], request: &[u8]) -> Result<Vec<u8>, CryptoError> {
         self.password.registration_response(id, request)
+    }
+    fn registration_response_at(
+        &self,
+        epoch: u32,
+        id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.password.registration_response_at(epoch, id, request)
     }
     fn registration_record(&self, upload: &[u8]) -> Result<Vec<u8>, CryptoError> {
         self.password.registration_record(upload)
@@ -85,6 +96,15 @@ impl PasswordAuth for TestCrypto {
         request: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
         self.password.login_start(id, record, request)
+    }
+    fn login_start_at(
+        &self,
+        epoch: u32,
+        id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.password.login_start_at(epoch, id, record, request)
     }
     fn login_finish(&self, state: &[u8], finalization: &[u8]) -> Result<Vec<u8>, CryptoError> {
         self.password.login_finish(state, finalization)

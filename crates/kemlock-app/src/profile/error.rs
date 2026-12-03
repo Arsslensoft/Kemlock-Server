@@ -39,6 +39,12 @@ pub enum ProfileError {
     /// The mail with the link could not be sent.
     #[error("the mail with the link could not be sent")]
     MailFailed,
+    /// The account is already `KemlockOnly`, so `upgrade-mode` does not apply.
+    #[error("the account is already Kemlock-only")]
+    AlreadyKemlockOnly,
+    /// Removing the master password requires at least 2 PRF-capable passkeys and a current Recovery Kit.
+    #[error("removing the master password requires at least 2 PRF passkeys and a current Recovery Kit")]
+    PasswordlessNotReady,
     #[error(transparent)]
     App(#[from] AppError),
 }

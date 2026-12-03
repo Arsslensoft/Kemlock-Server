@@ -247,6 +247,7 @@ impl Scene {
                 upload,
                 kdf: KdfParams::new_account([8u8; 16]),
                 wrapped_root_key: vec![0x44; WRAPPED_ROOT_KEY_LEN],
+                secret_key_version: None,
             },
             ticket: started.ticket,
         }
@@ -374,6 +375,9 @@ async fn the_profile_says_what_the_account_is() {
             has_password: true,
             compatible: false,
             pending_email: None,
+            secret_key_version: 0,
+            opaque_epoch: 1,
+            allow_web_vault: true,
         }
     );
 }
@@ -549,6 +553,7 @@ async fn an_account_shared_with_bitwarden_apps_or_with_no_password_is_refused() 
             upload: Vec::new(),
             kdf: KdfParams::new_account([8u8; 16]),
             wrapped_root_key: vec![0x44; WRAPPED_ROOT_KEY_LEN],
+            secret_key_version: None,
         },
         ticket: ticket.clone(),
     };
