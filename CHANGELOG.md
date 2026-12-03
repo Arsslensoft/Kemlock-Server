@@ -10,6 +10,34 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+Implements the 5-pillar Post-Breach Cryptographic Resilience specification (`docs/resilience-spec.md`),
+hardening Kemlock Server and the web vault against full server compromise and CI/CD supply-chain attacks.
+
+### Added
+
+- **Two-Secret Key Derivation (2SKD, `sk1` + `v2`)**: 128-bit client-side Secret Key
+  (`KL1-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXX`, Crockford Base32 + 16-bit check tag) bound via
+  HKDF-SHA256 into both OPAQUE (`authSecret`) and `v2` `wrappedRootKey`, persisted via
+  `users.secret_key_version` with anti-enumeration `prelogin` defaults, `KEMLOCK_REQUIRE_2SKD`,
+  and `1 -> 0` downgrade refusal.
+- **Compatible Mode Lockdown & One-Way Upgrade**: `allow_compatible_signups`
+  (`KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS`) and `allow_bitwarden_password_grant`
+  (`KEMLOCK_ALLOW_BW_PASSWORD_GRANT`) policy flags, plus `POST /kem/v1/account/upgrade-mode/start`
+  and `POST /kem/v1/account/upgrade-mode` for atomic `Compatible -> KemlockOnly` upgrade with
+  root-key rotation and legacy `bw_accounts` secret erasure.
+- **OPRF Epoch Rotation & `OprfSigner` Boundary**: Versioned `opaque_epochs` SQL keyring,
+  multi-epoch verification, `kemlock-cli opaque-epoch <list|rotate|purge>`, `rekeyOpaqueEpoch`
+  sign-in hints, and online `/kem/v1/account/opaque-epoch/{start,finish}` migration.
+- **Web Vault Asset Manifest & Policy**: `dist/web-manifest.json` SHA-256/SHA-384 asset integrity
+  manifest emitted by `vite-integrity.ts`, plus global (`KEMLOCK_ALLOW_WEB_VAULT`) and per-account
+  (`PATCH /kem/v1/account/profile` `allowWebVault`) toggles blocking `kemlock-web` sessions with
+  `urn:kemlock:problem:web-vault-disabled`.
+- **Passwordless Passkey PRF Safeguards**: `DELETE /kem/v1/account/password` gated on `KemlockOnly`,
+  fresh OPAQUE re-authentication (+ 2FA proof), at least 2 PRF-wrapped passkeys at the current
+  `keyVersion`, and a current 2-of-3 Recovery Kit.
+
 ## [0.1.8] - 2026-12-02
 
 Fixes UI and UX gaps in the web vault and admin console found after 0.1.7.
