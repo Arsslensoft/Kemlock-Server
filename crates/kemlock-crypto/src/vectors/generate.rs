@@ -22,6 +22,7 @@ use crate::{
         self, context::BUNDLE, context::CONFIRM, context::ITEM_WRITE, context::KEY_BOX,
         context::MANIFEST,
     },
+    sk1::ClientSecretKey,
 };
 
 type G = RustCrypto;
@@ -69,6 +70,9 @@ pub(crate) fn all() -> Result<Vec<(&'static str, Value)>, Error> {
         ("space-names", space_names_doc()?),
         ("space-chain", super::space_chain::generate()?),
         ("rotation", rotation_doc()?),
+        ("sk1", sk1_doc()?),
+        ("2skd-wrap", two_skd_wrap_doc()?),
+        ("2skd-opaque", two_skd_opaque_doc()?),
     ])
 }
 
@@ -2011,6 +2015,217 @@ fn rotation_doc() -> Result<Value, Error> {
              bundle at the new version signed by the new sig1 key, and the old pair is sealed under \
              the new user key at the old version.",
             cases,
+        ))
+    })
+}
+
+fn sk1_doc() -> Result<Value, Error> {
+    seeded("sk1", || {
+        let keys: Vec<(&str, [u8; 16])> = vec![
+            ("zero", [0u8; 16]),
+            ("counting", counting()),
+            ("random-1", rnd()?),
+            ("random-2", rnd()?),
+        ];
+        let mut cases = Vec::new();
+        for (name, raw) in keys {
+            let sk = ClientSecretKey::from_bytes(&raw);
+            let formatted = sk.format_in::<G>();
+            let body_ambiguous = formatted[4..]
+                .replace('-', " ")
+                .to_lowercase()
+                .replace('1', "l")
+                .replace('0', "o");
+            let canonical_variant = format!("  kl1  {body_ambiguous}\n");
+            let mut typo_chars: Vec<char> = formatted.chars().collect();
+            typo_chars[5] = if typo_chars[5] == 'A' { 'B' } else { 'A' };
+            let checksum_typo: String = typo_chars.into_iter().collect();
+            cases.push(json!({
+                "name": name,
+                "secret_key": hx(&raw),
+                "formatted": formatted,
+                "canonical_variant": canonical_variant,
+                "checksum_typo": checksum_typo,
+            }));
+        }
+        Ok(document(
+            "sk1",
+            "128-bit client Secret Key encoded as KL1-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXX using \
+             unpadded Crockford Base32 over secret_key(16) || SHA-256(\"kemlock/v2/sk-check\" || \
+             secret_key)[0..2] plus one zero trailing padding bit.",
+            cases,
+        ))
+    })
+}
+
+fn two_skd_wrap_doc() -> Result<Value, Error> {
+    seeded("2skd-wrap", || {
+        let mut cases = Vec::new();
+        for (name, key_version) in [("key-version-1", 1u32), ("key-version-2", 2u32)] {
+            let password_key: [u8; 32] = rnd()?;
+            let secret_key: [u8; 16] = rnd()?;
+            let salt: [u8; 16] = rnd()?;
+            let export_key: [u8; 64] = rnd()?;
+            let root_key: [u8; 64] = rnd()?;
+            let account_id: [u8; 16] = rnd()?;
+            let auth_secret = password_wrap::auth_secret_v2_in::<G>(&password_key, &secret_key, &salt)?;
+            let wrap_key = password_wrap::wrap_key_v2_in::<G>(&password_key, &secret_key, &export_key)?;
+            let wrapped = password_wrap::seal_v2_in::<G>(
+                &password_key,
+                &secret_key,
+                &export_key,
+                &RootKey::from_bytes(&root_key),
+                &account_id,
+                key_version,
+            )?;
+            cases.push(json!({
+                "name": name,
+                "password_key": hx(&password_key),
+                "secret_key": hx(&secret_key),
+                "salt": hx(&salt),
+                "auth_secret": hx(&auth_secret),
+                "export_key": hx(&export_key),
+                "root_key": hx(&root_key),
+                "account_id": hx(&account_id),
+                "key_version": key_version,
+                "wrap_key": hx(wrap_key.as_bytes()),
+                "aad": hx(&password_wrap::aad_v2(&account_id, key_version)),
+                "wrapped": hx(&wrapped),
+            }));
+        }
+        Ok(document(
+            "2skd-wrap",
+            "auth_secret = HKDF-SHA256(ikm = password_key || secret_key, salt = salt, info = \
+             \"kemlock/v2/2skd-auth\", L = 32); wrap_key = HKDF-SHA256(ikm = password_key || \
+             secret_key || export_key, salt = absent, info = \"kemlock/v2/password-wrap\", L = 32); \
+             aad = \"kemlock/v2/root-wrap\" || account_id || u32be(key_version); wrapped = \
+             nonce(12) || AES-256-GCM(wrap_key, nonce, root_key, aad).",
+            cases,
+        ))
+    })
+}
+
+fn two_skd_opaque_doc() -> Result<Value, Error> {
+    seeded("2skd-opaque", || {
+        let server = OpaqueServer::generate();
+        let setup = server.to_bytes();
+        let credential_id = opaque::credential_id("Alice@Example.com");
+        let password_key: [u8; 32] = rnd()?;
+        let secret_key_raw: [u8; 16] = rnd()?;
+        let salt: [u8; 16] = rnd()?;
+        let auth_secret =
+            password_wrap::auth_secret_v2_in::<G>(&password_key, &secret_key_raw, &salt)?;
+
+        let blind_registration = scalar()?;
+        let envelope_nonce: [u8; 32] = rnd()?;
+        let blind_login = scalar()?;
+        let client_keyshare_seed: [u8; 32] = rnd()?;
+        let client_nonce: [u8; 32] = rnd()?;
+        let dummy_masking_key: [u8; 64] = rnd()?;
+        let masking_nonce: [u8; 32] = rnd()?;
+        let server_keyshare_seed: [u8; 32] = rnd()?;
+        let server_nonce: [u8; 32] = rnd()?;
+
+        let (state, request) = opaque::client_registration_start_with(
+            &mut ScriptedRng::new(vec![wide(&blind_registration)]),
+            &auth_secret,
+        )?;
+        let response = server.registration_response(&credential_id, &request)?;
+        let (upload, registration_export) = opaque::client_registration_finish_with(
+            &mut ScriptedRng::new(vec![envelope_nonce.to_vec()]),
+            state,
+            &auth_secret,
+            &response,
+        )?;
+        let record = OpaqueServer::registration_record(&upload)?;
+
+        let (client, ke1) = opaque::client_login_start_with(
+            &mut ScriptedRng::new(vec![
+                wide(&blind_login),
+                client_keyshare_seed.to_vec(),
+                client_nonce.to_vec(),
+            ]),
+            &auth_secret,
+        )?;
+        let (server_state, ke2) = server.login_start_with(
+            &mut ScriptedRng::new(vec![
+                dummy_masking_key.to_vec(),
+                masking_nonce.to_vec(),
+                server_keyshare_seed.to_vec(),
+                server_nonce.to_vec(),
+            ]),
+            opaque::CONTEXT,
+            &credential_id,
+            Some(&record),
+            &ke1,
+        )?;
+        let (ke3, client_session, login_export) = opaque::client_login_finish_with(
+            &mut ScriptedRng::new(Vec::new()),
+            opaque::CONTEXT,
+            client,
+            &auth_secret,
+            &ke2,
+        )?;
+        let server_session =
+            OpaqueServer::login_finish_with(opaque::CONTEXT, &server_state, &ke3)?;
+
+        let root_key: [u8; 64] = rnd()?;
+        let account_id: [u8; 16] = rnd()?;
+        let wrapped_root = password_wrap::seal_v2_in::<G>(
+            &password_key,
+            &secret_key_raw,
+            &registration_export,
+            &RootKey::from_bytes(&root_key),
+            &account_id,
+            1,
+        )?;
+
+        let case = json!({
+            "name": "alice-2skd",
+            "server_setup": hx(&setup),
+            "credential_identifier_text": "alice@example.com",
+            "credential_identifier": hx(&credential_id),
+            "context_text": "kemlock/v1/opaque",
+            "context": hx(opaque::CONTEXT),
+            "password_key": hx(&password_key),
+            "secret_key": hx(&secret_key_raw),
+            "secret_key_formatted": ClientSecretKey::from_bytes(&secret_key_raw).format_in::<G>(),
+            "salt": hx(&salt),
+            "auth_secret": hx(&auth_secret),
+            "account_id": hx(&account_id),
+            "key_version": 1,
+            "root_key": hx(&root_key),
+            "wrapped_root": hx(&wrapped_root),
+            "random_inputs": {
+                "blind_registration": hx(&blind_registration),
+                "envelope_nonce": hx(&envelope_nonce),
+                "blind_login": hx(&blind_login),
+                "client_keyshare_seed": hx(&client_keyshare_seed),
+                "client_nonce": hx(&client_nonce),
+                "masking_nonce": hx(&masking_nonce),
+                "server_keyshare_seed": hx(&server_keyshare_seed),
+                "server_nonce": hx(&server_nonce),
+            },
+            "registration": {
+                "request": hx(&request),
+                "response": hx(&response),
+                "upload": hx(&upload),
+                "record": hx(&record),
+                "export_key": hx(&registration_export),
+            },
+            "login": {
+                "ke1": hx(&ke1),
+                "ke2": hx(&ke2),
+                "ke3": hx(&ke3),
+                "session_key": hx(&client_session),
+                "server_session_key": hx(&server_session),
+                "export_key": hx(&login_export),
+            },
+        });
+        Ok(document(
+            "2skd-opaque",
+            "End-to-end 2SKD OPAQUE-3DH registration, login, and v2 root-key wrap using auth_secret.",
+            vec![case],
         ))
     })
 }

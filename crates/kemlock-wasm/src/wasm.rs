@@ -85,6 +85,20 @@ struct DeviceKeyOut {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SecretKeyOut {
+    handle: u32,
+    formatted: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SecretKeyCheckOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct KitOut {
     kit_id: String,
     pieces: Vec<String>,
@@ -321,6 +335,123 @@ impl Vault {
     /// Drops a handle; unknown handles are ignored.
     pub fn release(&mut self, handle: u32) {
         self.session.release(handle);
+    }
+
+    /// Generates a fresh 128-bit `sk1` Secret Key, stores it in a handle, and returns
+    /// `{handle, formatted}` (`KL1-XXXXXX-...`).
+    #[wasm_bindgen(js_name = secretKeyGenerate)]
+    pub fn secret_key_generate(&mut self) -> Result<String, JsError> {
+        let (handle, formatted) = self.session.secret_key_generate().map_err(fail)?;
+        json(&SecretKeyOut { handle, formatted })
+    }
+
+    /// Checks a typed `KL1-...` Secret Key locally without storing it: `{}` when valid, or
+    /// `{problem: "format" | "checksum"}`.
+    #[wasm_bindgen(js_name = secretKeyCheck)]
+    pub fn secret_key_check(&self, text: &str) -> Result<String, JsError> {
+        let problem = kemlock_crypto::sk1::ClientSecretKey::parse(text)
+            .err()
+            .map(|p| p.code());
+        json(&SecretKeyCheckOut { problem })
+    }
+
+    /// Imports a typed `KL1-...` Secret Key into a handle, zeroizing `text`.
+    #[wasm_bindgen(js_name = secretKeyImport)]
+    pub fn secret_key_import(&mut self, mut text: String) -> Result<u32, JsError> {
+        let res = self.session.secret_key_import(&text);
+        text.zeroize();
+        res.map_err(fail)
+    }
+
+    /// Derives the 32-byte `v2` OPAQUE `authSecret` from `password_key`, `secret_key`, and `salt`
+    /// (base64url), returning a handle usable wherever a master-key handle goes in OPAQUE.
+    #[wasm_bindgen(js_name = derive2skdAuthSecret)]
+    pub fn derive_2skd_auth_secret(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        salt: &str,
+    ) -> Result<u32, JsError> {
+        let salt = b64::decode(salt).map_err(fail)?;
+        self.session
+            .derive_2skd_auth_secret(password_key, secret_key, &salt)
+            .map_err(fail)
+    }
+
+    /// Makes a `v2` (2SKD) account's keys, wrapping the root key under `password_key`,
+    /// `secret_key`, and `export_key`. Consumes `export_key`.
+    #[wasm_bindgen(js_name = newAccountV2)]
+    pub fn new_account_v2(
+        &mut self,
+        account_id: &str,
+        password_key: u32,
+        secret_key: u32,
+        export_key: u32,
+    ) -> Result<String, JsError> {
+        let account_id = ids::parse_uuid(account_id).map_err(fail)?;
+        let account = self
+            .session
+            .new_account_v2(&account_id, password_key, secret_key, export_key)
+            .map_err(fail)?;
+        json(&AccountKeys {
+            public_bundle: b64::encode(&account.public_bundle),
+            bundle_signature: b64::encode(&account.bundle_signature),
+            sealed_private_keys: b64::encode(&account.sealed_private_keys),
+            wrapped_root_key: b64::encode(&account.wrapped_root_key),
+            key_version: account.key_version,
+            fingerprint: account.fingerprint,
+        })
+    }
+
+    /// Opens a `v2` (2SKD) password wrap of the root key. Consumes `password_key` and `export_key`
+    /// on success.
+    #[wasm_bindgen(js_name = unlockV2)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn unlock_v2(
+        &mut self,
+        account_id: &str,
+        wrapped_root_key: &str,
+        password_key: u32,
+        secret_key: u32,
+        export_key: u32,
+        key_version: u32,
+        sealed_private_keys: Option<String>,
+    ) -> Result<(), JsError> {
+        let account_id = ids::parse_uuid(account_id).map_err(fail)?;
+        let wrapped = b64::decode(wrapped_root_key).map_err(fail)?;
+        let sealed = sealed_private_keys
+            .as_deref()
+            .map(b64::decode)
+            .transpose()
+            .map_err(fail)?;
+        self.session
+            .unlock_v2(
+                &account_id,
+                &wrapped,
+                password_key,
+                secret_key,
+                export_key,
+                key_version,
+                sealed.as_deref(),
+            )
+            .map_err(fail)
+    }
+
+    /// Wraps the open account's root key under a `v2` (2SKD) `password_key`, `secret_key`, and
+    /// `export_key`: base64url of the 92-byte wrap. Consumes `password_key` and `export_key` on
+    /// success.
+    #[wasm_bindgen(js_name = rewrapRootV2)]
+    pub fn rewrap_root_v2(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        export_key: u32,
+    ) -> Result<String, JsError> {
+        let wrapped = self
+            .session
+            .rewrap_root_v2(password_key, secret_key, export_key)
+            .map_err(fail)?;
+        Ok(b64::encode(&wrapped))
     }
 
     /// OPAQUE registration, first message: `{state, request}`.

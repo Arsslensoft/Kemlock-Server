@@ -102,6 +102,7 @@ pub mod seal;
 pub mod sealed_box;
 pub mod send;
 pub mod sig1;
+pub mod sk1;
 #[cfg(feature = "vectors")]
 #[doc(hidden)]
 pub mod software;

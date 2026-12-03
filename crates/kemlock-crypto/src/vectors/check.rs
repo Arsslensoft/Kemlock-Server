@@ -25,6 +25,7 @@ use crate::{
     owner::Owner,
     password_wrap, prf_wrap, private_keys, rotation, seal, sealed_box, send,
     sig1::{self, context::BUNDLE, context::MANIFEST},
+    sk1::{ClientSecretKey, Sk1Problem},
     wire::lp,
 };
 
@@ -2156,6 +2157,218 @@ fn rotation_file<B: Backend>(doc: &Value) {
     }
 }
 
+fn sk1_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let raw: [u8; 16] = arr(case, "secret_key");
+        let sk = ClientSecretKey::from_bytes(&raw);
+        let formatted = sk.format_in::<B>();
+        assert_eq!(formatted, s(case, "formatted"), "{}", B::NAME);
+        assert_eq!(
+            ClientSecretKey::parse_in::<B>(&formatted).expect("parse formatted"),
+            sk
+        );
+        assert_eq!(
+            ClientSecretKey::parse_in::<B>(s(case, "canonical_variant")).expect("parse canonical"),
+            sk
+        );
+        assert_eq!(
+            ClientSecretKey::parse_in::<B>(s(case, "checksum_typo")),
+            Err(Sk1Problem::Checksum)
+        );
+    }
+}
+
+fn two_skd_wrap_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let password_key: [u8; 32] = arr(case, "password_key");
+        let secret_key: [u8; 16] = arr(case, "secret_key");
+        let salt: [u8; 16] = arr(case, "salt");
+        let export: [u8; 64] = arr(case, "export_key");
+        let root: [u8; 64] = arr(case, "root_key");
+        let account: [u8; 16] = arr(case, "account_id");
+        let version = u32::try_from(int(case, "key_version")).expect("u32");
+        let wrapped = bytes(case, "wrapped");
+
+        let auth =
+            password_wrap::auth_secret_v2_in::<B>(&password_key, &secret_key, &salt).expect("auth");
+        assert_eq!(auth.as_slice(), bytes(case, "auth_secret"), "{}", B::NAME);
+
+        let key =
+            password_wrap::wrap_key_v2_in::<B>(&password_key, &secret_key, &export).expect("wrap");
+        assert_eq!(key.as_bytes().as_slice(), bytes(case, "wrap_key"), "{}", B::NAME);
+
+        let aad = password_wrap::aad_v2(&account, version);
+        assert_eq!(aad, bytes(case, "aad"));
+        let nonce: [u8; 12] = wrapped[..12].try_into().expect("nonce");
+        let resealed = B::aes256gcm_seal(key.as_bytes(), &nonce, &aad, &root).expect("seal");
+        assert_eq!(resealed, wrapped[12..], "{}", B::NAME);
+
+        let opened = password_wrap::open_v2_in::<B>(
+            &password_key,
+            &secret_key,
+            &export,
+            &wrapped,
+            &account,
+            version,
+        )
+        .expect("open v2");
+        assert_eq!(opened.as_bytes().as_slice(), root);
+
+        let mut wrong_sk = secret_key;
+        wrong_sk[0] ^= 1;
+        assert!(
+            password_wrap::open_v2_in::<B>(
+                &password_key,
+                &wrong_sk,
+                &export,
+                &wrapped,
+                &account,
+                version,
+            )
+            .is_err()
+        );
+        assert!(password_wrap::open_in::<B>(&password_key, &export, &wrapped, &account, version).is_err());
+    }
+}
+
+fn two_skd_opaque_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let server = OpaqueServer::from_bytes(&bytes(case, "server_setup")).expect("setup");
+        let id = bytes(case, "credential_identifier");
+        let context = bytes(case, "context");
+        let password_key: [u8; 32] = arr(case, "password_key");
+        let secret_key: [u8; 16] = arr(case, "secret_key");
+        let salt: [u8; 16] = arr(case, "salt");
+        let sk_parsed =
+            ClientSecretKey::parse_in::<B>(s(case, "secret_key_formatted")).expect("sk1");
+        assert_eq!(sk_parsed.as_bytes(), &secret_key);
+
+        let auth_secret =
+            password_wrap::auth_secret_v2_in::<B>(&password_key, &secret_key, &salt).expect("auth");
+        assert_eq!(auth_secret.as_slice(), bytes(case, "auth_secret"));
+
+        let random = &case["random_inputs"];
+        let wide = |key: &str| {
+            let mut v = bytes(random, key);
+            v.extend_from_slice(&[0u8; 32]);
+            v
+        };
+        let reg = &case["registration"];
+        let login = &case["login"];
+
+        let (state, request) = opaque::client_registration_start_with(
+            &mut ScriptedRng::new(vec![wide("blind_registration")]),
+            &auth_secret,
+        )
+        .expect("start");
+        assert_eq!(request, bytes(reg, "request"));
+        let response = server.registration_response(&id, &request).expect("response");
+        assert_eq!(response, bytes(reg, "response"));
+        let (upload, reg_export) = opaque::client_registration_finish_with(
+            &mut ScriptedRng::new(vec![bytes(random, "envelope_nonce")]),
+            state,
+            &auth_secret,
+            &response,
+        )
+        .expect("finish");
+        assert_eq!(upload, bytes(reg, "upload"));
+        assert_eq!(reg_export.as_slice(), bytes(reg, "export_key"));
+        let record = OpaqueServer::registration_record(&upload).expect("record");
+        assert_eq!(record, bytes(reg, "record"));
+
+        let (client, ke1) = opaque::client_login_start_with(
+            &mut ScriptedRng::new(vec![
+                wide("blind_login"),
+                bytes(random, "client_keyshare_seed"),
+                bytes(random, "client_nonce"),
+            ]),
+            &auth_secret,
+        )
+        .expect("login start");
+        assert_eq!(ke1, bytes(login, "ke1"));
+        let (srv_state, ke2) = server
+            .login_start_with(
+                &mut ScriptedRng::new(vec![
+                    vec![0u8; 64],
+                    bytes(random, "masking_nonce"),
+                    bytes(random, "server_keyshare_seed"),
+                    bytes(random, "server_nonce"),
+                ]),
+                &context,
+                &id,
+                Some(&record),
+                &ke1,
+            )
+            .expect("srv start");
+        assert_eq!(ke2, bytes(login, "ke2"));
+        let (ke3, client_session, login_export) = opaque::client_login_finish_with(
+            &mut ScriptedRng::new(Vec::new()),
+            &context,
+            client,
+            &auth_secret,
+            &ke2,
+        )
+        .expect("login finish");
+        assert_eq!(ke3, bytes(login, "ke3"));
+        assert_eq!(client_session.as_slice(), bytes(login, "session_key"));
+        assert_eq!(login_export.as_slice(), bytes(login, "export_key"));
+        let srv_session = OpaqueServer::login_finish_with(&context, &srv_state, &ke3).expect("srv");
+        assert_eq!(srv_session, bytes(login, "server_session_key"));
+
+        // Wrong secret_key fails OPAQUE login
+        let mut wrong_sk = secret_key;
+        wrong_sk[0] ^= 1;
+        let wrong_auth =
+            password_wrap::auth_secret_v2_in::<B>(&password_key, &wrong_sk, &salt).expect("wrong");
+        let (bad_client, bad_ke1) = opaque::client_login_start_with(
+            &mut ScriptedRng::new(vec![
+                wide("blind_login"),
+                bytes(random, "client_keyshare_seed"),
+                bytes(random, "client_nonce"),
+            ]),
+            &wrong_auth,
+        )
+        .expect("bad start");
+        let (_, bad_ke2) = server
+            .login_start_with(
+                &mut ScriptedRng::new(vec![
+                    vec![0u8; 64],
+                    bytes(random, "masking_nonce"),
+                    bytes(random, "server_keyshare_seed"),
+                    bytes(random, "server_nonce"),
+                ]),
+                &context,
+                &id,
+                Some(&record),
+                &bad_ke1,
+            )
+            .expect("srv bad start");
+        assert!(
+            opaque::client_login_finish_with(
+                &mut ScriptedRng::new(Vec::new()),
+                &context,
+                bad_client,
+                &wrong_auth,
+                &bad_ke2,
+            )
+            .is_err()
+        );
+
+        let account: [u8; 16] = arr(case, "account_id");
+        let version = u32::try_from(int(case, "key_version")).expect("u32");
+        let opened_root = password_wrap::open_v2_in::<B>(
+            &password_key,
+            &secret_key,
+            &login_export,
+            &bytes(case, "wrapped_root"),
+            &account,
+            version,
+        )
+        .expect("open root");
+        assert_eq!(opened_root.as_bytes().as_slice(), bytes(case, "root_key"));
+    }
+}
+
 // ---- running them -----------------------------------------------------------------------------
 
 /// Checks one file on one backend; the backend-independent files are left to [`check_slow`].
@@ -2185,6 +2398,9 @@ pub(crate) fn check_on<B: Backend>(name: &str, doc: &Value) {
         "space-names" => space_names_file::<B>(doc),
         "space-chain" => super::space_chain::check::<B>(doc),
         "rotation" => rotation_file::<B>(doc),
+        "sk1" => sk1_file::<B>(doc),
+        "2skd-wrap" => two_skd_wrap_file::<B>(doc),
+        "2skd-opaque" => two_skd_opaque_file::<B>(doc),
         "argon2id" | "opaque" => {}
         other => panic!("no check for {other}"),
     }

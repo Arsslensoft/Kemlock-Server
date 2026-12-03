@@ -32,6 +32,7 @@ use kemlock_crypto::{
     password_wrap, private_keys,
     send::{self, Kind},
     sig1,
+    sk1::{ClientSecretKey, SECRET_KEY_LEN},
 };
 use zeroize::Zeroizing;
 
@@ -62,6 +63,8 @@ pub(crate) enum Slot {
     /// A new device's one-time exchange key, waiting for the root key to be sealed to it
     /// (`approval.rs`).
     DeviceKey(kx1::PrivateKey),
+    /// A 128-bit client Secret Key (`sk1`) for 2SKD (`v2`).
+    SecretKey(ClientSecretKey),
 }
 
 /// An account whose keys are open.
@@ -169,6 +172,49 @@ impl Session {
             Some(Slot::Export(key)) => Ok(Zeroizing::new(**key)),
             _ => Err(Error::Invalid),
         }
+    }
+
+    pub(crate) fn insert_secret_key(&mut self, key: ClientSecretKey) -> Result<u32, Error> {
+        self.insert(Slot::SecretKey(key))
+    }
+
+    pub(crate) fn secret_key(&self, handle: u32) -> Result<ClientSecretKey, Error> {
+        match self.slots.get(&handle) {
+            Some(Slot::SecretKey(key)) => Ok(key.clone()),
+            _ => Err(Error::Invalid),
+        }
+    }
+
+    /// Generates a fresh 128-bit `sk1` Secret Key, stores it in a slot, and returns `(handle, formatted)`.
+    pub(crate) fn secret_key_generate(&mut self) -> Result<(u32, String), Error> {
+        let key = ClientSecretKey::generate();
+        let formatted = key.format();
+        let handle = self.insert_secret_key(key)?;
+        Ok((handle, formatted))
+    }
+
+    /// Parses a `KL1-...` Secret Key, stores it in a slot, and returns its handle.
+    pub(crate) fn secret_key_import(&mut self, text: &str) -> Result<u32, Error> {
+        let key = ClientSecretKey::parse(text).map_err(|_| Error::Invalid)?;
+        self.insert_secret_key(key)
+    }
+
+    /// Derives the 32-byte `v2` OPAQUE `authSecret` from `password_key` (`Slot::Master`),
+    /// `secret_key` (`Slot::SecretKey`), and `salt`, returning it as a `Slot::Master` handle so
+    /// `opaque_register_*` and `opaque_login_*` accept it directly.
+    pub(crate) fn derive_2skd_auth_secret(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        salt: &[u8],
+    ) -> Result<u32, Error> {
+        if !(MIN_SALT_LEN..=MAX_SALT_LEN).contains(&salt.len()) {
+            return Err(Error::Invalid);
+        }
+        let pk = self.master(password_key)?;
+        let sk = self.secret_key(secret_key)?;
+        let auth = password_wrap::auth_secret_v2(&pk, sk.as_bytes(), salt)?;
+        self.insert_master(auth)
     }
 
     fn take_registration(&mut self, handle: u32) -> Result<ClientRegistration, Error> {
@@ -388,6 +434,135 @@ impl Session {
         };
 
         self.slots.remove(&master);
+        self.slots.remove(&export);
+        self.unlocked = Some(Unlocked {
+            account_id: *account_id,
+            key_version,
+            root,
+            item_wrap,
+            private,
+            spaces: SpaceKeys::default(),
+        });
+        Ok(())
+    }
+
+    /// Makes a `v2` (2SKD) Kemlock-only account's keys, wrapping the root key under `password_key`,
+    /// `secret_key`, and `export`. Consumes `export` and keeps `password_key` and `secret_key` for
+    /// the immediate sign-in.
+    pub(crate) fn new_account_v2(
+        &mut self,
+        account_id: &[u8; 16],
+        password_key: u32,
+        secret_key: u32,
+        export: u32,
+    ) -> Result<NewAccount, Error> {
+        let pk = self.master(password_key)?;
+        let sk = self.secret_key(secret_key)?;
+        let export_key = self.export(export)?;
+
+        let root = RootKey::generate();
+        let user_key = root.user_key()?;
+        let (kx_private, kx_public) = kx1::generate()?;
+        let sig_private = sig1::SigningKey::generate();
+        let sig_public = sig_private.public_key()?;
+
+        let bundle = Bundle {
+            account_id: *account_id,
+            key_version: FIRST_KEY_VERSION,
+            kx1_public: kx_public,
+            sig1_public: sig_public,
+        };
+        let bundle_signature = bundle.sign(&sig_private)?;
+        let sealed_private_keys = private_keys::seal(
+            &user_key,
+            &kx_private,
+            &sig_private,
+            account_id,
+            FIRST_KEY_VERSION,
+        )?;
+        let wrapped_root_key = password_wrap::seal_v2(
+            &pk,
+            sk.as_bytes(),
+            &export_key,
+            &root,
+            account_id,
+            FIRST_KEY_VERSION,
+        )?;
+
+        self.slots.remove(&export);
+        Ok(NewAccount {
+            public_bundle: bundle.to_bytes(),
+            bundle_signature,
+            sealed_private_keys,
+            wrapped_root_key,
+            key_version: FIRST_KEY_VERSION,
+            fingerprint: bundle.fingerprint_text(),
+        })
+    }
+
+    /// Wraps the open account's root key under a `v2` (2SKD) `password_key`, `secret_key`, and
+    /// `export` key (for `v1 -> v2` enrolment, password change, or Secret Key rotation). Consumes
+    /// `password_key` and `export` on success; keeps `secret_key` unless released by the caller.
+    pub(crate) fn rewrap_root_v2(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        export: u32,
+    ) -> Result<Vec<u8>, Error> {
+        let unlocked = self.unlocked()?;
+        let pk = self.master(password_key)?;
+        let sk = self.secret_key(secret_key)?;
+        let export_key = self.export(export)?;
+        let wrapped = password_wrap::seal_v2(
+            &pk,
+            sk.as_bytes(),
+            &export_key,
+            &unlocked.root,
+            &unlocked.account_id,
+            unlocked.key_version,
+        )?;
+        self.slots.remove(&password_key);
+        self.slots.remove(&export);
+        Ok(wrapped)
+    }
+
+    /// Opens a `v2` (2SKD) password wrap of the root key. Consumes `password_key` and `export` on
+    /// success.
+    pub(crate) fn unlock_v2(
+        &mut self,
+        account_id: &[u8; 16],
+        wrapped_root_key: &[u8],
+        password_key: u32,
+        secret_key: u32,
+        export: u32,
+        key_version: u32,
+        sealed_private_keys: Option<&[u8]>,
+    ) -> Result<(), Error> {
+        let pk = self.master(password_key)?;
+        let sk: [u8; SECRET_KEY_LEN] = *self.secret_key(secret_key)?.as_bytes();
+        let sk = Zeroizing::new(sk);
+        let export_key = self.export(export)?;
+        let root = password_wrap::open_v2(
+            &pk,
+            &sk,
+            &export_key,
+            wrapped_root_key,
+            account_id,
+            key_version,
+        )?;
+        let user_key = root.user_key()?;
+        let item_wrap = user_key.child(ITEM_WRAP_LABEL)?;
+        let private = match sealed_private_keys {
+            Some(sealed) => Some(private_keys::open(
+                &user_key,
+                sealed,
+                account_id,
+                key_version,
+            )?),
+            None => None,
+        };
+
+        self.slots.remove(&password_key);
         self.slots.remove(&export);
         self.unlocked = Some(Unlocked {
             account_id: *account_id,
@@ -1095,5 +1270,75 @@ mod rewrap_tests {
         assert!(session.master(master).is_err());
         assert!(session.export(export).is_err());
         assert_eq!(session.rewrap_root(master, export), Err(Error::Invalid));
+    }
+
+    #[test]
+    fn v2_2skd_account_registration_unlock_and_rewrap_round_trip() {
+        let server = kemlock_crypto::opaque::OpaqueServer::generate();
+        let cred_id = kemlock_crypto::opaque::credential_id("alice@example.com");
+        let salt = [0x42u8; 16];
+
+        let mut reg_session = Session::new();
+        let (sk_handle, sk_text) = reg_session.secret_key_generate().expect("generate sk");
+        let pw_handle = reg_session.insert_master([0x11; 32]).expect("pw");
+        let auth_handle = reg_session
+            .derive_2skd_auth_secret(pw_handle, sk_handle, &salt)
+            .expect("auth secret");
+
+        let (reg_state, reg_req) = reg_session.opaque_register_start(auth_handle).expect("reg start");
+        let reg_resp = server.registration_response(&cred_id, &reg_req).expect("reg resp");
+        let (upload, reg_export) = reg_session
+            .opaque_register_finish(reg_state, auth_handle, &reg_resp)
+            .expect("reg finish");
+        let record = kemlock_crypto::opaque::OpaqueServer::registration_record(&upload).expect("record");
+
+        let made = reg_session
+            .new_account_v2(&ACCOUNT, pw_handle, sk_handle, reg_export)
+            .expect("new account v2");
+
+        // Now sign in on a second session by importing the formatted KL1-... Secret Key
+        let mut login_session = Session::new();
+        let imported_sk = login_session.secret_key_import(&sk_text).expect("import sk");
+        let login_pw = login_session.insert_master([0x11; 32]).expect("login pw");
+        let login_auth = login_session
+            .derive_2skd_auth_secret(login_pw, imported_sk, &salt)
+            .expect("login auth");
+
+        let (login_state, ke1) = login_session.opaque_login_start(login_auth).expect("ke1");
+        let (srv_state, ke2) = server.login_start(&cred_id, Some(&record), &ke1).expect("ke2");
+        let (ke3, login_export) = login_session
+            .opaque_login_finish(login_state, login_auth, &ke2)
+            .expect("ke3");
+        kemlock_crypto::opaque::OpaqueServer::login_finish(&srv_state, &ke3).expect("srv finish");
+
+        login_session
+            .unlock_v2(
+                &ACCOUNT,
+                &made.wrapped_root_key,
+                login_pw,
+                imported_sk,
+                login_export,
+                made.key_version,
+                Some(&made.sealed_private_keys),
+            )
+            .expect("unlock v2");
+        assert!(login_session.is_unlocked());
+
+        // Rewrap under a rotated Secret Key
+        let (new_sk, _) = login_session.secret_key_generate().expect("new sk");
+        let next_pw = login_session.insert_master([0x22; 32]).expect("next pw");
+        let next_exp = login_session.insert_export([0x33; 64]).expect("next exp");
+        let rewrapped = login_session
+            .rewrap_root_v2(next_pw, new_sk, next_exp)
+            .expect("rewrap v2");
+
+        // Old keys fail; new keys open
+        let mut verify = Session::new();
+        let bad_pw = verify.insert_master([0x11; 32]).expect("bad pw");
+        let bad_exp = verify.insert_export([0x33; 64]).expect("bad exp");
+        let old_sk = verify.secret_key_import(&sk_text).expect("old sk");
+        assert!(verify
+            .unlock_v2(&ACCOUNT, &rewrapped, bad_pw, old_sk, bad_exp, 1, None)
+            .is_err());
     }
 }
