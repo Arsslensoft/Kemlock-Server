@@ -6,25 +6,35 @@ import { Button } from '@/ui/Button';
 import { Field } from '@/ui/fields';
 import { Notice } from '@/ui/Notice';
 
-/** The master-password box and its button. The password goes to `onSubmit` and nowhere else. */
+/** The master-password box (plus optional 2SKD Secret Key) and its button. */
 export function PasswordForm({
   onSubmit,
   submitLabel,
   pending,
+  showSecretKey,
   error,
 }: {
-  onSubmit: (password: string) => void;
+  onSubmit: (password: string, secretKey?: string) => void;
   submitLabel: string;
   pending?: boolean;
+  showSecretKey?: boolean;
   error?: { id: MessageId; values?: Record<string, string | number> } | undefined;
 }) {
   const t = useT();
   const { control, handleSubmit } = useForm<PasswordValues>({
     resolver: zodResolver(passwordSchema),
-    defaultValues: { password: '' },
+    defaultValues: { password: '', secretKey: '' },
   });
   return (
-    <form className="stack" noValidate onSubmit={handleSubmit((values) => onSubmit(values.password))}>
+    <form
+      className="stack"
+      noValidate
+      onSubmit={handleSubmit((values) =>
+        values.secretKey?.trim()
+          ? onSubmit(values.password, values.secretKey)
+          : onSubmit(values.password),
+      )}
+    >
       <Field
         control={control}
         name="password"
@@ -32,8 +42,20 @@ export function PasswordForm({
         type="password"
         autoComplete="current-password"
         large
-        autoFocus
+        autoFocus={!showSecretKey}
       />
+      {showSecretKey ? (
+        <Field
+          control={control}
+          name="secretKey"
+          label={t('password.secretKeyLabel')}
+          hint={t('password.secretKeyHint')}
+          type="text"
+          autoComplete="off"
+          large
+          autoFocus
+        />
+      ) : null}
       {error ? (
         <Notice tone="error" live>
           <p>{t(error.id, error.values)}</p>

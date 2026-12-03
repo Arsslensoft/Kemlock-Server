@@ -15,6 +15,21 @@ export interface WasmVault {
     salt: string,
   ): number;
   release(handle: number): void;
+  secretKeyGenerate(): string;
+  secretKeyCheck(text: string): string;
+  secretKeyImport(text: string): number;
+  derive2skdAuthSecret(passwordKey: number, secretKey: number, salt: string): number;
+  newAccountV2(accountId: string, passwordKey: number, secretKey: number, exportKey: number): string;
+  rewrapRootV2(passwordKey: number, secretKey: number, exportKey: number): string;
+  unlockV2(
+    accountId: string,
+    wrappedRootKey: string,
+    passwordKey: number,
+    secretKey: number,
+    exportKey: number,
+    keyVersion: number,
+    sealedPrivateKeys?: string,
+  ): void;
   opaqueRegisterStart(master: number): string;
   opaqueRegisterFinish(state: number, master: number, response: string): string;
   opaqueLoginStart(master: number): string;

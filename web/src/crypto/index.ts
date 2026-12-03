@@ -108,6 +108,17 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     rewrapRoot: (masterKey, exportKey) => call('rewrapRoot', [masterKey, exportKey]),
     unlock: (accountId, wrappedRootKey, masterKey, exportKey, options) =>
       call('unlock', [accountId, wrappedRootKey, masterKey, exportKey, options]),
+    secretKeyGenerate: () => call('secretKeyGenerate', []),
+    secretKeyCheck: (text) => call('secretKeyCheck', [text]),
+    secretKeyImport: (text) => call('secretKeyImport', [text]),
+    derive2skdAuthSecret: (passwordKey, secretKey, salt) =>
+      call('derive2skdAuthSecret', [passwordKey, secretKey, salt]),
+    newAccountV2: (accountId, passwordKey, secretKey, exportKey) =>
+      call('newAccountV2', [accountId, passwordKey, secretKey, exportKey]),
+    rewrapRootV2: (passwordKey, secretKey, exportKey) =>
+      call('rewrapRootV2', [passwordKey, secretKey, exportKey]),
+    unlockV2: (accountId, wrappedRootKey, passwordKey, secretKey, exportKey, options) =>
+      call('unlockV2', [accountId, wrappedRootKey, passwordKey, secretKey, exportKey, options]),
     sealItem: (input) => call('sealItem', [input]),
     openItem: (input) => call('openItem', [input]),
     dpopProof: (htm, htu, nonce, accessToken) => call('dpopProof', [htm, htu, nonce, accessToken]),

@@ -5,6 +5,7 @@ import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { useT } from '@/i18n';
 import { thisDevice } from '@/lib/device';
+import { SecretKeyInvalidError, SecretKeyRequiredError } from '@/lib/errors';
 import { AuthPage } from '@/ui/AuthPage';
 import { PasswordForm } from './PasswordForm';
 import { SecondStep } from './SecondStep';
@@ -27,6 +28,7 @@ export default function Password() {
   const [step, setStep] = useState<'password' | 'code'>('password');
   // What the account asks for as its second step: a code, a security key, or either.
   const [methods, setMethods] = useState<string[]>([]);
+  const [needsSecretKey, setNeedsSecretKey] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeSignInError>>();
 
@@ -40,6 +42,9 @@ export default function Password() {
         setStep('code');
       } else await afterSignIn(router, result, next);
     } catch (caught) {
+      if (caught instanceof SecretKeyRequiredError || caught instanceof SecretKeyInvalidError) {
+        setNeedsSecretKey(true);
+      }
       const described = describeSignInError(caught);
       // A challenge that has expired or been used can't be retried: start again.
       if (step === 'code' && secondStepIsOver(caught, described)) setStep('password');
@@ -62,8 +67,11 @@ export default function Password() {
           <PasswordForm
             submitLabel={t('password.submit')}
             pending={pending}
+            showSecretKey={needsSecretKey}
             error={error}
-            onSubmit={(password) => void run(() => signIn.password(email, password))}
+            onSubmit={(password, secretKey) =>
+              void run(() => signIn.password(email, password, secretKey))
+            }
           />
           <p className="hint">{t('password.note')}</p>
           <p className="hint">
