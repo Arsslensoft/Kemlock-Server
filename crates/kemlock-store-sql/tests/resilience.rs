@@ -12,8 +12,7 @@ use kemlock_app::ports::{
     DeviceRepo, OpaqueEpochRepo, RefreshToken, TokenApi, TokenRepo, UserRepo,
 };
 use kemlock_domain::{
-    AccountMode, Device, DeviceId, DeviceKind, OpaqueEpoch, OpaqueEpochStatus, User,
-    UserResilience,
+    AccountMode, Device, DeviceId, DeviceKind, OpaqueEpoch, OpaqueEpochStatus, User, UserResilience,
 };
 use time::Duration;
 use time::macros::datetime;
@@ -41,13 +40,16 @@ async fn resilience_round_trips_and_survives_user_updates() {
     // Updating unrelated columns via UserRepo::update must not reset resilience columns
     u.name = Some("Updated Name".to_owned());
     UserRepo::update(&store, &u).await.expect("update");
-    assert_eq!(
-        store.resilience(u.id).await.expect("preserved"),
-        custom
-    );
+    assert_eq!(store.resilience(u.id).await.expect("preserved"), custom);
 
     assert!(store.set_allow_web_vault(u.id, true).await.expect("toggle"));
-    assert!(store.resilience(u.id).await.expect("after toggle").allow_web_vault);
+    assert!(
+        store
+            .resilience(u.id)
+            .await
+            .expect("after toggle")
+            .allow_web_vault
+    );
 }
 
 #[tokio::test]
@@ -80,7 +82,11 @@ async fn opaque_epochs_lifecycle_and_user_counts() {
         retired_at: None,
     };
     store
-        .set_opaque_epoch_status(1, OpaqueEpochStatus::Retiring, Some(t0 + Duration::hours(1)))
+        .set_opaque_epoch_status(
+            1,
+            OpaqueEpochStatus::Retiring,
+            Some(t0 + Duration::hours(1)),
+        )
         .await
         .expect("retire e1");
     store
@@ -106,7 +112,10 @@ async fn opaque_epochs_lifecycle_and_user_counts() {
         .await
         .expect("migrate u1");
     assert_eq!(
-        store.count_users_in_opaque_epoch(1).await.expect("count 1 empty"),
+        store
+            .count_users_in_opaque_epoch(1)
+            .await
+            .expect("count 1 empty"),
         0
     );
     assert_eq!(
@@ -121,7 +130,9 @@ async fn upgrade_to_kemlock_only_wipes_bitwarden_secrets_and_tokens() {
     let store = memory().await;
     let mut before = user(&unique_email("compat"));
     before.mode = AccountMode::Compatible;
-    UserRepo::insert(&store, &before).await.expect("insert user");
+    UserRepo::insert(&store, &before)
+        .await
+        .expect("insert user");
 
     let bw = BwAccount {
         user: before.id,
@@ -210,7 +221,11 @@ async fn upgrade_to_kemlock_only_wipes_bitwarden_secrets_and_tokens() {
     assert_eq!(stored_user.mode, AccountMode::KemlockOnly);
     assert_eq!(stored_user.key_version, read_before.key_version + 1);
     assert_eq!(
-        store.resilience(before.id).await.expect("res").secret_key_version,
+        store
+            .resilience(before.id)
+            .await
+            .expect("res")
+            .secret_key_version,
         1
     );
 

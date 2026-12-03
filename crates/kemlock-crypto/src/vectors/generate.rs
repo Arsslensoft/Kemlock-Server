@@ -2068,8 +2068,10 @@ fn two_skd_wrap_doc() -> Result<Value, Error> {
             let export_key: [u8; 64] = rnd()?;
             let root_key: [u8; 64] = rnd()?;
             let account_id: [u8; 16] = rnd()?;
-            let auth_secret = password_wrap::auth_secret_v2_in::<G>(&password_key, &secret_key, &salt)?;
-            let wrap_key = password_wrap::wrap_key_v2_in::<G>(&password_key, &secret_key, &export_key)?;
+            let auth_secret =
+                password_wrap::auth_secret_v2_in::<G>(&password_key, &secret_key, &salt)?;
+            let wrap_key =
+                password_wrap::wrap_key_v2_in::<G>(&password_key, &secret_key, &export_key)?;
             let wrapped = password_wrap::seal_v2_in::<G>(
                 &password_key,
                 &secret_key,
@@ -2166,8 +2168,7 @@ fn two_skd_opaque_doc() -> Result<Value, Error> {
             &auth_secret,
             &ke2,
         )?;
-        let server_session =
-            OpaqueServer::login_finish_with(opaque::CONTEXT, &server_state, &ke3)?;
+        let server_session = OpaqueServer::login_finish_with(opaque::CONTEXT, &server_state, &ke3)?;
 
         let root_key: [u8; 64] = rnd()?;
         let account_id: [u8; 16] = rnd()?;

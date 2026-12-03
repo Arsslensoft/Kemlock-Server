@@ -331,16 +331,17 @@ mod tests {
     #[test]
     fn v2_requires_all_three_secrets_and_isolates_from_v1() {
         const SK: [u8; SECRET_KEY_LEN] = [5; SECRET_KEY_LEN];
-        const SALT: [u8; 16] = [8; 16];
         for_backends!(B => {
+            let salt = crate::rand::try_bytes::<B, 16>().expect("salt");
+            let short_salt = crate::rand::try_bytes::<B, 8>().expect("short salt");
             let root = RootKey::from_bytes(&[7u8; 64]);
-            let auth = auth_secret_v2_in::<B>(&MASTER, &SK, &SALT).expect("auth secret");
+            let auth = auth_secret_v2_in::<B>(&MASTER, &SK, &salt).expect("auth secret");
             assert_ne!(auth, MASTER);
             assert_ne!(
                 auth,
-                auth_secret_v2_in::<B>(&MASTER, &[6; SECRET_KEY_LEN], &SALT).expect("other sk")
+                auth_secret_v2_in::<B>(&MASTER, &[6; SECRET_KEY_LEN], &salt).expect("other sk")
             );
-            assert!(auth_secret_v2_in::<B>(&MASTER, &SK, &[1u8; 8]).is_err());
+            assert!(auth_secret_v2_in::<B>(&MASTER, &SK, &short_salt).is_err());
 
             let wrapped_v2 = seal_v2_in::<B>(&MASTER, &SK, &EXPORT, &root, &ACCOUNT, 1).expect("seal v2");
             assert_eq!(wrapped_v2.len(), WRAPPED_LEN);

@@ -59,9 +59,9 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
             return Err(ProfileError::AlreadyKemlockOnly);
         }
         let credential = current.email.as_str().as_bytes();
-        let response = self
-            .auth
-            .registration_response_at(self.auth.active_epoch(), credential, request)?;
+        let response =
+            self.auth
+                .registration_response_at(self.auth.active_epoch(), credential, request)?;
         let ticket = Ticket {
             expires_at: (self.env.now() + self.config.challenge_ttl).unix_timestamp(),
             user,
@@ -85,9 +85,10 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
             return Err(ProfileError::AlreadyKemlockOnly);
         }
         if input.secret_key_version != 1 {
-            return Err(
-                AppError::Invalid("upgrading to Kemlock-only requires secretKeyVersion = 1").into(),
-            );
+            return Err(AppError::Invalid(
+                "upgrading to Kemlock-only requires secretKeyVersion = 1",
+            )
+            .into());
         }
         let expected_version = before
             .key_version
@@ -100,10 +101,10 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
             .into());
         }
         if !input.kdf.is_account_default() {
-            return Err(
-                AppError::Invalid("the KDF settings must be the defaults with a 16-byte salt")
-                    .into(),
-            );
+            return Err(AppError::Invalid(
+                "the KDF settings must be the defaults with a 16-byte salt",
+            )
+            .into());
         }
         let ticket = Ticket::open(&self.seal, &input.ticket, self.env.now(), before.id, jkt)?;
         if ticket.address.is_some()

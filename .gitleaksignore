@@ -99,3 +99,30 @@ d0a3a639c3b04480e2cfb9e458c8787a93a15243:crates/kemlock-notify/src/mail/template
 
 # A made-up account recovery key ("4.thekeyofwhoeversent") in the invitation consent tests.
 80d7d1838faf442d0b74bd600decaebeea3be1f9:crates/kemlock-api-bw/tests/invite_consent.rs:generic-api-key:326
+
+# Deterministic 2SKD test vectors (fixed seeds in crates/kemlock-crypto/src/vectors/generate.rs).
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/sk1.json:generic-api-key:22
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/sk1.json:generic-api-key:29
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:5
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:12
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:16
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:17
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:20
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:24
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:28
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:32
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:38
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:40
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-opaque.json:generic-api-key:41
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:6
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:7
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:10
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:11
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:13
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:14
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:20
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:21
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:24
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:25
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:27
+a672d9eb743cc06b2819952495053150aad6ca4d:test-vectors/2skd-wrap.json:generic-api-key:28

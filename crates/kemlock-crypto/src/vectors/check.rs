@@ -2195,7 +2195,12 @@ fn two_skd_wrap_file<B: Backend>(doc: &Value) {
 
         let key =
             password_wrap::wrap_key_v2_in::<B>(&password_key, &secret_key, &export).expect("wrap");
-        assert_eq!(key.as_bytes().as_slice(), bytes(case, "wrap_key"), "{}", B::NAME);
+        assert_eq!(
+            key.as_bytes().as_slice(),
+            bytes(case, "wrap_key"),
+            "{}",
+            B::NAME
+        );
 
         let aad = password_wrap::aad_v2(&account, version);
         assert_eq!(aad, bytes(case, "aad"));
@@ -2227,7 +2232,10 @@ fn two_skd_wrap_file<B: Backend>(doc: &Value) {
             )
             .is_err()
         );
-        assert!(password_wrap::open_in::<B>(&password_key, &export, &wrapped, &account, version).is_err());
+        assert!(
+            password_wrap::open_in::<B>(&password_key, &export, &wrapped, &account, version)
+                .is_err()
+        );
     }
 }
 
@@ -2262,7 +2270,9 @@ fn two_skd_opaque_file<B: Backend>(doc: &Value) {
         )
         .expect("start");
         assert_eq!(request, bytes(reg, "request"));
-        let response = server.registration_response(&id, &request).expect("response");
+        let response = server
+            .registration_response(&id, &request)
+            .expect("response");
         assert_eq!(response, bytes(reg, "response"));
         let (upload, reg_export) = opaque::client_registration_finish_with(
             &mut ScriptedRng::new(vec![bytes(random, "envelope_nonce")]),

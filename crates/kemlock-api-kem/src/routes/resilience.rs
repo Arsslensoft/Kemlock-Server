@@ -171,14 +171,7 @@ where
     let user = authed.actor.user;
     let proof = proof_needed(&api, user, req.proof.as_ref()).await?;
     let account = account_of(&api, &authed).await?;
-    reauthenticate(
-        &api,
-        &authed,
-        &account,
-        &req.login_state,
-        &req.finalization,
-    )
-    .await?;
+    reauthenticate(&api, &authed, &account, &req.login_state, &req.finalization).await?;
     if let Some(proof) = proof {
         require_proof_via_api(&api, &authed, user, proof, true).await?;
     }
@@ -224,14 +217,7 @@ where
     let user = authed.actor.user;
     let proof = proof_needed(&api, user, req.proof.as_ref()).await?;
     let account = account_of(&api, &authed).await?;
-    reauthenticate(
-        &api,
-        &authed,
-        &account,
-        &req.login_state,
-        &req.finalization,
-    )
-    .await?;
+    reauthenticate(&api, &authed, &account, &req.login_state, &req.finalization).await?;
     if let Some(proof) = proof {
         require_proof_via_api(&api, &authed, user, proof, true).await?;
     }

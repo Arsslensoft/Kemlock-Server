@@ -440,12 +440,7 @@ impl UserRepo for FakeStore {
     }
 
     async fn resilience(&self, id: UserId) -> Result<kemlock_domain::UserResilience, StoreError> {
-        Ok(self
-            .lock()
-            .resilience
-            .get(&id)
-            .copied()
-            .unwrap_or_default())
+        Ok(self.lock().resilience.get(&id).copied().unwrap_or_default())
     }
 
     async fn set_resilience(
@@ -971,8 +966,10 @@ impl SecretSeal for FakeSeal {
     }
 }
 
+type EpochMap = std::collections::BTreeMap<u32, Arc<OpaqueServer>>;
+
 #[derive(Clone)]
-pub(crate) struct FakePassword(Arc<Mutex<(u32, std::collections::BTreeMap<u32, Arc<OpaqueServer>>)>>);
+pub(crate) struct FakePassword(Arc<Mutex<(u32, EpochMap)>>);
 
 impl FakePassword {
     pub(crate) fn new() -> Self {
@@ -1036,7 +1033,7 @@ impl PasswordAuth for FakePassword {
         &self,
         epoch: u32,
         credential_id: &[u8],
-        record: Option<&[u8],>,
+        record: Option<&[u8]>,
         request: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
         self.server_at(epoch)?

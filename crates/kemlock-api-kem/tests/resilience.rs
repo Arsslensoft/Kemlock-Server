@@ -14,6 +14,8 @@
 //! 5. **Passwordless / Passkey PRF**: `DELETE /kem/v1/account/password` gated on 2+ PRF passkeys
 //!    and a current Recovery Kit.
 
+#![allow(clippy::unwrap_used)]
+
 mod common;
 #[path = "../../kemlock-app/tests/passkey_fakes/mod.rs"]
 mod passkey_fakes;
@@ -129,12 +131,7 @@ impl RecoveryKitRepo for ResilienceRepos {
             .is_some())
     }
     async fn remove_recovery_kit(&self, user: UserId) -> Result<bool, StoreError> {
-        Ok(self
-            .kits
-            .lock()
-            .expect("kits lock")
-            .remove(&user)
-            .is_some())
+        Ok(self.kits.lock().expect("kits lock").remove(&user).is_some())
     }
 }
 
@@ -280,7 +277,10 @@ async fn v2_signup_prelogin_anti_enumeration_and_require_2skd() {
     // 1. Unknown address prelogin mirrors the server's default_sk (0 when require_2skd = false,
     //    1 when require_2skd = true) so prelogin never leaks account existence!
     let pre_unknown = client
-        .post("/kem/v1/auth/prelogin", json!({"email": "ghost@example.org"}))
+        .post(
+            "/kem/v1/auth/prelogin",
+            json!({"email": "ghost@example.org"}),
+        )
         .await;
     assert_eq!(pre_unknown.status, StatusCode::OK);
     let pj = pre_unknown.json();
@@ -298,7 +298,10 @@ async fn v2_signup_prelogin_anti_enumeration_and_require_2skd() {
     //    registration (secretKeyVersion = 0) is rejected.
     rig.app.api.live.set_require_2skd(true);
     let pre_unknown_strict = client
-        .post("/kem/v1/auth/prelogin", json!({"email": "ghost@example.org"}))
+        .post(
+            "/kem/v1/auth/prelogin",
+            json!({"email": "ghost@example.org"}),
+        )
         .await;
     assert_eq!(pre_unknown_strict.json()["secretKeyVersion"], 1);
     let (reg_state_v1, reg_req_v1) =
@@ -386,7 +389,12 @@ async fn v2_signup_prelogin_anti_enumeration_and_require_2skd() {
             }),
         )
         .await;
-    assert_eq!(finished.status, StatusCode::CREATED, "{:?}", finished.json());
+    assert_eq!(
+        finished.status,
+        StatusCode::CREATED,
+        "{:?}",
+        finished.json()
+    );
 
     // Prelogin reports secretKeyVersion = 1.
     let pre_ada = client
@@ -617,8 +625,7 @@ async fn compatible_mode_lockdown_and_one_way_upgrade_to_kemlock_only() {
     let sk = ClientSecretKey::generate();
     let up_salt = [9u8; 16];
     let new_auth = auth_secret_v2(&PASSWORD, sk.as_bytes(), &up_salt).unwrap();
-    let (up_state, up_req) =
-        kemlock_crypto::opaque::client_registration_start(&new_auth).unwrap();
+    let (up_state, up_req) = kemlock_crypto::opaque::client_registration_start(&new_auth).unwrap();
     let up_started = rig
         .authed(
             &client,
@@ -890,7 +897,13 @@ async fn passwordless_account_requires_two_prf_passkeys_and_current_recovery_kit
 
     // Profile now reports hasPassword = false.
     let prof = rig
-        .authed(&client, &new_session, "GET", "/kem/v1/account/profile", None)
+        .authed(
+            &client,
+            &new_session,
+            "GET",
+            "/kem/v1/account/profile",
+            None,
+        )
         .await
         .json();
     assert_eq!(prof["hasPassword"], false);

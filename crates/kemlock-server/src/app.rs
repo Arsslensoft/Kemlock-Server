@@ -359,13 +359,13 @@ where
         env: api.crypto.clone(),
     }));
     let env_bool = |name: &str| {
-        std::env::var(name).ok().and_then(|v| {
-            match v.trim().to_ascii_lowercase().as_str() {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| match v.trim().to_ascii_lowercase().as_str() {
                 "1" | "true" | "yes" | "on" => Some(true),
                 "0" | "false" | "no" | "off" => Some(false),
                 _ => None,
-            }
-        })
+            })
     };
     if let Some(v) = env_bool("KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS") {
         api.live.set_allow_compatible_signups(v);
@@ -502,7 +502,10 @@ where
         .merge(account_routes)
         // The profile: name, master password and sign-in address.
         .merge(kemlock_api_kem::profile_router(api.clone(), store.clone()))
-        .merge(kemlock_api_kem::resilience_router(api.clone(), store.clone()))
+        .merge(kemlock_api_kem::resilience_router(
+            api.clone(),
+            store.clone(),
+        ))
         .merge(kemlock_api_kem::rotation_router(api.clone(), store.clone()))
         // /.well-known/security.txt, from the admin settings.
         .merge(crate::security_txt::router(

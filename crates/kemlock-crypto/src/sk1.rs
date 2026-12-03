@@ -171,8 +171,8 @@ impl ClientSecretKey {
         let mut raw = Zeroizing::new([0u8; SECRET_KEY_LEN]);
         raw.copy_from_slice(&payload[..SECRET_KEY_LEN]);
         let expected = check_tag::<B>(&raw);
-        let diff = (payload[SECRET_KEY_LEN] ^ expected[0])
-            | (payload[SECRET_KEY_LEN + 1] ^ expected[1]);
+        let diff =
+            (payload[SECRET_KEY_LEN] ^ expected[0]) | (payload[SECRET_KEY_LEN + 1] ^ expected[1]);
         if diff != 0 {
             return Err(Sk1Problem::Checksum);
         }
@@ -280,7 +280,8 @@ mod tests {
             // Non-zero 145th trailing padding bit -> Format error
             let mut last_chars: Vec<char> = text.chars().collect();
             let last_idx = last_chars.len() - 1;
-            let last_val = decode_crockford_char(last_chars[last_idx] as u8).unwrap();
+            let last_val = decode_crockford_char(last_chars[last_idx] as u8)
+                .expect("formatted key ends with valid Crockford character");
             last_chars[last_idx] = char::from(CROCKFORD[usize::from(last_val | 1)]);
             let bad_pad: String = last_chars.into_iter().collect();
             assert_eq!(ClientSecretKey::parse_in::<B>(&bad_pad), Err(Sk1Problem::Format));

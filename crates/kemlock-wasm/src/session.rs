@@ -528,6 +528,7 @@ impl Session {
 
     /// Opens a `v2` (2SKD) password wrap of the root key. Consumes `password_key` and `export` on
     /// success.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn unlock_v2(
         &mut self,
         account_id: &[u8; 16],
@@ -1276,7 +1277,7 @@ mod rewrap_tests {
     fn v2_2skd_account_registration_unlock_and_rewrap_round_trip() {
         let server = kemlock_crypto::opaque::OpaqueServer::generate();
         let cred_id = kemlock_crypto::opaque::credential_id("alice@example.com");
-        let salt = [0x42u8; 16];
+        let salt = kemlock_crypto::rand::bytes::<16>();
 
         let mut reg_session = Session::new();
         let (sk_handle, sk_text) = reg_session.secret_key_generate().expect("generate sk");
@@ -1285,12 +1286,17 @@ mod rewrap_tests {
             .derive_2skd_auth_secret(pw_handle, sk_handle, &salt)
             .expect("auth secret");
 
-        let (reg_state, reg_req) = reg_session.opaque_register_start(auth_handle).expect("reg start");
-        let reg_resp = server.registration_response(&cred_id, &reg_req).expect("reg resp");
+        let (reg_state, reg_req) = reg_session
+            .opaque_register_start(auth_handle)
+            .expect("reg start");
+        let reg_resp = server
+            .registration_response(&cred_id, &reg_req)
+            .expect("reg resp");
         let (upload, reg_export) = reg_session
             .opaque_register_finish(reg_state, auth_handle, &reg_resp)
             .expect("reg finish");
-        let record = kemlock_crypto::opaque::OpaqueServer::registration_record(&upload).expect("record");
+        let record =
+            kemlock_crypto::opaque::OpaqueServer::registration_record(&upload).expect("record");
 
         let made = reg_session
             .new_account_v2(&ACCOUNT, pw_handle, sk_handle, reg_export)
@@ -1298,14 +1304,18 @@ mod rewrap_tests {
 
         // Now sign in on a second session by importing the formatted KL1-... Secret Key
         let mut login_session = Session::new();
-        let imported_sk = login_session.secret_key_import(&sk_text).expect("import sk");
+        let imported_sk = login_session
+            .secret_key_import(&sk_text)
+            .expect("import sk");
         let login_pw = login_session.insert_master([0x11; 32]).expect("login pw");
         let login_auth = login_session
             .derive_2skd_auth_secret(login_pw, imported_sk, &salt)
             .expect("login auth");
 
         let (login_state, ke1) = login_session.opaque_login_start(login_auth).expect("ke1");
-        let (srv_state, ke2) = server.login_start(&cred_id, Some(&record), &ke1).expect("ke2");
+        let (srv_state, ke2) = server
+            .login_start(&cred_id, Some(&record), &ke1)
+            .expect("ke2");
         let (ke3, login_export) = login_session
             .opaque_login_finish(login_state, login_auth, &ke2)
             .expect("ke3");
@@ -1337,8 +1347,10 @@ mod rewrap_tests {
         let bad_pw = verify.insert_master([0x11; 32]).expect("bad pw");
         let bad_exp = verify.insert_export([0x33; 64]).expect("bad exp");
         let old_sk = verify.secret_key_import(&sk_text).expect("old sk");
-        assert!(verify
-            .unlock_v2(&ACCOUNT, &rewrapped, bad_pw, old_sk, bad_exp, 1, None)
-            .is_err());
+        assert!(
+            verify
+                .unlock_v2(&ACCOUNT, &rewrapped, bad_pw, old_sk, bad_exp, 1, None)
+                .is_err()
+        );
     }
 }

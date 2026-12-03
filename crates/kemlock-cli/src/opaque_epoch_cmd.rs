@@ -18,9 +18,9 @@ pub(crate) enum OpaqueEpochArgs {
 }
 
 pub(crate) fn parse_args(args: &[String]) -> Result<OpaqueEpochArgs, String> {
-    let (sub, rest) = args
-        .split_first()
-        .ok_or_else(|| "opaque-epoch needs a subcommand: list, rotate or purge <epoch> --yes".to_owned())?;
+    let (sub, rest) = args.split_first().ok_or_else(|| {
+        "opaque-epoch needs a subcommand: list, rotate or purge <epoch> --yes".to_owned()
+    })?;
     match sub.as_str() {
         "list" if rest.is_empty() => Ok(OpaqueEpochArgs::List),
         "rotate" if rest.is_empty() => Ok(OpaqueEpochArgs::Rotate),
@@ -45,7 +45,9 @@ pub(crate) fn parse_args(args: &[String]) -> Result<OpaqueEpochArgs, String> {
             let epoch = epoch.ok_or_else(|| "purge needs an <epoch> number".to_owned())?;
             Ok(OpaqueEpochArgs::Purge { epoch, yes })
         }
-        _ => Err("usage: kemlock-cli opaque-epoch <list | rotate | purge <epoch> --yes>".to_owned()),
+        _ => {
+            Err("usage: kemlock-cli opaque-epoch <list | rotate | purge <epoch> --yes>".to_owned())
+        }
     }
 }
 
@@ -54,13 +56,14 @@ pub(crate) async fn run(config: &Config, cmd: OpaqueEpochArgs) -> u8 {
         eprintln!("kemlock-cli: data folder: {e}");
         return 1;
     }
-    let server_key = match load_or_create_server_key(&config.data_folder, config.server_key.as_deref()) {
-        Ok(k) => Zeroizing::new(k),
-        Err(e) => {
-            eprintln!("kemlock-cli: server.key: {e}");
-            return 1;
-        }
-    };
+    let server_key =
+        match load_or_create_server_key(&config.data_folder, config.server_key.as_deref()) {
+            Ok(k) => Zeroizing::new(k),
+            Err(e) => {
+                eprintln!("kemlock-cli: server.key: {e}");
+                return 1;
+            }
+        };
     let seal = ServerSeal::new(&server_key);
     let store = match SqlStore::connect(&config.database_url).await {
         Ok(s) => s,
@@ -75,12 +78,7 @@ pub(crate) async fn run(config: &Config, cmd: OpaqueEpochArgs) -> u8 {
     code
 }
 
-async fn exec(
-    store: &SqlStore,
-    seal: &ServerSeal,
-    config: &Config,
-    cmd: OpaqueEpochArgs,
-) -> u8 {
+async fn exec(store: &SqlStore, seal: &ServerSeal, config: &Config, cmd: OpaqueEpochArgs) -> u8 {
     let mut rows = match store.list_opaque_epochs().await {
         Ok(r) => r,
         Err(e) => {
@@ -135,7 +133,10 @@ async fn exec(
                         .set_opaque_epoch_status(meta.epoch, OpaqueEpochStatus::Retiring, Some(now))
                         .await
                 {
-                    eprintln!("kemlock-cli: couldn't mark epoch {} retiring: {e}", meta.epoch);
+                    eprintln!(
+                        "kemlock-cli: couldn't mark epoch {} retiring: {e}",
+                        meta.epoch
+                    );
                     return 1;
                 }
             }

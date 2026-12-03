@@ -100,7 +100,8 @@ impl Model {
     }
 
     pub(crate) fn resilience(&self) -> Result<UserResilience, StoreError> {
-        let sk_ver = u8::try_from(self.secret_key_version).map_err(|_| corrupt("secret key version"))?;
+        let sk_ver =
+            u8::try_from(self.secret_key_version).map_err(|_| corrupt("secret key version"))?;
         let epoch = from_i64_u32(self.opaque_epoch, "opaque epoch")?;
         Ok(UserResilience {
             secret_key_version: sk_ver,

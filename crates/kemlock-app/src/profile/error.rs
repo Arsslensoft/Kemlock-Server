@@ -43,7 +43,9 @@ pub enum ProfileError {
     #[error("the account is already Kemlock-only")]
     AlreadyKemlockOnly,
     /// Removing the master password requires at least 2 PRF-capable passkeys and a current Recovery Kit.
-    #[error("removing the master password requires at least 2 PRF passkeys and a current Recovery Kit")]
+    #[error(
+        "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
+    )]
     PasswordlessNotReady,
     #[error(transparent)]
     App(#[from] AppError),
