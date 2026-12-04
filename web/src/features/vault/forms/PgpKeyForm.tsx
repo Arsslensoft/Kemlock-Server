@@ -1,4 +1,4 @@
-// A PGP key: generated in the browser as a post-quantum RFC 9980 key (Category 5 ML-DSA-87+Ed448 /
+// A PGP key: generated in the browser as a post-quantum RFC 9580 key (Category 5 ML-DSA-87+Ed448 /
 // ML-KEM-1024+X448 by default, or Category 3 ML-DSA-65+Ed25519 / ML-KEM-768+X25519), as GnuPG 2.5's
 // Ed25519 + Kyber-768, or as a classical Ed25519 or RSA 4096 key for tools that read nothing newer;
 // or pasted as ASCII armor. An item that exists changes only its name, notes and extras.

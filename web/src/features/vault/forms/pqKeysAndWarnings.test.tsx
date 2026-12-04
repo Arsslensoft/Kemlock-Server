@@ -238,7 +238,7 @@ describe('post-quantum keys and warnings in web vault', () => {
     }
   }, 60_000);
 
-  it('generates RFC 9980 Category 5 (ML-DSA-87+Ed448 / ML-KEM-1024+X448) and Category 3 OpenPGP keys with zero warnings', async () => {
+  it('generates RFC 9580 Category 5 (ML-DSA-87+Ed448 / ML-KEM-1024+X448) and Category 3 OpenPGP keys with zero warnings', async () => {
     const cat5 = await generatePqPgpKey({ name: 'Ada Lovelace', email: 'ada@example.org', type: 'pqCat5', expiresInYears: 2 });
     expect(pgpSecretProtected(cat5.private)).toBe(false);
     expect(warningsForPgpBase64(cat5.private)).toEqual([]);

@@ -1,4 +1,4 @@
-// Post-quantum key generation for the web vault (SSH and OpenPGP RFC 9980), with zero external
+// Post-quantum key generation for the web vault (SSH and OpenPGP RFC 9580), with zero external
 // dependencies: SHA-3 / SHAKE (FIPS 202), ML-KEM-768 / ML-KEM-1024 (FIPS 203), ML-DSA-44 /
 // ML-DSA-65 / ML-DSA-87 (FIPS 204), and X448 / Ed448 (RFC 7748 / RFC 8032). Loaded dynamically by
 // the vault forms so the sign-in bundle stays untouched.
@@ -744,7 +744,7 @@ export async function generatePqSshKey(algorithm: PqSshAlgorithm): Promise<{ alg
   return { algorithm, private: toB64(pkcs8), public: toB64(spki) };
 }
 
-// ─── RFC 9980: Post-Quantum v6 OpenPGP Keys (`pqCat5` & `pqStandard`) ────────
+// ─── RFC 9580: Post-Quantum v6 OpenPGP Keys (`pqCat5` & `pqStandard`) ────────
 
 export type WebPgpKeyType = 'pqCat5' | 'pqStandard' | 'pqGnupg' | 'ed25519' | 'rsa4096';
 
@@ -778,7 +778,7 @@ interface PgpKeyOptions {
   expiresInYears?: number | null;
 }
 
-/** A transferable secret key (base64) and its public half: RFC 9980 v6 for the post-quantum types, v4 otherwise. */
+/** A transferable secret key (base64) and its public half: RFC 9580 v6 for the post-quantum types, v4 otherwise. */
 export async function generatePqPgpKey(opts: PgpKeyOptions): Promise<{ private: string; public: string }> {
   if (opts.type === 'ed25519' || opts.type === 'rsa4096' || opts.type === 'pqGnupg') return generateV4PgpKey({ ...opts, type: opts.type });
   const time = Math.floor(Date.now() / 1000);
