@@ -1,5 +1,5 @@
 // An SSH key: made in the browser (post-quantum ML-DSA-44 + Ed25519, ML-DSA-87, ML-DSA-65, or
-// classical Ed25519) or pasted as a PKCS#8 private key.
+// classical Ed25519, ECDSA P-256 or RSA) or pasted as a PKCS#8 private key.
 // An item that exists keeps its halves; only its name, notes and extras change.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState } from 'react';
@@ -18,11 +18,12 @@ import {
   type SshMaterial,
   generateSshKey,
   readPastedSshKey,
+  sshChoiceAlgorithm,
 } from './keyMaterial';
 import { Actions, type FormProps, isPinned } from './parts';
 
 const text = (max: number) => z.string().max(max, 'error.tooLong');
-const sshAlgSchema = z.enum(['mldsa44-ed25519', 'ml-dsa-87', 'ml-dsa-65', 'ed25519']);
+const sshAlgSchema = z.enum(['mldsa44-ed25519', 'ml-dsa-87', 'ml-dsa-65', 'ed25519', 'ecdsa-p256', 'rsa-3072', 'rsa-4096']);
 
 const base = {
   name: z.string().trim().min(1, 'error.required').max(200, 'error.tooLong'),
@@ -135,11 +136,14 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
     return onSubmit(values, read);
   }
 
+  // What the chosen radio card will make, or what was made: `rsa-4096` reads as RSA with 4096 bits.
+  const chosen = sshChoiceAlgorithm(genAlgorithm);
+  const shown = material ?? chosen;
   const activeWarnings = generated
-    ? warningsForSshKey(material?.algorithm ?? genAlgorithm, material?.bits)
+    ? warningsForSshKey(shown.algorithm, shown.bits)
     : pasted.trim() !== ''
       ? pastedWarnings
-      : warningsForSshKey(genAlgorithm);
+      : warningsForSshKey(chosen.algorithm, chosen.bits);
 
   return (
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(submit)}>
@@ -175,6 +179,21 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
                   title: t('keys.ssh.alg.ed25519'),
                   hint: t('keys.ssh.alg.ed25519Hint'),
                 },
+                {
+                  value: 'ecdsa-p256',
+                  title: t('keys.ssh.alg.ecdsaP256'),
+                  hint: t('keys.ssh.alg.ecdsaP256Hint'),
+                },
+                {
+                  value: 'rsa-3072',
+                  title: t('keys.ssh.alg.rsa3072'),
+                  hint: t('keys.ssh.alg.rsa3072Hint'),
+                },
+                {
+                  value: 'rsa-4096',
+                  title: t('keys.ssh.alg.rsa4096'),
+                  hint: t('keys.ssh.alg.rsa4096Hint'),
+                },
               ]}
             />
             <CryptoWarningNotices warnings={activeWarnings} />
@@ -186,7 +205,7 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
             </div>
             {generated ? (
               <p className="hint">
-                {t('keys.ssh.generatedNamed', { algorithm: displayKeyAlgorithm(material?.algorithm ?? genAlgorithm) })}
+                {t('keys.ssh.generatedNamed', { algorithm: displayKeyAlgorithm(shown.algorithm, shown.bits) })}
               </p>
             ) : null}
             {unsupported ? <p className="error">{t('keys.ssh.error.unsupported')}</p> : null}

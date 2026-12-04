@@ -1,6 +1,7 @@
 // Assessing weak or quantum-vulnerable algorithms, ciphers, hashes and key derivations across SSH
 // keys, OpenPGP keys and X.509 certificates in the web vault.
 import { fromB64, pemBlocks, publicLength } from './forms/keyMaterial';
+import type { WebPgpKeyType } from './forms/pqCrypto';
 import type { VaultItem } from './vault';
 
 export type CryptoWarningSeverity = 'weak' | 'notPostQuantum';
@@ -315,6 +316,20 @@ function inspectPgpSecretS2k(body: Uint8Array, pubEnd: number, add: (w: CryptoWa
   }
 }
 
+/** What a key type will be flagged with, known before it is made: the form shows it on the radio cards. */
+export function warningsForPgpKeyType(type: WebPgpKeyType): CryptoWarning[] {
+  switch (type) {
+    case 'pqGnupg':
+      return [{ severity: 'notPostQuantum', kind: 'pgpPartialPostQuantum', detail: 'Ed25519' }];
+    case 'ed25519':
+      return [{ severity: 'notPostQuantum', kind: 'notPostQuantum', detail: 'Ed25519' }];
+    case 'rsa4096':
+      return [{ severity: 'notPostQuantum', kind: 'notPostQuantum', detail: 'RSA 4096' }];
+    default:
+      return [];
+  }
+}
+
 /** Warnings for a binary OpenPGP transferable key (base64, public or secret). */
 export function warningsForPgpBase64(base64: string): CryptoWarning[] {
   const out: CryptoWarning[] = [];
@@ -362,10 +377,11 @@ export function warningsForPgpBase64(base64: string): CryptoWarning[] {
           const pubLen =
             ver === 4
               ? publicLength(alg, b, 6)
-              : ver === 6
+              : ver === 5 || ver === 6
                 ? new DataView(b.buffer, b.byteOffset + 6, 4).getUint32(0)
                 : undefined;
-          const pubEnd = ver === 4 && pubLen !== undefined ? 6 + pubLen : ver === 6 && pubLen !== undefined ? 10 + pubLen : undefined;
+          // A v5 key (GnuPG's Kyber subkey) counts its public material in 4 bytes, like v6.
+          const pubEnd = pubLen === undefined ? undefined : ver === 4 ? 6 + pubLen : 10 + pubLen;
           if (pubEnd !== undefined) inspectPgpSecretS2k(b, pubEnd, add);
         }
       } else if (pkt.tag === 2) {

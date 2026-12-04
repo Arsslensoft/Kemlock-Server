@@ -10,6 +10,25 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
+Brings the web vault's key generation level with kemlock-core, the app and the browser extension.
+Post-quantum types stay the defaults; classical types are for servers and tools without
+post-quantum support, and the form warns about them before a key is made.
+
+### Added
+
+- SSH key generation in the web vault offers ECDSA P-256, RSA 3072 and RSA 4096, made with
+  WebCrypto in the browser.
+- OpenPGP key generation in the web vault offers Ed25519 + Curve25519, RSA 4096, and GnuPG 2.5's
+  Ed25519 + Kyber-768/X25519 (LibrePGP), in the same v4/v5 wire format kemlock-core writes.
+- The PGP key form shows each type's not-post-quantum or partly-post-quantum warning before
+  generation, like the SSH key form, and names the type it generated.
+
+### Fixed
+
+- OpenPGP v6 key hints and comments cite RFC 9580 (they said RFC 9980).
+
 ## [0.2.0] - 2026-12-03
 
 Implements the 5-pillar Post-Breach Cryptographic Resilience specification (`docs/resilience-spec.md`),
@@ -423,7 +442,9 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.8...v0.2.0
 [0.1.8]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.5...v0.1.6

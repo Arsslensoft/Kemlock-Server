@@ -1,4 +1,4 @@
-// Post-quantum key generation for the web vault (SSH and OpenPGP RFC 9980), with zero external
+// Post-quantum key generation for the web vault (SSH and OpenPGP RFC 9580), with zero external
 // dependencies: SHA-3 / SHAKE (FIPS 202), ML-KEM-768 / ML-KEM-1024 (FIPS 203), ML-DSA-44 /
 // ML-DSA-65 / ML-DSA-87 (FIPS 204), and X448 / Ed448 (RFC 7748 / RFC 8032). Loaded dynamically by
 // the vault forms so the sign-in bundle stays untouched.
@@ -203,7 +203,7 @@ function kemByteEncode12(poly: Uint16Array, out: Uint8Array, offset: number): vo
   }
 }
 
-export function mlKemKeygen(k: 3 | 4, seed = randomBytes(64)): { publicKey: Uint8Array; seed: Uint8Array } {
+export function mlKemKeygen(k: 3 | 4, seed = randomBytes(64)): { publicKey: Uint8Array; seed: Uint8Array; secretKey: Uint8Array } {
   const d = seed.subarray(0, 32);
   const g = sha3_512(concat(d, Uint8Array.of(k)));
   const rho = g.subarray(0, 32);
@@ -211,6 +211,8 @@ export function mlKemKeygen(k: 3 | 4, seed = randomBytes(64)): { publicKey: Uint
   const prf = (b: number) => shake256(concat(sigma, Uint8Array.of(b)), 128);
   const sHat = Array.from({ length: k }, (_, i) => kemNtt(kemSampleCbd2(prf(i))));
   const publicKey = new Uint8Array(KEM_POLY_BYTES * k + 32);
+  const pkeSecret = new Uint8Array(KEM_POLY_BYTES * k);
+  sHat.forEach((poly, i) => kemByteEncode12(poly, pkeSecret, i * KEM_POLY_BYTES));
   for (let i = 0; i < k; i += 1) {
     const t = kemNtt(kemSampleCbd2(prf(k + i)));
     for (let j = 0; j < k; j += 1) {
@@ -220,7 +222,9 @@ export function mlKemKeygen(k: 3 | 4, seed = randomBytes(64)): { publicKey: Uint
     kemByteEncode12(t, publicKey, i * KEM_POLY_BYTES);
   }
   publicKey.set(rho, KEM_POLY_BYTES * k);
-  return { publicKey, seed };
+  // FIPS 203's expanded decapsulation key: dkPKE, ek, H(ek), z (gpg-agent keeps it).
+  const secretKey = concat(pkeSecret, publicKey, sha3_256(publicKey), seed.subarray(32, 64));
+  return { publicKey, seed, secretKey };
 }
 
 // ─── FIPS 204: ML-DSA-44, ML-DSA-65 & ML-DSA-87 ──────────────────────────────
@@ -740,9 +744,9 @@ export async function generatePqSshKey(algorithm: PqSshAlgorithm): Promise<{ alg
   return { algorithm, private: toB64(pkcs8), public: toB64(spki) };
 }
 
-// ─── RFC 9980: Post-Quantum v6 OpenPGP Keys (`pqCat5` & `pqStandard`) ────────
+// ─── RFC 9580: Post-Quantum v6 OpenPGP Keys (`pqCat5` & `pqStandard`) ────────
 
-export type WebPgpKeyType = 'pqCat5' | 'pqStandard';
+export type WebPgpKeyType = 'pqCat5' | 'pqStandard' | 'pqGnupg' | 'ed25519' | 'rsa4096';
 
 function pgpPacket(tag: number, body: Uint8Array): Uint8Array {
   const len =
@@ -763,16 +767,20 @@ function subpacket(type: number, body: Uint8Array): Uint8Array {
 const hashedKey6 = (pubBody: Uint8Array): Uint8Array => concat(Uint8Array.of(0x9b), be32(pubBody.length), pubBody);
 const hashedUid = (uid: Uint8Array): Uint8Array => concat(Uint8Array.of(0xb4), be32(uid.length), uid);
 
-async function sha2(name: 'SHA-256' | 'SHA-512', data: Uint8Array): Promise<Uint8Array> {
+async function sha2(name: 'SHA-1' | 'SHA-256' | 'SHA-512', data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest(name, data as Uint8Array<ArrayBuffer>));
 }
 
-export async function generatePqPgpKey(opts: {
+interface PgpKeyOptions {
   name: string;
   email: string;
   type: WebPgpKeyType;
   expiresInYears?: number | null;
-}): Promise<{ private: string; public: string }> {
+}
+
+/** A transferable secret key (base64) and its public half: RFC 9580 v6 for the post-quantum types, v4 otherwise. */
+export async function generatePqPgpKey(opts: PgpKeyOptions): Promise<{ private: string; public: string }> {
+  if (opts.type === 'ed25519' || opts.type === 'rsa4096' || opts.type === 'pqGnupg') return generateV4PgpKey({ ...opts, type: opts.type });
   const time = Math.floor(Date.now() / 1000);
   const created = be32(time);
   const keyBody = (alg: number, mat: Uint8Array) => concat(Uint8Array.of(6), created, Uint8Array.of(alg), be32(mat.length), mat);
@@ -869,5 +877,224 @@ export async function generatePqPgpKey(opts: {
     pgpPacket(14, subPub),
     pgpPacket(2, bind),
   );
+  return { private: toB64(secretKey), public: toB64(publicKey) };
+}
+
+// ─── Version 4 keys (`ed25519`, `rsa4096`, `pqGnupg`), byte for byte as kemlock-core's writer.dart ───
+
+const OID_ED25519_LEGACY = Uint8Array.of(0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x0f, 0x01);
+const OID_CURVE25519_LEGACY = Uint8Array.of(0x2b, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01);
+/** The curve OID GnuPG gives the X25519 half of a Kyber key: 1.3.101.110. */
+const OID_X25519 = Uint8Array.of(0x2b, 0x65, 0x6e);
+
+/** An MPI: the bit count in two bytes, then the number's bytes, leading zeros dropped. */
+function mpiOf(bytes: Uint8Array): Uint8Array {
+  let at = 0;
+  while (at < bytes.length && bytes[at] === 0) at += 1;
+  const body = bytes.subarray(at);
+  const bits = body.length === 0 ? 0 : (body.length - 1) * 8 + (32 - Math.clz32(body[0]!));
+  return concat(Uint8Array.of(bits >> 8, bits & 0xff), body);
+}
+
+const bigToBytes = (v: bigint): Uint8Array => {
+  const hex = v.toString(16);
+  return Uint8Array.from((hex.length % 2 ? `0${hex}` : hex).match(/../g) ?? [], (h) => Number.parseInt(h, 16));
+};
+const bytesToBig = (b: Uint8Array): bigint => b.reduce((n, byte) => (n << 8n) | BigInt(byte), 0n);
+const fromB64Url = (s: string): Uint8Array => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+/** a^-1 mod m by the extended Euclidean algorithm. */
+function modInverse(a: bigint, m: bigint): bigint {
+  let [r0, r1] = [m, ((a % m) + m) % m];
+  let [t0, t1] = [0n, 1n];
+  while (r1 !== 0n) {
+    const q = r0 / r1;
+    [r0, r1] = [r1, r0 - q * r1];
+    [t0, t1] = [t1, t0 - q * t1];
+  }
+  return ((t0 % m) + m) % m;
+}
+
+/** The sum of the secret octets modulo 65536, which follows the unprotected secret of a v4 key. */
+function pgpChecksum(secret: Uint8Array): Uint8Array {
+  let sum = 0;
+  for (const b of secret) sum = (sum + b) & 0xffff;
+  return Uint8Array.of(sum >> 8, sum & 0xff);
+}
+
+/** A packet in the old header format, as GnuPG writes keys, user IDs and signatures. */
+function oldPacket(tag: number, body: Uint8Array): Uint8Array {
+  const base = 0x80 | (tag << 2);
+  const head =
+    body.length < 0x100
+      ? Uint8Array.of(base, body.length)
+      : body.length < 0x10000
+        ? Uint8Array.of(base | 1, body.length >> 8, body.length & 0xff)
+        : concat(Uint8Array.of(base | 2), be32(body.length));
+  return concat(head, body);
+}
+
+interface RsaParts {
+  n: Uint8Array;
+  e: Uint8Array;
+  d: Uint8Array;
+  p: Uint8Array;
+  q: Uint8Array;
+  u: Uint8Array;
+}
+
+/** An RSA-4096 key as OpenPGP wants it: p < q and u = p^-1 mod q (PKCS#1 has the primes the other way about). */
+async function generateRsa4096(
+  algorithm: 'RSASSA-PKCS1-v1_5' | 'RSA-OAEP',
+): Promise<{ parts: RsaParts; privateKey: CryptoKey }> {
+  const usages: KeyUsage[] = algorithm === 'RSA-OAEP' ? ['encrypt', 'decrypt'] : ['sign', 'verify'];
+  const pair = (await crypto.subtle.generateKey(
+    { name: algorithm, modulusLength: 4096, publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-512' },
+    true,
+    usages,
+  )) as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  let p = bytesToBig(fromB64Url(jwk.p!));
+  let q = bytesToBig(fromB64Url(jwk.q!));
+  if (p > q) [p, q] = [q, p];
+  return {
+    parts: {
+      n: fromB64Url(jwk.n!),
+      e: fromB64Url(jwk.e!),
+      d: fromB64Url(jwk.d!),
+      p: bigToBytes(p),
+      q: bigToBytes(q),
+      u: bigToBytes(modInverse(p, q)),
+    },
+    privateKey: pair.privateKey,
+  };
+}
+
+const rsaPublic = (k: RsaParts): Uint8Array => concat(mpiOf(k.n), mpiOf(k.e));
+const rsaSecret = (k: RsaParts): Uint8Array => concat(mpiOf(k.d), mpiOf(k.p), mpiOf(k.q), mpiOf(k.u));
+
+/** A canonical S-expression atom, and a list of them, as gpg-agent keeps a key. */
+const sexpAtom = (bytes: Uint8Array | string): Uint8Array => {
+  const b = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
+  return concat(new TextEncoder().encode(`${b.length}:`), b);
+};
+const sexpList = (...items: Uint8Array[]): Uint8Array => concat(Uint8Array.of(0x28), ...items, Uint8Array.of(0x29));
+const sexpPair = (name: string, value: Uint8Array | string): Uint8Array => sexpList(sexpAtom(name), sexpAtom(value));
+
+/** The agent key of a Kyber-768 with X25519 subkey, as GnuPG 2.5 exports it (agent_key.dart's writeAgentKyberKey). */
+function agentKyberKey(q: Uint8Array, d: Uint8Array, mlKem: { publicKey: Uint8Array; secretKey: Uint8Array; seed: Uint8Array }): Uint8Array {
+  return sexpList(
+    sexpAtom('composite-key'),
+    sexpList(
+      sexpAtom('private-key'),
+      sexpList(sexpAtom('ecc'), sexpPair('curve', 'Curve25519'), sexpPair('flags', 'djb-tweak'), sexpPair('q', q), sexpPair('d', d)),
+    ),
+    sexpList(
+      sexpAtom('private-key'),
+      sexpList(sexpAtom('kyber768'), sexpPair('p', mlKem.publicKey), sexpPair('s', mlKem.secretKey), sexpPair('seed', mlKem.seed)),
+    ),
+  );
+}
+
+async function generateV4PgpKey(opts: PgpKeyOptions & { type: 'ed25519' | 'rsa4096' | 'pqGnupg' }): Promise<{ private: string; public: string }> {
+  const time = Math.floor(Date.now() / 1000);
+  const created = be32(time);
+  const header = concat(Uint8Array.of(4), created);
+
+  let alg: number;
+  let primaryPub: Uint8Array;
+  let primarySecret: Uint8Array;
+  let subPub: Uint8Array;
+  let subSecretBody: Uint8Array;
+  // Signs the data a signature hashes (WebCrypto hashes it itself) or its SHA-512 digest.
+  let sign: (data: Uint8Array, digest: Uint8Array) => Promise<Uint8Array>;
+
+  if (opts.type === 'rsa4096') {
+    const [primary, sub] = await Promise.all([generateRsa4096('RSASSA-PKCS1-v1_5'), generateRsa4096('RSA-OAEP')]);
+    alg = 1;
+    primaryPub = concat(header, Uint8Array.of(1), rsaPublic(primary.parts));
+    primarySecret = rsaSecret(primary.parts);
+    subPub = concat(header, Uint8Array.of(1), rsaPublic(sub.parts));
+    const subSecret = rsaSecret(sub.parts);
+    subSecretBody = concat(subPub, Uint8Array.of(0), subSecret, pgpChecksum(subSecret));
+    sign = async (data) =>
+      mpiOf(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', primary.privateKey, data as Uint8Array<ArrayBuffer>)));
+  } else {
+    const ed = await webCryptoEd25519();
+    alg = 22;
+    primaryPub = concat(header, Uint8Array.of(22, OID_ED25519_LEGACY.length), OID_ED25519_LEGACY, mpiOf(concat(Uint8Array.of(0x40), ed.publicKey)));
+    primarySecret = mpiOf(ed.seed);
+    sign = async (_data, digest) => {
+      const sig = await ed.sign(digest);
+      return concat(mpiOf(sig.subarray(0, 32)), mpiOf(sig.subarray(32)));
+    };
+    // The Curve25519 secret is stored big-endian: the clamped native scalar, reversed. Clamping leaves the public key as it was.
+    const x = await webCryptoX25519();
+    const scalar = Uint8Array.from(x.secret);
+    scalar[0] = scalar[0]! & 0xf8;
+    scalar[31] = (scalar[31]! & 0x7f) | 0x40;
+    const reversed = Uint8Array.from(scalar).reverse();
+    const point = concat(Uint8Array.of(0x40), x.publicKey);
+    if (opts.type === 'ed25519') {
+      // KDF parameters: SHA-256 and AES-128, as GnuPG sets for Curve25519.
+      subPub = concat(header, Uint8Array.of(18, OID_CURVE25519_LEGACY.length), OID_CURVE25519_LEGACY, mpiOf(point), Uint8Array.of(3, 1, 8, 7));
+      const subSecret = mpiOf(reversed);
+      subSecretBody = concat(subPub, Uint8Array.of(0), subSecret, pgpChecksum(subSecret));
+    } else {
+      const mlKem = mlKemKeygen(3);
+      const material = concat(Uint8Array.of(OID_X25519.length), OID_X25519, mpiOf(point), be32(mlKem.publicKey.length), mlKem.publicKey);
+      subPub = concat(Uint8Array.of(5), created, Uint8Array.of(8), be32(material.length), material);
+      const agent = agentKyberKey(point, reversed, mlKem);
+      // S2K usage 255, the count of the S2K fields, no cipher, the GNU extension's mode 1003, then the agent key with its count.
+      subSecretBody = concat(subPub, Uint8Array.of(255, 7, 0, 101, 0, 0x47, 0x4e, 0x55, 3), be32(agent.length), agent);
+    }
+  }
+
+  const hashedKey = (pub: Uint8Array): Uint8Array =>
+    pub[0] === 4 ? concat(Uint8Array.of(0x99, pub.length >> 8, pub.length & 0xff), pub) : concat(Uint8Array.of(0x9a), be32(pub.length), pub);
+  const fingerprint = await sha2('SHA-1', hashedKey(primaryPub));
+  const uid = new TextEncoder().encode(`${opts.name.trim()} <${opts.email.trim()}>`);
+  const issuer = subpacket(33, concat(Uint8Array.of(4), fingerprint));
+  const timeSub = subpacket(2, created);
+  const expiry = opts.expiresInYears ? subpacket(9, be32(opts.expiresInYears * 365 * 86400)) : new Uint8Array(0);
+
+  // A v4 signature over SHA-512, with the issuer's key ID unhashed, as makeSignature in signatures.dart.
+  const makeSig = async (sigType: number, covered: Uint8Array, hashed: Uint8Array): Promise<Uint8Array> => {
+    const hashedPart = concat(Uint8Array.of(4, sigType, alg, 10, hashed.length >> 8, hashed.length & 0xff), hashed);
+    const data = concat(covered, hashedPart, Uint8Array.of(4, 0xff), be32(hashedPart.length));
+    const digest = await sha2('SHA-512', data);
+    const unhashed = subpacket(16, fingerprint.subarray(12));
+    return concat(hashedPart, Uint8Array.of(unhashed.length >> 8, unhashed.length & 0xff), unhashed, digest.subarray(0, 2), await sign(data, digest));
+  };
+
+  const cert = await makeSig(
+    0x13,
+    concat(hashedKey(primaryPub), hashedUid(uid)),
+    concat(
+      issuer,
+      timeSub,
+      subpacket(27, Uint8Array.of(0x01 | 0x02)),
+      expiry,
+      subpacket(11, Uint8Array.of(9, 8, 7)), // AES-256, AES-192, AES-128
+      subpacket(21, Uint8Array.of(10, 9, 8, 11)), // SHA-512, SHA-384, SHA-256, SHA-224
+      subpacket(22, Uint8Array.of(2, 3, 1)), // ZLIB, BZip2, ZIP
+      subpacket(30, Uint8Array.of(0x01)), // features: SEIPD version 1
+      subpacket(23, Uint8Array.of(0x80)), // keyserver preferences: no-modify
+    ),
+  );
+  const bind = await makeSig(
+    0x18,
+    concat(hashedKey(primaryPub), hashedKey(subPub)),
+    concat(issuer, timeSub, subpacket(27, Uint8Array.of(0x04 | 0x08)), expiry),
+  );
+
+  const secretKey = concat(
+    oldPacket(5, concat(primaryPub, Uint8Array.of(0), primarySecret, pgpChecksum(primarySecret))),
+    oldPacket(13, uid),
+    oldPacket(2, cert),
+    oldPacket(7, subSecretBody),
+    oldPacket(2, bind),
+  );
+  const publicKey = concat(oldPacket(6, primaryPub), oldPacket(13, uid), oldPacket(2, cert), oldPacket(14, subPub), oldPacket(2, bind));
   return { private: toB64(secretKey), public: toB64(publicKey) };
 }
