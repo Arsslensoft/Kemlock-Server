@@ -1,6 +1,7 @@
 // A PGP key: generated in the browser as a post-quantum RFC 9980 key (Category 5 ML-DSA-87+Ed448 /
-// ML-KEM-1024+X448 by default, or Category 3 ML-DSA-65+Ed25519 / ML-KEM-768+X25519), or pasted as
-// ASCII armor. An item that exists changes only its name, notes and extras.
+// ML-KEM-1024+X448 by default, or Category 3 ML-DSA-65+Ed25519 / ML-KEM-768+X25519), as GnuPG 2.5's
+// Ed25519 + Kyber-768, or as a classical Ed25519 or RSA 4096 key for tools that read nothing newer;
+// or pasted as ASCII armor. An item that exists changes only its name, notes and extras.
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMemo, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
@@ -9,7 +10,7 @@ import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CheckField, Field, RadioCards } from '@/ui/fields';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
-import { warningsForPgpBase64 } from '../keyWarnings';
+import { warningsForPgpBase64, warningsForPgpKeyType } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
@@ -17,7 +18,16 @@ import { pgpHalves, pgpSecretProtected } from './keyMaterial';
 import { Actions, type FormProps, isPinned } from './parts';
 import type { WebPgpKeyType } from './pqCrypto';
 
-const pgpTypeSchema = z.enum(['pqCat5', 'pqStandard']);
+const pgpTypeSchema = z.enum(['pqCat5', 'pqStandard', 'pqGnupg', 'ed25519', 'rsa4096']);
+
+/** What a generated key is called in the hint after it is made; algorithm names are not translated. */
+const PGP_TYPE_NAMES: Record<WebPgpKeyType, string> = {
+  pqCat5: 'post-quantum (ML-DSA-87 + Ed448)',
+  pqStandard: 'post-quantum (ML-DSA-65 + Ed25519)',
+  pqGnupg: 'Ed25519 + Kyber-768',
+  ed25519: 'Ed25519',
+  rsa4096: 'RSA 4096',
+};
 
 const base = {
   name: z.string().trim().min(1, 'error.required').max(200, 'error.tooLong'),
@@ -101,13 +111,19 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
   const [unsupported, setUnsupported] = useState(false);
   const armor = useWatch({ control, name: 'armor' });
   const pgpType = useWatch({ control, name: 'pgpType' }) as WebPgpKeyType;
-  const generated = useWatch({ control, name: 'generatedPrivate' }) !== '';
+  const generatedPrivate = useWatch({ control, name: 'generatedPrivate' });
+  const generated = generatedPrivate !== '';
+  // The type the key in hand was made as: the radio cards may move on after it.
+  const [madeAs, setMadeAs] = useState<WebPgpKeyType>('pqCat5');
 
   const pastedWarnings = useMemo(() => {
     if (generated || armor.trim() === '') return [];
     const halves = pgpHalves(armor);
     return halves?.private ? warningsForPgpBase64(halves.private) : [];
   }, [armor, generated]);
+
+  // What the chosen card will make, or what was made; nothing while a pasted key is what counts.
+  const typeWarnings = generated ? warningsForPgpBase64(generatedPrivate) : armor.trim() === '' ? warningsForPgpKeyType(pgpType) : [];
 
   async function generate() {
     const values = getValues();
@@ -127,6 +143,7 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
     try {
       const { generatePqPgpKey } = await import('./pqCrypto');
       const made = await generatePqPgpKey({ name: userName, email, type: pgpType, expiresInYears: 2 });
+      setMadeAs(pgpType);
       setValue('generatedPrivate', made.private);
       setValue('generatedPublic', made.public);
       setValue('armor', '');
@@ -172,15 +189,31 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
                   title: t('keys.pgp.alg.pqStandard'),
                   hint: t('keys.pgp.alg.pqStandardHint'),
                 },
+                {
+                  value: 'pqGnupg',
+                  title: t('keys.pgp.alg.pqGnupg'),
+                  hint: t('keys.pgp.alg.pqGnupgHint'),
+                },
+                {
+                  value: 'ed25519',
+                  title: t('keys.pgp.alg.ed25519'),
+                  hint: t('keys.pgp.alg.ed25519Hint'),
+                },
+                {
+                  value: 'rsa4096',
+                  title: t('keys.pgp.alg.rsa4096'),
+                  hint: t('keys.pgp.alg.rsa4096Hint'),
+                },
               ]}
             />
+            <CryptoWarningNotices warnings={typeWarnings} />
             <div className="gen-row">
               <Button onPress={() => void generate()} isDisabled={busy}>
                 {t('keys.pgp.generate')}
               </Button>
               <span className="hint">{t('itemForm.ssh.orPaste')}</span>
             </div>
-            {generated ? <p className="hint">{t('keys.pgp.generated')}</p> : null}
+            {generated ? <p className="hint">{t('keys.pgp.generatedNamed', { type: PGP_TYPE_NAMES[madeAs] })}</p> : null}
             {unsupported ? <p className="error">{t('keys.ssh.error.unsupported')}</p> : null}
             {generated ? null : (
               <>
