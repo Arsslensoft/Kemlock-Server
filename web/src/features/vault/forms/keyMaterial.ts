@@ -132,11 +132,50 @@ export async function generateEd25519(): Promise<SshMaterial> {
   return { algorithm: 'ed25519', private: toB64(pkcs8), public: toB64(spki) };
 }
 
-export type GeneratableSshAlgorithm = 'mldsa44-ed25519' | 'ml-dsa-87' | 'ml-dsa-65' | 'ed25519';
+export type GeneratableSshAlgorithm =
+  | 'mldsa44-ed25519'
+  | 'ml-dsa-87'
+  | 'ml-dsa-65'
+  | 'ed25519'
+  | 'ecdsa-p256'
+  | 'rsa-3072'
+  | 'rsa-4096';
 
-/** Generates a post-quantum or Ed25519 SSH key pair in the browser. */
+/** The stored algorithm (and RSA modulus size) a generatable choice becomes, e.g. `rsa-4096` is `rsa` with 4096 bits. */
+export function sshChoiceAlgorithm(choice: GeneratableSshAlgorithm): { algorithm: SshAlgorithm; bits?: number } {
+  if (choice === 'rsa-3072') return { algorithm: 'rsa', bits: 3072 };
+  if (choice === 'rsa-4096') return { algorithm: 'rsa', bits: 4096 };
+  return { algorithm: choice };
+}
+
+async function exportPair(pair: CryptoKeyPair): Promise<{ private: string; public: string }> {
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+  const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
+  return { private: toB64(pkcs8), public: toB64(spki) };
+}
+
+/** A new classical ECDSA P-256 key pair made by the browser (WebCrypto). */
+export async function generateEcdsaP256(): Promise<SshMaterial> {
+  const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  return { algorithm: 'ecdsa-p256', ...(await exportPair(pair)) };
+}
+
+/** A new classical RSA key pair (e = 65537) made by the browser (WebCrypto). */
+export async function generateRsa(bits: 3072 | 4096): Promise<SshMaterial> {
+  const pair = (await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: bits, publicExponent: Uint8Array.of(1, 0, 1), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+  return { algorithm: 'rsa', bits, ...(await exportPair(pair)) };
+}
+
+/** Generates a post-quantum, Ed25519, ECDSA P-256 or RSA SSH key pair in the browser. */
 export async function generateSshKey(algorithm: GeneratableSshAlgorithm): Promise<SshMaterial> {
   if (algorithm === 'ed25519') return generateEd25519();
+  if (algorithm === 'ecdsa-p256') return generateEcdsaP256();
+  if (algorithm === 'rsa-3072') return generateRsa(3072);
+  if (algorithm === 'rsa-4096') return generateRsa(4096);
   const { generatePqSshKey } = await import('./pqCrypto');
   return generatePqSshKey(algorithm);
 }
