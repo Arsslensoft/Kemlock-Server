@@ -5,7 +5,7 @@ use crate::descriptor::VALIDITY_SECS;
 use crate::identity::{DescriptorParams, KemPair, LocalIdentity};
 use crate::spaces::{PolicyState, SpaceSnapshot};
 use crate::suite::Suite;
-use kemlock_crypto::sig1;
+use kemlock_crypto::{sig::SigPublicKey, sig1};
 use kemlock_domain::policies::{MasterPasswordPolicy, SpacePolicies, TimeoutAction};
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, Confirmation,
@@ -79,7 +79,7 @@ pub fn identity(seed: u8, now: u64, suites: &[Suite]) -> LocalIdentity {
 }
 
 /// The identity keys of `ids`, as a verifier that has paired with all of them would hold them.
-pub fn directory(ids: &[&LocalIdentity]) -> HashMap<ServerId, sig1::PublicKey> {
+pub fn directory(ids: &[&LocalIdentity]) -> HashMap<ServerId, SigPublicKey> {
     ids.iter().map(|i| (i.server, i.public.clone())).collect()
 }
 

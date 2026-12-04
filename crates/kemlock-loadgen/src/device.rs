@@ -123,9 +123,10 @@ fn bundle(user: &Uuid) -> Result<(Vec<u8>, Vec<u8>)> {
         key_version: FIRST_KEY_VERSION,
         kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x42; 1600])
             .map_err(|e| format!("a bundle's exchange key: {e}"))?,
-        sig1_public: signing
+        sig_public: signing
             .public_key()
-            .map_err(|e| format!("a bundle's signing key: {e}"))?,
+            .map_err(|e| format!("a bundle's signing key: {e}"))?
+            .into(),
     };
     let signature = bundle
         .sign(&signing)

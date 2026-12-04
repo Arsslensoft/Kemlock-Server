@@ -20,12 +20,14 @@ pub struct ProfileView {
     pub compatible: bool,
     /// The address a link was mailed to, while it can still be opened.
     pub pending_email: Option<Email>,
-    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
     pub secret_key_version: u8,
-    /// Server OPRF epoch the account's `opaque_record` is registered under.
+    /// Server OPRF epoch the account's `opaque_record` / `opaque2_record` is registered under.
     pub opaque_epoch: u32,
     /// Whether browser web-vault (`KemlockWeb`) sessions are allowed for this account.
     pub allow_web_vault: bool,
+    /// `1` = `opaque1`, `2` = `opaque2`.
+    pub auth_protocol_version: u8,
 }
 
 /// Showing the profile and changing the name.
@@ -98,6 +100,7 @@ impl<U: UserRepo, R: ProfileRepo, C: Clock> Profile<U, R, C> {
             secret_key_version: resilience.secret_key_version,
             opaque_epoch: resilience.opaque_epoch,
             allow_web_vault: resilience.allow_web_vault,
+            auth_protocol_version: resilience.auth_protocol_version.max(1),
         })
     }
 }

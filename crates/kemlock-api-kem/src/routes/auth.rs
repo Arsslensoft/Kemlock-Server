@@ -4,11 +4,13 @@ use super::attempts;
 use super::guard;
 use super::new_device::announce;
 use crate::dto::{
-    EmailRequest, KdfDto, MethodsResponse, OpaqueFinishRequest, OpaqueStartRequest,
-    OpaqueStartResponse, PreloginResponse, RecoveryCodeRequest, RecoveryCodeResponse,
-    RefreshRequest, RegisterFinishRequest, RegisterFinishResponse, RegisterStartRequest,
-    RegisterStartResponse, SignInResponse, SsoOffer, TokenResponse, TotpConfirmRequest,
-    TotpEnrolResponse, TwoFactorRequest, decode,
+    EmailRequest, KdfDto, MethodsResponse, Opaque2LoginFinishRequest, Opaque2LoginStartRequest,
+    Opaque2LoginStartResponse, Opaque2RegisterFinishRequest, Opaque2RegisterStartRequest,
+    Opaque2RegisterStartResponse, OpaqueFinishRequest, OpaqueStartRequest, OpaqueStartResponse,
+    PreloginResponse, RecoveryCodeRequest, RecoveryCodeResponse, RefreshRequest,
+    RegisterFinishRequest, RegisterFinishResponse, RegisterStartRequest, RegisterStartResponse,
+    SignInResponse, SsoOffer, TokenResponse, TotpConfirmRequest, TotpEnrolResponse,
+    TwoFactorRequest, decode,
 };
 use crate::extract::{Authed, Body, ClientIp, Proof, RefreshProof, SecureConnection};
 use crate::problem::{Problem, rate_limited};
@@ -80,14 +82,32 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let request: EmailRequest = body.json()?;
         let default_sk = u8::from(api.live.require_2skd());
         let active_epoch = api.crypto.active_epoch();
+        let has_opaque2 = api.crypto.opaque2_server_key(active_epoch).is_some();
+        let default_auth_proto = if has_opaque2 { 2 } else { 1 };
         let info = api
             .prelogin()
-            .execute_full(&request.email, default_sk, active_epoch)
+            .execute_with_protocol(&request.email, default_sk, active_epoch, default_auth_proto)
             .await?;
+        let (server_kx1_public, server_kx1_sig, oprf_suite) =
+            match api.crypto.opaque2_server_key(info.opaque_epoch) {
+                Some((pk, sig, suite)) => {
+                    (Some(b64url::encode(&pk)), Some(b64url::encode(&sig)), suite)
+                }
+                None => (None, None, 1),
+            };
+        let server_identity_public = api
+            .crypto
+            .server_sig2_public()
+            .map(|pk| b64url::encode(&pk));
         Ok(Json(PreloginResponse {
             kdf: KdfDto::from_params(&info.kdf),
             secret_key_version: info.secret_key_version,
             opaque_epoch: info.opaque_epoch,
+            auth_protocol_version: info.auth_protocol_version,
+            oprf_suite,
+            server_kx1_public,
+            server_kx1_sig,
+            server_identity_public,
         }))
     }
 
@@ -252,7 +272,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         // remembered, so made-up ones, and ones made for another account, spend nobody's
         // attempts and take no room.
         api.sign_in()
-            .check_login_state_for(&login_state, &request.email)?;
+            .check_login_state_v1_for(&login_state, &request.email)?;
         // Wrong passwords count per account and source address, reserved before the password is
         // looked at: the name comes from the request, so a count on the name alone would let
         // anyone lock the owner out.
@@ -301,6 +321,226 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             // A challenge is sealed, not stored, so nothing counts the open ones: an account is
             // given only so many in a while, or whoever holds the password could pile them up
             // to guess codes on.
+            let user = api.sign_in().challenge_user(&step.challenge)?;
+            api.limits
+                .challenges
+                .check(&format!("challenges:{user}"), api.now())
+                .map_err(rate_limited)?;
+        }
+        if let SignedIn::Tokens(tokens) = &signed_in {
+            announce(&api, tokens, proof.ip).await;
+        }
+        let rekey_opaque_epoch = match &signed_in {
+            SignedIn::Tokens(tokens) => api.sign_in().needed_opaque_rekey(tokens.user).await?,
+            SignedIn::SecondStep(step) => {
+                let u = api.sign_in().challenge_user(&step.challenge)?;
+                api.sign_in().needed_opaque_rekey(u).await?
+            }
+        };
+        Ok(Json(match signed_in {
+            SignedIn::Tokens(tokens) => SignInResponse {
+                status: "signed_in".to_owned(),
+                tokens: Some(token_response(&tokens, api.now())),
+                challenge: None,
+                methods: None,
+                rekey_opaque_epoch,
+            },
+            SignedIn::SecondStep(step) => SignInResponse {
+                status: "two_factor_required".to_owned(),
+                tokens: None,
+                challenge: Some(b64url::encode(&step.challenge)),
+                methods: Some(
+                    step.methods
+                        .into_iter()
+                        .map(|m| method_name(m).to_owned())
+                        .collect(),
+                ),
+                rekey_opaque_epoch,
+            },
+        }))
+    }
+
+    /// `POST /kem/v2/auth/register/start`: `opaque2` PQ registration, first message.
+    pub(crate) async fn handle_opaque2_register_start(
+        State(api): State<Self>,
+        ClientIp(ip): ClientIp,
+        SecureConnection(secure): SecureConnection,
+        body: Body,
+    ) -> Result<Json<Opaque2RegisterStartResponse>, Problem> {
+        guard(&api.limits.register, &ip_key(ip), api.now())?;
+        let request: Opaque2RegisterStartRequest = body.json()?;
+        require_secure_for_setup(request.setup_grant.as_deref(), secure)?;
+        let invitation = api
+            .accept_invitation(&request.email, request.invite_token.as_deref())
+            .await?;
+        let wire_req = request.wire_request(api.crypto.active_epoch())?;
+        let (epoch, response) = api
+            .register_for(&request.email, invitation.is_some())
+            .start_v2(RegisterStartInput {
+                email: request.email,
+                request: wire_req,
+                setup_grant: request.setup_grant,
+            })
+            .await?;
+        let encoded = b64url::encode(&response);
+        Ok(Json(Opaque2RegisterStartResponse {
+            epoch,
+            sealed_oprf_resp: encoded.clone(),
+            response: encoded,
+        }))
+    }
+
+    /// `POST /kem/v2/auth/register/finish`: stores an `opaque2` (`authProtocolVersion = 2`) account.
+    pub(crate) async fn handle_opaque2_register_finish(
+        State(api): State<Self>,
+        ClientIp(ip): ClientIp,
+        SecureConnection(secure): SecureConnection,
+        body: Body,
+    ) -> Result<(StatusCode, Json<RegisterFinishResponse>), Problem> {
+        guard(
+            &api.limits.register,
+            &format!("finish:{}", ip_key(ip)),
+            api.now(),
+        )?;
+        let request: Opaque2RegisterFinishRequest = body.json()?;
+        require_secure_for_setup(request.setup_grant.as_deref(), secure)?;
+        let invitation = api
+            .accept_invitation(&request.email, request.invite_token.as_deref())
+            .await?;
+        let invited = invitation.is_some();
+        let upload = request.record_bytes()?;
+        let link = (api.live.signups_verify() && request.setup_grant.is_none() && !invited)
+            .then(|| api.signup_verify().prepare());
+        let address = Email::parse(&request.email).ok();
+        let registered = api
+            .register_for(&request.email, invited)
+            .finish_v2_with(
+                RegisterInput {
+                    user: UserId(request.user_id),
+                    email: request.email,
+                    name: request.name,
+                    upload,
+                    kdf: request.kdf.to_params()?,
+                    public_bundle: decode("publicBundle", &request.public_bundle)?,
+                    bundle_signature: decode("bundleSignature", &request.bundle_signature)?,
+                    sealed_private_keys: decode("sealedPrivateKeys", &request.sealed_private_keys)?,
+                    wrapped_root_key: decode("wrappedRootKey", &request.wrapped_root_key)?,
+                    setup_grant: request.setup_grant,
+                    secret_key_version: request.secret_key_version,
+                },
+                link.as_ref().map(|link| link.hold),
+            )
+            .await?;
+        let held = link.is_some();
+        if let (Some(link), Some(address)) = (link, address) {
+            api.signup_verify().mail(&address, link.token).await;
+        }
+        if let Some(invitation) = invitation {
+            invitation.consume().await;
+        }
+        Ok((
+            StatusCode::CREATED,
+            Json(RegisterFinishResponse {
+                user_id: registered.user.0,
+                admin: registered.admin,
+                email_confirmation_required: held,
+            }),
+        ))
+    }
+
+    /// `POST /kem/v2/auth/login/start`: `opaque2` 3-KEM PQ login, first message.
+    pub(crate) async fn handle_opaque2_login_start(
+        State(api): State<Self>,
+        proof: Proof,
+        body: Body,
+    ) -> Result<Json<Opaque2LoginStartResponse>, Problem> {
+        let request: Opaque2LoginStartRequest = body.json()?;
+        check_email_len(&request.email)?;
+        guard(&api.limits.sign_in, &ip_key(proof.ip), api.now())?;
+        let wire_req = request.wire_request(api.crypto.active_epoch())?;
+        let started = api
+            .sign_in()
+            .start_v2(OpaqueStartInput {
+                email: request.email,
+                request: wire_req,
+                jkt: proof.jkt,
+            })
+            .await?;
+        let resp = &started.response;
+        if resp.len() != kemlock_crypto::opaque2::LOGIN_RESPONSE_LEN {
+            return Err(AppError::Store("malformed opaque2 login response".to_owned()).into());
+        }
+        let server_nonce = b64url::encode(&resp[..32]);
+        let ct_e = b64url::encode(&resp[32..1632]);
+        let ct_c = b64url::encode(&resp[1632..3232]);
+        let sealed_oprf_and_envelope = b64url::encode(&resp[3232..3544]);
+        let server_mac = b64url::encode(&resp[3544..3608]);
+        let state_b64 = b64url::encode(&started.login_state);
+        Ok(Json(Opaque2LoginStartResponse {
+            login_state_token: state_b64.clone(),
+            login_state: state_b64,
+            server_nonce,
+            ct_e,
+            ct_c,
+            sealed_oprf_and_envelope,
+            server_mac,
+            response: b64url::encode(resp),
+        }))
+    }
+
+    /// `POST /kem/v2/auth/login/finish`: `opaque2` 3-KEM PQ login, final message.
+    pub(crate) async fn handle_opaque2_login_finish(
+        State(api): State<Self>,
+        proof: Proof,
+        body: Body,
+    ) -> Result<Json<SignInResponse>, Problem> {
+        let request: Opaque2LoginFinishRequest = body.json()?;
+        check_email_len(&request.email)?;
+        let login_state = request.state_bytes()?;
+        let finalization = request.mac_bytes()?;
+        let device = request.device.into_info()?;
+        let address = Email::parse(&request.email).ok();
+        api.sign_in()
+            .check_login_state_v2_for(&login_state, &request.email)?;
+        let attempt = attempts::begin_password_attempt(
+            &api,
+            "acct",
+            &credential_id(&request.email),
+            proof.ip,
+        )
+        .await?;
+        match api.spend_open_state(proof.ip, &login_state, api.now()) {
+            Ok(true) => {}
+            Ok(false) => {
+                attempts::abandon_password_attempt(&api, &attempt);
+                return Err(Problem::bad_request("the login state was already used"));
+            }
+            Err(Full) => {
+                attempts::abandon_password_attempt(&api, &attempt);
+                return Err(Problem::overloaded());
+            }
+        }
+        let finished = api
+            .sign_in()
+            .finish_v2(OpaqueFinishInput {
+                email: request.email,
+                login_state,
+                finalization,
+                device,
+                jkt: proof.jkt,
+            })
+            .await;
+        attempts::end_password_attempt(&api, &attempt, &finished);
+        if matches!(&finished, Err(AppError::EmailNotConfirmed))
+            && let Some(address) = address
+            && let Err(error) = api.signup_verify().resend(&address).await
+        {
+            tracing::warn!(%error, "couldn't send a new link to confirm an address");
+        }
+        api.log_attempt(api.attempt("password", None, &finished, proof.ip, signed_in_ids))
+            .await;
+        let signed_in = finished?;
+        if let SignedIn::SecondStep(step) = &signed_in {
             let user = api.sign_in().challenge_user(&step.challenge)?;
             api.limits
                 .challenges

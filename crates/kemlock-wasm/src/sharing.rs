@@ -90,7 +90,7 @@ pub(crate) fn verify_confirmation(
     };
     facts
         .statement(bundle.account_id)
-        .verify(&bundle.sig1_public, statement, signature)
+        .verify(&bundle.sig_public, statement, signature)
         .is_ok()
 }
 

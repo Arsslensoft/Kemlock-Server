@@ -20,7 +20,7 @@ use super::reauth::reauthenticate;
 use super::two_step::{nonce_header, require_proof_via_api};
 use super::view::MaybeView;
 use crate::dto::{FreshProof, TokenResponse, decode};
-use crate::extract::{Authed, Body};
+use crate::extract::{Authed, BatchBody, Body};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
 use crate::state::{Api, Crypto, Store};
@@ -659,7 +659,7 @@ async fn handle_stage<S, P, K, R>(
     Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
     view: MaybeView,
-    body: Body,
+    BatchBody(body): BatchBody,
 ) -> Result<Json<StagedDto>, Problem>
 where
     S: Store + KeyCopyRepo,

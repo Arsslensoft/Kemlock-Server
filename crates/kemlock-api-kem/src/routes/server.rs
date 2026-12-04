@@ -91,7 +91,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             features: {
                 let mut f = vec![
                     "opaque".to_owned(),
+                    "opaque2".to_owned(),
+                    "sig2".to_owned(),
                     "2skd".to_owned(),
+                    "sk2".to_owned(),
                     "opaque-epochs".to_owned(),
                     "upgrade-mode".to_owned(),
                     "passwordless".to_owned(),
@@ -110,6 +113,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                 f
             },
             vaults,
+            opaque2_identity_key: api
+                .crypto
+                .server_sig2_public()
+                .map(|pk| kemlock_app::b64url::encode(&pk)),
         }))
     }
 

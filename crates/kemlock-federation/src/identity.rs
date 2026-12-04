@@ -4,7 +4,11 @@ use crate::crypto;
 use crate::descriptor::{Descriptor, SignedDescriptor, kem_key_id, suite_names};
 use crate::error::Result;
 use crate::suite::Suite;
-use kemlock_crypto::{kx1, sig1};
+use kemlock_crypto::{
+    kx1,
+    sig::{SigPublicKey, SigSigningKey},
+    sig1, sig2,
+};
 use kemlock_domain::ServerId;
 use std::collections::HashMap;
 
@@ -51,8 +55,8 @@ pub struct DescriptorParams {
 #[derive(Clone, Debug)]
 pub struct LocalIdentity {
     pub server: ServerId,
-    pub signing: sig1::SigningKey,
-    pub public: sig1::PublicKey,
+    pub signing: SigSigningKey,
+    pub public: SigPublicKey,
     pub kems: Vec<KemPair>,
     pub descriptor: SignedDescriptor,
 }
@@ -61,7 +65,7 @@ impl LocalIdentity {
     /// Builds the identity and signs its descriptor. `kems` must not be empty.
     pub fn new(
         server: ServerId,
-        signing: sig1::SigningKey,
+        signing: impl Into<SigSigningKey>,
         kems: Vec<KemPair>,
         params: DescriptorParams,
     ) -> Result<LocalIdentity> {
@@ -73,11 +77,12 @@ impl LocalIdentity {
     /// handshake skips names it doesn't know, so they change no negotiation.
     pub fn new_advertising(
         server: ServerId,
-        signing: sig1::SigningKey,
+        signing: impl Into<SigSigningKey>,
         kems: Vec<KemPair>,
         params: DescriptorParams,
         extras: &[&str],
     ) -> Result<LocalIdentity> {
+        let signing = signing.into();
         let public = crypto::sign_public(&signing)?;
         let current = kems.first().ok_or(crate::error::FedError::Invalid(
             "an identity needs a KEM key",
@@ -121,12 +126,24 @@ impl LocalIdentity {
 
 /// Where a verifier finds the identity key of a server it has paired with.
 pub trait KeyDirectory {
-    fn identity_key(&self, server: ServerId) -> Option<sig1::PublicKey>;
+    fn identity_key(&self, server: ServerId) -> Option<SigPublicKey>;
+}
+
+impl KeyDirectory for HashMap<ServerId, SigPublicKey> {
+    fn identity_key(&self, server: ServerId) -> Option<SigPublicKey> {
+        self.get(&server).cloned()
+    }
 }
 
 impl KeyDirectory for HashMap<ServerId, sig1::PublicKey> {
-    fn identity_key(&self, server: ServerId) -> Option<sig1::PublicKey> {
-        self.get(&server).cloned()
+    fn identity_key(&self, server: ServerId) -> Option<SigPublicKey> {
+        self.get(&server).cloned().map(SigPublicKey::Sig1)
+    }
+}
+
+impl KeyDirectory for HashMap<ServerId, sig2::PublicKey> {
+    fn identity_key(&self, server: ServerId) -> Option<SigPublicKey> {
+        self.get(&server).cloned().map(SigPublicKey::Sig2)
     }
 }
 
@@ -231,7 +248,7 @@ mod tests {
     fn a_map_is_a_directory() {
         let id = ServerId::random();
         let key = crypto::sign_public(&sig1::SigningKey::from_bytes(&[1; 64])).expect("key");
-        let dir: HashMap<ServerId, sig1::PublicKey> = [(id, key.clone())].into_iter().collect();
+        let dir: HashMap<ServerId, SigPublicKey> = [(id, key.clone())].into_iter().collect();
         assert_eq!(dir.identity_key(id), Some(key));
         assert_eq!(dir.identity_key(ServerId::random()), None);
     }

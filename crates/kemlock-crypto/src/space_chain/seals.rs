@@ -5,7 +5,7 @@ use crate::{
     Error,
     backend::{Active, Backend},
     sealed_box,
-    sig1::{self, context::SPACE_CHAIN},
+    sig::{SignerKey, VerifierKey, context::SPACE_CHAIN},
 };
 
 use super::model::{Hash, Id, KeyRef};
@@ -29,18 +29,18 @@ pub(crate) fn link_in<B: Backend>(entry: &[u8]) -> Hash {
     B::sha256(&input)
 }
 
-/// Signs a record's bytes with the signer's `sig1` key under context `"space-chain"`.
-pub fn sign_record(key: &sig1::SigningKey, entry: &[u8]) -> Result<Vec<u8>, Error> {
-    key.sign(SPACE_CHAIN, entry)
+/// Signs a record's bytes with the signer's signing key under context `"space-chain"`.
+pub fn sign_record(key: &impl SignerKey, entry: &[u8]) -> Result<Vec<u8>, Error> {
+    key.sign_sig(SPACE_CHAIN, entry)
 }
 
-/// Checks a record's signature against a `sig1` public key.
+/// Checks a record's signature against a signing public key.
 pub fn verify_record_signature(
-    public: &sig1::PublicKey,
+    public: &impl VerifierKey,
     entry: &[u8],
     signature: &[u8],
 ) -> Result<(), Error> {
-    public.verify(SPACE_CHAIN, entry, signature)
+    public.verify_sig(SPACE_CHAIN, entry, signature)
 }
 
 /// `SHA-256` of a sealed box: the hash a commitment's digest covers.
@@ -130,7 +130,7 @@ pub fn box_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::space_chain::b64;
+    use crate::{sig1, sig2, space_chain::b64};
 
     #[test]
     fn links_are_labelled() {
@@ -273,5 +273,11 @@ mod tests {
             assert!(verify_record_signature(&public, b"entry", &other).is_err());
             assert!(public.verify(context, b"entry", &signature).is_err());
         }
+        let key2 = sig2::SigningKey::from_bytes(&[3; 64]);
+        let public2 = key2.public_key().expect("public2");
+        let sig2_bytes = sign_record(&key2, b"entry").expect("sign2");
+        verify_record_signature(&public2, b"entry", &sig2_bytes).expect("verifies v2");
+        assert!(verify_record_signature(&public, b"entry", &sig2_bytes).is_err());
+        assert!(verify_record_signature(&public2, b"entry", &signature).is_err());
     }
 }

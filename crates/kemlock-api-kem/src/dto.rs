@@ -48,6 +48,9 @@ pub struct ConfigResponse {
     /// replicas. A vault that isn't federated here is left out, so the answer says nothing about
     /// whether it exists. Empty when none was asked for or the server doesn't federate.
     pub vaults: Vec<VaultServersDto>,
+    /// The server's long-term `sig2` public key (2,624 bytes, base64url) signing `opaque2` epoch keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opaque2_identity_key: Option<String>,
 }
 
 /// One server a vault is held on.
@@ -243,10 +246,23 @@ impl KdfDto {
 #[serde(rename_all = "camelCase")]
 pub struct PreloginResponse {
     pub kdf: KdfDto,
-    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
     pub secret_key_version: u8,
     /// Server OPRF epoch (`opaque_epochs.epoch`).
     pub opaque_epoch: u32,
+    /// `1` = `opaque1` (RFC 9807 Ristretto255), `2` = `opaque2` (PQ-KEM AKE + tunneled OPRF).
+    pub auth_protocol_version: u8,
+    /// `opaque2` OPRF suite (`1` = `ristretto255-sha512`).
+    pub oprf_suite: u8,
+    /// Server's per-epoch `kx1` public key (1,600 B, base64url) for `opaque2`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_kx1_public: Option<String>,
+    /// Server's `sig2` signature (4,691 B, base64url) over `(opaqueEpoch, serverKx1Public)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_kx1_sig: Option<String>,
+    /// Server's `sig2` identity public key (2,624 B, base64url) for TOFU / pinned verification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_identity_public: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -403,6 +419,208 @@ pub struct OpaqueFinishRequest {
     /// OPAQUE's `CredentialFinalization`, base64url.
     pub finalization: String,
     pub device: DeviceDto,
+}
+
+const fn default_v2_secret_key_version() -> u8 {
+    2
+}
+
+/// `POST /kem/v2/auth/register/start`: accepts either decomposed `{ epoch, ctS, sealedOprfReq }`
+/// or compact 1,664-byte `request` (`u32be(epoch) ‖ ct_s ‖ sealed_oprf_req`).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Opaque2RegisterStartRequest {
+    pub email: String,
+    #[serde(default)]
+    pub epoch: Option<u32>,
+    #[serde(default)]
+    pub ct_s: Option<String>,
+    #[serde(default)]
+    pub sealed_oprf_req: Option<String>,
+    #[serde(default)]
+    pub request: Option<String>,
+    #[serde(default)]
+    pub setup_grant: Option<String>,
+    #[serde(default)]
+    pub invite_token: Option<String>,
+}
+
+impl Opaque2RegisterStartRequest {
+    pub fn wire_request(&self, default_epoch: u32) -> Result<Vec<u8>, Problem> {
+        if let Some(req) = &self.request {
+            return decode("request", req);
+        }
+        let ct_s = self.ct_s.as_deref().ok_or_else(|| {
+            Problem::bad_request("either request or (ctS, sealedOprfReq) is required")
+        })?;
+        let sealed = self
+            .sealed_oprf_req
+            .as_deref()
+            .ok_or_else(|| Problem::bad_request("sealedOprfReq is required with ctS"))?;
+        let ct_bytes = decode("ctS", ct_s)?;
+        let req_bytes = decode("sealedOprfReq", sealed)?;
+        let epoch = self.epoch.unwrap_or(default_epoch);
+        let mut out = Vec::with_capacity(4 + ct_bytes.len() + req_bytes.len());
+        out.extend_from_slice(&epoch.to_be_bytes());
+        out.extend_from_slice(&ct_bytes);
+        out.extend_from_slice(&req_bytes);
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Opaque2RegisterStartResponse {
+    pub epoch: u32,
+    /// `AES-256-GCM`-sealed OPRF evaluation element (60 bytes, base64url).
+    pub sealed_oprf_resp: String,
+    /// Alias of `sealedOprfResp` for compact wire clients.
+    pub response: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Opaque2RegisterFinishRequest {
+    pub user_id: Uuid,
+    pub email: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// 1,854-byte `opaque2_record`, base64url.
+    #[serde(default)]
+    pub opaque2_record: Option<String>,
+    /// Alias of `opaque2Record`.
+    #[serde(default)]
+    pub upload: Option<String>,
+    pub kdf: KdfDto,
+    pub public_bundle: String,
+    pub bundle_signature: String,
+    pub sealed_private_keys: String,
+    pub wrapped_root_key: String,
+    #[serde(default)]
+    pub setup_grant: Option<String>,
+    #[serde(default)]
+    pub invite_token: Option<String>,
+    /// `0` = password-only, `1` = `sk1` (`v2`), `2` = `sk2` 256-bit (`v3`, default).
+    #[serde(default = "default_v2_secret_key_version")]
+    pub secret_key_version: u8,
+}
+
+impl Opaque2RegisterFinishRequest {
+    pub fn record_bytes(&self) -> Result<Vec<u8>, Problem> {
+        match (&self.opaque2_record, &self.upload) {
+            (Some(rec), _) => decode("opaque2Record", rec),
+            (None, Some(up)) => decode("upload", up),
+            (None, None) => Err(Problem::bad_request("opaque2Record is required")),
+        }
+    }
+}
+
+/// `POST /kem/v2/auth/login/start`: accepts either decomposed `{ epoch, clientNonce, ctS, ephCPk, sealedOprfReq }`
+/// or compact 3,296-byte `request`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Opaque2LoginStartRequest {
+    pub email: String,
+    #[serde(default)]
+    pub epoch: Option<u32>,
+    #[serde(default)]
+    pub client_nonce: Option<String>,
+    #[serde(default)]
+    pub ct_s: Option<String>,
+    #[serde(default)]
+    pub eph_c_pk: Option<String>,
+    #[serde(default)]
+    pub sealed_oprf_req: Option<String>,
+    #[serde(default)]
+    pub request: Option<String>,
+}
+
+impl Opaque2LoginStartRequest {
+    pub fn wire_request(&self, default_epoch: u32) -> Result<Vec<u8>, Problem> {
+        if let Some(req) = &self.request {
+            return decode("request", req);
+        }
+        let client_nonce = decode(
+            "clientNonce",
+            self.client_nonce.as_deref().ok_or_else(|| {
+                Problem::bad_request("either request or decomposed fields are required")
+            })?,
+        )?;
+        let ct_s = decode(
+            "ctS",
+            self.ct_s
+                .as_deref()
+                .ok_or_else(|| Problem::bad_request("ctS is required"))?,
+        )?;
+        let eph_c_pk = decode(
+            "ephCPk",
+            self.eph_c_pk
+                .as_deref()
+                .ok_or_else(|| Problem::bad_request("ephCPk is required"))?,
+        )?;
+        let sealed = decode(
+            "sealedOprfReq",
+            self.sealed_oprf_req
+                .as_deref()
+                .ok_or_else(|| Problem::bad_request("sealedOprfReq is required"))?,
+        )?;
+        let epoch = self.epoch.unwrap_or(default_epoch);
+        let mut out =
+            Vec::with_capacity(4 + client_nonce.len() + ct_s.len() + eph_c_pk.len() + sealed.len());
+        out.extend_from_slice(&epoch.to_be_bytes());
+        out.extend_from_slice(&client_nonce);
+        out.extend_from_slice(&ct_s);
+        out.extend_from_slice(&eph_c_pk);
+        out.extend_from_slice(&sealed);
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Opaque2LoginStartResponse {
+    pub login_state_token: String,
+    pub login_state: String,
+    pub server_nonce: String,
+    pub ct_e: String,
+    pub ct_c: String,
+    pub sealed_oprf_and_envelope: String,
+    pub server_mac: String,
+    /// Compact 3,608-byte wire response (`server_nonce ‖ ct_e ‖ ct_c ‖ sealed_oprf_and_envelope ‖ server_mac`).
+    pub response: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Opaque2LoginFinishRequest {
+    pub email: String,
+    #[serde(default)]
+    pub login_state_token: Option<String>,
+    #[serde(default)]
+    pub login_state: Option<String>,
+    #[serde(default)]
+    pub client_mac: Option<String>,
+    #[serde(default)]
+    pub finalization: Option<String>,
+    pub device: DeviceDto,
+}
+
+impl Opaque2LoginFinishRequest {
+    pub fn state_bytes(&self) -> Result<Vec<u8>, Problem> {
+        match (&self.login_state_token, &self.login_state) {
+            (Some(s), _) => decode("loginStateToken", s),
+            (None, Some(s)) => decode("loginState", s),
+            (None, None) => Err(Problem::bad_request("loginStateToken is required")),
+        }
+    }
+
+    pub fn mac_bytes(&self) -> Result<Vec<u8>, Problem> {
+        match (&self.client_mac, &self.finalization) {
+            (Some(m), _) => decode("clientMac", m),
+            (None, Some(m)) => decode("finalization", m),
+            (None, None) => Err(Problem::bad_request("clientMac is required")),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]

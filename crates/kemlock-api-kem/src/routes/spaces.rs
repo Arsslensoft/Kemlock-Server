@@ -12,7 +12,7 @@
 //! for its keys to be replaced are 423.
 
 use crate::dto::{BatchResponse, ItemDto, decode};
-use crate::extract::{Authed, Body, DPOP_NONCE};
+use crate::extract::{Authed, BatchBody, Body, DPOP_NONCE};
 use crate::problem::{Problem, rate_limited};
 use crate::routes::guard;
 use crate::routes::invite_link::MaybeInviteLinks;
@@ -122,7 +122,7 @@ impl BundleFingerprints for CryptoFingerprints {
             fingerprint,
             confirmer: *facts.confirmer.as_bytes(),
         }
-        .verify(&confirmer.sig1_public, statement, signature)
+        .verify(&confirmer.sig_public, statement, signature)
         .is_ok()
     }
 }
@@ -180,7 +180,7 @@ impl<S: UserRepo> KeyBoxVerifier for StoreKeyBoxes<S> {
             sealer: *facts.sealer.as_bytes(),
             sealer_key_version: bundle.key_version,
         }
-        .verify(&bundle.sig1_public, signature)
+        .verify(&bundle.sig_public, signature)
         .map_err(|_| refused())?;
         Ok(bundle.key_version)
     }
@@ -1806,7 +1806,7 @@ async fn replace_keys<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     caller: Caller,
     Path(id): Path<String>,
-    body: Body,
+    BatchBody(body): BatchBody,
 ) -> Result<Json<BatchResponse>, Problem>
 where
     S: Store,

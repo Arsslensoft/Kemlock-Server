@@ -16,6 +16,7 @@ pub struct Model {
     pub sealed_setup: Vec<u8>,
     pub created_at: TimeDateTimeWithTimeZone,
     pub retired_at: Option<TimeDateTimeWithTimeZone>,
+    pub sealed_opaque2_setup: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -25,6 +26,14 @@ impl ActiveModelBehavior for ActiveModel {}
 
 impl Model {
     pub(crate) fn into_domain(self) -> Result<(OpaqueEpoch, Vec<u8>), StoreError> {
+        let (meta, sealed_setup, _) = self.into_domain_v2()?;
+        Ok((meta, sealed_setup))
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn into_domain_v2(
+        self,
+    ) -> Result<(OpaqueEpoch, Vec<u8>, Option<Vec<u8>>), StoreError> {
         let epoch = from_i64_u32(self.epoch, "opaque epoch")?;
         let status =
             OpaqueEpochStatus::parse(&self.status).ok_or_else(|| corrupt("opaque epoch status"))?;
@@ -36,6 +45,7 @@ impl Model {
                 retired_at: self.retired_at,
             },
             self.sealed_setup,
+            self.sealed_opaque2_setup,
         ))
     }
 }
@@ -44,6 +54,7 @@ pub(crate) fn active(
     epoch: u32,
     status: OpaqueEpochStatus,
     sealed_setup: Vec<u8>,
+    sealed_opaque2_setup: Option<Vec<u8>>,
     created_at: OffsetDateTime,
     retired_at: Option<OffsetDateTime>,
 ) -> ActiveModel {
@@ -53,5 +64,6 @@ pub(crate) fn active(
         sealed_setup: Set(sealed_setup),
         created_at: Set(utc(created_at)),
         retired_at: Set(retired_at.map(utc)),
+        sealed_opaque2_setup: Set(sealed_opaque2_setup),
     }
 }

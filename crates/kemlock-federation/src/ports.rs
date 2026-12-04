@@ -11,7 +11,7 @@ use crate::hashtree::Leaf;
 use crate::home::{HomeRecord, VaultFederation};
 use crate::wire::ChangeKey;
 use kemlock_app::ports::StoreError;
-use kemlock_crypto::sig1;
+use kemlock_crypto::sig::SigPublicKey;
 use kemlock_domain::{Hlc, Item, ItemId, Owner, ServerId, VersionVector};
 use std::future::Future;
 
@@ -70,9 +70,9 @@ impl Peer {
         self.suites.iter().any(|s| s == name)
     }
 
-    /// The pinned identity key.
-    pub fn key(&self) -> Result<sig1::PublicKey> {
-        sig1::PublicKey::from_bytes(&self.identity_key)
+    /// The pinned identity key (`sig1` or `sig2`).
+    pub fn key(&self) -> Result<SigPublicKey> {
+        SigPublicKey::from_any_bytes(&self.identity_key)
             .map_err(|_| FedError::Invalid("a stored identity key is not valid"))
     }
 }
@@ -423,7 +423,9 @@ mod tests {
 
     #[test]
     fn a_peer_exposes_its_pinned_key() {
-        let key = crate::crypto::sign_public(&sig1::SigningKey::from_bytes(&[1; 64])).expect("key");
+        let key =
+            crate::crypto::sign_public(&kemlock_crypto::sig1::SigningKey::from_bytes(&[1; 64]))
+                .expect("key");
         let mut peer = Peer {
             id: ServerId::random(),
             operator: "x".to_owned(),

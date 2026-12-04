@@ -7,7 +7,7 @@
 use crate::cbor::Value;
 use crate::crypto;
 use crate::error::{FedError, Result};
-use kemlock_crypto::sig1;
+use kemlock_crypto::sig::{self, SignerKey, VerifierKey};
 
 /// A body and the signature over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub struct Signed {
 
 impl Signed {
     /// Signs `body` under `context`.
-    pub fn sign(key: &sig1::SigningKey, context: &str, body: Vec<u8>) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(key: &K, context: &str, body: Vec<u8>) -> Result<Signed> {
         let signature = crypto::sign(key, context, &body)?;
         Ok(Signed { body, signature })
     }
@@ -37,7 +37,7 @@ impl Signed {
         let fields = value.as_fields()?;
         fields.only(&[0, 1])?;
         let signature = fields.bytes(1)?;
-        if signature.len() != sig1::SIGNATURE_LEN {
+        if !sig::is_signature_len(signature.len()) {
             return Err(FedError::Malformed("a signature has the wrong length"));
         }
         Ok(Signed {
@@ -47,7 +47,7 @@ impl Signed {
     }
 
     /// Verifies the signature under `key` and `context`.
-    pub fn verify(&self, key: &sig1::PublicKey, context: &str) -> Result<()> {
+    pub fn verify<K: VerifierKey>(&self, key: &K, context: &str) -> Result<()> {
         crypto::verify(key, context, &self.body, &self.signature)
     }
 }
@@ -55,8 +55,9 @@ impl Signed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kemlock_crypto::{sig::SigPublicKey, sig1};
 
-    fn key() -> (sig1::SigningKey, sig1::PublicKey) {
+    fn key() -> (sig1::SigningKey, SigPublicKey) {
         let key = sig1::SigningKey::from_bytes(&[4; 64]);
         let public = crypto::sign_public(&key).expect("public key");
         (key, public)

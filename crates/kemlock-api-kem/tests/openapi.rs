@@ -40,7 +40,7 @@ fn routed_paths() -> BTreeSet<String> {
             let source = std::fs::read_to_string(file).expect("a source file reads");
             routed(&source)
         })
-        .filter(|path| path.starts_with("/kem/v1/"))
+        .filter(|path| path.starts_with("/kem/v1/") || path.starts_with("/kem/v2/"))
         .collect()
 }
 

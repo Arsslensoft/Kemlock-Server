@@ -2,11 +2,14 @@
 
 use kemlock_app::ports::{OpaqueEpochRepo, Zeroizing};
 use kemlock_crypto::opaque::OpaqueServer;
+use kemlock_crypto::opaque2::Opaque2ServerSetup;
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus};
 use kemlock_server::Config;
-use kemlock_server::adapters::seal_opaque_epoch;
-use kemlock_server::keys::{create_data_folder, load_opaque_server, load_or_create_server_key};
+use kemlock_server::adapters::{seal_opaque_epoch, seal_opaque2_epoch};
+use kemlock_server::keys::{
+    create_data_folder, load_opaque_server, load_opaque2_server, load_or_create_server_key,
+};
 use kemlock_store_sql::SqlStore;
 use time::OffsetDateTime;
 
@@ -94,6 +97,13 @@ async fn exec(store: &SqlStore, seal: &ServerSeal, config: &Config, cmd: OpaqueE
                 return 1;
             }
         };
+        let initial2 = match load_opaque2_server(&config.data_folder, seal) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("kemlock-cli: couldn't load initial opaque2-setup: {e}");
+                return 1;
+            }
+        };
         let meta = OpaqueEpoch {
             epoch: 1,
             status: OpaqueEpochStatus::Active,
@@ -101,8 +111,13 @@ async fn exec(store: &SqlStore, seal: &ServerSeal, config: &Config, cmd: OpaqueE
             retired_at: None,
         };
         let sealed = seal_opaque_epoch(seal, 1, &initial);
+        let sealed2 = seal_opaque2_epoch(seal, 1, &initial2);
         if let Err(e) = store.put_opaque_epoch(&meta, &sealed).await {
             eprintln!("kemlock-cli: couldn't seed epoch 1: {e}");
+            return 1;
+        }
+        if let Err(e) = store.put_opaque2_epoch(1, &sealed2).await {
+            eprintln!("kemlock-cli: couldn't seed opaque2 epoch 1: {e}");
             return 1;
         }
         rows.push((meta, sealed));
@@ -141,6 +156,13 @@ async fn exec(store: &SqlStore, seal: &ServerSeal, config: &Config, cmd: OpaqueE
                 }
             }
             let fresh = OpaqueServer::generate();
+            let fresh2 = match Opaque2ServerSetup::generate(next_epoch) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("kemlock-cli: couldn't generate opaque2 epoch {next_epoch}: {e}");
+                    return 1;
+                }
+            };
             let new_meta = OpaqueEpoch {
                 epoch: next_epoch,
                 status: OpaqueEpochStatus::Active,
@@ -148,8 +170,13 @@ async fn exec(store: &SqlStore, seal: &ServerSeal, config: &Config, cmd: OpaqueE
                 retired_at: None,
             };
             let sealed = seal_opaque_epoch(seal, next_epoch, &fresh);
+            let sealed2 = seal_opaque2_epoch(seal, next_epoch, &fresh2);
             if let Err(e) = store.put_opaque_epoch(&new_meta, &sealed).await {
                 eprintln!("kemlock-cli: couldn't store epoch {next_epoch}: {e}");
+                return 1;
+            }
+            if let Err(e) = store.put_opaque2_epoch(next_epoch, &sealed2).await {
+                eprintln!("kemlock-cli: couldn't store opaque2 epoch {next_epoch}: {e}");
                 return 1;
             }
             println!(

@@ -17,8 +17,7 @@ use crate::platform::{Platform, random_uuid};
 use crate::ports::{PasswordAuth, SecretSeal, UserRepo};
 use crate::recovery_kit::RecoveryKitRepo;
 use crate::register::{
-    BUNDLE_LEN, BUNDLE_PREFIX, BUNDLE_SIGNATURE_LEN, SEALED_PRIVATE_KEYS_RANGE,
-    WRAPPED_ROOT_KEY_LEN, check_bundle_signature,
+    SEALED_PRIVATE_KEYS_RANGE, WRAPPED_ROOT_KEY_LEN, check_bundle_and_signature,
 };
 use kemlock_domain::{AccountMode, KdfParams, User, UserId, UserResilience};
 
@@ -33,6 +32,7 @@ pub struct UpgradeModeInput {
     pub sealed_private_keys: Vec<u8>,
     pub key_version: u32,
     pub secret_key_version: u8,
+    pub auth_protocol_version: u8,
     pub ticket: Vec<u8>,
 }
 
@@ -54,14 +54,32 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
         request: &[u8],
         jkt: &str,
     ) -> Result<RegistrationStarted, ProfileError> {
+        self.start_with_protocol(user, request, jkt, 1).await
+    }
+
+    pub async fn start_with_protocol(
+        &self,
+        user: UserId,
+        request: &[u8],
+        jkt: &str,
+        auth_protocol_version: u8,
+    ) -> Result<RegistrationStarted, ProfileError> {
         let current = account(&self.users, user).await?;
         if current.mode != AccountMode::Compatible {
             return Err(ProfileError::AlreadyKemlockOnly);
         }
+        if auth_protocol_version != 1 && auth_protocol_version != 2 {
+            return Err(AppError::Invalid("unknown authProtocolVersion").into());
+        }
         let credential = current.email.as_str().as_bytes();
-        let response =
+        let active = self.auth.active_epoch();
+        let response = if auth_protocol_version == 2 {
             self.auth
-                .registration_response_at(self.auth.active_epoch(), credential, request)?;
+                .opaque2_registration_response_at(active, credential, request)?
+        } else {
+            self.auth
+                .registration_response_at(active, credential, request)?
+        };
         let ticket = Ticket {
             expires_at: (self.env.now() + self.config.challenge_ttl).unix_timestamp(),
             user,
@@ -84,11 +102,15 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
         if before.mode != AccountMode::Compatible {
             return Err(ProfileError::AlreadyKemlockOnly);
         }
-        if input.secret_key_version != 1 {
+        if input.secret_key_version != 1 && input.secret_key_version != 2 {
             return Err(AppError::Invalid(
-                "upgrading to Kemlock-only requires secretKeyVersion = 1",
+                "upgrading to Kemlock-only requires secretKeyVersion = 1 or 2",
             )
             .into());
+        }
+        let auth_ver = input.auth_protocol_version.max(1);
+        if auth_ver != 1 && auth_ver != 2 {
+            return Err(AppError::Invalid("unknown authProtocolVersion").into());
         }
         let expected_version = before
             .key_version
@@ -113,18 +135,12 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
 
-        let bundle = &input.public_bundle;
-        let layout_ok = bundle.len() == BUNDLE_LEN
-            && bundle.starts_with(BUNDLE_PREFIX)
-            && bundle[17..33] == *before.id.as_bytes()
-            && bundle[33..37] == expected_version.to_be_bytes();
-        if !layout_ok {
-            return Err(AppError::Invalid("the public bundle is malformed").into());
-        }
-        if input.bundle_signature.len() != BUNDLE_SIGNATURE_LEN {
-            return Err(AppError::Invalid("the bundle signature is malformed").into());
-        }
-        check_bundle_signature(bundle, &input.bundle_signature)?;
+        check_bundle_and_signature(
+            &input.public_bundle,
+            &input.bundle_signature,
+            before.id,
+            expected_version,
+        )?;
         if input.wrapped_root_key.len() != WRAPPED_ROOT_KEY_LEN {
             return Err(AppError::Invalid("the wrapped root key is malformed").into());
         }
@@ -132,12 +148,17 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> UpgradeMode<U, P,
             return Err(AppError::Invalid("the sealed private keys are malformed").into());
         }
 
-        let opaque_record = self.auth.registration_record(&input.upload)?;
+        let opaque_record = if auth_ver == 2 {
+            self.auth.opaque2_registration_record(&input.upload)?
+        } else {
+            self.auth.registration_record(&input.upload)?
+        };
         let prev_resilience = self.users.resilience(user).await?;
         let new_resilience = UserResilience {
-            secret_key_version: 1,
+            secret_key_version: input.secret_key_version,
             opaque_epoch: self.auth.active_epoch(),
             allow_web_vault: prev_resilience.allow_web_vault,
+            auth_protocol_version: auth_ver,
         };
         let now = self.env.now();
         let after = User {
@@ -240,11 +261,16 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<
         if !has_password(&current) {
             return Err(ProfileError::NoPassword);
         }
+        let resilience = self.users.resilience(user).await?;
         let active = self.auth.active_epoch();
         let credential = current.email.as_str().as_bytes();
-        let response = self
-            .auth
-            .registration_response_at(active, credential, request)?;
+        let response = if resilience.auth_protocol_version == 2 {
+            self.auth
+                .opaque2_registration_response_at(active, credential, request)?
+        } else {
+            self.auth
+                .registration_response_at(active, credential, request)?
+        };
         let ticket = Ticket {
             expires_at: (self.env.now() + self.config.challenge_ttl).unix_timestamp(),
             user,
@@ -277,9 +303,13 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<
         {
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
-        let opaque_record = self.auth.registration_record(&upload)?;
-        let active = self.auth.active_epoch();
         let mut resilience = self.users.resilience(user).await?;
+        let opaque_record = if resilience.auth_protocol_version == 2 {
+            self.auth.opaque2_registration_record(&upload)?
+        } else {
+            self.auth.registration_record(&upload)?
+        };
+        let active = self.auth.active_epoch();
         resilience.opaque_epoch = active;
         let after = User {
             opaque_record: Some(opaque_record),

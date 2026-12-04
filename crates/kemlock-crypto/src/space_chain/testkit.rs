@@ -20,8 +20,8 @@ use crate::{
     bundle::{self, Bundle},
     confirm::Statement,
     kx1, rand, sealed_box,
-    sig1::{
-        self,
+    sig::{
+        SigSigningKey, SigSuite,
         context::{BUNDLE, CONFIRM, SPACE_CHAIN},
     },
 };
@@ -45,7 +45,7 @@ pub(crate) fn name(label: &str) -> Hash {
 pub(crate) struct Account {
     pub n: u8,
     pub id: Id,
-    pub sig: sig1::SigningKey,
+    pub sig: SigSigningKey,
     pub kx: kx1::PrivateKey,
     pub bundle: Bundle,
     pub bytes: Vec<u8>,
@@ -53,21 +53,26 @@ pub(crate) struct Account {
 }
 
 impl Account {
-    /// The account `n` at a key version: the keys come from `n` and the version.
+    /// The account `n` at a key version (`sig1` `v1` bundle).
     pub(crate) fn new<B: Backend>(n: u8, version: u32) -> Account {
+        Self::new_suite::<B>(n, version, SigSuite::Sig1)
+    }
+
+    /// The account `n` at a key version with an explicit signature suite (`sig1` or `sig2`).
+    pub(crate) fn new_suite<B: Backend>(n: u8, version: u32, suite: SigSuite) -> Account {
         let seed = n
             .wrapping_mul(16)
             .wrapping_add(u8::try_from(version).unwrap_or(0));
-        let sig = sig1::SigningKey::from_bytes(&[seed; 64]);
+        let sig = SigSigningKey::from_bytes(suite, &[seed; 64]);
         let kx = kx1::PrivateKey::from_bytes(&[seed ^ 0x5a; 96]);
         let bundle = Bundle {
             account_id: uid(n),
             key_version: version,
             kx1_public: kx1::public_key_in::<B>(&kx).expect("kx1 public key"),
-            sig1_public: sig1::public_key_in::<B>(&sig).expect("sig1 public key"),
+            sig_public: sig.public_key_in::<B>().expect("sig public key"),
         };
         let bytes = bundle.to_bytes();
-        let self_sig = sig1::sign_in::<B>(&sig, BUNDLE, &bytes).expect("bundle signature");
+        let self_sig = sig.sign_in::<B>(BUNDLE, &bytes).expect("bundle signature");
         Account {
             n,
             id: uid(n),
@@ -138,9 +143,15 @@ impl Kit {
         cosigner: Option<&Account>,
     ) -> SignedRecord {
         let entry = rec.to_bytes();
-        let signature = sig1::sign_in::<B>(&signer.sig, SPACE_CHAIN, &entry).expect("signature");
-        let cosignature =
-            cosigner.map(|c| sig1::sign_in::<B>(&c.sig, SPACE_CHAIN, &entry).expect("cosignature"));
+        let signature = signer
+            .sig
+            .sign_in::<B>(SPACE_CHAIN, &entry)
+            .expect("signature");
+        let cosignature = cosigner.map(|c| {
+            c.sig
+                .sign_in::<B>(SPACE_CHAIN, &entry)
+                .expect("cosignature")
+        });
         SignedRecord {
             entry,
             signature,
@@ -301,8 +312,11 @@ impl Kit {
             confirmer: *by,
         }
         .to_bytes();
-        let statement_signature =
-            sig1::sign_in::<B>(&self.acc(by).sig, CONFIRM, &statement).expect("signature");
+        let statement_signature = self
+            .acc(by)
+            .sig
+            .sign_in::<B>(CONFIRM, &statement)
+            .expect("signature");
         Body::Confirm {
             bundle: account.bytes,
             bundle_signature: account.self_sig,

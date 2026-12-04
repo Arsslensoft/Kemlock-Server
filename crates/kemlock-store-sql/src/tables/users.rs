@@ -2,7 +2,9 @@
 
 use crate::convert::{corrupt, from_i64_u32, utc};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId, UserResilience};
+use kemlock_domain::{
+    AccountMode, Email, KdfParams, Role, User, UserId, UserResilience, is_opaque2_record,
+};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
 
@@ -34,6 +36,8 @@ pub struct Model {
     pub secret_key_version: i64,
     pub opaque_epoch: i64,
     pub allow_web_vault: bool,
+    pub auth_protocol_version: i64,
+    pub opaque2_record: Option<Vec<u8>>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -87,7 +91,7 @@ impl Model {
                 parallelism: from_i64_u32(self.kdf_parallelism, "kdf parallelism")?,
                 salt: self.kdf_salt,
             },
-            opaque_record: self.opaque_record,
+            opaque_record: self.opaque2_record.or(self.opaque_record),
             wrapped_root_key: self.wrapped_root_key,
             public_bundle: self.public_bundle,
             bundle_signature: self.bundle_signature,
@@ -102,18 +106,32 @@ impl Model {
     pub(crate) fn resilience(&self) -> Result<UserResilience, StoreError> {
         let sk_ver =
             u8::try_from(self.secret_key_version).map_err(|_| corrupt("secret key version"))?;
+        let auth_ver = u8::try_from(self.auth_protocol_version)
+            .map_err(|_| corrupt("auth protocol version"))?;
         let epoch = from_i64_u32(self.opaque_epoch, "opaque epoch")?;
         Ok(UserResilience {
             secret_key_version: sk_ver,
             opaque_epoch: epoch.max(1),
             allow_web_vault: self.allow_web_vault,
+            auth_protocol_version: auth_ver.max(1),
         })
+    }
+}
+
+pub(crate) fn split_opaque_records(
+    record: &Option<Vec<u8>>,
+) -> (Option<Vec<u8>>, Option<Vec<u8>>, i64) {
+    match record {
+        Some(bytes) if is_opaque2_record(bytes) => (None, Some(bytes.clone()), 2),
+        Some(bytes) => (Some(bytes.clone()), None, 1),
+        None => (None, None, 1),
     }
 }
 
 /// Every column set, the id included: fit for an insert. An update drops the id and resilience
 /// columns when leaving them untouched.
 pub(crate) fn active(user: &User) -> ActiveModel {
+    let (opaque_v1, opaque_v2, auth_ver) = split_opaque_records(&user.opaque_record);
     ActiveModel {
         id: Set(user.id.0),
         email: Set(user.email.as_str().to_owned()),
@@ -124,7 +142,7 @@ pub(crate) fn active(user: &User) -> ActiveModel {
         kdf_iterations: Set(i64::from(user.kdf.iterations)),
         kdf_parallelism: Set(i64::from(user.kdf.parallelism)),
         kdf_salt: Set(user.kdf.salt.clone()),
-        opaque_record: Set(user.opaque_record.clone()),
+        opaque_record: Set(opaque_v1),
         wrapped_root_key: Set(user.wrapped_root_key.clone()),
         public_bundle: Set(user.public_bundle.clone()),
         bundle_signature: Set(user.bundle_signature.clone()),
@@ -136,6 +154,8 @@ pub(crate) fn active(user: &User) -> ActiveModel {
         secret_key_version: Set(0),
         opaque_epoch: Set(1),
         allow_web_vault: Set(true),
+        auth_protocol_version: Set(auth_ver),
+        opaque2_record: Set(opaque_v2),
     }
 }
 
@@ -187,6 +207,8 @@ mod tests {
             secret_key_version: 0,
             opaque_epoch: 1,
             allow_web_vault: true,
+            auth_protocol_version: 1,
+            opaque2_record: None,
         }
     }
 

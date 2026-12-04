@@ -89,20 +89,33 @@ pub struct WriteSignature {
 impl WriteSignature {
     /// A `sig1` signature: ML-DSA-65 (3309) and Ed25519 (64).
     pub const SIGNATURE_LEN: usize = 3309 + 64;
-    /// The stored and federated form: `writer (16) ‖ u32be(key version) ‖ signature`.
+    /// A `sig2` signature: ML-DSA-87 (4627) and Ed25519 (64).
+    pub const SIGNATURE_V2_LEN: usize = 4627 + 64;
+    /// The stored and federated form for `sig1`: `writer (16) ‖ u32be(key version) ‖ signature`.
     pub const STORED_LEN: usize = 16 + 4 + Self::SIGNATURE_LEN;
+    /// The stored and federated form for `sig2`: `writer (16) ‖ u32be(key version) ‖ signature`.
+    pub const STORED_V2_LEN: usize = 16 + 4 + Self::SIGNATURE_V2_LEN;
+
+    pub const fn is_signature_len(len: usize) -> bool {
+        matches!(len, Self::SIGNATURE_LEN | Self::SIGNATURE_V2_LEN)
+    }
+
+    pub const fn is_stored_len(len: usize) -> bool {
+        matches!(len, Self::STORED_LEN | Self::STORED_V2_LEN)
+    }
 
     pub fn to_stored(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(Self::STORED_LEN);
+        let mut out = Vec::with_capacity(20 + self.signature.len());
         out.extend_from_slice(self.writer.as_bytes());
         out.extend_from_slice(&self.key_version.to_be_bytes());
         out.extend_from_slice(&self.signature);
         out
     }
 
-    /// Parses the stored form, refusing any other length.
+    /// Parses the stored form (`3,393` B for `sig1` or `4,711` B for `sig2`), refusing any other
+    /// length.
     pub fn from_stored(bytes: &[u8]) -> Option<WriteSignature> {
-        if bytes.len() != Self::STORED_LEN {
+        if !Self::is_stored_len(bytes.len()) {
             return None;
         }
         let mut writer = [0u8; 16];
@@ -277,7 +290,7 @@ impl ItemWrite {
         if let Some(signature) = &self.signature
             && (self.format != ItemFormat::Kem1
                 || signature.writer != actor
-                || signature.signature.len() != WriteSignature::SIGNATURE_LEN)
+                || !WriteSignature::is_signature_len(signature.signature.len()))
         {
             return Err(ItemError::BadSignature);
         }
@@ -613,5 +626,14 @@ mod tests {
         assert_eq!(WriteSignature::from_stored(&bytes), Some(sig));
         assert_eq!(WriteSignature::from_stored(&bytes[1..]), None);
         assert_eq!(WriteSignature::from_stored(&[]), None);
+
+        let sig2 = WriteSignature {
+            writer: UserId::random(),
+            key_version: 2,
+            signature: vec![7; WriteSignature::SIGNATURE_V2_LEN],
+        };
+        let bytes2 = sig2.to_stored();
+        assert_eq!(bytes2.len(), WriteSignature::STORED_V2_LEN);
+        assert_eq!(WriteSignature::from_stored(&bytes2), Some(sig2));
     }
 }

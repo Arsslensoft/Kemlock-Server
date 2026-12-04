@@ -38,7 +38,7 @@ use kemlock_crypto::{
     kx1,
     owner::Owner,
     sealed_box::{self, context},
-    sig1,
+    sig::SignerKey,
     space_chain::{
         State,
         client::{ItemRefusal, check_item_revision},
@@ -315,7 +315,7 @@ pub(crate) struct SignedBox {
 /// The signature of the unlocked account over a key box it sealed: the sealer is the account and
 /// the key version its own.
 fn sign_key_box(
-    sig_private: &sig1::SigningKey,
+    sig_private: &impl SignerKey,
     account: [u8; 16],
     key_version: u32,
     kind: key_box::Kind,
@@ -830,7 +830,7 @@ pub(crate) fn verify_key_box(
         sealer: bundle.account_id,
         sealer_key_version: bundle.key_version,
     }
-    .verify(&bundle.sig1_public, signature)
+    .verify(&bundle.sig_public, signature)
     .is_ok()
 }
 

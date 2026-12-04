@@ -134,10 +134,26 @@ where
             "this account has no Kemlock password to check; use a code from the authenticator app",
         ))?;
         let credential = credential_id(user.email.as_str());
-        let (state, response) = self
-            .auth
-            .login_start(credential.as_bytes(), Some(record), request)
-            .map_err(|_| invalid("the login request isn't valid"))?;
+        let resilience = self.users.resilience(actor.user).await?;
+        let (state, response) = if resilience.auth_protocol_version == 2 {
+            self.auth
+                .opaque2_login_start_at(
+                    resilience.opaque_epoch,
+                    credential.as_bytes(),
+                    Some(record),
+                    request,
+                )
+                .map_err(|_| invalid("the login request isn't valid"))?
+        } else {
+            self.auth
+                .login_start_at(
+                    resilience.opaque_epoch,
+                    credential.as_bytes(),
+                    Some(record),
+                    request,
+                )
+                .map_err(|_| invalid("the login request isn't valid"))?
+        };
         let expires_at = (self.env.now() + LOGIN_TTL).unix_timestamp();
         let mut payload = Vec::with_capacity(24 + state.len());
         payload.extend_from_slice(&expires_at.to_be_bytes());
@@ -187,9 +203,16 @@ where
         if user != actor.user.0 {
             return Err(AdminError::StepUpFailed);
         }
-        self.auth
-            .login_finish(&state, finalization)
-            .map_err(|_| AdminError::StepUpFailed)?;
+        let resilience = self.users.resilience(actor.user).await?;
+        if resilience.auth_protocol_version == 2 {
+            self.auth
+                .opaque2_login_finish(&state, finalization)
+                .map_err(|_| AdminError::StepUpFailed)?;
+        } else {
+            self.auth
+                .login_finish(&state, finalization)
+                .map_err(|_| AdminError::StepUpFailed)?;
+        }
         Ok(self.issue(actor))
     }
 

@@ -11,8 +11,8 @@ use crate::{
     bundle::{self, Bundle},
     confirm::Statement,
     kx1,
-    sig1::{
-        self,
+    sig::{
+        SigPublicKey,
         context::{BUNDLE, CONFIRM, SPACE_CHAIN},
     },
 };
@@ -209,17 +209,17 @@ impl State {
 
     // ---- step 3: the signer ----------------------------------------------------------------
 
-    fn signer(&self, rec: &Record) -> R<sig1::PublicKey> {
+    fn signer(&self, rec: &Record) -> R<SigPublicKey> {
         if let Body::Create { bundle, .. } = &rec.body {
             let b = Bundle::from_bytes(bundle).map_err(|_| Reason::BadBundle)?;
             if b.account_id != rec.by {
                 return Err(Reason::BadBundle);
             }
-            return Ok(b.sig1_public);
+            return Ok(b.sig_public);
         }
         self.confirmed(&rec.by)
             .and_then(|m| m.bundle.as_ref())
-            .map(|b| b.sig1_public.clone())
+            .map(|b| b.sig_public.clone())
             .ok_or(Reason::UnknownSigner)
     }
 
@@ -228,14 +228,16 @@ impl State {
     fn check_signatures<B: Backend>(
         rec: &Record,
         signed: &SignedRecord,
-        signer: &sig1::PublicKey,
+        signer: &SigPublicKey,
     ) -> R<()> {
-        sig1::verify_in::<B>(signer, SPACE_CHAIN, &signed.entry, &signed.signature)
+        signer
+            .verify_in::<B>(SPACE_CHAIN, &signed.entry, &signed.signature)
             .map_err(|_| Reason::BadSignature)?;
         if let Body::Rekey { bundle, .. } = &rec.body {
             let new = Bundle::from_bytes(bundle).map_err(|_| Reason::BadBundle)?;
             let cosignature = signed.cosignature.as_deref().ok_or(Reason::Malformed)?;
-            sig1::verify_in::<B>(&new.sig1_public, SPACE_CHAIN, &signed.entry, cosignature)
+            new.sig_public
+                .verify_in::<B>(SPACE_CHAIN, &signed.entry, cosignature)
                 .map_err(|_| Reason::BadSignature)?;
         }
         match &rec.body {
@@ -254,7 +256,9 @@ impl State {
                 bundle_signature,
             } => {
                 let carried = Bundle::from_bytes(bundle).map_err(|_| Reason::BadBundle)?;
-                sig1::verify_in::<B>(&carried.sig1_public, BUNDLE, bundle, bundle_signature)
+                carried
+                    .sig_public
+                    .verify_in::<B>(BUNDLE, bundle, bundle_signature)
                     .map_err(|_| Reason::BadBundle)?;
             }
             _ => {}
@@ -265,7 +269,8 @@ impl State {
             ..
         } = &rec.body
         {
-            sig1::verify_in::<B>(signer, CONFIRM, statement, statement_signature)
+            signer
+                .verify_in::<B>(CONFIRM, statement, statement_signature)
                 .map_err(|_| Reason::BadConfirmation)?;
         }
         Ok(())
@@ -498,6 +503,13 @@ impl State {
                 {
                     return Err(BAD);
                 }
+                if current
+                    .bundle
+                    .as_ref()
+                    .is_some_and(|old| b.suite() < old.suite())
+                {
+                    return Err(BAD);
+                }
                 let fingerprint = bundle::fingerprint_in::<B>(bundle);
                 let expected = Statement {
                     space: rec.space,
@@ -536,6 +548,13 @@ impl State {
                 }
                 let current = self.confirmed(&by).ok_or(Reason::UnknownSigner)?;
                 if b.key_version <= current.bundle_version() {
+                    return Err(BAD);
+                }
+                if current
+                    .bundle
+                    .as_ref()
+                    .is_some_and(|old| b.suite() < old.suite())
+                {
                     return Err(BAD);
                 }
                 let m = next.members.get_mut(&by).ok_or(BAD)?;

@@ -127,7 +127,7 @@ fn real_bundle(user: UserId, signing: &kemlock_crypto::sig1::SigningKey) -> Vec<
         account_id: *user.as_bytes(),
         key_version: 1,
         kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x42; 1600]).expect("a length"),
-        sig1_public: signing.public_key().expect("a public key"),
+        sig_public: signing.public_key().expect("a public key").into(),
     }
     .to_bytes()
 }

@@ -452,6 +452,15 @@ impl UserRepo for FakeStore {
         Ok(())
     }
 
+    async fn opaque2_record(&self, id: UserId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self
+            .lock()
+            .users
+            .get(&id)
+            .and_then(|u| u.opaque_record.clone())
+            .filter(|b| kemlock_domain::is_opaque2_record(b)))
+    }
+
     async fn upgrade_to_kemlock_only(
         &self,
         before: &User,
@@ -967,34 +976,93 @@ impl SecretSeal for FakeSeal {
 }
 
 type EpochMap = std::collections::BTreeMap<u32, Arc<OpaqueServer>>;
+type Epoch2Map = std::collections::BTreeMap<
+    u32,
+    (
+        Arc<kemlock_crypto::opaque2::Opaque2ServerSetup>,
+        Vec<u8>,
+        Vec<u8>,
+    ),
+>;
+
+struct FakePasswordInner {
+    active: u32,
+    epochs: EpochMap,
+    epochs2: Epoch2Map,
+    sig2_signing: Arc<kemlock_crypto::sig2::SigningKey>,
+    sig2_public: Vec<u8>,
+}
 
 #[derive(Clone)]
-pub(crate) struct FakePassword(Arc<Mutex<(u32, EpochMap)>>);
+pub(crate) struct FakePassword(Arc<Mutex<FakePasswordInner>>);
 
 impl FakePassword {
     pub(crate) fn new() -> Self {
+        let sig2_signing = kemlock_crypto::sig2::SigningKey::from_bytes(&[0x77; 64]);
+        let sig2_public = sig2_signing
+            .public_key()
+            .expect("sig2 pk")
+            .as_bytes()
+            .to_vec();
         let mut map = std::collections::BTreeMap::new();
         map.insert(1, Arc::new(OpaqueServer::generate()));
-        FakePassword(Arc::new(Mutex::new((1, map))))
+        let s2 = kemlock_crypto::opaque2::Opaque2ServerSetup::generate(1).expect("opaque2 setup");
+        let pk_bytes = s2.server_kx1_public().as_bytes().to_vec();
+        let sig = kemlock_crypto::opaque2::sign_server_kx1_public(
+            1,
+            s2.server_kx1_public(),
+            &sig2_signing,
+        )
+        .expect("sig2 sign");
+        let mut map2 = std::collections::BTreeMap::new();
+        map2.insert(1, (Arc::new(s2), pk_bytes, sig));
+        FakePassword(Arc::new(Mutex::new(FakePasswordInner {
+            active: 1,
+            epochs: map,
+            epochs2: map2,
+            sig2_signing: Arc::new(sig2_signing),
+            sig2_public,
+        })))
     }
 
     pub(crate) fn rotate_epoch(&self) -> u32 {
         let mut g = self.0.lock().expect("the password lock");
-        let next = g.0 + 1;
-        g.1.insert(next, Arc::new(OpaqueServer::generate()));
-        g.0 = next;
+        let next = g.active + 1;
+        g.epochs.insert(next, Arc::new(OpaqueServer::generate()));
+        let s2 =
+            kemlock_crypto::opaque2::Opaque2ServerSetup::generate(next).expect("opaque2 setup");
+        let pk_bytes = s2.server_kx1_public().as_bytes().to_vec();
+        let sig = kemlock_crypto::opaque2::sign_server_kx1_public(
+            next,
+            s2.server_kx1_public(),
+            &g.sig2_signing,
+        )
+        .expect("sig2 sign");
+        g.epochs2.insert(next, (Arc::new(s2), pk_bytes, sig));
+        g.active = next;
         next
     }
 
     fn server_at(&self, epoch: u32) -> Result<Arc<OpaqueServer>, CryptoError> {
         let g = self.0.lock().expect("the password lock");
-        g.1.get(&epoch).cloned().ok_or(CryptoError::Invalid)
+        g.epochs.get(&epoch).cloned().ok_or(CryptoError::Invalid)
+    }
+
+    fn server2_at(
+        &self,
+        epoch: u32,
+    ) -> Result<Arc<kemlock_crypto::opaque2::Opaque2ServerSetup>, CryptoError> {
+        let g = self.0.lock().expect("the password lock");
+        g.epochs2
+            .get(&epoch)
+            .map(|(s, _, _)| Arc::clone(s))
+            .ok_or(CryptoError::Invalid)
     }
 }
 
 impl PasswordAuth for FakePassword {
     fn active_epoch(&self) -> u32 {
-        self.0.lock().expect("the password lock").0
+        self.0.lock().expect("the password lock").active
     }
 
     fn registration_response(
@@ -1043,6 +1111,72 @@ impl PasswordAuth for FakePassword {
 
     fn login_finish(&self, state: &[u8], finalization: &[u8]) -> Result<Vec<u8>, CryptoError> {
         OpaqueServer::login_finish(state, finalization).map_err(|_| CryptoError::Invalid)
+    }
+
+    fn server_sig2_public(&self) -> Option<Vec<u8>> {
+        Some(
+            self.0
+                .lock()
+                .expect("the password lock")
+                .sig2_public
+                .clone(),
+        )
+    }
+
+    fn opaque2_server_key(&self, epoch: u32) -> Option<(Vec<u8>, Vec<u8>, u8)> {
+        let g = self.0.lock().expect("the password lock");
+        let (_, pk, sig) = g.epochs2.get(&epoch).or_else(|| g.epochs2.get(&g.active))?;
+        Some((
+            pk.clone(),
+            sig.clone(),
+            kemlock_crypto::opaque2::OPRF_SUITE_RISTRETTO255_SHA512,
+        ))
+    }
+
+    fn opaque2_has_epoch(&self, epoch: u32) -> bool {
+        self.0
+            .lock()
+            .expect("the password lock")
+            .epochs2
+            .contains_key(&epoch)
+    }
+
+    fn opaque2_registration_response_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.server2_at(epoch)?
+            .registration_response(credential_id, request)
+            .map_err(|_| CryptoError::Invalid)
+    }
+
+    fn opaque2_registration_record(&self, upload: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        kemlock_crypto::opaque2::Opaque2ServerSetup::registration_record(upload)
+            .map_err(|_| CryptoError::Invalid)
+    }
+
+    fn opaque2_login_start_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.server2_at(epoch)?
+            .login_start(credential_id, record, request)
+            .map_err(|_| CryptoError::Invalid)
+    }
+
+    fn opaque2_login_finish(
+        &self,
+        state: &[u8],
+        client_mac: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        kemlock_crypto::opaque2::Opaque2ServerSetup::login_finish(state, client_mac)
+            .map(|k| k.to_vec())
+            .map_err(|_| CryptoError::Invalid)
     }
 }
 
@@ -1406,7 +1540,7 @@ pub(crate) fn signed_bundle(
         account_id: *user.as_bytes(),
         key_version: FIRST_KEY_VERSION,
         kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x42; 1600]).expect("a length"),
-        sig1_public: signing.public_key().expect("a public key"),
+        sig_public: signing.public_key().expect("a public key").into(),
     };
     let signature = bundle.sign(signing).expect("the bundle signs");
     (bundle.to_bytes(), signature)

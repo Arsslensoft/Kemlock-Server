@@ -16,6 +16,7 @@ pub struct PreloginInfo {
     pub kdf: KdfParams,
     pub secret_key_version: u8,
     pub opaque_epoch: u32,
+    pub auth_protocol_version: u8,
 }
 
 #[derive(Debug)]
@@ -31,13 +32,25 @@ impl<U: UserRepo, H: Hasher> Prelogin<U, H> {
         Ok(self.execute_full(email, 0, 1).await?.kdf)
     }
 
-    /// Returns KDF parameters plus `secret_key_version` and `opaque_epoch`. Unknown emails receive
-    /// `default_secret_key_version` and `active_epoch` so prelogin never leaks account existence.
+    /// Returns KDF parameters plus `secret_key_version`, `opaque_epoch` and `auth_protocol_version`.
     pub async fn execute_full(
         &self,
         email: &str,
         default_secret_key_version: u8,
         active_epoch: u32,
+    ) -> Result<PreloginInfo, AppError> {
+        self.execute_with_protocol(email, default_secret_key_version, active_epoch, 2)
+            .await
+    }
+
+    /// Like [`Prelogin::execute_full`] with an explicit default `auth_protocol_version` for
+    /// unknown emails so prelogin never leaks account existence.
+    pub async fn execute_with_protocol(
+        &self,
+        email: &str,
+        default_secret_key_version: u8,
+        active_epoch: u32,
+        default_auth_protocol_version: u8,
     ) -> Result<PreloginInfo, AppError> {
         if email.len() > Email::MAX_LEN * 2 {
             return Err(AppError::Invalid("the email is too long"));
@@ -50,12 +63,14 @@ impl<U: UserRepo, H: Hasher> Prelogin<U, H> {
                 kdf: user.kdf,
                 secret_key_version: resilience.secret_key_version,
                 opaque_epoch: resilience.opaque_epoch,
+                auth_protocol_version: resilience.auth_protocol_version.max(1),
             });
         }
         Ok(PreloginInfo {
             kdf: self.fake(email),
             secret_key_version: default_secret_key_version,
             opaque_epoch: active_epoch.max(1),
+            auth_protocol_version: default_auth_protocol_version.max(1),
         })
     }
 

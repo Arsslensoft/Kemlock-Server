@@ -577,7 +577,7 @@ fn own_bundle_bytes(session: &Session) -> Result<Vec<u8>, Error> {
         account_id: unlocked.account_id,
         key_version: unlocked.key_version,
         kx1_public: kx_private.public_key()?,
-        sig1_public: sig_private.public_key()?,
+        sig_public: sig_private.public_key()?,
     }
     .to_bytes())
 }

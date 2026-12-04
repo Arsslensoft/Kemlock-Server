@@ -17,6 +17,7 @@ use crate::{
     backend::{Active, Backend},
     keys::{ROOT_KEY_LEN, RootKey, SecretKey},
     sk1::SECRET_KEY_LEN,
+    sk2::SECRET_KEY_LEN as SECRET_KEY_V2_LEN,
 };
 
 const WRAP_INFO: &[u8] = b"kemlock/v1/password-wrap";
@@ -25,6 +26,10 @@ const AAD_LABEL: &[u8] = b"kemlock/v1/root-wrap";
 const AUTH_V2_INFO: &[u8] = b"kemlock/v2/2skd-auth";
 const WRAP_V2_INFO: &[u8] = b"kemlock/v2/password-wrap";
 const AAD_V2_LABEL: &[u8] = b"kemlock/v2/root-wrap";
+
+const AUTH_V3_INFO: &[u8] = b"kemlock/v3/2skd-auth";
+const WRAP_V3_INFO: &[u8] = b"kemlock/v3/password-wrap";
+const AAD_V3_LABEL: &[u8] = b"kemlock/v3/root-wrap";
 const MAX_SALT_LEN: usize = 64;
 
 /// The length of a wrapped root key: nonce, 64 key bytes, tag.
@@ -243,6 +248,139 @@ pub(crate) fn open_v2_in<B: Backend>(
     Ok(RootKey::from_bytes(bytes))
 }
 
+// ---- v3 (PQ 2SKD: Master Password + 256-bit `sk2` Client Secret Key, HKDF-SHA512) ---------------
+
+/// Derives the 32-byte `opaque2` authentication secret for `v3` (`sk2`) accounts:
+/// `HKDF-SHA512(ikm = password_key(32) ‖ secret_key(32), salt = salt, info = "kemlock/v3/2skd-auth", L = 32)`.
+pub fn auth_secret_v3(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    salt: &[u8],
+) -> Result<[u8; 32], Error> {
+    auth_secret_v3_in::<Active>(password_key, secret_key, salt)
+}
+
+pub(crate) fn auth_secret_v3_in<B: Backend>(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    salt: &[u8],
+) -> Result<[u8; 32], Error> {
+    if !(SALT_LEN..=MAX_SALT_LEN).contains(&salt.len()) {
+        return Err(Error::invalid());
+    }
+    let mut ikm = Zeroizing::new([0u8; 32 + SECRET_KEY_V2_LEN]);
+    ikm[..32].copy_from_slice(password_key);
+    ikm[32..].copy_from_slice(secret_key);
+    let mut out = [0u8; 32];
+    B::hkdf_sha512(&*ikm, Some(salt), AUTH_V3_INFO, &mut out)?;
+    Ok(out)
+}
+
+/// Derives the root-key wrapping key for `v3` (`sk2`) accounts:
+/// `HKDF-SHA512(ikm = password_key(32) ‖ secret_key(32) ‖ export_key(64), salt = absent, info = "kemlock/v3/password-wrap", L = 32)`.
+pub fn wrap_key_v3(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    export_key: &[u8; 64],
+) -> Result<SecretKey, Error> {
+    wrap_key_v3_in::<Active>(password_key, secret_key, export_key)
+}
+
+pub(crate) fn wrap_key_v3_in<B: Backend>(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    export_key: &[u8; 64],
+) -> Result<SecretKey, Error> {
+    let mut ikm = Zeroizing::new([0u8; 32 + SECRET_KEY_V2_LEN + 64]);
+    ikm[..32].copy_from_slice(password_key);
+    ikm[32..32 + SECRET_KEY_V2_LEN].copy_from_slice(secret_key);
+    ikm[32 + SECRET_KEY_V2_LEN..].copy_from_slice(export_key);
+    let mut out = Zeroizing::new([0u8; 32]);
+    B::hkdf_sha512(&*ikm, None, WRAP_V3_INFO, &mut *out)?;
+    Ok(SecretKey::from_bytes(&out))
+}
+
+/// Additional authenticated data for a `v3` (`sk2`) root-key wrap.
+pub fn aad_v3(account_id: &[u8; 16], key_version: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(AAD_V3_LABEL.len() + 20);
+    out.extend_from_slice(AAD_V3_LABEL);
+    out.extend_from_slice(account_id);
+    out.extend_from_slice(&key_version.to_be_bytes());
+    out
+}
+
+/// Wraps the root key under `password_key`, 256-bit `secret_key` (`sk2`), and `export_key` (`v3`, 92 bytes).
+pub fn seal_v3(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    export_key: &[u8; 64],
+    root: &RootKey,
+    account_id: &[u8; 16],
+    key_version: u32,
+) -> Result<Vec<u8>, Error> {
+    seal_v3_in::<Active>(
+        password_key,
+        secret_key,
+        export_key,
+        root,
+        account_id,
+        key_version,
+    )
+}
+
+pub(crate) fn seal_v3_in<B: Backend>(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    export_key: &[u8; 64],
+    root: &RootKey,
+    account_id: &[u8; 16],
+    key_version: u32,
+) -> Result<Vec<u8>, Error> {
+    let key = wrap_key_v3_in::<B>(password_key, secret_key, export_key)?;
+    aead::seal::<B>(
+        key.as_bytes(),
+        &aad_v3(account_id, key_version),
+        root.as_bytes(),
+    )
+}
+
+/// Opens a `v3` (`sk2`) wrapped root key. Fails if any of `password_key`, `secret_key`,
+/// `export_key`, `account_id`, or `key_version` is wrong, or if a `v1`/`v2` wrap is supplied.
+pub fn open_v3(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    export_key: &[u8; 64],
+    wrapped: &[u8],
+    account_id: &[u8; 16],
+    key_version: u32,
+) -> Result<RootKey, Error> {
+    open_v3_in::<Active>(
+        password_key,
+        secret_key,
+        export_key,
+        wrapped,
+        account_id,
+        key_version,
+    )
+}
+
+pub(crate) fn open_v3_in<B: Backend>(
+    password_key: &[u8; 32],
+    secret_key: &[u8; SECRET_KEY_V2_LEN],
+    export_key: &[u8; 64],
+    wrapped: &[u8],
+    account_id: &[u8; 16],
+    key_version: u32,
+) -> Result<RootKey, Error> {
+    if wrapped.len() != WRAPPED_LEN {
+        return Err(Error::invalid());
+    }
+    let key = wrap_key_v3_in::<B>(password_key, secret_key, export_key)?;
+    let plain = aead::open::<B>(key.as_bytes(), &aad_v3(account_id, key_version), wrapped)?;
+    let bytes: &[u8; ROOT_KEY_LEN] = plain.as_slice().try_into().map_err(|_| Error::invalid())?;
+    Ok(RootKey::from_bytes(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,6 +497,37 @@ mod tests {
             assert!(open_in::<B>(&MASTER, &EXPORT, &wrapped_v2, &ACCOUNT, 1).is_err());
             let wrapped_v1 = seal_in::<B>(&MASTER, &EXPORT, &root, &ACCOUNT, 1).expect("seal v1");
             assert!(open_v2_in::<B>(&MASTER, &SK, &EXPORT, &wrapped_v1, &ACCOUNT, 1).is_err());
+        });
+    }
+
+    #[test]
+    fn v3_requires_all_three_secrets_and_isolates_from_v1_and_v2() {
+        const SK2: [u8; SECRET_KEY_V2_LEN] = [0x2a; SECRET_KEY_V2_LEN];
+        for_backends!(B => {
+            let salt = crate::rand::try_bytes::<B, 16>().expect("salt");
+            let short_salt = crate::rand::try_bytes::<B, 8>().expect("short salt");
+            let root = RootKey::from_bytes(&[7u8; 64]);
+            let auth = auth_secret_v3_in::<B>(&MASTER, &SK2, &salt).expect("auth v3");
+            assert_ne!(auth, MASTER);
+            assert_ne!(
+                auth,
+                auth_secret_v3_in::<B>(&MASTER, &[0x2b; SECRET_KEY_V2_LEN], &salt).expect("other sk2")
+            );
+            assert!(auth_secret_v3_in::<B>(&MASTER, &SK2, &short_salt).is_err());
+
+            let wrapped_v3 = seal_v3_in::<B>(&MASTER, &SK2, &EXPORT, &root, &ACCOUNT, 1).expect("seal v3");
+            assert_eq!(wrapped_v3.len(), WRAPPED_LEN);
+            let opened = open_v3_in::<B>(&MASTER, &SK2, &EXPORT, &wrapped_v3, &ACCOUNT, 1).expect("open v3");
+            assert_eq!(opened.as_bytes(), root.as_bytes(), "{}", B::NAME);
+
+            assert!(open_v3_in::<B>(&[9; 32], &SK2, &EXPORT, &wrapped_v3, &ACCOUNT, 1).is_err());
+            assert!(open_v3_in::<B>(&MASTER, &[9; SECRET_KEY_V2_LEN], &EXPORT, &wrapped_v3, &ACCOUNT, 1).is_err());
+            assert!(open_v3_in::<B>(&MASTER, &SK2, &[9; 64], &wrapped_v3, &ACCOUNT, 1).is_err());
+            assert!(open_v3_in::<B>(&MASTER, &SK2, &EXPORT, &wrapped_v3, &[4; 16], 1).is_err());
+            assert!(open_v3_in::<B>(&MASTER, &SK2, &EXPORT, &wrapped_v3, &ACCOUNT, 2).is_err());
+
+            assert!(open_in::<B>(&MASTER, &EXPORT, &wrapped_v3, &ACCOUNT, 1).is_err());
+            assert!(open_v2_in::<B>(&MASTER, &[5; SECRET_KEY_LEN], &EXPORT, &wrapped_v3, &ACCOUNT, 1).is_err());
         });
     }
 }

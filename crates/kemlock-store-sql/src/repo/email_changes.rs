@@ -47,8 +47,10 @@ async fn update_account<C: ConnectionTrait>(
     after: &User,
     address: bool,
 ) -> Result<bool, StoreError> {
+    let (opaque_v1, opaque_v2, auth_ver) = users::split_opaque_records(&after.opaque_record);
     let mut row = users::ActiveModel {
-        opaque_record: Set(after.opaque_record.clone()),
+        opaque_record: Set(opaque_v1),
+        opaque2_record: Set(opaque_v2.clone()),
         kdf_memory_kib: Set(i64::from(after.kdf.memory_kib)),
         kdf_iterations: Set(i64::from(after.kdf.iterations)),
         kdf_parallelism: Set(i64::from(after.kdf.parallelism)),
@@ -58,6 +60,9 @@ async fn update_account<C: ConnectionTrait>(
         updated_at: Set(utc(after.updated_at)),
         ..Default::default()
     };
+    if opaque_v2.is_some() {
+        row.auth_protocol_version = Set(auth_ver);
+    }
     if address {
         row.email = Set(after.email.as_str().to_owned());
     }

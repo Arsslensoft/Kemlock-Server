@@ -11,6 +11,8 @@ use crate::error::{FedError, Result};
 use crate::identity::KeyDirectory;
 use crate::signed::Signed;
 use crate::wire::{ChangeKey, item_id, owner, pack_keys, server_id, unpack_keys};
+use kemlock_crypto::sig::{SigPublicKey, SignerKey};
+#[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
@@ -245,7 +247,7 @@ impl ChangeRecord {
     }
 
     /// Signs the record with the origin's identity key.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, CONTEXT, self.to_body())
     }
 }
@@ -285,7 +287,7 @@ pub fn open_with_past_keys(envelope: &[u8], past: &[(Vec<u8>, u64)]) -> Result<C
     let made = record.change.hlc.millis() / 1000;
     let verified = past.iter().any(|(key, replaced_at)| {
         made <= replaced_at.saturating_add(MAX_FUTURE_MS / 1000)
-            && sig1::PublicKey::from_bytes(key)
+            && SigPublicKey::from_any_bytes(key)
                 .is_ok_and(|key| signed.verify(&key, CONTEXT).is_ok())
     });
     if !verified {
@@ -351,7 +353,7 @@ mod tests {
         }
     }
 
-    fn keys_for(origin: ServerId, key: &sig1::SigningKey) -> HashMap<ServerId, sig1::PublicKey> {
+    fn keys_for(origin: ServerId, key: &sig1::SigningKey) -> HashMap<ServerId, SigPublicKey> {
         let public = crypto::sign_public(key).expect("public");
         [(origin, public)].into_iter().collect()
     }

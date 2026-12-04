@@ -109,6 +109,44 @@ impl PasswordAuth for TestCrypto {
     fn login_finish(&self, state: &[u8], finalization: &[u8]) -> Result<Vec<u8>, CryptoError> {
         self.password.login_finish(state, finalization)
     }
+    fn server_sig2_public(&self) -> Option<Vec<u8>> {
+        self.password.server_sig2_public()
+    }
+    fn opaque2_server_key(&self, epoch: u32) -> Option<(Vec<u8>, Vec<u8>, u8)> {
+        self.password.opaque2_server_key(epoch)
+    }
+    fn opaque2_has_epoch(&self, epoch: u32) -> bool {
+        self.password.opaque2_has_epoch(epoch)
+    }
+    fn opaque2_registration_response_at(
+        &self,
+        epoch: u32,
+        id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.password
+            .opaque2_registration_response_at(epoch, id, request)
+    }
+    fn opaque2_registration_record(&self, upload: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        self.password.opaque2_registration_record(upload)
+    }
+    fn opaque2_login_start_at(
+        &self,
+        epoch: u32,
+        id: &[u8],
+        record: Option<&[u8]>,
+        request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.password
+            .opaque2_login_start_at(epoch, id, record, request)
+    }
+    fn opaque2_login_finish(
+        &self,
+        state: &[u8],
+        client_mac: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.password.opaque2_login_finish(state, client_mac)
+    }
 }
 
 pub(crate) type TestApi = Api<FakeStore, TestCrypto, JwsTokenSigner>;

@@ -5,7 +5,7 @@ use crate::dto::{
     BatchResponse, ClearSignedWritesRequest, ItemDto, ResolveResponse, SiblingSetDto,
     SignedWritesDto, SyncBody, SyncQuery, SyncResponse,
 };
-use crate::extract::{Authed, Body};
+use crate::extract::{Authed, BatchBody, Body};
 use crate::problem::Problem;
 use crate::routes::duplicates::{batch_with_tags, item_with_tags};
 use crate::routes::spaces::{Caller, Env, nonce_header};
@@ -149,7 +149,7 @@ where
 async fn put_batch<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     caller: Caller,
-    body: Body,
+    BatchBody(body): BatchBody,
 ) -> Result<Response, Problem>
 where
     S: Store,

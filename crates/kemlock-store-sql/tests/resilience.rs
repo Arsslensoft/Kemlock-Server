@@ -33,6 +33,7 @@ async fn resilience_round_trips_and_survives_user_updates() {
         secret_key_version: 1,
         opaque_epoch: 3,
         allow_web_vault: false,
+        auth_protocol_version: 2,
     };
     store.set_resilience(u.id, custom).await.expect("set");
     assert_eq!(store.resilience(u.id).await.expect("read"), custom);
@@ -107,6 +108,7 @@ async fn opaque_epochs_lifecycle_and_user_counts() {
                 secret_key_version: 1,
                 opaque_epoch: 2,
                 allow_web_vault: true,
+                auth_protocol_version: 1,
             },
         )
         .await
@@ -208,6 +210,7 @@ async fn upgrade_to_kemlock_only_wipes_bitwarden_secrets_and_tokens() {
                 secret_key_version: 1,
                 opaque_epoch: 1,
                 allow_web_vault: false,
+                auth_protocol_version: 1,
             },
         )
         .await
@@ -263,4 +266,66 @@ async fn upgrade_to_kemlock_only_wipes_bitwarden_secrets_and_tokens() {
         .expect("exists");
     assert!(final_user.opaque_record.is_none());
     assert!(final_user.wrapped_root_key.is_empty());
+}
+
+#[tokio::test]
+async fn opaque2_record_and_sealed_opaque2_epoch_persist_cleanly() {
+    let store = memory().await;
+    let t0 = datetime!(2026-12-03 10:00:00 UTC);
+
+    let e1 = OpaqueEpoch {
+        epoch: 1,
+        status: OpaqueEpochStatus::Active,
+        created_at: t0,
+        retired_at: None,
+    };
+    store
+        .put_opaque_epoch(&e1, &[0x11; 64])
+        .await
+        .expect("put e1");
+    store
+        .put_opaque2_epoch(1, &[0x22; 193])
+        .await
+        .expect("put opaque2 e1");
+    let v2_epochs = store.list_opaque2_epochs().await.expect("list v2");
+    assert_eq!(v2_epochs.len(), 1);
+    assert_eq!(v2_epochs[0].1.as_deref(), Some(&[0x22; 193][..]));
+
+    // Insert an opaque2 account (1,854-byte record starting with [2, 1, ...]).
+    let mut u2 = user(&unique_email("opaque2"));
+    let mut rec2 = vec![0x99u8; kemlock_domain::OPAQUE2_RECORD_LEN];
+    rec2[0] = 2;
+    rec2[1] = 1;
+    u2.opaque_record = Some(rec2.clone());
+    UserRepo::insert(&store, &u2).await.expect("insert u2");
+    store
+        .set_resilience(
+            u2.id,
+            UserResilience {
+                secret_key_version: 2,
+                opaque_epoch: 1,
+                allow_web_vault: true,
+                auth_protocol_version: 2,
+            },
+        )
+        .await
+        .expect("set res2");
+
+    assert_eq!(
+        store.opaque2_record(u2.id).await.expect("rec2"),
+        Some(rec2.clone())
+    );
+    assert_eq!(
+        store
+            .resilience(u2.id)
+            .await
+            .expect("res2")
+            .auth_protocol_version,
+        2
+    );
+    // Epoch accounting still counts opaque2 accounts even though users.opaque_record is NULL!
+    assert_eq!(
+        store.count_users_in_opaque_epoch(1).await.expect("count 1"),
+        1
+    );
 }

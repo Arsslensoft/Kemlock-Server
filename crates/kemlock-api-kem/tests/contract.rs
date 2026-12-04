@@ -64,7 +64,7 @@ fn publish_bundle(app: &App, user: UserId, key: &sig1::SigningKey) {
         account_id: *user.as_bytes(),
         key_version: 1,
         kx1_public: kx1::PublicKey::from_bytes(&[7; kx1::PUBLIC_KEY_LEN]).expect("a 1600-byte key"),
-        sig1_public: key.public_key().expect("the public key derives"),
+        sig_public: key.public_key().expect("the public key derives").into(),
     };
     let mut stored = app.store.user(user).expect("the account");
     stored.public_bundle = bundle.to_bytes();

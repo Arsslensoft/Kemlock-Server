@@ -32,6 +32,7 @@ impl OpaqueEpochRepo for SqlStore {
             epoch.epoch,
             epoch.status,
             sealed_setup.to_vec(),
+            None,
             epoch.created_at,
             epoch.retired_at,
         );
@@ -45,6 +46,31 @@ impl OpaqueEpochRepo for SqlStore {
                     ])
                     .to_owned(),
             )
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
+    async fn list_opaque2_epochs(&self) -> Result<Vec<(OpaqueEpoch, Option<Vec<u8>>)>, StoreError> {
+        let rows = opaque_epochs::Entity::find()
+            .order_by_asc(opaque_epochs::Column::Epoch)
+            .all(self.reader())
+            .await
+            .store()?;
+        rows.into_iter()
+            .map(|r| r.into_domain_v2().map(|(meta, _, s2)| (meta, s2)))
+            .collect()
+    }
+
+    async fn put_opaque2_epoch(&self, epoch: u32, sealed_setup: &[u8]) -> Result<(), StoreError> {
+        let row = opaque_epochs::ActiveModel {
+            sealed_opaque2_setup: Set(Some(sealed_setup.to_vec())),
+            ..Default::default()
+        };
+        opaque_epochs::Entity::update_many()
+            .set(row)
+            .filter(opaque_epochs::Column::Epoch.eq(i64::from(epoch)))
             .exec(self.writer())
             .await
             .store()?;
@@ -81,9 +107,14 @@ impl OpaqueEpochRepo for SqlStore {
     }
 
     async fn count_users_in_opaque_epoch(&self, epoch: u32) -> Result<u64, StoreError> {
+        use sea_orm::Condition;
         users::Entity::find()
             .filter(users::Column::OpaqueEpoch.eq(i64::from(epoch)))
-            .filter(users::Column::OpaqueRecord.is_not_null())
+            .filter(
+                Condition::any()
+                    .add(users::Column::OpaqueRecord.is_not_null())
+                    .add(users::Column::Opaque2Record.is_not_null()),
+            )
             .count(self.reader())
             .await
             .store()

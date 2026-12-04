@@ -45,6 +45,6 @@ pub use recovery_kit::RecoveryKit;
 pub use setup::{SetupError, is_secure_context};
 pub use sync_cursor::SyncCursor;
 pub use user::{
-    AccountMode, Email, EmailError, KdfParams, OpaqueEpoch, OpaqueEpochStatus, Role, User,
-    UserResilience,
+    AccountMode, Email, EmailError, KdfParams, OPAQUE2_RECORD_LEN, OpaqueEpoch, OpaqueEpochStatus,
+    Role, User, UserResilience, is_opaque2_record,
 };

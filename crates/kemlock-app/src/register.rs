@@ -23,13 +23,20 @@ use kemlock_domain::{
 use std::sync::Arc;
 use time::OffsetDateTime;
 
-/// `"kemlock/v1/bundle"`, the start of a public-key bundle.
+/// `"kemlock/v1/bundle"`, the start of a `v1` public-key bundle.
 pub const BUNDLE_PREFIX: &[u8] = b"kemlock/v1/bundle";
-/// A bundle is its prefix, account id (16), key version (4), kx1 public key (1600) and sig1
+/// `"kemlock/v2/bundle"`, the start of a `v2` (`sig2`) public-key bundle.
+pub const BUNDLE_V2_PREFIX: &[u8] = b"kemlock/v2/bundle";
+/// A `v1` bundle is its prefix, account id (16), key version (4), kx1 public key (1600) and sig1
 /// public key (1984).
 pub const BUNDLE_LEN: usize = 17 + 16 + 4 + 1600 + 1984;
+/// A `v2` bundle is its prefix, account id (16), key version (4), kx1 public key (1600) and sig2
+/// public key (2624).
+pub const BUNDLE_V2_LEN: usize = 17 + 16 + 4 + 1600 + 2624;
 /// A `sig1` signature: ML-DSA-65 (3309) and Ed25519 (64).
 pub const BUNDLE_SIGNATURE_LEN: usize = 3309 + 64;
+/// A `sig2` signature: ML-DSA-87 (4627) and Ed25519 (64).
+pub const BUNDLE_SIGNATURE_V2_LEN: usize = 4627 + 64;
 /// The root key (64 bytes) wrapped with AES-256-GCM: nonce, key, tag.
 pub const WRAPPED_ROOT_KEY_LEN: usize = 12 + 64 + 16;
 /// The shortest sealed value, and the longest sealed private-key blob accepted.
@@ -70,7 +77,7 @@ pub struct RegisterInput {
     pub sealed_private_keys: Vec<u8>,
     pub wrapped_root_key: Vec<u8>,
     pub setup_grant: Option<String>,
-    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
     pub secret_key_version: u8,
 }
 
@@ -107,9 +114,42 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             .registration_response_at(epoch, email.as_str().as_bytes(), &input.request)?)
     }
 
+    /// `opaque2` PQ registration, first message (`POST /kem/v2/auth/register/start`).
+    pub async fn start_v2(&self, input: RegisterStartInput) -> Result<(u32, Vec<u8>), AppError> {
+        let email = Email::parse(&input.email).map_err(|_| AppError::Invalid("not an email"))?;
+        let granted = input
+            .setup_grant
+            .as_deref()
+            .is_some_and(|g| self.setup.has_grant(g, self.env.now()));
+        if !granted && !self.config.signups_allowed {
+            return Err(AppError::Forbidden);
+        }
+        let req_epoch = input
+            .request
+            .get(..4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(0);
+        let epoch = if req_epoch > 0 && self.auth.opaque2_has_epoch(req_epoch) {
+            req_epoch
+        } else {
+            self.auth.active_epoch()
+        };
+        let resp = self.auth.opaque2_registration_response_at(
+            epoch,
+            email.as_str().as_bytes(),
+            &input.request,
+        )?;
+        Ok((epoch, resp))
+    }
+
     /// Registration, last message: stores the account.
     pub async fn finish(&self, input: RegisterInput) -> Result<Registered, AppError> {
         self.finish_with(input, None).await
+    }
+
+    /// `opaque2` PQ registration, last message: stores the account with `auth_protocol_version = 2`.
+    pub async fn finish_v2(&self, input: RegisterInput) -> Result<Registered, AppError> {
+        self.finish_v2_with(input, None).await
     }
 
     /// [`Register::finish`] with a `hold` to write in the same transaction as the account, so the
@@ -119,8 +159,26 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
         input: RegisterInput,
         hold: Option<EmailHold>,
     ) -> Result<Registered, AppError> {
+        self.finish_protocol(input, hold, 1).await
+    }
+
+    /// [`Register::finish_with`] for an `opaque2` (`auth_protocol_version = 2`) account.
+    pub async fn finish_v2_with(
+        &self,
+        input: RegisterInput,
+        hold: Option<EmailHold>,
+    ) -> Result<Registered, AppError> {
+        self.finish_protocol(input, hold, 2).await
+    }
+
+    async fn finish_protocol(
+        &self,
+        input: RegisterInput,
+        hold: Option<EmailHold>,
+        auth_protocol_version: u8,
+    ) -> Result<Registered, AppError> {
         let email = Email::parse(&input.email).map_err(|_| AppError::Invalid("not an email"))?;
-        if input.secret_key_version > 1 {
+        if input.secret_key_version > 2 {
             return Err(AppError::Invalid("unknown secretKeyVersion"));
         }
         if self.config.require_2skd && input.secret_key_version == 0 {
@@ -145,7 +203,9 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             return Err(AppError::Forbidden);
         }
 
-        let result = self.create(input, email, admin, hold).await;
+        let result = self
+            .create(input, email, admin, hold, auth_protocol_version)
+            .await;
         match &result {
             Ok(registered) if admin => self.setup.registered(registered.user),
             Ok(_) => {}
@@ -170,8 +230,13 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
         email: Email,
         admin: bool,
         hold: Option<EmailHold>,
+        auth_protocol_version: u8,
     ) -> Result<Registered, AppError> {
-        let record = self.auth.registration_record(&input.upload)?;
+        let record = if auth_protocol_version == 2 {
+            self.auth.opaque2_registration_record(&input.upload)?
+        } else {
+            self.auth.registration_record(&input.upload)?
+        };
         let now = self.env.now();
         let name = input
             .name
@@ -207,7 +272,7 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             self.users.insert(&user).await?;
         }
         let active_epoch = self.auth.active_epoch();
-        if input.secret_key_version != 0 || active_epoch != 1 {
+        if input.secret_key_version != 0 || active_epoch != 1 || auth_protocol_version != 1 {
             self.users
                 .set_resilience(
                     user.id,
@@ -215,6 +280,7 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
                         secret_key_version: input.secret_key_version,
                         opaque_epoch: active_epoch,
                         allow_web_vault: true,
+                        auth_protocol_version,
                     },
                 )
                 .await?;
@@ -234,18 +300,12 @@ pub(crate) fn check_keys(input: &RegisterInput) -> Result<(), AppError> {
             "the KDF settings must be the defaults with a 16-byte salt",
         ));
     }
-    let bundle = &input.public_bundle;
-    let layout_ok = bundle.len() == BUNDLE_LEN
-        && bundle.starts_with(BUNDLE_PREFIX)
-        && bundle[17..33] == *input.user.as_bytes()
-        && bundle[33..37] == FIRST_KEY_VERSION.to_be_bytes();
-    if !layout_ok {
-        return Err(AppError::Invalid("the public bundle is malformed"));
-    }
-    if input.bundle_signature.len() != BUNDLE_SIGNATURE_LEN {
-        return Err(AppError::Invalid("the bundle signature is malformed"));
-    }
-    check_bundle_signature(bundle, &input.bundle_signature)?;
+    check_bundle_and_signature(
+        &input.public_bundle,
+        &input.bundle_signature,
+        input.user,
+        FIRST_KEY_VERSION,
+    )?;
     if input.wrapped_root_key.len() != WRAPPED_ROOT_KEY_LEN {
         return Err(AppError::Invalid("the wrapped root key is malformed"));
     }
@@ -255,16 +315,33 @@ pub(crate) fn check_keys(input: &RegisterInput) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Refuses a bundle that doesn't parse (a weak Ed25519 key is refused there) or whose signature
-/// doesn't verify under the `sig1` key the bundle itself carries (context `"bundle"`).
-///
-/// A bundle is served to every account that looks this one up, and a space chain carries it as a
-/// member's key. One that can't be verified, or that holds a key a client would refuse, would be
-/// accepted here and rejected by them, so it is never stored.
-pub(crate) fn check_bundle_signature(bundle: &[u8], signature: &[u8]) -> Result<(), AppError> {
-    kemlock_crypto::bundle::Bundle::from_bytes(bundle)
-        .and_then(|parsed| parsed.verify_self_signature(signature))
-        .map_err(|_| AppError::Invalid("the bundle signature doesn't verify"))
+/// Checks the wire layout, account id, key version, suite-matched signature length, and
+/// self-signature of either a `v1` (`sig1`, 3,621 B) or `v2` (`sig2`, 4,261 B) public bundle.
+pub(crate) fn check_bundle_and_signature(
+    bundle: &[u8],
+    signature: &[u8],
+    user: UserId,
+    key_version: u32,
+) -> Result<kemlock_crypto::bundle::Bundle, AppError> {
+    let expected_sig_len = if bundle.len() == BUNDLE_LEN && bundle.starts_with(BUNDLE_PREFIX) {
+        BUNDLE_SIGNATURE_LEN
+    } else if bundle.len() == BUNDLE_V2_LEN && bundle.starts_with(BUNDLE_V2_PREFIX) {
+        BUNDLE_SIGNATURE_V2_LEN
+    } else {
+        return Err(AppError::Invalid("the public bundle is malformed"));
+    };
+    if bundle[17..33] != *user.as_bytes() || bundle[33..37] != key_version.to_be_bytes() {
+        return Err(AppError::Invalid("the public bundle is malformed"));
+    }
+    if signature.len() != expected_sig_len {
+        return Err(AppError::Invalid("the bundle signature is malformed"));
+    }
+    let parsed = kemlock_crypto::bundle::Bundle::from_bytes(bundle)
+        .map_err(|_| AppError::Invalid("the bundle signature doesn't verify"))?;
+    parsed
+        .verify_self_signature(signature)
+        .map_err(|_| AppError::Invalid("the bundle signature doesn't verify"))?;
+    Ok(parsed)
 }
 
 #[cfg(test)]
@@ -279,7 +356,7 @@ mod tests {
             account_id: *user.as_bytes(),
             key_version: FIRST_KEY_VERSION,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a length"),
-            sig1_public: signing.public_key().expect("a public key"),
+            sig_public: signing.public_key().expect("a public key").into(),
         };
         let signature = bundle.sign(signing).expect("signs");
         (bundle.to_bytes(), signature)
@@ -307,6 +384,23 @@ mod tests {
     #[test]
     fn a_well_formed_input_passes() {
         assert_eq!(check_keys(&input()), Ok(()));
+
+        let user = UserId::random();
+        let signing = kemlock_crypto::sig2::SigningKey::from_bytes(&[7; 64]);
+        let bundle = Bundle {
+            account_id: *user.as_bytes(),
+            key_version: FIRST_KEY_VERSION,
+            kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a length"),
+            sig_public: signing.public_key().expect("a sig2 public key").into(),
+        };
+        let bundle_signature = bundle.sign(&signing).expect("signs");
+        let mut v2 = input();
+        v2.user = user;
+        v2.public_bundle = bundle.to_bytes();
+        v2.bundle_signature = bundle_signature;
+        assert_eq!(v2.public_bundle.len(), BUNDLE_V2_LEN);
+        assert_eq!(v2.bundle_signature.len(), BUNDLE_SIGNATURE_V2_LEN);
+        assert_eq!(check_keys(&v2), Ok(()));
     }
 
     #[test]

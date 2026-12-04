@@ -14,7 +14,7 @@ use crate::descriptor::SignedDescriptor;
 use crate::error::{FedError, Result};
 use crate::identity::LocalIdentity;
 use crate::wire::server_id;
-use kemlock_crypto::sig1;
+use kemlock_crypto::sig::{SigPublicKey, VerifierKey};
 use kemlock_domain::ServerId;
 use pakery_cpace::{CpaceInitiator, CpaceMode, CpaceResponder, InitiatorState};
 use pakery_crypto::CpaceRistretto255;
@@ -143,16 +143,21 @@ pub fn proquint(n: u16) -> String {
 impl Fingerprint {
     /// The fingerprint of two servers' identities. The order of the arguments doesn't matter:
     /// the lower server id goes first.
-    pub fn of(a: (ServerId, &sig1::PublicKey), b: (ServerId, &sig1::PublicKey)) -> Fingerprint {
-        let (first, second) = if a.0.as_bytes() <= b.0.as_bytes() {
-            (a, b)
+    pub fn of<Ka: VerifierKey, Kb: VerifierKey>(
+        a: (ServerId, &Ka),
+        b: (ServerId, &Kb),
+    ) -> Fingerprint {
+        let a_pair = (a.0, a.1.as_key_bytes());
+        let b_pair = (b.0, b.1.as_key_bytes());
+        let (first, second) = if a_pair.0.as_bytes() <= b_pair.0.as_bytes() {
+            (a_pair, b_pair)
         } else {
-            (b, a)
+            (b_pair, a_pair)
         };
         let mut input = b"kemlock/v1/fed/fingerprint".to_vec();
-        for (id, key) in [first, second] {
+        for (id, key_bytes) in [first, second] {
             crypto::lp(&mut input, id.as_bytes());
-            crypto::lp(&mut input, key.as_bytes());
+            crypto::lp(&mut input, key_bytes);
         }
         let digest = crypto::sha512(&input);
         let mut words = [0u16; 6];
@@ -306,7 +311,7 @@ pub struct PairingInitiator {
     ya: Vec<u8>,
     local_server: ServerId,
     local_descriptor: Vec<u8>,
-    local_key: sig1::PublicKey,
+    local_key: SigPublicKey,
 }
 
 impl fmt::Debug for PairingInitiator {
@@ -394,7 +399,7 @@ pub struct PendingPairing {
     aad: Vec<u8>,
     initiator: ServerId,
     local_server: ServerId,
-    local_key: sig1::PublicKey,
+    local_key: SigPublicKey,
 }
 
 impl fmt::Debug for PendingPairing {

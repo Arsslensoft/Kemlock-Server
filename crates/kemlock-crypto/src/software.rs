@@ -11,7 +11,8 @@ use crate::{
     Error,
     backend::rustcrypto::RustCrypto,
     kx1::{self, Ciphertext, PrivateKey, PublicKey, SharedSecret},
-    sig1,
+    sig::{SigPublicKey, SigSigningKey},
+    sig1, sig2,
 };
 
 /// `kx1` on the RustCrypto backend.
@@ -61,6 +62,50 @@ pub mod signing {
         signature: &[u8],
     ) -> Result<(), Error> {
         sig1::verify_in::<RustCrypto>(public, context, message, signature)
+    }
+}
+
+/// `sig2` on the RustCrypto backend.
+pub mod signing_v2 {
+    use super::*;
+
+    pub fn public_key(key: &sig2::SigningKey) -> Result<sig2::PublicKey, Error> {
+        sig2::public_key_in::<RustCrypto>(key)
+    }
+
+    pub fn sign(key: &sig2::SigningKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
+        sig2::sign_in::<RustCrypto>(key, context, message)
+    }
+
+    pub fn verify(
+        public: &sig2::PublicKey,
+        context: &str,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        sig2::verify_in::<RustCrypto>(public, context, message, signature)
+    }
+}
+
+/// Unified `sig` (`sig1` or `sig2`) on the RustCrypto backend.
+pub mod signing_any {
+    use super::*;
+
+    pub fn public_key(key: &SigSigningKey) -> Result<SigPublicKey, Error> {
+        key.public_key_in::<RustCrypto>()
+    }
+
+    pub fn sign(key: &SigSigningKey, context: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
+        key.sign_in::<RustCrypto>(context, message)
+    }
+
+    pub fn verify(
+        public: &SigPublicKey,
+        context: &str,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        public.verify_in::<RustCrypto>(context, message, signature)
     }
 }
 

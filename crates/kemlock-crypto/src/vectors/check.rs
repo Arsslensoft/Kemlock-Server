@@ -22,10 +22,14 @@ use crate::{
     kma1, kx1, legacy_id,
     manifest::{Entry, Manifest},
     opaque::{self, OpaqueServer},
+    opaque2::{self, ClientLogin2, ClientRegistration2, Opaque2ServerSetup},
     owner::Owner,
     password_wrap, prf_wrap, private_keys, rotation, seal, sealed_box, send,
+    sig::{SigPublicKey, SigSigningKey, SigSuite},
     sig1::{self, context::BUNDLE, context::MANIFEST},
+    sig2,
     sk1::{ClientSecretKey, Sk1Problem},
+    sk2::{ClientSecretKeyV2, Sk2Problem},
     wire::lp,
 };
 
@@ -415,10 +419,7 @@ fn bundle_file<B: Backend>(doc: &Value) {
             parsed.kx1_public.as_bytes().as_slice(),
             bytes(case, "kx1_public_key")
         );
-        assert_eq!(
-            parsed.sig1_public.as_bytes().as_slice(),
-            bytes(case, "sig1_public_key")
-        );
+        assert_eq!(parsed.sig_public.as_bytes(), bytes(case, "sig1_public_key"));
         assert_eq!(parsed.to_bytes(), encoded);
 
         let fingerprint = bundle::fingerprint_in::<B>(&encoded);
@@ -445,15 +446,15 @@ fn bundle_file<B: Backend>(doc: &Value) {
         );
 
         let signature = bytes(case, "signature");
-        sig1::verify_in::<B>(&parsed.sig1_public, BUNDLE, &encoded, &signature).expect("signature");
+        parsed
+            .sig_public
+            .verify_in::<B>(BUNDLE, &encoded, &signature)
+            .expect("signature");
         assert!(
-            sig1::verify_in::<B>(
-                &parsed.sig1_public,
-                BUNDLE,
-                &flip(encoded.clone(), 40),
-                &signature
-            )
-            .is_err()
+            parsed
+                .sig_public
+                .verify_in::<B>(BUNDLE, &flip(encoded.clone(), 40), &signature)
+                .is_err()
         );
 
         let private = kx1::PrivateKey::from_bytes(&arr(case, "kx1_private_key"));
@@ -463,8 +464,8 @@ fn bundle_file<B: Backend>(doc: &Value) {
         );
         let signing = sig1::SigningKey::from_bytes(&arr(case, "sig1_private_key"));
         assert_eq!(
-            sig1::public_key_in::<B>(&signing).expect("public"),
-            parsed.sig1_public
+            crate::sig::SigPublicKey::from(sig1::public_key_in::<B>(&signing).expect("public")),
+            parsed.sig_public
         );
     }
 }
@@ -2379,6 +2380,400 @@ fn two_skd_opaque_file<B: Backend>(doc: &Value) {
     }
 }
 
+fn sig2_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let private_bytes: [u8; 64] = arr(case, "private_key");
+        assert_eq!(&private_bytes[..32], bytes(case, "mldsa_seed"));
+        assert_eq!(&private_bytes[32..], bytes(case, "ed25519_seed"));
+        let key = sig2::SigningKey::from_bytes(&private_bytes);
+        let public = sig2::PublicKey::from_bytes(&bytes(case, "public_key")).expect("public key");
+        let context = s(case, "context");
+        let message = bytes(case, "message");
+        let signature = bytes(case, "signature");
+        assert_eq!(signature.len(), sig2::SIGNATURE_LEN);
+
+        assert_eq!(
+            sig2::public_key_in::<B>(&key).expect("public"),
+            public,
+            "{}",
+            B::NAME
+        );
+        sig2::verify_in::<B>(&public, context, &message, &signature).expect("the vector verifies");
+        let other_context = if context == "bundle" {
+            "manifest"
+        } else {
+            "bundle"
+        };
+        assert!(sig2::verify_in::<B>(&public, other_context, &message, &signature).is_err());
+        assert!(
+            sig2::verify_in::<B>(
+                &public,
+                context,
+                &[message.clone(), vec![0]].concat(),
+                &signature
+            )
+            .is_err()
+        );
+        for index in [0usize, 4626, 4627, 4690] {
+            assert!(
+                sig2::verify_in::<B>(&public, context, &message, &flip(signature.clone(), index))
+                    .is_err(),
+                "byte {index}"
+            );
+        }
+        let own = sig2::sign_in::<B>(&key, context, &message).expect("sign");
+        sig2::verify_in::<B>(&public, context, &message, &own).expect("own signature");
+        if B::NAME == "rustcrypto" {
+            assert_eq!(own, signature);
+        }
+    }
+}
+
+fn bundle_v2_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let encoded = bytes(case, "bundle");
+        assert_eq!(encoded.len(), bundle::BUNDLE_V2_LEN);
+        let parsed = Bundle::from_bytes(&encoded).expect("parse v2");
+        assert_eq!(parsed.suite(), SigSuite::Sig2);
+        assert_eq!(parsed.account_id.as_slice(), bytes(case, "account_id"));
+        assert_eq!(u64::from(parsed.key_version), int(case, "key_version"));
+        assert_eq!(
+            parsed.kx1_public.as_bytes().as_slice(),
+            bytes(case, "kx1_public_key")
+        );
+        assert_eq!(parsed.sig_public.as_bytes(), bytes(case, "sig2_public_key"));
+        assert_eq!(parsed.to_bytes(), encoded);
+
+        let fingerprint = bundle::fingerprint_in::<B>(&encoded);
+        assert_eq!(
+            fingerprint.as_slice(),
+            bytes(case, "fingerprint"),
+            "{}",
+            B::NAME
+        );
+        let groups = bundle::fingerprint_groups(&fingerprint);
+        assert_eq!(groups.join(" "), s(case, "fingerprint_text"));
+
+        let signature = bytes(case, "signature");
+        parsed
+            .sig_public
+            .verify_in::<B>(BUNDLE, &encoded, &signature)
+            .expect("sig2 bundle signature");
+        assert!(
+            parsed
+                .sig_public
+                .verify_in::<B>(BUNDLE, &flip(encoded.clone(), 40), &signature)
+                .is_err()
+        );
+
+        let private = kx1::PrivateKey::from_bytes(&arr(case, "kx1_private_key"));
+        assert_eq!(
+            kx1::public_key_in::<B>(&private).expect("public"),
+            parsed.kx1_public
+        );
+        let signing = sig2::SigningKey::from_bytes(&arr(case, "sig2_private_key"));
+        assert_eq!(
+            SigPublicKey::Sig2(sig2::public_key_in::<B>(&signing).expect("public")),
+            parsed.sig_public
+        );
+
+        let user_key = RootKey::from_bytes(&arr(case, "root_key"))
+            .user_key_in::<B>()
+            .expect("user key");
+        assert_eq!(user_key.as_bytes().as_slice(), bytes(case, "user_key"));
+        let sealed_pk = bytes(case, "sealed_private_keys");
+        assert_eq!(sealed_pk.len(), private_keys::SEALED_LEN);
+        let (opened_kx, opened_sig) = private_keys::open_in::<B>(
+            &user_key,
+            &sealed_pk,
+            &parsed.account_id,
+            parsed.key_version,
+        )
+        .expect("open v2 private keys");
+        assert_eq!(opened_kx.as_bytes(), private.as_bytes());
+        assert_eq!(opened_sig.suite(), SigSuite::Sig2);
+        match opened_sig {
+            SigSigningKey::Sig2(sk) => assert_eq!(sk.as_bytes(), signing.as_bytes()),
+            SigSigningKey::Sig1(_) => panic!("expected Sig2 signing key"),
+        }
+    }
+}
+
+fn sk2_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let raw: [u8; 32] = arr(case, "secret_key");
+        let sk = ClientSecretKeyV2::from_bytes(&raw);
+        let formatted = sk.format_in::<B>();
+        assert_eq!(formatted, s(case, "formatted"), "{}", B::NAME);
+        assert_eq!(
+            ClientSecretKeyV2::parse_in::<B>(&formatted).expect("parse formatted"),
+            sk
+        );
+        assert_eq!(
+            ClientSecretKeyV2::parse_in::<B>(s(case, "canonical_variant"))
+                .expect("parse canonical"),
+            sk
+        );
+        assert_eq!(
+            ClientSecretKeyV2::parse_in::<B>(s(case, "checksum_typo")),
+            Err(Sk2Problem::Checksum)
+        );
+    }
+}
+
+fn two_skd_wrap_v3_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let password_key: [u8; 32] = arr(case, "password_key");
+        let secret_key: [u8; 32] = arr(case, "secret_key");
+        let salt: [u8; 16] = arr(case, "salt");
+        let export: [u8; 64] = arr(case, "export_key");
+        let root: [u8; 64] = arr(case, "root_key");
+        let account: [u8; 16] = arr(case, "account_id");
+        let version = u32::try_from(int(case, "key_version")).expect("u32");
+        let wrapped = bytes(case, "wrapped");
+
+        let auth =
+            password_wrap::auth_secret_v3_in::<B>(&password_key, &secret_key, &salt).expect("auth");
+        assert_eq!(auth.as_slice(), bytes(case, "auth_secret"), "{}", B::NAME);
+
+        let key =
+            password_wrap::wrap_key_v3_in::<B>(&password_key, &secret_key, &export).expect("wrap");
+        assert_eq!(
+            key.as_bytes().as_slice(),
+            bytes(case, "wrap_key"),
+            "{}",
+            B::NAME
+        );
+
+        let aad = password_wrap::aad_v3(&account, version);
+        assert_eq!(aad, bytes(case, "aad"));
+        let nonce: [u8; 12] = wrapped[..12].try_into().expect("nonce");
+        let resealed = B::aes256gcm_seal(key.as_bytes(), &nonce, &aad, &root).expect("seal");
+        assert_eq!(resealed, wrapped[12..], "{}", B::NAME);
+
+        let opened = password_wrap::open_v3_in::<B>(
+            &password_key,
+            &secret_key,
+            &export,
+            &wrapped,
+            &account,
+            version,
+        )
+        .expect("open v3");
+        assert_eq!(opened.as_bytes().as_slice(), root);
+
+        let mut wrong_sk = secret_key;
+        wrong_sk[0] ^= 1;
+        assert!(
+            password_wrap::open_v3_in::<B>(
+                &password_key,
+                &wrong_sk,
+                &export,
+                &wrapped,
+                &account,
+                version,
+            )
+            .is_err()
+        );
+        let sk16: [u8; 16] = secret_key[..16].try_into().expect("16");
+        assert!(
+            password_wrap::open_v2_in::<B>(
+                &password_key,
+                &sk16,
+                &export,
+                &wrapped,
+                &account,
+                version,
+            )
+            .is_err()
+        );
+    }
+}
+
+fn opaque2_file<B: Backend>(doc: &Value) {
+    for case in cases(doc) {
+        let epoch = u32::try_from(int(case, "epoch")).expect("epoch");
+        let setup_bytes = bytes(case, "server_setup");
+        let server = Opaque2ServerSetup::from_bytes_in::<B>(&setup_bytes).expect("setup");
+        assert_eq!(server.epoch(), epoch);
+        assert_eq!(server.to_bytes().as_slice(), setup_bytes.as_slice());
+
+        let server_kx1_pk =
+            kx1::PublicKey::from_bytes(&bytes(case, "server_kx1_public")).expect("server kx1 pk");
+        assert_eq!(server.server_kx1_public(), &server_kx1_pk);
+
+        let server_sig2_pk =
+            sig2::PublicKey::from_bytes(&bytes(case, "server_sig2_public_key")).expect("sig2 pk");
+        let server_kx1_sig = bytes(case, "server_kx1_sig");
+        opaque2::verify_server_kx1_public_in::<B>(
+            epoch,
+            &server_kx1_pk,
+            &server_kx1_sig,
+            &server_sig2_pk,
+        )
+        .expect("verify server kx1 sig");
+        assert!(
+            opaque2::verify_server_kx1_public_in::<B>(
+                epoch + 1,
+                &server_kx1_pk,
+                &server_kx1_sig,
+                &server_sig2_pk,
+            )
+            .is_err()
+        );
+
+        let id = bytes(case, "credential_identifier");
+        assert_eq!(
+            id,
+            opaque::credential_id(s(case, "credential_identifier_text"))
+        );
+        let password_key: [u8; 32] = arr(case, "password_key");
+        let secret_key: [u8; 32] = arr(case, "secret_key");
+        let salt: [u8; 16] = arr(case, "salt");
+        let sk_parsed =
+            ClientSecretKeyV2::parse_in::<B>(s(case, "secret_key_formatted")).expect("sk2");
+        assert_eq!(sk_parsed.as_bytes(), &secret_key);
+
+        let auth_secret =
+            password_wrap::auth_secret_v3_in::<B>(&password_key, &secret_key, &salt).expect("auth");
+        assert_eq!(auth_secret.as_slice(), bytes(case, "auth_secret"));
+
+        let reg = &case["registration"];
+        let reg_request = bytes(reg, "request");
+        let reg_response = bytes(reg, "response");
+        let record = bytes(reg, "record");
+        assert_eq!(reg_request.len(), opaque2::REGISTRATION_REQUEST_LEN);
+        assert_eq!(reg_response.len(), opaque2::REGISTRATION_RESPONSE_LEN);
+        assert_eq!(record.len(), opaque2::RECORD_LEN);
+        assert_eq!(
+            Opaque2ServerSetup::registration_record(&record).expect("record check"),
+            record
+        );
+
+        // Replay client_registration_finish on backend B from pinned vector state:
+        let reg_state = ClientRegistration2::from_vector_parts(
+            &arr(reg, "oprf_client_state"),
+            arr(reg, "blinded_element"),
+            id.clone(),
+            epoch,
+            server_kx1_pk.clone(),
+            reg_request[4..4 + kx1::CIPHERTEXT_LEN].to_vec(),
+            arr(reg, "k_reg"),
+        )
+        .expect("reg state");
+        let (replayed_record, replayed_reg_export) =
+            opaque2::client_registration_finish_in::<B>(reg_state, &auth_secret, &reg_response)
+                .expect("reg finish replay");
+        assert_eq!(replayed_record.len(), opaque2::RECORD_LEN);
+        assert_eq!(replayed_reg_export.as_slice(), bytes(reg, "export_key"));
+
+        // Replay client_login_finish + server login_finish on backend B against exact vector bytes:
+        let login = &case["login"];
+        let login_request = bytes(login, "request");
+        let login_response = bytes(login, "response");
+        let server_state = bytes(login, "server_state");
+        assert_eq!(login_request.len(), opaque2::LOGIN_REQUEST_LEN);
+        assert_eq!(login_response.len(), opaque2::LOGIN_RESPONSE_LEN);
+        assert_eq!(server_state.len(), opaque2::SERVER_STATE_LEN);
+
+        let eph_c_sk = kx1::PrivateKey::from_bytes(&arr(login, "eph_c_private_key"));
+        let eph_c_pk =
+            kx1::PublicKey::from_bytes(&bytes(login, "eph_c_public_key")).expect("eph_c_pk");
+        assert_eq!(kx1::public_key_in::<B>(&eph_c_sk).expect("pk"), eph_c_pk);
+
+        let login_state = ClientLogin2::from_vector_parts(
+            &arr(login, "oprf_client_state"),
+            arr(login, "blinded_element"),
+            id.clone(),
+            epoch,
+            server_kx1_pk.clone(),
+            arr(login, "client_nonce"),
+            login_request[4 + opaque2::NONCE_LEN..4 + opaque2::NONCE_LEN + kx1::CIPHERTEXT_LEN]
+                .to_vec(),
+            arr(login, "ss_s"),
+            eph_c_sk.clone(),
+            eph_c_pk.clone(),
+        )
+        .expect("login state");
+        let (client_mac, client_session, login_export) =
+            opaque2::client_login_finish_in::<B>(login_state, &auth_secret, &login_response)
+                .expect("login finish replay");
+        assert_eq!(
+            client_mac.as_slice(),
+            bytes(login, "client_mac"),
+            "{}",
+            B::NAME
+        );
+        assert_eq!(
+            client_session.as_slice(),
+            bytes(login, "session_key"),
+            "{}",
+            B::NAME
+        );
+        assert_eq!(
+            login_export.as_slice(),
+            bytes(login, "export_key"),
+            "{}",
+            B::NAME
+        );
+
+        let srv_session =
+            Opaque2ServerSetup::login_finish(&server_state, &client_mac).expect("srv fin");
+        assert_eq!(srv_session.as_slice(), bytes(login, "server_session_key"));
+        assert_eq!(srv_session, client_session);
+
+        // Wrong auth_secret fails client_login_finish
+        let mut wrong_auth = auth_secret;
+        wrong_auth[0] ^= 1;
+        let bad_login_state = ClientLogin2::from_vector_parts(
+            &arr(login, "oprf_client_state"),
+            arr(login, "blinded_element"),
+            id.clone(),
+            epoch,
+            server_kx1_pk.clone(),
+            arr(login, "client_nonce"),
+            login_request[4 + opaque2::NONCE_LEN..4 + opaque2::NONCE_LEN + kx1::CIPHERTEXT_LEN]
+                .to_vec(),
+            arr(login, "ss_s"),
+            eph_c_sk,
+            eph_c_pk,
+        )
+        .expect("bad state");
+        assert!(
+            opaque2::client_login_finish_in::<B>(bad_login_state, &wrong_auth, &login_response)
+                .is_err()
+        );
+
+        // Fresh live round-trip on backend B against the vector's record:
+        let (live_state, live_req) =
+            opaque2::client_login_start_in::<B>(&auth_secret, &id, epoch, &server_kx1_pk)
+                .expect("live start");
+        let (live_srv_state, live_resp) = server
+            .login_start_in::<B>(&id, Some(&record), &live_req)
+            .expect("live srv start");
+        let (live_mac, live_sess, live_exp) =
+            opaque2::client_login_finish_in::<B>(live_state, &auth_secret, &live_resp)
+                .expect("live finish");
+        assert_eq!(live_exp.as_slice(), bytes(login, "export_key"));
+        let live_srv_sess =
+            Opaque2ServerSetup::login_finish(&live_srv_state, &live_mac).expect("live srv");
+        assert_eq!(live_sess, live_srv_sess);
+
+        let account: [u8; 16] = arr(case, "account_id");
+        let version = u32::try_from(int(case, "key_version")).expect("u32");
+        let opened_root = password_wrap::open_v3_in::<B>(
+            &password_key,
+            &secret_key,
+            &login_export,
+            &bytes(case, "wrapped_root"),
+            &account,
+            version,
+        )
+        .expect("open v3 root");
+        assert_eq!(opened_root.as_bytes().as_slice(), bytes(case, "root_key"));
+    }
+}
+
 // ---- running them -----------------------------------------------------------------------------
 
 /// Checks one file on one backend; the backend-independent files are left to [`check_slow`].
@@ -2411,6 +2806,11 @@ pub(crate) fn check_on<B: Backend>(name: &str, doc: &Value) {
         "sk1" => sk1_file::<B>(doc),
         "2skd-wrap" => two_skd_wrap_file::<B>(doc),
         "2skd-opaque" => two_skd_opaque_file::<B>(doc),
+        "sig2" => sig2_file::<B>(doc),
+        "bundle-v2" => bundle_v2_file::<B>(doc),
+        "sk2" => sk2_file::<B>(doc),
+        "2skd-wrap-v3" => two_skd_wrap_v3_file::<B>(doc),
+        "opaque2" => opaque2_file::<B>(doc),
         "argon2id" | "opaque" => {}
         other => panic!("no check for {other}"),
     }

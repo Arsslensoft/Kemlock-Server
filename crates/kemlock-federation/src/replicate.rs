@@ -38,6 +38,8 @@ use crate::spaces::SpaceMirror;
 use crate::tagsync::TagSync;
 use crate::writes;
 use kemlock_app::ports::StoreError;
+use kemlock_crypto::sig::SigPublicKey;
+#[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{ItemId, Owner, ServerId, VersionVector};
 use std::collections::HashMap;
@@ -313,7 +315,7 @@ impl<S: FedStore> Replica<S> {
     }
 
     /// The identity keys of the peers we are paired with: who may open a session.
-    pub(crate) async fn peer_keys(&self) -> Result<HashMap<ServerId, sig1::PublicKey>> {
+    pub(crate) async fn peer_keys(&self) -> Result<HashMap<ServerId, SigPublicKey>> {
         let mut keys = HashMap::new();
         for peer in self.store.list_peers().await? {
             if peer.state == PeerState::Paired {
@@ -725,7 +727,7 @@ impl<S: FedStore> Replica<S> {
     async fn open_envelope(
         &self,
         envelope: &[u8],
-        keys: &HashMap<ServerId, sig1::PublicKey>,
+        keys: &HashMap<ServerId, SigPublicKey>,
     ) -> Result<std::result::Result<ChangeRecord, bool>> {
         let failure = match change::open(envelope, keys) {
             Ok(record) => return Ok(Ok(record)),

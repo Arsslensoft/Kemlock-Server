@@ -13,10 +13,29 @@ merged changes by their commit titles. This file keeps the summary that people r
 ## [0.2.0] - 2026-12-03
 
 Implements the 5-pillar Post-Breach Cryptographic Resilience specification (`docs/resilience-spec.md`),
-hardening Kemlock Server and the web vault against full server compromise and CI/CD supply-chain attacks.
+NIST Category 5 post-quantum signatures and authentication (`docs/sig2-pq-spec.md`,
+`docs/opaque2-pq-spec.md`), and post-quantum vault key generation, hardening Kemlock Server and the
+web vault against full server compromise, CI/CD supply-chain attacks, and quantum adversaries.
 
 ### Added
 
+- **Category 5 Post-Quantum Signatures & Dual Bundles (`sig2`)**: Hybrid `ML-DSA-87 + Ed25519`
+  (`sig2`, `2,624`-byte PK / `64`-byte SK / `4,691`-byte signature) routed via `aws-lc-rs` on
+  native builds and `ml-dsa` on FIPS/WASM builds, dual-version `Bundle` (`v1` `3,621` B / `v2`
+  `4,261` B) and sealed `private_keys` (`u8(1)` / `u8(2)`), `u8(2)` federation server identity
+  store, suite-strict dual verification across manifests, space chains, key boxes, and item writes,
+  and monotonic `v2` no-downgrade enforcement.
+- **Category 5 Post-Quantum Mutual AKE & 256-bit Secret Key (`opaque2` + `sk2`)**: 256-bit Secret
+  Key (`KL2-...`, `69` ASCII chars with 16-bit check tag), `v3` `2SKD` (`HKDF-SHA512`), `opaque2`
+  3-KEM mutual AKE over `ML-KEM-1024 + X25519` with tunneled Ristretto255 OPRF and `sig2`-signed
+  per-epoch server public keys, `/kem/v2/auth/{register,login}/{start,finish}`, `prelogin`
+  negotiation, and `opaque1 -> opaque2` password-change upgrade with strict `2 -> 1` downgrade
+  refusal.
+- **Post-Quantum OpenPGP/SSH Vault Keys & Cryptographic Health Warnings**: Web vault generation,
+  signing, encryption, and decryption for RFC 9580 v6 PQ OpenPGP (`ML-DSA-65+Ed25519` /
+  `ML-KEM-768+X25519` and `ML-DSA-87+Ed448` / `ML-KEM-1024+X448`) and PQ OpenSSH
+  (`ssh-mldsa65@kemlock.app`, `ssh-mldsa87@kemlock.app`), plus `KeyWarnings` cryptographic health
+  advisories across vault items and key pickers.
 - **Two-Secret Key Derivation (2SKD, `sk1` + `v2`)**: 128-bit client-side Secret Key
   (`KL1-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXX`, Crockford Base32 + 16-bit check tag) bound via
   HKDF-SHA256 into both OPAQUE (`authSecret`) and `v2` `wrappedRootKey`, persisted via

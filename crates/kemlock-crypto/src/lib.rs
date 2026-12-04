@@ -90,6 +90,7 @@ pub mod kx1;
 pub mod legacy_id;
 pub mod manifest;
 pub mod opaque;
+pub mod opaque2;
 pub mod owner;
 pub mod p256;
 pub mod password_wrap;
@@ -101,8 +102,11 @@ pub mod rotation;
 pub mod seal;
 pub mod sealed_box;
 pub mod send;
+pub mod sig;
 pub mod sig1;
+pub mod sig2;
 pub mod sk1;
+pub mod sk2;
 #[cfg(feature = "vectors")]
 #[doc(hidden)]
 pub mod software;

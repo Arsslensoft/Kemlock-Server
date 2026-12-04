@@ -8,7 +8,7 @@ use super::contract::{ManifestRequest, ManifestResponse, manifest_problem, owner
 use super::contract_crypto::Sig1Manifests;
 use super::spaces::{Caller, Env, nonce_header};
 use crate::dto::decode;
-use crate::extract::Body;
+use crate::extract::BatchBody;
 use crate::problem::Problem;
 use crate::state::{Crypto, Store};
 use axum::extract::{Path, State};
@@ -27,7 +27,7 @@ async fn put_manifest<S, P, K, R>(
     State(env): State<Env<S, P, K, R>>,
     caller: Caller,
     Path(owner): Path<String>,
-    body: Body,
+    BatchBody(body): BatchBody,
 ) -> Result<Json<ManifestResponse>, Problem>
 where
     S: Store + ManifestRepo,

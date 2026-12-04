@@ -14,7 +14,7 @@
 use crate::{
     Error,
     sealed_box::context::{COLLECTION_KEY, SPACE_KEY},
-    sig1::{self, context::KEY_BOX},
+    sig::{SignerKey, VerifierKey, context::KEY_BOX},
     wire::lp,
 };
 
@@ -111,21 +111,22 @@ impl Statement<'_> {
         Ok(out)
     }
 
-    /// Signs the statement with the sealer's own `sig1` key under context `"key-box"`.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Vec<u8>, Error> {
-        key.sign(KEY_BOX, &self.to_bytes()?)
+    /// Signs the statement with the sealer's own signing key under context `"key-box"`.
+    pub fn sign(&self, key: &impl SignerKey) -> Result<Vec<u8>, Error> {
+        key.sign_sig(KEY_BOX, &self.to_bytes()?)
     }
 
-    /// Passes only when `signature` is the sealer's `sig1` signature over exactly this statement,
+    /// Passes only when `signature` is the sealer's signature over exactly this statement,
     /// checked against `sealer_public`.
-    pub fn verify(&self, sealer_public: &sig1::PublicKey, signature: &[u8]) -> Result<(), Error> {
-        sealer_public.verify(KEY_BOX, &self.to_bytes()?, signature)
+    pub fn verify(&self, sealer_public: &impl VerifierKey, signature: &[u8]) -> Result<(), Error> {
+        sealer_public.verify_sig(KEY_BOX, &self.to_bytes()?, signature)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{sig1, sig2};
 
     const SPACE: [u8; 16] = [0x51; 16];
     const COLLECTION: [u8; 16] = [0xC1; 16];
@@ -265,5 +266,14 @@ mod tests {
             .sign("confirm", &statement.to_bytes().expect("bytes"))
             .expect("sign");
         assert!(statement.verify(&public, &as_confirm).is_err());
+
+        let key2 = sig2::SigningKey::from_bytes(&[31; 64]);
+        let public2 = key2.public_key().expect("public2");
+        let sig2_bytes = statement.sign(&key2).expect("sign2");
+        statement
+            .verify(&public2, &sig2_bytes)
+            .expect("verifies v2");
+        assert!(statement.verify(&public, &sig2_bytes).is_err());
+        assert!(statement.verify(&public2, &signature).is_err());
     }
 }

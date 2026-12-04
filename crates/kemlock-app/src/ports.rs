@@ -191,6 +191,14 @@ pub trait UserRepo: Send + Sync {
         async { Ok(()) }
     }
 
+    /// Reads the stored `opaque2_record` (`users.opaque2_record`), if the account has one.
+    fn opaque2_record(
+        &self,
+        _id: UserId,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, StoreError>> + Send {
+        async { Ok(None) }
+    }
+
     /// Sets `users.allow_web_vault` for `id`, returning `false` if the account does not exist.
     fn set_allow_web_vault(
         &self,
@@ -808,6 +816,56 @@ pub trait PasswordAuth: Send + Sync {
     ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
         self.login_start(credential_id, record, request)
     }
+
+    /// The server's long-term `sig2` identity public key (2,624 B) that signs `opaque2` epoch keys.
+    fn server_sig2_public(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Returns `(server_kx1_public (1600 B), server_kx1_sig (4691 B), oprf_suite)` for `epoch`.
+    fn opaque2_server_key(&self, _epoch: u32) -> Option<(Vec<u8>, Vec<u8>, u8)> {
+        None
+    }
+
+    /// Whether `epoch` is loaded for `opaque2` handshakes.
+    fn opaque2_has_epoch(&self, epoch: u32) -> bool {
+        epoch == self.active_epoch()
+    }
+
+    /// Evaluates an `opaque2` registration request (1,664 B) under `epoch`, returning 60 B response.
+    fn opaque2_registration_response_at(
+        &self,
+        _epoch: u32,
+        _credential_id: &[u8],
+        _request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        Err(CryptoError::Invalid)
+    }
+
+    /// Validates a 1,854-byte `opaque2_record` uploaded by a client.
+    fn opaque2_registration_record(&self, _upload: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        Err(CryptoError::Invalid)
+    }
+
+    /// Starts a 3-KEM `opaque2` login under `epoch`, returning `(state (129 B), response (3608 B))`.
+    fn opaque2_login_start_at(
+        &self,
+        _epoch: u32,
+        _credential_id: &[u8],
+        _record: Option<&[u8]>,
+        _request: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        Err(CryptoError::Invalid)
+    }
+
+    /// Verifies the client's 64-byte `client_mac` against `state`, returning the 64-byte `session_key`.
+    fn opaque2_login_finish(
+        &self,
+        _state: &[u8],
+        _client_mac: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        Err(CryptoError::Invalid)
+    }
 }
 
 /// Async isolated OPRF signer boundary (`resilience-spec.md`, Pillar 3.2): allows OPRF evaluation
@@ -840,6 +898,19 @@ pub trait OpaqueEpochRepo: Send + Sync {
         epoch: &OpaqueEpoch,
         sealed_setup: &[u8],
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    #[allow(clippy::type_complexity)]
+    fn list_opaque2_epochs(
+        &self,
+    ) -> impl Future<Output = Result<Vec<(OpaqueEpoch, Option<Vec<u8>>)>, StoreError>> + Send {
+        async { Ok(Vec::new()) }
+    }
+    fn put_opaque2_epoch(
+        &self,
+        _epoch: u32,
+        _sealed_setup: &[u8],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async { Ok(()) }
+    }
     fn set_opaque_epoch_status(
         &self,
         epoch: u32,

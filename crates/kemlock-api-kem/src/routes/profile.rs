@@ -142,12 +142,14 @@ pub(crate) struct ProfileDto {
     /// The server can send mail now. Without it a new sign-in address can't be checked, so
     /// changing it is refused (409 `mail-off`).
     mail: bool,
-    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1` Secret Key + password).
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
     secret_key_version: u8,
     /// Server OPRF epoch (`opaque_epochs.epoch`).
     opaque_epoch: u32,
     /// Whether browser web-vault (`KemlockWeb`) sessions are permitted for this account.
     allow_web_vault: bool,
+    /// `1` = `opaque1`, `2` = `opaque2`.
+    auth_protocol_version: u8,
 }
 
 impl ProfileDto {
@@ -165,6 +167,7 @@ impl ProfileDto {
             secret_key_version: view.secret_key_version,
             opaque_epoch: view.opaque_epoch,
             allow_web_vault: view.allow_web_vault,
+            auth_protocol_version: view.auth_protocol_version,
         }
     }
 }
@@ -183,10 +186,13 @@ pub(crate) struct RenameProfileRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CredentialsStartRequest {
-    /// OPAQUE's `RegistrationRequest`, base64url.
+    /// OPAQUE's `RegistrationRequest` (`opaque1` 32 B or `opaque2` 1,664 B), base64url.
     request: String,
     /// The new address, when the registration is for one: the record is bound to it.
     email: Option<String>,
+    /// Target `authProtocolVersion` (`1` = `opaque1`, `2` = `opaque2`). Downgrading `2 -> 1` is refused.
+    #[serde(default)]
+    auth_protocol_version: Option<u8>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -226,9 +232,12 @@ pub(crate) struct ChangePasswordRequest {
     /// sessions that leak opened. Send false to keep the other devices signed in.
     #[serde(default = "sign_out_others_by_default")]
     sign_out_others: bool,
-    /// Optional `secretKeyVersion` (`0` or `1`); `1 -> 0` downgrade is refused.
+    /// Optional `secretKeyVersion` (`0`, `1`, or `2`); downgrading is refused.
     #[serde(default)]
     secret_key_version: Option<u8>,
+    /// Optional `authProtocolVersion` (`1` = `opaque1`, `2` = `opaque2`); `2 -> 1` downgrade is refused.
+    #[serde(default)]
+    auth_protocol_version: Option<u8>,
 }
 
 /// What `signOutOthers` is when the request leaves it out.
@@ -265,9 +274,12 @@ pub(crate) struct ChangeEmailRequest {
     /// A fresh proof of the second step, needed beside the password when the account has one on,
     /// of the same kinds as for changing the password. Works once.
     proof: Option<FreshProof>,
-    /// Optional `secretKeyVersion` (`0` or `1`).
+    /// Optional `secretKeyVersion` (`0`, `1`, or `2`).
     #[serde(default)]
     secret_key_version: Option<u8>,
+    /// Optional `authProtocolVersion` (`1` = `opaque1`, `2` = `opaque2`).
+    #[serde(default)]
+    auth_protocol_version: Option<u8>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -386,12 +398,14 @@ fn new_credentials(
     kdf: &KdfDto,
     wrapped_root_key: &str,
     secret_key_version: Option<u8>,
+    auth_protocol_version: Option<u8>,
 ) -> Result<NewCredentials, Problem> {
     Ok(NewCredentials {
         upload: decode("upload", upload)?,
         kdf: kdf.to_params()?,
         wrapped_root_key: decode("wrappedRootKey", wrapped_root_key)?,
         secret_key_version,
+        auth_protocol_version,
     })
 }
 
@@ -572,11 +586,12 @@ where
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: CredentialsStartRequest = body.json()?;
     let started = credentials(&api, &repos)
-        .start(
+        .start_with_protocol(
             authed.actor.user,
             request.email.as_deref(),
             &decode("request", &request.request)?,
             &authed.jkt,
+            request.auth_protocol_version,
         )
         .await?;
     Ok(Json(CredentialsStartResponse {
@@ -603,6 +618,7 @@ where
         &request.kdf,
         &request.wrapped_root_key,
         request.secret_key_version,
+        request.auth_protocol_version,
     )?;
     let ticket = decode("ticket", &request.ticket)?;
     let user = authed.actor.user;
@@ -670,6 +686,7 @@ where
         &request.kdf,
         &request.wrapped_root_key,
         request.secret_key_version,
+        request.auth_protocol_version,
     )?;
     let ticket = decode("ticket", &request.ticket)?;
     let user = authed.actor.user;

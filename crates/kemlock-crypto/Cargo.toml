@@ -45,6 +45,7 @@ required-features = ["vectors"]
 [dependencies]
 argon2.workspace = true
 opaque-ke.workspace = true
+voprf.workspace = true
 rand_core_06.workspace = true
 # opaque-ke 4 is generic over digest 0.10, so OPAQUE's SHA-512 comes from sha2 0.10 whichever
 # backend is on.

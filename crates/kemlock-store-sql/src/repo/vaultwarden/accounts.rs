@@ -147,6 +147,8 @@ async fn put_account(ctx: &Ctx, a: &MappedAccount) -> Res<()> {
                 secret_key_version: NotSet,
                 opaque_epoch: NotSet,
                 allow_web_vault: NotSet,
+                auth_protocol_version: NotSet,
+                opaque2_record: NotSet,
             })
             .filter(users::Column::Id.eq(id))
             .exec(txn)

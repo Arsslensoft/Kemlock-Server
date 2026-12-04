@@ -188,6 +188,8 @@ where
     )?);
     let seal = ServerSeal::new(&server_key);
     let opaque = keys::load_opaque_server(&config.data_folder, &seal)?;
+    let opaque2 = keys::load_opaque2_server(&config.data_folder, &seal)?;
+    let opaque2_signing = keys::load_opaque2_signing_key(&config.data_folder, &seal)?;
     let signing_key = keys::load_signing_key(&config.data_folder, &seal)?;
 
     // On PostgreSQL and MySQL a backup archive goes first when backups are set up; SQLite is
@@ -214,6 +216,13 @@ where
             .list_opaque_epochs()
             .await
             .map_err(|e| RunError::Store(e.to_string()))?;
+        let stored_v2: BTreeMap<u32, Option<Vec<u8>>> = store
+            .list_opaque2_epochs()
+            .await
+            .map_err(|e| RunError::Store(e.to_string()))?
+            .into_iter()
+            .map(|(m, s2)| (m.epoch, s2))
+            .collect();
         if stored.is_empty() {
             let epoch1 = OpaqueEpoch {
                 epoch: 1,
@@ -222,14 +231,24 @@ where
                 retired_at: None,
             };
             let sealed_setup = crate::adapters::seal_opaque_epoch(&seal, 1, &opaque);
+            let sealed_setup2 = crate::adapters::seal_opaque2_epoch(&seal, 1, &opaque2);
             store
                 .put_opaque_epoch(&epoch1, &sealed_setup)
                 .await
                 .map_err(|e| RunError::Store(e.to_string()))?;
-            ServerCrypto::new(seal, opaque)
+            store
+                .put_opaque2_epoch(1, &sealed_setup2)
+                .await
+                .map_err(|e| RunError::Store(e.to_string()))?;
+            let mut m1 = BTreeMap::new();
+            m1.insert(1, opaque);
+            let mut m2 = BTreeMap::new();
+            m2.insert(1, opaque2);
+            ServerCrypto::with_opaque2_epochs(seal, 1, m1, m2, opaque2_signing)
         } else {
             let mut active_epoch = 1u32;
             let mut map = BTreeMap::new();
+            let mut map2 = BTreeMap::new();
             for (meta, sealed_setup) in stored {
                 if meta.status == OpaqueEpochStatus::Retired {
                     continue;
@@ -241,15 +260,49 @@ where
                             meta.epoch
                         ))
                     })?;
+                let srv2 = match stored_v2.get(&meta.epoch).and_then(Option::as_deref) {
+                    Some(sealed2) => crate::adapters::open_opaque2_epoch(
+                        &seal, meta.epoch, sealed2,
+                    )
+                    .map_err(|_| {
+                        RunError::Config(format!(
+                            "opaque_epochs opaque2 row {} could not be opened under server.key",
+                            meta.epoch
+                        ))
+                    })?,
+                    None => {
+                        let fresh2 = if meta.epoch == 1 {
+                            kemlock_crypto::opaque2::Opaque2ServerSetup::from_bytes(
+                                opaque2.to_bytes().as_slice(),
+                            )
+                            .map_err(|_| RunError::Config("opaque2 setup invalid".to_owned()))?
+                        } else {
+                            kemlock_crypto::opaque2::Opaque2ServerSetup::generate(meta.epoch)
+                                .map_err(|_| RunError::Config("opaque2 keygen failed".to_owned()))?
+                        };
+                        let sealed2 =
+                            crate::adapters::seal_opaque2_epoch(&seal, meta.epoch, &fresh2);
+                        store
+                            .put_opaque2_epoch(meta.epoch, &sealed2)
+                            .await
+                            .map_err(|e| RunError::Store(e.to_string()))?;
+                        fresh2
+                    }
+                };
                 if meta.status == OpaqueEpochStatus::Active {
                     active_epoch = meta.epoch;
                 }
                 map.insert(meta.epoch, srv);
+                map2.insert(meta.epoch, srv2);
             }
             if map.is_empty() {
-                ServerCrypto::new(seal, opaque)
+                let mut m1 = BTreeMap::new();
+                m1.insert(1, opaque);
+                let mut m2 = BTreeMap::new();
+                m2.insert(1, opaque2);
+                ServerCrypto::with_opaque2_epochs(seal, 1, m1, m2, opaque2_signing)
             } else {
-                ServerCrypto::with_epochs(seal, active_epoch, map)
+                ServerCrypto::with_opaque2_epochs(seal, active_epoch, map, map2, opaque2_signing)
             }
         }
     };

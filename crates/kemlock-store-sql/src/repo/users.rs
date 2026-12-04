@@ -129,6 +129,7 @@ impl UserRepo for SqlStore {
             secret_key_version: NotSet,
             opaque_epoch: NotSet,
             allow_web_vault: NotSet,
+            auth_protocol_version: NotSet,
             ..users::active(user)
         };
         let result = users::Entity::update_many()
@@ -341,6 +342,7 @@ impl UserRepo for SqlStore {
             secret_key_version: Set(i64::from(resilience.secret_key_version)),
             opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
             allow_web_vault: Set(resilience.allow_web_vault),
+            auth_protocol_version: Set(i64::from(resilience.auth_protocol_version.max(1))),
             ..Default::default()
         };
         users::Entity::update_many()
@@ -350,6 +352,14 @@ impl UserRepo for SqlStore {
             .await
             .store()?;
         Ok(())
+    }
+
+    async fn opaque2_record(&self, id: UserId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(users::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+            .and_then(|row| row.opaque2_record))
     }
 
     async fn set_allow_web_vault(&self, id: UserId, allow: bool) -> Result<bool, StoreError> {
@@ -393,6 +403,7 @@ impl UserRepo for SqlStore {
             secret_key_version: Set(i64::from(resilience.secret_key_version)),
             opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
             allow_web_vault: Set(resilience.allow_web_vault),
+            auth_protocol_version: Set(i64::from(resilience.auth_protocol_version.max(1))),
             ..users::active(after)
         };
         let updated = users::Entity::update_many()
@@ -446,6 +457,7 @@ impl UserRepo for SqlStore {
         let txn = self.writer().begin().await.store()?;
         let row = users::ActiveModel {
             opaque_record: Set(None),
+            opaque2_record: Set(None),
             wrapped_root_key: Set(Vec::new()),
             security_stamp: Set(after.security_stamp),
             updated_at: Set(utc(after.updated_at)),

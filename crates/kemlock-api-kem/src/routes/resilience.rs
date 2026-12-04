@@ -34,11 +34,17 @@ use utoipa::{OpenApi, ToSchema};
 
 struct Repos<R>(R);
 
+const fn default_upgrade_auth_protocol() -> u8 {
+    1
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct UpgradeModeStartRequest {
     /// OPAQUE `RegistrationRequest`, base64url.
     pub(crate) request: String,
+    #[serde(default = "default_upgrade_auth_protocol")]
+    pub(crate) auth_protocol_version: u8,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -61,6 +67,8 @@ pub(crate) struct UpgradeModeRequest {
     pub(crate) sealed_private_keys: String,
     pub(crate) key_version: u32,
     pub(crate) secret_key_version: u8,
+    #[serde(default = "default_upgrade_auth_protocol")]
+    pub(crate) auth_protocol_version: u8,
     pub(crate) ticket: String,
     pub(crate) proof: Option<FreshProof>,
 }
@@ -134,10 +142,11 @@ where
         config: api.auth_config(),
     };
     let started = upgrade
-        .start(
+        .start_with_protocol(
             authed.actor.user,
             &decode("request", &req.request)?,
             &authed.jkt,
+            req.auth_protocol_version,
         )
         .await?;
     Ok(Json(UpgradeModeStartResponse {
@@ -166,6 +175,7 @@ where
         sealed_private_keys: decode("sealedPrivateKeys", &req.sealed_private_keys)?,
         key_version: req.key_version,
         secret_key_version: req.secret_key_version,
+        auth_protocol_version: req.auth_protocol_version,
         ticket: decode("ticket", &req.ticket)?,
     };
     let user = authed.actor.user;

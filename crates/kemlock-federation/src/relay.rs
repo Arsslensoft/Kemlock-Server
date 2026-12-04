@@ -37,6 +37,8 @@ use crate::session::unix_now;
 use crate::signed::Signed;
 use crate::wire::{owner, server_id};
 use kemlock_app::ports::StoreError;
+use kemlock_crypto::sig::{self, SigPublicKey, SignerKey};
+#[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{Owner, ServerId};
 use std::collections::HashMap;
@@ -108,7 +110,7 @@ impl Attestation {
             return Err(FedError::Malformed("unknown attestation version"));
         }
         let key = f.bytes(3)?;
-        if key.len() != sig1::PUBLIC_KEY_LEN {
+        if !sig::is_public_key_len(key.len()) {
             return Err(FedError::Malformed("an identity key has the wrong length"));
         }
         Ok(Attestation {
@@ -120,7 +122,7 @@ impl Attestation {
         })
     }
 
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, CONTEXT, self.to_body())
     }
 }
@@ -219,7 +221,7 @@ impl<S: FedStore> Replica<S> {
                 }
                 continue;
             }
-            if sig1::PublicKey::from_bytes(&a.key).is_err() {
+            if SigPublicKey::from_any_bytes(&a.key).is_err() {
                 return Err(FedError::Malformed("an attested key is not valid"));
             }
             match learned.iter().find(|l| l.server == a.server) {
@@ -250,12 +252,12 @@ impl<S: FedStore> Replica<S> {
     /// with, those it learned for servers it isn't paired with, and its own, since its own changes
     /// come back through relays. A peer that was revoked, or that is known at all, is not replaced by
     /// a learned key.
-    pub(crate) async fn directory(&self) -> Result<HashMap<ServerId, sig1::PublicKey>> {
+    pub(crate) async fn directory(&self) -> Result<HashMap<ServerId, SigPublicKey>> {
         let mut keys = HashMap::new();
         let peers = self.store.list_peers().await?;
         for learned in self.store.learned_keys().await? {
             if peers.iter().all(|p| p.id != learned.server)
-                && let Ok(key) = sig1::PublicKey::from_bytes(&learned.key)
+                && let Ok(key) = SigPublicKey::from_any_bytes(&learned.key)
             {
                 keys.insert(learned.server, key);
             }

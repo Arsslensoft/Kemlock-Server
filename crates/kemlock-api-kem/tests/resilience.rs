@@ -649,7 +649,7 @@ async fn compatible_mode_lockdown_and_one_way_upgrade_to_kemlock_only() {
         account_id: *user_id.0.as_bytes(),
         key_version: 2,
         kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x42; 1600]).unwrap(),
-        sig1_public: signing.public_key().unwrap(),
+        sig_public: signing.public_key().unwrap().into(),
     };
     let sig2 = v2_bundle.sign(&signing).unwrap();
     let bundle2 = v2_bundle.to_bytes();
@@ -907,4 +907,415 @@ async fn passwordless_account_requires_two_prf_passkeys_and_current_recovery_kit
         .await
         .json();
     assert_eq!(prof["hasPassword"], false);
+}
+
+#[tokio::test]
+async fn opaque2_sk2_sig2_registration_login_upgrade_downgrade_and_epoch_rotation() {
+    use kemlock_crypto::{
+        bundle::Bundle,
+        kx1,
+        opaque2::{self, LoginStartMsg, RegistrationStartMsg, verify_server_kx1_public},
+        password_wrap::{auth_secret_v3, open_v3, seal_v3},
+        sig2,
+        sk2::ClientSecretKeyV2,
+    };
+
+    let rig = rig();
+    let client = rig.client();
+
+    // 1. Fetch server sig2 identity key from /kem/v1/config and prelogin for a new account.
+    let cfg = client.get("/kem/v1/config").await.json();
+    let srv_id_pk = sig2::PublicKey::from_bytes(&unb64(
+        cfg["opaque2IdentityKey"]
+            .as_str()
+            .expect("opaque2IdentityKey"),
+    ))
+    .expect("valid sig2 pk");
+
+    let email = "pq@example.org";
+    let pre = client
+        .post("/kem/v1/auth/prelogin", json!({"email": email}))
+        .await
+        .json();
+    assert_eq!(pre["authProtocolVersion"], 2);
+    assert_eq!(pre["oprfSuite"], 1);
+    let epoch = pre["opaqueEpoch"].as_u64().unwrap() as u32;
+    let srv_kx1_pk = kx1::PublicKey::from_bytes(&unb64(
+        pre["serverKx1Public"].as_str().expect("serverKx1Public"),
+    ))
+    .unwrap();
+    let srv_kx1_sig = unb64(pre["serverKx1Sig"].as_str().expect("serverKx1Sig"));
+    verify_server_kx1_public(epoch, &srv_kx1_pk, &srv_kx1_sig, &srv_id_pk)
+        .expect("serverKx1Sig verifies under server sig2 identity key");
+
+    // 2. Register a full PQ Category 5 account (`opaque2` + `sk2` + `sig2` Bundle v2) using
+    //    decomposed fields on `/kem/v2/auth/register/{start,finish}`.
+    let sk2 = ClientSecretKeyV2::generate();
+    let salt = [0x12u8; 16];
+    let auth_sec = auth_secret_v3(&PASSWORD, sk2.as_bytes(), &salt).expect("auth_secret_v3");
+    let (reg_state, reg_req_bytes) =
+        opaque2::client_registration_start(&auth_sec, email.as_bytes(), epoch, &srv_kx1_pk)
+            .expect("opaque2 reg start");
+    let reg_msg = RegistrationStartMsg::from_bytes(&reg_req_bytes).unwrap();
+    let reg_start = client
+        .post(
+            "/kem/v2/auth/register/start",
+            json!({
+                "email": email,
+                "epoch": reg_msg.epoch,
+                "ctS": b64(&reg_msg.ct_s),
+                "sealedOprfReq": b64(&reg_msg.sealed_oprf_req),
+            }),
+        )
+        .await;
+    assert_eq!(reg_start.status, StatusCode::OK, "{:?}", reg_start.json());
+    let reg_start_json = reg_start.json();
+    let (opaque2_record, export_key_reg) = opaque2::client_registration_finish(
+        reg_state,
+        &auth_sec,
+        &unb64(reg_start_json["sealedOprfResp"].as_str().unwrap()),
+    )
+    .expect("opaque2 reg finish");
+
+    let uid = UserId::random();
+    let root_key = RootKey::from_bytes(&[0x7a; 64]);
+    let wrapped_root = seal_v3(
+        &PASSWORD,
+        sk2.as_bytes(),
+        &export_key_reg,
+        &root_key,
+        uid.as_bytes(),
+        1,
+    )
+    .expect("seal_v3");
+
+    let sig2_sk = sig2::SigningKey::from_bytes(&[0x33; 64]);
+    let (_, user_kx1_pk) = kx1::generate().unwrap();
+    let bundle_v2 = Bundle {
+        account_id: *uid.as_bytes(),
+        key_version: 1,
+        kx1_public: user_kx1_pk,
+        sig_public: sig2_sk.public_key().unwrap().into(),
+    };
+    let bundle_sig = bundle_v2.sign(&sig2_sk).unwrap();
+    let bundle_bytes = bundle_v2.to_bytes();
+    assert_eq!(bundle_bytes.len(), 4261);
+    assert_eq!(bundle_sig.len(), 4691);
+
+    let reg_fin = client
+        .post(
+            "/kem/v2/auth/register/finish",
+            json!({
+                "userId": uid.to_string(),
+                "email": email,
+                "name": "Ada PQ",
+                "opaque2Record": b64(&opaque2_record),
+                "kdf": default_kdf_json(&salt),
+                "wrappedRootKey": b64(&wrapped_root),
+                "publicBundle": b64(&bundle_bytes),
+                "bundleSignature": b64(&bundle_sig),
+                "sealedPrivateKeys": b64(&[0xcc; 189]),
+                "secretKeyVersion": 2,
+            }),
+        )
+        .await;
+    assert_eq!(reg_fin.status, StatusCode::CREATED, "{:?}", reg_fin.json());
+
+    // Prelogin for the registered account reports authProtocolVersion = 2 and secretKeyVersion = 2.
+    let pre_after = client
+        .post("/kem/v1/auth/prelogin", json!({"email": email}))
+        .await
+        .json();
+    assert_eq!(pre_after["authProtocolVersion"], 2);
+    assert_eq!(pre_after["secretKeyVersion"], 2);
+
+    // 3. Anti-downgrade: attempting to log into an `opaque2` account via `/kem/v1/auth/opaque/*`
+    //    must fail with 401 Unauthorized (never succeeding or leaking protocol state on start).
+    let v1_downgrade = rig
+        .sign_in_with_secret(&client, email, &auth_sec, test_device())
+        .await;
+    assert!(
+        v1_downgrade.is_none() || v1_downgrade.unwrap().0.status == StatusCode::UNAUTHORIZED,
+        "opaque2 account must not log in via opaque1"
+    );
+
+    // 4. Sign in via `/kem/v2/auth/login/{start,finish}` and unwrap root_key with `open_v3`.
+    let (login_state, login_req_bytes) =
+        opaque2::client_login_start(&auth_sec, email.as_bytes(), epoch, &srv_kx1_pk).unwrap();
+    let login_msg = LoginStartMsg::from_bytes(&login_req_bytes).unwrap();
+    let l_start = client
+        .send(
+            "POST",
+            "/kem/v2/auth/login/start",
+            Req {
+                body: Some(json!({
+                    "email": email,
+                    "epoch": login_msg.epoch,
+                    "clientNonce": b64(&login_msg.client_nonce),
+                    "ctS": b64(&login_msg.ct_s),
+                    "ephCPk": b64(login_msg.eph_c_pk.as_bytes()),
+                    "sealedOprfReq": b64(&login_msg.sealed_oprf_req),
+                })),
+                peer: Some(next_peer()),
+                ..Req::default()
+            },
+        )
+        .await;
+    assert_eq!(l_start.status, StatusCode::OK, "{:?}", l_start.json());
+    let lsj = l_start.json();
+    let (client_mac, _session_key, export_key_login) = opaque2::client_login_finish(
+        login_state,
+        &auth_sec,
+        &unb64(lsj["response"].as_str().unwrap()),
+    )
+    .expect("opaque2 client_login_finish");
+    let l_fin = client
+        .send(
+            "POST",
+            "/kem/v2/auth/login/finish",
+            Req {
+                body: Some(json!({
+                    "email": email,
+                    "loginStateToken": lsj["loginStateToken"],
+                    "clientMac": b64(&client_mac),
+                    "device": test_device(),
+                })),
+                peer: Some(next_peer()),
+                ..Req::default()
+            },
+        )
+        .await;
+    assert_eq!(l_fin.status, StatusCode::OK, "{:?}", l_fin.json());
+    let pq_session = Session::from_tokens(&l_fin.json()["tokens"]);
+    let recovered = open_v3(
+        &PASSWORD,
+        sk2.as_bytes(),
+        &export_key_login,
+        &wrapped_root,
+        uid.as_bytes(),
+        1,
+    )
+    .expect("open_v3");
+    assert_eq!(recovered.as_bytes(), root_key.as_bytes());
+
+    // 5. Anti-enumeration on `/kem/v2/auth/login/start` for unknown email: returns identical 3608 B response.
+    let (_ghost_state, ghost_req) =
+        opaque2::client_login_start(&auth_sec, b"unknown-pq@example.org", epoch, &srv_kx1_pk)
+            .unwrap();
+    let ghost_start = client
+        .send(
+            "POST",
+            "/kem/v2/auth/login/start",
+            Req {
+                body: Some(json!({"email": "unknown-pq@example.org", "request": b64(&ghost_req)})),
+                peer: Some(next_peer()),
+                ..Req::default()
+            },
+        )
+        .await;
+    assert_eq!(ghost_start.status, StatusCode::OK);
+    assert_eq!(
+        unb64(ghost_start.json()["response"].as_str().unwrap()).len(),
+        opaque2::LOGIN_RESPONSE_LEN
+    );
+
+    // 6. Server rejects `authProtocolVersion: 2 -> 1` downgrade on `credentials/start` and `PUT /account/password`.
+    let (_v1_s, v1_req) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("v1 reg");
+    let downgrade_start = rig
+        .authed(
+            &client,
+            &pq_session,
+            "POST",
+            "/kem/v1/account/credentials/start",
+            Some(json!({
+                "request": b64(&v1_req),
+                "authProtocolVersion": 1,
+            })),
+        )
+        .await;
+    assert_eq!(downgrade_start.status, StatusCode::BAD_REQUEST);
+
+    // 7. `opaque1 -> opaque2` + `sk1 -> sk2` seamless upgrade on `PUT /kem/v1/account/password`
+    //    without rotating `key_version` or re-encrypting vault items!
+    let legacy_email = "legacy-upgrade@example.org";
+    let legacy_session = register_and_sign_in(&client, legacy_email).await;
+    let legacy_uid = UserId(legacy_session.user_id.parse().unwrap());
+    let pre_leg = client
+        .post("/kem/v1/auth/prelogin", json!({"email": legacy_email}))
+        .await
+        .json();
+    assert_eq!(pre_leg["authProtocolVersion"], 1);
+
+    let new_sk2 = ClientSecretKeyV2::generate();
+    let new_salt = [0x45u8; 16];
+    let new_pw = [0x99u8; 32];
+    let new_auth_sec = auth_secret_v3(&new_pw, new_sk2.as_bytes(), &new_salt).unwrap();
+    let (up_reg_state, up_reg_req) = opaque2::client_registration_start(
+        &new_auth_sec,
+        legacy_email.as_bytes(),
+        epoch,
+        &srv_kx1_pk,
+    )
+    .unwrap();
+    let cred_start = rig
+        .authed(
+            &client,
+            &legacy_session,
+            "POST",
+            "/kem/v1/account/credentials/start",
+            Some(json!({
+                "request": b64(&up_reg_req),
+                "authProtocolVersion": 2,
+            })),
+        )
+        .await;
+    assert_eq!(cred_start.status, StatusCode::OK, "{:?}", cred_start.json());
+    let csj = cred_start.json();
+    let (up_record, up_export) = opaque2::client_registration_finish(
+        up_reg_state,
+        &new_auth_sec,
+        &unb64(csj["response"].as_str().unwrap()),
+    )
+    .unwrap();
+    let up_wrapped = seal_v3(
+        &new_pw,
+        new_sk2.as_bytes(),
+        &up_export,
+        &root_key,
+        legacy_uid.as_bytes(),
+        1,
+    )
+    .unwrap();
+    let (leg_ls, leg_fin) = rig.reauth(&client, legacy_email, &PASSWORD).await;
+    let upgraded = rig
+        .authed(
+            &client,
+            &legacy_session,
+            "PUT",
+            "/kem/v1/account/password",
+            Some(json!({
+                "loginState": leg_ls,
+                "finalization": leg_fin,
+                "upload": b64(&up_record),
+                "kdf": default_kdf_json(&new_salt),
+                "wrappedRootKey": b64(&up_wrapped),
+                "ticket": csj["ticket"],
+                "secretKeyVersion": 2,
+                "authProtocolVersion": 2,
+            })),
+        )
+        .await;
+    assert_eq!(upgraded.status, StatusCode::OK, "{:?}", upgraded.json());
+    let upgraded_session = Session::from_tokens(&upgraded.json()["tokens"]);
+
+    // Verify profile reflects authProtocolVersion = 2, secretKeyVersion = 2, and unchanged key_version = 1!
+    let up_prof = rig
+        .authed(
+            &client,
+            &upgraded_session,
+            "GET",
+            "/kem/v1/account/profile",
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(up_prof["authProtocolVersion"], 2);
+    assert_eq!(up_prof["secretKeyVersion"], 2);
+    assert_eq!(
+        rig.app.store.user(legacy_uid).unwrap().key_version,
+        1,
+        "root key / vault items did not need re-encryption"
+    );
+
+    // 8. Rotate epoch (1 -> 2): existing `opaque2` user logs in on epoch 1, sees `rekeyOpaqueEpoch = 2`,
+    //    and migrates online via `/kem/v1/account/opaque-epoch/{start,finish}`!
+    let epoch2 = rig.app.crypto.password.rotate_epoch();
+    assert_eq!(epoch2, 2);
+    let (ls_old, req_old) =
+        opaque2::client_login_start(&auth_sec, email.as_bytes(), 1, &srv_kx1_pk).unwrap();
+    let s_old = client
+        .send(
+            "POST",
+            "/kem/v2/auth/login/start",
+            Req {
+                body: Some(json!({"email": email, "request": b64(&req_old)})),
+                peer: Some(next_peer()),
+                ..Req::default()
+            },
+        )
+        .await
+        .json();
+    let (mac_old, _, _) = opaque2::client_login_finish(
+        ls_old,
+        &auth_sec,
+        &unb64(s_old["response"].as_str().unwrap()),
+    )
+    .unwrap();
+    let f_old = client
+        .send(
+            "POST",
+            "/kem/v2/auth/login/finish",
+            Req {
+                body: Some(json!({
+                    "email": email,
+                    "loginStateToken": s_old["loginStateToken"],
+                    "clientMac": b64(&mac_old),
+                    "device": test_device(),
+                })),
+                peer: Some(next_peer()),
+                ..Req::default()
+            },
+        )
+        .await
+        .json();
+    assert_eq!(f_old["rekeyOpaqueEpoch"], 2);
+    let sess_ep1 = Session::from_tokens(&f_old["tokens"]);
+
+    let (pk2_bytes, sig2_bytes, _) = rig.app.crypto.opaque2_server_key(2).unwrap();
+    let srv_kx1_pk2 = kx1::PublicKey::from_bytes(&pk2_bytes).unwrap();
+    verify_server_kx1_public(2, &srv_kx1_pk2, &sig2_bytes, &srv_id_pk).unwrap();
+    let (rekey_st, rekey_req) =
+        opaque2::client_registration_start(&auth_sec, email.as_bytes(), 2, &srv_kx1_pk2).unwrap();
+    let rk_start = rig
+        .authed(
+            &client,
+            &sess_ep1,
+            "POST",
+            "/kem/v1/account/opaque-epoch/start",
+            Some(json!({"request": b64(&rekey_req)})),
+        )
+        .await
+        .json();
+    assert_eq!(rk_start["epoch"], 2);
+    let (rk_rec, rk_exp) = opaque2::client_registration_finish(
+        rekey_st,
+        &auth_sec,
+        &unb64(rk_start["response"].as_str().unwrap()),
+    )
+    .unwrap();
+    let rk_wrapped = seal_v3(
+        &PASSWORD,
+        sk2.as_bytes(),
+        &rk_exp,
+        &root_key,
+        uid.as_bytes(),
+        1,
+    )
+    .unwrap();
+    let rk_fin = rig
+        .authed(
+            &client,
+            &sess_ep1,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(json!({
+                "upload": b64(&rk_rec),
+                "wrappedRootKey": b64(&rk_wrapped),
+                "ticket": rk_start["ticket"],
+            })),
+        )
+        .await;
+    assert_eq!(rk_fin.status, StatusCode::OK);
+    assert_eq!(rk_fin.json()["epoch"], 2);
 }
