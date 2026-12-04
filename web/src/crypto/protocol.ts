@@ -16,6 +16,7 @@ import {
   type ChainView,
   type DeviceKey,
   type EmergencyKeyHandle,
+  type GeneratedSecretKey,
   type ItemWriteSignature,
   type MasterKeyHandle,
   type NewAccount,
@@ -33,6 +34,8 @@ import {
   type ResealedSend,
   type RotationCommit,
   type RotationStart,
+  type SecretKeyHandle,
+  type SecretKeyProblem,
   type SealedCollection,
   type SignedBox,
   type SealedItem,
@@ -265,6 +268,37 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         accountId,
         wrappedRootKey,
         masterKey,
+        exportKey,
+        options?.keyVersion ?? 1,
+        options?.sealedPrivateKeys,
+      );
+    },
+    async secretKeyGenerate() {
+      return parse<GeneratedSecretKey>((await current()).secretKeyGenerate());
+    },
+    async secretKeyCheck(text) {
+      return parse<{ problem?: SecretKeyProblem }>((await current()).secretKeyCheck(text));
+    },
+    async secretKeyImport(text) {
+      return (await current()).secretKeyImport(text) as SecretKeyHandle;
+    },
+    async derive2skdAuthSecret(passwordKey, secretKey, salt) {
+      return (await current()).derive2skdAuthSecret(passwordKey, secretKey, salt) as MasterKeyHandle;
+    },
+    async newAccountV2(accountId, passwordKey, secretKey, exportKey) {
+      return parse<NewAccount>(
+        (await current()).newAccountV2(accountId, passwordKey, secretKey, exportKey),
+      );
+    },
+    async rewrapRootV2(passwordKey, secretKey, exportKey) {
+      return (await current()).rewrapRootV2(passwordKey, secretKey, exportKey);
+    },
+    async unlockV2(accountId, wrappedRootKey, passwordKey, secretKey, exportKey, options) {
+      (await current()).unlockV2(
+        accountId,
+        wrappedRootKey,
+        passwordKey,
+        secretKey,
         exportKey,
         options?.keyVersion ?? 1,
         options?.sealedPrivateKeys,

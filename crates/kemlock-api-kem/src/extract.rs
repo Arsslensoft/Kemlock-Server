@@ -19,6 +19,11 @@ use uuid::Uuid;
 /// JSON bodies are capped at 2 MiB (design, "Limits").
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
+/// Batch item writes, signed manifests, and key-replacement payloads may carry up to 500 `sig2`
+/// signatures (~6.3 KiB base64url each) or a 2 MiB base64url manifest plus signature, so they
+/// allow up to 6 MiB.
+pub const MAX_BATCH_BODY_BYTES: usize = 6 * 1024 * 1024;
+
 /// The `DPoP-Nonce` header.
 pub const DPOP_NONCE: HeaderName = HeaderName::from_static("dpop-nonce");
 
@@ -47,6 +52,22 @@ impl<S: Send + Sync> FromRequest<S> for Body {
         axum::body::to_bytes(body, MAX_BODY_BYTES)
             .await
             .map(Body)
+            .map_err(|_| Problem::payload_too_large())
+    }
+}
+
+/// Request body extractor capped at [`MAX_BATCH_BODY_BYTES`] for batch writes and manifests.
+#[derive(Debug)]
+pub struct BatchBody(pub Body);
+
+impl<S: Send + Sync> FromRequest<S> for BatchBody {
+    type Rejection = Problem;
+
+    async fn from_request(req: Request, _state: &S) -> Result<Self, Problem> {
+        let body: HttpBody = req.into_body();
+        axum::body::to_bytes(body, MAX_BATCH_BODY_BYTES)
+            .await
+            .map(|b| BatchBody(Body(b)))
             .map_err(|_| Problem::payload_too_large())
     }
 }

@@ -20,15 +20,25 @@ use crate::{
     bundle::Bundle,
     hash::sha256,
     owner::{self, Owner, OwnerKind},
-    sig1::{self, context::ITEM_WRITE},
+    sig::{self, SignerKey, VerifierKey, context::ITEM_WRITE},
+    sig1, sig2,
     wire::lp,
 };
 
 const LABEL: &[u8] = b"kemlock/v1/item-write";
 /// The longest item kind, as the server accepts it.
 pub const MAX_KIND_LEN: usize = 64;
-/// The length of the stored form of a signature: writer id, key version and the `sig1` signature.
-pub const STORED_LEN: usize = 16 + 4 + sig1::SIGNATURE_LEN;
+/// Stored length of a `sig1` item write signature (`16 + 4 + 3373 = 3393`).
+pub const STORED_LEN_SIG1: usize = 16 + 4 + sig1::SIGNATURE_LEN;
+/// Stored length of a `sig2` item write signature (`16 + 4 + 4691 = 4711`).
+pub const STORED_LEN_SIG2: usize = 16 + 4 + sig2::SIGNATURE_LEN;
+/// Legacy alias for `STORED_LEN_SIG1`.
+pub const STORED_LEN: usize = STORED_LEN_SIG1;
+
+/// Whether `len` is a valid stored item-write signature length (`3,393` or `4,711` bytes).
+pub const fn is_stored_len(len: usize) -> bool {
+    matches!(len, STORED_LEN_SIG1 | STORED_LEN_SIG2)
+}
 
 /// The hash of an envelope, which the statement carries: `SHA-256(u32be(key version) ‖
 /// lp(ciphertext) ‖ lp(item key))` for a live write, 32 zero bytes for a tombstone (`sealed` is
@@ -96,20 +106,20 @@ impl Statement<'_> {
         Ok(out)
     }
 
-    /// Signs the statement with the writer's own `sig1` key under context `"item-write"`.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Vec<u8>, Error> {
-        key.sign(ITEM_WRITE, &self.to_bytes()?)
+    /// Signs the statement with the writer's own signing key under context `"item-write"`.
+    pub fn sign(&self, key: &impl SignerKey) -> Result<Vec<u8>, Error> {
+        key.sign_sig(ITEM_WRITE, &self.to_bytes()?)
     }
 
-    /// Passes only when `signature` is the `sig1` signature of exactly this statement, made with
+    /// Passes only when `signature` is the signature of exactly this statement, made with
     /// the key `writer_public`.
-    pub fn verify(&self, writer_public: &sig1::PublicKey, signature: &[u8]) -> Result<(), Error> {
-        writer_public.verify(ITEM_WRITE, &self.to_bytes()?, signature)
+    pub fn verify(&self, writer_public: &impl VerifierKey, signature: &[u8]) -> Result<(), Error> {
+        writer_public.verify_sig(ITEM_WRITE, &self.to_bytes()?, signature)
     }
 }
 
 /// Checks `signature` against the writer's `bundle`: the bundle must be the writer's own, at the
-/// key version the statement names, and its `sig1` key must have made the signature.
+/// key version the statement names, and its `sig1`/`sig2` key must have made the signature.
 pub fn verify_with_bundle(
     statement: &Statement<'_>,
     bundle: &[u8],
@@ -119,25 +129,26 @@ pub fn verify_with_bundle(
     if bundle.account_id != statement.writer || bundle.key_version != statement.writer_key_version {
         return Err(Error::invalid());
     }
-    statement.verify(&bundle.sig1_public, signature)
+    statement.verify(&bundle.sig_public, signature)
 }
 
 /// The stored and federated form of a write's signature: `writer (16) ‖ u32be(key version) ‖
-/// signature (3373)`.
+/// signature (3373 or 4691)`.
 pub fn to_stored(writer: &[u8; 16], key_version: u32, signature: &[u8]) -> Result<Vec<u8>, Error> {
-    if signature.len() != sig1::SIGNATURE_LEN {
+    if !sig::is_signature_len(signature.len()) {
         return Err(Error::invalid());
     }
-    let mut out = Vec::with_capacity(STORED_LEN);
+    let mut out = Vec::with_capacity(20 + signature.len());
     out.extend_from_slice(writer);
     out.extend_from_slice(&key_version.to_be_bytes());
     out.extend_from_slice(signature);
     Ok(out)
 }
 
-/// Splits the stored form into the writer, the key version and the signature.
+/// Splits the stored form (`3,393` or `4,711` bytes) into the writer, the key version and the
+/// signature.
 pub fn from_stored(stored: &[u8]) -> Result<([u8; 16], u32, &[u8]), Error> {
-    if stored.len() != STORED_LEN {
+    if !is_stored_len(stored.len()) {
         return Err(Error::invalid());
     }
     let mut writer = [0u8; 16];
@@ -145,6 +156,21 @@ pub fn from_stored(stored: &[u8]) -> Result<([u8; 16], u32, &[u8]), Error> {
     let mut version = [0u8; 4];
     version.copy_from_slice(&stored[16..20]);
     Ok((writer, u32::from_be_bytes(version), &stored[20..]))
+}
+
+/// Alias for [`from_stored`].
+pub fn parse_stored(stored: &[u8]) -> Result<([u8; 16], u32, &[u8]), Error> {
+    from_stored(stored)
+}
+
+/// Parses `stored` and verifies that its writer, key version, and signature suite/bytes match
+/// `statement` and `bundle`.
+pub fn verify_stored(statement: &Statement<'_>, bundle: &[u8], stored: &[u8]) -> Result<(), Error> {
+    let (writer, version, signature) = from_stored(stored)?;
+    if writer != statement.writer || version != statement.writer_key_version {
+        return Err(Error::invalid());
+    }
+    verify_with_bundle(statement, bundle, signature)
 }
 
 #[cfg(test)]
@@ -335,12 +361,19 @@ mod tests {
 
     #[test]
     fn the_stored_form_round_trips() {
-        let signature = vec![7u8; sig1::SIGNATURE_LEN];
-        let stored = to_stored(&[1; 16], 9, &signature).expect("stored");
-        assert_eq!(stored.len(), STORED_LEN);
-        assert_eq!(from_stored(&stored), Ok(([1; 16], 9, signature.as_slice())));
-        assert!(to_stored(&[1; 16], 9, &signature[1..]).is_err());
-        assert!(from_stored(&stored[1..]).is_err());
+        assert_eq!(STORED_LEN_SIG1, 3393);
+        assert_eq!(STORED_LEN_SIG2, 4711);
+        for (sig_len, stored_len) in [
+            (sig1::SIGNATURE_LEN, STORED_LEN_SIG1),
+            (sig2::SIGNATURE_LEN, STORED_LEN_SIG2),
+        ] {
+            let signature = vec![7u8; sig_len];
+            let stored = to_stored(&[1; 16], 9, &signature).expect("stored");
+            assert_eq!(stored.len(), stored_len);
+            assert_eq!(from_stored(&stored), Ok(([1; 16], 9, signature.as_slice())));
+            assert!(to_stored(&[1; 16], 9, &signature[1..]).is_err());
+            assert!(from_stored(&stored[1..]).is_err());
+        }
     }
 
     #[test]
@@ -351,10 +384,26 @@ mod tests {
             account_id: [0xA1; 16],
             key_version: 2,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
-            sig1_public: key.public_key().expect("public key"),
+            sig_public: key.public_key().expect("public key").into(),
         };
         let signature = live().sign(&key).expect("sign");
         verify_with_bundle(&live(), &bundle.to_bytes(), &signature).expect("verifies");
+
+        // sig2 bundle and stored verification
+        let key2 = sig2::SigningKey::from_bytes(&[31; 64]);
+        let bundle2 = Bundle {
+            account_id: [0xA1; 16],
+            key_version: 2,
+            kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
+            sig_public: key2.public_key().expect("public2").into(),
+        };
+        let sig2_bytes = live().sign(&key2).expect("sign2");
+        let stored2 = to_stored(&[0xA1; 16], 2, &sig2_bytes).expect("stored2");
+        verify_stored(&live(), &bundle2.to_bytes(), &stored2).expect("verify_stored v2");
+        // Cross-suite stored verification fails
+        let stored1 = to_stored(&[0xA1; 16], 2, &signature).expect("stored1");
+        assert!(verify_stored(&live(), &bundle2.to_bytes(), &stored1).is_err());
+        assert!(verify_stored(&live(), &bundle.to_bytes(), &stored2).is_err());
 
         // Another account's bundle, another key version of it, and another key all fail.
         let other_account = Bundle {
@@ -366,9 +415,10 @@ mod tests {
             ..bundle.clone()
         };
         let other_key = Bundle {
-            sig1_public: sig1::SigningKey::from_bytes(&[32; 64])
+            sig_public: sig1::SigningKey::from_bytes(&[32; 64])
                 .public_key()
-                .expect("public key"),
+                .expect("public key")
+                .into(),
             ..bundle.clone()
         };
         for other in [other_account, other_version, other_key] {

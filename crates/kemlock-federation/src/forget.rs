@@ -27,6 +27,8 @@ use crate::session::unix_now;
 use crate::signed::Signed;
 use crate::wire::server_id;
 use kemlock_app::ports::StoreError;
+use kemlock_crypto::sig::SignerKey;
+#[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{BlobId, ServerId};
 use std::future::{Future, ready};
@@ -78,7 +80,7 @@ impl ForgetNotice {
     }
 
     /// Signs the notice with the identity key of `from`.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, CONTEXT, self.to_body())
     }
 }

@@ -19,7 +19,7 @@ use crate::identity::{KemPair, KeyDirectory, LocalIdentity};
 use crate::signed::Signed;
 use crate::suite::{self, Suite};
 use crate::wire::server_id;
-use kemlock_crypto::{kx1, sig1};
+use kemlock_crypto::{kx1, sig::SigPublicKey};
 use kemlock_domain::ServerId;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
@@ -261,7 +261,7 @@ fn check_skew(timestamp: u64, now: u64, what: &'static str) -> Result<()> {
 pub struct Initiator {
     local_server: ServerId,
     responder: ServerId,
-    responder_key: sig1::PublicKey,
+    responder_key: SigPublicKey,
     suite: Suite,
     ephemeral: kx1::PrivateKey,
     ss_responder: Zeroizing<[u8; 32]>,
@@ -284,7 +284,7 @@ impl Initiator {
     pub fn start(
         local: &LocalIdentity,
         peer: &SignedDescriptor,
-        pinned: &sig1::PublicKey,
+        pinned: &SigPublicKey,
         now: u64,
     ) -> Result<(Initiator, Vec<u8>)> {
         let ephemeral = crypto::kem_generate()?;
@@ -297,7 +297,7 @@ impl Initiator {
     pub fn start_with_ephemeral(
         local: &LocalIdentity,
         peer: &SignedDescriptor,
-        pinned: &sig1::PublicKey,
+        pinned: &SigPublicKey,
         now: u64,
         ephemeral_pair: (kx1::PrivateKey, kx1::PublicKey),
     ) -> Result<(Initiator, Vec<u8>)> {
@@ -533,8 +533,8 @@ mod tests {
     struct Pair {
         a: LocalIdentity,
         b: LocalIdentity,
-        keys_a: HashMap<ServerId, sig1::PublicKey>,
-        keys_b: HashMap<ServerId, sig1::PublicKey>,
+        keys_a: HashMap<ServerId, SigPublicKey>,
+        keys_b: HashMap<ServerId, SigPublicKey>,
     }
 
     fn pair() -> Pair {

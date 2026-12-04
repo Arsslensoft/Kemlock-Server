@@ -10,6 +10,53 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+Implements the 5-pillar Post-Breach Cryptographic Resilience specification (`docs/resilience-spec.md`),
+NIST Category 5 post-quantum signatures and authentication (`docs/sig2-pq-spec.md`,
+`docs/opaque2-pq-spec.md`), and post-quantum vault key generation, hardening Kemlock Server and the
+web vault against full server compromise, CI/CD supply-chain attacks, and quantum adversaries.
+
+### Added
+
+- **Category 5 Post-Quantum Signatures & Dual Bundles (`sig2`)**: Hybrid `ML-DSA-87 + Ed25519`
+  (`sig2`, `2,624`-byte PK / `64`-byte SK / `4,691`-byte signature) routed via `aws-lc-rs` on
+  native builds and `ml-dsa` on FIPS/WASM builds, dual-version `Bundle` (`v1` `3,621` B / `v2`
+  `4,261` B) and sealed `private_keys` (`u8(1)` / `u8(2)`), `u8(2)` federation server identity
+  store, suite-strict dual verification across manifests, space chains, key boxes, and item writes,
+  and monotonic `v2` no-downgrade enforcement.
+- **Category 5 Post-Quantum Mutual AKE & 256-bit Secret Key (`opaque2` + `sk2`)**: 256-bit Secret
+  Key (`KL2-...`, `69` ASCII chars with 16-bit check tag), `v3` `2SKD` (`HKDF-SHA512`), `opaque2`
+  3-KEM mutual AKE over `ML-KEM-1024 + X25519` with tunneled Ristretto255 OPRF and `sig2`-signed
+  per-epoch server public keys, `/kem/v2/auth/{register,login}/{start,finish}`, `prelogin`
+  negotiation, and `opaque1 -> opaque2` password-change upgrade with strict `2 -> 1` downgrade
+  refusal.
+- **Post-Quantum OpenPGP/SSH Vault Keys & Cryptographic Health Warnings**: Web vault generation,
+  signing, encryption, and decryption for RFC 9580 v6 PQ OpenPGP (`ML-DSA-65+Ed25519` /
+  `ML-KEM-768+X25519` and `ML-DSA-87+Ed448` / `ML-KEM-1024+X448`) and PQ OpenSSH
+  (`ssh-mldsa65@kemlock.app`, `ssh-mldsa87@kemlock.app`), plus `KeyWarnings` cryptographic health
+  advisories across vault items and key pickers.
+- **Two-Secret Key Derivation (2SKD, `sk1` + `v2`)**: 128-bit client-side Secret Key
+  (`KL1-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXX`, Crockford Base32 + 16-bit check tag) bound via
+  HKDF-SHA256 into both OPAQUE (`authSecret`) and `v2` `wrappedRootKey`, persisted via
+  `users.secret_key_version` with anti-enumeration `prelogin` defaults, `KEMLOCK_REQUIRE_2SKD`,
+  and `1 -> 0` downgrade refusal.
+- **Compatible Mode Lockdown & One-Way Upgrade**: `allow_compatible_signups`
+  (`KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS`) and `allow_bitwarden_password_grant`
+  (`KEMLOCK_ALLOW_BW_PASSWORD_GRANT`) policy flags, plus `POST /kem/v1/account/upgrade-mode/start`
+  and `POST /kem/v1/account/upgrade-mode` for atomic `Compatible -> KemlockOnly` upgrade with
+  root-key rotation and legacy `bw_accounts` secret erasure.
+- **OPRF Epoch Rotation & `OprfSigner` Boundary**: Versioned `opaque_epochs` SQL keyring,
+  multi-epoch verification, `kemlock-cli opaque-epoch <list|rotate|purge>`, `rekeyOpaqueEpoch`
+  sign-in hints, and online `/kem/v1/account/opaque-epoch/{start,finish}` migration.
+- **Web Vault Asset Manifest & Policy**: `dist/web-manifest.json` SHA-256/SHA-384 asset integrity
+  manifest emitted by `vite-integrity.ts`, plus global (`KEMLOCK_ALLOW_WEB_VAULT`) and per-account
+  (`PATCH /kem/v1/account/profile` `allowWebVault`) toggles blocking `kemlock-web` sessions with
+  `urn:kemlock:problem:web-vault-disabled`.
+- **Passwordless Passkey PRF Safeguards**: `DELETE /kem/v1/account/password` gated on `KemlockOnly`,
+  fresh OPAQUE re-authentication (+ 2FA proof), at least 2 PRF-wrapped passkeys at the current
+  `keyVersion`, and a current 2-of-3 Recovery Kit.
+
 ## [0.1.8] - 2026-12-02
 
 Fixes UI and UX gaps in the web vault and admin console found after 0.1.7.

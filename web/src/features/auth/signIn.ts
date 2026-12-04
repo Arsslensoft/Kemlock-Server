@@ -1,7 +1,8 @@
 // The OPAQUE sign-in, start to unlocked vault. Pure of React so it can be tested with fakes.
 //
-// Secrets (the master key and OPAQUE's export key) live in the closure only until the vault is
-// open, then are overwritten. They are handles for the crypto worker, not the keys themselves.
+// Secrets (the master key, optional 2SKD Secret Key handle, and OPAQUE's export key) live in the
+// closure only until the vault is open, then are overwritten. They are handles for the crypto
+// worker, not the keys themselves.
 import { type Api, tokensFromResponse } from '@/api/client';
 import { NetworkError, isApiError } from '@/api/errors';
 import type { SecurityKeyStepApi } from '@/api/passkeys';
@@ -10,13 +11,27 @@ import type { Session } from '@/app/session';
 import type { CryptoPort, OpaqueState } from '@/crypto-port';
 import { decodeB64, encodeB64, wipe } from '@/lib/b64url';
 import { rememberDeviceId } from '@/lib/device';
-import { CredentialsError } from '@/lib/errors';
+import {
+  CredentialsError,
+  SecretKeyInvalidError,
+  SecretKeyRequiredError,
+} from '@/lib/errors';
 import { PasskeyError, SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 
 export interface SignInDeps {
-  api: Pick<Api, 'prelogin' | 'opaqueStart' | 'opaqueFinish' | 'twoFactor' | 'accountKeys'>;
+  api: Pick<Api, 'prelogin' | 'opaqueStart' | 'opaqueFinish' | 'twoFactor' | 'accountKeys'> &
+    Partial<Pick<Api, 'preloginInfo'>>;
   crypto: Pick<CryptoPort, 'masterKey' | 'opaqueLoginStart' | 'opaqueLoginFinish' | 'unlock'> &
-    Partial<Pick<CryptoPort, 'release'>>;
+    Partial<
+      Pick<
+        CryptoPort,
+        | 'release'
+        | 'secretKeyCheck'
+        | 'secretKeyImport'
+        | 'derive2skdAuthSecret'
+        | 'unlockV2'
+      >
+    >;
   /** The security key as a second step. */
   securityKey: SecurityKeyStepApi;
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
@@ -42,6 +57,8 @@ export function createSignIn(deps: SignInDeps) {
   const now = deps.now ?? (() => Date.now());
   let email = '';
   let masterKey: Uint8Array | undefined;
+  let secretKeyHandle: Uint8Array | undefined;
+  let authKey: Uint8Array | undefined;
   let exportKey: Uint8Array | undefined;
   let loginState: OpaqueState | undefined;
   let wrappedRootKey: Uint8Array | undefined;
@@ -56,10 +73,13 @@ export function createSignIn(deps: SignInDeps) {
 
   function forget(): void {
     releaseHandle(loginState);
+    releaseHandle(authKey);
+    releaseHandle(secretKeyHandle);
     releaseHandle(masterKey);
     releaseHandle(exportKey);
-    wipe(masterKey, exportKey);
-    loginState = masterKey = exportKey = wrappedRootKey = sealedPrivateKeys = undefined;
+    wipe(authKey, secretKeyHandle, masterKey, exportKey);
+    loginState = authKey = secretKeyHandle = masterKey = exportKey = undefined;
+    wrappedRootKey = sealedPrivateKeys = undefined;
     challenge = undefined;
   }
 
@@ -86,12 +106,25 @@ export function createSignIn(deps: SignInDeps) {
         keyVersion = keys.keyVersion;
         if (keys.sealedPrivateKeys) sealed = decodeB64(keys.sealedPrivateKeys);
       }
-      await deps.crypto.unlock(tokens.userId, wrapped, masterKey, exportKey, {
+      const opts = {
         ...(keyVersion !== undefined ? { keyVersion } : {}),
         ...(sealed ? { sealedPrivateKeys: sealed } : {}),
-      });
-      // `unlock` consumed masterKey and exportKey in the worker on success; wipe their JS handles
-      // and clear them before `forget()` so they are not released twice.
+      };
+      if (secretKeyHandle) {
+        if (!deps.crypto.unlockV2) throw new Error('2SKD unlock is unavailable');
+        await deps.crypto.unlockV2(
+          tokens.userId,
+          wrapped,
+          masterKey,
+          secretKeyHandle,
+          exportKey,
+          opts,
+        );
+      } else {
+        await deps.crypto.unlock(tokens.userId, wrapped, masterKey, exportKey, opts);
+      }
+      // `unlock` / `unlockV2` consumed masterKey and exportKey in the worker on success; wipe their
+      // JS handles and clear them before `forget()` so they are not released twice.
       wipe(masterKey, exportKey);
       masterKey = exportKey = undefined;
     } catch (error) {
@@ -113,14 +146,18 @@ export function createSignIn(deps: SignInDeps) {
     key: Uint8Array,
     wrapped?: Uint8Array,
     sealed?: Uint8Array,
+    twoSkd?: { opaqueKey: Uint8Array; secretKey: Uint8Array },
   ): Promise<SignInStatus> {
     forget();
     email = address;
     masterKey = key;
+    authKey = twoSkd?.opaqueKey;
+    secretKeyHandle = twoSkd?.secretKey;
     wrappedRootKey = wrapped;
     sealedPrivateKeys = sealed;
+    const opaqueInput = authKey ?? key;
     try {
-      const first = await deps.crypto.opaqueLoginStart(key);
+      const first = await deps.crypto.opaqueLoginStart(opaqueInput);
       loginState = first.state;
       const started = await deps.api.opaqueStart({
         email: address,
@@ -129,7 +166,7 @@ export function createSignIn(deps: SignInDeps) {
       // A wrong password fails here, in the client, before anything more is sent: OPAQUE's
       // server proof doesn't check out. An unknown email fails the same way.
       const last = await deps.crypto
-        .opaqueLoginFinish(first.state, key, decodeB64(started.response))
+        .opaqueLoginFinish(first.state, opaqueInput, decodeB64(started.response))
         .catch(() => {
           throw new CredentialsError();
         });
@@ -154,14 +191,56 @@ export function createSignIn(deps: SignInDeps) {
   }
 
   return {
-    /** Password sign-in: the server's KDF settings, the master key, then OPAQUE. */
-    async password(address: string, password: string): Promise<SignInStatus> {
-      const dto = await deps.api.prelogin(address);
+    /** Password sign-in: the server's KDF settings, optional 2SKD (`sk1`), then OPAQUE. */
+    async password(address: string, password: string, secretKey?: string): Promise<SignInStatus> {
+      const pre = deps.api.preloginInfo
+        ? await deps.api.preloginInfo(address)
+        : { kdf: await deps.api.prelogin(address), secretKeyVersion: 0 };
+      const dto = pre.kdf;
+      const skVersion = pre.secretKeyVersion ?? 0;
+      const trimmedSk = secretKey?.trim() ?? '';
+
+      if (skVersion >= 1 && trimmedSk === '') {
+        throw new SecretKeyRequiredError();
+      }
+
+      const salt = decodeB64(dto.salt);
+      if (skVersion >= 1 || trimmedSk !== '') {
+        if (deps.crypto.secretKeyCheck) {
+          const check = await deps.crypto.secretKeyCheck(trimmedSk);
+          if (check.problem) throw new SecretKeyInvalidError(check.problem);
+        }
+        if (!deps.crypto.secretKeyImport || !deps.crypto.derive2skdAuthSecret) {
+          throw new Error('2SKD crypto is unavailable');
+        }
+        const skHandle = await deps.crypto.secretKeyImport(trimmedSk);
+        let pwKey: Uint8Array | undefined;
+        let derived: Uint8Array | undefined;
+        try {
+          pwKey = await deps.crypto.masterKey(password.normalize('NFC'), {
+            memoryKib: dto.memoryKib,
+            iterations: dto.iterations,
+            parallelism: dto.parallelism,
+            salt,
+          });
+          derived = await deps.crypto.derive2skdAuthSecret(pwKey, skHandle, salt);
+        } catch (err) {
+          releaseHandle(derived);
+          releaseHandle(pwKey);
+          releaseHandle(skHandle);
+          throw err;
+        }
+        return start(address, pwKey, undefined, undefined, {
+          opaqueKey: derived,
+          secretKey: skHandle,
+        });
+      }
+
       const key = await deps.crypto.masterKey(password.normalize('NFC'), {
         memoryKib: dto.memoryKib,
         iterations: dto.iterations,
         parallelism: dto.parallelism,
-        salt: decodeB64(dto.salt),
+        salt,
       });
       return start(address, key);
     },

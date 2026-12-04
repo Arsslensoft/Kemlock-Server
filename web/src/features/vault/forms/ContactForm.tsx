@@ -3,10 +3,13 @@
 // (kemlock-core `Contact`: `public`, `source`); a contact without a key has neither, and the person
 // fields are additions an app that doesn't know them keeps (docs/crypto.md, "Item bodies").
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useMemo } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { CryptoWarningNotices } from '../CryptoWarningNotices';
+import { warningsForPgpBase64 } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
@@ -110,6 +113,11 @@ export function ContactForm({ initial, onSubmit, onCancel, pending, error, submi
     resolver: zodResolver(contactSchema),
     defaultValues: initial,
   });
+  const armor = useWatch({ control, name: 'armor' });
+  const keyWarnings = useMemo(() => {
+    const pub = pastedPublicKey(armor);
+    return pub ? warningsForPgpBase64(pub) : [];
+  }, [armor]);
   return (
     <form
       className="stack form-wide"
@@ -148,6 +156,7 @@ export function ContactForm({ initial, onSubmit, onCancel, pending, error, submi
           autoComplete="off"
           placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"
         />
+        <CryptoWarningNotices warnings={keyWarnings} />
         {initial.hadKey ? (
           <CheckField control={control} name="removeKey">
             {t('itemForm.contact.removeKey')}

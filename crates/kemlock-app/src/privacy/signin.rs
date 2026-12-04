@@ -40,6 +40,7 @@ pub fn attempt_outcome<T, E: Clone + Into<AppError>>(
                 | AppError::EmailNotConfirmed
                 | AppError::SsoRequired { .. }
                 | AppError::SessionEnded(_)
+                | AppError::WebVaultDisabled
                 | AppError::Forbidden => Some(SignInOutcome::Failure),
                 _ => None,
             }

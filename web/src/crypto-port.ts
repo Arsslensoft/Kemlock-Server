@@ -16,6 +16,7 @@ import type {
   KitPieceRead,
   KitProblem,
   OpaqueStateHandle,
+  SecretKeyProblem,
 } from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 
@@ -171,6 +172,37 @@ export interface CryptoPort {
     accountId: string,
     wrappedRootKey: Uint8Array,
     masterKey: Uint8Array,
+    exportKey: Uint8Array,
+    options?: { keyVersion?: number; sealedPrivateKeys?: Uint8Array },
+  ): Promise<void>;
+  /** Generates a 128-bit `sk1` Secret Key in the worker (`{handle, formatted}`). */
+  secretKeyGenerate(): Promise<{ handle: Uint8Array; formatted: string }>;
+  /** Checks a typed `KL1-...` Secret Key locally without storing it. */
+  secretKeyCheck(text: string): Promise<{ problem?: SecretKeyProblem }>;
+  /** Imports a typed `KL1-...` Secret Key into a worker handle. */
+  secretKeyImport(text: string): Promise<Uint8Array>;
+  /** Derives the 32-byte `v2` (2SKD) OPAQUE authentication secret in the worker. */
+  derive2skdAuthSecret(
+    passwordKey: Uint8Array,
+    secretKey: Uint8Array,
+    salt: Uint8Array,
+  ): Promise<Uint8Array>;
+  newAccountV2(
+    accountId: string,
+    passwordKey: Uint8Array,
+    secretKey: Uint8Array,
+    exportKey: Uint8Array,
+  ): Promise<NewAccountKeys>;
+  rewrapRootV2(
+    passwordKey: Uint8Array,
+    secretKey: Uint8Array,
+    exportKey: Uint8Array,
+  ): Promise<Uint8Array>;
+  unlockV2(
+    accountId: string,
+    wrappedRootKey: Uint8Array,
+    passwordKey: Uint8Array,
+    secretKey: Uint8Array,
     exportKey: Uint8Array,
     options?: { keyVersion?: number; sealedPrivateKeys?: Uint8Array },
   ): Promise<void>;
@@ -480,6 +512,60 @@ export function fromWorker(api: CryptoApi): CryptoPort {
         accountId,
         encodeB64(wrappedRootKey),
         handleOf<'master-key'>(masterKey),
+        handleOf<'export-key'>(exportKey),
+        {
+          ...(options?.keyVersion !== undefined ? { keyVersion: options.keyVersion } : {}),
+          ...(options?.sealedPrivateKeys
+            ? { sealedPrivateKeys: encodeB64(options.sealedPrivateKeys) }
+            : {}),
+        },
+      ),
+    async secretKeyGenerate() {
+      const made = await api.secretKeyGenerate();
+      return { handle: handleBytes(made.handle), formatted: made.formatted };
+    },
+    secretKeyCheck: (text) => api.secretKeyCheck(text),
+    async secretKeyImport(text) {
+      return handleBytes(await api.secretKeyImport(text));
+    },
+    async derive2skdAuthSecret(passwordKey, secretKey, salt) {
+      return handleBytes(
+        await api.derive2skdAuthSecret(
+          handleOf<'master-key'>(passwordKey),
+          handleOf<'secret-key'>(secretKey),
+          encodeB64(salt),
+        ),
+      );
+    },
+    async newAccountV2(accountId, passwordKey, secretKey, exportKey) {
+      const made = await api.newAccountV2(
+        accountId,
+        handleOf<'master-key'>(passwordKey),
+        handleOf<'secret-key'>(secretKey),
+        handleOf<'export-key'>(exportKey),
+      );
+      return {
+        publicBundle: decodeB64(made.publicBundle),
+        bundleSignature: decodeB64(made.bundleSignature),
+        sealedPrivateKeys: decodeB64(made.sealedPrivateKeys),
+        wrappedRootKey: decodeB64(made.wrappedRootKey),
+      };
+    },
+    async rewrapRootV2(passwordKey, secretKey, exportKey) {
+      return decodeB64(
+        await api.rewrapRootV2(
+          handleOf<'master-key'>(passwordKey),
+          handleOf<'secret-key'>(secretKey),
+          handleOf<'export-key'>(exportKey),
+        ),
+      );
+    },
+    unlockV2: (accountId, wrappedRootKey, passwordKey, secretKey, exportKey, options) =>
+      api.unlockV2(
+        accountId,
+        encodeB64(wrappedRootKey),
+        handleOf<'master-key'>(passwordKey),
+        handleOf<'secret-key'>(secretKey),
         handleOf<'export-key'>(exportKey),
         {
           ...(options?.keyVersion !== undefined ? { keyVersion: options.keyVersion } : {}),

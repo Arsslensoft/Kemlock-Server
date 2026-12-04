@@ -79,6 +79,8 @@ mod m20261204_060001_email_change_key_version;
 mod m20261204_060002_sso_sessions;
 mod m20261204_060003_sso_identity_unconfirm;
 mod m20261204_060004_exact_text_columns;
+mod m20261205_010001_resilience_v2;
+mod m20261205_020001_opaque2_pq;
 
 use sea_orm_migration::prelude::*;
 
@@ -163,6 +165,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261204_060002_sso_sessions::Migration),
             Box::new(m20261204_060003_sso_identity_unconfirm::Migration),
             Box::new(m20261204_060004_exact_text_columns::Migration),
+            Box::new(m20261205_010001_resilience_v2::Migration),
+            Box::new(m20261205_020001_opaque2_pq::Migration),
         ]
     }
 }

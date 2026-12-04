@@ -2,10 +2,13 @@
 // vault holds it as a key entry that carries a `certificate` (the PEM text), the shape the Kemlock
 // app's sync reads as the `certificate` kind.
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useMemo } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { CryptoWarningNotices } from '../CryptoWarningNotices';
+import { warningsForCertificatePem } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
@@ -99,6 +102,8 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
     resolver: zodResolver(editing ? certificateEditSchema : certificateSchema),
     defaultValues: initial,
   });
+  const certPem = useWatch({ control, name: 'certificate' });
+  const certWarnings = useMemo(() => (certPem.trim() === '' ? [] : warningsForCertificatePem(certPem)), [certPem]);
   return (
     <form
       className="stack form-wide"
@@ -133,6 +138,7 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
               autoComplete="off"
               placeholder="-----BEGIN CERTIFICATE-----"
             />
+            <CryptoWarningNotices warnings={certWarnings} />
             <Field
               control={control}
               name="privateKey"

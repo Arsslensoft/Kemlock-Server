@@ -11,6 +11,24 @@ export class CredentialsError extends Error {
   }
 }
 
+/** Prelogin reported `secretKeyVersion >= 1` (2SKD), and no `KL1-...` Secret Key was given yet. */
+export class SecretKeyRequiredError extends Error {
+  constructor() {
+    super('This account requires its Secret Key');
+    this.name = 'SecretKeyRequiredError';
+  }
+}
+
+/** A typed `KL1-...` Secret Key failed local format or checksum verification. */
+export class SecretKeyInvalidError extends Error {
+  readonly reason: 'format' | 'checksum';
+  constructor(reason: 'format' | 'checksum') {
+    super(`Invalid Secret Key (${reason})`);
+    this.name = 'SecretKeyInvalidError';
+    this.reason = reason;
+  }
+}
+
 export interface Described {
   id: MessageId;
   values?: Values;
@@ -19,6 +37,10 @@ export interface Described {
 export function describeError(error: unknown): Described {
   if (error instanceof NetworkError) return { id: 'error.network' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
+  if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
+  if (error instanceof SecretKeyInvalidError) {
+    return { id: error.reason === 'checksum' ? 'password.secretKeyChecksum' : 'password.secretKeyFormat' };
+  }
   // The worker holds no signing keys: this browser opened the vault without them (a device copy,
   // say), and a write is signed (docs/crypto.md, "Signed item writes").
   if (error instanceof CryptoError && error.code === 'locked') return { id: 'error.needsFullUnlock' };
@@ -45,6 +67,8 @@ export function describeError(error: unknown): Described {
         return { id: 'error.stale' };
       case 'forbidden':
         return { id: 'error.forbidden' };
+      case 'web-vault-disabled':
+        return { id: 'error.webVaultDisabled' };
       // Signed item writes: the account's keys changed since this browser unlocked, or the vault
       // takes signed writes only.
       case 'key-version-stale':

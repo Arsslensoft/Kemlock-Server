@@ -13,16 +13,19 @@
 
 use crate::error::{FedError, Result};
 use aws_lc_rs::aead;
-use kemlock_crypto::{hash, kx1, sig1};
+use kemlock_crypto::{
+    hash, kx1,
+    sig::{SigPublicKey, SignerKey, VerifierKey},
+};
 use zeroize::Zeroizing;
 
-/// `kx1` and `sig1` on kemlock-crypto's public functions.
+/// `kx1` and `sig1`/`sig2` on kemlock-crypto's public functions.
 #[cfg(not(feature = "vectors"))]
 mod primitives {
     use kemlock_crypto::{
         Error,
         kx1::{self, Ciphertext, PrivateKey, PublicKey, SharedSecret},
-        sig1,
+        sig::{SigPublicKey, SigSigningKey, SignerKey},
     };
 
     pub(super) fn kem_generate() -> Result<(PrivateKey, PublicKey), Error> {
@@ -44,16 +47,16 @@ mod primitives {
         private.decapsulate(ciphertext)
     }
 
-    pub(super) fn sign_public(key: &sig1::SigningKey) -> Result<sig1::PublicKey, Error> {
-        key.public_key()
+    pub(super) fn sign_public<K: SignerKey>(key: &K) -> Result<SigPublicKey, Error> {
+        SigSigningKey::from_bytes(key.suite(), key.as_key_bytes()).public_key()
     }
 
-    pub(super) fn sign(
-        key: &sig1::SigningKey,
+    pub(super) fn sign<K: SignerKey>(
+        key: &K,
         context: &str,
         message: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        key.sign(context, message)
+        key.sign_sig(context, message)
     }
 }
 
@@ -63,8 +66,8 @@ mod primitives {
     use kemlock_crypto::{
         Error,
         kx1::{Ciphertext, PrivateKey, PublicKey, SharedSecret},
-        sig1,
-        software::{exchange, signing},
+        sig::{SigPublicKey, SigSigningKey, SignerKey},
+        software::{exchange, signing_any},
     };
 
     pub(super) fn kem_generate() -> Result<(PrivateKey, PublicKey), Error> {
@@ -86,16 +89,20 @@ mod primitives {
         exchange::decapsulate(private, ciphertext)
     }
 
-    pub(super) fn sign_public(key: &sig1::SigningKey) -> Result<sig1::PublicKey, Error> {
-        signing::public_key(key)
+    pub(super) fn sign_public<K: SignerKey>(key: &K) -> Result<SigPublicKey, Error> {
+        signing_any::public_key(&SigSigningKey::from_bytes(key.suite(), key.as_key_bytes()))
     }
 
-    pub(super) fn sign(
-        key: &sig1::SigningKey,
+    pub(super) fn sign<K: SignerKey>(
+        key: &K,
         context: &str,
         message: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        signing::sign(key, context, message)
+        signing_any::sign(
+            &SigSigningKey::from_bytes(key.suite(), key.as_key_bytes()),
+            context,
+            message,
+        )
     }
 }
 
@@ -231,25 +238,25 @@ pub fn kem_decapsulate(
     Ok(Zeroizing::new(*ss.as_bytes()))
 }
 
-/// The public key of a signing key.
-pub fn sign_public(key: &sig1::SigningKey) -> Result<sig1::PublicKey> {
+/// The public key of a signing key (`sig1` or `sig2`).
+pub fn sign_public<K: SignerKey>(key: &K) -> Result<SigPublicKey> {
     Ok(primitives::sign_public(key)?)
 }
 
-/// Signs `message` under `context` (`sig1`: ML-DSA-65 + Ed25519).
-pub fn sign(key: &sig1::SigningKey, context: &str, message: &[u8]) -> Result<Vec<u8>> {
+/// Signs `message` under `context` (`sig1` or `sig2`).
+pub fn sign<K: SignerKey>(key: &K, context: &str, message: &[u8]) -> Result<Vec<u8>> {
     Ok(primitives::sign(key, context, message)?)
 }
 
-/// Verifies a `sig1` signature.
-pub fn verify(
-    public: &sig1::PublicKey,
+/// Verifies a `sig1` or `sig2` signature against `public`.
+pub fn verify<K: VerifierKey>(
+    public: &K,
     context: &str,
     message: &[u8],
     signature: &[u8],
 ) -> Result<()> {
     public
-        .verify(context, message, signature)
+        .verify_sig(context, message, signature)
         .map_err(|_| FedError::Invalid("a signature does not verify"))
 }
 
@@ -327,11 +334,17 @@ mod tests {
 
     #[test]
     fn signatures_and_exchange_work_through_the_facade() {
-        let key = sig1::SigningKey::from_bytes(&[9; 64]);
+        let key = kemlock_crypto::sig1::SigningKey::from_bytes(&[9; 64]);
         let public = sign_public(&key).expect("public");
         let sig = sign(&key, "ctx", b"m").expect("sign");
         verify(&public, "ctx", b"m", &sig).expect("verify");
         assert!(verify(&public, "ctx", b"n", &sig).is_err());
+
+        let key2 = kemlock_crypto::sig2::SigningKey::from_bytes(&[9; 64]);
+        let public2 = sign_public(&key2).expect("public2");
+        let sig2 = sign(&key2, "ctx", b"m").expect("sign2");
+        verify(&public2, "ctx", b"m", &sig2).expect("verify2");
+        assert!(verify(&public, "ctx", b"m", &sig2).is_err());
 
         let (private, public) = kem_generate().expect("generate");
         let (ct, a) = kem_encapsulate(&public).expect("encaps");

@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '@/api/errors';
-import { CredentialsError, describeError } from '@/lib/errors';
+import {
+  CredentialsError,
+  SecretKeyInvalidError,
+  SecretKeyRequiredError,
+  describeError,
+} from '@/lib/errors';
 import type { AccountKeysResponse, SignInResponse, TokenResponse } from '@/api/types';
 import { createSession } from '@/app/session';
 import { encodeB64 } from '@/lib/b64url';
@@ -296,5 +301,64 @@ describe('password sign-in', () => {
     await expect(signIn.password('sam@example.co', 'pw')).rejects.toThrow('server down');
     expect(releaseSpy).toHaveBeenCalledTimes(2);
     releaseSpy.mockRestore();
+  });
+
+  it('requires Secret Key before Argon2id when prelogin reports secretKeyVersion = 1', async () => {
+    const { api, signIn } = setup({ status: 'signed_in', tokens });
+    const withInfo = Object.assign(api, {
+      preloginInfo: vi.fn(async () => ({
+        kdf: { memoryKib: 65536, iterations: 3, parallelism: 4, salt: encodeB64(new Uint8Array(16)) },
+        secretKeyVersion: 1,
+        opaqueEpoch: 1,
+      })),
+    });
+    await expect(signIn.password('ada@example.co', 'correct horse battery')).rejects.toBeInstanceOf(
+      SecretKeyRequiredError,
+    );
+    expect(withInfo.opaqueStart).not.toHaveBeenCalled();
+    expect(fakeCalls).not.toContain('masterKey');
+  });
+
+  it('validates Secret Key checksum locally and unlocks v2 account via derive2skdAuthSecret + unlockV2', async () => {
+    const { api, session, signIn } = setup({ status: 'signed_in', tokens });
+    Object.assign(api, {
+      preloginInfo: vi.fn(async () => ({
+        kdf: { memoryKib: 65536, iterations: 3, parallelism: 4, salt: encodeB64(new Uint8Array(16)) },
+        secretKeyVersion: 1,
+        opaqueEpoch: 1,
+      })),
+    });
+    api.accountKeys.mockResolvedValueOnce({
+      keyVersion: 1,
+      kdf: { memoryKib: 1, iterations: 1, parallelism: 1, salt: encodeB64(new Uint8Array(16)) },
+      wrappedRootKey: encodeB64(new TextEncoder().encode('wrapped-v2:user-1')),
+      publicBundle: '',
+      bundleSignature: '',
+      sealedPrivateKeys: '',
+    });
+
+    await expect(
+      signIn.password('ada@example.co', 'correct horse battery', 'KL1-000000-000000-000000-000000-BAD00'),
+    ).rejects.toBeInstanceOf(SecretKeyInvalidError);
+
+    resetFakeCrypto();
+    const res = await signIn.password(
+      'ada@example.co',
+      'correct horse battery',
+      'KL1-000000-000000-000000-000000-00000',
+    );
+    expect(res).toEqual({ status: 'signed-in', admin: false });
+    expect(fakeCalls.filter((c) => c !== 'dpopProof')).toEqual([
+      'secretKeyCheck',
+      'secretKeyImport',
+      'masterKey',
+      'derive2skdAuthSecret',
+      'opaqueLoginStart',
+      'opaqueLoginFinish',
+      'unlockV2',
+      'release',
+      'release',
+    ]);
+    expect(session.getState()).toMatchObject({ status: 'unlocked', userId: 'user-1' });
   });
 });

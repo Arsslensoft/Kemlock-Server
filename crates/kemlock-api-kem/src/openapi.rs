@@ -8,7 +8,9 @@
 
 use crate::dto::{
     BundleAtDto, ClearSignedWritesRequest, ConfigResponse, EmailRequest, ItemDto,
-    ItemWriteAnswerDto, ItemWriteDto, KdfDto, MethodsResponse, OpaqueFinishRequest,
+    ItemWriteAnswerDto, ItemWriteDto, KdfDto, MethodsResponse, Opaque2LoginFinishRequest,
+    Opaque2LoginStartRequest, Opaque2LoginStartResponse, Opaque2RegisterFinishRequest,
+    Opaque2RegisterStartRequest, Opaque2RegisterStartResponse, OpaqueFinishRequest,
     OpaqueStartRequest, OpaqueStartResponse, PreloginResponse, RecoveryCodeRequest,
     RecoveryCodeResponse, RefreshRequest, RegisterFinishRequest, RegisterFinishResponse,
     RegisterStartRequest, RegisterStartResponse, ServerBasicsDto, SetupFinishRequest,
@@ -326,6 +328,51 @@ fn doc_opaque_start() {}
 fn doc_opaque_finish() {}
 
 #[utoipa::path(
+    post, path = "/kem/v2/auth/register/start", tag = "auth",
+    request_body = Opaque2RegisterStartRequest,
+    responses(
+        (status = 200, description = "`opaque2` PQ-tunneled OPRF registration response", body = Opaque2RegisterStartResponse),
+        (status = 403, description = "Signups are closed and there is no setup grant", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_opaque2_register_start() {}
+
+#[utoipa::path(
+    post, path = "/kem/v2/auth/register/finish", tag = "auth",
+    request_body = Opaque2RegisterFinishRequest,
+    responses(
+        (status = 201, description = "Account created with `authProtocolVersion = 2` (`opaque2`)", body = RegisterFinishResponse),
+        (status = 409, description = "The email is taken", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_opaque2_register_finish() {}
+
+#[utoipa::path(
+    post, path = "/kem/v2/auth/login/start", tag = "auth",
+    params(("DPoP" = String, Header, description = "A DPoP proof (RFC 9449) signed by the device key")),
+    request_body = Opaque2LoginStartRequest,
+    responses(
+        (status = 200, description = "`opaque2` 3-KEM AKE server challenge (`ctE`, `ctC`, `sealedOprfAndEnvelope`, `serverMac`)", body = Opaque2LoginStartResponse),
+    )
+)]
+#[allow(dead_code)]
+fn doc_opaque2_login_start() {}
+
+#[utoipa::path(
+    post, path = "/kem/v2/auth/login/finish", tag = "auth",
+    params(("DPoP" = String, Header, description = "A DPoP proof (RFC 9449) signed by the device key")),
+    request_body = Opaque2LoginFinishRequest,
+    responses(
+        (status = 200, description = "Signed in, or a second step is needed", body = SignInResponse),
+        (status = 401, description = "Wrong credentials or MAC mismatch", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_opaque2_login_finish() {}
+
+#[utoipa::path(
     post, path = "/kem/v1/auth/two-factor", tag = "auth",
     params(("DPoP" = String, Header, description = "A DPoP proof signed by the key that passed the password")),
     request_body = TwoFactorRequest,
@@ -532,6 +579,7 @@ fn doc_live() {}
     paths(
         doc_config, doc_openapi, doc_webauthn_page, doc_webauthn_script, doc_setup_verify, doc_setup_finish, doc_prelogin, doc_methods,
         doc_register_start, doc_register_finish, doc_confirm_email_page, doc_confirm_email, doc_resend_confirm_email, doc_opaque_start, doc_opaque_finish,
+        doc_opaque2_register_start, doc_opaque2_register_finish, doc_opaque2_login_start, doc_opaque2_login_finish,
         doc_two_factor, doc_token, doc_totp_enrol, doc_totp_confirm, doc_recovery_code,
         doc_put_item, doc_batch, doc_read_signed_writes, doc_signed_writes, doc_clear_signed_writes, doc_bundle_at, doc_sync, doc_sync_post, doc_live
     ),
@@ -540,7 +588,9 @@ fn doc_live() {}
         ServerBasicsDto, EmailRequest, KdfDto,
         PreloginResponse, MethodsResponse, SsoOffer, RegisterStartRequest, RegisterStartResponse,
         RegisterFinishRequest, RegisterFinishResponse, OpaqueStartRequest, OpaqueStartResponse,
-        OpaqueFinishRequest, SignInResponse, TokenResponse, TwoFactorRequest, RefreshRequest,
+        OpaqueFinishRequest, Opaque2RegisterStartRequest, Opaque2RegisterStartResponse,
+        Opaque2RegisterFinishRequest, Opaque2LoginStartRequest, Opaque2LoginStartResponse,
+        Opaque2LoginFinishRequest, SignInResponse, TokenResponse, TwoFactorRequest, RefreshRequest,
         TotpEnrolResponse, TotpConfirmRequest, RecoveryCodeRequest, RecoveryCodeResponse, ItemDto,
         ItemWriteDto, ItemWriteAnswerDto, TaggedBatchWriteDto, TaggedBatchRequest, TagOutcomeDto,
         TaggedBatchResponse, SyncBody, SyncResponse, BundleAtDto, ClearSignedWritesRequest, SignedWritesDto

@@ -392,7 +392,7 @@ mod tests {
             account_id: [1; 16],
             key_version: 1,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a key"),
-            sig1_public: crate::crypto::sign_public(&key).expect("a public key"),
+            sig_public: crate::crypto::sign_public(&key).expect("a public key"),
         };
         let signature = bundle.sign(&key).expect("a signature");
         (bundle.to_bytes(), signature)
@@ -640,7 +640,7 @@ mod tests {
             account_id: *id.as_bytes(),
             key_version,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a key"),
-            sig1_public: crate::crypto::sign_public(&key).expect("a public key"),
+            sig_public: crate::crypto::sign_public(&key).expect("a public key"),
         };
         members::PastBundle {
             key_version,

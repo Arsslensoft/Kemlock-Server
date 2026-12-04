@@ -240,7 +240,7 @@ fn signing_case(valid: &Case) -> Value {
         "record": hx(&first.entry),
         "signing_input": hx(&input),
         "signing_input_prefix": hx(b"kemlock/v1/sig1\x00\x00\x00\x0bspace-chain"),
-        "public_key": hx(owner.bundle.sig1_public.as_bytes()),
+        "public_key": hx(owner.bundle.sig_public.as_bytes()),
         "signature": hx(&first.signature),
         "wrong_contexts": ["bundle", "manifest", "confirm"],
     })

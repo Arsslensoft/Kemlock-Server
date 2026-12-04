@@ -306,7 +306,7 @@ mod tests {
             account_id: *writer.as_bytes(),
             key_version: 1,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
-            sig1_public: key.public_key().expect("public key"),
+            sig_public: key.public_key().expect("public key").into(),
         }
         .to_bytes();
         let store = MemoryStore::new(ServerId::random());
@@ -574,7 +574,7 @@ mod tests {
                 account_id: *writer.as_bytes(),
                 key_version: version,
                 kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
-                sig1_public: key.public_key().expect("public key"),
+                sig_public: key.public_key().expect("public key").into(),
             }
             .to_bytes()
         };
@@ -620,7 +620,7 @@ mod tests {
                 account_id: *writer.as_bytes(),
                 key_version: version,
                 kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
-                sig1_public: key.public_key().expect("public key"),
+                sig_public: key.public_key().expect("public key").into(),
             }
             .to_bytes()
         };
@@ -664,7 +664,7 @@ mod tests {
                 account_id: *writer.as_bytes(),
                 key_version: version,
                 kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
-                sig1_public: key.public_key().expect("public key"),
+                sig_public: key.public_key().expect("public key").into(),
             }
             .to_bytes()
         };

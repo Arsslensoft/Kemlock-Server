@@ -34,7 +34,7 @@ use kemlock_crypto::{
     keys::{ITEM_WRAP_LABEL, SecretKey},
     owner::Owner,
     sealed_box,
-    sig1::SigningKey,
+    sig::SigSigningKey,
     space_chain::{
         self as sc, Body, ChainError, CollectionPerm, Commitment, CustomPerm, Grantee, Hash, Id,
         KeyRef, NameTarget, Record, Role, SignedRecord, State, Status,
@@ -234,7 +234,7 @@ fn sealed_again(
     version: u32,
     secret: &SecretKey,
     plain: &[u8],
-    sig: &SigningKey,
+    sig: &SigSigningKey,
     writer: Id,
     writer_key_version: u32,
 ) -> Option<WriteOut> {
@@ -364,7 +364,7 @@ struct Build<'a> {
     space: Id,
     me: Id,
     at: u64,
-    sig: &'a SigningKey,
+    sig: &'a SigSigningKey,
     keys: &'a SpaceKeys,
     state: State,
     records: Vec<RecordOut>,
@@ -421,7 +421,7 @@ impl<'a> Build<'a> {
         space: Id,
         me: Id,
         at: u64,
-        sig: &'a SigningKey,
+        sig: &'a SigSigningKey,
         keys: &'a SpaceKeys,
         state: State,
     ) -> Build<'a> {
@@ -1089,7 +1089,7 @@ impl Session {
             account_id: me,
             key_version: unlocked.key_version,
             kx1_public: kx_private.public_key()?,
-            sig1_public: sig_private.public_key()?,
+            sig_public: sig_private.public_key()?,
         };
         let mut build = Build::new(
             *space,

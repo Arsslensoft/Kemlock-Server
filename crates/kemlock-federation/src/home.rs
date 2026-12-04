@@ -14,6 +14,8 @@ use crate::error::{FedError, Result};
 use crate::identity::KeyDirectory;
 use crate::signed::Signed;
 use crate::wire::{owner, server_id};
+use kemlock_crypto::sig::{SigPublicKey, SignerKey};
+#[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{Owner, ServerId};
 
@@ -275,7 +277,7 @@ impl PromotionRecord {
     }
 
     /// Signs the record with the new home's identity key.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, PROMOTION_CONTEXT, self.to_body())
     }
 }
@@ -458,7 +460,7 @@ impl HomeRecord {
         Ok(record)
     }
 
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, HOME_RECORD_CONTEXT, self.to_body())
     }
 }
@@ -516,7 +518,7 @@ pub fn contexts() -> [&'static str; 2] {
 }
 
 /// The public key of an identity, for tests and callers that hold a signing key.
-pub fn public_of(key: &sig1::SigningKey) -> Result<sig1::PublicKey> {
+pub fn public_of<K: SignerKey>(key: &K) -> Result<SigPublicKey> {
     crypto::sign_public(key)
 }
 
@@ -529,7 +531,7 @@ mod tests {
     struct World {
         ids: Vec<ServerId>,
         keys: Vec<sig1::SigningKey>,
-        directory: HashMap<ServerId, sig1::PublicKey>,
+        directory: HashMap<ServerId, SigPublicKey>,
         vault: VaultFederation,
     }
 

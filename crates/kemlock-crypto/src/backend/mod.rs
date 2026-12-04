@@ -33,6 +33,8 @@ pub(crate) const MLKEM_CIPHERTEXT_LEN: usize = 1568;
 pub(crate) const MLDSA_SEED_LEN: usize = 32;
 pub(crate) const MLDSA_PUBLIC_LEN: usize = 1952;
 pub(crate) const MLDSA_SIGNATURE_LEN: usize = 3309;
+pub(crate) const MLDSA87_PUBLIC_LEN: usize = 2592;
+pub(crate) const MLDSA87_SIGNATURE_LEN: usize = 4627;
 
 // Not every primitive is used by a format yet (HKDF-SHA512 is here for OPAQUE's parameter set,
 // which opaque-ke runs itself), and a backend that isn't `Active` is only built for the tests.
@@ -49,6 +51,7 @@ pub(crate) trait Backend {
     fn sha512(data: &[u8]) -> [u8; 64];
     fn sha3_256(data: &[u8]) -> [u8; 32];
     fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32];
+    fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64];
     fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20];
 
     /// HKDF-SHA256 (RFC 5869). An absent salt is the hash length of zero bytes.
@@ -101,6 +104,12 @@ pub(crate) trait Backend {
     /// Pure ML-DSA-65 with an empty context. Hedged or deterministic, whichever the backend does.
     fn mldsa65_sign(seed: &[u8; MLDSA_SEED_LEN], msg: &[u8]) -> Result<Vec<u8>, Error>;
     fn mldsa65_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error>;
+
+    /// The ML-DSA-87 public key for the 32-byte seed ξ.
+    fn mldsa87_public(seed: &[u8; MLDSA_SEED_LEN]) -> Result<Vec<u8>, Error>;
+    /// Pure ML-DSA-87 with an empty context. Hedged or deterministic, whichever the backend does.
+    fn mldsa87_sign(seed: &[u8; MLDSA_SEED_LEN], msg: &[u8]) -> Result<Vec<u8>, Error>;
+    fn mldsa87_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error>;
 
     /// The uncompressed SEC1 point (`04 ‖ x ‖ y`) of a P-256 secret scalar.
     fn p256_public(secret: &[u8; 32]) -> Result<[u8; 65], Error>;

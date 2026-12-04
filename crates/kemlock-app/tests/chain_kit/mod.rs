@@ -40,7 +40,7 @@ impl Person {
             account_id: id,
             key_version,
             kx1_public: kx.public_key().expect("a kx1 public key"),
-            sig1_public: sig.public_key().expect("a sig1 public key"),
+            sig_public: sig.public_key().expect("a sig1 public key").into(),
         };
         Person {
             id,

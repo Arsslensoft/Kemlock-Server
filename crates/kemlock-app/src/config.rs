@@ -22,6 +22,10 @@ pub struct AuthConfig {
     /// How long a setup grant stays valid after the setup code is accepted.
     pub grant_ttl: Duration,
     pub item_limits: ItemLimits,
+    /// Whether new `/kem/v1/accounts/register/finish` sign-ups must enrol a `v2` Secret Key (2SKD).
+    pub require_2skd: bool,
+    /// Whether browser web-vault sessions (`DeviceKind::KemlockWeb`) are permitted server-wide.
+    pub allow_web_vault: bool,
 }
 
 impl Default for AuthConfig {
@@ -34,6 +38,8 @@ impl Default for AuthConfig {
             challenge_ttl: Duration::minutes(5),
             grant_ttl: Duration::minutes(15),
             item_limits: ItemLimits::default(),
+            require_2skd: false,
+            allow_web_vault: true,
         }
     }
 }

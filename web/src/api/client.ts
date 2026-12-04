@@ -308,6 +308,14 @@ export function createApi(deps: ApiDeps) {
           body: { email },
         })
       ).kdf,
+
+    preloginInfo: (email: string): Promise<PreloginResponse> =>
+      json<PreloginResponse>({
+        method: 'POST',
+        path: `${BASE}/auth/prelogin`,
+        mode: 'public',
+        body: { email },
+      }),
     methods: async (email: string): Promise<string[]> => (await methodsFor(email)).methods,
     /** The ways in for an email, with the single sign-on provider's name when there is one. */
     methodsInfo: (email: string): Promise<MethodsResponse> => methodsFor(email),

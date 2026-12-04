@@ -120,7 +120,8 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         if !taken && ticket.credential != self.env.sha256(email.as_str().as_bytes()) {
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
-        let checked = check(&self.auth, new)?;
+        let resilience = self.users.resilience(user).await?;
+        let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
 
         let now = self.env.now();
         let token = b64url::encode(&self.env.bytes::<32>());

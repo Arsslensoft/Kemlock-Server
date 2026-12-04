@@ -21,10 +21,18 @@ use std::path::Path;
 pub const SERVER_KEY_FILE: &str = "server.key";
 /// The sealed OPAQUE setup's file name.
 pub const OPAQUE_SETUP_FILE: &str = "opaque-setup.sealed";
+/// The sealed `opaque2` initial setup's file name.
+pub const OPAQUE2_SETUP_FILE: &str = "opaque2-setup.sealed";
+/// The sealed `opaque2` `sig2` server identity signing key's file name.
+pub const OPAQUE2_SIGNING_KEY_FILE: &str = "opaque2-signing-key.sealed";
 /// The sealed token signing key's file name.
 pub const SIGNING_KEY_FILE: &str = "token-signing-key.sealed";
 /// `SecretSeal` purpose of the OPAQUE setup.
 pub const PURPOSE_OPAQUE_SETUP: &str = "opaque-setup";
+/// `SecretSeal` purpose of the `opaque2` initial setup.
+pub const PURPOSE_OPAQUE2_SETUP: &str = "opaque2-setup";
+/// `SecretSeal` purpose of the `opaque2` `sig2` server identity key.
+pub const PURPOSE_OPAQUE2_SIGNING_KEY: &str = "opaque2-signing-key";
 /// `SecretSeal` purpose of the token signing key.
 pub const PURPOSE_SIGNING_KEY: &str = "token-signing-key";
 
@@ -214,6 +222,45 @@ pub fn load_opaque_server(data: &Path, seal: &ServerSeal) -> Result<OpaqueServer
     )?;
     OpaqueServer::from_bytes(&bytes)
         .map_err(|_| KeyError::Invalid("the sealed OPAQUE setup is malformed".to_owned()))
+}
+
+/// The initial `opaque2` PQ server setup (epoch 1), made at first start.
+pub fn load_opaque2_server(
+    data: &Path,
+    seal: &ServerSeal,
+) -> Result<kemlock_crypto::opaque2::Opaque2ServerSetup, KeyError> {
+    use kemlock_crypto::opaque2::Opaque2ServerSetup;
+    let bytes = load_or_create_sealed(
+        &data.join(OPAQUE2_SETUP_FILE),
+        seal,
+        PURPOSE_OPAQUE2_SETUP,
+        || {
+            Opaque2ServerSetup::generate(1)
+                .expect("opaque2 setup")
+                .to_bytes()
+                .to_vec()
+        },
+    )?;
+    Opaque2ServerSetup::from_bytes(&bytes)
+        .map_err(|_| KeyError::Invalid("the sealed opaque2 setup is malformed".to_owned()))
+}
+
+/// The server's long-term `sig2` signing key that authenticates `opaque2` `server_kx1_pk` epochs.
+pub fn load_opaque2_signing_key(
+    data: &Path,
+    seal: &ServerSeal,
+) -> Result<kemlock_crypto::sig2::SigningKey, KeyError> {
+    use kemlock_crypto::sig2::SigningKey as Sig2Key;
+    let bytes = load_or_create_sealed(
+        &data.join(OPAQUE2_SIGNING_KEY_FILE),
+        seal,
+        PURPOSE_OPAQUE2_SIGNING_KEY,
+        || Sig2Key::generate().as_bytes().to_vec(),
+    )?;
+    let raw = Zeroizing::new(<[u8; 64]>::try_from(bytes.as_slice()).map_err(|_| {
+        KeyError::Invalid("the sealed opaque2 signing key is malformed".to_owned())
+    })?);
+    Ok(Sig2Key::from_bytes(&raw))
 }
 
 /// The access-token signing key, made at first start.

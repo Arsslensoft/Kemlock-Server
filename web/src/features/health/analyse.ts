@@ -4,10 +4,18 @@ import type { MessageId } from '@/i18n';
 import { hostOfWebsite } from '@/lib/psl';
 import { passwordStrength } from '@/lib/password';
 import { normaliseSite } from '@/features/duplicates/normalise';
+import { warningsForVaultKeyItem } from '@/features/vault/keyWarnings';
 import { type VaultItem, itemName, loginOf } from '@/features/vault/vault';
 import { readWebsites } from '@/features/vault/websites';
 
-export type IssueKind = 'exposed' | 'reused' | 'weak' | 'noCode' | 'expiring';
+export type IssueKind =
+  | 'exposed'
+  | 'reused'
+  | 'weak'
+  | 'noCode'
+  | 'expiring'
+  | 'weakCrypto'
+  | 'notPostQuantum';
 export type Severity = 'bad' | 'warn';
 
 export interface Issue {
@@ -180,6 +188,31 @@ export function analyse(
     });
   }
 
+  for (const item of items) {
+    const warnings = warningsForVaultKeyItem(item);
+    if (warnings.length === 0) continue;
+    const weakWarning = warnings.find((w) => w.severity === 'weak');
+    if (weakWarning) {
+      issues.push({
+        id: issueId('weakCrypto', [item.id]),
+        kind: 'weakCrypto',
+        severity: 'bad',
+        itemIds: [item.id],
+        title: itemName(item),
+        detail: { id: 'health.weakCrypto.detail', values: { detail: weakWarning.detail } },
+      });
+    } else {
+      issues.push({
+        id: issueId('notPostQuantum', [item.id]),
+        kind: 'notPostQuantum',
+        severity: 'warn',
+        itemIds: [item.id],
+        title: itemName(item),
+        detail: { id: 'health.notPostQuantum.detail', values: { detail: warnings[0]!.detail } },
+      });
+    }
+  }
+
   const good: Analysis['good'] = [];
   good.push({ id: 'health.good.synced', values: { count: items.length } });
   const insecure = items.some(
@@ -196,7 +229,15 @@ export function analyse(
 
 /** Counts by kind, for the tiles. */
 export function countByKind(issues: Issue[]): Record<IssueKind, number> {
-  const counts: Record<IssueKind, number> = { exposed: 0, reused: 0, weak: 0, noCode: 0, expiring: 0 };
+  const counts: Record<IssueKind, number> = {
+    exposed: 0,
+    reused: 0,
+    weak: 0,
+    noCode: 0,
+    expiring: 0,
+    weakCrypto: 0,
+    notPostQuantum: 0,
+  };
   for (const issue of issues) counts[issue.kind] += issue.kind === 'reused' || issue.kind === 'noCode' ? issue.itemIds.length : 1;
   return counts;
 }

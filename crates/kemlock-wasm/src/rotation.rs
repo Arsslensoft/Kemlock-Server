@@ -17,7 +17,7 @@ use kemlock_crypto::{
     rotation::{self, ResealedItem, ResealedSend},
     sealed_box::{self, context},
     send::Kind,
-    sig1,
+    sig::{SigSigningKey, SigSuite},
 };
 use zeroize::Zeroizing;
 
@@ -32,13 +32,13 @@ use crate::{
 pub(crate) struct Pending {
     root: RootKey,
     item_wrap: SecretKey,
-    private: (kx1::PrivateKey, sig1::SigningKey),
+    private: (kx1::PrivateKey, SigSigningKey),
     key_version: u32,
 }
 
 /// The account's keys before the last rotation, kept until the spaces have moved on.
 pub(crate) struct Previous {
-    pub(crate) private: (kx1::PrivateKey, sig1::SigningKey),
+    pub(crate) private: (kx1::PrivateKey, SigSigningKey),
 }
 
 /// What the server stores of the new keys, and the fingerprint to show.
@@ -75,8 +75,24 @@ impl Session {
     /// private keys, so the account must have been unlocked with them. A pending rotation is
     /// replaced.
     pub(crate) fn rotation_start(&mut self) -> Result<Started, Error> {
+        let suite = self
+            .unlocked()?
+            .private
+            .as_ref()
+            .ok_or(Error::Locked)?
+            .1
+            .suite();
+        self.rotation_start_with_suite(suite)
+    }
+
+    /// Starts a rotation targeting `suite`, enforcing the anti-downgrade invariant (`Sig2` cannot
+    /// rotate back to `Sig1`).
+    pub(crate) fn rotation_start_with_suite(&mut self, suite: SigSuite) -> Result<Started, Error> {
         let unlocked = self.unlocked()?;
         let (old_kx, old_sig) = unlocked.private.as_ref().ok_or(Error::Locked)?;
+        if suite < old_sig.suite() {
+            return Err(Error::Invalid);
+        }
         let account_id = unlocked.account_id;
         let old_version = unlocked.key_version;
         let new_version = old_version.checked_add(1).ok_or(Error::Invalid)?;
@@ -85,13 +101,13 @@ impl Session {
         let user_key = root.user_key()?;
         let item_wrap = user_key.child(ITEM_WRAP_LABEL)?;
         let (kx_private, kx_public) = kx1::generate()?;
-        let sig_private = sig1::SigningKey::generate();
+        let sig_private = SigSigningKey::generate(suite);
         let sig_public = sig_private.public_key()?;
         let bundle = Bundle {
             account_id,
             key_version: new_version,
             kx1_public: kx_public,
-            sig1_public: sig_public,
+            sig_public,
         };
         let bundle_signature = bundle.sign(&sig_private)?;
         let sealed_private_keys = private_keys::seal(
@@ -300,7 +316,7 @@ impl Session {
             account_id,
             key_version: pending.key_version,
             kx1_public: pending.private.0.public_key()?,
-            sig1_public: pending.private.1.public_key()?,
+            sig_public: pending.private.1.public_key()?,
         };
         let fingerprint = bundle.fingerprint_text();
         let pending = self.pending.take().ok_or(Error::Invalid)?;

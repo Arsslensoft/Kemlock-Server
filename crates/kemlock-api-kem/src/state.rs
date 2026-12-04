@@ -378,6 +378,8 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         AuthConfig {
             signups_allowed: self.live.signups_allowed(),
             signups_verify: self.live.signups_verify(),
+            require_2skd: self.live.require_2skd(),
+            allow_web_vault: self.live.allow_web_vault(),
             ..self.config.auth
         }
     }

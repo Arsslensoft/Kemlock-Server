@@ -36,6 +36,12 @@ fn hmac_known_answers() {
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
             "{}", B::NAME
         );
+        // RFC 4231 test case 2.
+        assert_eq!(
+            hex::encode(B::hmac_sha512(b"Jefe", b"what do ya want for nothing?")),
+            "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737",
+            "{}", B::NAME
+        );
         // RFC 2202 test case 2.
         assert_eq!(
             hex::encode(B::hmac_sha1(b"Jefe", b"what do ya want for nothing?")),
@@ -171,6 +177,23 @@ fn mldsa65_signs_and_verifies() {
 }
 
 #[test]
+fn mldsa87_signs_and_verifies() {
+    for_backends!(B => {
+        let seed = [7u8; MLDSA_SEED_LEN];
+        let public = B::mldsa87_public(&seed).expect("public");
+        assert_eq!(public.len(), MLDSA87_PUBLIC_LEN, "{}", B::NAME);
+        let sig = B::mldsa87_sign(&seed, b"message").expect("sign");
+        assert_eq!(sig.len(), MLDSA87_SIGNATURE_LEN);
+        B::mldsa87_verify(&public, b"message", &sig).expect("verify");
+        assert!(B::mldsa87_verify(&public, b"messagf", &sig).is_err());
+        let other = B::mldsa87_public(&[8u8; MLDSA_SEED_LEN]).expect("public");
+        assert!(B::mldsa87_verify(&other, b"message", &sig).is_err());
+        assert!(B::mldsa87_verify(&public, b"message", &sig[..sig.len() - 1]).is_err());
+        assert!(B::mldsa87_verify(&public[..public.len() - 1], b"message", &sig).is_err());
+    });
+}
+
+#[test]
 fn mlkem_encapsulation_to_a_bad_key_fails() {
     for_backends!(B => {
         assert!(B::mlkem1024_encaps(&[0u8; 1567]).is_err(), "{}", B::NAME);
@@ -300,6 +323,18 @@ mod cross {
         let by_rc = RustCrypto::mldsa65_sign(&seed, b"m").expect("sign");
         RustCrypto::mldsa65_verify(&aws_public, b"m", &by_aws).expect("rustcrypto verifies aws-lc");
         AwsLc::mldsa65_verify(&aws_public, b"m", &by_rc).expect("aws-lc verifies rustcrypto");
+
+        let aws_public87 = AwsLc::mldsa87_public(&seed).expect("public87");
+        assert_eq!(
+            aws_public87,
+            RustCrypto::mldsa87_public(&seed).expect("public87")
+        );
+        let by_aws87 = AwsLc::mldsa87_sign(&seed, b"m").expect("sign87");
+        let by_rc87 = RustCrypto::mldsa87_sign(&seed, b"m").expect("sign87");
+        RustCrypto::mldsa87_verify(&aws_public87, b"m", &by_aws87)
+            .expect("rustcrypto verifies aws-lc mldsa87");
+        AwsLc::mldsa87_verify(&aws_public87, b"m", &by_rc87)
+            .expect("aws-lc verifies rustcrypto mldsa87");
     }
 
     #[test]

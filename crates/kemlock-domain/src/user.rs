@@ -147,6 +147,80 @@ impl User {
     }
 }
 
+/// Fixed byte length of a stored `opaque2` registration record (`opaque2-pq-spec.md §2.2`).
+pub const OPAQUE2_RECORD_LEN: usize = 1854;
+
+/// Whether `bytes` has the outer header and fixed length of an `opaque2_record`.
+pub fn is_opaque2_record(bytes: &[u8]) -> bool {
+    bytes.len() == OPAQUE2_RECORD_LEN && bytes.first() == Some(&2)
+}
+
+/// Per-account post-breach resilience settings stored alongside `users`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserResilience {
+    /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
+    pub secret_key_version: u8,
+    /// Server OPRF epoch (`opaque_epochs.epoch`) that `opaque_record` / `opaque2_record` was registered under.
+    pub opaque_epoch: u32,
+    /// Whether browser web-vault (`KemlockWeb`) sessions may sign in or unlock this account.
+    pub allow_web_vault: bool,
+    /// `1` = `opaque1` (RFC 9807 Ristretto255), `2` = `opaque2` (PQ-KEM AKE + tunneled OPRF).
+    #[serde(default = "default_auth_protocol_version")]
+    pub auth_protocol_version: u8,
+}
+
+const fn default_auth_protocol_version() -> u8 {
+    1
+}
+
+impl Default for UserResilience {
+    fn default() -> Self {
+        UserResilience {
+            secret_key_version: 0,
+            opaque_epoch: 1,
+            allow_web_vault: true,
+            auth_protocol_version: 1,
+        }
+    }
+}
+
+/// Lifecycle state of a server OPRF `ServerSetup` epoch (`resilience-spec.md`, Pillar 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpaqueEpochStatus {
+    Active,
+    Retiring,
+    Retired,
+}
+
+impl OpaqueEpochStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OpaqueEpochStatus::Active => "active",
+            OpaqueEpochStatus::Retiring => "retiring",
+            OpaqueEpochStatus::Retired => "retired",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "active" => Some(OpaqueEpochStatus::Active),
+            "retiring" => Some(OpaqueEpochStatus::Retiring),
+            "retired" => Some(OpaqueEpochStatus::Retired),
+            _ => None,
+        }
+    }
+}
+
+/// Metadata for a versioned server OPRF epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueEpoch {
+    pub epoch: u32,
+    pub status: OpaqueEpochStatus,
+    pub created_at: OffsetDateTime,
+    pub retired_at: Option<OffsetDateTime>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -72,6 +72,50 @@ export const crypto: CryptoPort = {
     locked = false;
     openedFor = accountId;
   },
+  async secretKeyGenerate() {
+    calls.push('secretKeyGenerate');
+    return { handle: utf8('sk:generated'), formatted: 'KL1-000000-000000-000000-000000-00000' };
+  },
+  async secretKeyCheck(text) {
+    calls.push('secretKeyCheck');
+    const cleaned = text.replace(/[\s-]/g, '').toUpperCase();
+    if (!cleaned.startsWith('KL1') || cleaned.length !== 32) return { problem: 'format' };
+    if (cleaned.endsWith('BAD00')) return { problem: 'checksum' };
+    return {};
+  },
+  async secretKeyImport(text) {
+    calls.push('secretKeyImport');
+    const cleaned = text.replace(/[\s-]/g, '').toUpperCase();
+    if (!cleaned.startsWith('KL1') || cleaned.length !== 32) throw new Error('invalid');
+    return utf8(`sk:${cleaned}`);
+  },
+  async derive2skdAuthSecret(passwordKey, secretKey) {
+    calls.push('derive2skdAuthSecret');
+    return utf8(`2skd:${fromUtf8(passwordKey)}:${fromUtf8(secretKey)}`);
+  },
+  async newAccountV2(accountId) {
+    calls.push('newAccountV2');
+    return {
+      publicBundle: utf8(`bundle:${accountId}`),
+      bundleSignature: utf8('sig'),
+      sealedPrivateKeys: utf8('sealed'),
+      wrappedRootKey: utf8(`wrapped-v2:${accountId}`),
+    };
+  },
+  async rewrapRootV2(passwordKey, secretKey, exportKey) {
+    calls.push('rewrapRootV2');
+    if (locked) throw new Error('the vault is locked');
+    return utf8(`rewrapped-v2:${fromUtf8(passwordKey)}:${fromUtf8(secretKey)}:${fromUtf8(exportKey)}`);
+  },
+  async unlockV2(accountId, wrappedRootKey) {
+    calls.push('unlockV2');
+    const tag = fromUtf8(wrappedRootKey);
+    if (tag !== `wrapped-v2:${accountId}` && tag !== `wrapped:${accountId}`) {
+      throw new Error('wrong wrapped key');
+    }
+    locked = false;
+    openedFor = accountId;
+  },
   async sealItem({ id, owner, kind, revision, json }) {
     calls.push('sealItem');
     if (locked) throw new Error('the vault is locked');

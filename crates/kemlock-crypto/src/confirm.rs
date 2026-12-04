@@ -12,7 +12,7 @@
 use crate::{
     Error,
     bundle::FINGERPRINT_LEN,
-    sig1::{self, context::CONFIRM},
+    sig::{SignerKey, VerifierKey, context::CONFIRM},
 };
 
 const LABEL: &[u8] = b"kemlock/v1/confirm";
@@ -44,29 +44,30 @@ impl Statement<'_> {
         out
     }
 
-    /// Signs the statement with the confirmer's own `sig1` key under context `"confirm"`.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Vec<u8>, Error> {
-        key.sign(CONFIRM, &self.to_bytes())
+    /// Signs the statement with the confirmer's own signing key under context `"confirm"`.
+    pub fn sign(&self, key: &impl SignerKey) -> Result<Vec<u8>, Error> {
+        key.sign_sig(CONFIRM, &self.to_bytes())
     }
 
     /// Passes only when `statement` is exactly this statement's bytes and `signature` is the
-    /// confirmer's `sig1` signature over them, checked against `confirmer_public`.
+    /// confirmer's signature over them, checked against `confirmer_public`.
     pub fn verify(
         &self,
-        confirmer_public: &sig1::PublicKey,
+        confirmer_public: &impl VerifierKey,
         statement: &[u8],
         signature: &[u8],
     ) -> Result<(), Error> {
         if statement != self.to_bytes() {
             return Err(Error::invalid());
         }
-        confirmer_public.verify(CONFIRM, statement, signature)
+        confirmer_public.verify_sig(CONFIRM, statement, signature)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{sig1, sig2};
 
     const FINGERPRINT: [u8; FINGERPRINT_LEN] = [0xF0; FINGERPRINT_LEN];
 
@@ -108,6 +109,16 @@ mod tests {
             .public_key()
             .expect("public key");
         assert!(statement().verify(&other, &bytes, &signature).is_err());
+
+        let key2 = sig2::SigningKey::from_bytes(&[21; 64]);
+        let public2 = key2.public_key().expect("public2");
+        let sig2_bytes = statement().sign(&key2).expect("sign2");
+        assert_eq!(sig2_bytes.len(), sig2::SIGNATURE_LEN);
+        statement()
+            .verify(&public2, &bytes, &sig2_bytes)
+            .expect("v2");
+        assert!(statement().verify(&public, &bytes, &sig2_bytes).is_err());
+        assert!(statement().verify(&public2, &bytes, &signature).is_err());
     }
 
     #[test]

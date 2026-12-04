@@ -952,3 +952,89 @@ fn a_fence_signed_with_an_owners_old_key_is_not_vouched_for() {
     invited.members.get_mut(&owner2).expect("a member").status = Status::Invited;
     assert!(!invited.owners().contains_key(&owner2));
 }
+
+#[test]
+fn mixed_sig1_and_sig2_members_and_rekey_upgrade_without_downgrade() {
+    use crate::sig::SigSuite;
+
+    let mut kit = world::<Gen>();
+    let (owner, ana) = (uid(OWNER), uid(ANA));
+
+    // Invite a brand-new sig2 member (0x55) into a space led by sig1 owner
+    let bob_v2 = Account::new_suite::<Gen>(0x55, 1, SigSuite::Sig2);
+    let bob_id = bob_v2.id;
+    kit.add_member::<Gen>(
+        &owner,
+        bob_v2,
+        Role::Admin,
+        &[],
+        &[(general(), CollectionPerm::Manage)],
+    );
+    assert_eq!(
+        kit.state.members[&bob_id]
+            .bundle
+            .as_ref()
+            .expect("bundle")
+            .suite(),
+        SigSuite::Sig2
+    );
+
+    // Bob (sig2) signs a chain record (Group creation) verified against his v2 bundle
+    kit.ok::<Gen>(
+        &bob_id,
+        Body::Group {
+            group: uid(0x61),
+            name_hash: [9; 32],
+        },
+    );
+
+    // Ana upgrades her own key from v1 (sig1) -> v2 (sig2) via Rekey (3373B sig + 4691B cosig)
+    let ana_old = kit.acc(&ana).clone();
+    let ana_new =
+        Account::new_suite::<Gen>(ana_old.n, ana_old.bundle.key_version + 1, SigSuite::Sig2);
+    let rekey_rec = kit.record(
+        &ana,
+        Body::Rekey {
+            bundle: ana_new.bytes.clone(),
+            bundle_signature: ana_new.self_sig.clone(),
+        },
+    );
+    let signed_rekey = kit.sign::<Gen>(&rekey_rec, &ana_old, Some(&ana_new));
+    assert_eq!(signed_rekey.signature.len(), crate::sig1::SIGNATURE_LEN);
+    assert_eq!(
+        signed_rekey.cosignature.as_ref().expect("cosig").len(),
+        crate::sig2::SIGNATURE_LEN
+    );
+    let applied = kit
+        .state
+        .apply_in::<Gen>(&space_id(), &signed_rekey)
+        .expect("sig1 -> sig2 rekey accepted");
+    kit.keep(signed_rekey, &applied);
+    kit.accounts.insert(ana, ana_new.clone());
+
+    // Downgrade attempt: Ana tries to rekey from sig2 (v2) back to sig1 (v3) -> MUST fail
+    let ana_downgrade =
+        Account::new_suite::<Gen>(ana_new.n, ana_new.bundle.key_version + 1, SigSuite::Sig1);
+    let bad_rec = kit.record(
+        &ana,
+        Body::Rekey {
+            bundle: ana_downgrade.bytes.clone(),
+            bundle_signature: ana_downgrade.self_sig.clone(),
+        },
+    );
+    let bad_signed = kit.sign::<Gen>(&bad_rec, &ana_new, Some(&ana_downgrade));
+    let err = kit
+        .state
+        .apply_in::<Gen>(&space_id(), &bad_signed)
+        .expect_err("sig2 -> sig1 downgrade must be rejected");
+    assert_eq!(err.reason, Reason::Invalid);
+
+    // Downgrade via Confirm on an already-confirmed sig2 member must also fail
+    kit.accounts.insert(ana, ana_downgrade);
+    let bad_confirm = kit.confirm_body::<Gen>(&owner, &ana);
+    let (_, res) = kit.attempt::<Gen>(&owner, bad_confirm);
+    assert_eq!(
+        res.expect_err("confirm downgrade refused").reason,
+        Reason::Invalid
+    );
+}

@@ -38,6 +38,11 @@ const KX1: &str = include_str!("../../../test-vectors/kx1.json");
 const PASSWORD_WRAP: &str = include_str!("../../../test-vectors/password-wrap.json");
 const SEALED_BOX: &str = include_str!("../../../test-vectors/sealed-box.json");
 const SIG1: &str = include_str!("../../../test-vectors/sig1.json");
+const SIG2: &str = include_str!("../../../test-vectors/sig2.json");
+const BUNDLE_V2: &str = include_str!("../../../test-vectors/bundle-v2.json");
+const SK2: &str = include_str!("../../../test-vectors/sk2.json");
+const TWO_SKD_WRAP_V3: &str = include_str!("../../../test-vectors/2skd-wrap-v3.json");
+const OPAQUE2: &str = include_str!("../../../test-vectors/opaque2.json");
 
 fn cases(file: &str) -> Vec<Value> {
     let doc: Value = serde_json::from_str(file).expect("a vector file is JSON");
@@ -361,7 +366,7 @@ fn bundles_and_fingerprints_match_the_vectors() {
             account_id: array(&case, "account_id"),
             key_version: small(&case, "key_version"),
             kx1_public: kx_private.public_key().expect("kx1 public"),
-            sig1_public: sig_private.public_key().expect("sig1 public"),
+            sig_public: sig_private.public_key().expect("sig1 public").into(),
         };
         assert_eq!(bundle.to_bytes(), encoded);
         assert_eq!(bundle.sign(&sig_private).expect("sign"), signature);
@@ -694,7 +699,7 @@ fn receive_space_key(session: &mut Session, bundle: &Bundle, space: &[u8; 16], v
     let boxed = sealed_box::seal(
         &bundle.kx1_public,
         "space-key",
-        &bundle.account_id,
+        &spaces::space_key_aad(space, version, &bundle.account_id),
         key.as_bytes(),
     )
     .expect("seal");
@@ -1024,7 +1029,7 @@ fn the_confirmation_statement_and_signature_match_the_vectors() {
             account_id: confirmer,
             key_version: 1,
             kx1_public: kx_public,
-            sig1_public: sig_public,
+            sig_public: sig_public.into(),
         }
         .to_bytes();
         assert!(sharing::verify_confirmation(
@@ -1643,7 +1648,7 @@ fn an_approved_root_key_opens_the_vault_only_with_the_accounts_own_keys() {
     let real_bundle = Bundle::from_bytes(&real.public_bundle).expect("bundle");
     let fake_bundle = Bundle::from_bytes(&fake.public_bundle).expect("bundle");
     let swapped_sig = Bundle {
-        sig1_public: fake_bundle.sig1_public.clone(),
+        sig_public: fake_bundle.sig_public.clone(),
         ..real_bundle.clone()
     };
     let swapped_kx = Bundle {
@@ -3473,8 +3478,8 @@ fn a_rotation_moves_an_item_and_the_account_to_the_new_keys() {
         old_bundle.kx1_public.as_bytes()
     );
     assert_ne!(
-        new_bundle.sig1_public.as_bytes(),
-        old_bundle.sig1_public.as_bytes()
+        new_bundle.sig_public.as_bytes(),
+        old_bundle.sig_public.as_bytes()
     );
 
     let moved = session
@@ -3732,4 +3737,160 @@ fn committing_without_the_private_keys_takes_nothing() {
         &session.export_root().expect("root")[..],
         root.as_bytes().as_slice()
     );
+}
+
+#[wasm_bindgen_test]
+fn sig2_bundle_v2_sk2_and_opaque2_match_vectors_and_run_end_to_end() {
+    use kemlock_crypto::{
+        opaque2::{self, Opaque2ServerSetup},
+        sig::{SigPublicKey, SigSuite},
+        sig2,
+        sk2::ClientSecretKeyV2,
+    };
+
+    // 1. sig2 vectors
+    for case in cases(SIG2) {
+        let sk = sig2::SigningKey::from_bytes(&array(&case, "private_key"));
+        let pk = sig2::PublicKey::from_bytes(&bytes(&case, "public_key")).expect("sig2 pk");
+        assert_eq!(sk.public_key().expect("pk"), pk);
+        let ctx = text(&case, "context");
+        let msg = bytes(&case, "message");
+        let sig = bytes(&case, "signature");
+        pk.verify(ctx, &msg, &sig).expect("sig2 verify");
+        assert_eq!(sk.sign(ctx, &msg).expect("sig2 sign"), sig);
+    }
+
+    // 2. bundle-v2 vectors
+    for case in cases(BUNDLE_V2) {
+        let encoded = bytes(&case, "bundle");
+        let parsed = Bundle::from_bytes(&encoded).expect("bundle v2");
+        assert_eq!(parsed.suite(), SigSuite::Sig2);
+        assert_eq!(parsed.fingerprint_text(), text(&case, "fingerprint_text"));
+        parsed
+            .sig_public
+            .verify("bundle", &encoded, &bytes(&case, "signature"))
+            .expect("bundle sig2 verify");
+    }
+
+    // 3. sk2 vectors
+    for case in cases(SK2) {
+        let sk = ClientSecretKeyV2::from_bytes(&array(&case, "secret_key"));
+        assert_eq!(sk.format(), text(&case, "formatted"));
+        assert_eq!(
+            ClientSecretKeyV2::parse(text(&case, "canonical_variant")).expect("sk2 parse"),
+            sk
+        );
+        assert!(ClientSecretKeyV2::parse(text(&case, "checksum_typo")).is_err());
+    }
+
+    // 4. 2skd-wrap-v3 vectors
+    for case in cases(TWO_SKD_WRAP_V3) {
+        let mut session = Session::new();
+        let pk_h = session
+            .insert_master(array(&case, "password_key"))
+            .expect("pk");
+        let sk_h = session
+            .insert_secret_key_v2(ClientSecretKeyV2::from_bytes(&array(&case, "secret_key")))
+            .expect("sk2");
+        let auth_h = session
+            .derive_2skd_auth_secret_v3(pk_h, sk_h, &bytes(&case, "salt"))
+            .expect("auth v3");
+        assert_eq!(
+            session.master(auth_h).expect("auth").as_slice(),
+            bytes(&case, "auth_secret").as_slice()
+        );
+        let exp_h = session
+            .insert_export(array(&case, "export_key"))
+            .expect("exp");
+        session
+            .unlock_v3(
+                &array(&case, "account_id"),
+                &bytes(&case, "wrapped"),
+                pk_h,
+                sk_h,
+                exp_h,
+                small(&case, "key_version"),
+                None,
+            )
+            .expect("unlock v3");
+        assert_eq!(
+            session.export_root().expect("root").as_slice(),
+            bytes(&case, "root_key").as_slice()
+        );
+    }
+
+    // 5. opaque2 vectors + live Session round-trip + sig2 rotation
+    for case in cases(OPAQUE2) {
+        let epoch = small(&case, "epoch");
+        let server = Opaque2ServerSetup::from_bytes(&bytes(&case, "server_setup")).expect("srv");
+        Session::verify_opaque2_server_key(
+            epoch,
+            &bytes(&case, "server_kx1_public"),
+            &bytes(&case, "server_kx1_sig"),
+            &bytes(&case, "server_sig2_public_key"),
+        )
+        .expect("verify server kx1 sig");
+
+        let mut session = Session::new();
+        let pk_h = session
+            .insert_master(array(&case, "password_key"))
+            .expect("pk");
+        let sk_h = session
+            .secret_key_v2_import(text(&case, "secret_key_formatted"))
+            .expect("sk2 import");
+        let auth_h = session
+            .derive_2skd_auth_secret_v3(pk_h, sk_h, &bytes(&case, "salt"))
+            .expect("auth v3");
+
+        let email = text(&case, "credential_identifier_text");
+        let cred_id = opaque::credential_id(email);
+        let server_pk = bytes(&case, "server_kx1_public");
+
+        let (reg_st, reg_req) = session
+            .opaque2_register_start(auth_h, email, epoch, &server_pk)
+            .expect("reg start");
+        let reg_resp = server
+            .registration_response(&cred_id, &reg_req)
+            .expect("reg resp");
+        let (record, reg_exp) = session
+            .opaque2_register_finish(reg_st, auth_h, &reg_resp)
+            .expect("reg finish");
+        assert_eq!(record.len(), opaque2::RECORD_LEN);
+
+        let account_id: [u8; 16] = array(&case, "account_id");
+        let created = session
+            .new_account_v3(&account_id, pk_h, sk_h, reg_exp)
+            .expect("new account v3");
+        let created_bundle = Bundle::from_bytes(&created.public_bundle).expect("bundle");
+        assert_eq!(created_bundle.suite(), SigSuite::Sig2);
+        assert!(matches!(created_bundle.sig_public, SigPublicKey::Sig2(_)));
+
+        let (login_st, login_req) = session
+            .opaque2_login_start(auth_h, email, epoch, &server_pk)
+            .expect("login start");
+        let (srv_state, login_resp) = server
+            .login_start(&cred_id, Some(&record), &login_req)
+            .expect("srv login start");
+        let (client_mac, login_exp) = session
+            .opaque2_login_finish(login_st, auth_h, &login_resp)
+            .expect("login finish");
+        Opaque2ServerSetup::login_finish(&srv_state, &client_mac).expect("srv login finish");
+
+        session
+            .unlock_v3(
+                &account_id,
+                &created.wrapped_root_key,
+                pk_h,
+                sk_h,
+                login_exp,
+                created.key_version,
+                Some(&created.sealed_private_keys),
+            )
+            .expect("unlock v3 with private keys");
+
+        // Rotating a sig2 account keeps it on sig2 (no downgrade).
+        let rot = session.rotation_start().expect("rotation start");
+        let rot_bundle = Bundle::from_bytes(&rot.public_bundle).expect("rot bundle");
+        assert_eq!(rot_bundle.suite(), SigSuite::Sig2);
+    }
 }

@@ -28,7 +28,7 @@ impl ManifestVerifier for Sig1Manifests {
         signature: &[u8],
     ) -> Result<ManifestHeader, CryptoError> {
         let bundle = Bundle::from_bytes(bundle).map_err(|_| CryptoError::Invalid)?;
-        let opened = Manifest::open_signed(&bundle.sig1_public, manifest, signature)
+        let opened = Manifest::open_signed(&bundle.sig_public, manifest, signature)
             .map_err(|_| CryptoError::Invalid)?;
         let owner = Owner::from_bytes(&opened.owner.to_bytes()).ok_or(CryptoError::Invalid)?;
         Ok(ManifestHeader {
@@ -91,7 +91,7 @@ mod tests {
             key_version: 1,
             kx1_public: kx1::PublicKey::from_bytes(&[7; kx1::PUBLIC_KEY_LEN])
                 .expect("a key of the right length"),
-            sig1_public: key.public_key().expect("the public key derives"),
+            sig_public: key.public_key().expect("the public key derives").into(),
         }
         .to_bytes()
     }

@@ -80,7 +80,7 @@ impl Writer {
             account_id: *self.id.as_bytes(),
             key_version: 1,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("length"),
-            sig1_public: self.key.public_key().expect("public key"),
+            sig_public: self.key.public_key().expect("public key").into(),
         }
         .to_bytes();
         MemberAccount {

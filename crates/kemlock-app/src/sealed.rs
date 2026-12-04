@@ -6,8 +6,10 @@ use crate::ports::{CryptoError, SecretSeal, Zeroizing};
 use kemlock_domain::{DeviceId, DeviceKind, UserId};
 use uuid::Uuid;
 
-/// `SecretSeal` purpose of the OPAQUE login state.
+/// `SecretSeal` purpose of the OPAQUE login state (`opaque1`).
 pub const PURPOSE_LOGIN: &str = "opaque-login";
+/// `SecretSeal` purpose of the `opaque2` PQ-KEM AKE login state.
+pub const PURPOSE_LOGIN_V2: &str = "opaque2-login";
 /// `SecretSeal` purpose of the two-step challenge.
 pub const PURPOSE_CHALLENGE: &str = "two-factor-challenge";
 /// `SecretSeal` purpose of a stored TOTP secret.

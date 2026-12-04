@@ -14,7 +14,7 @@ use crate::{
     Error,
     hash::sha256,
     owner::{self, Owner},
-    sig1::{self, context::MANIFEST},
+    sig::{SignerKey, VerifierKey, context::MANIFEST},
     wire::Reader,
 };
 
@@ -148,18 +148,18 @@ impl Manifest {
         })
     }
 
-    /// Signs the encoded manifest with the writer's `sig1` key under context `"manifest"`.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Vec<u8>, Error> {
-        key.sign(MANIFEST, &self.to_bytes()?)
+    /// Signs the encoded manifest with the writer's signing key under context `"manifest"`.
+    pub fn sign(&self, key: &impl SignerKey) -> Result<Vec<u8>, Error> {
+        key.sign_sig(MANIFEST, &self.to_bytes()?)
     }
 
     /// Checks a signature over `encoded` and, only if it is good, parses it.
     pub fn open_signed(
-        public: &sig1::PublicKey,
+        public: &impl VerifierKey,
         encoded: &[u8],
         signature: &[u8],
     ) -> Result<Manifest, Error> {
-        public.verify(MANIFEST, encoded, signature)?;
+        public.verify_sig(MANIFEST, encoded, signature)?;
         Manifest::from_bytes(encoded)
     }
 }
@@ -167,6 +167,7 @@ impl Manifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{sig1, sig2};
 
     fn manifest() -> Manifest {
         Manifest {
@@ -318,5 +319,18 @@ mod tests {
             .public_key()
             .expect("public key");
         assert!(Manifest::open_signed(&other, &encoded, &signature).is_err());
+
+        // sig2 signing and cross-suite isolation
+        let key2 = sig2::SigningKey::from_bytes(&[5; 64]);
+        let public2 = key2.public_key().expect("public2");
+        let sig2_bytes = m.sign(&key2).expect("sign2");
+        assert_eq!(
+            Manifest::open_signed(&public2, &encoded, &sig2_bytes)
+                .expect("open2")
+                .counter,
+            9
+        );
+        assert!(Manifest::open_signed(&public, &encoded, &sig2_bytes).is_err());
+        assert!(Manifest::open_signed(&public2, &encoded, &signature).is_err());
     }
 }

@@ -39,18 +39,41 @@ export interface SshInfo {
   fingerprint: string;
 }
 
-/** The OpenSSH line and fingerprint of an SPKI public key (Ed25519 or ECDSA P-256). */
+/** The OpenSSH line and fingerprint of an SPKI public key. */
 export async function sshInfo(algorithm: string, spkiBase64: string): Promise<SshInfo | undefined> {
   try {
     const spki = fromB64(spkiBase64);
     let blob: Uint8Array;
     let name: string;
-    if (algorithm === 'ed25519' && spki.length === 44) {
+    if (algorithm === 'mldsa44-ed25519' && spki.length > 1344) {
+      name = 'ssh-mldsa44-ed25519';
+      blob = join(sshString(ascii(name)), sshString(spki.subarray(spki.length - 1344)));
+    } else if (algorithm === 'ml-dsa-87' && spki.length > 2592) {
+      name = 'ssh-mldsa-87';
+      blob = join(sshString(ascii(name)), sshString(spki.subarray(spki.length - 2592)));
+    } else if (algorithm === 'ml-dsa-65' && spki.length > 1952) {
+      name = 'ssh-mldsa-65';
+      blob = join(sshString(ascii(name)), sshString(spki.subarray(spki.length - 1952)));
+    } else if (algorithm === 'ed25519' && spki.length === 44) {
       name = 'ssh-ed25519';
       blob = join(sshString(ascii(name)), sshString(spki.subarray(12)));
     } else if (algorithm === 'ecdsa-p256' && spki.length === 91) {
       name = 'ecdsa-sha2-nistp256';
       blob = join(sshString(ascii(name)), sshString(ascii('nistp256')), sshString(spki.subarray(26)));
+    } else if (algorithm === 'rsa') {
+      const cert = read(spki, 0)?.tlv;
+      const bits = cert ? children(cert.value)[1] : undefined;
+      const rsaSeq = bits ? read(bits.value.subarray(1), 0)?.tlv : undefined;
+      const [nNode, eNode] = rsaSeq ? children(rsaSeq.value) : [];
+      if (!nNode || !eNode) return undefined;
+      const mpint = (raw: Uint8Array) => {
+        let i = 0;
+        while (i < raw.length && raw[i] === 0) i += 1;
+        const trimmed = raw.subarray(i);
+        return (trimmed[0] ?? 0) >= 0x80 ? join(Uint8Array.of(0), trimmed) : trimmed;
+      };
+      name = 'ssh-rsa';
+      blob = join(sshString(ascii(name)), sshString(mpint(eNode.value)), sshString(mpint(nNode.value)));
     } else return undefined;
     const digest = await sha('SHA-256', blob);
     return { line: `${name} ${toB64(blob)}`, fingerprint: `SHA256:${toB64(digest).replace(/=+$/, '')}` };
@@ -74,6 +97,7 @@ const PGP_ALGORITHMS: Record<number, string> = {
   1: 'RSA',
   2: 'RSA',
   3: 'RSA',
+  8: 'Kyber',
   16: 'Elgamal',
   17: 'DSA',
   18: 'ECDH',
@@ -83,6 +107,10 @@ const PGP_ALGORITHMS: Record<number, string> = {
   26: 'x448',
   27: 'ed25519',
   28: 'ed448',
+  30: 'ML-DSA-65 + Ed25519',
+  31: 'ML-DSA-87 + Ed448',
+  35: 'ML-KEM-768 + X25519',
+  36: 'ML-KEM-1024 + X448',
 };
 
 interface Packet {

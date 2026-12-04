@@ -138,7 +138,7 @@ pub(crate) fn sign_rotated(
     ciphertext: &[u8],
     item_key: &[u8],
     writer: [u8; 16],
-    key: &kemlock_crypto::sig1::SigningKey,
+    key: &impl kemlock_crypto::sig::SignerKey,
 ) -> Result<WriteSigned, Error> {
     let envelope = item_write::envelope_hash(key_version, Some((ciphertext, item_key)))?;
     let statement = Statement {
@@ -178,7 +178,7 @@ pub(crate) fn sign_rewrite(
     item_key: &[u8],
     writer: [u8; 16],
     writer_key_version: u32,
-    key: &kemlock_crypto::sig1::SigningKey,
+    key: &impl kemlock_crypto::sig::SignerKey,
 ) -> Result<WriteSigned, Error> {
     let envelope = item_write::envelope_hash(key_version, Some((ciphertext, item_key)))?;
     let statement = Statement {

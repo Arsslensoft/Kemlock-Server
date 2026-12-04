@@ -44,6 +44,11 @@ struct Shared {
     second_step_limit: AtomicU32,
     /// Wrong passwords an account may have in a window before it slows down (`rate_password_failures_per_15_minutes`).
     password_limit: AtomicU32,
+    /// Post-breach resilience policy toggles (`resilience-spec.md`, Pillars 2 & 4).
+    allow_compatible_signups: AtomicBool,
+    allow_bitwarden_password_grant: AtomicBool,
+    require_2skd: AtomicBool,
+    allow_web_vault: AtomicBool,
     invites: OnceLock<Arc<dyn InviteGate>>,
 }
 
@@ -85,8 +90,50 @@ impl Live {
             send_limit: AtomicU64::new(NO_QUOTA),
             second_step_limit: AtomicU32::new(5),
             password_limit: AtomicU32::new(10),
+            allow_compatible_signups: AtomicBool::new(true),
+            allow_bitwarden_password_grant: AtomicBool::new(true),
+            require_2skd: AtomicBool::new(false),
+            allow_web_vault: AtomicBool::new(true),
             invites: OnceLock::new(),
         }))
+    }
+
+    pub fn allow_compatible_signups(&self) -> bool {
+        self.0.allow_compatible_signups.load(Ordering::Relaxed)
+    }
+
+    pub fn set_allow_compatible_signups(&self, allow: bool) {
+        self.0
+            .allow_compatible_signups
+            .store(allow, Ordering::Relaxed);
+    }
+
+    pub fn allow_bitwarden_password_grant(&self) -> bool {
+        self.0
+            .allow_bitwarden_password_grant
+            .load(Ordering::Relaxed)
+    }
+
+    pub fn set_allow_bitwarden_password_grant(&self, allow: bool) {
+        self.0
+            .allow_bitwarden_password_grant
+            .store(allow, Ordering::Relaxed);
+    }
+
+    pub fn require_2skd(&self) -> bool {
+        self.0.require_2skd.load(Ordering::Relaxed)
+    }
+
+    pub fn set_require_2skd(&self, require: bool) {
+        self.0.require_2skd.store(require, Ordering::Relaxed);
+    }
+
+    pub fn allow_web_vault(&self) -> bool {
+        self.0.allow_web_vault.load(Ordering::Relaxed)
+    }
+
+    pub fn set_allow_web_vault(&self, allow: bool) {
+        self.0.allow_web_vault.store(allow, Ordering::Relaxed);
     }
 
     pub fn signups_allowed(&self) -> bool {

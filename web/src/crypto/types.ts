@@ -9,6 +9,7 @@ declare const handleBrand: unique symbol;
 export type Handle<Kind extends string> = number & { readonly [handleBrand]: Kind };
 
 export type MasterKeyHandle = Handle<'master-key'>;
+export type SecretKeyHandle = Handle<'secret-key'>;
 export type ExportKeyHandle = Handle<'export-key'>;
 export type OpaqueStateHandle = Handle<'opaque-state'>;
 /** Another account's root key, opened from an emergency-access box; it never leaves the worker. */
@@ -93,6 +94,15 @@ export interface MadeKit {
 
 /** What is wrong with a piece or the pieces entered so far (docs/crypto.md, "The Recovery Kit"). */
 export type KitProblem = 'format' | 'checksum' | 'other-kit' | 'duplicate' | 'not-enough';
+
+/** Problem code for a typed `KL1-...` 2SKD Secret Key (`sk1`). */
+export type SecretKeyProblem = 'format' | 'checksum';
+
+/** A newly generated 128-bit `sk1` Secret Key: worker handle + human-readable `KL1-...` text. */
+export interface GeneratedSecretKey {
+  handle: SecretKeyHandle;
+  formatted: string;
+}
 
 /** A piece read from its text, or the problem with it. */
 export type KitPieceRead =
@@ -1071,11 +1081,71 @@ export interface CryptoApi {
    * last rotation (`previous`) or the new one: the two signatures of a `rekey` record.
    */
   rotationSign(previous: boolean, context: string, message: string): Promise<string>;
+
+  // Two-Secret Key Derivation (2SKD, `sk1` + `v2` wrap/OPAQUE).
+  secretKeyGenerate(): Promise<GeneratedSecretKey>;
+  secretKeyCheck(text: string): Promise<{ problem?: SecretKeyProblem }>;
+  secretKeyImport(text: string): Promise<SecretKeyHandle>;
+  derive2skdAuthSecret(
+    passwordKey: MasterKeyHandle,
+    secretKey: SecretKeyHandle,
+    salt: string,
+  ): Promise<MasterKeyHandle>;
+  newAccountV2(
+    accountId: string,
+    passwordKey: MasterKeyHandle,
+    secretKey: SecretKeyHandle,
+    exportKey: ExportKeyHandle,
+  ): Promise<NewAccount>;
+  rewrapRootV2(
+    passwordKey: MasterKeyHandle,
+    secretKey: SecretKeyHandle,
+    exportKey: ExportKeyHandle,
+  ): Promise<string>;
+  unlockV2(
+    accountId: string,
+    wrappedRootKey: string,
+    passwordKey: MasterKeyHandle,
+    secretKey: SecretKeyHandle,
+    exportKey: ExportKeyHandle,
+    options?: UnlockOptions,
+  ): Promise<void>;
 }
 
 /** Every operation the worker answers, with its arguments and result. */
 export interface Ops {
   masterKey: { args: [password: string | Uint8Array, kdf: KdfSettings]; result: MasterKeyHandle };
+  secretKeyGenerate: { args: []; result: GeneratedSecretKey };
+  secretKeyCheck: { args: [text: string]; result: { problem?: SecretKeyProblem } };
+  secretKeyImport: { args: [text: string]; result: SecretKeyHandle };
+  derive2skdAuthSecret: {
+    args: [passwordKey: MasterKeyHandle, secretKey: SecretKeyHandle, salt: string];
+    result: MasterKeyHandle;
+  };
+  newAccountV2: {
+    args: [
+      accountId: string,
+      passwordKey: MasterKeyHandle,
+      secretKey: SecretKeyHandle,
+      exportKey: ExportKeyHandle,
+    ];
+    result: NewAccount;
+  };
+  rewrapRootV2: {
+    args: [passwordKey: MasterKeyHandle, secretKey: SecretKeyHandle, exportKey: ExportKeyHandle];
+    result: string;
+  };
+  unlockV2: {
+    args: [
+      accountId: string,
+      wrappedRootKey: string,
+      passwordKey: MasterKeyHandle,
+      secretKey: SecretKeyHandle,
+      exportKey: ExportKeyHandle,
+      options?: UnlockOptions,
+    ];
+    result: void;
+  };
   bitwardenPasswordHash: { args: [input: BitwardenHashInput]; result: string };
   opaqueRegisterStart: { args: [masterKey: MasterKeyHandle]; result: OpaqueStart };
   opaqueRegisterFinish: {

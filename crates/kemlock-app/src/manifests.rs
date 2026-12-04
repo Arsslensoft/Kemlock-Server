@@ -212,10 +212,11 @@ impl<M: ManifestRepo, U: UserRepo, V: ManifestVerifier, C: Clock, A: ManifestAcc
         if input.bytes.is_empty() || input.bytes.len() > SignedManifest::MAX_BYTES {
             return Err(AppError::Invalid("the manifest's size is out of range").into());
         }
-        if input.signature.len() != SignedManifest::SIGNATURE_LEN {
-            return Err(
-                AppError::Invalid("the signature must be a 3373-byte sig1 signature").into(),
-            );
+        if !SignedManifest::is_signature_len(input.signature.len()) {
+            return Err(AppError::Invalid(
+                "the signature must be a 3373-byte sig1 or 4691-byte sig2 signature",
+            )
+            .into());
         }
         let signer = self
             .users

@@ -25,6 +25,8 @@ const TAGS: Record<IssueKind, { label: MessageId; bad: boolean }> = {
   weak: { label: 'health.tag.weak', bad: false },
   noCode: { label: 'health.tag.noCode', bad: false },
   expiring: { label: 'health.tag.expiring', bad: false },
+  weakCrypto: { label: 'health.tag.weakCrypto', bad: true },
+  notPostQuantum: { label: 'health.tag.notPostQuantum', bad: false },
 };
 
 const ACTIONS: Record<IssueKind, MessageId> = {
@@ -33,6 +35,8 @@ const ACTIONS: Record<IssueKind, MessageId> = {
   weak: 'health.action.generate',
   noCode: 'health.action.setup',
   expiring: 'health.action.extend',
+  weakCrypto: 'health.action.replaceKey',
+  notPostQuantum: 'health.action.upgradeKey',
 };
 
 const STAT_LABEL: Record<IssueKind, MessageId> = {
@@ -41,6 +45,8 @@ const STAT_LABEL: Record<IssueKind, MessageId> = {
   weak: 'health.stat.weak',
   noCode: 'health.stat.noCode',
   expiring: 'health.stat.expiring',
+  weakCrypto: 'health.stat.weakCrypto',
+  notPostQuantum: 'health.stat.notPostQuantum',
 };
 
 export function HealthView({

@@ -11,6 +11,14 @@ use kemlock_domain::{Email, KdfParams};
 
 const FAKE_SALT_LABEL: &[u8] = b"kemlock/v1/prelogin-salt";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreloginInfo {
+    pub kdf: KdfParams,
+    pub secret_key_version: u8,
+    pub opaque_epoch: u32,
+    pub auth_protocol_version: u8,
+}
+
 #[derive(Debug)]
 pub struct Prelogin<U, H> {
     pub users: U,
@@ -21,15 +29,49 @@ pub struct Prelogin<U, H> {
 
 impl<U: UserRepo, H: Hasher> Prelogin<U, H> {
     pub async fn execute(&self, email: &str) -> Result<KdfParams, AppError> {
+        Ok(self.execute_full(email, 0, 1).await?.kdf)
+    }
+
+    /// Returns KDF parameters plus `secret_key_version`, `opaque_epoch` and `auth_protocol_version`.
+    pub async fn execute_full(
+        &self,
+        email: &str,
+        default_secret_key_version: u8,
+        active_epoch: u32,
+    ) -> Result<PreloginInfo, AppError> {
+        self.execute_with_protocol(email, default_secret_key_version, active_epoch, 2)
+            .await
+    }
+
+    /// Like [`Prelogin::execute_full`] with an explicit default `auth_protocol_version` for
+    /// unknown emails so prelogin never leaks account existence.
+    pub async fn execute_with_protocol(
+        &self,
+        email: &str,
+        default_secret_key_version: u8,
+        active_epoch: u32,
+        default_auth_protocol_version: u8,
+    ) -> Result<PreloginInfo, AppError> {
         if email.len() > Email::MAX_LEN * 2 {
             return Err(AppError::Invalid("the email is too long"));
         }
         if let Ok(parsed) = Email::parse(email)
             && let Some(user) = self.users.by_email(&parsed).await?
         {
-            return Ok(user.kdf);
+            let resilience = self.users.resilience(user.id).await?;
+            return Ok(PreloginInfo {
+                kdf: user.kdf,
+                secret_key_version: resilience.secret_key_version,
+                opaque_epoch: resilience.opaque_epoch,
+                auth_protocol_version: resilience.auth_protocol_version.max(1),
+            });
         }
-        Ok(self.fake(email))
+        Ok(PreloginInfo {
+            kdf: self.fake(email),
+            secret_key_version: default_secret_key_version,
+            opaque_epoch: active_epoch.max(1),
+            auth_protocol_version: default_auth_protocol_version.max(1),
+        })
     }
 
     /// Settings for an email with no account (or none that parses): the defaults and a salt that

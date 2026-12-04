@@ -330,7 +330,7 @@ fn bundle_v2(user: UserId) -> (Vec<u8>, Vec<u8>) {
         account_id: *user.as_bytes(),
         key_version: 2,
         kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x43; 1600]).expect("a length"),
-        sig1_public: key.public_key().expect("a public key"),
+        sig_public: key.public_key().expect("a public key").into(),
     };
     let signature = bundle.sign(&key).expect("the bundle signs");
     (bundle.to_bytes(), signature)
@@ -463,7 +463,7 @@ async fn a_stale_version_or_an_unchanged_key_pair_is_refused() {
             key_version: 2,
             kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x42; 1600])
                 .expect("a length"),
-            sig1_public: key.public_key().expect("a public key"),
+            sig_public: key.public_key().expect("a public key").into(),
         };
         (old.to_bytes(), old.sign(&key).expect("signs"))
     };

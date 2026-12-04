@@ -16,7 +16,7 @@ use crate::error::AppError;
 use crate::notices::BoxFuture;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{Clock, Event, PasswordAuth, SecretSeal, StoreError, UserRepo};
-use crate::sealed::{LoginState, PURPOSE_LOGIN};
+use crate::sealed::{LoginState, PURPOSE_LOGIN, PURPOSE_LOGIN_V2};
 use crate::sign_in::credential_id;
 use crate::spaces::OWNER_REQUIRED;
 use kemlock_domain::{User, UserId};
@@ -52,29 +52,42 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, C: Clock> Reauthenticate<U, P,
         finalization: &[u8],
         jkt: &str,
     ) -> Result<(), AppError> {
+        let account = self
+            .users
+            .by_id(user)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+        let resilience = self.users.resilience(user).await?;
+        let purpose = if resilience.auth_protocol_version == 2 {
+            PURPOSE_LOGIN_V2
+        } else {
+            PURPOSE_LOGIN
+        };
         let plain = self
             .seal
-            .open(PURPOSE_LOGIN, login_state)
+            .open(purpose, login_state)
             .map_err(|_| AppError::Invalid("the login state is invalid"))?;
         let state =
             LoginState::decode(&plain).ok_or(AppError::Invalid("the login state is invalid"))?;
         if self.clock.now().unix_timestamp() >= state.expires_at {
             return Err(AppError::Invalid("the login has expired"));
         }
-        let account = self
-            .users
-            .by_id(user)
-            .await?
-            .ok_or(AppError::Unauthorized)?;
         if !same(&state.credential_id, &credential_id(account.email.as_str()))
             || !same(&state.jkt, jkt)
         {
             return Err(AppError::Unauthorized);
         }
-        self.auth
-            .login_finish(&state.opaque, finalization)
-            .map(|_session_key| ())
-            .map_err(|_| AppError::Unauthorized)
+        if resilience.auth_protocol_version == 2 {
+            self.auth
+                .opaque2_login_finish(&state.opaque, finalization)
+                .map(|_session_key| ())
+                .map_err(|_| AppError::Unauthorized)
+        } else {
+            self.auth
+                .login_finish(&state.opaque, finalization)
+                .map(|_session_key| ())
+                .map_err(|_| AppError::Unauthorized)
+        }
     }
 }
 

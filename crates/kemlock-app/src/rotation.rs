@@ -20,9 +20,7 @@ use crate::error::AppError;
 use crate::notices::{EmergencyContactRekeyedNotice, KeysRotatedNotice, Notice, Notices};
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{ItemStore, Notifier, StoreError, UserRepo};
-use crate::register::{
-    BUNDLE_LEN, BUNDLE_PREFIX, BUNDLE_SIGNATURE_LEN, WRAPPED_ROOT_KEY_LEN, check_bundle_signature,
-};
+use crate::register::{WRAPPED_ROOT_KEY_LEN, check_bundle_and_signature};
 use kemlock_crypto::private_keys::SEALED_LEN as SEALED_PRIVATE_KEYS_LEN;
 use kemlock_crypto::recovery_kit::{WRAPPED_LEN as KIT_WRAP_LEN, is_kit_id};
 use kemlock_domain::item::{ITEM_KEY_LEN, MIN_SEALED_LEN};
@@ -273,7 +271,7 @@ pub fn check_staged_write(
     let bad = || RotationError::from(AppError::Item(ItemError::BadSignature));
     if signature.writer != user
         || signature.key_version != install.to_version
-        || signature.signature.len() != WriteSignature::SIGNATURE_LEN
+        || !WriteSignature::is_signature_len(signature.signature.len())
     {
         return Err(bad());
     }
@@ -593,7 +591,7 @@ where
             if let Some(signature) = &staged.signature
                 && (signature.writer != user
                     || signature.key_version != to_version
-                    || signature.signature.len() != WriteSignature::SIGNATURE_LEN)
+                    || !WriteSignature::is_signature_len(signature.signature.len()))
             {
                 return Err(AppError::Invalid(
                     "a staged item's signature is not the account's, by the new key version",
@@ -743,24 +741,24 @@ where
 fn check_shapes(account: &User, request: &InstallRequest) -> Result<(), RotationError> {
     let invalid = |why: &'static str| RotationError::App(AppError::Invalid(why));
 
-    // The bundle: for this account at the new version, signed by its own key, with a new pair.
-    let bundle = &request.public_bundle;
-    let layout_ok = bundle.len() == BUNDLE_LEN
-        && bundle.starts_with(BUNDLE_PREFIX)
-        && bundle[17..33] == *account.id.as_bytes()
-        && bundle[33..37] == request.to_version.to_be_bytes();
-    if !layout_ok {
-        return Err(invalid("the public bundle is malformed"));
-    }
-    if request.bundle_signature.len() != BUNDLE_SIGNATURE_LEN {
-        return Err(invalid("the bundle signature is malformed"));
-    }
-    check_bundle_signature(bundle, &request.bundle_signature)?;
-    let old = &account.public_bundle;
-    if old.len() == BUNDLE_LEN
-        && (old[37..1637] == bundle[37..1637] || old[1637..] == bundle[1637..])
-    {
-        return Err(invalid("the key pair must be replaced"));
+    // The bundle: for this account at the new version, signed by its own key, with a new pair
+    // and never downgrading from v2 (`sig2`) back to v1 (`sig1`).
+    let parsed_new = check_bundle_and_signature(
+        &request.public_bundle,
+        &request.bundle_signature,
+        account.id,
+        request.to_version,
+    )
+    .map_err(RotationError::App)?;
+    if let Ok(parsed_old) = kemlock_crypto::bundle::Bundle::from_bytes(&account.public_bundle) {
+        if parsed_new.suite() < parsed_old.suite() {
+            return Err(invalid("a v2 bundle cannot rotate back to v1"));
+        }
+        if parsed_new.kx1_public == parsed_old.kx1_public
+            || parsed_new.sig_public.as_bytes() == parsed_old.sig_public.as_bytes()
+        {
+            return Err(invalid("the key pair must be replaced"));
+        }
     }
     // Exactly what the format makes (docs/crypto.md, "The account's private keys"): 189 bytes.
     if request.sealed_private_keys.len() != SEALED_PRIVATE_KEYS_LEN
@@ -912,7 +910,7 @@ mod tests {
             account_id: *user.as_bytes(),
             key_version: 2,
             kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a key"),
-            sig1_public: bundle_key.public_key().expect("a public key"),
+            sig_public: bundle_key.public_key().expect("a public key").into(),
         };
         let statement = item_write::Statement {
             owner: CryptoOwner::from_bytes(&Owner::User(user).to_bytes()).expect("an owner"),
@@ -1248,5 +1246,58 @@ mod tests {
         assert_ne!(ok[..4], old[..4]);
         r.sends = vec![(SendId::random(), old, vec![0; 40])];
         assert!(check_shapes(&account, &r).is_err());
+    }
+
+    #[test]
+    fn rotation_allows_v1_to_v2_upgrade_and_forbids_v2_to_v1_downgrade() {
+        use kemlock_crypto::{bundle::Bundle, kx1, sig1, sig2};
+        let mut account = user();
+        let k1 = sig1::SigningKey::from_bytes(&[11; 64]);
+        let b1 = Bundle {
+            account_id: *account.id.as_bytes(),
+            key_version: 1,
+            kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("kx1"),
+            sig_public: k1.public_key().expect("pk1").into(),
+        };
+        account.public_bundle = b1.to_bytes();
+        account.bundle_signature = b1.sign(&k1).expect("sig1");
+
+        let k2 = sig2::SigningKey::from_bytes(&[22; 64]);
+        let b2 = Bundle {
+            account_id: *account.id.as_bytes(),
+            key_version: 2,
+            kx1_public: kx1::PublicKey::from_bytes(&[2; 1600]).expect("kx1"),
+            sig_public: k2.public_key().expect("pk2").into(),
+        };
+        let mut up = request();
+        up.public_bundle = b2.to_bytes();
+        up.bundle_signature = b2.sign(&k2).expect("sig2");
+        up.sealed_private_keys = vec![0; SEALED_PRIVATE_KEYS_LEN];
+        up.sealed_previous_private_keys = vec![0; SEALED_PRIVATE_KEYS_LEN];
+        assert_eq!(check_shapes(&account, &up), Ok(()));
+
+        // Now account is at v2 (key_version = 2): rotating to v1 at key_version = 3 is rejected.
+        account.key_version = 2;
+        account.public_bundle = up.public_bundle.clone();
+        account.bundle_signature = up.bundle_signature.clone();
+
+        let k3_v1 = sig1::SigningKey::from_bytes(&[33; 64]);
+        let b3_v1 = Bundle {
+            account_id: *account.id.as_bytes(),
+            key_version: 3,
+            kx1_public: kx1::PublicKey::from_bytes(&[3; 1600]).expect("kx1"),
+            sig_public: k3_v1.public_key().expect("pk3").into(),
+        };
+        let mut down = up.clone();
+        down.from_version = 2;
+        down.to_version = 3;
+        down.public_bundle = b3_v1.to_bytes();
+        down.bundle_signature = b3_v1.sign(&k3_v1).expect("sig1");
+        assert_eq!(
+            check_shapes(&account, &down),
+            Err(RotationError::App(AppError::Invalid(
+                "a v2 bundle cannot rotate back to v1"
+            )))
+        );
     }
 }

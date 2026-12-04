@@ -987,7 +987,7 @@ fn signed_bundle() -> (Vec<u8>, Vec<u8>) {
         account_id: [1; 16],
         key_version: 1,
         kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a key"),
-        sig1_public: key.public_key().expect("a public key"),
+        sig_public: key.public_key().expect("a public key").into(),
     };
     let signature = bundle.sign(&key).expect("a signature");
     (bundle.to_bytes(), signature)
@@ -2079,7 +2079,7 @@ fn account_with_keys(email: &str, key: &sig1::SigningKey) -> User {
         account_id: *user.id.as_bytes(),
         key_version: 1,
         kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a key"),
-        sig1_public: key.public_key().expect("a public key"),
+        sig_public: key.public_key().expect("a public key").into(),
     };
     user.bundle_signature = bundle.sign(key).expect("a signature");
     user.public_bundle = bundle.to_bytes();

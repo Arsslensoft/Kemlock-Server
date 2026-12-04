@@ -1,25 +1,35 @@
-// An SSH key: made in the browser (Ed25519, WebCrypto) or pasted as a PKCS#8 private key.
+// An SSH key: made in the browser (post-quantum ML-DSA-44 + Ed25519, ML-DSA-87, ML-DSA-65, or
+// classical Ed25519) or pasted as a PKCS#8 private key.
 // An item that exists keeps its halves; only its name, notes and extras change.
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
-import { CheckField, Field } from '@/ui/fields';
+import { CheckField, Field, RadioCards } from '@/ui/fields';
+import { CryptoWarningNotices } from '../CryptoWarningNotices';
+import { type CryptoWarning, displayKeyAlgorithm, warningsForSshKey } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
-import { type SshMaterial, generateEd25519, readPastedSshKey } from './keyMaterial';
+import {
+  type GeneratableSshAlgorithm,
+  type SshMaterial,
+  generateSshKey,
+  readPastedSshKey,
+} from './keyMaterial';
 import { Actions, type FormProps, isPinned } from './parts';
 
 const text = (max: number) => z.string().max(max, 'error.tooLong');
+const sshAlgSchema = z.enum(['mldsa44-ed25519', 'ml-dsa-87', 'ml-dsa-65', 'ed25519']);
 
 const base = {
   name: z.string().trim().min(1, 'error.required').max(200, 'error.tooLong'),
   note: text(10000),
   pinned: z.boolean(),
-  pasted: text(20000),
+  genAlgorithm: sshAlgSchema,
+  pasted: text(50000),
   generatedPrivate: z.string(),
   generatedPublic: z.string(),
   ...extrasShape,
@@ -37,6 +47,7 @@ export function sshKeyDefaults(item?: VaultItem): SshKeyValues {
     name: item ? itemName(item) : '',
     note: typeof item?.data?.['note'] === 'string' ? item.data['note'] : '',
     pinned: isPinned(item),
+    genAlgorithm: 'mldsa44-ed25519',
     pasted: '',
     generatedPrivate: '',
     generatedPublic: '',
@@ -57,6 +68,7 @@ export function sshKeyFields(values: SshKeyValues, existing: VaultItem | undefin
     ...fields,
     kind: 'ssh',
     algorithm: material.algorithm,
+    ...(material.bits !== undefined ? { bits: material.bits } : {}),
     private: material.private,
     public: material.public,
     origin: values.generatedPrivate !== '' ? 'generated' : 'imported',
@@ -75,14 +87,32 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
   });
   const [busy, setBusy] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
+  const genAlgorithm = useWatch({ control, name: 'genAlgorithm' }) as GeneratableSshAlgorithm;
+  const pasted = useWatch({ control, name: 'pasted' });
   const generated = useWatch({ control, name: 'generatedPrivate' }) !== '';
   const [material, setMaterial] = useState<SshMaterial>();
+  const [pastedWarnings, setPastedWarnings] = useState<CryptoWarning[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    if (generated || pasted.trim() === '') {
+      setPastedWarnings([]);
+      return undefined;
+    }
+    void readPastedSshKey(pasted).then((read) => {
+      if (!live) return;
+      setPastedWarnings(read ? warningsForSshKey(read.algorithm, read.bits) : []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [generated, pasted]);
 
   async function generate() {
     setBusy(true);
     setUnsupported(false);
     try {
-      const made = await generateEd25519();
+      const made = await generateSshKey(genAlgorithm);
       setMaterial(made);
       setValue('generatedPrivate', made.private);
       setValue('generatedPublic', made.public);
@@ -105,6 +135,12 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
     return onSubmit(values, read);
   }
 
+  const activeWarnings = generated
+    ? warningsForSshKey(material?.algorithm ?? genAlgorithm, material?.bits)
+    : pasted.trim() !== ''
+      ? pastedWarnings
+      : warningsForSshKey(genAlgorithm);
+
   return (
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(submit)}>
       <section className="card pad" aria-labelledby="h-ssh">
@@ -114,13 +150,45 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
           <p className="hint">{t('keys.halvesFixed')}</p>
         ) : (
           <>
+            <RadioCards
+              control={control}
+              name="genAlgorithm"
+              legend={t('keys.ssh.algorithm')}
+              options={[
+                {
+                  value: 'mldsa44-ed25519',
+                  title: t('keys.ssh.alg.mldsa44Ed25519'),
+                  hint: t('keys.ssh.alg.mldsa44Ed25519Hint'),
+                },
+                {
+                  value: 'ml-dsa-87',
+                  title: t('keys.ssh.alg.mlDsa87'),
+                  hint: t('keys.ssh.alg.mlDsa87Hint'),
+                },
+                {
+                  value: 'ml-dsa-65',
+                  title: t('keys.ssh.alg.mlDsa65'),
+                  hint: t('keys.ssh.alg.mlDsa65Hint'),
+                },
+                {
+                  value: 'ed25519',
+                  title: t('keys.ssh.alg.ed25519'),
+                  hint: t('keys.ssh.alg.ed25519Hint'),
+                },
+              ]}
+            />
+            <CryptoWarningNotices warnings={activeWarnings} />
             <div className="gen-row">
               <Button onPress={() => void generate()} isDisabled={busy}>
                 {t('keys.ssh.generate')}
               </Button>
               <span className="hint">{t('itemForm.ssh.orPaste')}</span>
             </div>
-            {generated ? <p className="hint">{t('keys.ssh.generated')}</p> : null}
+            {generated ? (
+              <p className="hint">
+                {t('keys.ssh.generatedNamed', { algorithm: displayKeyAlgorithm(material?.algorithm ?? genAlgorithm) })}
+              </p>
+            ) : null}
             {unsupported ? <p className="error">{t('keys.ssh.error.unsupported')}</p> : null}
             {generated ? null : (
               <Field

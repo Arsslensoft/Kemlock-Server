@@ -9,11 +9,13 @@ use super::{
         Policies, Reason, Record, Role, SignedRecord, TimeoutAction, parse_uuid, uuid_text,
     },
 };
-use crate::sig1;
+use crate::{bundle, sig};
 
-/// A bundle's length, the signatures' and the statement's, as the shapes need them.
-const BUNDLE_LEN: usize = crate::bundle::BUNDLE_LEN;
-const SIGNATURE_LEN: usize = sig1::SIGNATURE_LEN;
+/// Lengths as the shapes need them.
+#[cfg(test)]
+const BUNDLE_LEN: usize = crate::bundle::BUNDLE_V1_LEN;
+#[cfg(test)]
+const SIGNATURE_LEN: usize = crate::sig1::SIGNATURE_LEN;
 const STATEMENT_LEN: usize = crate::confirm::STATEMENT_LEN;
 const KX1_LEN: usize = crate::kx1::PUBLIC_KEY_LEN;
 
@@ -402,6 +404,24 @@ fn j_bin(value: Json, len: Option<usize>) -> R<Vec<u8>> {
     }
 }
 
+fn j_bundle(value: Json) -> R<Vec<u8>> {
+    let bytes = b64::decode(&j_str(value)?).ok_or(Reason::Malformed)?;
+    if bundle::is_bundle_len(bytes.len()) {
+        Ok(bytes)
+    } else {
+        Err(Reason::Malformed)
+    }
+}
+
+fn j_sig(value: Json) -> R<Vec<u8>> {
+    let bytes = b64::decode(&j_str(value)?).ok_or(Reason::Malformed)?;
+    if sig::is_signature_len(bytes.len()) {
+        Ok(bytes)
+    } else {
+        Err(Reason::Malformed)
+    }
+}
+
 fn j_hash(value: Json) -> R<Hash> {
     j_bin(value, Some(32))?
         .try_into()
@@ -571,8 +591,8 @@ fn body_from(kind: Kind, value: Json, cx: &mut Cx) -> R<Body> {
     let mut f = Fields::new(value)?;
     let body = match kind {
         Kind::Create => {
-            let bundle = j_bin(f.req("bundle")?, Some(BUNDLE_LEN))?;
-            let bundle_signature = j_bin(f.req("bundleSignature")?, Some(SIGNATURE_LEN))?;
+            let bundle = j_bundle(f.req("bundle")?)?;
+            let bundle_signature = j_sig(f.req("bundleSignature")?)?;
             let mut c = Fields::new(f.req("collection")?)?;
             let collection = j_id(c.req("id")?)?;
             let collection_name = j_hash(c.req("nameHash")?)?;
@@ -610,15 +630,15 @@ fn body_from(kind: Kind, value: Json, cx: &mut Cx) -> R<Body> {
             }
         }
         Kind::Confirm => Body::Confirm {
-            bundle: j_bin(f.req("bundle")?, Some(BUNDLE_LEN))?,
-            bundle_signature: j_bin(f.req("bundleSignature")?, Some(SIGNATURE_LEN))?,
+            bundle: j_bundle(f.req("bundle")?)?,
+            bundle_signature: j_sig(f.req("bundleSignature")?)?,
             member: j_id(f.req("member")?)?,
             statement: j_bin(f.req("statement")?, Some(STATEMENT_LEN))?,
-            statement_signature: j_bin(f.req("statementSignature")?, Some(SIGNATURE_LEN))?,
+            statement_signature: j_sig(f.req("statementSignature")?)?,
         },
         Kind::Rekey => Body::Rekey {
-            bundle: j_bin(f.req("bundle")?, Some(BUNDLE_LEN))?,
-            bundle_signature: j_bin(f.req("bundleSignature")?, Some(SIGNATURE_LEN))?,
+            bundle: j_bundle(f.req("bundle")?)?,
+            bundle_signature: j_sig(f.req("bundleSignature")?)?,
         },
         Kind::Role => {
             let custom = custom_list(f.req("custom")?, cx)?;
@@ -772,9 +792,8 @@ fn record_from(value: Json, cx: &mut Cx) -> R<Record> {
 // ---- wire form --------------------------------------------------------------------------------
 
 impl SignedRecord {
-    /// Reads the wire form's three possible members, each unpadded base64url. The signature is
-    /// 3373 bytes; a cosignature is allowed only on a `rekey`, which [`verify`](super::verify)
-    /// checks once it has the kind.
+    /// Reads the wire form's three possible members, each unpadded base64url. Signatures are
+    /// 3,373 bytes (`sig1`) or 4,691 bytes (`sig2`); exact suite match is checked in [`verify`](super::verify).
     pub fn from_wire(
         entry: &str,
         signature: &str,
@@ -782,14 +801,14 @@ impl SignedRecord {
     ) -> Result<SignedRecord, Reason> {
         let entry = b64::decode(entry).ok_or(Reason::Malformed)?;
         let signature = b64::decode(signature).ok_or(Reason::Malformed)?;
-        if signature.len() != SIGNATURE_LEN {
+        if !sig::is_signature_len(signature.len()) {
             return Err(Reason::Malformed);
         }
         let cosignature = match cosignature {
             None => None,
             Some(text) => {
                 let bytes = b64::decode(text).ok_or(Reason::Malformed)?;
-                if bytes.len() != SIGNATURE_LEN {
+                if !sig::is_signature_len(bytes.len()) {
                     return Err(Reason::Malformed);
                 }
                 Some(bytes)
@@ -1208,6 +1227,9 @@ mod tests {
         assert_eq!(signed.entry, vec![0, 0, 0]);
         assert_eq!(signed.to_wire(), ("AAAA".to_owned(), sig.clone(), None));
         assert!(SignedRecord::from_wire("AAAA", &sig, Some(&sig)).is_ok());
+        let sig2 = b64::encode(&[2u8; crate::sig2::SIGNATURE_LEN]);
+        assert!(SignedRecord::from_wire("AAAA", &sig2, Some(&sig)).is_ok());
+        assert!(SignedRecord::from_wire("AAAA", &sig, Some(&sig2)).is_ok());
         for bad in [
             SignedRecord::from_wire("AAAA", "AAAA", None),
             SignedRecord::from_wire("AAAA", &sig, Some("AAAA")),

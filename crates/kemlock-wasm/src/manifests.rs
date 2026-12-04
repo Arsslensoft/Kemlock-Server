@@ -62,7 +62,7 @@ pub(crate) fn verify_space_manifest(
     signature: &[u8],
 ) -> Result<(), Error> {
     let bundle = Bundle::from_bytes(signer_bundle)?;
-    let parsed = Manifest::open_signed(&bundle.sig1_public, manifest, signature)?;
+    let parsed = Manifest::open_signed(&bundle.sig_public, manifest, signature)?;
     if parsed.owner.kind() != OwnerKind::Space {
         return Err(Error::Invalid);
     }

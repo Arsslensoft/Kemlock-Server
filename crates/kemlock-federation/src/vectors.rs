@@ -23,7 +23,7 @@ use crate::signed::Signed;
 use crate::suite::Suite;
 use crate::testing::directory;
 use crate::wire::{ChangeKey, item_id, owner, server_id};
-use kemlock_crypto::{kx1, sig1};
+use kemlock_crypto::{kx1, sig::SigPublicKey, sig1};
 use kemlock_domain::{
     ChangeId, Hlc, ItemFormat, ItemKind, Owner, Revision, ServerId, WriteSignature,
 };
@@ -1521,7 +1521,7 @@ fn check_change(doc: &Json) -> Result<()> {
             signed.encode() == bytes_of(case, "envelope")?,
             "record envelope",
         )?;
-        let keys: HashMap<ServerId, sig1::PublicKey> =
+        let keys: HashMap<ServerId, SigPublicKey> =
             [(record.change.origin, crypto::sign_public(&signing)?)]
                 .into_iter()
                 .collect();
@@ -1572,7 +1572,7 @@ fn check_change(doc: &Json) -> Result<()> {
         .ok_or(FedError::Malformed("no cases"))?;
     let record = record_from_json(first)?;
     let signing = sig1::SigningKey::from_bytes(&array_of::<64>(first, "signing_seed")?);
-    let keys: HashMap<ServerId, sig1::PublicKey> =
+    let keys: HashMap<ServerId, SigPublicKey> =
         [(record.change.origin, crypto::sign_public(&signing)?)]
             .into_iter()
             .collect();
@@ -1587,7 +1587,7 @@ fn check_change(doc: &Json) -> Result<()> {
     let servers = list_of(home, "servers")?;
     let mut ids = Vec::new();
     let mut signing = Vec::new();
-    let mut directory: HashMap<ServerId, sig1::PublicKey> = HashMap::new();
+    let mut directory: HashMap<ServerId, SigPublicKey> = HashMap::new();
     for s in servers {
         let id = server_id(array_of::<16>(s, "server_id")?);
         let key = sig1::SigningKey::from_bytes(&array_of::<64>(s, "signing_seed")?);

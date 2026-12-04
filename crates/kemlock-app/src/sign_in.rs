@@ -13,12 +13,13 @@ use crate::ports::{
 };
 use crate::privacy::ensure_not_pending;
 use crate::sealed::{
-    Challenge, LoginState, PURPOSE_CHALLENGE, PURPOSE_LOGIN, PURPOSE_TOTP, open_bound, seal_bound,
+    Challenge, LoginState, PURPOSE_CHALLENGE, PURPOSE_LOGIN, PURPOSE_LOGIN_V2, PURPOSE_TOTP,
+    open_bound, seal_bound,
 };
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
 use crate::two_step::StepFilter;
-use kemlock_domain::{Device, Email, User, UserId};
+use kemlock_domain::{Device, DeviceKind, Email, User, UserId};
 use subtle::ConstantTimeEq;
 
 #[derive(Debug)]
@@ -121,10 +122,23 @@ where
             Ok(email) => self.users.by_email(&email).await?,
             Err(_) => None,
         };
-        let record = user.as_ref().and_then(|u| u.opaque_record.as_deref());
+        let (record, epoch) = match &user {
+            Some(u) => {
+                let res = self.users.resilience(u.id).await?;
+                // Anti-downgrade: an `opaque2` account cannot sign in over `opaque1`; evaluate the
+                // dummy path (`record = None`) so no account or protocol state leaks before finish.
+                let rec = if res.auth_protocol_version == 1 {
+                    u.opaque_record.as_deref()
+                } else {
+                    None
+                };
+                (rec, res.opaque_epoch)
+            }
+            None => (None, self.auth.active_epoch()),
+        };
         let (state, response) =
             self.auth
-                .login_start(credential.as_bytes(), record, &input.request)?;
+                .login_start_at(epoch, credential.as_bytes(), record, &input.request)?;
         let expires_at =
             (self.sessions.env.now() + self.sessions.config.challenge_ttl).unix_timestamp();
         let login_state = self.seal.seal(
@@ -143,9 +157,83 @@ where
         })
     }
 
+    /// `opaque2` 3-KEM PQ login, first message (`POST /kem/v2/auth/login/start`).
+    /// Unknown emails and `opaque1` accounts run the deterministic `fake_record_seed` dummy path.
+    pub async fn start_v2(&self, input: OpaqueStartInput) -> Result<OpaqueStarted, AppError> {
+        if input.email.len() > Email::MAX_LEN * 2 {
+            return Err(AppError::Invalid("the email is too long"));
+        }
+        let credential = credential_id(&input.email);
+        let req_epoch = input
+            .request
+            .get(..4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(0);
+        let fallback_epoch = if req_epoch > 0 && self.auth.opaque2_has_epoch(req_epoch) {
+            req_epoch
+        } else {
+            self.auth.active_epoch()
+        };
+        let user = match Email::parse(&input.email) {
+            Ok(email) => self.users.by_email(&email).await?,
+            Err(_) => None,
+        };
+        let (record, epoch) = match &user {
+            Some(u) => {
+                let res = self.users.resilience(u.id).await?;
+                if res.auth_protocol_version == 2 {
+                    (u.opaque_record.as_deref(), res.opaque_epoch)
+                } else {
+                    (None, fallback_epoch)
+                }
+            }
+            None => (None, fallback_epoch),
+        };
+        let (state, response) = self.auth.opaque2_login_start_at(
+            epoch,
+            credential.as_bytes(),
+            record,
+            &input.request,
+        )?;
+        let expires_at =
+            (self.sessions.env.now() + self.sessions.config.challenge_ttl).unix_timestamp();
+        let login_state = self.seal.seal(
+            PURPOSE_LOGIN_V2,
+            &LoginState {
+                expires_at,
+                credential_id: credential,
+                jkt: input.jkt,
+                opaque: Zeroizing::new(state),
+            }
+            .encode(),
+        );
+        Ok(OpaqueStarted {
+            response,
+            login_state,
+        })
+    }
+
     /// OPAQUE login, last message. Tokens on success, or a second step the account requires.
     pub async fn finish(&self, input: OpaqueFinishInput) -> Result<SignedIn, AppError> {
-        let state = self.open_login_state(&input.login_state)?;
+        self.finish_protocol(input, 1).await
+    }
+
+    /// `opaque2` PQ login, last message (`POST /kem/v2/auth/login/finish`).
+    pub async fn finish_v2(&self, input: OpaqueFinishInput) -> Result<SignedIn, AppError> {
+        self.finish_protocol(input, 2).await
+    }
+
+    async fn finish_protocol(
+        &self,
+        input: OpaqueFinishInput,
+        protocol: u8,
+    ) -> Result<SignedIn, AppError> {
+        let purpose = if protocol == 2 {
+            PURPOSE_LOGIN_V2
+        } else {
+            PURPOSE_LOGIN
+        };
+        let state = self.open_login_state_with(&input.login_state, purpose)?;
         if !constant_time_eq(&state.credential_id, &credential_id(&input.email)) {
             return Err(AppError::Invalid(
                 "the login state belongs to another email",
@@ -156,17 +244,25 @@ where
         if !constant_time_eq(&state.jkt, &input.jkt) {
             return Err(AppError::Unauthorized);
         }
-        // The session key is for channel binding the Kemlock API doesn't use: the DPoP key is the
-        // binding here. What matters is that the client's proof checked.
-        self.auth
-            .login_finish(&state.opaque, &input.finalization)
-            .map_err(|_| AppError::Unauthorized)?;
+        if protocol == 2 {
+            self.auth
+                .opaque2_login_finish(&state.opaque, &input.finalization)
+                .map_err(|_| AppError::Unauthorized)?;
+        } else {
+            self.auth
+                .login_finish(&state.opaque, &input.finalization)
+                .map_err(|_| AppError::Unauthorized)?;
+        }
         let email = Email::parse(&input.email).map_err(|_| AppError::Unauthorized)?;
         let user = self
             .users
             .by_email(&email)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        let resilience = self.users.resilience(user.id).await?;
+        if resilience.auth_protocol_version.max(1) != protocol {
+            return Err(AppError::Unauthorized);
+        }
         // Also only now: an account that is disabled says so to whoever holds its password, and
         // to nobody else.
         if self.users.account_disabled(user.id).await? {
@@ -180,6 +276,11 @@ where
         // Only now, with the password proved: the answer never tells a stranger which accounts
         // a space has locked to single sign-on.
         self.sso.check(&user, SignInMethod::Password).await?;
+        if input.device.kind == DeviceKind::KemlockWeb
+            && (!self.sessions.config.allow_web_vault || !resilience.allow_web_vault)
+        {
+            return Err(AppError::WebVaultDisabled);
+        }
 
         // Any method that is on makes a second step, even one this server can't answer (email with
         // no mailer, say): the list then comes out empty, and the recovery code is the way in.
@@ -246,7 +347,27 @@ where
         if !challenge.via_sso {
             self.sso.check(&user, SignInMethod::Password).await?;
         }
+        if challenge.device_kind == DeviceKind::KemlockWeb {
+            let resilience = self.users.resilience(user.id).await?;
+            if !self.sessions.config.allow_web_vault || !resilience.allow_web_vault {
+                return Err(AppError::WebVaultDisabled);
+            }
+        }
         Ok(())
+    }
+
+    /// Returns `Some(active_epoch)` when `user` has an OPAQUE record registered under an older
+    /// OPRF epoch than the server's active epoch, prompting lazy client re-registration.
+    pub async fn needed_opaque_rekey(&self, user: UserId) -> Result<Option<u32>, AppError> {
+        let Some(account) = self.users.by_id(user).await? else {
+            return Ok(None);
+        };
+        if account.opaque_record.is_none() {
+            return Ok(None);
+        }
+        let resilience = self.users.resilience(user).await?;
+        let active = self.auth.active_epoch();
+        Ok((resilience.opaque_epoch != active).then_some(active))
     }
 
     fn open_challenge(&self, challenge: &[u8]) -> Result<Challenge, AppError> {
@@ -288,6 +409,12 @@ where
             SignInMethod::Password
         };
         self.sso.check(&user, first_step).await?;
+        if challenge.device_kind == DeviceKind::KemlockWeb {
+            let resilience = self.users.resilience(user.id).await?;
+            if !self.sessions.config.allow_web_vault || !resilience.allow_web_vault {
+                return Err(AppError::WebVaultDisabled);
+            }
+        }
         let factor = self
             .two_factor
             .list(user.id)
@@ -378,10 +505,37 @@ where
         Ok(())
     }
 
+    /// Checks a `v1` (`opaque1`) login state specifically for `email`.
+    pub fn check_login_state_v1_for(&self, sealed: &[u8], email: &str) -> Result<(), AppError> {
+        let state = self.open_login_state_with(sealed, PURPOSE_LOGIN)?;
+        if !constant_time_eq(&state.credential_id, &credential_id(email)) {
+            return Err(AppError::Invalid(
+                "the login state belongs to another email",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Checks a `v2` (`opaque2`) login state specifically for `email`.
+    pub fn check_login_state_v2_for(&self, sealed: &[u8], email: &str) -> Result<(), AppError> {
+        let state = self.open_login_state_with(sealed, PURPOSE_LOGIN_V2)?;
+        if !constant_time_eq(&state.credential_id, &credential_id(email)) {
+            return Err(AppError::Invalid(
+                "the login state belongs to another email",
+            ));
+        }
+        Ok(())
+    }
+
     fn open_login_state(&self, sealed: &[u8]) -> Result<LoginState, AppError> {
+        self.open_login_state_with(sealed, PURPOSE_LOGIN)
+            .or_else(|_| self.open_login_state_with(sealed, PURPOSE_LOGIN_V2))
+    }
+
+    fn open_login_state_with(&self, sealed: &[u8], purpose: &str) -> Result<LoginState, AppError> {
         let plain = self
             .seal
-            .open(PURPOSE_LOGIN, sealed)
+            .open(purpose, sealed)
             .map_err(|_| AppError::Invalid("the login state is invalid"))?;
         let state =
             LoginState::decode(&plain).ok_or(AppError::Invalid("the login state is invalid"))?;

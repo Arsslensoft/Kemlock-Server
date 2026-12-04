@@ -147,6 +147,11 @@ impl From<AppError> for Problem {
             AppError::Forbidden => {
                 Problem::new(StatusCode::FORBIDDEN, "forbidden", "This isn't allowed")
             }
+            AppError::WebVaultDisabled => Problem::new(
+                StatusCode::FORBIDDEN,
+                "web-vault-disabled",
+                "Web vault access is disabled for this account or server",
+            ),
             AppError::AccountDisabled => Problem::new(
                 StatusCode::FORBIDDEN,
                 "account-disabled",

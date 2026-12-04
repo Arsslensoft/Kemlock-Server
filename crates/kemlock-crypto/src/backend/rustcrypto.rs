@@ -51,6 +51,17 @@ impl Backend for RustCrypto {
         }
     }
 
+    fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64] {
+        use hmac::{Hmac, KeyInit as _, Mac as _};
+        match Hmac::<Sha512>::new_from_slice(key) {
+            Ok(mut mac) => {
+                mac.update(data);
+                fixed(&mac.finalize().into_bytes())
+            }
+            Err(_) => [0u8; 64],
+        }
+    }
+
     fn hmac_sha1(key: &[u8], data: &[u8]) -> [u8; 20] {
         use hmac::{Hmac, KeyInit as _, Mac as _};
         match Hmac::<sha1::Sha1>::new_from_slice(key) {
@@ -198,6 +209,18 @@ impl Backend for RustCrypto {
 
     fn mldsa65_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error> {
         mldsa_soft::verify(public, msg, sig)
+    }
+
+    fn mldsa87_public(seed: &[u8; MLDSA_SEED_LEN]) -> Result<Vec<u8>, Error> {
+        mldsa_soft::public87(seed)
+    }
+
+    fn mldsa87_sign(seed: &[u8; MLDSA_SEED_LEN], msg: &[u8]) -> Result<Vec<u8>, Error> {
+        mldsa_soft::sign87(seed, msg)
+    }
+
+    fn mldsa87_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error> {
+        mldsa_soft::verify87(public, msg, sig)
     }
 
     fn p256_public(secret: &[u8; 32]) -> Result<[u8; 65], Error> {

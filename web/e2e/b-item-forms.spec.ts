@@ -56,7 +56,7 @@ test('every kind of item has its own form', async ({ page }) => {
   await page.getByLabel('Secret key', { exact: true }).fill('JBSWY3DPEHPK3PXP');
   await expect(page.getByLabel('Website', { exact: true })).not.toHaveAttribute('readonly', '');
   await page.getByRole('button', { name: 'Link an item' }).click();
-  await page.getByRole('button', { name: /Forms GitHub\s*Login/ }).click();
+  await page.getByRole('button', { name: /Forms GitHub\s*Login/ }).first().click();
   await expect(page.getByLabel('Website', { exact: true })).toHaveAttribute('readonly', '');
   await expect(page.getByLabel('Website', { exact: true })).toHaveValue('github.com, gist.github.com');
   await expect(page.getByText(/From the linked login/)).toBeVisible();
@@ -145,12 +145,12 @@ test('every kind of item has its own form', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /PGP public key/ })).toBeVisible();
   await save(page, 'Forms Alex Chen');
 
-  // SSH key: made in the browser.
+  // SSH key: made in the browser (post-quantum ML-DSA-44 + Ed25519 by default).
   await openNew(page, 'SSH key');
   await expect(page.getByRole('heading', { name: 'New SSH key' })).toBeVisible();
   await page.getByLabel('Name', { exact: true }).fill('Forms deploy key');
-  await page.getByRole('button', { name: 'Generate an Ed25519 key' }).click();
-  await expect(page.getByText(/A new Ed25519 key was made in this browser/)).toBeVisible();
+  await page.getByRole('button', { name: 'Generate key' }).click();
+  await expect(page.getByText(/A new ML-DSA-44 \+ Ed25519 key was made in this browser/)).toBeVisible();
   await save(page, 'Forms deploy key');
 
   expect(problems).toEqual([]);

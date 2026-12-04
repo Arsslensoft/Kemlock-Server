@@ -20,6 +20,12 @@ pub struct NewCredentials {
     pub upload: Vec<u8>,
     pub kdf: KdfParams,
     pub wrapped_root_key: Vec<u8>,
+    /// Optional `secretKeyVersion` (`0`, `1`, or `2`); when `None`, preserves the account's current version.
+    /// Downgrading to a lower version is refused.
+    pub secret_key_version: Option<u8>,
+    /// Optional `authProtocolVersion` (`1` = `opaque1`, `2` = `opaque2`); when `None`, preserves
+    /// the account's current version. Downgrading from `2` to `1` is refused.
+    pub auth_protocol_version: Option<u8>,
 }
 
 /// New credentials that passed the checks the server can make: the record, ready to store.
@@ -28,6 +34,8 @@ pub(super) struct Checked {
     pub(super) opaque_record: Vec<u8>,
     pub(super) kdf: KdfParams,
     pub(super) wrapped_root_key: Vec<u8>,
+    pub(super) secret_key_version: Option<u8>,
+    pub(super) auth_protocol_version: u8,
 }
 
 /// Checks what a client sent, without opening any of it. The settings must be exactly the
@@ -36,7 +44,21 @@ pub(super) struct Checked {
 pub(super) fn check<P: PasswordAuth>(
     auth: &P,
     new: NewCredentials,
+    current_auth_protocol: u8,
 ) -> Result<Checked, ProfileError> {
+    if let Some(ver) = new.secret_key_version
+        && ver > 2
+    {
+        return Err(AppError::Invalid("unknown secretKeyVersion").into());
+    }
+    let current_proto = current_auth_protocol.max(1);
+    let target_proto = new.auth_protocol_version.unwrap_or(current_proto);
+    if target_proto != 1 && target_proto != 2 {
+        return Err(AppError::Invalid("unknown authProtocolVersion").into());
+    }
+    if target_proto < current_proto {
+        return Err(AppError::Invalid("cannot downgrade authProtocolVersion from opaque2").into());
+    }
     if !new.kdf.is_account_default() {
         return Err(
             AppError::Invalid("the KDF settings must be the defaults with a 16-byte salt").into(),
@@ -45,10 +67,17 @@ pub(super) fn check<P: PasswordAuth>(
     if new.wrapped_root_key.len() != WRAPPED_ROOT_KEY_LEN {
         return Err(AppError::Invalid("the wrapped root key is malformed").into());
     }
+    let opaque_record = if target_proto == 2 {
+        auth.opaque2_registration_record(&new.upload)?
+    } else {
+        auth.registration_record(&new.upload)?
+    };
     Ok(Checked {
-        opaque_record: auth.registration_record(&new.upload)?,
+        opaque_record,
         kdf: new.kdf,
         wrapped_root_key: new.wrapped_root_key,
+        secret_key_version: new.secret_key_version,
+        auth_protocol_version: target_proto,
     })
 }
 
@@ -125,8 +154,33 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         request: &[u8],
         jkt: &str,
     ) -> Result<RegistrationStarted, ProfileError> {
+        self.start_with_protocol(user, email, request, jkt, None)
+            .await
+    }
+
+    /// [`Credentials::start`] with an explicit target `authProtocolVersion` (`1` or `2`).
+    /// Downgrading from `2` to `1` is refused.
+    pub async fn start_with_protocol(
+        &self,
+        user: UserId,
+        email: Option<&str>,
+        request: &[u8],
+        jkt: &str,
+        auth_protocol_version: Option<u8>,
+    ) -> Result<RegistrationStarted, ProfileError> {
         let account = account(&self.users, user).await?;
         changeable_password(&account)?;
+        let resilience = self.users.resilience(user).await?;
+        let current_proto = resilience.auth_protocol_version.max(1);
+        let target_proto = auth_protocol_version.unwrap_or(current_proto);
+        if target_proto != 1 && target_proto != 2 {
+            return Err(AppError::Invalid("unknown authProtocolVersion").into());
+        }
+        if target_proto < current_proto {
+            return Err(
+                AppError::Invalid("cannot downgrade authProtocolVersion from opaque2").into(),
+            );
+        }
         let (address, credential) = match email {
             None => (None, account.email.as_str().as_bytes().to_vec()),
             Some(raw) => {
@@ -142,7 +196,14 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
                 (Some(email), credential)
             }
         };
-        let response = self.auth.registration_response(&credential, request)?;
+        let active_epoch = self.auth.active_epoch();
+        let response = if target_proto == 2 {
+            self.auth
+                .opaque2_registration_response_at(active_epoch, &credential, request)?
+        } else {
+            self.auth
+                .registration_response_at(active_epoch, &credential, request)?
+        };
         let ticket = Ticket {
             expires_at: (self.env.now() + self.config.challenge_ttl).unix_timestamp(),
             user,
@@ -175,7 +236,18 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         let account = account(&self.users, user).await?;
         changeable_password(&account)?;
         self.open_for_password(&account, ticket, jkt)?;
-        let checked = check(&self.auth, new)?;
+        let mut resilience = self.users.resilience(user).await?;
+        let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
+        if let Some(target_ver) = checked.secret_key_version {
+            if target_ver < resilience.secret_key_version {
+                return Err(
+                    AppError::Invalid("cannot downgrade Secret Key version from 2SKD").into(),
+                );
+            }
+            resilience.secret_key_version = target_ver;
+        }
+        resilience.auth_protocol_version = checked.auth_protocol_version;
+        resilience.opaque_epoch = self.auth.active_epoch();
         let now = self.env.now();
         let after = User {
             opaque_record: Some(checked.opaque_record),
@@ -192,6 +264,7 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         if !self.repo.replace_credentials(&account, &after).await? {
             return Err(ProfileError::AccountChanged);
         }
+        self.users.set_resilience(user, resilience).await?;
         self.notices
             .send(Notice::PasswordChanged(PasswordChangedNotice {
                 to: after.email.clone(),

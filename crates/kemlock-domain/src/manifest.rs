@@ -30,6 +30,14 @@ impl SignedManifest {
     pub const MAX_BYTES: usize = 2 * 1024 * 1024;
     /// A `sig1` signature: ML-DSA-65 (3309) and Ed25519 (64).
     pub const SIGNATURE_LEN: usize = 3309 + 64;
+    /// A `sig2` signature: ML-DSA-87 (4627) and Ed25519 (64).
+    pub const SIGNATURE_V2_LEN: usize = 4627 + 64;
+
+    /// Whether `len` is a valid `sig1` or `sig2` manifest signature length.
+    pub const fn is_signature_len(len: usize) -> bool {
+        matches!(len, Self::SIGNATURE_LEN | Self::SIGNATURE_V2_LEN)
+    }
+
     /// The counter is kept in a signed 64-bit column, so it can't pass `i64::MAX`.
     pub const MAX_COUNTER: u64 = i64::MAX as u64;
     /// How far one write may raise the counter above the stored one. A device raises it by one, but

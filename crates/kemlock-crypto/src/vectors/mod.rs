@@ -52,6 +52,14 @@ pub const FILES: &[&str] = &[
     "space-names",
     "space-chain",
     "rotation",
+    "sk1",
+    "2skd-wrap",
+    "2skd-opaque",
+    "sig2",
+    "bundle-v2",
+    "sk2",
+    "2skd-wrap-v3",
+    "opaque2",
 ];
 
 /// The version every file carries; bumping a format means a new label, not a new number here.

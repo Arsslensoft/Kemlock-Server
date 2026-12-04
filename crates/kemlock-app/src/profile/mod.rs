@@ -21,6 +21,7 @@ mod devices;
 mod email;
 mod error;
 pub mod ports;
+mod resilience;
 mod ticket;
 mod view;
 
@@ -29,6 +30,7 @@ pub use devices::OtherDevices;
 pub use email::{ConfirmEmailChange, EmailChangeAsked, EmailChangeDone, EmailChanges};
 pub use error::ProfileError;
 pub use ports::ProfileRepo;
+pub use resilience::{RekeyOpaqueEpoch, RemovePassword, UpgradeMode, UpgradeModeInput};
 pub use ticket::PURPOSE_REGISTRATION;
 pub use view::{Profile, ProfileView};
 

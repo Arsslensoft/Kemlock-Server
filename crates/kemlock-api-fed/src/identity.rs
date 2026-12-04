@@ -4,10 +4,11 @@
 //! `"federation-identity"`:
 //!
 //! ```text
-//! u8(1) ‖ sig1 private key (64) ‖ u8(n) ‖ n × (kx1 private key (96) ‖ u64be(created at))
+//! u8(1 | 2) ‖ signing private key (64) ‖ u8(n) ‖ n × (kx1 private key (96) ‖ u64be(created at))
 //! ```
 //!
-//! newest KEM key first. The identity key changes only through a signed rotation or revocation
+//! where `1` is a legacy `sig1` identity key and `2` is a `sig2` (`ML-DSA-87 + Ed25519`) identity
+//! key; newest KEM key first. The identity key changes only through a signed rotation or revocation
 //! ([`rotate_identity`]; otherwise a new one means pairing again). The KEM
 //! key is replaced every 30 days; the old one stays while a descriptor that names it can still be
 //! valid, 37 days from its creation, so a peer that read the old descriptor can still open a
@@ -16,7 +17,11 @@
 
 use kemlock_app::ports::Zeroizing;
 use kemlock_crypto::seal::ServerSeal;
-use kemlock_crypto::{kx1, sig1};
+use kemlock_crypto::{
+    kx1,
+    sig::{self, SigSigningKey, SigSuite},
+    sig2,
+};
 use kemlock_domain::ServerId;
 use kemlock_federation::descriptor::{KEM_ROTATION_SECS, VALIDITY_SECS};
 use kemlock_federation::keyrecs::IdentityRotator;
@@ -93,14 +98,19 @@ fn has_aes_instructions() -> bool {
 }
 
 struct Stored {
-    signing: [u8; sig1::PRIVATE_KEY_LEN],
+    suite: SigSuite,
+    signing: [u8; sig::PRIVATE_KEY_LEN],
     /// Newest first.
     kems: Vec<([u8; kx1::PRIVATE_KEY_LEN], u64)>,
 }
 
 impl Stored {
     fn encode(&self) -> Vec<u8> {
-        let mut out = vec![1u8];
+        let version = match self.suite {
+            SigSuite::Sig1 => 1u8,
+            SigSuite::Sig2 => 2u8,
+        };
+        let mut out = vec![version];
         out.extend_from_slice(&self.signing);
         out.push(self.kems.len() as u8);
         for (private, created) in &self.kems {
@@ -112,10 +122,15 @@ impl Stored {
 
     fn decode(bytes: &[u8]) -> Result<Stored, IdentityError> {
         let (&version, rest) = bytes.split_first().ok_or(IdentityError::Corrupt)?;
-        if version != 1 || rest.len() < sig1::PRIVATE_KEY_LEN + 1 {
+        let suite = match version {
+            1 => SigSuite::Sig1,
+            2 => SigSuite::Sig2,
+            _ => return Err(IdentityError::Corrupt),
+        };
+        if rest.len() < sig::PRIVATE_KEY_LEN + 1 {
             return Err(IdentityError::Corrupt);
         }
-        let (signing, rest) = rest.split_at(sig1::PRIVATE_KEY_LEN);
+        let (signing, rest) = rest.split_at(sig::PRIVATE_KEY_LEN);
         let (&count, rest) = rest.split_first().ok_or(IdentityError::Corrupt)?;
         let entry = kx1::PRIVATE_KEY_LEN + 8;
         if count == 0 || rest.len() != usize::from(count) * entry {
@@ -129,9 +144,17 @@ impl Stored {
             created.copy_from_slice(&chunk[kx1::PRIVATE_KEY_LEN..]);
             kems.push((private, u64::from_be_bytes(created)));
         }
-        let mut key = [0u8; sig1::PRIVATE_KEY_LEN];
+        let mut key = [0u8; sig::PRIVATE_KEY_LEN];
         key.copy_from_slice(signing);
-        Ok(Stored { signing: key, kems })
+        Ok(Stored {
+            suite,
+            signing: key,
+            kems,
+        })
+    }
+
+    fn signing_key(&self) -> SigSigningKey {
+        SigSigningKey::from_bytes(self.suite, &self.signing)
     }
 }
 
@@ -186,7 +209,8 @@ pub fn load_or_create(
             changed = true;
             let (private, _) = kemlock_federation::crypto::kem_generate().map_err(crypto)?;
             Stored {
-                signing: *sig1::SigningKey::generate().as_bytes(),
+                suite: SigSuite::Sig2,
+                signing: *sig2::SigningKey::generate().as_bytes(),
                 kems: vec![(*private.as_bytes(), now)],
             }
         }
@@ -228,7 +252,7 @@ pub fn load_or_create(
         .map_err(crypto)?;
     advertising_identity(
         server,
-        sig1::SigningKey::from_bytes(&stored.signing),
+        stored.signing_key(),
         kems,
         DescriptorParams {
             suites: read_suites(folder).unwrap_or_else(|| params.suites.clone()),
@@ -252,8 +276,9 @@ pub fn rotate_identity(
     now: u64,
 ) -> Result<LocalIdentity, IdentityError> {
     let kem = KemPair::generate().map_err(crypto)?;
-    let signing = sig1::SigningKey::generate();
+    let signing = sig2::SigningKey::generate();
     let stored = Stored {
+        suite: SigSuite::Sig2,
         signing: *signing.as_bytes(),
         kems: vec![(*kem.private.as_bytes(), now)],
     };
@@ -264,7 +289,7 @@ pub fn rotate_identity(
     let d = &current.descriptor.descriptor;
     advertising_identity(
         current.server,
-        signing,
+        signing.into(),
         vec![kem],
         DescriptorParams {
             suites: current.suites(),
@@ -313,7 +338,7 @@ fn load_stored(folder: &Path, seal: &ServerSeal) -> Result<Stored, IdentityError
 
 fn same_identity(
     current: &LocalIdentity,
-    signing: sig1::SigningKey,
+    signing: SigSigningKey,
     kems: Vec<KemPair>,
     suites: Vec<Suite>,
     now: u64,
@@ -361,13 +386,7 @@ pub fn rotate_kem(
         .map(|(private, _)| KemPair::from_private(kx1::PrivateKey::from_bytes(private)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(crypto)?;
-    same_identity(
-        current,
-        sig1::SigningKey::from_bytes(&stored.signing),
-        kems,
-        current.suites(),
-        now,
-    )
+    same_identity(current, stored.signing_key(), kems, current.suites(), now)
 }
 
 /// Signs the descriptor of `current` afresh with `suites` and keeps them in [`SUITES_FILE_NAME`],
@@ -456,21 +475,20 @@ impl IdentityRotator for FileRotator {
 /// suites, so a peer that answers it too knows to ask.
 fn advertising_identity(
     server: ServerId,
-    signing: sig1::SigningKey,
+    signing: SigSigningKey,
     kems: Vec<KemPair>,
     params: DescriptorParams,
 ) -> Result<LocalIdentity, kemlock_federation::FedError> {
-    LocalIdentity::new_advertising(
-        server,
-        signing,
-        kems,
-        params,
-        &[
-            kemlock_federation::sendsync::SENDS_CAPABILITY,
-            kemlock_federation::writes::SIGNED_WRITES_CAPABILITY,
-            kemlock_federation::writes::PAST_BUNDLES_CAPABILITY,
-        ],
-    )
+    let mut extras = vec![
+        kemlock_federation::sendsync::SENDS_CAPABILITY,
+        kemlock_federation::writes::SIGNED_WRITES_CAPABILITY,
+        kemlock_federation::writes::PAST_BUNDLES_CAPABILITY,
+    ];
+    if signing.suite() == SigSuite::Sig2 {
+        extras.push(kemlock_federation::suite::SIG2_CAPABILITY);
+    }
+    extras.push(kemlock_federation::suite::SIG1_CAPABILITY);
+    LocalIdentity::new_advertising(server, signing, kems, params, &extras)
 }
 
 #[cfg(test)]
@@ -558,6 +576,38 @@ mod tests {
         ));
         assert!(Stored::decode(&[]).is_err());
         assert!(Stored::decode(&[2; 100]).is_err());
+        assert!(Stored::decode(&[3; 170]).is_err());
+    }
+
+    #[test]
+    fn legacy_v1_sig1_identity_loads_and_rotates_to_v2_sig2() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let seal = ServerSeal::new(&[7; 32]);
+        let server = ServerId::random();
+        let (kem_priv, _) = kemlock_federation::crypto::kem_generate().expect("kem");
+        let legacy = Stored {
+            suite: SigSuite::Sig1,
+            signing: [0x33; 64],
+            kems: vec![(*kem_priv.as_bytes(), NOW)],
+        };
+        let encoded = legacy.encode();
+        assert_eq!(encoded[0], 1);
+        let sealed = seal.try_seal(SEAL_PURPOSE, &encoded).expect("seal");
+        write_private(&dir.path().join(FILE_NAME), &sealed).expect("write");
+
+        let loaded = load_or_create(dir.path(), &seal, server, &params(), NOW + 1).expect("load");
+        assert_eq!(loaded.public.suite(), SigSuite::Sig1);
+
+        let rotated = rotate_identity(dir.path(), &seal, &loaded, NOW + 10).expect("rotate");
+        assert_eq!(rotated.public.suite(), SigSuite::Sig2);
+        assert!(
+            rotated
+                .descriptor
+                .descriptor
+                .suites
+                .iter()
+                .any(|s| s == "sig2")
+        );
     }
 
     #[test]

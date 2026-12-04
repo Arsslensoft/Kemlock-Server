@@ -35,6 +35,7 @@ pub(crate) mod item_tags;
 pub(crate) mod items;
 pub(crate) mod job_leases;
 pub(crate) mod live_nudges;
+pub(crate) mod opaque_epochs;
 pub(crate) mod passkeys;
 pub(crate) mod pending_erasures;
 pub(crate) mod policies;

@@ -42,6 +42,8 @@ export interface KdfDto {
 
 export interface PreloginResponse {
   kdf: KdfDto;
+  secretKeyVersion?: number;
+  opaqueEpoch?: number;
 }
 
 export interface MethodsResponse {
@@ -70,6 +72,7 @@ export interface RegisterFinishRequest {
   sealedPrivateKeys: string;
   wrappedRootKey: string;
   setupGrant?: string | null;
+  secretKeyVersion?: number;
 }
 export interface RegisterFinishResponse {
   userId: string;
@@ -124,6 +127,7 @@ export interface SignInResponse {
   tokens?: TokenResponse | null;
   challenge?: string | null;
   methods?: string[] | null;
+  rekeyOpaqueEpoch?: number | null;
 }
 
 export interface TwoFactorRequest {

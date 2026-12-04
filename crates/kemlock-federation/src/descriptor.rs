@@ -12,7 +12,10 @@ use crate::error::{FedError, Result};
 use crate::signed::Signed;
 use crate::suite::{self, Suite};
 use crate::wire::server_id;
-use kemlock_crypto::{kx1, sig1};
+use kemlock_crypto::{
+    kx1,
+    sig::{SigPublicKey, SignerKey},
+};
 use kemlock_domain::ServerId;
 
 /// The descriptor format version.
@@ -36,7 +39,7 @@ const MAX_OPERATOR_LEN: usize = 128;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Descriptor {
     pub server: ServerId,
-    pub identity_key: sig1::PublicKey,
+    pub identity_key: SigPublicKey,
     pub kem_key: kx1::PublicKey,
     /// Suite names, most preferred first. Unknown names are kept, so the signature still covers
     /// them and a downgrade through them is visible.
@@ -96,7 +99,7 @@ impl Descriptor {
         }
         Ok(Descriptor {
             server: server_id(f.fixed::<16>(1)?),
-            identity_key: sig1::PublicKey::from_bytes(f.bytes(2)?)
+            identity_key: SigPublicKey::from_any_bytes(f.bytes(2)?)
                 .map_err(|_| FedError::Malformed("the identity key has the wrong length"))?,
             kem_key: kx1::PublicKey::from_bytes(f.bytes(3)?)
                 .map_err(|_| FedError::Malformed("the KEM key has the wrong length"))?,
@@ -131,7 +134,7 @@ pub struct SignedDescriptor {
 
 impl SignedDescriptor {
     /// Signs `descriptor` with the server's identity key.
-    pub fn sign(descriptor: Descriptor, key: &sig1::SigningKey) -> Result<SignedDescriptor> {
+    pub fn sign<K: SignerKey>(descriptor: Descriptor, key: &K) -> Result<SignedDescriptor> {
         let envelope = Signed::sign(key, CONTEXT, descriptor.to_body())?;
         Ok(SignedDescriptor {
             descriptor,
@@ -157,7 +160,7 @@ impl SignedDescriptor {
     /// Checks the descriptor at `now` (unix seconds): the validity window, the signature under
     /// the descriptor's own identity key, and, when `pinned` is given, that this identity key is
     /// the pinned one. A different key is [`FedError::KeyMismatch`], carrying what was offered.
-    pub fn verify(&self, now: u64, pinned: Option<&sig1::PublicKey>) -> Result<()> {
+    pub fn verify(&self, now: u64, pinned: Option<&SigPublicKey>) -> Result<()> {
         let d = &self.descriptor;
         if let Some(pinned) = pinned
             && pinned != &d.identity_key
@@ -209,6 +212,7 @@ pub fn suite_names(suites: &[Suite]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kemlock_crypto::{sig1, sig2};
 
     fn sample(now: u64) -> (Descriptor, sig1::SigningKey) {
         let signing = sig1::SigningKey::from_bytes(&[1; 64]);
@@ -308,6 +312,26 @@ mod tests {
         ]);
         assert!(Descriptor::from_body(&short.encode()).is_err());
         let _ = key;
+    }
+
+    #[test]
+    fn sig2_descriptor_signs_parses_and_verifies() {
+        let signing = sig2::SigningKey::from_bytes(&[7; 64]);
+        let (_, kem_key) = crypto::kem_generate().expect("kem key");
+        let d = Descriptor {
+            server: ServerId::random(),
+            identity_key: crypto::sign_public(&signing).expect("identity key"),
+            kem_key,
+            suites: suite_names(&Suite::IMPLEMENTED),
+            addresses: vec!["https://a.example.org".to_owned()],
+            operator: "Example".to_owned(),
+            not_before: NOW,
+            not_after: NOW + VALIDITY_SECS,
+        };
+        let signed = SignedDescriptor::sign(d.clone(), &signing).expect("sign");
+        let parsed = SignedDescriptor::parse(&signed.to_bytes()).expect("parse");
+        assert_eq!(parsed.descriptor, d);
+        parsed.verify(NOW, Some(&d.identity_key)).expect("verify");
     }
 
     #[test]

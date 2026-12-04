@@ -84,6 +84,16 @@ pub const SEALED_KEY_LEN: usize = 1 + 1600 + 12 + 32 + 16;
 pub const FINGERPRINT_LEN: usize = 64;
 /// A `sig1` signature: ML-DSA-65 (3309) and Ed25519 (64).
 pub const CONFIRMATION_SIGNATURE_LEN: usize = 3309 + 64;
+/// A `sig2` signature: ML-DSA-87 (4627) and Ed25519 (64).
+pub const CONFIRMATION_SIGNATURE_V2_LEN: usize = 4627 + 64;
+
+/// Whether `len` is a valid `sig1` or `sig2` space signature length.
+pub const fn is_space_signature_len(len: usize) -> bool {
+    matches!(
+        len,
+        CONFIRMATION_SIGNATURE_LEN | CONFIRMATION_SIGNATURE_V2_LEN
+    )
+}
 /// The longest statement a confirmer may sign and the server keep.
 pub const MAX_STATEMENT_LEN: usize = 4096;
 /// The longest encrypted name kept.
@@ -565,13 +575,13 @@ pub fn check_sealed_name(value: &[u8]) -> Result<(), SpaceError> {
     }
 }
 
-/// A key box signature must be a 3,373-byte `sig1` signature.
+/// A key box signature must be a 3,373-byte `sig1` or 4,691-byte `sig2` signature.
 pub fn check_key_box_signature(signature: &[u8]) -> Result<(), SpaceError> {
-    if signature.len() == CONFIRMATION_SIGNATURE_LEN {
+    if is_space_signature_len(signature.len()) {
         Ok(())
     } else {
         Err(SpaceError::Invalid(
-            "a key box signature must be a 3,373-byte sig1 signature",
+            "a key box signature must be a 3,373-byte sig1 or 4,691-byte sig2 signature",
         ))
     }
 }
@@ -583,9 +593,9 @@ pub fn check_confirmation_parts(statement: &[u8], signature: &[u8]) -> Result<()
             "the confirmation statement must be 1 to 4096 bytes",
         ));
     }
-    if signature.len() != CONFIRMATION_SIGNATURE_LEN {
+    if !is_space_signature_len(signature.len()) {
         return Err(SpaceError::Invalid(
-            "the confirmation signature must be a 3,373-byte sig1 signature",
+            "the confirmation signature must be a 3,373-byte sig1 or 4,691-byte sig2 signature",
         ));
     }
     Ok(())

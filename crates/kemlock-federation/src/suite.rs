@@ -7,6 +7,11 @@
 use crate::crypto::Aead;
 use crate::error::{FedError, Result};
 
+/// Descriptor capability advertising support for `sig1` (`ML-DSA-65 + Ed25519`) server keys.
+pub const SIG1_CAPABILITY: &str = "sig1";
+/// Descriptor capability advertising support for `sig2` (`ML-DSA-87 + Ed25519`) server keys.
+pub const SIG2_CAPABILITY: &str = "sig2";
+
 /// A cipher suite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Suite {

@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-api-admin"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "axum",
  "kemlock-api-kem",
@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-api-bw"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3490,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-api-fed"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "axum",
  "hex",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-api-kem"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3535,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-app"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "futures-core",
@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-backup"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "age",
  "futures-util",
@@ -3580,7 +3580,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-blob"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3596,7 +3596,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-cli"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "kemlock-app",
  "kemlock-crypto",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-contract-tests"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3631,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-crypto"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -3655,13 +3655,14 @@ dependencies = [
  "sha3 0.12.0",
  "subtle",
  "unicode-normalization",
+ "voprf",
  "x25519-dalek 3.0.0",
  "zeroize",
 ]
 
 [[package]]
 name = "kemlock-domain"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3672,7 +3673,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-federation"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -3702,7 +3703,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-identity"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "axum",
  "hickory-resolver",
@@ -3718,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-import"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aes 0.9.4",
  "argon2 0.6.0",
@@ -3737,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-import-wasm"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -3751,7 +3752,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-loadgen"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "axum",
  "clap",
@@ -3767,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-notify"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -3792,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-server"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "age",
  "axum",
@@ -3832,7 +3833,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-store-sql"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "kemlock-app",
  "kemlock-crypto",
@@ -3852,7 +3853,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-vaultwarden"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "kemlock-domain",
  "serde_json",
@@ -3866,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-wasm"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
@@ -4962,9 +4963,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkcs1"

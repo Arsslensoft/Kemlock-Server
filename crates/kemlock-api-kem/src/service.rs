@@ -104,6 +104,22 @@ where
             post(A::<S, P, K>::handle_opaque_finish),
         )
         .route(
+            "/kem/v2/auth/register/start",
+            post(A::<S, P, K>::handle_opaque2_register_start),
+        )
+        .route(
+            "/kem/v2/auth/register/finish",
+            post(A::<S, P, K>::handle_opaque2_register_finish),
+        )
+        .route(
+            "/kem/v2/auth/login/start",
+            post(A::<S, P, K>::handle_opaque2_login_start),
+        )
+        .route(
+            "/kem/v2/auth/login/finish",
+            post(A::<S, P, K>::handle_opaque2_login_finish),
+        )
+        .route(
             "/kem/v1/auth/two-factor",
             post(A::<S, P, K>::handle_two_factor),
         )

@@ -62,6 +62,27 @@ mod mldsa {
             .verify(msg, sig)
             .map_err(invalid)
     }
+
+    pub(super) fn public87(seed: &[u8; MLDSA_SEED_LEN]) -> Result<Vec<u8>, Error> {
+        let pair = signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, seed)
+            .map_err(invalid)?;
+        Ok(pair.public_key().as_ref().to_vec())
+    }
+
+    pub(super) fn sign87(seed: &[u8; MLDSA_SEED_LEN], msg: &[u8]) -> Result<Vec<u8>, Error> {
+        let pair = signature::PqdsaKeyPair::from_seed(&signature::ML_DSA_87_SIGNING, seed)
+            .map_err(invalid)?;
+        let mut sig = vec![0u8; signature::ML_DSA_87_SIGNING.signature_len()];
+        let len = pair.sign(msg, &mut sig).map_err(invalid)?;
+        sig.truncate(len);
+        Ok(sig)
+    }
+
+    pub(super) fn verify87(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error> {
+        UnparsedPublicKey::new(&signature::ML_DSA_87, public)
+            .verify(msg, sig)
+            .map_err(invalid)
+    }
 }
 
 #[allow(dead_code)]
@@ -124,6 +145,11 @@ impl Backend for AwsLc {
 
     fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
         let key = hmac::Key::new(hmac::HMAC_SHA256, key);
+        fixed(hmac::sign(&key, data).as_ref())
+    }
+
+    fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64] {
+        let key = hmac::Key::new(hmac::HMAC_SHA512, key);
         fixed(hmac::sign(&key, data).as_ref())
     }
 
@@ -254,6 +280,18 @@ impl Backend for AwsLc {
 
     fn mldsa65_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error> {
         mldsa::verify(public, msg, sig)
+    }
+
+    fn mldsa87_public(seed: &[u8; MLDSA_SEED_LEN]) -> Result<Vec<u8>, Error> {
+        mldsa::public87(seed)
+    }
+
+    fn mldsa87_sign(seed: &[u8; MLDSA_SEED_LEN], msg: &[u8]) -> Result<Vec<u8>, Error> {
+        mldsa::sign87(seed, msg)
+    }
+
+    fn mldsa87_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<(), Error> {
+        mldsa::verify87(public, msg, sig)
     }
 
     fn p256_public(secret: &[u8; 32]) -> Result<[u8; 65], Error> {

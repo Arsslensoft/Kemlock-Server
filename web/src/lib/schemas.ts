@@ -34,6 +34,7 @@ export type EmailValues = z.infer<typeof emailSchema>;
 
 export const passwordSchema = z.object({
   password: z.string().min(1, 'error.required'),
+  secretKey: z.string().optional(),
 });
 export type PasswordValues = z.infer<typeof passwordSchema>;
 

@@ -19,6 +19,9 @@ pub enum AppError {
     SessionEnded(&'static str),
     #[error("forbidden")]
     Forbidden,
+    /// Browser web-vault sessions (`KemlockWeb`) are disabled for this server or account.
+    #[error("web vault access is disabled")]
+    WebVaultDisabled,
     /// An admin disabled the account (or it came from Vaultwarden disabled): no session, whatever
     /// the credentials.
     #[error("the account is disabled")]

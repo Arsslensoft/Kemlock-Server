@@ -8,6 +8,13 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Icon } from '@/ui/Icon';
 import type { SiteInfo } from '../itemLinks';
 import { cardDigits, detectBrand, formatStoredNumber, groupDigits } from '../forms/cardBrand';
+import { CryptoWarningNotices } from '../CryptoWarningNotices';
+import {
+  displayKeyAlgorithm,
+  warningsForCertificatePem,
+  warningsForPgpBase64,
+  warningsForSshKey,
+} from '../keyWarnings';
 import type { ItemData, VaultItem } from '../vault';
 import type { DownloadFile } from './files';
 import { FileDetail } from './FileDetails';
@@ -336,39 +343,44 @@ function useAsync<T>(make: () => Promise<T>, key: string): T | undefined {
 function SshDetail({ data }: { data: ItemData | null }) {
   const t = useT();
   const algorithm = text(data, 'algorithm');
+  const bits = typeof data?.['bits'] === 'number' ? data['bits'] : undefined;
   const pub = text(data, 'public');
   const priv = text(data, 'private');
   const info: SshInfo | undefined = useAsync(() => sshInfo(algorithm, pub), `${algorithm}:${pub}`);
+  const warnings = warningsForSshKey(algorithm, bits);
   return (
-    <Card id="h-ssh" title={t('detail.ssh.title')}>
-      {algorithm ? (
-        <Row label={t('detail.ssh.algorithm')}>
-          <div>{algorithm === 'ecdsa-p256' ? 'ECDSA P-256' : algorithm === 'ed25519' ? 'Ed25519' : algorithm}</div>
-        </Row>
-      ) : null}
-      {info ? (
-        <>
-          <Row
-            label={t('detail.ssh.public')}
-            copy={info.line}
-            copyLabel={t('detail.copy', { field: t('detail.ssh.public').toLowerCase() })}
-          >
-            <div className="mono wrap">{info.line}</div>
+    <div className="stack">
+      <CryptoWarningNotices warnings={warnings} />
+      <Card id="h-ssh" title={t('detail.ssh.title')}>
+        {algorithm ? (
+          <Row label={t('detail.ssh.algorithm')}>
+            <div>{displayKeyAlgorithm(algorithm, bits)}</div>
           </Row>
-          <Row label={t('detail.ssh.fingerprint')} copy={info.fingerprint}>
-            <div className="mono wrap">{info.fingerprint}</div>
-          </Row>
-        </>
-      ) : null}
-      {priv ? (
-        <>
-          <SecretRow label={t('detail.ssh.private')} value={priv} />
-          <div className="row">
-            <p className="grow muted">{t('detail.ssh.privateNote')}</p>
-          </div>
-        </>
-      ) : null}
-    </Card>
+        ) : null}
+        {info ? (
+          <>
+            <Row
+              label={t('detail.ssh.public')}
+              copy={info.line}
+              copyLabel={t('detail.copy', { field: t('detail.ssh.public').toLowerCase() })}
+            >
+              <div className="mono wrap">{info.line}</div>
+            </Row>
+            <Row label={t('detail.ssh.fingerprint')} copy={info.fingerprint}>
+              <div className="mono wrap">{info.fingerprint}</div>
+            </Row>
+          </>
+        ) : null}
+        {priv ? (
+          <>
+            <SecretRow label={t('detail.ssh.private')} value={priv} />
+            <div className="row">
+              <p className="grow muted">{t('detail.ssh.privateNote')}</p>
+            </div>
+          </>
+        ) : null}
+      </Card>
+    </div>
   );
 }
 
@@ -378,39 +390,48 @@ function PgpDetail({ data }: { data: ItemData | null }) {
   const priv = text(data, 'private');
   const source = pub || priv;
   const info: PgpInfo | undefined = useAsync(() => pgpInfo(source), source);
+  const warnings = warningsForPgpBase64(priv || pub);
   const protectedKey = data?.['protected'] === true;
   const armored = pub ? armor('PGP PUBLIC KEY BLOCK', pub) : '';
   return (
-    <Card id="h-pgp" title={t('detail.pgp.title')}>
-      {info?.fingerprint ? (
-        <Row label={t('detail.pgp.fingerprint')} copy={info.fingerprint}>
-          <div className="mono wrap">{info.fingerprint}</div>
+    <div className="stack">
+      <CryptoWarningNotices warnings={warnings} />
+      <Card id="h-pgp" title={t('detail.pgp.title')}>
+        {info?.algorithm ? (
+          <Row label={t('detail.ssh.algorithm')}>
+            <div>{info.algorithm}</div>
+          </Row>
+        ) : null}
+        {info?.fingerprint ? (
+          <Row label={t('detail.pgp.fingerprint')} copy={info.fingerprint}>
+            <div className="mono wrap">{info.fingerprint}</div>
+          </Row>
+        ) : null}
+        {info && info.userIds.length > 0 ? (
+          <Row label={t('detail.pgp.userIds')}>
+            {info.userIds.map((id) => (
+              <div key={id}>{id}</div>
+            ))}
+          </Row>
+        ) : null}
+        <Row label={t('detail.pgp.protected')}>
+          <div>{t(protectedKey ? 'detail.pgp.protectedYes' : 'detail.pgp.protectedNo')}</div>
         </Row>
-      ) : null}
-      {info && info.userIds.length > 0 ? (
-        <Row label={t('detail.pgp.userIds')}>
-          {info.userIds.map((id) => (
-            <div key={id}>{id}</div>
-          ))}
-        </Row>
-      ) : null}
-      <Row label={t('detail.pgp.protected')}>
-        <div>{t(protectedKey ? 'detail.pgp.protectedYes' : 'detail.pgp.protectedNo')}</div>
-      </Row>
-      {armored ? (
-        <Row
-          label={t('detail.pgp.public')}
-          copy={armored}
-          copyLabel={t('detail.copy', { field: t('detail.pgp.public').toLowerCase() })}
-        >
-          <pre className="pre">{armored}</pre>
-        </Row>
-      ) : (
-        <div className="row">
-          <p className="grow muted">{t('detail.pgp.noPublic')}</p>
-        </div>
-      )}
-    </Card>
+        {armored ? (
+          <Row
+            label={t('detail.pgp.public')}
+            copy={armored}
+            copyLabel={t('detail.copy', { field: t('detail.pgp.public').toLowerCase() })}
+          >
+            <pre className="pre">{armored}</pre>
+          </Row>
+        ) : (
+          <div className="row">
+            <p className="grow muted">{t('detail.pgp.noPublic')}</p>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -421,42 +442,46 @@ function CertificateDetail({ data }: { data: ItemData | null }) {
   const pem = text(data, 'certificate');
   const priv = text(data, 'private');
   const info: CertInfo | undefined = useAsync(() => certInfo(pem), pem);
+  const warnings = pem ? warningsForCertificatePem(pem) : [];
   return (
-    <Card id="h-cert" title={t('detail.certificate.title')}>
-      {info ? (
-        <>
-          <Row label={t('detail.certificate.subject')} copy={info.subject}>
-            <div className="wrap">{info.subject}</div>
-          </Row>
-          <Row label={t('detail.certificate.issuer')}>
-            <div className="wrap">{info.issuer}</div>
-          </Row>
-          {info.notBefore ? (
-            <Row label={t('detail.certificate.validFrom')}>
-              <div>{date(info.notBefore)}</div>
+    <div className="stack">
+      <CryptoWarningNotices warnings={warnings} />
+      <Card id="h-cert" title={t('detail.certificate.title')}>
+        {info ? (
+          <>
+            <Row label={t('detail.certificate.subject')} copy={info.subject}>
+              <div className="wrap">{info.subject}</div>
             </Row>
-          ) : null}
-          {info.notAfter ? (
-            <Row label={t('detail.certificate.validTo')}>
-              <div>{date(info.notAfter)}</div>
+            <Row label={t('detail.certificate.issuer')}>
+              <div className="wrap">{info.issuer}</div>
             </Row>
-          ) : null}
-          <Row label={t('detail.certificate.fingerprint')} copy={info.fingerprint}>
-            <div className="mono wrap">{info.fingerprint}</div>
+            {info.notBefore ? (
+              <Row label={t('detail.certificate.validFrom')}>
+                <div>{date(info.notBefore)}</div>
+              </Row>
+            ) : null}
+            {info.notAfter ? (
+              <Row label={t('detail.certificate.validTo')}>
+                <div>{date(info.notAfter)}</div>
+              </Row>
+            ) : null}
+            <Row label={t('detail.certificate.fingerprint')} copy={info.fingerprint}>
+              <div className="mono wrap">{info.fingerprint}</div>
+            </Row>
+          </>
+        ) : null}
+        {pem ? (
+          <Row label={t('detail.certificate.pem')} copy={pem}>
+            <pre className="pre">{pem}</pre>
           </Row>
-        </>
-      ) : null}
-      {pem ? (
-        <Row label={t('detail.certificate.pem')} copy={pem}>
-          <pre className="pre">{pem}</pre>
-        </Row>
-      ) : (
-        <div className="row">
-          <p className="grow muted">{t('detail.certificate.unreadable')}</p>
-        </div>
-      )}
-      {priv ? <SecretRow label={t('detail.ssh.private')} value={priv} /> : null}
-    </Card>
+        ) : (
+          <div className="row">
+            <p className="grow muted">{t('detail.certificate.unreadable')}</p>
+          </div>
+        )}
+        {priv ? <SecretRow label={t('detail.ssh.private')} value={priv} /> : null}
+      </Card>
+    </div>
   );
 }
 
@@ -500,6 +525,7 @@ function ContactDetail({ data }: { data: ItemData | null }) {
   const checked = text(data, 'checkedFingerprint');
   const armored = pub ? armor('PGP PUBLIC KEY BLOCK', pub) : '';
   const address = addressLines(data);
+  const warnings = pub ? warningsForPgpBase64(pub) : [];
   const person: [MessageId, string][] = [
     ['detail.identity.name', text(data, 'name')],
     ['detail.identity.company', text(data, 'company')],
@@ -507,7 +533,9 @@ function ContactDetail({ data }: { data: ItemData | null }) {
     ['detail.identity.phone', text(data, 'phone')],
   ];
   return (
-    <Card id="h-contact" title={t('detail.contact.title')}>
+    <div className="stack">
+      <CryptoWarningNotices warnings={warnings} />
+      <Card id="h-contact" title={t('detail.contact.title')}>
       {person
         .filter(([, value]) => value !== '')
         .map(([id, value]) => (
@@ -565,7 +593,8 @@ function ContactDetail({ data }: { data: ItemData | null }) {
           <pre className="pre">{armored}</pre>
         </Row>
       ) : null}
-    </Card>
+      </Card>
+    </div>
   );
 }
 

@@ -652,7 +652,13 @@ pub(crate) async fn register<S: BwStore>(
         ));
     }
     let admission = admit(app, &request.email, request.invite_token.as_deref()).await?;
-    if matches!(admission, Admission::Refused) {
+    if matches!(admission, Admission::Refused)
+        || app
+            .settings
+            .live
+            .as_ref()
+            .is_some_and(|live| !live.allow_compatible_signups())
+    {
         return Err(BwError::msg(REGISTRATION_REFUSED));
     }
     // Where the server verifies sign-ups, the token has to be the one mailed to the address: the

@@ -37,7 +37,7 @@ use crate::replicate::{FedStore, Replica};
 use crate::signed::Signed;
 use crate::wire::server_id;
 use kemlock_app::ports::StoreError;
-use kemlock_crypto::sig1;
+use kemlock_crypto::sig::{self, SigPublicKey, SignerKey};
 use kemlock_domain::ServerId;
 use std::future::{Future, ready};
 
@@ -139,7 +139,7 @@ impl KeyRecord {
             return Err(FedError::Malformed("unknown key record version"));
         }
         let key = f.bytes(3)?;
-        if key.len() != sig1::PUBLIC_KEY_LEN {
+        if !sig::is_public_key_len(key.len()) {
             return Err(FedError::Malformed("an identity key has the wrong length"));
         }
         let server = server_id(f.fixed::<16>(2)?);
@@ -166,7 +166,7 @@ impl KeyRecord {
     }
 
     /// Signs the record: a rotation with the old key, a revocation with the revoked key.
-    pub fn sign(&self, key: &sig1::SigningKey) -> Result<Signed> {
+    pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, self.context(), self.to_body())
     }
 }
@@ -387,8 +387,8 @@ pub fn fingerprint_of(key: &[u8]) -> String {
         })
 }
 
-fn public_key(bytes: &[u8]) -> Result<sig1::PublicKey> {
-    sig1::PublicKey::from_bytes(bytes)
+fn public_key(bytes: &[u8]) -> Result<SigPublicKey> {
+    SigPublicKey::from_any_bytes(bytes)
         .map_err(|_| FedError::Malformed("an identity key is not valid"))
 }
 
@@ -471,7 +471,7 @@ impl<S: FedStore> Replica<S> {
                 let new = SignedDescriptor::parse(new_descriptor)?;
                 if *old_key != held {
                     // Already applied: the held key is the one the record introduces.
-                    return if new.descriptor.identity_key.as_bytes().as_slice() == held.as_slice() {
+                    return if new.descriptor.identity_key.as_bytes() == held.as_slice() {
                         Ok(KeyRecordOutcome::Known)
                     } else {
                         Err(FedError::Refused(
@@ -488,7 +488,7 @@ impl<S: FedStore> Replica<S> {
                 // Self-signed by the new key, and valid now.
                 let new_key = new.descriptor.identity_key.clone();
                 new.verify(now, Some(&new_key))?;
-                if new.descriptor.identity_key.as_bytes().as_slice() == held.as_slice() {
+                if new.descriptor.identity_key.as_bytes() == held.as_slice() {
                     return Err(FedError::Refused("a rotation to the same key"));
                 }
                 // The old key signed it, and the old key may be stolen: a thief can make a new key

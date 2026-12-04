@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { login, renderInRouter } from '@/test/tools-fixtures';
+import { login, renderInRouter, vaultItem } from '@/test/tools-fixtures';
 import { analyse } from './analyse';
 import { HealthView } from './Health';
 
@@ -116,5 +116,25 @@ describe('HealthView', () => {
       <HealthView analysis={analysis()} hibpOn={false} onHibp={vi.fn()} onDealtWith={vi.fn()} />,
     );
     expect(screen.queryByText('Check your passwords against known breaches?')).not.toBeInTheDocument();
+  });
+
+  it('renders weakCrypto and notPostQuantum key issues with Replace it and Upgrade it links', async () => {
+    const weakKey = vaultItem('ssh-key', { name: 'Legacy RSA 2048', algorithm: 'rsa', bits: 2048 });
+    const edKey = vaultItem('ssh-key', { name: 'Laptop Ed25519', algorithm: 'ed25519' });
+    await renderInRouter(
+      <HealthView
+        analysis={analyse([weakKey, edKey], undefined, NOW)}
+        hibpOn={false}
+        onHibp={vi.fn()}
+        onDealtWith={vi.fn()}
+      />,
+    );
+    const tile = (label: string) => screen.getByText(label).closest('.stat') as HTMLElement;
+    expect(within(tile('Weak keys & certs')).getByText('1')).toBeInTheDocument();
+    expect(within(tile('Keys not post-quantum')).getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('Uses weak or deprecated cryptography (RSA 2048). Replace it with a post-quantum key.')).toBeInTheDocument();
+    expect(screen.getByText('Uses classical cryptography (Ed25519) that is not quantum-resistant.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Replace it' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Upgrade it' })).toBeInTheDocument();
   });
 });
