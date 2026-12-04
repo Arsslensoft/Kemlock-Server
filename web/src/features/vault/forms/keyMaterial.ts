@@ -72,10 +72,11 @@ export function pgpHalves(text: string): PgpHalves | undefined {
   return out.private === undefined && out.public === undefined ? undefined : out;
 }
 
-export type SshAlgorithm = 'ed25519' | 'ecdsa-p256';
+export type SshAlgorithm = 'mldsa44-ed25519' | 'ml-dsa-87' | 'ml-dsa-65' | 'ed25519' | 'ecdsa-p256' | 'rsa';
 
 export interface SshMaterial {
   algorithm: SshAlgorithm;
+  bits?: number;
   /** PKCS#8 DER, base64. */
   private: string;
   /** SPKI DER, base64. */
@@ -84,6 +85,10 @@ export interface SshMaterial {
 
 const ED25519_OID = [0x06, 0x03, 0x2b, 0x65, 0x70];
 const P256_OID = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+const RSA_OID = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+const MLDSA44_ED25519_OID = [0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06, 0x27];
+const MLDSA65_OID = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
+const MLDSA87_OID = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13];
 const SPKI_ED25519 = Uint8Array.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00]);
 const SPKI_P256 = Uint8Array.from([
   0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48,
@@ -108,10 +113,14 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-/** The algorithm a PKCS#8 DER names, for the two the web vault writes; undefined for any other. */
+/** The algorithm a PKCS#8 DER names; undefined for any other. */
 export function sshAlgorithmOf(der: Uint8Array): SshAlgorithm | undefined {
+  if (contains(der, MLDSA44_ED25519_OID)) return 'mldsa44-ed25519';
+  if (contains(der, MLDSA87_OID)) return 'ml-dsa-87';
+  if (contains(der, MLDSA65_OID)) return 'ml-dsa-65';
   if (contains(der, ED25519_OID)) return 'ed25519';
   if (contains(der, P256_OID)) return 'ecdsa-p256';
+  if (contains(der, RSA_OID)) return 'rsa';
   return undefined;
 }
 
@@ -121,6 +130,15 @@ export async function generateEd25519(): Promise<SshMaterial> {
   const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
   const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
   return { algorithm: 'ed25519', private: toB64(pkcs8), public: toB64(spki) };
+}
+
+export type GeneratableSshAlgorithm = 'mldsa44-ed25519' | 'ml-dsa-87' | 'ml-dsa-65' | 'ed25519';
+
+/** Generates a post-quantum or Ed25519 SSH key pair in the browser. */
+export async function generateSshKey(algorithm: GeneratableSshAlgorithm): Promise<SshMaterial> {
+  if (algorithm === 'ed25519') return generateEd25519();
+  const { generatePqSshKey } = await import('./pqCrypto');
+  return generatePqSshKey(algorithm);
 }
 
 /** Reads a pasted PKCS#8 private key (PEM, or bare base64); undefined when it is not one this reads. */
@@ -133,6 +151,74 @@ export async function readPastedSshKey(text: string): Promise<SshMaterial | unde
   const algorithm = sshAlgorithmOf(der);
   if (!algorithm) return undefined;
   try {
+    if (algorithm === 'mldsa44-ed25519' || algorithm === 'ml-dsa-87' || algorithm === 'ml-dsa-65') {
+      const { ML_DSA_44, ML_DSA_65, ML_DSA_87, mlDsaKeygen } = await import('./pqCrypto');
+      if (algorithm === 'mldsa44-ed25519') {
+        if (der.length < 64) return undefined;
+        const compositeSeed = der.slice(-64);
+        const ml = mlDsaKeygen(ML_DSA_44, compositeSeed.subarray(0, 32));
+        const edPkcs8 = concat(
+          Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]),
+          compositeSeed.subarray(32, 64),
+        );
+        const edKey = await crypto.subtle.importKey('pkcs8', edPkcs8 as Uint8Array<ArrayBuffer>, { name: 'Ed25519' }, true, ['sign']);
+        const edJwk = await crypto.subtle.exportKey('jwk', edKey);
+        if (!edJwk.x) return undefined;
+        const pub = concat(ml.publicKey, fromB64(edJwk.x));
+        const spki = concat(
+          Uint8Array.from([0x30, 0x82, 0x05, 0x51, 0x30, 0x0a, ...MLDSA44_ED25519_OID, 0x03, 0x82, 0x05, 0x41, 0x00]),
+          pub,
+        );
+        return { algorithm, private: toB64(der), public: toB64(spki) };
+      }
+      const params = algorithm === 'ml-dsa-87' ? ML_DSA_87 : ML_DSA_65;
+      // PKCS#8 seed form (ends in 32-byte seed) or both form (seed OCTET STRING at offset 26/28)
+      const seedIdx = der.findIndex((b, idx) => idx >= 18 && idx <= 32 && b === 0x04 && der[idx + 1] === 0x20);
+      const seed =
+        seedIdx !== -1
+          ? der.subarray(seedIdx + 2, seedIdx + 34)
+          : der.length >= 34 && der[der.length - 34] === 0x80 && der[der.length - 33] === 0x20
+            ? der.subarray(der.length - 32)
+            : undefined;
+      if (!seed || seed.length !== 32) return undefined;
+      const ml = mlDsaKeygen(params, seed);
+      const pubLen = ml.publicKey.length;
+      const bitLen = pubLen + 1;
+      const seqLen = 13 + 4 + bitLen;
+      const spki = concat(
+        Uint8Array.from([
+          0x30, 0x82, (seqLen >> 8) & 0xff, seqLen & 0xff,
+          0x30, 0x0b, ...params.oid,
+          0x03, 0x82, (bitLen >> 8) & 0xff, bitLen & 0xff, 0x00,
+        ]),
+        ml.publicKey,
+      );
+      return { algorithm, private: toB64(der), public: toB64(spki) };
+    }
+    if (algorithm === 'rsa') {
+      const key = await crypto.subtle.importKey(
+        'pkcs8',
+        der as Uint8Array<ArrayBuffer>,
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        true,
+        ['sign'],
+      );
+      const jwk = await crypto.subtle.exportKey('jwk', key);
+      if (!jwk.n || !jwk.e) return undefined;
+      const pubKey = await crypto.subtle.importKey(
+        'jwk',
+        { kty: 'RSA', n: jwk.n, e: jwk.e },
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        true,
+        ['verify'],
+      );
+      const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pubKey));
+      const nBytes = fromB64(jwk.n);
+      let first = 0;
+      while (first < nBytes.length && nBytes[first] === 0) first += 1;
+      const bits = first < nBytes.length ? (nBytes.length - first - 1) * 8 + (32 - Math.clz32(nBytes[first]!)) : 0;
+      return { algorithm, ...(bits > 0 ? { bits } : {}), private: toB64(der), public: toB64(spki) };
+    }
     const params = algorithm === 'ed25519' ? { name: 'Ed25519' } : { name: 'ECDSA', namedCurve: 'P-256' };
     const key = await crypto.subtle.importKey('pkcs8', der as Uint8Array<ArrayBuffer>, params, true, ['sign']);
     const jwk = await crypto.subtle.exportKey('jwk', key);
@@ -182,6 +268,14 @@ export function publicLength(algo: number, b: Uint8Array, at: number): number | 
       return 56;
     case 28:
       return 57;
+    case 30:
+      return 32 + 1952;
+    case 31:
+      return 57 + 2592;
+    case 35:
+      return 32 + 1184;
+    case 36:
+      return 56 + 1568;
     default:
       return undefined;
   }

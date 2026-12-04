@@ -1,38 +1,55 @@
-// A PGP key: pasted as ASCII armor (a private block, and a public block when there is one). The
-// halves are stored as the binary transferable keys, base64, exactly as given. An item that exists
-// changes only its name, notes and extras.
+// A PGP key: generated in the browser as a post-quantum RFC 9980 key (Category 5 ML-DSA-87+Ed448 /
+// ML-KEM-1024+X448 by default, or Category 3 ML-DSA-65+Ed25519 / ML-KEM-768+X25519), or pasted as
+// ASCII armor. An item that exists changes only its name, notes and extras.
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
+import { useMemo, useState } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
-import { CheckField, Field } from '@/ui/fields';
+import { Button } from '@/ui/Button';
+import { CheckField, Field, RadioCards } from '@/ui/fields';
+import { CryptoWarningNotices } from '../CryptoWarningNotices';
+import { warningsForPgpBase64 } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
 import { pgpHalves, pgpSecretProtected } from './keyMaterial';
 import { Actions, type FormProps, isPinned } from './parts';
+import type { WebPgpKeyType } from './pqCrypto';
+
+const pgpTypeSchema = z.enum(['pqCat5', 'pqStandard']);
 
 const base = {
   name: z.string().trim().min(1, 'error.required').max(200, 'error.tooLong'),
+  email: z.string().trim().max(200, 'error.tooLong'),
+  pgpType: pgpTypeSchema,
   note: z.string().max(10000, 'error.tooLong'),
   pinned: z.boolean(),
   armor: z.string().max(200000, 'error.tooLong'),
+  generatedPrivate: z.string(),
+  generatedPublic: z.string(),
   ...extrasShape,
 };
 
-export const pgpKeySchema = z.object(base).refine((v) => v.armor.trim() !== '', {
-  path: ['armor'],
-  message: 'error.required',
-});
+export const pgpKeySchema = z
+  .object(base)
+  .refine((v) => v.generatedPrivate !== '' || v.armor.trim() !== '', {
+    path: ['armor'],
+    message: 'error.required',
+  });
 export const pgpKeyEditSchema = z.object(base);
 export type PgpKeyValues = z.infer<typeof pgpKeySchema>;
 
 export function pgpKeyDefaults(item?: VaultItem): PgpKeyValues {
   return {
     name: item ? itemName(item) : '',
+    email: '',
+    pgpType: 'pqCat5',
     note: typeof item?.data?.['note'] === 'string' ? item.data['note'] : '',
     pinned: isPinned(item),
     armor: '',
+    generatedPrivate: '',
+    generatedPublic: '',
     ...extrasDefaults(item),
   };
 }
@@ -49,6 +66,16 @@ export function pgpKeyFields(values: PgpKeyValues, existing?: VaultItem): ItemDa
     ...extrasFields(values, existing),
   };
   if (existing) return fields;
+  if (values.generatedPrivate !== '') {
+    return {
+      ...fields,
+      kind: 'pgp',
+      algorithm: 'pgp',
+      private: values.generatedPrivate,
+      public: values.generatedPublic || undefined,
+      origin: 'generated',
+    };
+  }
   const halves = pgpHalves(values.armor);
   // A private half is what makes it a key of the vault; a public-only paste belongs to Contacts.
   if (!halves?.private) return undefined;
@@ -66,10 +93,50 @@ export function pgpKeyFields(values: PgpKeyValues, existing?: VaultItem): ItemDa
 
 export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, error, submitLabel }: FormProps<PgpKeyValues>) {
   const t = useT();
-  const { control, handleSubmit, setError } = useForm<PgpKeyValues>({
+  const { control, getValues, handleSubmit, setValue, setError, clearErrors } = useForm<PgpKeyValues>({
     resolver: zodResolver(editing ? pgpKeyEditSchema : pgpKeySchema),
     defaultValues: initial,
   });
+  const [busy, setBusy] = useState(false);
+  const [unsupported, setUnsupported] = useState(false);
+  const armor = useWatch({ control, name: 'armor' });
+  const pgpType = useWatch({ control, name: 'pgpType' }) as WebPgpKeyType;
+  const generated = useWatch({ control, name: 'generatedPrivate' }) !== '';
+
+  const pastedWarnings = useMemo(() => {
+    if (generated || armor.trim() === '') return [];
+    const halves = pgpHalves(armor);
+    return halves?.private ? warningsForPgpBase64(halves.private) : [];
+  }, [armor, generated]);
+
+  async function generate() {
+    const values = getValues();
+    const userName = values.name.trim();
+    const email = values.email.trim();
+    if (!userName) {
+      setError('name', { message: 'error.required' });
+      return;
+    }
+    if (!email || !z.email().safeParse(email).success) {
+      setError('email', { message: 'error.email' });
+      return;
+    }
+    clearErrors(['name', 'email', 'armor']);
+    setBusy(true);
+    setUnsupported(false);
+    try {
+      const { generatePqPgpKey } = await import('./pqCrypto');
+      const made = await generatePqPgpKey({ name: userName, email, type: pgpType, expiresInYears: 2 });
+      setValue('generatedPrivate', made.private);
+      setValue('generatedPublic', made.public);
+      setValue('armor', '');
+    } catch {
+      setUnsupported(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <form
       className="stack form-wide"
@@ -88,16 +155,49 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
         {editing ? (
           <p className="hint">{t('keys.halvesFixed')}</p>
         ) : (
-          <Field
-            control={control}
-            name="armor"
-            label={t('keys.pgp.armor')}
-            hint={t('keys.pgp.armorHint')}
-            multiline
-            mono
-            autoComplete="off"
-            placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"
-          />
+          <>
+            <Field control={control} name="email" label={t('keys.pgp.email')} type="email" placeholder="ada@example.org" />
+            <RadioCards
+              control={control}
+              name="pgpType"
+              legend={t('keys.ssh.algorithm')}
+              options={[
+                {
+                  value: 'pqCat5',
+                  title: t('keys.pgp.alg.pqCat5'),
+                  hint: t('keys.pgp.alg.pqCat5Hint'),
+                },
+                {
+                  value: 'pqStandard',
+                  title: t('keys.pgp.alg.pqStandard'),
+                  hint: t('keys.pgp.alg.pqStandardHint'),
+                },
+              ]}
+            />
+            <div className="gen-row">
+              <Button onPress={() => void generate()} isDisabled={busy}>
+                {t('keys.pgp.generate')}
+              </Button>
+              <span className="hint">{t('itemForm.ssh.orPaste')}</span>
+            </div>
+            {generated ? <p className="hint">{t('keys.pgp.generated')}</p> : null}
+            {unsupported ? <p className="error">{t('keys.ssh.error.unsupported')}</p> : null}
+            {generated ? null : (
+              <>
+                <Field
+                  control={control}
+                  name="armor"
+                  label={t('keys.pgp.armor')}
+                  hint={t('keys.pgp.armorHint')}
+                  multiline
+                  mono
+                  autoComplete="off"
+                  placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"
+                />
+                <CryptoWarningNotices warnings={pastedWarnings} />
+              </>
+            )}
+          </>
         )}
       </section>
       <ExtrasSections control={control} kind="pgp-key" />
@@ -110,7 +210,7 @@ export function PgpKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
           {t('newItem.favorite')}
         </CheckField>
       </section>
-      <Actions control={control} pending={pending} onCancel={onCancel} submitLabel={submitLabel} error={error} />
+      <Actions control={control} pending={pending || busy} onCancel={onCancel} submitLabel={submitLabel} error={error} />
     </form>
   );
 }

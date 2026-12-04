@@ -87,4 +87,26 @@ describe('analyse', () => {
     expect(issueId('reused', ['b', 'a'])).toBe(issueId('reused', ['a', 'b']));
     expect(issueId('weak', ['a'])).not.toBe(issueId('exposed', ['a']));
   });
+
+  it('flags weak keys as weakCrypto and classical keys as notPostQuantum while accepting PQ keys', () => {
+    const rsaWeak = vaultItem('ssh-key', { name: 'Old Bastion', algorithm: 'rsa', bits: 2048 });
+    const edClassical = vaultItem('ssh-key', { name: 'Laptop Ed25519', algorithm: 'ed25519' });
+    const pqSsh = vaultItem('ssh-key', { name: 'Prod PQ SSH', algorithm: 'mldsa44-ed25519' });
+    const { issues } = analyse([rsaWeak, edClassical, pqSsh], undefined, NOW);
+
+    expect(issues.find((i) => i.kind === 'weakCrypto')).toMatchObject({
+      title: 'Old Bastion',
+      severity: 'bad',
+      itemIds: [rsaWeak.id],
+      detail: { id: 'health.weakCrypto.detail', values: { detail: 'RSA 2048' } },
+    });
+    expect(issues.find((i) => i.kind === 'notPostQuantum')).toMatchObject({
+      title: 'Laptop Ed25519',
+      severity: 'warn',
+      itemIds: [edClassical.id],
+      detail: { id: 'health.notPostQuantum.detail', values: { detail: 'Ed25519' } },
+    });
+    expect(issues.some((i) => i.itemIds.includes(pqSsh.id))).toBe(false);
+    expect(countByKind(issues)).toMatchObject({ weakCrypto: 1, notPostQuantum: 1 });
+  });
 });
