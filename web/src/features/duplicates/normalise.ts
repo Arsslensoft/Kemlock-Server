@@ -174,7 +174,7 @@ export function normaliseContentHash(text: string): string {
   return /^[0-9a-fA-F]{64}$/.test(trimmed) ? trimmed.toLowerCase() : '';
 }
 
-/** Backup codes: trimmed, duplicates dropped, sorted by code point. */
+/** Recovery codes: trimmed, duplicates dropped, sorted by code point. */
 export function normaliseCodes(codes: string[]): string[] {
   const unique = new Set(codes.map(trimUnicode).filter((code) => code !== ''));
   return [...unique].sort((a, b) => {

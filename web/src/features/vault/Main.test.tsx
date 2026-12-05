@@ -59,7 +59,7 @@ describe('All items', () => {
       'Notes',
       'Files',
       'MFA codes',
-      'Backup codes',
+      'Recovery codes',
       'Passkeys',
       'Cards',
       'Identities',
@@ -83,7 +83,7 @@ describe('All items', () => {
     await renderInRouter(<ItemListView {...props({ onKind })} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'MFA codes' }));
-    await user.click(screen.getByRole('button', { name: 'Backup codes' }));
+    await user.click(screen.getByRole('button', { name: 'Recovery codes' }));
     await user.click(screen.getByRole('button', { name: 'Files' }));
     expect(onKind.mock.calls.map(([kind]) => kind)).toEqual(['otp', 'backup-codes', 'file']);
   });
@@ -149,7 +149,7 @@ describe('a page for one type', () => {
     ['note', 'Notes', 'Free text, kept encrypted like everything else.'],
     ['file', 'Files', 'Documents, photos and other files, encrypted before upload.'],
     ['otp', 'MFA codes', 'Codes for two-step sign-in, made right here.'],
-    ['backup-codes', 'Backup codes', 'One-time codes that get you in when you lose your second step.'],
+    ['backup-codes', 'Recovery codes', 'One-time codes that get you in when you lose your second step.'],
     ['ssh-key', 'SSH keys', 'Keys for signing in to servers.'],
     ['pgp-key', 'PGP keys', 'Keys for encrypting and signing email and files.'],
   ])('%s has its own title and gray line', async (kind, title, subtitle) => {

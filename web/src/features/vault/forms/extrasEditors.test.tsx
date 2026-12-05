@@ -220,7 +220,7 @@ describe('the linked items card', () => {
     await user.clear(within(picker).getByRole('searchbox', { name: 'Search your items' }));
     await user.click(within(picker).getByRole('button', { name: /GitHub recovery codes/ }));
     expect(seen).toHaveBeenLastCalledWith([B, C]);
-    expect(screen.getByRole('button', { name: 'Unlink GitHub recovery codes (Backup codes)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unlink GitHub recovery codes (Recovery codes)' })).toBeInTheDocument();
     // The picker closed.
     expect(screen.queryByRole('dialog', { name: 'Link an item' })).not.toBeInTheDocument();
   });

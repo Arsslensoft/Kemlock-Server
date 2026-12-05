@@ -139,7 +139,7 @@ describe('adding a field', () => {
       'Logins',
       'Notes',
       'MFA codes',
-      'Backup codes',
+      'Recovery codes',
       'Cards',
       'Identities',
       'Contacts',

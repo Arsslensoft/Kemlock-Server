@@ -274,7 +274,7 @@ describe('every kind renders', () => {
     ['note', 'Text', { name: 'GitHub', text: 'hello' }],
     ['file', 'File', { name: 'GitHub', file: { name: 'a.pdf', size: 10, key: 'k', kemlockFile: 'f' } }],
     ['otp', 'MFA code', { name: 'GitHub', secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' }],
-    ['backup-codes', 'Backup codes', { name: 'GitHub', codes: [{ code: 'aaaa' }] }],
+    ['backup-codes', 'Recovery codes', { name: 'GitHub', codes: [{ code: 'aaaa' }] }],
     ['passkey', 'Passkey', { name: 'GitHub', rpId: 'github.com' }],
     ['card', 'Card', { name: 'GitHub', number: '4111111111111111' }],
     ['identity', 'Identity', { name: 'GitHub', givenName: 'Ada' }],
@@ -394,7 +394,7 @@ describe('the websites', () => {
 
   it('gives backup codes their own websites, with no note about a login', () => {
     show(make('backup-codes', { name: 'Recovery', codes: [{ code: 'aaaa' }], urls: ['https://own.example'] }));
-    const card = screen.getByRole('region', { name: 'Backup codes' });
+    const card = screen.getByRole('region', { name: 'Recovery codes' });
     expect(within(card).getByRole('link', { name: 'own.example' })).toBeInTheDocument();
     expect(card).not.toHaveTextContent('From the linked login');
   });

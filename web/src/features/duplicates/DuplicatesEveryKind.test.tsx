@@ -141,7 +141,7 @@ describe('the chips and the reason of every kind', () => {
       'Notes',
       'Files',
       'MFA codes',
-      'Backup codes',
+      'Recovery codes',
       'Passkeys',
       'Cards',
       'Identities',
@@ -161,7 +161,7 @@ describe('the chips and the reason of every kind', () => {
       ['Notes', 'Same note text'],
       ['Files', 'Same file contents'],
       ['MFA codes', 'Same code secret'],
-      ['Backup codes', 'Same codes'],
+      ['Recovery codes', 'Same codes'],
       ['Passkeys', 'Same passkey'],
       ['Cards', 'Same card number and expiry'],
       ['Identities', 'Same document number'],
@@ -182,7 +182,7 @@ describe('the chips and the reason of every kind', () => {
   it('names a copy by its vault and the details of its kind', async () => {
     await renderInRouter(<View groups={everyKind()} initial="card" />);
     expect(screen.getAllByText(/Your vault · ending 1111 · expires 05\/29/)).toHaveLength(2);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Backup codes' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Recovery codes' }));
     expect(screen.getAllByText(/Your vault · 2 codes, 1 unused/).length).toBeGreaterThan(0);
   });
 

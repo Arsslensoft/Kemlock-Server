@@ -62,9 +62,9 @@ test('every kind of item has its own form', async ({ page }) => {
   await expect(page.getByText(/From the linked login/)).toBeVisible();
   await save(page, 'Forms GitHub code');
 
-  // Backup codes.
-  await openNew(page, 'Backup codes');
-  await expect(page.getByRole('heading', { name: 'New backup codes' })).toBeVisible();
+  // Recovery codes.
+  await openNew(page, 'Recovery codes');
+  await expect(page.getByRole('heading', { name: 'New recovery codes' })).toBeVisible();
   await page.getByLabel('Name', { exact: true }).fill('Forms GitHub recovery codes');
   await page.getByLabel('Website', { exact: true }).fill('github.com');
   await page.getByLabel('Service', { exact: true }).fill('GitHub');
