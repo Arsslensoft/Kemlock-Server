@@ -38,7 +38,6 @@ pub(crate) mod revoked_families;
 pub(crate) mod rotation_previous_keys;
 pub(crate) mod rotation_staged_items;
 pub(crate) mod second_step_attempts;
-pub(crate) mod secret_tries;
 pub(crate) mod sends;
 pub(crate) mod server_meta;
 pub(crate) mod settings;

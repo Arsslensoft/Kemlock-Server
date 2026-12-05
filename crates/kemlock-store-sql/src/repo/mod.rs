@@ -32,7 +32,6 @@ mod recovery_kits;
 mod resilience;
 mod rotation;
 mod second_step_attempts;
-mod secret_tries;
 mod sends;
 mod space_chain;
 mod space_recovery;

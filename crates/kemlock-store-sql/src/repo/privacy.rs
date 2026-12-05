@@ -31,7 +31,7 @@ use crate::tables::space_tables::{
 };
 use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
-use crate::tables::{auth_requests, device_key_copies, devices, emergency_access, secret_tries};
+use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
 use crate::tables::{dedup_owners, item_tags};
 use crate::tables::{
     refresh_tokens, second_step_attempts, step_up_attempts, two_factor, two_factor_recovery, users,
@@ -700,11 +700,6 @@ async fn erase_in(
         .store()?;
     step_up_attempts::Entity::delete_many()
         .filter(step_up_attempts::Column::UserId.eq(uid))
-        .exec(txn)
-        .await
-        .store()?;
-    secret_tries::Entity::delete_many()
-        .filter(secret_tries::Column::UserId.eq(uid))
         .exec(txn)
         .await
         .store()?;

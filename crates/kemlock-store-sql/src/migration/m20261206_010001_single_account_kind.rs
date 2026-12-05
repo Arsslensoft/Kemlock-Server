@@ -2,19 +2,21 @@
 //! protocols used (hard cut: no upgrade window).
 //!
 //! - Accounts whose `users.mode` is `compatible` are deleted, with their data: personal items and
-//!   what hangs on them, memberships, and the spaces that are left with no owner. Rows that
-//!   cascade from `users` (devices, tokens, second steps, passkeys, sends, ...) go with the user.
-//!   Files in the blob store that these rows named are not touched; they are orphans a clean-up
-//!   of the data folder can remove.
-//! - Devices of the Bitwarden apps, their refresh tokens, items of the Bitwarden cipher format and
-//!   the queued outside changes that came from the Bitwarden routes are deleted for everyone.
+//!   what hangs on them, memberships. Rows that cascade from `users` (devices, tokens, second
+//!   steps, passkeys, sends, ...) go with the user. Files in the blob store that these rows named
+//!   are not touched; they are orphans a clean-up of the data folder can remove.
+//! - A space that had one of those accounts as its only owner who accepted keeps going: its
+//!   longest-standing confirmed admin (or else its longest-standing confirmed member, or any
+//!   other confirmed one) becomes the owner. A space with no confirmed member left is deleted, with everything in it.
+//! - Devices of the Bitwarden apps, their refresh tokens, the pending device approvals of those
+//!   devices, items of the Bitwarden cipher format (and the versions of them held beside an item)
+//!   are deleted for everyone. The queued outside changes that came from the Bitwarden routes are
+//!   kept, as changes a server admin asked for.
 //! - File Sends in the `opaque` layout (written by Bitwarden apps) are deleted.
 //! - `users.mode` and `refresh_tokens.api` are dropped. The tables `bw_accounts`,
-//!   `bw_account_extras`, `bw_attachments`, `bw_devices`, `bw_docs`, `bw_user_key_ids`, `vw_rows`,
-//!   `vw_import_ids`, `device_api_use` and `two_step_versions` are dropped, with the index on
-//!   `events (action, at)` that served the Bitwarden event lists.
-//! - `bw_tries` becomes `secret_tries`, under a name of its own (its windows last minutes, so no
-//!   row is copied).
+//!   `bw_account_extras`, `bw_attachments`, `bw_devices`, `bw_docs`, `bw_user_key_ids`, `bw_tries`,
+//!   `vw_rows`, `vw_import_ids`, `device_api_use` and `two_step_versions` are dropped. The index on
+//!   `events (action, at)` stays: the admin console's event filter uses it.
 //! - Settings that no longer exist are deleted, and a saved `unchained` choice for outside changes
 //!   to chained spaces (it hid spaces from the Bitwarden apps) becomes `queue`.
 //!
@@ -85,14 +87,16 @@ const SPACE_TABLES: [&str; 8] = [
     "space_policy_settings",
 ];
 
-/// Tables dropped, children first.
-const DROPPED_TABLES: [&str; 10] = [
+/// Tables dropped. Each refers only to `users` or `devices`, which stay, so the order doesn't
+/// matter.
+const DROPPED_TABLES: [&str; 11] = [
     "bw_accounts",
     "bw_account_extras",
     "bw_attachments",
     "bw_devices",
     "bw_docs",
     "bw_user_key_ids",
+    "bw_tries",
     "vw_rows",
     "vw_import_ids",
     "device_api_use",
@@ -100,7 +104,7 @@ const DROPPED_TABLES: [&str; 10] = [
 ];
 
 /// Saved settings (`setting.<name>`) of features that are gone.
-const DROPPED_SETTINGS: [&str; 8] = [
+const DROPPED_SETTINGS: [&str; 10] = [
     "setting.allow_compatible_signups",
     "setting.allow_bitwarden_password_grant",
     "setting.bw_invites_auto_accept",
@@ -109,6 +113,9 @@ const DROPPED_SETTINGS: [&str; 8] = [
     "setting.push_installation_key",
     "setting.push_relay_uri",
     "setting.push_identity_uri",
+    "setting.trash_days",
+    // Whether the old token key was replaced once; the key is gone, so is the note.
+    "bw_token_key_rotated",
 ];
 
 fn custom(error: impl std::fmt::Debug) -> DbErr {
@@ -334,12 +341,63 @@ async fn delete_compatible_accounts(manager: &SchemaManager<'_>) -> Result<(), D
         if has_owner(manager, space).await? {
             continue;
         }
+        if promote_owner(manager, space).await? {
+            continue;
+        }
         delete_space(manager, space).await?;
     }
     Ok(())
 }
 
-/// Whether the space still has an owner who accepted.
+/// Makes the space's longest-standing confirmed admin, or else its longest-standing confirmed
+/// member, its owner. False when no member is confirmed.
+async fn promote_owner(manager: &SchemaManager<'_>, space: Uuid) -> Result<bool, DbErr> {
+    let rows = manager
+        .get_connection()
+        .query_all(
+            &Query::select()
+                .columns([col("user_id"), col("role")])
+                .from(col("members"))
+                .and_where(Expr::col(col("space_id")).eq(space))
+                .and_where(Expr::col(col("state")).eq("confirmed"))
+                .order_by(col("confirmed_at"), Order::Asc)
+                .order_by(col("invited_at"), Order::Asc)
+                .order_by(col("user_id"), Order::Asc)
+                .to_owned(),
+        )
+        .await?;
+    let mut admin: Option<Uuid> = None;
+    let mut member: Option<Uuid> = None;
+    let mut other: Option<Uuid> = None;
+    for row in rows {
+        let user: Uuid = row.try_get("", "user_id").map_err(custom)?;
+        let role: String = row.try_get("", "role").map_err(custom)?;
+        if role == "admin" {
+            admin.get_or_insert(user);
+        } else if role == "member" {
+            member.get_or_insert(user);
+        } else if role != "owner" {
+            other.get_or_insert(user);
+        }
+    }
+    let Some(user) = admin.or(member).or(other) else {
+        return Ok(false);
+    };
+    manager
+        .exec_stmt(
+            Query::update()
+                .table(col("members"))
+                .value(col("role"), "owner")
+                .value(col("custom_permissions"), 0_i64)
+                .and_where(Expr::col(col("space_id")).eq(space))
+                .and_where(Expr::col(col("user_id")).eq(user))
+                .to_owned(),
+        )
+        .await?;
+    Ok(true)
+}
+
+/// Whether the space still has an owner who accepted (or was confirmed).
 async fn has_owner(manager: &SchemaManager<'_>, space: Uuid) -> Result<bool, DbErr> {
     if !manager.has_table("spaces").await? || !manager.has_table("members").await? {
         return Ok(true);
@@ -439,6 +497,23 @@ async fn delete_cipher_items(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 
+/// Queued changes from the Bitwarden routes become changes of a server admin (`admin`).
+async fn retag_pending_changes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    if !manager.has_table("space_pending_changes").await? {
+        return Ok(());
+    }
+    manager
+        .exec_stmt(
+            Query::update()
+                .table(col("space_pending_changes"))
+                .value(col("source"), "admin")
+                .value(col("via"), "server admin")
+                .and_where(Expr::col(col("source")).eq("bitwarden"))
+                .to_owned(),
+        )
+        .await
+}
+
 async fn clean_settings(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     if !manager.has_table("settings").await? {
         return Ok(());
@@ -458,42 +533,12 @@ async fn clean_settings(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .await
 }
 
-/// `bw_tries` under its new name. The table is made again and the old one dropped: a window of
-/// tries lasts minutes, so nothing is copied.
-async fn rename_tries(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager
-        .create_table(
-            Table::create()
-                .table("secret_tries")
-                .if_not_exists()
-                .col(c::uuid("user_id"))
-                .col(c::string_len("kind", 24))
-                .col(c::big_integer("tries"))
-                .col(c::big_integer("window_start"))
-                .primary_key(Index::create().col("user_id").col("kind"))
-                .foreign_key(
-                    ForeignKey::create()
-                        .name("fk_secret_tries_user_id")
-                        .from("secret_tries", "user_id")
-                        .to("users", "id")
-                        .on_delete(ForeignKeyAction::Cascade),
-                )
-                .to_owned(),
-        )
-        .await?;
-    if manager.has_table("bw_tries").await? {
-        manager
-            .drop_table(Table::drop().table("bw_tries").if_exists().to_owned())
-            .await?;
-    }
-    Ok(())
-}
-
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         delete_compatible_accounts(manager).await?;
         delete_cipher_items(manager).await?;
+        delete_where(manager, "item_siblings", "format", "bw").await?;
 
         // Devices of the Bitwarden apps, and the tokens they hold.
         if manager.has_table("devices").await? {
@@ -502,14 +547,15 @@ impl MigrationTrait for Migration {
         if manager.has_column("refresh_tokens", "api").await? {
             delete_where(manager, "refresh_tokens", "api", 2_i16).await?;
         }
-        // Changes that came from the Bitwarden routes.
-        delete_where(manager, "space_pending_changes", "source", "bitwarden").await?;
+        // Pending device approvals of those devices.
+        delete_where(manager, "auth_requests", "device_kind", "bitwarden").await?;
+        // Changes that came from the Bitwarden routes stay queued for an Admin's app to sign, as
+        // changes a server admin asked for.
+        retag_pending_changes(manager).await?;
         // File Sends whose bytes Kemlock does not check (the `opaque` layout only Bitwarden apps
         // wrote). The files they named are orphans, like the others above.
         delete_where(manager, "sends", "file_format", "opaque").await?;
         clean_settings(manager).await?;
-
-        rename_tries(manager).await?;
 
         if manager.has_column("users", "mode").await? {
             manager
@@ -534,16 +580,6 @@ impl MigrationTrait for Migration {
         for table in DROPPED_TABLES {
             manager
                 .drop_table(Table::drop().table(col(table)).if_exists().to_owned())
-                .await?;
-        }
-        if manager.has_index("events", "idx_events_action_at").await? {
-            manager
-                .drop_index(
-                    Index::drop()
-                        .name("idx_events_action_at")
-                        .table("events")
-                        .to_owned(),
-                )
                 .await?;
         }
         Ok(())

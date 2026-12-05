@@ -45,7 +45,7 @@ use crate::tables::{
     emergency_access, events, federation, federation_insight, federation_keys, federation_logs,
     federation_wiring, item_tags, items, opaque_epochs, passkeys, pending_erasures, policies,
     push_tokens, recovery_kits, refresh_tokens, revoked_families, rotation_previous_keys,
-    rotation_staged_items, second_step_attempts, secret_tries, sends, server_meta, settings,
+    rotation_staged_items, second_step_attempts, sends, server_meta, settings,
     sign_in_log, signed_manifests, signed_writes, step_up_attempts, sync_horizon, two_factor,
     two_factor_recovery, users, webauthn_challenges,
 };
@@ -189,7 +189,6 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         email_changes::Entity,
         email_confirmations::Entity,
         webauthn_challenges::Entity,
-        secret_tries::Entity,
         auth_requests::Entity,
         device_key_copies::Entity,
         emergency_access::Entity,

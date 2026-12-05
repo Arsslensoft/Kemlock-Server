@@ -1,9 +1,6 @@
 //! The services the second steps call out to, and the settings that switch them on.
 
 use crate::notices::Notices;
-use crate::ports::StoreError;
-use kemlock_domain::UserId;
-use std::future::Future;
 
 /// The settings of the second steps.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,27 +83,3 @@ impl Default for TwoStepSettings {
     }
 }
 
-/// Tries made at one secret of one account (a second-step code, a request for an emailed code),
-/// counted in a window and kept in the database, so a guess can't be made at the speed of the
-/// network by many addresses, and a restart doesn't give the tries back. A caller counts a try
-/// before it checks the secret, so tries that arrive together are each counted.
-pub trait TryRepo: Send + Sync {
-    /// Counts one try of `kind` for `user` at `now` (Unix seconds) and returns how many tries the
-    /// window holds, this one included. A window begins at its first try and ends `window_secs`
-    /// seconds later; the first try after that begins a new one. `NotFound` when there is no such
-    /// user.
-    fn count_try(
-        &self,
-        user: UserId,
-        kind: &str,
-        now: i64,
-        window_secs: i64,
-    ) -> impl Future<Output = Result<u32, StoreError>> + Send;
-
-    /// Forgets the tries of `kind` for `user`, as a right answer does.
-    fn forget_tries(
-        &self,
-        user: UserId,
-        kind: &str,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send;
-}
