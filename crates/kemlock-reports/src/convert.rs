@@ -230,11 +230,13 @@ fn json_text(text: &str) -> String {
     Value::from(text).to_string()
 }
 
+#[cfg(test)]
 fn text_field(map: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
     map.get(key)?.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 /// Core's `BreachesFile.fromJson`: a processed breaches file, strictly.
+#[cfg(test)]
 pub(crate) fn parse_breaches(bytes: &[u8]) -> Option<BreachesFile> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
     let map = value.as_object()?;
@@ -329,6 +331,7 @@ impl SitesFile {
 }
 
 /// Core's `SitesFile.fromJson`: a processed sites file, strictly.
+#[cfg(test)]
 pub(crate) fn parse_sites(bytes: &[u8]) -> Option<SitesFile> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
     let map = value.as_object()?;
