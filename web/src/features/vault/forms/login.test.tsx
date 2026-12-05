@@ -203,6 +203,23 @@ describe('loginFields', () => {
     expect(loginFields(loginDefaults(ruled), ruled)['uris']).toEqual([{ uri: 'https://a.example' }]);
   });
 
+  it('dates a new login with addedAt and passwordChangedAt, and a changed password with passwordChangedAt only', () => {
+    const before = Date.now();
+    const created = loginFields({ ...loginDefaults(), name: 'N', password: 'pw1' });
+    expect(created['addedAt']).toBeGreaterThanOrEqual(before);
+    expect(created['passwordChangedAt']).toBeGreaterThanOrEqual(before);
+
+    const existing = login({ name: 'Old', password: 'p', addedAt: 5, healthIgnore: { weak: { at: 9, context: '' }, unsecured: { at: 9, context: '' } } });
+    const changed = loginFields({ ...loginDefaults(existing), password: 'q' }, existing);
+    expect('addedAt' in changed).toBe(false);
+    expect(changed['passwordChangedAt']).toBeGreaterThanOrEqual(before);
+    expect(changed['healthIgnore']).toEqual({ unsecured: { at: 9, context: '' } });
+
+    const same = loginFields(loginDefaults(existing), existing);
+    expect('passwordChangedAt' in same).toBe(false);
+    expect('healthIgnore' in same).toBe(false);
+  });
+
   it('writes no fields and no links member for an item that has none, so it stays as it was', () => {
     const existing = login({ name: 'Plain', username: 'u', password: 'p', urls: ['https://a.example'] });
     const fields = loginFields(loginDefaults(existing), existing);

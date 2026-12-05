@@ -123,11 +123,13 @@ describe('buildInput', () => {
     });
   });
 
-  it('dates a login made here by updatedAt when it has no addedAt, and takes ISO strings from older saves', () => {
-    const item = makeLogin('X', 'u', 'p', [], { updatedAt: '2026-01-02T00:00:00Z', passwordChangedAt: 7 });
+  it('takes ISO strings from older saves, and leaves a missing addedAt null (no updatedAt fallback)', () => {
+    const item = makeLogin('X', 'u', 'p', [], { addedAt: '2026-01-02T00:00:00Z', passwordChangedAt: 7 });
     const [login] = buildInput([item], base).logins;
     expect(login?.addedAt).toBe(Date.parse('2026-01-02T00:00:00Z'));
     expect(login?.passwordChangedAt).toBe(7);
+    const undated = makeLogin('Y', 'u', 'p', [], { updatedAt: Date.now() });
+    expect(buildInput([undated], base).logins[0]).toMatchObject({ addedAt: null, passwordChangedAt: null });
   });
 
   it('carries the pwned counts and the data it was given', () => {

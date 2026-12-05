@@ -47,6 +47,8 @@ export function loginFields(values: LoginFormValues, existing?: VaultItem): Item
     username: values.username,
     password: values.password,
     ...(changed && values.password !== '' ? { passwordChangedAt: Date.now() } : {}),
+    // A new login is dated, as the app's model does: the compromised-site report reads it.
+    ...(existing ? {} : { addedAt: Date.now() }),
     ...(changed ? clearPasswordIgnoreFields(existing?.data) : {}),
     ...sitesFields(values.websites, existing?.data),
     notes: values.notes === '' ? undefined : values.notes,

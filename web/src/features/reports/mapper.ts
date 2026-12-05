@@ -91,7 +91,7 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
       uris: rules.map((rule) => ({ uri: rule.uri, match: matchNumber(rule.match) })),
       domains: domainsOf(rules),
       passwordChangedAt: epoch(data['passwordChangedAt']),
-      addedAt: epoch(data['addedAt']) ?? epoch(data['updatedAt']),
+      addedAt: epoch(data['addedAt']),
       imported: typeof source === 'string' && source !== '' && source !== 'autofill',
       hasCode:
         (typeof accountId === 'string' && accountId !== '') ||
