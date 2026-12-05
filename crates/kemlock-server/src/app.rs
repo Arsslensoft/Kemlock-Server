@@ -179,7 +179,9 @@ where
     match keys::remove_old_token_key(&config.data_folder) {
         Ok(true) => tracing::info!("deleted the old token key (rsa_key.pem) from the data folder"),
         Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "couldn't delete the old token key from the data folder"),
+        Err(e) => {
+            tracing::warn!(error = %e, "couldn't delete the old token key from the data folder")
+        }
     }
     // Wiped when `build` returns: the seal keeps its own copy, which it wipes on drop.
     let server_key = Zeroizing::new(keys::load_or_create_server_key(
@@ -332,7 +334,9 @@ where
     match sso::seed_from_env(&store, &crypto, &|name| std::env::var(name).ok()).await {
         Ok(true) => tracing::info!("single sign-on is set up from the KEMLOCK_SSO_* settings"),
         Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "single sign-on isn't set up from the KEMLOCK_SSO_* settings"),
+        Err(e) => {
+            tracing::warn!(error = %e, "single sign-on isn't set up from the KEMLOCK_SSO_* settings")
+        }
     }
 
     // Mail, live sync between replicas and the push relay (`KEMLOCK_SMTP_*`, `KEMLOCK_PUSH_*`).
@@ -675,9 +679,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::warn!(
-            "these variables are set but no longer read; rename them: {list}"
-        );
+        tracing::warn!("these variables are set but no longer read; rename them: {list}");
     }
     if let Some(header) = &config.ip_header_ignored {
         tracing::warn!(

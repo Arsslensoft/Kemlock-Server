@@ -1200,7 +1200,10 @@ mod tests {
         let json = r#"{"name":"Pixel","kind":"kemlock-android","somethingOlderAppsSend":"x"}"#;
         let device = serde_json::from_str::<DeviceDto>(json).expect("unknown fields are ignored");
         assert_eq!(device.name, "Pixel");
-        assert_eq!(device.kind, Some(kemlock_domain::DeviceKind::KemlockAndroid));
+        assert_eq!(
+            device.kind,
+            Some(kemlock_domain::DeviceKind::KemlockAndroid)
+        );
     }
 
     #[test]

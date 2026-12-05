@@ -614,7 +614,7 @@
             ]
           },
           "domain": {
-            "description": "The address the server believes it has (`DOMAIN`); proofs are checked against it.",
+            "description": "The address the server believes it has (`KEMLOCK_DOMAIN`); proofs are checked against it.",
             "type": "string"
           },
           "features": {
@@ -1163,7 +1163,7 @@
         "type": "object"
       },
       "DeviceDto": {
-        "additionalProperties": false,
+        "description": "The device a sign-in names. A field it doesn't know is ignored, not refused: apps that are out\nin the world send fields this server no longer reads, and a sign-in must not fail on them.",
         "properties": {
           "deviceType": {
             "description": "With `kind` `\"kemlock-browser\"`: the browser, by device type: 2 Chrome, 3 Firefox,\n5 Edge. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
@@ -1240,7 +1240,7 @@
             "type": "string"
           },
           "lastSeenAt": {
-            "description": "The latest sign-in, refresh or use of either API.",
+            "description": "The latest sign-in, refresh or authenticated request.",
             "type": "string"
           },
           "name": {
@@ -3995,7 +3995,7 @@
         "type": "object"
       },
       "PendingDto": {
-        "description": "A change from outside Kemlock clients, kept for an Owner or Admin to sign as a record.",
+        "description": "A change a chained space can't apply without a record, kept for an Owner or Admin to sign as a record.",
         "properties": {
           "change": {
             "$ref": "#/components/schemas/PendingChangeDto"
@@ -4013,7 +4013,7 @@
             "$ref": "#/components/schemas/RequestedByDto"
           },
           "source": {
-            "description": "`sso`.",
+            "description": "`sso` (group sync at sign-in) or `admin` (a server admin's change in the admin console).",
             "type": "string"
           }
         },
@@ -5202,7 +5202,7 @@
             ]
           },
           "via": {
-            "description": "`SSO group rule`.",
+            "description": "`SSO group rule` or `server admin`.",
             "type": "string"
           }
         },
@@ -5655,7 +5655,7 @@
         "type": "object"
       },
       "ServerBasicsDto": {
-        "description": "The server basics a setup screen sends. The public address is only recorded (the server's\n`DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a\nclient may send its whole form.",
+        "description": "The server basics a setup screen sends. The public address is only recorded (the server's\n`KEMLOCK_DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a\nclient may send its whole form.",
         "properties": {
           "address": {
             "description": "The public address chosen at setup; recorded for the console, not applied.",
@@ -6892,7 +6892,7 @@
                 }
               }
             },
-            "description": "`sso-managed` (a new address for an identity provider's account), `no-password`"
+            "description": "`sso-managed` (a new address for an identity provider's account) or `no-password`"
           },
           "429": {
             "content": {
@@ -7053,7 +7053,7 @@
                 }
               }
             },
-            "description": "`sso-managed`, `no-password`"
+            "description": "`sso-managed` or `no-password`"
           },
           "409": {
             "content": {
@@ -7148,7 +7148,7 @@
                 }
               }
             },
-            "description": "`sso-managed`, `no-password`: the account became one that can't change its address; the ask is dropped"
+            "description": "`sso-managed` or `no-password`: the account became one that can't change its address; the ask is dropped"
           },
           "409": {
             "content": {

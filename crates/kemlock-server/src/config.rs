@@ -257,7 +257,10 @@ const NO_LONGER_READ: &[(&str, &str)] = &[
     ("IP_HEADER", "KEMLOCK_IP_HEADER"),
     ("SIGNUPS_ALLOWED", "KEMLOCK_SIGNUPS_ALLOWED"),
     ("SIGNUPS_VERIFY", "KEMLOCK_SIGNUPS_VERIFY"),
-    ("SIGNUPS_DOMAINS_WHITELIST", "KEMLOCK_SIGNUPS_DOMAINS_WHITELIST"),
+    (
+        "SIGNUPS_DOMAINS_WHITELIST",
+        "KEMLOCK_SIGNUPS_DOMAINS_WHITELIST",
+    ),
     ("INVITATIONS_ALLOWED", "KEMLOCK_INVITATIONS_ALLOWED"),
     ("SMTP_HOST", "KEMLOCK_SMTP_HOST"),
     ("SMTP_PORT", "KEMLOCK_SMTP_PORT"),
@@ -267,14 +270,23 @@ const NO_LONGER_READ: &[(&str, &str)] = &[
     ("SMTP_FROM", "KEMLOCK_SMTP_FROM"),
     ("SMTP_FROM_NAME", "KEMLOCK_SMTP_FROM_NAME"),
     ("SMTP_TIMEOUT", "KEMLOCK_SMTP_TIMEOUT"),
-    ("SMTP_ACCEPT_INVALID_CERTS", "KEMLOCK_SMTP_ACCEPT_INVALID_CERTS"),
-    ("SMTP_ACCEPT_INVALID_HOSTNAMES", "KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES"),
+    (
+        "SMTP_ACCEPT_INVALID_CERTS",
+        "KEMLOCK_SMTP_ACCEPT_INVALID_CERTS",
+    ),
+    (
+        "SMTP_ACCEPT_INVALID_HOSTNAMES",
+        "KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES",
+    ),
     ("SSO_ENABLED", "KEMLOCK_SSO_ENABLED"),
     ("SSO_AUTHORITY", "KEMLOCK_SSO_AUTHORITY"),
     ("SSO_CLIENT_ID", "KEMLOCK_SSO_CLIENT_ID"),
     ("SSO_CLIENT_SECRET", "KEMLOCK_SSO_CLIENT_SECRET"),
     ("SSO_SCOPES", "KEMLOCK_SSO_SCOPES"),
-    ("SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION", "KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION"),
+    (
+        "SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION",
+        "KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION",
+    ),
     ("SSO_SIGNUPS_MATCH_EMAIL", "KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL"),
     ("SSO_PKCE", ""),
     ("_ENABLE_EMAIL_2FA", "KEMLOCK_EMAIL_2FA"),
@@ -292,7 +304,9 @@ const NO_LONGER_READ: &[(&str, &str)] = &[
 /// The variables of earlier releases that `env` sets and that nothing reads now, each with the
 /// name to use (empty when nothing replaces it). `run` logs them once, so a settings file that
 /// carried over from an earlier release doesn't fail silently.
-pub fn no_longer_read_set(env: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str)> {
+pub fn no_longer_read_set(
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, &'static str)> {
     NO_LONGER_READ
         .iter()
         .filter(|(old, _)| lookup(env, old).is_some())
@@ -503,7 +517,9 @@ mod tests {
         )
         .expect("valid");
         assert_eq!(
-            c.settings_env.get("KEMLOCK_SIGNUPS_ALLOWED").map(String::as_str),
+            c.settings_env
+                .get("KEMLOCK_SIGNUPS_ALLOWED")
+                .map(String::as_str),
             Some("true")
         );
         // An empty value is unset, and a name that is no setting is not kept
@@ -906,7 +922,10 @@ mod tests {
             Path::new("/d").join("kemlock.toml")
         );
         assert_eq!(
-            find(&[("KEMLOCK_DATA_FOLDER", "/d"), ("KEMLOCK_CONFIG", "/etc/k.toml")]),
+            find(&[
+                ("KEMLOCK_DATA_FOLDER", "/d"),
+                ("KEMLOCK_CONFIG", "/etc/k.toml")
+            ]),
             PathBuf::from("/etc/k.toml")
         );
     }

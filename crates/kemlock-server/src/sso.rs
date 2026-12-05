@@ -111,10 +111,10 @@ pub fn settings_from_env(
     if !flag(env, "KEMLOCK_SSO_ENABLED", false)? {
         return Ok(None);
     }
-    let authority =
-        text(env, "KEMLOCK_SSO_AUTHORITY").ok_or("KEMLOCK_SSO_AUTHORITY is required when KEMLOCK_SSO_ENABLED is true")?;
-    let client_id =
-        text(env, "KEMLOCK_SSO_CLIENT_ID").ok_or("KEMLOCK_SSO_CLIENT_ID is required when KEMLOCK_SSO_ENABLED is true")?;
+    let authority = text(env, "KEMLOCK_SSO_AUTHORITY")
+        .ok_or("KEMLOCK_SSO_AUTHORITY is required when KEMLOCK_SSO_ENABLED is true")?;
+    let client_id = text(env, "KEMLOCK_SSO_CLIENT_ID")
+        .ok_or("KEMLOCK_SSO_CLIENT_ID is required when KEMLOCK_SSO_ENABLED is true")?;
     let mut settings = SsoSettings::new(authority, client_id, now);
     if let Some(scopes) = text(env, "KEMLOCK_SSO_SCOPES") {
         settings.scopes = scopes
@@ -198,7 +198,10 @@ mod tests {
     fn the_variables_describe_the_provider() {
         let env = read(&[
             ("KEMLOCK_SSO_ENABLED", "true"),
-            ("KEMLOCK_SSO_AUTHORITY", "https://idp.example.org/realms/kemlock"),
+            (
+                "KEMLOCK_SSO_AUTHORITY",
+                "https://idp.example.org/realms/kemlock",
+            ),
             ("KEMLOCK_SSO_CLIENT_ID", "kemlock"),
             ("KEMLOCK_SSO_CLIENT_SECRET", "s3cret"),
             ("KEMLOCK_SSO_SCOPES", "openid email profile groups"),
@@ -246,8 +249,11 @@ mod tests {
 
     #[test]
     fn missing_or_bad_values_are_errors_naming_the_variable() {
-        let err =
-            read(&[("KEMLOCK_SSO_ENABLED", "true"), ("KEMLOCK_SSO_CLIENT_ID", "c")]).expect_err("no authority");
+        let err = read(&[
+            ("KEMLOCK_SSO_ENABLED", "true"),
+            ("KEMLOCK_SSO_CLIENT_ID", "c"),
+        ])
+        .expect_err("no authority");
         assert!(err.contains("KEMLOCK_SSO_AUTHORITY"), "{err}");
         let err = read(&[
             ("KEMLOCK_SSO_ENABLED", "true"),

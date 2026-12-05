@@ -124,7 +124,9 @@ async fn bad_smtp_settings_stop_the_start_and_name_the_setting() {
     )
     .await;
     match result {
-        Err(RunError::Config(message)) => assert!(message.contains("KEMLOCK_SMTP_FROM"), "{message}"),
+        Err(RunError::Config(message)) => {
+            assert!(message.contains("KEMLOCK_SMTP_FROM"), "{message}")
+        }
         other => panic!("expected a config error, got {:?}", other.map(|_| ())),
     }
 }

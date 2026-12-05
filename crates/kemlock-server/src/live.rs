@@ -781,12 +781,18 @@ mod tests {
     #[test]
     fn the_environment_outranks_the_file_and_names_map_to_settings() {
         let env = layered(
-            &[("KEMLOCK_EMAIL_LOG_DAYS", "10"), ("KEMLOCK_SMTP_HOST", "  ")],
+            &[
+                ("KEMLOCK_EMAIL_LOG_DAYS", "10"),
+                ("KEMLOCK_SMTP_HOST", "  "),
+            ],
             &[("email_log_days", "20"), ("smtp_host", "mail.example.org")],
         );
         assert_eq!(env.get("KEMLOCK_EMAIL_LOG_DAYS").as_deref(), Some("10"));
         // An empty variable counts as unset, so the file's value shows.
-        assert_eq!(env.get("KEMLOCK_SMTP_HOST").as_deref(), Some("mail.example.org"));
+        assert_eq!(
+            env.get("KEMLOCK_SMTP_HOST").as_deref(),
+            Some("mail.example.org")
+        );
         assert_eq!(env.get("KEMLOCK_SIGNUPS_ALLOWED"), None);
         assert_eq!(env.get("NOT_A_SETTING"), None);
         // `var` is the environment alone.

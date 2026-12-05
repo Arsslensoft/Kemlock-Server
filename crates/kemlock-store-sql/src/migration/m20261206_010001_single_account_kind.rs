@@ -25,7 +25,6 @@
 //! builder, so ids go the way the rest of the store writes them on every backend.
 
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema as c;
 use sea_orm_migration::sea_orm::ConnectionTrait;
 use std::collections::BTreeMap;
 use uuid::Uuid;

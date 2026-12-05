@@ -300,10 +300,15 @@ mod tests {
     #[test]
     fn settings_the_environment_sets_are_left_out() {
         let changes = basics(JoinPolicy::Anyone).changes().expect("valid");
-        assert!(changes.contains_key("signups_allowed"), "saved when nothing sets it");
+        assert!(
+            changes.contains_key("signups_allowed"),
+            "saved when nothing sets it"
+        );
         assert!(changes.contains_key("invitations_allowed"));
         // The name the setting is read by, not a copy of it, so a rename can't leave this passing.
-        let env_name = settings::definition("signups_allowed").expect("a setting").env;
+        let env_name = settings::definition("signups_allowed")
+            .expect("a setting")
+            .env;
         assert_eq!(env_name, "KEMLOCK_SIGNUPS_ALLOWED");
         let env = settings::FnEnv(|name: &str| (name == env_name).then(|| "false".into()));
         let kept = without_env_set(changes.clone(), &env);
