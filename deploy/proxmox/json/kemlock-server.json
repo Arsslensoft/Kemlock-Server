@@ -44,7 +44,7 @@
   },
   "notes": [
     {
-      "text": "First-run setup works only over HTTPS or from localhost. Caddy serves https://<container-ip>:8443 with a certificate from its own local CA, so the browser warns once. For production put a real certificate or reverse proxy in front and set DOMAIN in /opt/kemlock-server/.env.",
+      "text": "First-run setup works only over HTTPS or from localhost. Caddy serves https://<container-ip>:8443 with a certificate from its own local CA, so the browser warns once. For production put a real certificate or reverse proxy in front and set KEMLOCK_DOMAIN in /opt/kemlock-server/.env.",
       "type": "warning"
     },
     {
@@ -52,7 +52,7 @@
       "type": "info"
     },
     {
-      "text": "If the container's IP address changes, update DOMAIN in /opt/kemlock-server/.env and the site address in /etc/caddy/Caddyfile, then restart kemlock-server and caddy. A reserved or static address avoids this.",
+      "text": "If the container's IP address changes, update KEMLOCK_DOMAIN in /opt/kemlock-server/.env and the site address in /etc/caddy/Caddyfile, then restart kemlock-server and caddy. A reserved or static address avoids this.",
       "type": "info"
     }
   ]

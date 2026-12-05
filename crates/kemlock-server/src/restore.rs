@@ -778,7 +778,7 @@ mod tests {
         let data = folder.to_string_lossy().replace('\\', "/");
         Config::from_sources(
             &|name| match name {
-                "DATA_FOLDER" => Some(data.clone()),
+                "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
                 _ => None,
             },
             None,

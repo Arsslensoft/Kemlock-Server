@@ -58,15 +58,15 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            - name: DOMAIN
+            - name: KEMLOCK_DOMAIN
               value: {{ .Values.domain | quote }}
-            - name: DATA_FOLDER
+            - name: KEMLOCK_DATA_FOLDER
               value: /data
-            - name: ROCKET_PORT
+            - name: KEMLOCK_PORT
               value: "8080"
-            - name: SIGNUPS_ALLOWED
+            - name: KEMLOCK_SIGNUPS_ALLOWED
               value: {{ .Values.signupsAllowed | quote }}
-            - name: LOG_LEVEL
+            - name: KEMLOCK_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
             - name: KEMLOCK_LOG_FORMAT
               value: {{ .Values.logFormat | quote }}
@@ -79,7 +79,7 @@ spec:
             {{- fail "ipHeader is set but trustedProxies is empty: the header is believed only from the proxies listed there" }}
             {{- end }}
             {{- if $header }}
-            - name: IP_HEADER
+            - name: KEMLOCK_IP_HEADER
               value: {{ $header | quote }}
             {{- end }}
             {{- if $proxies }}
@@ -87,7 +87,7 @@ spec:
               value: {{ join "," $proxies | quote }}
             {{- end }}
             {{- if eq .Values.database.type "postgres" }}
-            - name: DATABASE_URL
+            - name: KEMLOCK_DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ include "kemlock.databaseSecretName" . }}

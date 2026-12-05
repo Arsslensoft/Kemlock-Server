@@ -219,7 +219,7 @@ LABEL org.opencontainers.image.title="Kemlock Server" \
 COPY --from=notices /out/ /usr/share/doc/kemlock-server/
 # Everything the server writes is under /data (database, server.key, attachments, backups), so
 # the root filesystem can be read-only.
-ENV DATA_FOLDER=/data
+ENV KEMLOCK_DATA_FOLDER=/data
 WORKDIR /data
 VOLUME ["/data"]
 USER 65532:65532

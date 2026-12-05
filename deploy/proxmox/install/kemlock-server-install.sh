@@ -17,7 +17,7 @@ REPO="Arsslensoft/Kemlock-Server"
 APP_DIR="/opt/kemlock-server"
 
 # The address clients will use. First-run setup works only over HTTPS (or from localhost), so
-# DOMAIN is https://<this address>:8443, which Caddy serves below.
+# KEMLOCK_DOMAIN is https://<this address>:8443, which Caddy serves below.
 container_ip() {
   local ip
   ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)"
@@ -178,11 +178,11 @@ configure_server() {
   msg_info "Configuring Kemlock Server"
   mkdir -p "${APP_DIR}/data"
   cat <<EOT >"${APP_DIR}/.env"
-DOMAIN=https://${ip}:8443
-DATA_FOLDER=${APP_DIR}/data
-ROCKET_ADDRESS=127.0.0.1
-ROCKET_PORT=8080
-IP_HEADER=X-Forwarded-For
+KEMLOCK_DOMAIN=https://${ip}:8443
+KEMLOCK_DATA_FOLDER=${APP_DIR}/data
+KEMLOCK_ADDRESS=127.0.0.1
+KEMLOCK_PORT=8080
+KEMLOCK_IP_HEADER=X-Forwarded-For
 KEMLOCK_TRUSTED_PROXIES=127.0.0.1
 EOT
   chown -R root:root "${APP_DIR}/bin"
@@ -193,7 +193,7 @@ EOT
   msg_ok "Configured Kemlock Server"
 }
 
-# The server speaks plain HTTP (ROCKET_TLS is not supported), so Caddy terminates TLS on :8443
+# The server speaks plain HTTP, so Caddy terminates TLS on :8443
 # with its own local CA (`tls internal`).
 # Reverse proxying passes WebSocket upgrades (/kem/v1/live) with no extra setup.
 configure_caddy() {

@@ -1,7 +1,7 @@
 //! Where files go: the settings, read from the environment.
 //!
 //! - `KEMLOCK_ATTACHMENTS_FOLDER`: the local folder, default
-//!   `<DATA_FOLDER>/attachments`. Used unless a bucket is named.
+//!   `<KEMLOCK_DATA_FOLDER>/attachments`. Used unless a bucket is named.
 //! - `KEMLOCK_S3_BUCKET`: names an S3-compatible bucket (MinIO, Garage, Backblaze B2, AWS) and
 //!   switches to it. Then `KEMLOCK_S3_ACCESS_KEY_ID` and `KEMLOCK_S3_SECRET_ACCESS_KEY` are
 //!   needed, and `KEMLOCK_S3_ENDPOINT` (for anything but AWS), `KEMLOCK_S3_REGION` (default

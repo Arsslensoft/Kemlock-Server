@@ -135,7 +135,7 @@ where
 
     /// Checks a code the account was mailed. With `delete_if_valid` it is used up by a right
     /// entry; without, it can answer the next call of the same process too (a screen that asks for
-    /// the proof, then acts on it). A wrong entry counts; a code that took `EMAIL_ATTEMPTS_LIMIT`
+    /// the proof, then acts on it). A wrong entry counts; a code that took `KEMLOCK_EMAIL_ATTEMPTS_LIMIT`
     /// of them is refused, and kept so the count stays.
     pub async fn protected_validate(
         &self,

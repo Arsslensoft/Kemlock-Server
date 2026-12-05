@@ -264,7 +264,7 @@ jobs:
         run: |
           set -euo pipefail
           docker volume create kdata >/dev/null
-          docker run -d --name kemlock --read-only --cap-drop ALL             --security-opt no-new-privileges:true -v kdata:/data             -p 127.0.0.1:8080:8080 -e DOMAIN=http://localhost:8080 kemlock-server:ci >/dev/null
+          docker run -d --name kemlock --read-only --cap-drop ALL             --security-opt no-new-privileges:true -v kdata:/data             -p 127.0.0.1:8080:8080 -e KEMLOCK_DOMAIN=http://localhost:8080 kemlock-server:ci >/dev/null
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/alive; then
               echo; echo "answered /alive"; exit 0

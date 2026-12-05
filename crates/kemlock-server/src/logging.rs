@@ -1,11 +1,11 @@
-//! Logging: text by default, JSON with `KEMLOCK_LOG_FORMAT=json`, written to stdout. `LOG_LEVEL`
+//! Logging: text by default, JSON with `KEMLOCK_LOG_FORMAT=json`, written to stdout. `KEMLOCK_LOG_LEVEL`
 //! (or a `tracing` filter such as `info,kemlock_api_kem=debug`) sets what is logged; `RUST_LOG`
 //! is not read.
 
 use crate::config::{Config, LogFormat};
 use tracing_subscriber::EnvFilter;
 
-/// The filter for a `LOG_LEVEL` value; a value that isn't a filter falls back to `info`.
+/// The filter for a `KEMLOCK_LOG_LEVEL` value; a value that isn't a filter falls back to `info`.
 pub fn filter(level: &str) -> EnvFilter {
     // "warning" is not one of tracing's spellings.
     let level = match level.trim().to_ascii_lowercase().as_str() {

@@ -37,7 +37,7 @@ pub struct ConfigResponse {
     /// Where the Corresponding Source of this exact version can be had (AGPL-3.0 section 13).
     pub source_url: String,
     pub server_id: Uuid,
-    /// The address the server believes it has (`DOMAIN`); proofs are checked against it.
+    /// The address the server believes it has (`KEMLOCK_DOMAIN`); proofs are checked against it.
     pub domain: String,
     /// `"needs-admin"`, `"pending"` or `"complete"`.
     pub setup: String,
@@ -123,7 +123,7 @@ pub struct SetupFinishRequest {
 }
 
 /// The server basics a setup screen sends. The public address is only recorded (the server's
-/// `DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a
+/// `KEMLOCK_DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a
 /// client may send its whole form.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

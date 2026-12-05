@@ -1,10 +1,11 @@
 //! Configuration: environment variables first, then an optional TOML file, then defaults. The settings the admin console saves
 //! rank after the file and before the defaults, and are read by `live`, which also reads the
-//! settings the file sets under the console's names (`email_log_days`, `smtp_host`, …).
+//! settings the file sets under the console's names (`email_log_days`, `smtp_host`, ...).
 //!
-//! Read: `DOMAIN`, `DATABASE_URL`, `DATA_FOLDER`, `ROCKET_ADDRESS`, `ROCKET_PORT`,
-//! `SIGNUPS_ALLOWED`, `LOG_LEVEL` and `IP_HEADER`; `KEMLOCK_CONFIG` (the TOML
-//! file, default `<DATA_FOLDER>/kemlock.toml`), `KEMLOCK_LOG_FORMAT` (`text` or `json`),
+//! Every variable the server reads starts with `KEMLOCK_`. Read here: `KEMLOCK_DOMAIN`,
+//! `KEMLOCK_DATABASE_URL`, `KEMLOCK_DATA_FOLDER`, `KEMLOCK_ADDRESS`, `KEMLOCK_PORT`,
+//! `KEMLOCK_SIGNUPS_ALLOWED`, `KEMLOCK_LOG_LEVEL` and `KEMLOCK_IP_HEADER`; `KEMLOCK_CONFIG` (the TOML
+//! file, default `<KEMLOCK_DATA_FOLDER>/kemlock.toml`), `KEMLOCK_LOG_FORMAT` (`text` or `json`),
 //! `KEMLOCK_TRUSTED_PROXIES` (comma-separated addresses), `KEMLOCK_BROWSER_EXTENSION_IDS`
 //! (comma-separated ids of the Kemlock browser extensions that may take an SSO code),
 //! `KEMLOCK_FEDERATION_PROBE_SECONDS` (how often peers are probed, default 60, 0 is off),
@@ -12,8 +13,11 @@
 //! of the running code is offered, see `source`) and `KEMLOCK_SERVER_KEY` (see `keys`).
 //!
 //! The TOML file uses the lower-case names without the `KEMLOCK_` prefix: `domain`,
-//! `database_url`, `data_folder`, `address` (or `rocket_address`), `port` (or `rocket_port`),
+//! `database_url`, `data_folder`, `address`, `port`,
 //! `signups_allowed`, `log_level`, `log_format`, `trusted_proxies`, `ip_header`, `browser_extension_ids`, `source_url` and `federation_probe_seconds`.
+//!
+//! [`no_longer_read_set`] names the variables of earlier releases that are no longer read, so
+//! the start can say which new name to use.
 
 use kemlock_api_kem::ratelimit::Proxy;
 use kemlock_app::admin::settings::DEFINITIONS;
@@ -54,20 +58,20 @@ pub enum LogFormat {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    /// `DOMAIN`: the address clients use. Defaults to `http://localhost:<port>`.
+    /// `KEMLOCK_DOMAIN`: the address clients use. Defaults to `http://localhost:<port>`.
     pub domain: String,
-    /// `DATABASE_URL`: `sqlite://…`, `postgres://…` or `mysql://…`; a bare path is a SQLite file,
-    /// is a SQLite file. Defaults to `<DATA_FOLDER>/db.sqlite3`.
+    /// `KEMLOCK_DATABASE_URL`: `sqlite://…`, `postgres://…` or `mysql://…`; a bare path is a SQLite
+    /// file. Defaults to `<KEMLOCK_DATA_FOLDER>/db.sqlite3`.
     pub database_url: String,
-    /// `DATA_FOLDER`, default `data`: `server.key`, the sealed setup files and the SQLite file.
+    /// `KEMLOCK_DATA_FOLDER`, default `data`: `server.key`, the sealed setup files and the SQLite file.
     pub data_folder: PathBuf,
-    /// `ROCKET_ADDRESS`, default `::` (every interface, IPv6 and IPv4).
+    /// `KEMLOCK_ADDRESS`, default `::` (every interface, IPv6 and IPv4).
     pub address: String,
-    /// `ROCKET_PORT`, default 8080.
+    /// `KEMLOCK_PORT`, default 8080.
     pub port: u16,
-    /// `SIGNUPS_ALLOWED`, default false.
+    /// `KEMLOCK_SIGNUPS_ALLOWED`, default false.
     pub signups_allowed: bool,
-    /// `LOG_LEVEL`, default `info`: a level or a `tracing` filter.
+    /// `KEMLOCK_LOG_LEVEL`, default `info`: a level or a `tracing` filter.
     pub log_level: String,
     /// `KEMLOCK_LOG_FORMAT`, default text.
     pub log_format: LogFormat,
@@ -75,10 +79,10 @@ pub struct Config {
     pub server_key: Option<String>,
     /// `KEMLOCK_TRUSTED_PROXIES`: addresses, or blocks of them (`10.0.0.0/8`).
     pub trusted_proxies: Vec<Proxy>,
-    /// `IP_HEADER`, when it is believed: `None` when it is unset, and also when it is set with
+    /// `KEMLOCK_IP_HEADER`, when it is believed: `None` when it is unset, and also when it is set with
     /// no trusted proxy (see `ip_header_ignored`).
     pub ip_header: Option<String>,
-    /// The `IP_HEADER` that was set but is not used, as no proxy is trusted to send it. The
+    /// The `KEMLOCK_IP_HEADER` that was set but is not used, as no proxy is trusted to send it. The
     /// server starts and warns; every client then counts as the proxy.
     pub ip_header_ignored: Option<String>,
     /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Kemlock browser extensions whose redirect
@@ -102,8 +106,8 @@ pub struct Config {
     pub max_connections_per_ip: usize,
     /// The TOML file that was read, if any.
     pub config_file: Option<PathBuf>,
-    /// The variables the admin console's settings can be set by (`SIGNUPS_ALLOWED`,
-    /// `SMTP_HOST`, the rate limits, ...) that were set in the sources this was read from. `live`
+    /// The `KEMLOCK_` variables the admin console's settings can be set by (`KEMLOCK_SIGNUPS_ALLOWED`,
+    /// `KEMLOCK_SMTP_HOST`, the rate limits, ...) that were set in the sources this was read from. `live`
     /// layers them over the file and the saved settings, so they follow the sources and not the
     /// process environment: the two are the same for `kemlock-server`, but not for a server
     /// started inside another process.
@@ -116,9 +120,7 @@ struct FileConfig {
     domain: Option<String>,
     database_url: Option<String>,
     data_folder: Option<String>,
-    #[serde(alias = "rocket_address")]
     address: Option<String>,
-    #[serde(alias = "rocket_port")]
     port: Option<u16>,
     signups_allowed: Option<bool>,
     log_level: Option<String>,
@@ -146,7 +148,7 @@ fn parse_bool(name: &'static str, value: &str) -> Result<bool, ConfigError> {
 
 fn parse_port(value: &str) -> Result<u16, ConfigError> {
     value.trim().parse().map_err(|_| ConfigError::Bad {
-        name: "ROCKET_PORT",
+        name: "KEMLOCK_PORT",
         expected: "a port number",
         value: value.to_owned(),
     })
@@ -220,7 +222,7 @@ fn parse_log_format(value: &str) -> Result<LogFormat, ConfigError> {
     }
 }
 
-/// `DATABASE_URL` is often a bare SQLite path; the store wants a URL.
+/// `KEMLOCK_DATABASE_URL` is often a bare SQLite path; the store wants a URL.
 fn database_url(raw: &str) -> String {
     let raw = raw.trim();
     if raw.contains("://") || raw.starts_with("sqlite:") {
@@ -243,11 +245,66 @@ pub fn settings_env(env: &dyn Fn(&str) -> Option<String>) -> BTreeMap<String, St
         .collect()
 }
 
+/// Variables earlier releases read that nothing reads now, with the name to use (empty when
+/// nothing replaces them).
+const NO_LONGER_READ: &[(&str, &str)] = &[
+    ("DOMAIN", "KEMLOCK_DOMAIN"),
+    ("DATABASE_URL", "KEMLOCK_DATABASE_URL"),
+    ("DATA_FOLDER", "KEMLOCK_DATA_FOLDER"),
+    ("ROCKET_ADDRESS", "KEMLOCK_ADDRESS"),
+    ("ROCKET_PORT", "KEMLOCK_PORT"),
+    ("LOG_LEVEL", "KEMLOCK_LOG_LEVEL"),
+    ("IP_HEADER", "KEMLOCK_IP_HEADER"),
+    ("SIGNUPS_ALLOWED", "KEMLOCK_SIGNUPS_ALLOWED"),
+    ("SIGNUPS_VERIFY", "KEMLOCK_SIGNUPS_VERIFY"),
+    ("SIGNUPS_DOMAINS_WHITELIST", "KEMLOCK_SIGNUPS_DOMAINS_WHITELIST"),
+    ("INVITATIONS_ALLOWED", "KEMLOCK_INVITATIONS_ALLOWED"),
+    ("SMTP_HOST", "KEMLOCK_SMTP_HOST"),
+    ("SMTP_PORT", "KEMLOCK_SMTP_PORT"),
+    ("SMTP_SECURITY", "KEMLOCK_SMTP_SECURITY"),
+    ("SMTP_USERNAME", "KEMLOCK_SMTP_USERNAME"),
+    ("SMTP_PASSWORD", "KEMLOCK_SMTP_PASSWORD"),
+    ("SMTP_FROM", "KEMLOCK_SMTP_FROM"),
+    ("SMTP_FROM_NAME", "KEMLOCK_SMTP_FROM_NAME"),
+    ("SMTP_TIMEOUT", "KEMLOCK_SMTP_TIMEOUT"),
+    ("SMTP_ACCEPT_INVALID_CERTS", "KEMLOCK_SMTP_ACCEPT_INVALID_CERTS"),
+    ("SMTP_ACCEPT_INVALID_HOSTNAMES", "KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES"),
+    ("SSO_ENABLED", "KEMLOCK_SSO_ENABLED"),
+    ("SSO_AUTHORITY", "KEMLOCK_SSO_AUTHORITY"),
+    ("SSO_CLIENT_ID", "KEMLOCK_SSO_CLIENT_ID"),
+    ("SSO_CLIENT_SECRET", "KEMLOCK_SSO_CLIENT_SECRET"),
+    ("SSO_SCOPES", "KEMLOCK_SSO_SCOPES"),
+    ("SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION", "KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION"),
+    ("SSO_SIGNUPS_MATCH_EMAIL", "KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL"),
+    ("SSO_PKCE", ""),
+    ("_ENABLE_EMAIL_2FA", "KEMLOCK_EMAIL_2FA"),
+    ("EMAIL_TOKEN_SIZE", "KEMLOCK_EMAIL_TOKEN_SIZE"),
+    ("EMAIL_EXPIRATION_TIME", "KEMLOCK_EMAIL_EXPIRATION_TIME"),
+    ("EMAIL_ATTEMPTS_LIMIT", "KEMLOCK_EMAIL_ATTEMPTS_LIMIT"),
+    ("PUSH_ENABLED", "KEMLOCK_PUSH_RELAY"),
+    ("PUSH_RELAY_URI", "KEMLOCK_PUSH_RELAY_URL"),
+    ("PUSH_IDENTITY_URI", ""),
+    ("PUSH_INSTALLATION_ID", ""),
+    ("PUSH_INSTALLATION_KEY", ""),
+    ("TRASH_AUTO_DELETE_DAYS", ""),
+];
+
+/// The variables of earlier releases that `env` sets and that nothing reads now, each with the
+/// name to use (empty when nothing replaces it). `run` logs them once, so a settings file that
+/// carried over from an earlier release doesn't fail silently.
+pub fn no_longer_read_set(env: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str)> {
+    NO_LONGER_READ
+        .iter()
+        .filter(|(old, _)| lookup(env, old).is_some())
+        .copied()
+        .collect()
+}
+
 /// Where the TOML file is: `KEMLOCK_CONFIG`, else `kemlock.toml` in the data folder.
 pub fn config_file_path(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     match lookup(env, "KEMLOCK_CONFIG") {
         Some(path) => PathBuf::from(path),
-        None => Path::new(&lookup(env, "DATA_FOLDER").unwrap_or_else(|| "data".to_owned()))
+        None => Path::new(&lookup(env, "KEMLOCK_DATA_FOLDER").unwrap_or_else(|| "data".to_owned()))
             .join("kemlock.toml"),
     }
 }
@@ -294,29 +351,29 @@ impl Config {
         };
 
         let data_folder = PathBuf::from(
-            lookup(env, "DATA_FOLDER")
+            lookup(env, "KEMLOCK_DATA_FOLDER")
                 .or(file.data_folder)
                 .unwrap_or_else(|| "data".to_owned()),
         );
-        let port = match lookup(env, "ROCKET_PORT") {
+        let port = match lookup(env, "KEMLOCK_PORT") {
             Some(value) => parse_port(&value)?,
             None => file.port.unwrap_or(8080),
         };
-        let address = lookup(env, "ROCKET_ADDRESS")
+        let address = lookup(env, "KEMLOCK_ADDRESS")
             .or(file.address)
             .unwrap_or_else(|| "::".to_owned());
-        let domain = lookup(env, "DOMAIN")
+        let domain = lookup(env, "KEMLOCK_DOMAIN")
             .or(file.domain)
             .unwrap_or_else(|| format!("http://localhost:{port}"))
             .trim()
             .trim_end_matches('/')
             .to_owned();
-        let database_url = match lookup(env, "DATABASE_URL").or(file.database_url) {
+        let database_url = match lookup(env, "KEMLOCK_DATABASE_URL").or(file.database_url) {
             Some(raw) => database_url(&raw),
             None => database_url(&data_folder.join("db.sqlite3").display().to_string()),
         };
-        let signups_allowed = match lookup(env, "SIGNUPS_ALLOWED") {
-            Some(value) => parse_bool("SIGNUPS_ALLOWED", &value)?,
+        let signups_allowed = match lookup(env, "KEMLOCK_SIGNUPS_ALLOWED") {
+            Some(value) => parse_bool("KEMLOCK_SIGNUPS_ALLOWED", &value)?,
             None => file.signups_allowed.unwrap_or(false),
         };
         let log_format = match lookup(env, "KEMLOCK_LOG_FORMAT").or(file.log_format) {
@@ -327,11 +384,11 @@ impl Config {
             Some(value) => parse_proxies(value.split(','))?,
             None => parse_proxies(file.trusted_proxies.iter().flatten().map(String::as_str))?,
         };
-        let mut ip_header = lookup(env, "IP_HEADER")
+        let mut ip_header = lookup(env, "KEMLOCK_IP_HEADER")
             .or(file.ip_header)
             .filter(|header| !header.trim().is_empty());
         // A header naming the client is believed only from a trusted proxy. With none listed it
-        // is ignored, as if unset (a deployment with `IP_HEADER` and no proxy list must still
+        // is ignored, as if unset (a deployment with `KEMLOCK_IP_HEADER` and no proxy list must still
         // start): `run` warns loudly, because every client then counts as the proxy and shares
         // one budget.
         let ip_header_ignored = if trusted_proxies.is_empty() {
@@ -387,7 +444,7 @@ impl Config {
             address,
             port,
             signups_allowed,
-            log_level: lookup(env, "LOG_LEVEL")
+            log_level: lookup(env, "KEMLOCK_LOG_LEVEL")
                 .or(file.log_level)
                 .unwrap_or_else(|| "info".to_owned()),
             log_format,
@@ -438,34 +495,58 @@ mod tests {
     fn the_settings_variables_are_kept_for_the_live_settings() {
         let c = config(
             &[
-                ("SIGNUPS_ALLOWED", "true"),
-                ("SMTP_HOST", "  "),
-                ("DOMAIN", "https://vault.example.org"),
+                ("KEMLOCK_SIGNUPS_ALLOWED", "true"),
+                ("KEMLOCK_SMTP_HOST", "  "),
+                ("KEMLOCK_DOMAIN", "https://vault.example.org"),
             ],
             None,
         )
         .expect("valid");
         assert_eq!(
-            c.settings_env.get("SIGNUPS_ALLOWED").map(String::as_str),
+            c.settings_env.get("KEMLOCK_SIGNUPS_ALLOWED").map(String::as_str),
             Some("true")
         );
         // An empty value is unset, and a name that is no setting is not kept
-        assert!(!c.settings_env.contains_key("SMTP_HOST"));
-        assert!(!c.settings_env.contains_key("DOMAIN"));
+        assert!(!c.settings_env.contains_key("KEMLOCK_SMTP_HOST"));
+        assert!(!c.settings_env.contains_key("KEMLOCK_DOMAIN"));
+    }
+
+    #[test]
+    fn variables_nothing_reads_now_are_named_with_their_new_names() {
+        let map: HashMap<String, String> = [
+            ("DOMAIN", "https://vault.example.org"),
+            ("ROCKET_PORT", "9000"),
+            ("TRASH_AUTO_DELETE_DAYS", "5"),
+            ("SMTP_HOST", "  "),
+            ("KEMLOCK_DOMAIN", "https://vault.example.org"),
+        ]
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+        let found = no_longer_read_set(&|name| map.get(name).cloned());
+        assert_eq!(
+            found,
+            vec![
+                ("DOMAIN", "KEMLOCK_DOMAIN"),
+                ("ROCKET_PORT", "KEMLOCK_PORT"),
+                ("TRASH_AUTO_DELETE_DAYS", ""),
+            ]
+        );
+        assert!(no_longer_read_set(&|_| None).is_empty());
     }
 
     #[test]
     fn the_variables_are_read() {
         let c = config(
             &[
-                ("DOMAIN", "https://vault.example.org/"),
-                ("DATABASE_URL", "postgres://u:p@db/kemlock"),
-                ("DATA_FOLDER", "/data"),
-                ("ROCKET_ADDRESS", "127.0.0.1"),
-                ("ROCKET_PORT", "8000"),
-                ("SIGNUPS_ALLOWED", "TRUE"),
-                ("LOG_LEVEL", "debug"),
-                ("IP_HEADER", "X-Forwarded-For"),
+                ("KEMLOCK_DOMAIN", "https://vault.example.org/"),
+                ("KEMLOCK_DATABASE_URL", "postgres://u:p@db/kemlock"),
+                ("KEMLOCK_DATA_FOLDER", "/data"),
+                ("KEMLOCK_ADDRESS", "127.0.0.1"),
+                ("KEMLOCK_PORT", "8000"),
+                ("KEMLOCK_SIGNUPS_ALLOWED", "TRUE"),
+                ("KEMLOCK_LOG_LEVEL", "debug"),
+                ("KEMLOCK_IP_HEADER", "X-Forwarded-For"),
                 ("KEMLOCK_TRUSTED_PROXIES", "10.0.0.1"),
             ],
             None,
@@ -483,21 +564,21 @@ mod tests {
 
     #[test]
     fn the_default_domain_follows_the_port() {
-        let c = config(&[("ROCKET_PORT", "9090")], None).expect("valid");
+        let c = config(&[("KEMLOCK_PORT", "9090")], None).expect("valid");
         assert_eq!(c.domain, "http://localhost:9090");
     }
 
     #[test]
     fn a_bare_database_path_is_a_sqlite_file() {
-        let c = config(&[("DATABASE_URL", "data/db.sqlite3")], None).expect("valid");
+        let c = config(&[("KEMLOCK_DATABASE_URL", "data/db.sqlite3")], None).expect("valid");
         assert_eq!(c.database_url, "sqlite://data/db.sqlite3?mode=rwc");
-        let memory = config(&[("DATABASE_URL", "sqlite::memory:")], None).expect("valid");
+        let memory = config(&[("KEMLOCK_DATABASE_URL", "sqlite::memory:")], None).expect("valid");
         assert_eq!(memory.database_url, "sqlite::memory:");
     }
 
     #[test]
     fn empty_variables_count_as_unset() {
-        let c = config(&[("DOMAIN", ""), ("ROCKET_PORT", " ")], None).expect("valid");
+        let c = config(&[("KEMLOCK_DOMAIN", ""), ("KEMLOCK_PORT", " ")], None).expect("valid");
         assert_eq!(c.domain, "http://localhost:8080");
     }
 
@@ -506,7 +587,7 @@ mod tests {
         let file = r#"
             domain = "https://from-file.example.org"
             port = 9000
-            rocket_address = "0.0.0.0"
+            address = "0.0.0.0"
             signups_allowed = true
             log_format = "json"
             trusted_proxies = ["10.0.0.1", "::1"]
@@ -528,8 +609,8 @@ mod tests {
         let file = "domain = \"https://file.example.org\"\nport = 9000\nsignups_allowed = true\n";
         let c = config(
             &[
-                ("DOMAIN", "https://env.example.org"),
-                ("SIGNUPS_ALLOWED", "false"),
+                ("KEMLOCK_DOMAIN", "https://env.example.org"),
+                ("KEMLOCK_SIGNUPS_ALLOWED", "false"),
             ],
             Some(file),
         )
@@ -545,9 +626,9 @@ mod tests {
     #[test]
     fn bad_values_say_which_setting() {
         for (name, value) in [
-            ("ROCKET_PORT", "eighty"),
-            ("ROCKET_PORT", "70000"),
-            ("SIGNUPS_ALLOWED", "maybe"),
+            ("KEMLOCK_PORT", "eighty"),
+            ("KEMLOCK_PORT", "70000"),
+            ("KEMLOCK_SIGNUPS_ALLOWED", "maybe"),
             ("KEMLOCK_LOG_FORMAT", "yaml"),
             ("KEMLOCK_TRUSTED_PROXIES", "10.0.0.1, nope"),
         ] {
@@ -662,9 +743,9 @@ mod tests {
 
     #[test]
     fn a_client_address_header_without_a_trusted_proxy_is_ignored_and_reported() {
-        // IP_HEADER with no proxy list: it starts, the header is not believed, and `run` warns
+        // KEMLOCK_IP_HEADER with no proxy list: it starts, the header is not believed, and `run` warns
         // about it.
-        let c = config(&[("IP_HEADER", "X-Real-IP")], None).expect("starts");
+        let c = config(&[("KEMLOCK_IP_HEADER", "X-Real-IP")], None).expect("starts");
         assert_eq!(c.ip_header, None);
         assert_eq!(c.ip_header_ignored.as_deref(), Some("X-Real-IP"));
         // From the file too.
@@ -674,7 +755,7 @@ mod tests {
         // With a proxy it is believed, and nothing is ignored.
         let c = config(
             &[
-                ("IP_HEADER", "X-Forwarded-For"),
+                ("KEMLOCK_IP_HEADER", "X-Forwarded-For"),
                 ("KEMLOCK_TRUSTED_PROXIES", "10.0.0.0/8"),
             ],
             None,
@@ -683,7 +764,7 @@ mod tests {
         assert_eq!(c.ip_header.as_deref(), Some("X-Forwarded-For"));
         assert_eq!(c.ip_header_ignored, None);
         // An empty value counts as unset: nothing to ignore.
-        let c = config(&[("IP_HEADER", " ")], None).expect("empty is unset");
+        let c = config(&[("KEMLOCK_IP_HEADER", " ")], None).expect("empty is unset");
         assert_eq!(c.ip_header, None);
         assert_eq!(c.ip_header_ignored, None);
     }
@@ -821,11 +902,11 @@ mod tests {
         };
         assert_eq!(find(&[]), Path::new("data").join("kemlock.toml"));
         assert_eq!(
-            find(&[("DATA_FOLDER", "/d")]),
+            find(&[("KEMLOCK_DATA_FOLDER", "/d")]),
             Path::new("/d").join("kemlock.toml")
         );
         assert_eq!(
-            find(&[("DATA_FOLDER", "/d"), ("KEMLOCK_CONFIG", "/etc/k.toml")]),
+            find(&[("KEMLOCK_DATA_FOLDER", "/d"), ("KEMLOCK_CONFIG", "/etc/k.toml")]),
             PathBuf::from("/etc/k.toml")
         );
     }

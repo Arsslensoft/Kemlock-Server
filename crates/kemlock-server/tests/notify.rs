@@ -1,4 +1,4 @@
-//! The notification wiring: mail from `SMTP_*`, the hub's path through the fan-out, the push relay
+//! The notification wiring: mail from `KEMLOCK_SMTP_*`, the hub's path through the fan-out, the push relay
 //! settings, and the routes the server serves for them.
 
 use axum::body::Body;
@@ -42,8 +42,8 @@ fn config(data: &Path) -> Config {
     let data = data.display().to_string();
     Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some("https://kemlock.test".to_owned()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some("https://kemlock.test".to_owned()),
             _ => None,
         },
         None,
@@ -100,10 +100,10 @@ async fn with_smtp_the_hub_carries_a_mailing_sender() {
     let started = notify::start(
         &config(&dir.0),
         &env(&[
-            ("SMTP_HOST", "mail.example.com"),
-            ("SMTP_FROM", "vault@example.com"),
-            ("SMTP_USERNAME", "vault"),
-            ("SMTP_PASSWORD", "hunter2"),
+            ("KEMLOCK_SMTP_HOST", "mail.example.com"),
+            ("KEMLOCK_SMTP_FROM", "vault@example.com"),
+            ("KEMLOCK_SMTP_USERNAME", "vault"),
+            ("KEMLOCK_SMTP_PASSWORD", "hunter2"),
         ]),
         &memory_store().await,
         &crypto(),
@@ -118,13 +118,13 @@ async fn bad_smtp_settings_stop_the_start_and_name_the_setting() {
     let dir = TempDir::new("bad-smtp");
     let result = notify::start(
         &config(&dir.0),
-        &env(&[("SMTP_HOST", "mail.example.com")]),
+        &env(&[("KEMLOCK_SMTP_HOST", "mail.example.com")]),
         &memory_store().await,
         &crypto(),
     )
     .await;
     match result {
-        Err(RunError::Config(message)) => assert!(message.contains("SMTP_FROM"), "{message}"),
+        Err(RunError::Config(message)) => assert!(message.contains("KEMLOCK_SMTP_FROM"), "{message}"),
         other => panic!("expected a config error, got {:?}", other.map(|_| ())),
     }
 }
@@ -236,10 +236,10 @@ async fn the_admin_consoles_mail_follows_smtp() {
     let with = notify::start(
         &config(&dir.0),
         &env(&[
-            ("SMTP_HOST", "mail.example.com"),
-            ("SMTP_FROM", "vault@example.com"),
-            ("SMTP_USERNAME", "vault"),
-            ("SMTP_PASSWORD", "hunter2"),
+            ("KEMLOCK_SMTP_HOST", "mail.example.com"),
+            ("KEMLOCK_SMTP_FROM", "vault@example.com"),
+            ("KEMLOCK_SMTP_USERNAME", "vault"),
+            ("KEMLOCK_SMTP_PASSWORD", "hunter2"),
         ]),
         &memory_store().await,
         &crypto(),

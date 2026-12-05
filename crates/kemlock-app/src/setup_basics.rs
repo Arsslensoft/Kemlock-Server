@@ -5,9 +5,9 @@
 //! saved as the same settings the admin console's Settings screen edits (`signups_allowed`,
 //! `signups_domains_whitelist`, `invitations_allowed`, `smtp_*`), so the console shows them as
 //! what was chosen at setup and changes them from there. The public address is not a setting: it is
-//! the server's `DOMAIN`, which sign-in proofs are checked against, so it can't change while the
+//! the server's `KEMLOCK_DOMAIN`, which sign-in proofs are checked against, so it can't change while the
 //! server runs. The choice is only recorded ([`RECORDED_DOMAIN_KEY`]), for the console to show
-//! beside the address in use. Where files go is the operator's `DATA_FOLDER`, never saved.
+//! beside the address in use. Where files go is the operator's `KEMLOCK_DATA_FOLDER`, never saved.
 
 use crate::admin::AdminError;
 use crate::admin::ports::SettingsRepo;
@@ -300,11 +300,20 @@ mod tests {
     #[test]
     fn settings_the_environment_sets_are_left_out() {
         let changes = basics(JoinPolicy::Anyone).changes().expect("valid");
-        let env = settings::FnEnv(|name: &str| (name == "SIGNUPS_ALLOWED").then(|| "false".into()));
-        let kept = without_env_set(changes, &env);
+        assert!(changes.contains_key("signups_allowed"), "saved when nothing sets it");
+        assert!(changes.contains_key("invitations_allowed"));
+        // The name the setting is read by, not a copy of it, so a rename can't leave this passing.
+        let env_name = settings::definition("signups_allowed").expect("a setting").env;
+        assert_eq!(env_name, "KEMLOCK_SIGNUPS_ALLOWED");
+        let env = settings::FnEnv(|name: &str| (name == env_name).then(|| "false".into()));
+        let kept = without_env_set(changes.clone(), &env);
         assert!(!kept.contains_key("signups_allowed"));
         assert!(kept.contains_key("invitations_allowed"));
+        // An empty variable is unset, so the setting is still saved.
+        let blank = settings::FnEnv(|name: &str| (name == env_name).then(|| "  ".into()));
+        assert!(without_env_set(changes, &blank).contains_key("signups_allowed"));
     }
+
     #[test]
     fn push_and_backups_become_settings() {
         let mut b = basics(JoinPolicy::Invite);
@@ -357,7 +366,7 @@ mod tests {
         );
         b.address = "vault.example.org".into();
         assert!(b.recorded_domain().is_err());
-        // An address never turns into a setting: DOMAIN is configuration.
+        // An address never turns into a setting: KEMLOCK_DOMAIN is configuration.
         assert!(b.changes().expect("valid").keys().all(|k| k != "domain"));
     }
 

@@ -1,8 +1,8 @@
 //! `seed`: registers the accounts, signs each in, writes its items in batches and records the
 //! sync cursor, then writes the accounts file the other commands and k6 read.
 //!
-//! The server needs `SIGNUPS_ALLOWED=true`, and, because registration is limited to 10 an hour
-//! per address, `IP_HEADER` with `KEMLOCK_TRUSTED_PROXIES` and this command's `--ip-header`.
+//! The server needs `KEMLOCK_SIGNUPS_ALLOWED=true`, and, because registration is limited to 10 an hour
+//! per address, `KEMLOCK_IP_HEADER` with `KEMLOCK_TRUSTED_PROXIES` and this command's `--ip-header`.
 
 use crate::accounts::{AccountEntry, AccountsFile, Sample, email};
 use crate::device::{Device, Result, Target};

@@ -34,9 +34,9 @@ perf/run.sh --profile full --rig vps      # 10 minutes, nightly and before a rel
 Or by hand:
 
 ```bash
-DOMAIN=http://127.0.0.1:8080 SIGNUPS_ALLOWED=true LOG_LEVEL=warn \
-  IP_HEADER=X-Forwarded-For KEMLOCK_TRUSTED_PROXIES=127.0.0.1,::1 \
-  DATA_FOLDER=/tmp/kemlock target/release/kemlock-server &
+KEMLOCK_DOMAIN=http://127.0.0.1:8080 KEMLOCK_SIGNUPS_ALLOWED=true KEMLOCK_LOG_LEVEL=warn \
+  KEMLOCK_IP_HEADER=X-Forwarded-For KEMLOCK_TRUSTED_PROXIES=127.0.0.1,::1 \
+  KEMLOCK_DATA_FOLDER=/tmp/kemlock target/release/kemlock-server &
 
 LG="target/release/kemlock-loadgen --ip-header X-Forwarded-For"
 $LG seed --accounts 100 --items 500 --out accounts.json
@@ -48,7 +48,7 @@ k6 run -e ACCOUNTS=$PWD/accounts.json -e RIG=vps -e DURATION=10m perf/k6/standar
 The server's sign-in and registration limits count per client address (10 a minute and 10 an
 hour). One machine would be refused at once, so the harness makes up a client address for each
 device and sends it in `X-Forwarded-For`, and the server is told to trust it from loopback
-(`IP_HEADER`, `KEMLOCK_TRUSTED_PROXIES`). That is the same setting a proxy deployment uses.
+(`KEMLOCK_IP_HEADER`, `KEMLOCK_TRUSTED_PROXIES`). That is the same setting a proxy deployment uses.
 
 ## oha: the unchanged sync and attachments
 

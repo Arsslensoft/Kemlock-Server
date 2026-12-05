@@ -54,7 +54,7 @@ pub struct SsoSettings {
     pub enabled: bool,
     /// What the sign-in button says.
     pub display_name: String,
-    /// The provider's issuer URL (`SSO_AUTHORITY`); discovery reads `<issuer>/.well-known/...`.
+    /// The provider's issuer URL (`KEMLOCK_SSO_AUTHORITY`); discovery reads `<issuer>/.well-known/...`.
     pub issuer: String,
     pub client_id: String,
     /// The client secret sealed under `server.key` (`PURPOSE_CLIENT_SECRET`); `None` for a public
@@ -62,10 +62,10 @@ pub struct SsoSettings {
     pub sealed_client_secret: Option<Vec<u8>>,
     /// Scopes beyond `openid`.
     pub scopes: Vec<String>,
-    /// `SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION`: accept an ID token with no `email_verified` claim,
+    /// `KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION`: accept an ID token with no `email_verified` claim,
     /// but only for an email whose domain is DNS-verified.
     pub allow_unknown_email_verification: bool,
-    /// `SSO_SIGNUPS_MATCH_EMAIL`: link a first sign-in to the existing account with the same
+    /// `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL`: link a first sign-in to the existing account with the same
     /// (verified) email.
     pub link_by_email: bool,
     /// Make an account for a subject nobody has linked and no email matches. The provider is the

@@ -228,7 +228,7 @@ impl Live {
             .store(bytes.unwrap_or(NO_QUOTA), Ordering::Relaxed);
     }
 
-    /// The most bytes of attachments a space may keep (`ORG_ATTACHMENT_LIMIT`).
+    /// The most bytes of attachments a space may keep (`KEMLOCK_ORG_ATTACHMENT_LIMIT`).
     pub fn space_attachment_limit(&self) -> Option<u64> {
         quota(&self.0.space_attachment_limit)
     }
@@ -239,7 +239,7 @@ impl Live {
             .store(bytes.unwrap_or(NO_QUOTA), Ordering::Relaxed);
     }
 
-    /// The most bytes of file Sends an account may keep (`USER_SEND_LIMIT`).
+    /// The most bytes of file Sends an account may keep (`KEMLOCK_USER_SEND_LIMIT`).
     pub fn send_limit(&self) -> Option<u64> {
         quota(&self.0.send_limit)
     }

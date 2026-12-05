@@ -411,7 +411,7 @@ async fn the_emailed_code_is_offered_while_the_mailer_is_set_up() {
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: notices.clone(),
-        // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+        // No `KEMLOCK_EMAIL_2FA`: the offer follows the mailer.
         settings: TwoStepSettings {
             email_follows_mailer: true,
             email_mail: MailReady::of(&notices),

@@ -398,7 +398,7 @@ impl std::fmt::Display for Proxy {
 
 /// The real client address: the peer's, or, when the peer is a trusted proxy and the configured
 /// header names the client, the right-most address in that header that isn't itself a trusted
-/// proxy (`KEMLOCK_TRUSTED_PROXIES`, `IP_HEADER`). Every address is canonicalised first, so an
+/// proxy (`KEMLOCK_TRUSTED_PROXIES`, `KEMLOCK_IP_HEADER`). Every address is canonicalised first, so an
 /// IPv4 proxy listed as `10.0.0.1` matches a peer shown as `::ffff:10.0.0.1`, and a proxy listed
 /// as a block (`10.0.0.0/8`) matches every address in it.
 pub fn client_ip(peer: IpAddr, header: Option<&str>, trusted: &[Proxy]) -> IpAddr {
@@ -731,7 +731,7 @@ mod tests {
     }
     #[test]
     fn an_ipv4_mapped_peer_is_keyed_as_its_ipv4_address() {
-        // A dual-stack listener (ROCKET_ADDRESS="::") shows IPv4 peers like this.
+        // A dual-stack listener (KEMLOCK_ADDRESS="::") shows IPv4 peers like this.
         let a: IpAddr = "::ffff:192.0.2.7".parse().expect("ip");
         let b: IpAddr = "::ffff:192.0.2.8".parse().expect("ip");
         assert_eq!(ip_key(a), "ip:192.0.2.7");

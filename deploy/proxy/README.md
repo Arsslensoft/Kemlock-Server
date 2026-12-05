@@ -16,7 +16,7 @@ All of them send the client address in `X-Forwarded-For`. Tell Kemlock to believ
 proxy's address only, so rate limits see the real client:
 
 ```
-IP_HEADER=X-Forwarded-For
+KEMLOCK_IP_HEADER=X-Forwarded-For
 KEMLOCK_TRUSTED_PROXIES=<the proxy's address>
 ```
 
@@ -26,6 +26,6 @@ drop any such header the client sent, so the only addresses in it are the ones y
 (HAProxy: `http-request del-header X-Forwarded-For` before `option forwardfor`, as the example
 does).
 
-`DOMAIN` must be the public address clients use, because DPoP proofs are checked against it.
+`KEMLOCK_DOMAIN` must be the public address clients use, because DPoP proofs are checked against it.
 The examples terminate TLS at the proxy; where a file says `listen 80` or `bind :80`, add your
 certificate (certbot, `bind :443 ssl crt ...`) as its comments show.

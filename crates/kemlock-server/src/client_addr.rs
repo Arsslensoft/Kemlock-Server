@@ -2,7 +2,7 @@
 //!
 //! The layer works out who the client is the way the Kemlock API's rate limits do: the peer that
 //! opened the connection, or, when that peer is a trusted proxy (`KEMLOCK_TRUSTED_PROXIES`) and
-//! `IP_HEADER` names the client, the address in that header. It puts the answer in the request's
+//! `KEMLOCK_IP_HEADER` names the client, the address in that header. It puts the answer in the request's
 //! extensions as [`ClientAddr`] and runs the rest
 //! of the request inside [`with_request_ip`], so every event the request writes carries the
 //! address through `SqlStore`'s event log. The privacy port cuts the address to its /24 or /48 on

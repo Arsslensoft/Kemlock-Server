@@ -323,14 +323,14 @@ where
         Ok(spaces) => tracing::info!(spaces, "the policies of chained spaces follow their chains"),
         Err(e) => tracing::warn!(error = %e, "couldn't project the policies of chained spaces"),
     }
-    // SSO settings from `SSO_*` fill an empty table; a bad value turns SSO off and says why.
+    // SSO settings from `KEMLOCK_SSO_*` fill an empty table; a bad value turns SSO off and says why.
     match sso::seed_from_env(&store, &crypto, &|name| std::env::var(name).ok()).await {
-        Ok(true) => tracing::info!("single sign-on is set up from the SSO_* settings"),
+        Ok(true) => tracing::info!("single sign-on is set up from the KEMLOCK_SSO_* settings"),
         Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "single sign-on isn't set up from the SSO_* settings"),
+        Err(e) => tracing::warn!(error = %e, "single sign-on isn't set up from the KEMLOCK_SSO_* settings"),
     }
 
-    // Mail, live sync between replicas and the push relay (`SMTP_*`, `KEMLOCK_PUSH_*`).
+    // Mail, live sync between replicas and the push relay (`KEMLOCK_SMTP_*`, `KEMLOCK_PUSH_*`).
     let notifications =
         notify::start(config, &|name| std::env::var(name).ok(), &store, &crypto).await?;
     // Emailed codes, from the environment (`KEMLOCK_EMAIL_*`).
@@ -361,7 +361,7 @@ where
         api_config,
         derive_secrets(&server_key),
     )
-    .map_err(|e| RunError::Config(format!("DOMAIN: {e}")))?;
+    .map_err(|e| RunError::Config(format!("KEMLOCK_DOMAIN: {e}")))?;
     // The second steps a sign-in lists are the ones this server can answer.
     api.set_two_step_settings(two_step.settings.clone());
 
@@ -410,7 +410,7 @@ where
     let sso_runtime =
         sso::runtime(store.clone()).map_err(|e| RunError::Config(format!("SSO: {e}")))?;
     let relying_party = passkeys::relying_party(&config.domain)
-        .map_err(|e| RunError::Config(format!("DOMAIN (WebAuthn): {e}")))?;
+        .map_err(|e| RunError::Config(format!("KEMLOCK_DOMAIN (WebAuthn): {e}")))?;
     let erasure_files =
         crate::privacy::server_files(&config.data_folder).map_err(RunError::Config)?;
     let admin_erasure = kemlock_app::privacy::EraseAccount {
@@ -652,15 +652,32 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     if is_remote_plain_http(&config.domain) {
         tracing::warn!(
             domain = %config.domain,
-            "DOMAIN is a plain http:// address. Kemlock Server has no TLS of its own: put a TLS \
+            "KEMLOCK_DOMAIN is a plain http:// address. Kemlock Server has no TLS of its own: put a TLS \
              proxy or a tunnel in front of it, or sign-ins and vault data cross the network in \
              the clear"
+        );
+    }
+    let old = crate::config::no_longer_read_set(&|name| std::env::var(name).ok());
+    if !old.is_empty() {
+        let list = old
+            .iter()
+            .map(|(name, new)| {
+                if new.is_empty() {
+                    format!("{name} (nothing replaces it)")
+                } else {
+                    format!("{name} (use {new})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::warn!(
+            "these variables are set but no longer read; rename them: {list}"
         );
     }
     if let Some(header) = &config.ip_header_ignored {
         tracing::warn!(
             header = %header,
-            "IP_HEADER is set but KEMLOCK_TRUSTED_PROXIES is empty, so the header is IGNORED: \
+            "KEMLOCK_IP_HEADER is set but KEMLOCK_TRUSTED_PROXIES is empty, so the header is IGNORED: \
              every client counts as the proxy and shares one rate-limit budget, so a few failed \
              sign-ins can lock everyone out. Set KEMLOCK_TRUSTED_PROXIES to the address of your \
              reverse proxy"

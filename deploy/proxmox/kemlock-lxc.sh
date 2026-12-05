@@ -221,9 +221,9 @@ pct exec "$CTID" -- bash -c '
 env_file="$(mktemp)"
 trap 'rm -f "$unit" "$env_file"' EXIT
 {
-  echo "# Kemlock Server settings, such as DOMAIN, plus KEMLOCK_*."
-  if [ -n "$DOMAIN" ]; then echo "DOMAIN=$DOMAIN"; else echo "#DOMAIN=https://vault.example.com"; fi
-  echo "SIGNUPS_ALLOWED=false"
+  echo "# Kemlock Server settings, such as KEMLOCK_DOMAIN, plus KEMLOCK_*."
+  if [ -n "$DOMAIN" ]; then echo "KEMLOCK_DOMAIN=$DOMAIN"; else echo "#KEMLOCK_DOMAIN=https://vault.example.com"; fi
+  echo "KEMLOCK_SIGNUPS_ALLOWED=false"
 } > "$env_file"
 pct push "$CTID" "$unit" /etc/systemd/system/kemlock.service
 pct push "$CTID" "$env_file" /etc/kemlock/kemlock.env

@@ -91,7 +91,7 @@ body:
     id: logs
     attributes:
       label: Logs and configuration
-      description: The server log around the problem, and the settings that matter, with secrets removed. Set LOG_LEVEL=debug if it helps.
+      description: The server log around the problem, and the settings that matter, with secrets removed. Set KEMLOCK_LOG_LEVEL=debug if it helps.
       render: text
     validations:
       required: false

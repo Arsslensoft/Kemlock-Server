@@ -17,7 +17,7 @@ export class DpopClient {
   private readonly jwk;
   private nonce: string | undefined;
 
-  /** `origin` is the server's `DOMAIN`, with no trailing slash: the proofs name it. */
+  /** `origin` is the server's `KEMLOCK_DOMAIN`, with no trailing slash: the proofs name it. */
   constructor(private readonly origin: string) {
     const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     this.privateKey = pair.privateKey;

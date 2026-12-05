@@ -38,7 +38,7 @@ npm run dev                               # the web vault on http://localhost:51
 ```
 
 `npm run dev` proxies to a server on `localhost:8000`. Start one with
-`DOMAIN=http://localhost:5173 ROCKET_PORT=8000 tools/cargo.sh run -p kemlock-server`; it prints a
+`KEMLOCK_DOMAIN=http://localhost:5173 KEMLOCK_PORT=8000 tools/cargo.sh run -p kemlock-server`; it prints a
 one-time setup code in its log on first run. If you have Rust installed, you can call `cargo`
 directly instead of `tools/cargo.sh`. More about the web app is in [web/README.md](web/README.md),
 and about running the server in [docs/self-hosting.md](docs/self-hosting.md).

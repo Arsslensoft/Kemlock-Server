@@ -156,7 +156,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         guard(&api.limits.setup, &ip_key(ip), api.now())?;
         let request: SetupVerifyRequest = body.json()?;
         // Setup goes no further than a secure context, which the connection decides (see
-        // `is_secure_connection`), not the `Origin` header or `DOMAIN`.
+        // `is_secure_connection`), not the `Origin` header or `KEMLOCK_DOMAIN`.
         let grant = api
             .first_run()
             .verify(&request.code, secure, &ip_key(ip))

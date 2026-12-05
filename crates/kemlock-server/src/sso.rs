@@ -1,14 +1,14 @@
 //! Single sign-on, wired: the OpenID Connect client, the SSO repositories on the store, and the
-//! provider settings the `SSO_*` variables seed.
+//! provider settings the `KEMLOCK_SSO_*` variables seed.
 //!
 //! The settings live in the `sso_settings` table, where the admin console edits them. The
 //! variables only seed an empty table at start, so a console edit is never
 //! undone by a restart. The client secret is sealed under `server.key` before it is stored.
 //!
-//! Read: `SSO_ENABLED`, `SSO_AUTHORITY`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, `SSO_SCOPES`
-//! (space separated, default `email profile`), `SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` and
-//! `SSO_SIGNUPS_MATCH_EMAIL` (default false), and `KEMLOCK_SSO_NAME` (the sign-in button's
-//! label) and `KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN` (default true). PKCE is always on, so `SSO_PKCE` has nothing to switch.
+//! Read: `KEMLOCK_SSO_ENABLED`, `KEMLOCK_SSO_AUTHORITY`, `KEMLOCK_SSO_CLIENT_ID`, `KEMLOCK_SSO_CLIENT_SECRET`, `KEMLOCK_SSO_SCOPES`
+//! (space separated, default `email profile`), `KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` and
+//! `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL` (default false), and `KEMLOCK_SSO_NAME` (the sign-in button's
+//! label) and `KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN` (default true). PKCE is always on, so `KEMLOCK_SSO_PKCE` has nothing to switch.
 
 use crate::adapters::ServerCrypto;
 use crate::sends::SystemClock;
@@ -103,20 +103,20 @@ fn text(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// The settings the `SSO_*` variables describe, or `None` when `SSO_ENABLED` isn't true.
+/// The settings the `KEMLOCK_SSO_*` variables describe, or `None` when `KEMLOCK_SSO_ENABLED` isn't true.
 pub fn settings_from_env(
     env: &dyn Fn(&str) -> Option<String>,
     now: OffsetDateTime,
 ) -> Result<Option<EnvSso>, String> {
-    if !flag(env, "SSO_ENABLED", false)? {
+    if !flag(env, "KEMLOCK_SSO_ENABLED", false)? {
         return Ok(None);
     }
     let authority =
-        text(env, "SSO_AUTHORITY").ok_or("SSO_AUTHORITY is required when SSO_ENABLED is true")?;
+        text(env, "KEMLOCK_SSO_AUTHORITY").ok_or("KEMLOCK_SSO_AUTHORITY is required when KEMLOCK_SSO_ENABLED is true")?;
     let client_id =
-        text(env, "SSO_CLIENT_ID").ok_or("SSO_CLIENT_ID is required when SSO_ENABLED is true")?;
+        text(env, "KEMLOCK_SSO_CLIENT_ID").ok_or("KEMLOCK_SSO_CLIENT_ID is required when KEMLOCK_SSO_ENABLED is true")?;
     let mut settings = SsoSettings::new(authority, client_id, now);
-    if let Some(scopes) = text(env, "SSO_SCOPES") {
+    if let Some(scopes) = text(env, "KEMLOCK_SSO_SCOPES") {
         settings.scopes = scopes
             .split_whitespace()
             .filter(|s| *s != "openid")
@@ -127,14 +127,14 @@ pub fn settings_from_env(
         settings.display_name = name;
     }
     settings.allow_unknown_email_verification =
-        flag(env, "SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION", false)?;
+        flag(env, "KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION", false)?;
     // A new install links nobody by email and asks for a proven domain unless told otherwise: a
     // provider that says an address is its user's would otherwise sign in as that account.
-    settings.link_by_email = flag(env, "SSO_SIGNUPS_MATCH_EMAIL", false)?;
+    settings.link_by_email = flag(env, "KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL", false)?;
     settings.require_verified_domain = flag(env, "KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN", true)?;
     Ok(Some(EnvSso {
         settings,
-        client_secret: text(env, "SSO_CLIENT_SECRET"),
+        client_secret: text(env, "KEMLOCK_SSO_CLIENT_SECRET"),
     }))
 }
 
@@ -187,8 +187,8 @@ mod tests {
         assert_eq!(read(&[]), Ok(None));
         assert_eq!(
             read(&[
-                ("SSO_ENABLED", "false"),
-                ("SSO_AUTHORITY", "https://idp.test")
+                ("KEMLOCK_SSO_ENABLED", "false"),
+                ("KEMLOCK_SSO_AUTHORITY", "https://idp.test")
             ]),
             Ok(None)
         );
@@ -197,13 +197,13 @@ mod tests {
     #[test]
     fn the_variables_describe_the_provider() {
         let env = read(&[
-            ("SSO_ENABLED", "true"),
-            ("SSO_AUTHORITY", "https://idp.example.org/realms/kemlock"),
-            ("SSO_CLIENT_ID", "kemlock"),
-            ("SSO_CLIENT_SECRET", "s3cret"),
-            ("SSO_SCOPES", "openid email profile groups"),
-            ("SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION", "true"),
-            ("SSO_SIGNUPS_MATCH_EMAIL", "false"),
+            ("KEMLOCK_SSO_ENABLED", "true"),
+            ("KEMLOCK_SSO_AUTHORITY", "https://idp.example.org/realms/kemlock"),
+            ("KEMLOCK_SSO_CLIENT_ID", "kemlock"),
+            ("KEMLOCK_SSO_CLIENT_SECRET", "s3cret"),
+            ("KEMLOCK_SSO_SCOPES", "openid email profile groups"),
+            ("KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION", "true"),
+            ("KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL", "false"),
             ("KEMLOCK_SSO_NAME", "Example Co"),
         ])
         .expect("valid")
@@ -230,9 +230,9 @@ mod tests {
     #[test]
     fn a_new_install_links_by_email_only_when_asked_and_wants_a_proven_domain() {
         let s = read(&[
-            ("SSO_ENABLED", "1"),
-            ("SSO_AUTHORITY", "https://idp.test"),
-            ("SSO_CLIENT_ID", "c"),
+            ("KEMLOCK_SSO_ENABLED", "1"),
+            ("KEMLOCK_SSO_AUTHORITY", "https://idp.test"),
+            ("KEMLOCK_SSO_CLIENT_ID", "c"),
         ])
         .expect("valid")
         .expect("enabled")
@@ -247,29 +247,29 @@ mod tests {
     #[test]
     fn missing_or_bad_values_are_errors_naming_the_variable() {
         let err =
-            read(&[("SSO_ENABLED", "true"), ("SSO_CLIENT_ID", "c")]).expect_err("no authority");
-        assert!(err.contains("SSO_AUTHORITY"), "{err}");
+            read(&[("KEMLOCK_SSO_ENABLED", "true"), ("KEMLOCK_SSO_CLIENT_ID", "c")]).expect_err("no authority");
+        assert!(err.contains("KEMLOCK_SSO_AUTHORITY"), "{err}");
         let err = read(&[
-            ("SSO_ENABLED", "true"),
-            ("SSO_AUTHORITY", "https://idp.test"),
+            ("KEMLOCK_SSO_ENABLED", "true"),
+            ("KEMLOCK_SSO_AUTHORITY", "https://idp.test"),
         ])
         .expect_err("no client id");
-        assert!(err.contains("SSO_CLIENT_ID"), "{err}");
-        let err = read(&[("SSO_ENABLED", "maybe")]).expect_err("not a bool");
-        assert!(err.contains("SSO_ENABLED"), "{err}");
+        assert!(err.contains("KEMLOCK_SSO_CLIENT_ID"), "{err}");
+        let err = read(&[("KEMLOCK_SSO_ENABLED", "maybe")]).expect_err("not a bool");
+        assert!(err.contains("KEMLOCK_SSO_ENABLED"), "{err}");
         let err = read(&[
-            ("SSO_ENABLED", "true"),
-            ("SSO_AUTHORITY", "https://idp.test"),
-            ("SSO_CLIENT_ID", "c"),
-            ("SSO_SIGNUPS_MATCH_EMAIL", "sometimes"),
+            ("KEMLOCK_SSO_ENABLED", "true"),
+            ("KEMLOCK_SSO_AUTHORITY", "https://idp.test"),
+            ("KEMLOCK_SSO_CLIENT_ID", "c"),
+            ("KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL", "sometimes"),
         ])
         .expect_err("not a bool");
-        assert!(err.contains("SSO_SIGNUPS_MATCH_EMAIL"), "{err}");
+        assert!(err.contains("KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL"), "{err}");
     }
 
     #[test]
     fn blank_values_count_as_unset() {
-        assert_eq!(read(&[("SSO_ENABLED", "  ")]), Ok(None));
+        assert_eq!(read(&[("KEMLOCK_SSO_ENABLED", "  ")]), Ok(None));
     }
 
     #[tokio::test]

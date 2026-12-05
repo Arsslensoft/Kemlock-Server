@@ -75,7 +75,7 @@ pub struct SsoAdmin<So, T, R, M, P> {
     pub repos: R,
     pub mail: M,
     pub env: P,
-    /// `DOMAIN`.
+    /// `KEMLOCK_DOMAIN`.
     pub domain: String,
 }
 

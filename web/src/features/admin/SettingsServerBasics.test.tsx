@@ -27,7 +27,7 @@ const MAIL_PASSWORD_FROM_ENV = setting({
   secretSet: true,
   source: 'env',
   readOnly: true,
-  env: 'SMTP_PASSWORD',
+  env: 'KEMLOCK_SMTP_PASSWORD',
 });
 const MAIL_PASSWORD = setting({ key: 'smtp_password', group: 'smtp', kind: 'secret' });
 
@@ -61,7 +61,7 @@ describe('push and backups in Settings', () => {
     const key = screen.getByLabelText('SMTP password');
     expect(key).toBeDisabled();
     expect(key).toHaveValue('');
-    expect(screen.getByText(/Set by SMTP_PASSWORD/)).toBeInTheDocument();
+    expect(screen.getByText(/Set by KEMLOCK_SMTP_PASSWORD/)).toBeInTheDocument();
   });
 
   it('saves a secret only when one is typed, with its own card', async () => {
@@ -87,7 +87,7 @@ describe('the address card', () => {
   it('shows the address in use, the one recorded and the data folder, and says they are configuration', () => {
     view(ADDRESS);
     const card = screen.getByRole('region', { name: 'Address and data folder' });
-    expect(within(card).getByText('Address in use (DOMAIN)').nextElementSibling).toHaveTextContent('https://vault.example.org');
+    expect(within(card).getByText('Address in use (KEMLOCK_DOMAIN)').nextElementSibling).toHaveTextContent('https://vault.example.org');
     expect(within(card).getByText('Address chosen at setup').nextElementSibling).toHaveTextContent('https://vault.example.org');
     expect(within(card).getByText('/data')).toBeInTheDocument();
     expect(within(card).getByText(/can't be changed here/)).toBeInTheDocument();

@@ -33,8 +33,8 @@ fn config(data: &Path) -> Config {
     let data = data.display().to_string();
     Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some("https://kemlock.test".to_owned()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some("https://kemlock.test".to_owned()),
             _ => None,
         },
         None,
@@ -200,8 +200,8 @@ async fn the_operators_source_address_replaces_the_projects() {
     let data = dir.0.display().to_string();
     let config = Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some("https://kemlock.test".to_owned()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some("https://kemlock.test".to_owned()),
             "KEMLOCK_SOURCE_URL" => Some("https://git.example.org/me/kemlock".to_owned()),
             _ => None,
         },

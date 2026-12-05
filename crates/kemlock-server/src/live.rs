@@ -85,7 +85,7 @@ impl Layered {
         )
     }
 
-    /// A variable of the environment alone: for what isn't a setting, such as `SMTP_TIMEOUT`.
+    /// A variable of the environment alone: for what isn't a setting, such as `KEMLOCK_SMTP_TIMEOUT`.
     pub fn var(&self, name: &str) -> Option<String> {
         (self.env)(name).filter(|v| !v.trim().is_empty())
     }
@@ -197,13 +197,13 @@ pub struct Snapshot {
     pub invitations_allowed: bool,
     /// Bytes. None leaves the routes' own limit (`KEMLOCK_ATTACHMENT_MAX_SIZE` or 100 MiB).
     pub max_file_size: Option<u64>,
-    /// Bytes of attachments an account may keep (`USER_ATTACHMENT_LIMIT`, set in KiB): `None` when
+    /// Bytes of attachments an account may keep (`KEMLOCK_USER_ATTACHMENT_LIMIT`, set in KiB): `None` when
     /// nothing sets it, which is no limit, and `Some(0)` when something sets 0, which switches
     /// attachments off.
     pub user_attachment_limit: Option<u64>,
-    /// The same for a space (`ORG_ATTACHMENT_LIMIT`).
+    /// The same for a space (`KEMLOCK_ORG_ATTACHMENT_LIMIT`).
     pub space_attachment_limit: Option<u64>,
-    /// The same for the file Sends of an account (`USER_SEND_LIMIT`).
+    /// The same for the file Sends of an account (`KEMLOCK_USER_SEND_LIMIT`).
     pub send_limit: Option<u64>,
     pub retention: RetentionOverrides,
     pub rate_sign_in_per_minute: u32,
@@ -284,7 +284,7 @@ fn period(view: &SettingView) -> Option<u32> {
 
 impl Snapshot {
     /// Reads every setting as the server follows it. `process_env` is the environment, for what
-    /// is no setting (`SMTP_TIMEOUT`, `KEMLOCK_ATTACHMENT_MAX_SIZE`).
+    /// is no setting (`KEMLOCK_SMTP_TIMEOUT`, `KEMLOCK_ATTACHMENT_MAX_SIZE`).
     pub async fn load<R, S, E>(
         settings: &Settings<R, S, E>,
         process_env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -391,12 +391,16 @@ where
         }
         values.insert(view.definition.env, value.to_owned());
     }
+    let password_env = DEFINITIONS
+        .iter()
+        .find(|d| d.key == "smtp_password")
+        .map_or("KEMLOCK_SMTP_PASSWORD", |d| d.env);
     match settings.secret("smtp_password").await {
         Ok(Some(password)) => match String::from_utf8(password.to_vec()) {
             Ok(text) => {
-                values.insert("SMTP_PASSWORD", text);
+                values.insert(password_env, text);
             }
-            Err(_) => return (None, Some("SMTP_PASSWORD isn't text".to_owned())),
+            Err(_) => return (None, Some(format!("{password_env} isn't text"))),
         },
         Ok(None) => {}
         Err(e) => return (None, Some(format!("the saved SMTP password: {e}"))),
@@ -481,7 +485,7 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
     live.set_signups_verify(snapshot.signups_verify);
     if snapshot.signups_verify_needs_mail {
         tracing::warn!(
-            "SIGNUPS_VERIFY is on but no SMTP server is set up (SMTP_HOST), so it does nothing: new accounts are not held back"
+            "KEMLOCK_SIGNUPS_VERIFY is on but no SMTP server is set up (KEMLOCK_SMTP_HOST), so it does nothing: new accounts are not held back"
         );
     }
     live.set_signup_domains(&snapshot.signups_domains);
@@ -777,16 +781,16 @@ mod tests {
     #[test]
     fn the_environment_outranks_the_file_and_names_map_to_settings() {
         let env = layered(
-            &[("TRASH_AUTO_DELETE_DAYS", "10"), ("SMTP_HOST", "  ")],
+            &[("KEMLOCK_EMAIL_LOG_DAYS", "10"), ("KEMLOCK_SMTP_HOST", "  ")],
             &[("email_log_days", "20"), ("smtp_host", "mail.example.org")],
         );
-        assert_eq!(env.get("TRASH_AUTO_DELETE_DAYS").as_deref(), Some("10"));
+        assert_eq!(env.get("KEMLOCK_EMAIL_LOG_DAYS").as_deref(), Some("10"));
         // An empty variable counts as unset, so the file's value shows.
-        assert_eq!(env.get("SMTP_HOST").as_deref(), Some("mail.example.org"));
-        assert_eq!(env.get("SIGNUPS_ALLOWED"), None);
+        assert_eq!(env.get("KEMLOCK_SMTP_HOST").as_deref(), Some("mail.example.org"));
+        assert_eq!(env.get("KEMLOCK_SIGNUPS_ALLOWED"), None);
         assert_eq!(env.get("NOT_A_SETTING"), None);
         // `var` is the environment alone.
-        assert_eq!(env.var("SMTP_HOST"), None);
+        assert_eq!(env.var("KEMLOCK_SMTP_HOST"), None);
     }
 
     #[test]
@@ -897,7 +901,7 @@ mod tests {
         .await;
         let env = layered(
             &[
-                ("SIGNUPS_ALLOWED", "false"),
+                ("KEMLOCK_SIGNUPS_ALLOWED", "false"),
                 ("KEMLOCK_RATE_REGISTER_PER_HOUR", "lots"),
             ],
             &[("email_log_days", "60"), ("signups_allowed", "true")],
@@ -950,7 +954,7 @@ mod tests {
             ],
         )
         .await;
-        let env = layered(&[("SMTP_TIMEOUT", "30")], &[]);
+        let env = layered(&[("KEMLOCK_SMTP_TIMEOUT", "30")], &[]);
         let snapshot = watching(&store, env).await.current();
         let smtp = snapshot.smtp.clone().expect("a server");
         assert_eq!(smtp.host, "mail.example.org");
@@ -970,7 +974,7 @@ mod tests {
     #[tokio::test]
     async fn verifying_new_accounts_follows_only_while_the_server_can_mail() {
         let store = new_store().await;
-        let without = watching(&store, layered(&[("SIGNUPS_VERIFY", "true")], &[]))
+        let without = watching(&store, layered(&[("KEMLOCK_SIGNUPS_VERIFY", "true")], &[]))
             .await
             .current();
         assert!(!without.signups_verify, "no link could be sent");
@@ -978,9 +982,9 @@ mod tests {
 
         let env = layered(
             &[
-                ("SIGNUPS_VERIFY", "true"),
-                ("SMTP_HOST", "mail.example.org"),
-                ("SMTP_FROM", "vault@example.org"),
+                ("KEMLOCK_SIGNUPS_VERIFY", "true"),
+                ("KEMLOCK_SMTP_HOST", "mail.example.org"),
+                ("KEMLOCK_SMTP_FROM", "vault@example.org"),
             ],
             &[],
         );
@@ -1000,7 +1004,7 @@ mod tests {
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert_eq!(snapshot.smtp, None);
         let why = snapshot.smtp_error.as_deref().expect("a reason");
-        assert!(why.contains("SMTP_FROM"), "{why}");
+        assert!(why.contains("KEMLOCK_SMTP_FROM"), "{why}");
 
         // No host at all is no error: mail is only logged.
         let bare = new_store().await;
@@ -1170,7 +1174,7 @@ mod tests {
         let current = watching(&store, layered(&[], &[])).await.current();
         let mut snapshot = current.as_ref().clone();
 
-        snapshot.smtp_error = Some("SMTP_FROM is not set".to_owned());
+        snapshot.smtp_error = Some("KEMLOCK_SMTP_FROM is not set".to_owned());
         switch.follow(&snapshot);
         switch.send(mail("a")).await.expect("sent");
         assert_eq!(*sent.lock().expect("lock"), ["old:a"]);

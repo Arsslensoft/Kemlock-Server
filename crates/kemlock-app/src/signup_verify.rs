@@ -1,5 +1,5 @@
 //! Confirming the address of a new account (the "verify the email of a new account" setting,
-//! `SIGNUPS_VERIFY`).
+//! `KEMLOCK_SIGNUPS_VERIFY`).
 //!
 //! With the setting on, an account made on a sign-up is held back until the link mailed to its
 //! address is opened: it can't sign in or be used (`Authenticate` and the password sign-in refuse

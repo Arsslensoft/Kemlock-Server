@@ -1,9 +1,9 @@
 //! Wires `kemlock-notify` into the server: mail for the notices the API raises, the live hub
 //! and its fan-out between replicas, and push to the phones.
 //!
-//! Mail is set up by `SMTP_HOST`, `SMTP_FROM`, `SMTP_FROM_NAME`, `SMTP_PORT`, `SMTP_SECURITY`,
-//! `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TIMEOUT`, `SMTP_ACCEPT_INVALID_CERTS` and
-//! `SMTP_ACCEPT_INVALID_HOSTNAMES`.
+//! Mail is set up by `KEMLOCK_SMTP_HOST`, `KEMLOCK_SMTP_FROM`, `KEMLOCK_SMTP_FROM_NAME`, `KEMLOCK_SMTP_PORT`, `KEMLOCK_SMTP_SECURITY`,
+//! `KEMLOCK_SMTP_USERNAME`, `KEMLOCK_SMTP_PASSWORD`, `KEMLOCK_SMTP_TIMEOUT`, `KEMLOCK_SMTP_ACCEPT_INVALID_CERTS` and
+//! `KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES`.
 //!
 //! The server pushes to iPhones itself with an Apple key,
 //! `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three or none),
@@ -37,14 +37,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub struct Notifications {
     /// The hub the API is built with: its sockets, its mail and its path to the fan-out.
     pub hub: LiveHub,
-    /// The sender mail goes out through (SMTP, or a log line without `SMTP_HOST`): the emailed
+    /// The sender mail goes out through (SMTP, or a log line without `KEMLOCK_SMTP_HOST`): the emailed
     /// two-step codes use it too.
     pub notices: Notices,
     /// The switch under `notices`: the settings the console saves point it at another SMTP
     /// server while the server runs.
     pub mailer: SwitchMailer,
     /// The same SMTP server for the admin console's alerts and invitations to the server; says no
-    /// mail is set up without `SMTP_HOST`.
+    /// mail is set up without `KEMLOCK_SMTP_HOST`.
     pub admin_mail: AdminMail,
     /// Shows push for the admin console and turns Kemlock's optional relay on and off
     /// (`/admin/v1/push-relay`).
@@ -61,7 +61,7 @@ impl std::fmt::Debug for Notifications {
     }
 }
 
-/// Builds the mail senders: SMTP when `SMTP_HOST` is set, else a sender that only logs for the
+/// Builds the mail senders: SMTP when `KEMLOCK_SMTP_HOST` is set, else a sender that only logs for the
 /// notices, while the admin console's says no mail is set up until an SMTP server is in use. The
 /// notices sit behind a
 /// [`SwitchMailer`], so the SMTP settings saved in the console can replace the server while it runs

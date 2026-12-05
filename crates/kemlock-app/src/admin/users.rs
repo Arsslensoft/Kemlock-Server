@@ -78,7 +78,7 @@ pub struct AdminUsers<S, R, M, E> {
     pub repos: R,
     pub mail: M,
     pub env: E,
-    /// `DOMAIN`, for the invitation link.
+    /// `KEMLOCK_DOMAIN`, for the invitation link.
     pub domain: String,
     /// What deletes an account. Without one, deleting is refused rather than done by a narrower
     /// path that would leave Sends, files, the sign-in log and federated copies behind.

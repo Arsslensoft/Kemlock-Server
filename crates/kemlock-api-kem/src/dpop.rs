@@ -4,7 +4,7 @@
 //! A proof is a compact JWS in the `DPoP` header. It must have `typ: dpop+jwt`, `alg` ES256 (the
 //! phones' hardware keys) or EdDSA, and the public key as `jwk`. Its claims must carry `htm` (the
 //! request method), `htu` (scheme, host and path, no query, compared with the configured
-//! `DOMAIN`), `iat` within 60 s of now, a `jti` not seen in the last 5 minutes, `ath` (the hash
+//! `KEMLOCK_DOMAIN`), `iat` within 60 s of now, a `jti` not seen in the last 5 minutes, `ath` (the hash
 //! of the access token) on authenticated calls, and the server's current `nonce`.
 //!
 //! Server nonces are stateless: an HMAC of the 5-minute window under a server key. A proof with
@@ -62,7 +62,7 @@ pub enum DpopError {
 
 #[derive(Debug)]
 pub struct DpopVerifier {
-    /// `DOMAIN` without a trailing slash: scheme, host, optional port and path prefix.
+    /// `KEMLOCK_DOMAIN` without a trailing slash: scheme, host, optional port and path prefix.
     base: String,
     nonce_key: [u8; 32],
     /// Proof ids of requests that carried an access token.
@@ -159,7 +159,7 @@ fn parse_part(part: &str) -> Result<Value, DpopError> {
 }
 
 impl DpopVerifier {
-    /// `domain` is the configured `DOMAIN`, such as `https://vault.example.org`.
+    /// `domain` is the configured `KEMLOCK_DOMAIN`, such as `https://vault.example.org`.
     pub fn new(domain: &str, nonce_key: [u8; 32]) -> Result<Self, String> {
         DpopVerifier::with_capacities(domain, nonce_key, MAX_TRACKED_JTIS, MAX_OPEN_JTIS)
     }
@@ -179,7 +179,7 @@ impl DpopVerifier {
     ) -> Result<Self, String> {
         let base = domain.trim().trim_end_matches('/').to_owned();
         let normal = normalise_htu(&format!("{base}/"))
-            .ok_or_else(|| format!("DOMAIN {domain:?} isn't an http(s) URL"))?;
+            .ok_or_else(|| format!("KEMLOCK_DOMAIN {domain:?} isn't an http(s) URL"))?;
         Ok(DpopVerifier {
             base: normal.trim_end_matches('/').to_owned(),
             nonce_key,

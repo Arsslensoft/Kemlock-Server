@@ -357,14 +357,14 @@ describe('the hint under each switch', () => {
           value: 'true',
           source: 'env',
           readOnly: true,
-          env: 'SIGNUPS_ALLOWED',
+          env: 'KEMLOCK_SIGNUPS_ALLOWED',
         }),
       ],
     });
     const description = screen.getByRole('switch', { name: 'Anyone may make an account' });
     expect(description).toBeDisabled();
     expect(description).toHaveAccessibleDescription(
-      /^When off, people join only by an invitation or through SSO\. Set by SIGNUPS_ALLOWED/,
+      /^When off, people join only by an invitation or through SSO\. Set by KEMLOCK_SIGNUPS_ALLOWED/,
     );
   });
 });

@@ -110,7 +110,7 @@ impl fmt::Debug for EmailChangeNotice {
     }
 }
 
-/// The link that confirms the address of a new account (`SIGNUPS_VERIFY`). The token in it is the
+/// The link that confirms the address of a new account (`KEMLOCK_SIGNUPS_VERIFY`). The token in it is the
 /// proof that the person reads the address, so it is never logged.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SignupVerifyNotice {

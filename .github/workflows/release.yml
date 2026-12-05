@@ -320,7 +320,7 @@ jobs:
           docker volume create kdata >/dev/null
           docker run -d --name kemlock --platform "$PLATFORM" --read-only --cap-drop ALL \
             --security-opt no-new-privileges:true -v kdata:/data \
-            -e DOMAIN=http://localhost:8080 "$IMAGE" >/dev/null
+            -e KEMLOCK_DOMAIN=http://localhost:8080 "$IMAGE" >/dev/null
           for _ in $(seq 1 90); do
             if docker exec kemlock /usr/local/bin/kemlock-server healthcheck 2>/dev/null; then
               echo "started on $PLATFORM"; exit 0

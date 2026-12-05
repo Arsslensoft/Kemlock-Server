@@ -1,7 +1,7 @@
 //! Register: OPAQUE registration, start and finish, creating a Kemlock-only account with its
 //! public bundle, bundle signature, sealed private keys and wrapped root key.
 //!
-//! Allowed while `SIGNUPS_ALLOWED`, or with a setup grant, which makes the account the first
+//! Allowed while `KEMLOCK_SIGNUPS_ALLOWED`, or with a setup grant, which makes the account the first
 //! admin to be: it stays a plain user until `finish_setup` sees a confirmed two-step method, and
 //! only then becomes an admin. The client makes the account id and the salt (it needs them to
 //! make the master key OPAQUE takes as its password); the KDF settings must be the defaults (64

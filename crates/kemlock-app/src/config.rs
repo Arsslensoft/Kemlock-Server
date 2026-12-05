@@ -5,7 +5,7 @@ use time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthConfig {
-    /// `SIGNUPS_ALLOWED`: whether anyone may register. The first admin registers with a setup
+    /// `KEMLOCK_SIGNUPS_ALLOWED`: whether anyone may register. The first admin registers with a setup
     /// grant whatever this says.
     pub signups_allowed: bool,
     /// "Verify the email of a new account" (`KEMLOCK_SIGNUPS_VERIFY`) while the server can send mail: an

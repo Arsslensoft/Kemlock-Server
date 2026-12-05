@@ -108,7 +108,7 @@ pub struct ReadPlacement<D, Q> {
 }
 
 impl<D: DeviceRepo, Q: SpaceRepo> ReadPlacement<D, Q> {
-    /// `own_address` is this server's `DOMAIN`. `None` when none of the account's vaults is
+    /// `own_address` is this server's `KEMLOCK_DOMAIN`. `None` when none of the account's vaults is
     /// federated here.
     pub async fn execute(
         &self,

@@ -123,7 +123,7 @@ COPY --from=build /out/kemlock-server /usr/local/bin/
 COPY --from=notices /out/ /usr/share/doc/kemlock-server/
 COPY --from=build /out/fips-overlay.diff /out/fips-tree.txt /out/fips-features.txt /usr/share/kemlock/
 COPY --from=build --chown=65532:65532 /rootfs/data /data
-ENV DATA_FOLDER=/data
+ENV KEMLOCK_DATA_FOLDER=/data
 WORKDIR /data
 VOLUME ["/data"]
 USER 65532:65532

@@ -1,8 +1,8 @@
-//! Passkeys and WebAuthn security keys, wired: the relying party for the server's own `DOMAIN`, and
+//! Passkeys and WebAuthn security keys, wired: the relying party for the server's own `KEMLOCK_DOMAIN`, and
 //! the runtime the `/kem/v1` passkey routes run on.
 //!
 //! One relying party serves the Kemlock API's passkey sign-in and security-key second step. Its id
-//! is the host of `DOMAIN` and its only origin the origin of `DOMAIN`, so a passkey made at one
+//! is the host of `KEMLOCK_DOMAIN` and its only origin the origin of `KEMLOCK_DOMAIN`, so a passkey made at one
 //! address does not work at another.
 //!
 //! "Require SSO" reads space membership from the store, the same facts every other way in reads, so
@@ -20,7 +20,7 @@ use std::sync::Arc;
 /// The ports of the passkey routes for this server.
 pub type Runtime = PasskeyRuntime<SqlStore, Arc<WebAuthnRp>, SqlStore>;
 
-/// The relying party for `domain` (`DOMAIN`); an error names why it can't be one.
+/// The relying party for `domain` (`KEMLOCK_DOMAIN`); an error names why it can't be one.
 pub fn relying_party(domain: &str) -> Result<Arc<WebAuthnRp>, String> {
     WebAuthnRp::new(domain)
         .map(Arc::new)

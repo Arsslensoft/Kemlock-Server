@@ -7,30 +7,30 @@ if [ -z "${domain}" ]; then
   bashio::exit.nok
 fi
 
-export DOMAIN="${domain}"
-export SIGNUPS_ALLOWED="$(bashio::config 'signups_allowed')"
-export LOG_LEVEL="$(bashio::config 'log_level')"
-export DATA_FOLDER=/data/kemlock
-export ROCKET_PORT=8080
-mkdir -p "${DATA_FOLDER}"
+export KEMLOCK_DOMAIN="${domain}"
+export KEMLOCK_SIGNUPS_ALLOWED="$(bashio::config 'signups_allowed')"
+export KEMLOCK_LOG_LEVEL="$(bashio::config 'log_level')"
+export KEMLOCK_DATA_FOLDER=/data/kemlock
+export KEMLOCK_PORT=8080
+mkdir -p "${KEMLOCK_DATA_FOLDER}"
 # Hand the data folder to the unprivileged user (the Dockerfile makes it, uid 10001) on every
 # start, not only the first: a file a backup restore, an earlier version that ran the server as
 # root, or the supervisor left owned by someone else would stop the server from writing it.
 # Everything the server writes must be inside /data/kemlock, so a database_url that is a file
 # path (SQLite) has to point there too, or the server cannot write it.
-find "${DATA_FOLDER}" ! -user 10001 -exec chown -h 10001:10001 {} +
-chmod 0700 "${DATA_FOLDER}"
+find "${KEMLOCK_DATA_FOLDER}" ! -user 10001 -exec chown -h 10001:10001 {} +
+chmod 0700 "${KEMLOCK_DATA_FOLDER}"
 
 if bashio::config.has_value 'ip_header'; then
-  export IP_HEADER="$(bashio::config 'ip_header')"
+  export KEMLOCK_IP_HEADER="$(bashio::config 'ip_header')"
 fi
 if bashio::config.has_value 'trusted_proxies'; then
   export KEMLOCK_TRUSTED_PROXIES="$(bashio::config 'trusted_proxies')"
 fi
 if bashio::config.has_value 'database_url'; then
-  export DATABASE_URL="$(bashio::config 'database_url')"
+  export KEMLOCK_DATABASE_URL="$(bashio::config 'database_url')"
 fi
 
-bashio::log.info "Starting Kemlock Server for ${DOMAIN}"
+bashio::log.info "Starting Kemlock Server for ${KEMLOCK_DOMAIN}"
 # Not as root: su-exec drops to the kemlock user and replaces this shell, so signals reach the server.
 exec su-exec kemlock:kemlock /usr/local/bin/kemlock-server

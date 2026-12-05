@@ -17,8 +17,8 @@ fn config(data: &Path) -> Config {
     let data = data.to_string_lossy().replace('\\', "/");
     Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some("https://kemlock.test".to_owned()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some("https://kemlock.test".to_owned()),
             _ => None,
         },
         None,

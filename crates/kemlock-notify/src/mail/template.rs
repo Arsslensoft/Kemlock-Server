@@ -24,7 +24,7 @@ use time::{OffsetDateTime, UtcOffset};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Branding {
     pub app_name: String,
-    /// The server's public URL (`DOMAIN`), linked from the mails.
+    /// The server's public URL (`KEMLOCK_DOMAIN`), linked from the mails.
     pub domain: String,
 }
 

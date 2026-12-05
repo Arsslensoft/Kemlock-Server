@@ -178,13 +178,13 @@ export interface PushRelay {
 
 /** The address and data folder (`GET /admin/v1/server-address`): configuration, shown not edited. */
 export interface ServerAddress {
-  /** `DOMAIN` as the server runs with it. */
+  /** `KEMLOCK_DOMAIN` as the server runs with it. */
   domain: string;
   /** The address chosen at setup, when one was recorded. */
   recordedDomain: string | null;
   /** A recorded address that is not the one in use. */
   differs: boolean;
-  /** `DATA_FOLDER`, which only the environment sets. */
+  /** `KEMLOCK_DATA_FOLDER`, which only the environment sets. */
   dataFolder: string | null;
 }
 

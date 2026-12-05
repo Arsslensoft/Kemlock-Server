@@ -97,7 +97,7 @@ pub(crate) const RESEND_WINDOW_SECS: i64 = 600;
 /// Settings of the API.
 #[derive(Clone, Debug)]
 pub struct ApiConfig {
-    /// `DOMAIN`: the address clients use, such as `https://vault.example.org`. DPoP proofs name
+    /// `KEMLOCK_DOMAIN`: the address clients use, such as `https://vault.example.org`. DPoP proofs name
     /// it in `htu`. It says nothing about the connection a request came over.
     pub domain: String,
     /// The server's version, for `/config`.
@@ -107,12 +107,12 @@ pub struct ApiConfig {
     /// Where the Corresponding Source of this exact build can be had, for `/config`: AGPL-3.0
     /// section 13 offers it to every user of the server over the network.
     pub source_url: String,
-    /// Token lifetimes, `SIGNUPS_ALLOWED` and item limits.
+    /// Token lifetimes, `KEMLOCK_SIGNUPS_ALLOWED` and item limits.
     pub auth: AuthConfig,
     /// `KEMLOCK_TRUSTED_PROXIES`: peers (addresses or blocks of them) whose forwarded header is
     /// believed.
     pub trusted_proxies: Vec<Proxy>,
-    /// `IP_HEADER`: the header naming the client behind a trusted proxy.
+    /// `KEMLOCK_IP_HEADER`: the header naming the client behind a trusted proxy.
     pub ip_header: Option<String>,
     /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Kemlock browser extensions that may take an
     /// SSO code at their own redirect address. Empty by default: any other extension gets none.

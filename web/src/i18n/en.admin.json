@@ -849,10 +849,10 @@
   "admin.settings.key.backup_destination": "Folder inside the data folder (empty for backups)",
   "admin.settings.key.backup_recipient": "Encrypt to this age recipient (age1...)",
   "admin.settings.address.title": "Address and data folder",
-  "admin.settings.address.domain": "Address in use (DOMAIN)",
+  "admin.settings.address.domain": "Address in use (KEMLOCK_DOMAIN)",
   "admin.settings.address.recorded": "Address chosen at setup",
-  "admin.settings.address.folder": "Data folder (DATA_FOLDER)",
+  "admin.settings.address.folder": "Data folder (KEMLOCK_DATA_FOLDER)",
   "admin.settings.address.none": "Not recorded",
-  "admin.settings.address.differs": "The address chosen at setup is not the one in use. Apps and passkeys use the address in use; to move, change DOMAIN in the server's configuration and restart it.",
+  "admin.settings.address.differs": "The address chosen at setup is not the one in use. Apps and passkeys use the address in use; to move, change KEMLOCK_DOMAIN in the server's configuration and restart it.",
   "admin.settings.address.note": "These two stay in the server's configuration and can't be changed here: sign-in proofs are checked against the address, and the data folder holds the database and the server's key. Change them in the environment or kemlock.toml and restart."
 }

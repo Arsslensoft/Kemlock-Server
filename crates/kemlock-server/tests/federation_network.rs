@@ -64,8 +64,8 @@ fn config(data: &Path, domain: &str) -> Config {
     let domain = domain.to_owned();
     Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some(domain.clone()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some(domain.clone()),
             _ => None,
         },
         None,

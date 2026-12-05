@@ -115,7 +115,7 @@ const FORWARDING_HEADERS: [&str; 5] = [
 /// - TLS terminated by this server will count too, when it exists.
 ///
 /// The `Origin` header is the browser's claim about its page, which any client can write, so it
-/// decides nothing; nor does the configured `DOMAIN`, which says what clients are meant to use,
+/// decides nothing; nor does the configured `KEMLOCK_DOMAIN`, which says what clients are meant to use,
 /// not what this connection is.
 pub fn is_secure_connection(
     peer: IpAddr,

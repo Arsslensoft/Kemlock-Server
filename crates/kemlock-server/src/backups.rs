@@ -5,7 +5,7 @@
 //! 09:00, 15:00 and 21:00 UTC), `KEMLOCK_BACKUP_RECIPIENT` (the age public key the archives are
 //! encrypted to; `age-keygen` makes the pair, and the secret half stays with the operator),
 //! `KEMLOCK_BACKUP_KEEP` (7, 14 or 30, default 30), `KEMLOCK_BACKUP_DEST` (a folder, or
-//! `s3://bucket/prefix`; default `<DATA_FOLDER>/backups`), and for a bucket
+//! `s3://bucket/prefix`; default `<KEMLOCK_DATA_FOLDER>/backups`), and for a bucket
 //! `KEMLOCK_BACKUP_S3_ACCESS_KEY_ID`, `KEMLOCK_BACKUP_S3_SECRET_ACCESS_KEY`,
 //! `KEMLOCK_BACKUP_S3_ENDPOINT`, `KEMLOCK_BACKUP_S3_REGION` (default `us-east-1`) and
 //! `KEMLOCK_BACKUP_S3_PATH_STYLE` (default true). `KEMLOCK_LOW_MEMORY=true` compresses at zstd
@@ -532,7 +532,7 @@ mod tests {
     fn the_layout_leaves_out_the_database_and_follows_the_attachment_folder() {
         let config = Config::from_sources(
             &|name| match name {
-                "DATA_FOLDER" => Some("/data".to_owned()),
+                "KEMLOCK_DATA_FOLDER" => Some("/data".to_owned()),
                 _ => None,
             },
             None,

@@ -39,7 +39,7 @@ commands:
                  inspect, rotate or purge server OPRF epochs (zero-downtime lazy re-keying)
   help           show this text
 
-The commands read the server's configuration: DATABASE_URL, DATA_FOLDER, ROCKET_PORT and the
+The commands read the server's configuration: KEMLOCK_DATABASE_URL, KEMLOCK_DATA_FOLDER, KEMLOCK_PORT and the
 optional TOML file (KEMLOCK_CONFIG), and KEMLOCK_SERVER_KEY.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

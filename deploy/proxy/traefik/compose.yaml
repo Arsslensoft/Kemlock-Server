@@ -23,8 +23,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      DOMAIN: https://vault.example.com
-      IP_HEADER: X-Forwarded-For
+      KEMLOCK_DOMAIN: https://vault.example.com
+      KEMLOCK_IP_HEADER: X-Forwarded-For
       KEMLOCK_TRUSTED_PROXIES: 172.18.0.2 # Traefik's address on this network
     volumes: [./kemlock-data:/data]
     labels:

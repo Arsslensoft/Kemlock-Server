@@ -4,7 +4,7 @@
 //!
 //! | setting | default |
 //! |---|---|
-//! | `KEMLOCK_EMAIL_2FA` | on while the server can mail: `SMTP_HOST`, or SMTP saved in the admin console, live |
+//! | `KEMLOCK_EMAIL_2FA` | on while the server can mail: `KEMLOCK_SMTP_HOST`, or SMTP saved in the admin console, live |
 //! | `KEMLOCK_EMAIL_TOKEN_SIZE` | 6 (at least 6) |
 //! | `KEMLOCK_EMAIL_EXPIRATION_TIME` | 600 seconds |
 //! | `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` | 3 |

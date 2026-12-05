@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 // The single sign-on journeys (e2e-sso/) against Keycloak (deploy/e2e/compose.yml). It needs a server
 // of its own, because with a provider on, the sign-in screen offers SSO for every email and the
 // other journeys would take a different path. Global setup starts one on E2E_PORT (default 18081,
-// one of the realm's redirect URIs) and passes it the SSO_* variables of deploy/e2e/server.env that
+// one of the realm's redirect URIs) and passes it the KEMLOCK_SSO_* variables of deploy/e2e/server.env that
 // are in the environment. BASE_URL (or E2E_BASE_URL) uses a server that is already running, which
 // must be fresh (the setup journey runs first: SSO signs in as the admin it makes, by email).
 const baseURL =

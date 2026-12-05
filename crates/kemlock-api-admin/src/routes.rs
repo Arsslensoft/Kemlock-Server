@@ -670,7 +670,7 @@ where
         Ok(response)
     }
 
-    /// The settings as the console shows them. `SIGNUPS_VERIFY=true` in the environment does
+    /// The settings as the console shows them. `KEMLOCK_SIGNUPS_VERIFY=true` in the environment does
     /// nothing while no mail server is set up (the server logs it and holds nobody back), so it is
     /// shown as off: the value in effect, not the one asked for.
     fn setting_dtos(&self, views: &[kemlock_app::admin::SettingView]) -> Vec<SettingDto> {

@@ -19,7 +19,7 @@ imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
-# DOMAIN: the address clients use. Required: DPoP proofs are checked against it.
+# KEMLOCK_DOMAIN: the address clients use. Required: DPoP proofs are checked against it.
 domain: ""
 signupsAllowed: false
 logLevel: info

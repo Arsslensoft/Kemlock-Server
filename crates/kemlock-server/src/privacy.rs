@@ -2,8 +2,8 @@
 //! summary's inputs, and the daily retention job.
 //!
 //! The processing summary reads what this server is set up to do from the environment:
-//! `KEMLOCK_OPERATOR_NAME` and `KEMLOCK_DPO_CONTACT` fill the controller's lines; `SMTP_HOST` names
-//! the mail provider, `SSO_AUTHORITY` the identity provider, `KEMLOCK_S3_BUCKET` (with
+//! `KEMLOCK_OPERATOR_NAME` and `KEMLOCK_DPO_CONTACT` fill the controller's lines; `KEMLOCK_SMTP_HOST` names
+//! the mail provider, `KEMLOCK_SSO_AUTHORITY` the identity provider, `KEMLOCK_S3_BUCKET` (with
 //! `KEMLOCK_S3_ENDPOINT`) the object storage, `KEMLOCK_PUSH_RELAY` the push relay,
 //! `KEMLOCK_UPDATE_CHECK` and `KEMLOCK_WEBSITE_ICONS` the two optional requests the server can
 //! make, and the backup settings the backup destination.
@@ -103,9 +103,9 @@ pub fn processing_inputs(
     ProcessingInputs {
         operator_name: lookup(env, "KEMLOCK_OPERATOR_NAME"),
         dpo_contact: lookup(env, "KEMLOCK_DPO_CONTACT"),
-        smtp_provider: lookup(env, "SMTP_HOST"),
-        identity_provider: on(env, "SSO_ENABLED")
-            .then(|| lookup(env, "SSO_AUTHORITY"))
+        smtp_provider: lookup(env, "KEMLOCK_SMTP_HOST"),
+        identity_provider: on(env, "KEMLOCK_SSO_ENABLED")
+            .then(|| lookup(env, "KEMLOCK_SSO_AUTHORITY"))
             .flatten(),
         push_relay: on(env, "KEMLOCK_PUSH_RELAY"),
         s3_storage: lookup(env, "KEMLOCK_S3_BUCKET").map(|bucket| {
@@ -253,9 +253,9 @@ mod tests {
         let i = inputs(
             &[
                 ("KEMLOCK_OPERATOR_NAME", "Example GmbH"),
-                ("SMTP_HOST", "smtp.example.org"),
-                ("SSO_ENABLED", "true"),
-                ("SSO_AUTHORITY", "https://id.example.org"),
+                ("KEMLOCK_SMTP_HOST", "smtp.example.org"),
+                ("KEMLOCK_SSO_ENABLED", "true"),
+                ("KEMLOCK_SSO_AUTHORITY", "https://id.example.org"),
                 ("KEMLOCK_PUSH_RELAY", "TRUE"),
                 ("KEMLOCK_S3_BUCKET", "vault"),
                 ("KEMLOCK_UPDATE_CHECK", "1"),
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn an_identity_provider_that_is_switched_off_is_not_named() {
-        let i = inputs(&[("SSO_AUTHORITY", "https://id.example.org")], None);
+        let i = inputs(&[("KEMLOCK_SSO_AUTHORITY", "https://id.example.org")], None);
         assert_eq!(i.identity_provider, None);
     }
 

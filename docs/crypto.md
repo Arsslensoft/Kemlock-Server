@@ -178,7 +178,7 @@ change that did not happen.
 **The address changes only when the link is opened.** Asking keeps one pending change per account (a
 new ask replaces the old one, whose link stops working): the new address, the new record, settings
 and wrap, and the SHA-256 of the link's token, which is 32 random bytes as base64url and is never
-stored. The mail to the new address carries `<DOMAIN>/confirm-email?token=<token>`, good once and for
+stored. The mail to the new address carries `<KEMLOCK_DOMAIN>/confirm-email?token=<token>`, good once and for
 24 hours; the mail to the old address says a change was asked for, names the new address and carries
 no link. The server must be able to send mail (`409 mail-off` otherwise), and a mail that cannot be
 sent leaves nothing pending (`502 mail-failed`). Three asks an hour per account are accepted, counted

@@ -25,9 +25,9 @@ setup page asks for that code before it creates the first admin account. Look fo
 container log (`docker compose logs kemlock`, `journalctl -u kemlock`, the app's log in Unraid or
 TrueNAS).
 
-Set `DOMAIN` to the address clients use, for example `https://vault.example.com`. Sign-in proofs
-are checked against it. The settings read from the environment are `DOMAIN`, `DATABASE_URL`,
-`DATA_FOLDER`, `LOG_LEVEL`, `ROCKET_ADDRESS`, `ROCKET_PORT` and `IP_HEADER`, plus
+Set `KEMLOCK_DOMAIN` to the address clients use, for example `https://vault.example.com`. Sign-in proofs
+are checked against it. The settings read from the environment are `KEMLOCK_DOMAIN`, `KEMLOCK_DATABASE_URL`,
+`KEMLOCK_DATA_FOLDER`, `KEMLOCK_LOG_LEVEL`, `KEMLOCK_ADDRESS`, `KEMLOCK_PORT` and `KEMLOCK_IP_HEADER`, plus
 `KEMLOCK_TRUSTED_PROXIES` (addresses or blocks such as `10.0.0.0/8`), `KEMLOCK_LOG_FORMAT`, `KEMLOCK_BROWSER_EXTENSION_IDS` (see below) and
 `KEMLOCK_SERVER_KEY`, and the settings of the admin console, which all start with `KEMLOCK_`.
 
@@ -40,8 +40,8 @@ needs `cargo-about` and the web vault's `npm ci --omit=dev`) before `docker buil
 with that hint otherwise. `--target binaries` does not need it.
 
 Two-step login offers an authenticator app, security keys (WebAuthn and the older U2F) and emailed
-codes. Emailed codes are offered when `KEMLOCK_SMTP_HOST` is set (`_ENABLE_EMAIL_2FA`,
-`EMAIL_TOKEN_SIZE`, `EMAIL_EXPIRATION_TIME` and `EMAIL_ATTEMPTS_LIMIT` tune them). Yubico cloud OTP
+codes. Emailed codes are offered when `KEMLOCK_SMTP_HOST` is set (`KEMLOCK_EMAIL_2FA`,
+`KEMLOCK_EMAIL_TOKEN_SIZE`, `KEMLOCK_EMAIL_EXPIRATION_TIME` and `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` tune them). Yubico cloud OTP
 and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)
@@ -109,16 +109,16 @@ holds no one back. Without it anyone can register any address first: with sign-u
 `@corp.com`, someone could take `ceo@corp.com` before its owner does. Turn it on whenever sign-ups
 are open to people you don't know, or limited to a domain.
 
-### Single sign-on and linking by email (`SSO_*`)
+### Single sign-on and linking by email (`KEMLOCK_SSO_*`)
 
-`SSO_SIGNUPS_MATCH_EMAIL` (default `false` for a new install) lets a
+`KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL` (default `false` for a new install) lets a
 person's first sign-in with the provider link to the account that already has the email the provider
 vouches for. A new install also asks for a proven domain (`KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN`, default
 `true`; the console's "Only accept people whose email domain is verified here"). A server whose settings
 are stored already keeps the values it has. That is the risk to weigh: whoever controls an address at the provider (an open sign-up, an alias, a mail domain the
 provider doesn't check) gets the Kemlock account of that address. Kemlock narrows it:
 
-- the provider's `email_verified` must be true (`SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` accepts a
+- the provider's `email_verified` must be true (`KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` accepts a
   token with no such claim only where the domain is proven by DNS in the console);
 - an account whose email was never confirmed (see `KEMLOCK_SIGNUPS_VERIFY`) is never linked;
 - an account that has a second step is not linked at all: its own second step is asked at every
@@ -135,11 +135,11 @@ provider doesn't check) gets the Kemlock account of that address. Kemlock narrow
   by a logout. Signing a device in some other way takes its record away.
 
 To restore the old defaults of a server whose settings you want to behave like before this change
-(link by email on, no proven domain needed), set `SSO_SIGNUPS_MATCH_EMAIL=true` and
+(link by email on, no proven domain needed), set `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL=true` and
 `KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN=false` for a new install, or tick the same two settings in the
 console (a stored setting is never changed by an update).
 
-Safer settings: set `SSO_SIGNUPS_MATCH_EMAIL=false` and let SSO make its own accounts (an existing
+Safer settings: set `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL=false` and let SSO make its own accounts (an existing
 account then stays out of SSO and the sign-in answers `sso-linking-off`); or keep it on, require a
 proven domain (the console's "Only accept people whose email domain is verified here") and turn `KEMLOCK_SIGNUPS_VERIFY` on.
 
@@ -209,10 +209,10 @@ setup saves the push switch and the backups. The relay's installation id and key
 under `server.key`. A saved value takes effect without a restart: the server rebuilds the relay and the
 backup schedule looks again every 30 seconds. A variable that is set wins and the console shows it
 read-only. A backup folder saved in the console must be inside the data folder; the variable may
-name any folder or a bucket. `DOMAIN` and `DATA_FOLDER` are not settings: sign-in proofs are
-checked against `DOMAIN` and the store lives in `DATA_FOLDER`, so they change only in the
+name any folder or a bucket. `KEMLOCK_DOMAIN` and `KEMLOCK_DATA_FOLDER` are not settings: sign-in proofs are
+checked against `KEMLOCK_DOMAIN` and the store lives in `KEMLOCK_DATA_FOLDER`, so they change only in the
 environment, with a restart. Setup records the address it was given, and the console shows it
-beside `DOMAIN` with a warning when they differ.
+beside `KEMLOCK_DOMAIN` with a warning when they differ.
 
 ### Several replicas
 
@@ -254,7 +254,7 @@ number of replicas in the console.
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/compose.yaml
 mkdir -p kemlock-data && sudo chown 65532:65532 kemlock-data   # the container's user writes here
-$EDITOR compose.yaml                                            # set DOMAIN
+$EDITOR compose.yaml                                            # set KEMLOCK_DOMAIN
 docker compose up -d
 docker compose logs kemlock                                     # the setup code
 ```
@@ -269,7 +269,7 @@ The port is bound to `127.0.0.1` for a reverse proxy on the same host. A named v
 ```bash
 mkdir -p ~/.config/containers/systemd
 cp deploy/podman/kemlock.container deploy/podman/kemlock-data.volume ~/.config/containers/systemd/
-$EDITOR ~/.config/containers/systemd/kemlock.container          # set DOMAIN
+$EDITOR ~/.config/containers/systemd/kemlock.container          # set KEMLOCK_DOMAIN
 systemctl --user daemon-reload && systemctl --user start kemlock
 loginctl enable-linger "$USER"
 journalctl --user -u kemlock                                      # the setup code
@@ -306,7 +306,7 @@ the appdata folder.
 `deploy/truenas/kemlock-server/` is the app in the apps catalog's layout. Until it is in the
 catalog, add it to a catalog of your own or use Custom App with the image,
 `ghcr.io/arsslensoft/kemlock-server:1`, port 8080, a dataset mounted at `/data` that user 568
-can write, and `DOMAIN` set.
+can write, and `KEMLOCK_DOMAIN` set.
 
 ## Proxmox VE
 
@@ -344,7 +344,7 @@ root) to that user. Everything the server writes must be inside `/data/kemlock`:
    `/volume1/docker/kemlock`.
 2. Paste `compose.yaml`. Change the volume to `/volume1/docker/kemlock/data:/data`, and add
    `user: "1026:100"` (your DSM user's id and the `users` group) under the service so it can write
-   that folder. Set `DOMAIN`. Change `127.0.0.1:8080:8080` to `8080:8080` if the reverse proxy
+   that folder. Set `KEMLOCK_DOMAIN`. Change `127.0.0.1:8080:8080` to `8080:8080` if the reverse proxy
    (Control Panel, Login Portal, Reverse Proxy) is not in a container on the same host.
 3. Build and start. Open Container Manager, Container, `kemlock`, Log for the setup code.
 4. In Control Panel, Login Portal, Reverse Proxy, add a rule from `https://vault.example.com` to
@@ -356,7 +356,7 @@ root) to that user. Everything the server writes must be inside `/data/kemlock`:
 
 1. Container Station, Applications, Create. Name it `kemlock` and paste `compose.yaml`.
 2. Change the volume to a shared folder such as `/share/Container/kemlock:/data` and set
-   `user: "1000:100"` (an admin user and group that can write it). Set `DOMAIN`.
+   `user: "1000:100"` (an admin user and group that can write it). Set `KEMLOCK_DOMAIN`.
 3. Create. Read the container's log for the setup code.
 4. Put QNAP's reverse proxy (Control Panel, Applications, Reverse Proxy) or a proxy container in
    front of port 8080, with WebSocket upgrades on.
@@ -394,12 +394,12 @@ WebSocket through it. Kemlock serves the API, the web vault and both WebSocket r
 | nginx | `proxy_http_version 1.1` and the `Upgrade` and `Connection` headers on the two WebSocket routes; `client_max_body_size` at the file limit |
 | HAProxy | A long `timeout tunnel`, such as `1h`, so idle WebSockets stay open |
 
-- Real client IPs. The header named by `IP_HEADER` is trusted only from the addresses in
+- Real client IPs. The header named by `KEMLOCK_IP_HEADER` is trusted only from the addresses in
   `KEMLOCK_TRUSTED_PROXIES`, so rate limits and connection caps see the real client. Set both:
   without them every client looks like the proxy and shares one budget, so a few slow requests
   from one person can lock everyone out. `KEMLOCK_TRUSTED_PROXIES` takes addresses and blocks of
   them (`10.0.0.1, 10.244.0.0/16, fd00::/8`; `/0` is refused), and when
-  `IP_HEADER` is set with no trusted proxy, Kemlock still starts but ignores the header and logs a warning at start . `compose.yaml` trusts `X-Forwarded-For` from
+  `KEMLOCK_IP_HEADER` is set with no trusted proxy, Kemlock still starts but ignores the header and logs a warning at start . `compose.yaml` trusts `X-Forwarded-For` from
   `172.16.0.0/12`, the Docker bridge networks the host's proxy arrives from; the Helm chart does
   the same from the private ranges when the ingress is on (set `ipHeader` and `trustedProxies` to
   narrow it to your controller). Kemlock reads every line of the header and takes
@@ -411,7 +411,7 @@ WebSocket through it. Kemlock serves the API, the web vault and both WebSocket r
   and OPAQUE never sends the password.
 - No TLS of its own. Kemlock listens on plain HTTP only and gets no certificate itself, so put one
   of the proxies above, or a tunnel, in front of any address that isn't on a network you trust.
-  A `DOMAIN` that starts with `http://` and isn't `localhost` or a loopback address makes the
+  A `KEMLOCK_DOMAIN` that starts with `http://` and isn't `localhost` or a loopback address makes the
   server log a warning at start-up.
 - Slow clients and floods. A connection that hasn't delivered the head of its first request
   within 10 seconds is dropped, even if it sent nothing at all, and so is one whose write makes no
