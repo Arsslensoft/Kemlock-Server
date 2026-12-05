@@ -1771,6 +1771,101 @@ async fn secrets_are_sealed_and_never_shown() {
 }
 
 #[tokio::test]
+async fn the_report_settings_are_off_the_key_is_sealed_and_changes_are_audited_by_name_only() {
+    let rig = Rig::new();
+    let root = rig.admin(ADMIN).await;
+    let token = root.step_up(&rig).await;
+    let before = root.get("/admin/v1/settings").await.json();
+    for key in [
+        "breach_lookup_enabled",
+        "breach_lookup_vault_emails",
+        "report_lists_fetch",
+    ] {
+        let shown = setting(&before, key);
+        assert_eq!(shown["group"], "reports", "{key}");
+        assert_eq!(shown["kind"], "bool", "{key}");
+        assert_eq!(shown["value"], "false", "{key}");
+    }
+    let key = setting(&before, "hibp_api_key");
+    assert_eq!(key["group"], "reports");
+    assert_eq!(key["kind"], "secret");
+    assert_eq!(key["env"], "KEMLOCK_HIBP_API_KEY");
+    assert_eq!(key["secretSet"], false);
+
+    let saved = root
+        .write(
+            "PUT",
+            "/admin/v1/settings",
+            Some(json!({"changes": {
+                "breach_lookup_enabled": "true",
+                "hibp_api_key": "0123abcd-the-operators-key",
+                "report_lists_fetch": "true",
+            }})),
+            &token,
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    let text = String::from_utf8(saved.body.clone()).expect("UTF-8");
+    assert!(!text.contains("the-operators-key"), "the key isn't echoed");
+    let after = saved.json();
+    assert_eq!(setting(&after, "breach_lookup_enabled")["value"], "true");
+    assert_eq!(setting(&after, "report_lists_fetch")["value"], "true");
+    assert_eq!(setting(&after, "hibp_api_key")["secretSet"], true);
+    assert!(setting(&after, "hibp_api_key")["value"].is_null());
+    let stored = rig
+        .admin
+        .saved_setting("setting.hibp_api_key")
+        .expect("stored");
+    assert!(!stored.contains("the-operators-key"), "the stored key is sealed");
+
+    // The trail names the settings and says nothing of their values, a switch's included.
+    let target = rig.admin.events()[0].target.clone().expect("a target");
+    assert_eq!(
+        target,
+        "breach_lookup_enabled; hibp_api_key; report_lists_fetch"
+    );
+}
+
+#[tokio::test]
+async fn the_console_is_warned_when_the_breach_lookup_is_on_without_mail() {
+    // No mail: the account's email can't be proven.
+    let rig = Rig::with(false, &[]);
+    let root = rig.admin(ADMIN).await;
+    let token = root.step_up(&rig).await;
+    let start = root.get("/admin/v1/settings").await.json();
+    assert_eq!(start["smtpConfigured"], false);
+    assert_eq!(start["breachLookupWarning"], false, "the lookup is off");
+
+    let saved = root
+        .write(
+            "PUT",
+            "/admin/v1/settings",
+            Some(json!({"changes": {"breach_lookup_enabled": "true"}})),
+            &token,
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
+    assert_eq!(saved.json()["smtpConfigured"], false);
+    assert_eq!(saved.json()["breachLookupWarning"], true);
+    assert_eq!(
+        root.get("/admin/v1/settings").await.json()["breachLookupWarning"],
+        true
+    );
+
+    // With mail there is nothing to warn of, and the environment counts as on too.
+    let rig = Rig::with(true, &[("KEMLOCK_BREACH_LOOKUP_ENABLED", "yes")]);
+    let root = rig.admin(ADMIN).await;
+    let list = root.get("/admin/v1/settings").await.json();
+    assert_eq!(list["smtpConfigured"], true);
+    assert_eq!(list["breachLookupWarning"], false);
+    let rig = Rig::with(false, &[("KEMLOCK_BREACH_LOOKUP_ENABLED", "yes")]);
+    let root = rig.admin(ADMIN).await;
+    let list = root.get("/admin/v1/settings").await.json();
+    assert_eq!(list["breachLookupWarning"], true);
+    assert_eq!(setting(&list, "breach_lookup_enabled")["readOnly"], true);
+}
+
+#[tokio::test]
 async fn rate_limit_settings_have_sane_caps() {
     let rig = Rig::new();
     let root = rig.admin(ADMIN).await;
