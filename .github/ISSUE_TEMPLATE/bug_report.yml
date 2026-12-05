@@ -56,7 +56,6 @@ body:
       label: Client
       options:
         - Kemlock app
-        - Bitwarden app
         - Amethystora Vault
         - Web vault
         - Admin console
@@ -68,7 +67,7 @@ body:
     id: client-version
     attributes:
       label: Client version and platform
-      description: For example Kemlock 0.9 on Android 15, or Bitwarden 2025.x on iOS.
+      description: For example Kemlock 0.9 on Android 15, or Amethystora Vault 1.2 on Fedora.
     validations:
       required: false
   - type: textarea
