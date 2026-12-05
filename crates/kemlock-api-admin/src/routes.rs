@@ -44,10 +44,13 @@ const DEFAULT_PUSH_RELAY_URL: &str = "https://push.kemlock.app";
 // ---------------------------------------------------------------------------------------------
 // Small helpers
 
-/// Whether `key` names a setting that holds a secret: its value is never put in the audit trail.
-fn is_secret_setting(key: &str) -> bool {
-    kemlock_app::admin::settings::definition(key)
-        .is_some_and(|d| d.kind == kemlock_app::admin::settings::Kind::Secret)
+/// Whether the audit trail names `key` and leaves its value out: a setting that holds a secret, and
+/// every setting of the security reports (the breach lookup and its key), whose values say what
+/// the operator lets the server send to a third party.
+fn audits_by_name_only(key: &str) -> bool {
+    kemlock_app::admin::settings::definition(key).is_some_and(|d| {
+        d.kind == kemlock_app::admin::settings::Kind::Secret || d.group == "reports"
+    })
 }
 
 /// `text` cut to at most `max` characters, with an ellipsis when it was cut.
@@ -689,6 +692,28 @@ where
             .collect()
     }
 
+    /// The settings and what the console needs beside them: whether this server can send mail, and
+    /// whether the breach lookup is on without it (a server anyone can sign up to would then send
+    /// the addresses of strangers to a third party).
+    fn settings_response(&self, views: &[kemlock_app::admin::SettingView]) -> SettingsResponse {
+        let smtp_configured = self.rt.mail.configured();
+        let lookup_on = views
+            .iter()
+            .find(|view| view.definition.key == "breach_lookup_enabled")
+            .and_then(|view| view.value.as_deref())
+            .is_some_and(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "true" | "1" | "yes" | "on"
+                )
+            });
+        SettingsResponse {
+            settings: self.setting_dtos(views),
+            smtp_configured,
+            breach_lookup_warning: lookup_on && !smtp_configured,
+        }
+    }
+
     // ---- settings ----
 
     /// `GET /admin/v1/settings`.
@@ -697,9 +722,7 @@ where
         _caller: Caller,
     ) -> Result<Json<SettingsResponse>, ApiError> {
         let views = env.settings().list().await?;
-        json_ok(SettingsResponse {
-            settings: env.setting_dtos(&views),
-        })
+        json_ok(env.settings_response(&views))
     }
 
     /// `PUT /admin/v1/settings`.
@@ -727,10 +750,11 @@ where
             .collect();
         let settings = env.settings();
         // What each setting was before, for the audit trail: a value may be a secret, so a secret
-        // is named and never shown; any other is recorded as it was and as it is.
+        // is named and never shown, as are the security reports' settings; any other is recorded as
+        // it was and as it is.
         let mut before: BTreeMap<String, String> = BTreeMap::new();
         for key in changes.keys() {
-            if is_secret_setting(key) {
+            if audits_by_name_only(key) {
                 continue;
             }
             if let Ok(Some(value)) = settings.get(key).await {
@@ -744,7 +768,7 @@ where
         }
         let mut described: Vec<String> = Vec::with_capacity(changes.len());
         for key in changes.keys() {
-            if is_secret_setting(key) {
+            if audits_by_name_only(key) {
                 described.push(key.clone());
                 continue;
             }
@@ -767,9 +791,7 @@ where
             )
             .await;
         let views = settings.list().await?;
-        json_ok(SettingsResponse {
-            settings: env.setting_dtos(&views),
-        })
+        json_ok(env.settings_response(&views))
     }
 
     // ---- SSO ----

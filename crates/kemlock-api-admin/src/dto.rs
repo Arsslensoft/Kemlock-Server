@@ -379,7 +379,8 @@ pub struct EventsPageDto {
 #[serde(rename_all = "camelCase")]
 pub struct SettingDto {
     pub key: String,
-    /// `smtp`, `signups`, `files`, `trash`, `retention` or `rate-limits`.
+    /// `smtp`, `signups`, `files`, `retention`, `rate-limits`, `push`, `backups`, `security`, `federation` or
+    /// `reports`.
     pub group: String,
     /// `bool`, `int`, `text`, `choice`, `secret`, `email` or `domains`. Values travel as text:
     /// `"true"`, `"587"`.
@@ -441,6 +442,11 @@ impl From<&SettingView> for SettingDto {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsResponse {
     pub settings: Vec<SettingDto>,
+    /// This server can send mail (an SMTP server is set up).
+    pub smtp_configured: bool,
+    /// `breach_lookup_enabled` is on while no mail is set up: anyone who can sign up could then have
+    /// their own email addresses sent to Have I Been Pwned, so the console warns.
+    pub breach_lookup_warning: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
