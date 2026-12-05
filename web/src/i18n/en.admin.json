@@ -854,5 +854,14 @@
   "admin.settings.address.folder": "Data folder (KEMLOCK_DATA_FOLDER)",
   "admin.settings.address.none": "Not recorded",
   "admin.settings.address.differs": "The address chosen at setup is not the one in use. Apps and passkeys use the address in use; to move, change KEMLOCK_DOMAIN in the server's configuration and restart it.",
-  "admin.settings.address.note": "These two stay in the server's configuration and can't be changed here: sign-in proofs are checked against the address, and the data folder holds the database and the server's key. Change them in the environment or kemlock.toml and restart."
+  "admin.settings.address.note": "These two stay in the server's configuration and can't be changed here: sign-in proofs are checked against the address, and the data folder holds the database and the server's key. Change them in the environment or kemlock.toml and restart.",
+  "admin.settings.group.reports": "Security reports",
+  "admin.settings.key.breach_lookup_enabled": "Let people check emails against Have I Been Pwned",
+  "admin.settings.key.hibp_api_key": "Have I Been Pwned API key",
+  "admin.settings.key.breach_lookup_vault_emails": "Let people also check emails from their vault",
+  "admin.settings.key.report_lists_fetch": "Fetch the breach, two-step and passkey lists from their sources",
+  "admin.settings.hint.breach_lookup_enabled": "Off by default. The server asks Have I Been Pwned on your key, so it and Have I Been Pwned see the addresses people check. It needs the API key below.",
+  "admin.settings.hint.breach_lookup_vault_emails": "Off, people can only check their own account email. On, any address saved in a vault can be checked on your key.",
+  "admin.settings.hint.report_lists_fetch": "Off, the server serves the lists that came with its release. On, it fetches them at most once an hour.",
+  "admin.settings.reports.warning": "The email check is on and this server cannot send mail, so it cannot confirm that an account email is the person's own. On a server where anyone can make an account, anyone can look up any address on your key. Set up SMTP, or turn sign-ups off, first."
 }

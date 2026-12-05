@@ -27,6 +27,7 @@ const GROUP_TITLES: Record<string, MessageId> = {
   'rate-limits': 'admin.settings.group.rateLimits',
   security: 'admin.settings.group.security',
   federation: 'admin.settings.group.federation',
+  reports: 'admin.settings.group.reports',
 };
 
 /** The words for each setting the server has today; one it adds later shows under its own key. */
@@ -66,6 +67,10 @@ const LABELS: Record<string, MessageId> = {
   security_encryption: 'admin.settings.key.security_encryption',
   space_chain_external_changes: 'admin.settings.key.space_chain_external_changes',
   federation_promotion: 'admin.settings.key.federation_promotion',
+  breach_lookup_enabled: 'admin.settings.key.breach_lookup_enabled',
+  hibp_api_key: 'admin.settings.key.hibp_api_key',
+  breach_lookup_vault_emails: 'admin.settings.key.breach_lookup_vault_emails',
+  report_lists_fetch: 'admin.settings.key.report_lists_fetch',
 };
 
 /** The words for each choice of a choice setting, by setting and value; a value without any shows as the server sends it. */
@@ -96,6 +101,9 @@ export const SWITCH_HINTS: Record<string, MessageId> = {
   signups_verify: 'admin.settings.hint.signups_verify',
   invitations_allowed: 'admin.settings.hint.invitations_allowed',
   kemlock_push_relay: 'admin.settings.hint.kemlock_push_relay',
+  breach_lookup_enabled: 'admin.settings.hint.breach_lookup_enabled',
+  breach_lookup_vault_emails: 'admin.settings.hint.breach_lookup_vault_emails',
+  report_lists_fetch: 'admin.settings.hint.report_lists_fetch',
 };
 
 /** A switch, a list of domains or a long text keeps the full width of the grid. */
@@ -230,6 +238,7 @@ function Group({
   saved,
   saving,
   onSave,
+  warning,
 }: {
   group: string;
   settings: AdminSetting[];
@@ -237,6 +246,8 @@ function Group({
   /** This group's save is on its way: a second press would send the same changes again. */
   saving: boolean;
   onSave: (changes: SettingChanges, group: string) => void;
+  /** A line to warn the admin with, under the title. */
+  warning?: string | undefined;
 }) {
   const t = useT();
   const titleId = GROUP_TITLES[group];
@@ -252,6 +263,13 @@ function Group({
       <div className="adm-head">
         <h2 id={`h-${group}`}>{title}</h2>
       </div>
+      {warning ? (
+        <div className="adm-saved">
+          <Notice tone="warn" live>
+            <p>{warning}</p>
+          </Notice>
+        </div>
+      ) : null}
       {saved && !dirty ? (
         <div className="adm-saved">
           <Notice tone="info" live>
@@ -345,9 +363,11 @@ export interface SettingsViewProps {
   error?: unknown;
   /** The address and data folder, when the server says. */
   address?: ServerAddress | undefined;
+  /** The email breach lookup is on and the server has no mail: anyone with an account could look up addresses. */
+  breachLookupWarning?: boolean | undefined;
 }
 
-export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves, error, address }: SettingsViewProps) {
+export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves, error, address, breachLookupWarning }: SettingsViewProps) {
   const t = useT();
   return (
     <>
@@ -362,6 +382,7 @@ export function SettingsView({ settings, onSave, savedGroup, savingGroup, saves,
           saved={savedGroup === view.group}
           saving={savingGroup === view.group}
           onSave={onSave}
+          warning={view.group === 'reports' && breachLookupWarning ? t('admin.settings.reports.warning') : undefined}
         />
       ))}
       {address ? <AddressCard address={address} /> : null}
@@ -377,6 +398,8 @@ export default function Settings() {
   const [saves, setSaves] = useState<Record<string, number>>({});
   // An older server has no such route: the card is left out.
   const address = useQuery({ queryKey: ['admin', 'server-address'], queryFn: () => admin.serverAddress(), retry: false });
+  // What the server says beside the settings (the open-lookup warning): read again after every save.
+  const notes = useQuery({ queryKey: ['admin', 'settings-notes'], queryFn: () => admin.settingsNotes(), retry: false });
   const save = useMutation({
     mutationFn: async (input: { changes: SettingChanges; group: string }) => {
       const result = await guard((token) => admin.saveSettings(input.changes, token));
@@ -387,6 +410,7 @@ export default function Settings() {
       setSaves((counts) => ({ ...counts, [group]: (counts[group] ?? 0) + 1 }));
       // The server answers every setting as it is now: secrets cleared, numbers normalised.
       queryClient.setQueryData(['admin', 'settings'], result);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'settings-notes'] });
     },
   });
   if (settings.isPending) return <Loading />;
@@ -404,6 +428,7 @@ export default function Settings() {
         saves={saves}
         error={save.error}
         address={address.data}
+        breachLookupWarning={notes.data?.breachLookupWarning}
       />
       {dialog}
     </>
