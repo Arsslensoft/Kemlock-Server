@@ -278,6 +278,25 @@ pub fn load_signing_key(data: &Path, seal: &ServerSeal) -> Result<SigningKey, Ke
     Ok(SigningKey::from_seed(&seed))
 }
 
+/// The files of the token key an earlier release kept in the data folder. Nothing reads them now.
+const OLD_TOKEN_KEY_FILES: [&str; 2] = ["rsa_key.pem", "rsa_key.pub.pem"];
+
+/// Deletes the token key an earlier release left in the data folder (`rsa_key.pem` and
+/// `rsa_key.pub.pem`): nothing uses it, and a key that can sign tokens is better gone than kept in
+/// a folder that is backed up. `Ok(true)` when a file was removed; cheap and harmless when none is
+/// there.
+pub fn remove_old_token_key(data_folder: &Path) -> Result<bool, String> {
+    let mut removed = false;
+    for name in OLD_TOKEN_KEY_FILES {
+        match std::fs::remove_file(data_folder.join(name)) {
+            Ok(()) => removed = true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("can't remove {name}: {e}")),
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +323,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_old_token_key_is_deleted_and_nothing_else_is_touched() {
+        let dir = TempDir::new("old-token-key");
+        std::fs::write(dir.0.join("rsa_key.pem"), b"old private key").expect("key");
+        std::fs::write(dir.0.join("rsa_key.pub.pem"), b"old public key").expect("public key");
+        std::fs::write(dir.0.join(SERVER_KEY_FILE), b"the server key").expect("server key");
+        assert_eq!(remove_old_token_key(&dir.0), Ok(true));
+        assert!(!dir.0.join("rsa_key.pem").exists());
+        assert!(!dir.0.join("rsa_key.pub.pem").exists());
+        assert!(dir.0.join(SERVER_KEY_FILE).exists());
+        // Again: nothing there, nothing removed.
+        assert_eq!(remove_old_token_key(&dir.0), Ok(false));
+        // Only the public half left over is removed too.
+        std::fs::write(dir.0.join("rsa_key.pub.pem"), b"old public key").expect("public key");
+        assert_eq!(remove_old_token_key(&dir.0), Ok(true));
     }
 
     #[cfg(unix)]

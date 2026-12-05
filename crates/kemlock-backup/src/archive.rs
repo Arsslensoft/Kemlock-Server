@@ -1049,6 +1049,8 @@ mod tests {
             ".sealed",
             "UPPER.sealed",
             "a b.sealed",
+            "rsa_key.pem",
+            "rsa_key.pub.pem",
         ] {
             assert!(!is_restorable_data_file(other), "{other}");
         }

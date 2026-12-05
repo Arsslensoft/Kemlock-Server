@@ -176,6 +176,11 @@ where
         path: config.data_folder.display().to_string(),
         source,
     })?;
+    match keys::remove_old_token_key(&config.data_folder) {
+        Ok(true) => tracing::info!("deleted the old token key (rsa_key.pem) from the data folder"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "couldn't delete the old token key from the data folder"),
+    }
     // Wiped when `build` returns: the seal keeps its own copy, which it wipes on drop.
     let server_key = Zeroizing::new(keys::load_or_create_server_key(
         &config.data_folder,
