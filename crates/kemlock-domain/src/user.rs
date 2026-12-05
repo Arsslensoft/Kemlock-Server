@@ -50,15 +50,6 @@ impl From<Email> for String {
     }
 }
 
-/// How an account signs in. New accounts are Kemlock only; accounts copied from Vaultwarden start
-/// Compatible so Bitwarden apps keep working (design, "One account, two front doors").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AccountMode {
-    KemlockOnly,
-    Compatible,
-}
-
 /// Server roles. Space roles are separate and come with spaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -120,11 +111,9 @@ pub struct User {
     pub id: UserId,
     pub email: Email,
     pub name: Option<String>,
-    pub mode: AccountMode,
     pub role: Role,
     pub kdf: KdfParams,
-    /// The OPAQUE registration record (opaque-ke's `ServerRegistration`), for Kemlock-only
-    /// accounts and Compatible accounts that have enrolled OPAQUE.
+    /// The OPAQUE registration record (opaque-ke's `ServerRegistration`).
     pub opaque_record: Option<Vec<u8>>,
     /// The root key wrapped as docs/crypto.md's password wrap.
     pub wrapped_root_key: Vec<u8>,

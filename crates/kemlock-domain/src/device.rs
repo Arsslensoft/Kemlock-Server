@@ -15,12 +15,11 @@ pub enum DeviceKind {
     KemlockBrowser,
     KemlockCli,
     Amethystora,
-    Bitwarden,
     Other,
 }
 
-/// The device types Bitwarden numbers the browser extensions by, which the Kemlock extension
-/// sends at sign-in: Chrome 2, Firefox 3 and Edge 5.
+/// The device types the Kemlock browser extension sends at sign-in: Chrome 2, Firefox 3 and
+/// Edge 5.
 pub const BROWSER_DEVICE_TYPES: [i32; 3] = [2, 3, 5];
 
 /// The browser a Kemlock extension runs in, from the device type it sends; `None` for any other
@@ -81,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn browsers_are_numbered_as_bitwarden_does() {
+    fn browsers_are_known_by_their_device_type() {
         assert_eq!(browser_name(2), Some("Chrome"));
         assert_eq!(browser_name(3), Some("Firefox"));
         assert_eq!(browser_name(5), Some("Edge"));

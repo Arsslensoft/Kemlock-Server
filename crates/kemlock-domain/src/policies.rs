@@ -1,8 +1,7 @@
 //! Space policies: the rules an owner or admin sets for everyone in a space.
 //!
 //! Policies are typed settings, one set per space ([`SpacePolicies`]), not a list of loose
-//! records. Each maps onto a Bitwarden policy type (see [`PolicyType`]), so Bitwarden apps enforce
-//! them from their own sync (the mapping to Bitwarden's JSON is in `kemlock-app`).
+//! records. Each is one [`PolicyType`], which Kemlock apps enforce from `GET /kem/v1/policies`.
 //!
 //! The server enforces what it can see: who may join a space (two-step login, one space per
 //! member), what Sends a member may make, and which sign-in ways Require SSO closes (that part
@@ -11,7 +10,7 @@
 //! the key and the password, so only a client can enforce them. The "no export" switch in
 //! particular is advice: anyone who can view an item can copy it.
 //!
-//! Which roles a policy binds follows Bitwarden and Vaultwarden: the policies that decide who may
+//! Which roles a policy binds: the policies that decide who may
 //! join or sign in ([`require_sso`](SpacePolicies::require_sso), [`two_step`](SpacePolicies::two_step),
 //! [`single_space`](SpacePolicies::single_space)) and the Send policies do not bind a space's
 //! owners and admins, so someone can always get in to fix the setting. The rest bind everyone.
@@ -19,7 +18,7 @@
 use crate::spaces::{MemberState, SpaceRole};
 use std::collections::BTreeMap;
 
-/// Bitwarden's policy type numbers (`PolicyType.cs`), for the ones Kemlock serves.
+/// The kinds of policy a space can set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PolicyType {
     /// Require two-step login.
@@ -47,7 +46,7 @@ pub enum PolicyType {
 }
 
 impl PolicyType {
-    /// Every type, in number order.
+    /// Every type, in a fixed order.
     pub const ALL: [PolicyType; 11] = [
         PolicyType::TwoFactorAuthentication,
         PolicyType::MasterPassword,
@@ -61,28 +60,6 @@ impl PolicyType {
         PolicyType::RemoveUnlockWithPin,
         PolicyType::RestrictedItemTypes,
     ];
-
-    /// Bitwarden's number for the type.
-    pub fn number(self) -> i32 {
-        match self {
-            PolicyType::TwoFactorAuthentication => 0,
-            PolicyType::MasterPassword => 1,
-            PolicyType::SingleOrg => 3,
-            PolicyType::RequireSso => 4,
-            PolicyType::PersonalOwnership => 5,
-            PolicyType::DisableSend => 6,
-            PolicyType::SendOptions => 7,
-            PolicyType::MaximumVaultTimeout => 9,
-            PolicyType::DisablePersonalVaultExport => 10,
-            PolicyType::RemoveUnlockWithPin => 14,
-            PolicyType::RestrictedItemTypes => 15,
-        }
-    }
-
-    /// The type with Bitwarden's number, or `None` for a type Kemlock doesn't serve.
-    pub fn from_number(number: i32) -> Option<PolicyType> {
-        PolicyType::ALL.into_iter().find(|t| t.number() == number)
-    }
 }
 
 /// Why a set of policies is refused.
@@ -90,7 +67,7 @@ impl PolicyType {
 #[error("{0}")]
 pub struct PolicyInvalid(pub &'static str);
 
-/// The most characters a master password minimum may ask for (Bitwarden's own limit).
+/// The most characters a master password minimum may ask for.
 pub const MAX_MIN_PASSWORD_LENGTH: u32 = 128;
 /// The most minutes a session timeout may be: a year.
 pub const MAX_TIMEOUT_MINUTES: u32 = 525_600;
@@ -125,7 +102,7 @@ impl TimeoutAction {
 pub struct MasterPasswordPolicy {
     /// The fewest characters (the design's default switch is 14).
     pub min_length: Option<u32>,
-    /// Bitwarden's complexity score, 0 to 4.
+    /// The complexity score, 0 to 4.
     pub min_complexity: Option<u8>,
     pub require_upper: bool,
     pub require_lower: bool,
@@ -234,7 +211,7 @@ impl SpacePolicies {
         *self != SpacePolicies::default()
     }
 
-    /// The Bitwarden types this set turns on, in number order.
+    /// The policy types this set turns on.
     pub fn enabled_types(&self) -> Vec<PolicyType> {
         PolicyType::ALL
             .into_iter()
@@ -242,7 +219,7 @@ impl SpacePolicies {
             .collect()
     }
 
-    /// Whether the policy of this Bitwarden type is on.
+    /// Whether the policy of this type is on.
     pub fn is_enabled(&self, kind: PolicyType) -> bool {
         match kind {
             PolicyType::TwoFactorAuthentication => self.two_step,
@@ -261,7 +238,7 @@ impl SpacePolicies {
 }
 
 /// Whether a role is exempt from the policies that decide who may join or sign in, and from the
-/// Send policies. Owners and admins are, in Bitwarden and in Vaultwarden.
+/// Send policies. Owners and admins are.
 pub fn is_exempt(role: SpaceRole) -> bool {
     matches!(role, SpaceRole::Owner | SpaceRole::Admin)
 }
@@ -298,9 +275,8 @@ pub struct EffectivePolicies {
 
 impl EffectivePolicies {
     /// Folds a person's spaces. Spaces where they have only been invited, or were revoked from,
-    /// bind them in nothing. Policies that report only apply from the moment they accept
-    /// (Bitwarden's "accepted and confirmed"); the Send policies, as in Vaultwarden, only once
-    /// confirmed.
+    /// bind them in nothing. Policies that report only apply from the moment they accept;
+    /// the Send policies only once confirmed.
     pub fn of(spaces: &[BoundBy]) -> EffectivePolicies {
         let mut out = EffectivePolicies::default();
         for space in spaces {
@@ -353,18 +329,6 @@ mod tests {
             state,
             policies,
         }
-    }
-
-    #[test]
-    fn bitwarden_numbers_round_trip_and_unknown_ones_are_refused() {
-        for t in PolicyType::ALL {
-            assert_eq!(PolicyType::from_number(t.number()), Some(t));
-        }
-        let numbers: Vec<i32> = PolicyType::ALL.iter().map(|t| t.number()).collect();
-        assert_eq!(numbers, vec![0, 1, 3, 4, 5, 6, 7, 9, 10, 14, 15]);
-        assert_eq!(PolicyType::from_number(2), None);
-        assert_eq!(PolicyType::from_number(99), None);
-        assert_eq!(PolicyType::from_number(-1), None);
     }
 
     #[test]
