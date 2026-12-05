@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { type Control, useController, useForm, useWatch } from 'react-hook-form';
 import type { z } from 'zod';
 import { type MessageId, useT } from '@/i18n';
-import { DEFAULT_GENERATOR, type GeneratorOptions, generatePassword, passwordStrength } from '@/lib/password';
+import { DEFAULT_GENERATOR, type GeneratorOptions, generatePassword } from '@/lib/password';
+import { useStrength } from '@/lib/useStrength';
 import { loginSchema } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { CheckField, Field } from '@/ui/fields';
@@ -62,7 +63,10 @@ export function LoginForm({ initial, onSubmit, onCancel, pending, error, submitL
   });
   const [generator, setGenerator] = useState<GeneratorOptions>(DEFAULT_GENERATOR);
   const password = useWatch({ control, name: 'password' });
-  const strength = passwordStrength(password);
+  const name = useWatch({ control, name: 'name' });
+  const username = useWatch({ control, name: 'username' });
+  // What the weak-password report uses: the item's own name and username make a password easier to guess.
+  const strength = useStrength(password, [name, username, username.split('@')[0] ?? ''].filter((text) => text !== ''));
   return (
     <form className="stack form-wide" noValidate onSubmit={handleSubmit(onSubmit)}>
       <section className="card pad" aria-labelledby="h-main">

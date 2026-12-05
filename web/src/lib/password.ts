@@ -1,22 +1,34 @@
-// Password strength for the master-password meter, and the generator for item passwords.
+// Password strength for the meters, and the generator for item passwords.
+import { loadedEstimator } from '@/features/reports/strength';
 
 export type Strength = 0 | 1 | 2 | 3 | 4;
 
 /**
- * A rough 0 to 4 score from length and variety: enough to steer a person, not a promise. The
- * server never sees the password, so the real check is the length floor in the schema.
+ * A rough 0 to 2 score from length and variety, for the moment before the estimator's data has
+ * loaded (it is a chunk of its own). It never says better than "fair": the real score replaces it.
  */
-export function passwordStrength(password: string): Strength {
+function roughStrength(password: string): Strength {
   if (password.length === 0) return 0;
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(password)).length;
   const unique = new Set(password).size;
   let score = 0;
   if (password.length >= 8) score += 1;
-  if (password.length >= 12 && unique >= 6) score += 1;
-  if (password.length >= 16 && classes >= 2) score += 1;
-  if (password.length >= 20 && classes >= 3) score += 1;
+  if (password.length >= 12 && unique >= 6 && classes >= 2) score += 1;
   if (/^(.)\1+$/.test(password)) score = 0;
-  return Math.min(score, 4) as Strength;
+  return Math.min(score, 2) as Strength;
+}
+
+/**
+ * The 0 to 4 score of the security reports (zxcvbn's guess estimation, ported: see
+ * features/reports/strength), the same one the weak-password report uses. `userInputs` are words
+ * about the person or the site that make a password easier to guess. Until the estimator's data has
+ * been loaded (`useStrength` loads it) a rough length-and-variety score stands in. The server never
+ * sees the password, so the real check is the length floor in the schema.
+ */
+export function passwordStrength(password: string, userInputs: readonly string[] = []): Strength {
+  const estimate = loadedEstimator();
+  if (!estimate) return roughStrength(password);
+  return estimate(password, userInputs).score;
 }
 
 export interface GeneratorOptions {
