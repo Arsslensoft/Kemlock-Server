@@ -352,8 +352,10 @@ pub struct OpaqueStartResponse {
     pub login_state: String,
 }
 
+/// The device a sign-in names. A field it doesn't know is ignored, not refused: apps that are out
+/// in the world send fields this server no longer reads, and a sign-in must not fail on them.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DeviceDto {
     /// The id the device kept from an earlier sign-in; omit it on the first.
     pub id: Option<Uuid>,
@@ -1191,6 +1193,14 @@ mod tests {
     fn unknown_fields_are_refused() {
         let json = r#"{"id":"00000000-0000-0000-0000-000000000001","owner":"user:00000000-0000-0000-0000-000000000002","kind":"login","format":"kem1","revision":1,"keyVersion":1,"extra":true}"#;
         assert!(serde_json::from_str::<ItemDto>(json).is_err());
+    }
+
+    #[test]
+    fn a_device_with_a_field_this_server_does_not_know_is_read() {
+        let json = r#"{"name":"Pixel","kind":"kemlock-android","somethingOlderAppsSend":"x"}"#;
+        let device = serde_json::from_str::<DeviceDto>(json).expect("unknown fields are ignored");
+        assert_eq!(device.name, "Pixel");
+        assert_eq!(device.kind, Some(kemlock_domain::DeviceKind::KemlockAndroid));
     }
 
     #[test]
