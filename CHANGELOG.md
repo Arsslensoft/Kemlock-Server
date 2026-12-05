@@ -10,6 +10,57 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-04
+
+Kemlock Server now works only with Kemlock's own apps (the Kemlock app, the browser extension and
+Amethystora Vault), through the Kemlock API (`/kem/v1`). **This release breaks things; read
+"Upgrading" before you update.**
+
+### Removed
+
+- **Bitwarden apps and the Bitwarden API are no longer supported.** The server no longer answers
+  `/identity`, `/api` or `/notifications`, so Bitwarden apps, the Bitwarden CLI and any other client
+  that spoke that API can't sign in or sync. Bitwarden organization invitations, Bitwarden
+  emergency-access invitations, the personal API key and the Bitwarden invitation links go with it.
+  The web vault no longer has pages that accept them.
+- **The Vaultwarden server migration tool is removed.** The admin console's "Move from Vaultwarden"
+  screen, the `kemlock-cli import-vaultwarden` command and the `kemlock-vaultwarden` crate are gone.
+  To bring a Vaultwarden vault into Kemlock, use the Kemlock app's "Move from Vaultwarden" (or
+  Amethystora Vault's); it reads the items from the old server and writes them to Kemlock as native
+  items. A file export from Bitwarden can still be imported as one of the import formats.
+- **Compatible accounts are removed.** The "Compatible" account mode, the
+  `allow_compatible_signups` and `allow_bitwarden_password_grant` settings, the Bitwarden
+  sign-in at `/kem/v1/auth/bitwarden/{start,finish}` and the Compatible-to-Kemlock-only upgrade
+  route no longer exist. Every account is a Kemlock account.
+- **The Bitwarden push relay is removed**, with the `PUSH_ENABLED`, `PUSH_INSTALLATION_ID`,
+  `PUSH_INSTALLATION_KEY`, `PUSH_RELAY_URI` and `PUSH_IDENTITY_URI` settings. Kemlock's own push
+  (Apple push, UnifiedPush and the optional Kemlock relay) is unchanged.
+- The trash retention setting (it governed Bitwarden-API items only), the Bitwarden invitation
+  auto-accept setting and the `unchained` choice of the outside-changes setting.
+
+### Changed
+
+- The settings the admin console edits are read from `KEMLOCK_`-prefixed environment variables,
+  for example `KEMLOCK_SMTP_HOST` instead of `SMTP_HOST` and `KEMLOCK_SIGNUPS_ALLOWED` instead of
+  `SIGNUPS_ALLOWED`. See `docs/self-hosting.md`.
+- `docs/resilience-spec.md` loses its Compatible lockdown and one-way upgrade pillar, and the
+  pillars after it are renumbered.
+
+### Upgrading
+
+- **Accounts made through the Bitwarden API (Compatible accounts) and all their data are deleted
+  when the server first starts on 0.3.0.** That is every vault item, file, Send, device and
+  setting of those accounts. Kemlock-only accounts and their data are not touched. There is no way
+  back and no export step in the server: if a Compatible account's owner still needs its vault,
+  export it from a Bitwarden app, or move it with "Move from Vaultwarden" in the Kemlock app, before you
+  update. Back up the data folder first.
+- The migration also drops every table and column that held Bitwarden data. Older migrations stay
+  as they were.
+- Bitwarden apps and the Bitwarden CLI stop working at once. Point people at the Kemlock app.
+- Rename the environment variables of the settings above if you set them (`SMTP_*`,
+  `SIGNUPS_ALLOWED`, `SIGNUPS_VERIFY` and the others in `docs/self-hosting.md`), and remove any
+  `PUSH_*` ones.
+
 ## [0.2.1] - 2026-12-03
 
 Brings the web vault's key generation level with kemlock-core, the app and the browser extension.
