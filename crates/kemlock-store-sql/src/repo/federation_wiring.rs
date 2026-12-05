@@ -286,7 +286,6 @@ fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, Sto
         id: account.id,
         email: Email::parse(&account.email).map_err(|_| corrupt("a copied account's email"))?,
         name: account.name.clone(),
-        mode: account.mode,
         // A copy is never an admin here: roles are this server's own.
         role: Role::User,
         kdf: account.kdf.clone(),
@@ -460,7 +459,6 @@ impl MemberStore for SqlStore {
             id: account.id,
             email: account.email.as_str().to_owned(),
             name: account.name,
-            mode: account.mode,
             kdf: account.kdf,
             wrapped_root_key: account.wrapped_root_key,
             public_bundle: account.public_bundle,

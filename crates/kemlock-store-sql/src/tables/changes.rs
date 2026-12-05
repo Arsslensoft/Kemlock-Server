@@ -60,7 +60,7 @@ mod tests {
             id: ItemId::random(),
             owner: Owner::User(UserId::random()),
             kind: ItemKind::try_from("login".to_owned()).expect("valid kind"),
-            format: ItemFormat::Bw,
+            format: ItemFormat::Kem1,
             revision: Revision(4),
             key_version: 1,
             ciphertext: None,

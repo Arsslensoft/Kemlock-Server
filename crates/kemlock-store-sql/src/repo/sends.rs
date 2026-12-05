@@ -235,37 +235,3 @@ impl SendRepo for SqlStore {
             .collect()
     }
 }
-
-impl SqlStore {
-    /// Writes everything the Bitwarden API's `PUT /api/sends/{id}` may change, the sealed key
-    /// included, which [`SendRepo::update_send`] never touches (a Kemlock owner can't re-key a
-    /// Send; a Bitwarden app can). Never the owner, the kind, the file, the creation time or the
-    /// view count, which a recipient moves on its own and an edit must not roll back. `NotFound`
-    /// when the Send is gone.
-    pub async fn overwrite_send(&self, send: &SendRecord) -> Result<(), StoreError> {
-        let row = sends::ActiveModel {
-            meta: Set(send.meta.clone()),
-            sealed_key: Set(send.sealed_key.clone()),
-            payload: Set(send.payload.clone()),
-            password_salt: Set(send.password.as_ref().map(|p| p.salt.clone())),
-            password_hash: Set(send.password.as_ref().map(|p| p.hash.clone())),
-            max_access: Set(send.max_access.map(i64::from)),
-            hide_email: Set(send.hide_email),
-            disabled: Set(send.disabled),
-            expires_at: Set(send.expires_at.map(utc)),
-            deletion_at: Set(utc(send.deletion_at)),
-            revised_at: Set(utc(send.revised_at)),
-            ..untouched()
-        };
-        let result = sends::Entity::update_many()
-            .set(row)
-            .filter(sends::Column::Id.eq(send.id.0))
-            .exec(self.writer())
-            .await
-            .store()?;
-        if result.rows_affected == 0 {
-            return Err(StoreError::NotFound);
-        }
-        Ok(())
-    }
-}

@@ -5,6 +5,7 @@ use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::sso::sessions as sso_sessions;
 use crate::tables::{devices, refresh_tokens};
+use kemlock_app::devices::{DeviceUseRepo, USE_GRANULARITY};
 use kemlock_app::ports::{DeviceRepo, StoreError};
 use kemlock_app::sso::SsoSession;
 use kemlock_domain::{Device, DeviceId, UserId};
@@ -12,6 +13,33 @@ use sea_orm::ActiveValue::NotSet;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait};
 use time::OffsetDateTime;
+
+impl DeviceUseRepo for SqlStore {
+    /// `UPDATE devices SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?`, which is all an
+    /// authenticated request costs once a minute has passed. When it changes nothing, either the
+    /// device's last-seen time is recent or the device is gone; a read tells them apart.
+    async fn record_use(&self, device: DeviceId, at: OffsetDateTime) -> Result<(), StoreError> {
+        let at = utc(at);
+        let moved = devices::Entity::update_many()
+            .col_expr(devices::Column::LastSeenAt, Expr::value(at))
+            .filter(devices::Column::Id.eq(device.0))
+            .filter(devices::Column::LastSeenAt.lt(at - USE_GRANULARITY))
+            .exec(self.writer())
+            .await
+            .store()?;
+        if moved.rows_affected > 0 {
+            return Ok(());
+        }
+        match devices::Entity::find_by_id(device.0)
+            .one(self.writer())
+            .await
+            .store()?
+        {
+            Some(_) => Ok(()),
+            None => Err(StoreError::NotFound),
+        }
+    }
+}
 
 impl DeviceRepo for SqlStore {
     async fn get(&self, id: DeviceId) -> Result<Option<Device>, StoreError> {

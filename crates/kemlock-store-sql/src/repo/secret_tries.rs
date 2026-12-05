@@ -1,10 +1,10 @@
-//! `BwTryRepo` on `bw_tries`.
+//! `TryRepo` on `secret_tries`.
 
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
-use crate::tables::bw_tries;
-use kemlock_app::bitwarden::BwTryRepo;
+use crate::tables::secret_tries;
 use kemlock_app::ports::StoreError;
+use kemlock_app::two_step::TryRepo;
 use kemlock_domain::UserId;
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::Expr;
@@ -14,7 +14,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 /// Each retry means someone else counted, so the loop ends in a few turns.
 const COUNT_TRIES: usize = 16;
 
-impl BwTryRepo for SqlStore {
+impl TryRepo for SqlStore {
     async fn count_try(
         &self,
         user: UserId,
@@ -24,12 +24,12 @@ impl BwTryRepo for SqlStore {
     ) -> Result<u32, StoreError> {
         let writer = self.writer();
         for _ in 0..COUNT_TRIES {
-            let Some(row) = bw_tries::Entity::find_by_id((user.0, kind.to_owned()))
+            let Some(row) = secret_tries::Entity::find_by_id((user.0, kind.to_owned()))
                 .one(writer)
                 .await
                 .store()?
             else {
-                let inserted = bw_tries::Entity::insert(bw_tries::ActiveModel {
+                let inserted = secret_tries::Entity::insert(secret_tries::ActiveModel {
                     user_id: Set(user.0),
                     kind: Set(kind.to_owned()),
                     tries: Set(1),
@@ -52,13 +52,13 @@ impl BwTryRepo for SqlStore {
             } else {
                 (row.tries.saturating_add(1), row.window_start)
             };
-            let moved = bw_tries::Entity::update_many()
-                .col_expr(bw_tries::Column::Tries, Expr::value(tries))
-                .col_expr(bw_tries::Column::WindowStart, Expr::value(start))
-                .filter(bw_tries::Column::UserId.eq(user.0))
-                .filter(bw_tries::Column::Kind.eq(kind))
-                .filter(bw_tries::Column::Tries.eq(row.tries))
-                .filter(bw_tries::Column::WindowStart.eq(row.window_start))
+            let moved = secret_tries::Entity::update_many()
+                .col_expr(secret_tries::Column::Tries, Expr::value(tries))
+                .col_expr(secret_tries::Column::WindowStart, Expr::value(start))
+                .filter(secret_tries::Column::UserId.eq(user.0))
+                .filter(secret_tries::Column::Kind.eq(kind))
+                .filter(secret_tries::Column::Tries.eq(row.tries))
+                .filter(secret_tries::Column::WindowStart.eq(row.window_start))
                 .exec(writer)
                 .await
                 .store()?;
@@ -72,9 +72,9 @@ impl BwTryRepo for SqlStore {
     }
 
     async fn forget_tries(&self, user: UserId, kind: &str) -> Result<(), StoreError> {
-        bw_tries::Entity::delete_many()
-            .filter(bw_tries::Column::UserId.eq(user.0))
-            .filter(bw_tries::Column::Kind.eq(kind))
+        secret_tries::Entity::delete_many()
+            .filter(secret_tries::Column::UserId.eq(user.0))
+            .filter(secret_tries::Column::Kind.eq(kind))
             .exec(self.writer())
             .await
             .store()?;

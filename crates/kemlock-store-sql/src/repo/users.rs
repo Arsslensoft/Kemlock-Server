@@ -5,10 +5,9 @@ use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::user_state;
 use crate::tables::{
-    account_bundles, bw_account_extras, bw_accounts, email_changes, email_confirmations,
-    pending_erasures, refresh_tokens, users,
+    account_bundles, email_changes, email_confirmations, pending_erasures, users,
 };
-use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, TokenApi, UserRepo};
+use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, UserRepo};
 use kemlock_domain::{Email, User, UserId, UserResilience};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::OnConflict;
@@ -190,21 +189,11 @@ impl UserRepo for SqlStore {
     }
 
     async fn account_disabled(&self, id: UserId) -> Result<bool, StoreError> {
-        let db = self.reader();
-        if user_state::Entity::find_by_id(id.0)
-            .one(db)
+        Ok(user_state::Entity::find_by_id(id.0)
+            .one(self.reader())
             .await
             .store()?
-            .is_some()
-        {
-            return Ok(true);
-        }
-        // An account moved from Vaultwarden keeps the flag it had there.
-        Ok(bw_account_extras::Entity::find_by_id(id.0)
-            .one(db)
-            .await
-            .store()?
-            .is_some_and(|extras| !extras.enabled))
+            .is_some())
     }
 
     async fn erasure_pending(&self, id: UserId) -> Result<Option<OffsetDateTime>, StoreError> {
@@ -374,83 +363,6 @@ impl UserRepo for SqlStore {
             .await
             .store()?;
         Ok(res.rows_affected > 0)
-    }
-
-    async fn upgrade_to_kemlock_only(
-        &self,
-        before: &User,
-        after: &User,
-        resilience: UserResilience,
-    ) -> Result<bool, StoreError> {
-        let txn = self.writer().begin().await.store()?;
-        if let Some(old) = users::Entity::find_by_id(before.id.0)
-            .one(&txn)
-            .await
-            .store()?
-        {
-            account_bundles::record(
-                &txn,
-                old.id,
-                old.key_version,
-                &old.public_bundle,
-                &old.bundle_signature,
-                old.updated_at,
-            )
-            .await?;
-        }
-        let row = users::ActiveModel {
-            id: NotSet,
-            secret_key_version: Set(i64::from(resilience.secret_key_version)),
-            opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
-            allow_web_vault: Set(resilience.allow_web_vault),
-            auth_protocol_version: Set(i64::from(resilience.auth_protocol_version.max(1))),
-            ..users::active(after)
-        };
-        let updated = users::Entity::update_many()
-            .set(row)
-            .filter(users::Column::Id.eq(before.id.0))
-            .filter(users::Column::UpdatedAt.eq(utc(before.updated_at)))
-            .filter(users::Column::SecurityStamp.eq(before.security_stamp))
-            .exec(&txn)
-            .await
-            .store()?
-            .rows_affected;
-        if updated == 0 {
-            return Ok(false);
-        }
-        keep_bundle(&txn, after).await?;
-
-        // Drop any pending email change wrapped under the old password/root key.
-        email_changes::Entity::delete_many()
-            .filter(email_changes::Column::UserId.eq(before.id.0))
-            .exec(&txn)
-            .await
-            .store()?;
-
-        // Erase legacy Bitwarden password hash, salt, and personal API key so Bitwarden grants stay closed.
-        let bw_wipe = bw_accounts::ActiveModel {
-            password_hash: Set(Vec::new()),
-            salt: Set(Vec::new()),
-            api_key: Set(None),
-            ..Default::default()
-        };
-        bw_accounts::Entity::update_many()
-            .set(bw_wipe)
-            .filter(bw_accounts::Column::UserId.eq(before.id.0))
-            .exec(&txn)
-            .await
-            .store()?;
-
-        // Revoke all Bitwarden API refresh tokens immediately.
-        refresh_tokens::Entity::delete_many()
-            .filter(refresh_tokens::Column::UserId.eq(before.id.0))
-            .filter(refresh_tokens::Column::Api.eq(TokenApi::Bitwarden.as_i16()))
-            .exec(&txn)
-            .await
-            .store()?;
-
-        txn.commit().await.store()?;
-        Ok(true)
     }
 
     async fn remove_password(&self, before: &User, after: &User) -> Result<bool, StoreError> {

@@ -2,9 +2,7 @@
 
 use crate::convert::{corrupt, from_i64_u32, utc};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{
-    AccountMode, Email, KdfParams, Role, User, UserId, UserResilience, is_opaque2_record,
-};
+use kemlock_domain::{Email, KdfParams, Role, User, UserId, UserResilience, is_opaque2_record};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
 
@@ -16,8 +14,6 @@ pub struct Model {
     /// Lower-cased; unique.
     pub email: String,
     pub name: Option<String>,
-    /// `kemlock-only` or `compatible`.
-    pub mode: String,
     /// `user` or `admin`.
     pub role: String,
     pub kdf_memory_kib: i64,
@@ -47,21 +43,6 @@ impl ActiveModelBehavior for ActiveModel {}
 
 pub(crate) const ROLE_ADMIN: &str = "admin";
 
-fn mode_str(mode: AccountMode) -> &'static str {
-    match mode {
-        AccountMode::KemlockOnly => "kemlock-only",
-        AccountMode::Compatible => "compatible",
-    }
-}
-
-fn mode_from(s: &str) -> Result<AccountMode, StoreError> {
-    match s {
-        "kemlock-only" => Ok(AccountMode::KemlockOnly),
-        "compatible" => Ok(AccountMode::Compatible),
-        _ => Err(corrupt("account mode")),
-    }
-}
-
 fn role_str(role: Role) -> &'static str {
     match role {
         Role::User => "user",
@@ -83,7 +64,6 @@ impl Model {
             id: UserId(self.id),
             email: Email::parse(&self.email).map_err(|_| corrupt("email"))?,
             name: self.name,
-            mode: mode_from(&self.mode)?,
             role: role_from(&self.role)?,
             kdf: KdfParams {
                 memory_kib: from_i64_u32(self.kdf_memory_kib, "kdf memory")?,
@@ -136,7 +116,6 @@ pub(crate) fn active(user: &User) -> ActiveModel {
         id: Set(user.id.0),
         email: Set(user.email.as_str().to_owned()),
         name: Set(user.name.clone()),
-        mode: Set(mode_str(user.mode).to_owned()),
         role: Set(role_str(user.role).to_owned()),
         kdf_memory_kib: Set(i64::from(user.kdf.memory_kib)),
         kdf_iterations: Set(i64::from(user.kdf.iterations)),
@@ -169,7 +148,6 @@ mod tests {
             id: UserId::random(),
             email: Email::parse("Ada@Example.org").expect("valid"),
             name: Some("Ada".to_owned()),
-            mode: AccountMode::Compatible,
             role: Role::Admin,
             kdf: KdfParams::new_account([7; 16]),
             opaque_record: Some(vec![1, 2, 3]),
@@ -189,7 +167,6 @@ mod tests {
             id: user.id.0,
             email: user.email.as_str().to_owned(),
             name: user.name.clone(),
-            mode: mode_str(user.mode).to_owned(),
             role: role_str(user.role).to_owned(),
             kdf_memory_kib: i64::from(user.kdf.memory_kib),
             kdf_iterations: i64::from(user.kdf.iterations),
@@ -236,6 +213,5 @@ mod tests {
         let mut model = model_of(&sample());
         model.role = "root".to_owned();
         assert!(model.into_domain().is_err());
-        assert!(mode_from("both").is_err());
     }
 }

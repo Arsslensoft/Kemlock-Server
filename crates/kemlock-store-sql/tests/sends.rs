@@ -382,38 +382,6 @@ async fn the_job_finds_what_is_due(store: &SqlStore) {
     );
 }
 
-async fn an_overwrite_changes_the_key_but_not_the_count_or_the_owner(store: &SqlStore) {
-    let owner = owner(store).await;
-    let mut send = note(owner);
-    send.access_count = 4;
-    SendRepo::add_send(store, &send).await.expect("stored");
-
-    let mut changed = send.clone();
-    changed.sealed_key = vec![6; 77];
-    changed.payload = vec![8; 33];
-    changed.max_access = Some(9);
-    changed.access_count = 0;
-    changed.owner = UserId::random();
-    changed.revised_at = MADE + Duration::hours(3);
-    store.overwrite_send(&changed).await.expect("written");
-
-    let stored = SendRepo::send_by_id(store, send.id)
-        .await
-        .expect("read")
-        .expect("there");
-    assert_eq!(stored.sealed_key, vec![6; 77]);
-    assert_eq!(stored.payload, vec![8; 33]);
-    assert_eq!(stored.max_access, Some(9));
-    assert_eq!(stored.revised_at, MADE + Duration::hours(3));
-    assert_eq!(stored.access_count, 4, "the count is kept");
-    assert_eq!(stored.owner, owner);
-
-    assert_eq!(
-        store.overwrite_send(&note(owner)).await,
-        Err(StoreError::NotFound)
-    );
-}
-
 /// File Sends made together are held to the quota: only as many as fit are stored.
 async fn racing_file_sends_cannot_exceed_the_quota(store: &SqlStore) {
     let owner = owner(store).await;
@@ -453,7 +421,6 @@ async fn run_all(store: &SqlStore) {
     ids_and_owners_are_checked(store).await;
     lists_are_the_owners_newest_first(store).await;
     an_update_writes_what_an_owner_may_change_and_nothing_else(store).await;
-    an_overwrite_changes_the_key_but_not_the_count_or_the_owner(store).await;
     a_file_becomes_ready_once(store).await;
     views_stop_at_the_limit(store).await;
     racing_openers_cannot_exceed_the_limit(store).await;
