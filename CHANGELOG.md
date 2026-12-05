@@ -13,8 +13,8 @@ merged changes by their commit titles. This file keeps the summary that people r
 ## [0.3.0] - 2026-12-04
 
 Kemlock Server now works only with Kemlock's own apps (the Kemlock app, the browser extension and
-Amethystora Vault), through the Kemlock API (`/kem/v1`). **This release breaks things; read
-"Upgrading" before you update.**
+Amethystora Vault), through the Kemlock API (`/kem/v1`). Support for Bitwarden and Vaultwarden is
+removed. **This release breaks things; read "Upgrading" before you update.**
 
 ### Removed
 
@@ -35,31 +35,68 @@ Amethystora Vault), through the Kemlock API (`/kem/v1`). **This release breaks t
 - **The Bitwarden push relay is removed**, with the `PUSH_ENABLED`, `PUSH_INSTALLATION_ID`,
   `PUSH_INSTALLATION_KEY`, `PUSH_RELAY_URI` and `PUSH_IDENTITY_URI` settings. Kemlock's own push
   (Apple push, UnifiedPush and the optional Kemlock relay) is unchanged.
-- The trash retention setting (it governed Bitwarden-API items only), the Bitwarden invitation
-  auto-accept setting and the `unchained` choice of the outside-changes setting.
+- The trash retention setting (`TRASH_AUTO_DELETE_DAYS`, it governed Bitwarden-API items only), the
+  Bitwarden invitation auto-accept setting and the `unchained` choice of the outside-changes
+  setting.
+- The old token key file (`rsa_key.pem` and `rsa_key.pub.pem`) in the data folder is deleted when
+  the server starts. Nothing uses it any more.
 
 ### Changed
 
-- The settings the admin console edits are read from `KEMLOCK_`-prefixed environment variables,
-  for example `KEMLOCK_SMTP_HOST` instead of `SMTP_HOST` and `KEMLOCK_SIGNUPS_ALLOWED` instead of
-  `SIGNUPS_ALLOWED`. See `docs/self-hosting.md`.
+- **Every environment variable the server reads now starts with `KEMLOCK_`.** That covers the
+  admin console's settings, the basics (domain, database, data folder, address, port, log level, client
+  address header) and the mail and sign-in variables. The `ROCKET_` names are gone (`KEMLOCK_ADDRESS`
+  and `KEMLOCK_PORT` replace them). See "Upgrading" for the list, and `docs/self-hosting.md`. The
+  server logs one line at start naming any old variable that is still set and the name to use.
+- The web vault's devices list lets every device that is not trusted list Trust this device (shown
+  off with the reason unless it is this browser).
 - `docs/resilience-spec.md` loses its Compatible lockdown and one-way upgrade pillar, and the
   pillars after it are renumbered.
 
 ### Upgrading
 
+- **Back up the data folder first. The first start on 0.3.0 deletes data and there is no way back.**
 - **Accounts made through the Bitwarden API (Compatible accounts) and all their data are deleted
   when the server first starts on 0.3.0.** That is every vault item, file, Send, device and
-  setting of those accounts. Kemlock-only accounts and their data are not touched. There is no way
-  back and no export step in the server: if a Compatible account's owner still needs its vault,
-  export it from a Bitwarden app, or move it with "Move from Vaultwarden" in the Kemlock app, before you
-  update. Back up the data folder first.
+  setting of those accounts, and their memberships. Kemlock-only accounts and their data are not
+  touched. There is no export step in the server: if the owner of a Compatible account still needs
+  its vault, export it from a Bitwarden app, or move it with "Move from Vaultwarden" in the Kemlock
+  app, before you update.
+- Also deleted, for everyone: items in the old (Bitwarden) item format and their versions, devices
+  and refresh tokens of the Bitwarden apps and their pending device approvals, and file Sends in
+  the old layout. Recovery codes that existed only from the old import path stop working.
+- **Spaces keep going.** A space whose only owner was a deleted account gets the longest-standing
+  confirmed admin as its owner (or else its longest-standing confirmed member). A space with no
+  confirmed member left is deleted. Changes queued for an Admin's app to sign from the old routes
+  stay in the queue, listed as changes of a server admin.
+- Files in the attachment folder that deleted rows named stay where they are; a clean-up of the
+  data folder can remove them.
 - The migration also drops every table and column that held Bitwarden data. Older migrations stay
   as they were.
 - Bitwarden apps and the Bitwarden CLI stop working at once. Point people at the Kemlock app.
-- Rename the environment variables of the settings above if you set them (`SMTP_*`,
-  `SIGNUPS_ALLOWED`, `SIGNUPS_VERIFY` and the others in `docs/self-hosting.md`), and remove any
-  `PUSH_*` ones.
+- **Rename the environment variables you set.** The server no longer reads the old names:
+
+  | Old | New |
+  |---|---|
+  | `DOMAIN` | `KEMLOCK_DOMAIN` |
+  | `DATABASE_URL` | `KEMLOCK_DATABASE_URL` |
+  | `DATA_FOLDER` | `KEMLOCK_DATA_FOLDER` |
+  | `ROCKET_ADDRESS` | `KEMLOCK_ADDRESS` |
+  | `ROCKET_PORT` | `KEMLOCK_PORT` |
+  | `LOG_LEVEL` | `KEMLOCK_LOG_LEVEL` |
+  | `IP_HEADER` | `KEMLOCK_IP_HEADER` |
+  | `SIGNUPS_ALLOWED`, `SIGNUPS_VERIFY`, `SIGNUPS_DOMAINS_WHITELIST`, `INVITATIONS_ALLOWED` | the same with `KEMLOCK_` in front |
+  | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_FROM_NAME`, `SMTP_TIMEOUT`, `SMTP_ACCEPT_INVALID_CERTS`, `SMTP_ACCEPT_INVALID_HOSTNAMES` | the same with `KEMLOCK_` in front |
+  | `SSO_ENABLED`, `SSO_AUTHORITY`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, `SSO_SCOPES`, `SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION`, `SSO_SIGNUPS_MATCH_EMAIL` | the same with `KEMLOCK_` in front |
+  | `_ENABLE_EMAIL_2FA` | `KEMLOCK_EMAIL_2FA` |
+  | `EMAIL_TOKEN_SIZE`, `EMAIL_EXPIRATION_TIME`, `EMAIL_ATTEMPTS_LIMIT` | the same with `KEMLOCK_` in front |
+  | `PUSH_ENABLED` | `KEMLOCK_PUSH_RELAY` (off unless you turn it on) |
+  | `PUSH_RELAY_URI` | `KEMLOCK_PUSH_RELAY_URL` |
+  | `PUSH_IDENTITY_URI`, `PUSH_INSTALLATION_ID`, `PUSH_INSTALLATION_KEY`, `TRASH_AUTO_DELETE_DAYS` | nothing replaces them; remove them |
+
+  The `rocket_address` and `rocket_port` keys of `kemlock.toml` are now `address` and `port`.
+  Compose files, systemd units, Helm values, the Unraid, TrueNAS, Proxmox and Home Assistant
+  templates in `deploy/` and the Docker image use the new names already.
 
 ## [0.2.1] - 2026-12-03
 
@@ -493,7 +530,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.8...v0.2.0
 [0.1.8]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.7...v0.1.8
