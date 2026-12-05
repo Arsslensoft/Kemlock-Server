@@ -85,7 +85,6 @@ test('account security, spaces and devices & apps', async ({ page }) => {
             kind: 'amethystora',
             createdAt: new Date(Date.now() - 86_400_000).toISOString(),
             lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(),
-            lastKemlockUseAt: new Date(Date.now() - 3_600_000).toISOString(),
             current: false,
             trusted: false,
           },

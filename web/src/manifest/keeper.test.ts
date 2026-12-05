@@ -288,13 +288,6 @@ describe('checking what the server serves against the manifest', () => {
     ]);
   });
 
-  it('leaves items of another format alone', async () => {
-    const run = setup();
-    run.stored.set(OWN, served({ owner: OWN, counter: 1, entries: [] }));
-    await run.sync([{ ...item(A, 1), format: 'bw' }]);
-    expect(run.keeper.getWarning()).toBe(NO_WARNING);
-  });
-
   it('keeps its last answer when the server can not be reached, and checks again only after a change or a while', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 3)] }));

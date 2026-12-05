@@ -353,7 +353,6 @@ export async function rotateKeys(
   try {
     // The items.
     let items = await liveItems(deps);
-    if (items.some((item) => item.format !== 'kem1')) throw new RotationBlockedError('unsupported-items');
     onProgress({ phase: 'items', done: 0, total: items.length });
     await stageItems(deps, rotationId, toVersion, items, staged, rewritten, (done, total) =>
       onProgress({ phase: 'items', done, total }),

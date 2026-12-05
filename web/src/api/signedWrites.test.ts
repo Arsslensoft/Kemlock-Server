@@ -105,10 +105,6 @@ describe('signedItem', () => {
     );
   });
 
-  it('leaves an item that is not kem1 as it is', async () => {
-    const bw: ItemDto = { ...live('b', 1), format: 'bw' };
-    expect(await signedItem(crypto, bw)).toBe(bw);
-  });
 });
 
 describe('signedApi', () => {

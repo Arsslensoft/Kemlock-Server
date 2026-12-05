@@ -331,13 +331,6 @@ async function keepFloors(deps: VaultDeps, store: VaultStore): Promise<void> {
 
 async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
   const current = store.items.get(dto.id);
-  // An item keeps the format it was made in. A revision that says another (a `bw` label on a `kem1`
-  // item would skip every signature check) is not taken in, and the item is not deleted for it.
-  if (current?.format !== undefined && current.format !== dto.format) {
-    deps.served?.(dto, false, undefined);
-    deps.rejected?.(dto, 'invalid');
-    return;
-  }
   let verdict = await deps.writes?.verdict(dto);
   const floor = await floorOf(deps, store, dto.owner);
   const floorBefore = floor.get(dto.id);

@@ -394,7 +394,7 @@ export function DevicesView({
             });
             return (
               <div className="row" key={device.id}>
-                <Tile kemlock={isKemlockApp(device.kind) || !!device.lastKemlockUseAt}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
+                <Tile kemlock={isKemlockApp(device.kind)}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
                 <div className="grow">
                   <div>
                     {device.name}

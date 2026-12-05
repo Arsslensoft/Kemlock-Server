@@ -39,7 +39,6 @@ export async function signedItem(
   crypto: Pick<CryptoPort, 'itemWriteSign'>,
   item: ItemDto,
 ): Promise<ItemDto> {
-  if (item.format !== 'kem1') return item;
   const { writer: _writer, writerKeyVersion: _version, writeSignature: _signature, ...bare } = item;
   const signed = await crypto.itemWriteSign(writeFields(bare));
   return {

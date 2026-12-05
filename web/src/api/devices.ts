@@ -78,8 +78,6 @@ export interface DeviceEntryDto {
   createdAt: string;
   /** The latest sign-in, refresh or use. */
   lastSeenAt: string;
-  /** The last authenticated request on the Kemlock API; absent when there was none. */
-  lastKemlockUseAt?: string | null;
   /** Whether this is the device that asked. */
   current: boolean;
   /** Whether the device keeps a trusted-device copy of the root key on the server. */

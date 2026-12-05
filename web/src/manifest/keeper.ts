@@ -128,14 +128,13 @@ function defaultSchedule(run: () => void, ms: number): () => void {
 
 const isOwnVault = (owner: string): boolean => owner.startsWith('user:');
 
-/** What the server served of an item, or null for one that is not a kem1 item this can vouch for. */
+/** What the server served of an item, or null for one this can not vouch for. */
 async function servedOf(
   dto: ItemDto,
   opened: boolean,
   own: boolean,
   verdict?: WriteVerdict,
 ): Promise<Served | null> {
-  if (dto.format !== 'kem1') return null;
   // This browser's own writes are signed by it; what the server served is signed when its write
   // signature verified (writes.ts).
   const signed = own || verdict === 'signed';
