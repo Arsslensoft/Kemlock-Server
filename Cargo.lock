@@ -3751,6 +3751,7 @@ dependencies = [
  "kemlock-federation",
  "kemlock-identity",
  "kemlock-notify",
+ "kemlock-reports",
  "kemlock-store-sql",
  "rust-embed",
  "serde",

@@ -40,6 +40,7 @@ kemlock-domain.workspace = true
 kemlock-identity = { path = "../kemlock-identity" }
 kemlock-federation = { path = "../kemlock-federation" }
 kemlock-notify = { path = "../kemlock-notify" }
+kemlock-reports = { path = "../kemlock-reports" }
 kemlock-store-sql.workspace = true
 # `include-exclude`: only the compressed copies of the web vault's text assets are embedded (web.rs).
 rust-embed = { version = "8.14.0", optional = true, features = ["include-exclude"] }
