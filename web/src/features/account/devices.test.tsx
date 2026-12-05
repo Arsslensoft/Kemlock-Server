@@ -406,7 +406,6 @@ describe('DevicesView', () => {
     });
     const extension = screen.getByText('Kemlock, Firefox').closest('.row') as HTMLElement;
     expect(within(extension).getByText('Kemlock for browsers')).toBeInTheDocument();
-    expect(within(extension).getByText('Kemlock API')).toBeInTheDocument();
     const web = screen.getByText('Web vault, Firefox').closest('.row') as HTMLElement;
     expect(within(web).getByText('Kemlock web vault')).toBeInTheDocument();
     expect(within(web).queryByText('Kemlock for browsers')).toBeNull();

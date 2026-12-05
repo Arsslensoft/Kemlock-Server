@@ -349,7 +349,6 @@ export function DevicesView({
             </div>
             <div className="hint">{t('devices.thisBrowser.hint')}</div>
           </div>
-          <span className="tag ok">{t('devices.api.kemlock')}</span>
           <span className="hint">{t('devices.now')}</span>
           <RowMenu
             label={t('devices.actionsFor', { name: t('devices.thisBrowser.name') })}
