@@ -442,7 +442,7 @@ the ranking is part of what every server of a set must be upgraded for. A server
 a vault by revision from the first time every server of its set says it does, and keeps doing so:
 a server that later leaves the capability out of its own descriptor does not turn rollback
 protection off for the others.) It
-is what devices sync and what Bitwarden apps see. The others are **siblings**, kept until a write
+is what devices sync. The others are **siblings**, kept until a write
 supersedes them; the next Kemlock app to sync merges them with its field-level merge and writes a
 version whose lineage names every one. The rule depends only on the set of versions, so servers
 that hold the same set choose the same head whatever order the versions arrived in.
@@ -621,7 +621,7 @@ checked by CI to regenerate byte for byte. Each file is `{"format", "version", "
 | `federation-handshake.json` | Hello, reply, transcript hash, the three shared secrets, the master secret, per-direction keys and the first frames, for both implemented suites; hellos that must be refused |
 | `federation-frames.json` | Frames of both suites with and without padding, the rekey, the key schedule, and streams that must fail (replayed, dropped, reordered, flipped last flag, truncated, after the last) |
 | `federation-pairing.json` | CPace with its two random draws, the ISK, the derived keys, the binding and sealed descriptors; the fingerprint; proquints; code normalisation |
-| `federation-change.json` | Signed change records (live, tombstone, Bitwarden format, with and without lineage, with a writer signature), a promotion and a home record, the epoch verdicts |
+| `federation-change.json` | Signed change records (live, tombstone, with and without lineage, with a writer signature), a promotion and a home record, the epoch verdicts |
 | `federation-hashtree.json` | Leaf digests, bucket digests and the root |
 
 A verifier rebuilds every value from the inputs a file lists: derives public keys from seeds,
@@ -671,7 +671,7 @@ file as it copies an attachment: `Blob` requests of at most 2 MiB (the responder
 a Send of the vault's owner whose bytes have arrived), only up to 50 MiB, and a larger file gets its
 row only and is fetched from a peer the first time someone opens the Send. A file of more than 512
 MiB is not taken. A `kma1` file is stored through the blob store's `KMA1` check, as an upload is; an
-`opaque` file (a Bitwarden app's own format, which the server can't read) is held to the announced
+`opaque` file (one whose format the server can't read) is held to the announced
 size alone. A file that can't be fetched or fails its check leaves its Send out until the next
 visit, and the other Sends go on. A row already held takes the larger of the two view counts from any server in the vault's set, so
 a view limit used up at one server stays used up at the others. It takes a newer revision (the

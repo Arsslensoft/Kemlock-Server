@@ -121,9 +121,3 @@ Erases the installation. Basic authentication, and the id in the path must match
   don't push: they learn of the write through the fan-out and nudge their own sockets only.
 - Tokens the relay rejects are deleted.
 - A server with no Apple key that hasn't registered with the relay sends nothing to iPhones.
-
-## Bitwarden's apps
-
-Bitwarden's phone apps don't use this relay. They wake through Bitwarden's own relay when the
-operator sets `PUSH_ENABLED`, `PUSH_INSTALLATION_ID` and `PUSH_INSTALLATION_KEY`, as with Vaultwarden;
-Bitwarden is then the processor, on its own terms (`crates/kemlock-notify/src/bitwarden/relay.rs`).

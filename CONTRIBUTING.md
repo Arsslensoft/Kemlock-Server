@@ -16,9 +16,8 @@ an issue or a pull request: follow the [security policy](SECURITY.md).
   The design decisions are settled by the maintainer (see [GOVERNANCE.md](GOVERNANCE.md)), and a
   pull request that departs from them is likely to be declined, however good the code.
 - Small fixes, tests and documentation need no discussion first.
-- Two things are fixed by design: the Bitwarden API must answer exactly as Vaultwarden does, quirks
-  included, and the byte formats in [docs/crypto.md](docs/crypto.md) and
-  [docs/federation.md](docs/federation.md) stay byte for byte. Changing either needs an issue first.
+- The byte formats in [docs/crypto.md](docs/crypto.md) and [docs/federation.md](docs/federation.md)
+  are fixed by design and stay byte for byte. Changing one needs an issue first.
 
 ## Set up
 
@@ -68,9 +67,6 @@ npm run e2e                               # Playwright journeys and axe checks
   and `e2e/global-setup.ts` starts it on a free port with a fresh data folder. Playwright's
   browsers come from `npx playwright install chromium`. `npm run e2e:sso` runs the sign-in
   journeys against an identity provider.
-- The contract tests (`kemlock-contract-tests`) replay the traffic of the Kemlock app and
-  Amethystora Vault against the Bitwarden API. They need those repositories checked out beside
-  this one, which CI does for you, so they are fine to leave to CI.
 - If you change anything in `kemlock-crypto` or `kemlock-federation` that touches a format,
   regenerate the test vectors with the two `cargo run ... --features vectors` commands in
   `.github/workflows/ci.yml` and commit the result; CI fails on a difference.
@@ -96,7 +92,7 @@ commit; never lump unrelated work together.
   period. Release notes come from these, so they should read well on their own.
 - Types: `feat`, `fix`, `test`, `chore`, `docs`, `refactor`, `revert`.
 - The scope is the area touched: `domain`, `app`, `crypto`, `store`, `blob`, `identity`, `notify`,
-  `federation`, `api`, `bitwarden`, `admin`, `web`, `import`, `client`, `cli`, `server`, `sync`,
+  `federation`, `api`, `admin`, `web`, `import`, `client`, `cli`, `server`, `sync`,
   `sso`, `docker`, `ci`, `deps`, `docs`.
 - A test goes in its own `test(scope)` commit after the code it checks, unless it is the regression
   test of a fix, which goes in with the fix.
@@ -157,7 +153,7 @@ A good pull request:
 - does one thing, and is small enough to review in one sitting;
 - links its issue, and says what changed and why, not only how;
 - has tests, and the docs it changes;
-- says whether it changes a byte format in `docs/crypto.md` or an answer of the Bitwarden API;
+- says whether it changes a byte format in `docs/crypto.md` or an answer of the Kemlock API;
 - passes CI, and contains no unrelated formatting or refactoring.
 
 Reviews are done by volunteers. If a pull request has had no answer for two weeks, a polite comment
