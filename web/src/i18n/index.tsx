@@ -13,10 +13,11 @@ import detail from './en.detail.json';
 import itemForms from './en.itemForms.json';
 import lists from './en.lists.json';
 import shell from './en.shell.json';
+import reports from './en.reports.json';
 
 // One catalogue per area, so areas built side by side never edit the same file. An id lives in
 // exactly one of them (the catalogue test checks it).
-export const catalogues = { en, about, account, admin, tools, entries, keyItems, detail, itemForms, lists, shell } as const;
+export const catalogues = { en, about, account, admin, tools, entries, keyItems, detail, itemForms, lists, shell, reports } as const;
 
 export type MessageId =
   | keyof typeof en
@@ -29,7 +30,8 @@ export type MessageId =
   | keyof typeof detail
   | keyof typeof itemForms
   | keyof typeof lists
-  | keyof typeof shell;
+  | keyof typeof shell
+  | keyof typeof reports;
 export type Values = Record<string, string | number>;
 
 export const messages: Record<string, string> = {
@@ -44,6 +46,7 @@ export const messages: Record<string, string> = {
   ...itemForms,
   ...lists,
   ...shell,
+  ...reports,
 };
 
 export function I18nProvider({ children }: { children: ReactNode }) {

@@ -7,6 +7,8 @@
 // https://api.pwnedpasswords.com (crates/kemlock-server/src/web.rs). `baseUrl` is a parameter so
 // an operator who proxies the range API through the server can point it there.
 
+import { randomBelow } from '@/lib/password';
+
 export const DEFAULT_HIBP_URL = 'https://api.pwnedpasswords.com';
 
 export interface HibpDeps {
@@ -50,6 +52,16 @@ async function range(prefix: string, deps: HibpDeps): Promise<Map<string, number
   return parseRange(await response.text());
 }
 
+function shuffled<T>(list: T[]): T[] {
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = randomBelow(i + 1);
+    const held = list[i] as T;
+    list[i] = list[j] as T;
+    list[j] = held;
+  }
+  return list;
+}
+
 /**
  * How many times each password is in Pwned Passwords (0 when it isn't). One request per distinct
  * 5-character prefix, however many passwords share it.
@@ -61,7 +73,8 @@ export async function pwnedCounts(
 ): Promise<Map<string, number>> {
   const hashes = new Map<string, string>();
   for (const password of new Set(passwords)) hashes.set(password, await sha1Hex(password));
-  const prefixes = new Set([...hashes.values()].map((hash) => hash.slice(0, 5)));
+  // One request per distinct prefix, in a shuffled order: the order of the requests says nothing about the order of the vault.
+  const prefixes = shuffled([...new Set([...hashes.values()].map((hash) => hash.slice(0, 5)))]);
   const answers = new Map<string, Map<string, number>>();
   let done = 0;
   for (const prefix of prefixes) {
