@@ -2,15 +2,15 @@
 //!
 //! The upstream addresses are written here and nowhere else; a request names a list, never an
 //! address. When an admin lets the server fetch ([`ReportLists::list`] with `fetch`), each list is
-//! fetched at most once an hour, with no redirects, a timeout, a cap of 8 MiB on the body and a
-//! check of its shape. A list that fails any of it is dropped, and the copy bundled in the release
+//! fetched at most once an hour, with no redirects, a timeout, a cap of 8 MiB on the body, a
+//! check of its shape and a conversion to core's processed file ([`convert`]). A list that fails any of it is dropped, and the copy bundled in the release
 //! (or the last good fetch, for a day) is served instead.
 
 use crate::bundled;
+use crate::convert;
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::reports::{ListBody, ReportList, ReportLists};
 use kemlock_crypto::hash;
-use serde_json::Value;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -91,6 +91,8 @@ impl Slot {
 pub struct Lists {
     http: reqwest::Client,
     urls: [String; 3],
+    /// Today as `yyyy-mm-dd`, for a fetched file's `generated`.
+    today: fn() -> String,
     slots: Arc<[Slot; 3]>,
 }
 
@@ -131,6 +133,7 @@ impl Lists {
         Ok(Lists {
             http,
             urls,
+            today: convert::today,
             slots: Arc::new([Slot::new(), Slot::new(), Slot::new()]),
         })
     }
@@ -238,13 +241,15 @@ impl Lists {
                 }
             }
         }
-        if !acceptable(list, &body, bundled::entries(list)) {
+        // Served in core's processed shape, whichever the source's: made as core's tool makes it.
+        let made = convert::processed(list, &body, &(self.today)());
+        let Some((file, _)) = made.filter(|(_, n)| acceptable(*n, bundled::entries(list))) else {
             tracing::warn!(list = list.as_str(), "a fetched report list was refused");
             return None;
-        }
+        };
         Some(ListBody {
-            etag: etag_of(&body),
-            bytes: Arc::from(body),
+            etag: etag_of(&file),
+            bytes: Arc::from(file),
             fetched: true,
         })
     }
@@ -256,44 +261,11 @@ impl ReportLists for Lists {
     }
 }
 
-/// Whether a fetched list is believed: it parses, it has the shape its source gives, and it has at
-/// least half as many entries as the bundled copy (`bundled_entries`). The URL fields are left to
-/// the client, which accepts `https://` only (docs/security-reports.md).
-///
-/// - breaches: a JSON array of objects, each with a text `Name`;
-/// - two-factor and passkeys: a JSON array of `[domain, {…}]` pairs, or an object of domain to
-///   `{…}`.
-fn acceptable(list: ReportList, body: &[u8], bundled_entries: usize) -> bool {
-    let Ok(value) = serde_json::from_slice::<Value>(body) else {
-        return false;
-    };
-    let count = match (list, &value) {
-        (ReportList::Breaches, Value::Array(rows)) => {
-            let named = |row: &Value| row["Name"].as_str().is_some_and(|n| !n.is_empty());
-            if !rows.iter().all(named) {
-                return false;
-            }
-            rows.len()
-        }
-        (ReportList::TwoFactor | ReportList::Passkeys, Value::Array(pairs)) => {
-            let pair = |p: &Value| {
-                p.as_array()
-                    .is_some_and(|a| a.len() == 2 && a[0].is_string() && a[1].is_object())
-            };
-            if !pairs.iter().all(pair) {
-                return false;
-            }
-            pairs.len()
-        }
-        (ReportList::TwoFactor | ReportList::Passkeys, Value::Object(sites)) => {
-            if !sites.values().all(Value::is_object) {
-                return false;
-            }
-            sites.len()
-        }
-        _ => return false,
-    };
-    count > 0 && count * 2 >= bundled_entries
+/// Whether a fetched list is believed once made into core's file: it has entries, and at least
+/// half as many as the bundled copy (`bundled_entries`). Its shape was checked making it; the URL
+/// fields it holds are `https://` only by construction.
+fn acceptable(entries: usize, bundled_entries: usize) -> bool {
+    entries > 0 && entries * 2 >= bundled_entries
 }
 
 #[cfg(test)]
@@ -326,10 +298,14 @@ mod tests {
         (url, calls)
     }
 
-    /// A breaches list with `n` entries.
+    /// Have I Been Pwned's answer with `n` breaches that pass core's filter.
     fn breaches(n: usize) -> String {
         let rows: Vec<String> = (0..n)
-            .map(|i| format!(r#"{{"Name":"B{i}","Title":"B{i}","Domain":"b{i}.example"}}"#))
+            .map(|i| {
+                format!(
+                    r#"{{"Name":"B{i}","Title":"B{i}","Domain":"b{i}.example","BreachDate":"2020-01-02","AddedDate":"2020-02-03T00:00:00Z","PwnCount":{i},"DataClasses":["Passwords"],"IsVerified":true}}"#
+                )
+            })
             .collect();
         format!("[{}]", rows.join(","))
     }
@@ -362,7 +338,12 @@ mod tests {
         let lists = lists_at(same(&url));
         let first = lists.list(ReportList::Breaches, true).await;
         assert!(first.fetched);
-        assert!(first.bytes.starts_with(b"[{\"Name\":\"B0\""));
+        // Core's processed shape, not the source's: a file made the day it was fetched.
+        assert!(first.bytes.starts_with(b"{\"generated\":\""));
+        let file = convert::parse_breaches(&first.bytes).expect("core's file");
+        assert_eq!(file.rows.len(), need.max(10));
+        assert_eq!(file.source, "haveibeenpwned.com/api/v3/breaches");
+        assert_eq!(first.etag, etag_of(&first.bytes));
         let second = lists.list(ReportList::Breaches, true).await;
         assert_eq!(second, first);
         assert_eq!(calls.load(Ordering::SeqCst), 1, "one fetch an hour");
@@ -410,20 +391,25 @@ mod tests {
     }
 
     #[test]
-    fn the_shapes_of_the_directories_are_checked() {
-        let pairs = br#"[["a.example",{"documentation":"https://a.example/2fa"}],["b.example",{}]]"#;
-        let object = br#"{"a.example":{"documentation":"https://a.example/2fa"},"b.example":{}}"#;
-        for list in [ReportList::TwoFactor, ReportList::Passkeys] {
-            assert!(acceptable(list, pairs, 4), "pairs");
-            assert!(acceptable(list, object, 4), "object");
-            assert!(!acceptable(list, pairs, 5), "fewer than half of the bundled");
-            assert!(!acceptable(list, br#"[["a.example"]]"#, 1));
-            assert!(!acceptable(list, br#"[[1,{}]]"#, 1));
-            assert!(!acceptable(list, br#"{"a.example":"x"}"#, 1));
-            assert!(!acceptable(list, b"[]", 0), "an empty list is nothing");
-            assert!(!acceptable(list, b"42", 1));
-        }
-        assert!(!acceptable(ReportList::Breaches, pairs, 1), "not breaches");
+    fn a_made_file_is_believed_when_it_has_half_of_the_bundled_entries() {
+        assert!(acceptable(4, 8));
+        assert!(!acceptable(3, 8));
+        assert!(!acceptable(0, 0), "an empty list is nothing");
+        assert!(acceptable(1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_directory_is_fetched_and_served_in_core_s_shape() {
+        let need = bundled::entries(ReportList::TwoFactor);
+        let pairs: Vec<String> = (0..need.max(10))
+            .map(|i| format!(r#"["s{i}.example",{{"documentation":"https://s{i}.example/2fa"}}]"#))
+            .collect();
+        let (url, _) = source(StatusCode::OK, format!("[{}]", pairs.join(","))).await;
+        let served = lists_at(same(&url)).list(ReportList::TwoFactor, true).await;
+        assert!(served.fetched);
+        let file = convert::parse_sites(&served.bytes).expect("core's file");
+        assert_eq!(file.sites.len(), need.max(10));
+        assert_eq!(file.source, "api.2fa.directory/v4/totp.json");
     }
 
     #[test]

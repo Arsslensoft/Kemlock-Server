@@ -11,6 +11,7 @@
 //! Every call has no redirects, a timeout and a cap on the body it reads.
 
 mod bundled;
+mod convert;
 mod hibp;
 mod lists;
 
