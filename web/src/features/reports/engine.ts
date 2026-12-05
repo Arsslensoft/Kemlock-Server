@@ -47,23 +47,29 @@ function isLocalIpv4(host: string): boolean {
 }
 
 function isLocalIpv6(host: string): boolean {
-  const lower = host.toLowerCase();
-  return lower === '::1' || lower === '0:0:0:0:0:0:0:1' || /^fe[89ab]/.test(lower) || /^f[cd]/.test(lower);
+  // `::1` is the loopback, `fe80:` a link-local address and a first group starting `fc` or `fd` a ULA.
+  return host === '::1' || host.startsWith('fe80:') || /^f[cd]/.test(host);
 }
 
-/** The host of an `http://` address: no user info, no port, no brackets, lower case. */
+/**
+ * The host of an `http://` address: what follows `http://` up to the first `/`, `?`, `#` or `\`, after
+ * any `user@`, without a `:port` or a final dot, in lower case. An IPv6 host is the text between its
+ * brackets, without a `%zone`.
+ */
 function httpHost(uri: string): string {
   let rest = uri.trim().slice('http://'.length);
-  rest = rest.split(/[/?#]/)[0] ?? '';
+  rest = rest.split(/[/?#\\]/)[0] ?? '';
   rest = rest.slice(rest.lastIndexOf('@') + 1);
   if (rest.startsWith('[')) {
     const end = rest.indexOf(']');
-    return (end > 0 ? rest.slice(1, end) : rest.slice(1)).toLowerCase();
+    const inside = end > 0 ? rest.slice(1, end) : rest.slice(1);
+    return (inside.split('%')[0] ?? '').toLowerCase();
   }
-  return (rest.split(':')[0] ?? '').toLowerCase();
+  return (rest.split(':')[0] ?? '').replace(/\.$/, '').toLowerCase();
 }
 
 function isLocalHost(host: string): boolean {
+  if (host === '') return true;
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
   if (host.includes(':')) return isLocalIpv6(host);
   return isLocalIpv4(host);
