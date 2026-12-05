@@ -184,7 +184,7 @@ pub struct CustomField {
     pub kind: FieldKind,
 }
 
-/// Bitwarden's match rules for a website, which Kemlock's `uris` adopt by number.
+/// The match rules for a website, which an item's `uris` name by number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UriMatch {
@@ -203,7 +203,7 @@ pub enum UriMatch {
 }
 
 impl UriMatch {
-    /// The rule for Bitwarden's number; `None` for one this crate doesn't know (the default rule).
+    /// The rule for a number; `None` for one this crate doesn't know (the default rule).
     pub fn from_number(n: i64) -> Option<UriMatch> {
         match n {
             0 => Some(UriMatch::BaseDomain),
@@ -216,7 +216,7 @@ impl UriMatch {
         }
     }
 
-    /// Bitwarden's number for the rule.
+    /// The number of the rule.
     pub fn number(self) -> u8 {
         match self {
             UriMatch::BaseDomain => 0,
@@ -655,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn match_numbers_follow_bitwarden() {
+    fn match_numbers_round_trip() {
         for n in 0..=5 {
             assert_eq!(
                 UriMatch::from_number(n).map(|m| i64::from(m.number())),

@@ -67,7 +67,7 @@ impl fmt::Debug for SecretKey {
     }
 }
 
-/// The 64-byte root key of an account. On a Compatible account it is the Bitwarden user key.
+/// The 64-byte root key of an account.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct RootKey([u8; ROOT_KEY_LEN]);
 

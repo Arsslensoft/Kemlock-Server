@@ -397,9 +397,8 @@ impl<S: FedStore> Replica<S> {
             };
             if !present && !have_row && file.size <= ON_DEMAND_THRESHOLD {
                 let owner = Owner::User(entry.owner);
-                let raw = file.format == SendFileFormat::Opaque;
                 if let Err(e) = self
-                    .fetch_file(channel, owner, file.blob, file.size, raw)
+                    .fetch_file(channel, owner, file.blob, file.size)
                     .await
                 {
                     tracing::info!(%peer, send = %entry.id, error = %e, "a Send's file didn't copy");
@@ -466,7 +465,6 @@ mod tests {
     fn a_send_round_trips_with_and_without_its_options() {
         for send in [
             sample(Some(file(SendFileFormat::Kma1))),
-            sample(Some(file(SendFileFormat::Opaque))),
             sample(None),
         ] {
             let bytes = send_to_value(&send).encode();
@@ -557,11 +555,10 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000;
 
-    /// File storage in memory, remembering which files were stored without the `KMA1` check.
+    /// File storage in memory.
     #[derive(Default)]
     struct Files {
         held: Mutex<HashMap<BlobId, Vec<u8>>>,
-        raw: Mutex<HashSet<BlobId>>,
     }
 
     impl Files {
@@ -602,18 +599,6 @@ mod tests {
             data: Vec<u8>,
         ) -> BoxFut<'_, std::result::Result<(), BlobError>> {
             Box::pin(async move {
-                self.put(blob, data);
-                Ok(())
-            })
-        }
-
-        fn store_raw(
-            &self,
-            blob: BlobId,
-            data: Vec<u8>,
-        ) -> BoxFut<'_, std::result::Result<(), BlobError>> {
-            Box::pin(async move {
-                self.raw.lock().expect("lock").insert(blob);
                 self.put(blob, data);
                 Ok(())
             })
@@ -710,29 +695,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_note_and_both_kinds_of_file_send_copy_to_the_replica() {
+    async fn a_note_and_file_send_copy_to_the_replica() {
         let t = pair().await;
         let note = t.send(None);
         t.a.store.put_send(note.clone());
         let kma1 = t.file_send(5000, SendFileFormat::Kma1);
-        let opaque = t.file_send(300, SendFileFormat::Opaque);
 
         let report = t.sync().await.expect("sync");
-        assert_eq!((report.rows, report.fetched, report.skipped), (3, 2, 0));
-        for sent in [&note, &kma1, &opaque] {
+        assert_eq!((report.rows, report.fetched, report.skipped), (2, 1, 0));
+        for sent in [&note, &kma1] {
             assert_eq!(t.b.store.send(sent.id).as_ref(), Some(sent));
         }
         let kb = kma1.file.expect("file").blob;
-        let ob = opaque.file.expect("file").blob;
         assert_eq!(t.b_files.get(kb), t.a_files.get(kb));
-        assert_eq!(t.b_files.get(ob), t.a_files.get(ob));
-        {
-            let raw = t.b_files.raw.lock().expect("lock");
-            assert!(
-                raw.contains(&ob) && !raw.contains(&kb),
-                "only the opaque file skips the KMA1 check"
-            );
-        }
 
         // A second visit has nothing to do.
         assert_eq!(t.sync().await, Ok(SendReport::default()));

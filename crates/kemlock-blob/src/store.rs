@@ -16,7 +16,6 @@ use crate::kma1::{self, Kma1Error, StreamCheck};
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, ByteStream, PresignedUrl};
-use kemlock_app::sends::SendBlobs;
 use kemlock_domain::BlobId;
 use object_store::aws::AmazonS3Builder;
 use object_store::local::LocalFileSystem;
@@ -78,8 +77,7 @@ fn staging_path_of(blob: BlobId) -> Path {
     Path::from(format!("staging/{blob}"))
 }
 
-/// Where a raw file is kept: its key, a few `/`-separated parts of `[A-Za-z0-9_-]`, such as
-/// Vaultwarden's `<cipher id>/<attachment id>`. A key that could leave the folder (`..`, an absolute
+/// Where a raw file is kept: its key, a few `/`-separated parts of `[A-Za-z0-9_-]`. A key that could leave the folder (`..`, an absolute
 /// path, a dot or backslash) is refused. A first part of two hex digits is a folder of blob ids, so
 /// it isn't a raw file's.
 fn raw_path(key: &str) -> Result<Path, BlobError> {
@@ -172,21 +170,6 @@ impl ObjectBlobStore {
         }
     }
 
-    /// Starts a streaming upload to `key` of at most `max_size` bytes (no `KMA1` header check).
-    pub fn begin_raw_key(&self, key: &str, max_size: u64) -> Result<ObjectUpload, BlobError> {
-        Ok(self.upload_path(raw_path(key)?, max_size, None))
-    }
-
-    /// Opens `key` for streaming download, or `Ok(None)` when absent.
-    pub async fn open_raw_key(&self, key: &str) -> Result<Option<BlobRead>, BlobError> {
-        self.open_path(&raw_path(key)?).await
-    }
-
-    /// Starts a streaming upload to `blob` of at most `max_size` bytes (no `KMA1` header check).
-    pub fn begin_blob_raw(&self, blob: BlobId, max_size: u64) -> ObjectUpload {
-        self.upload(blob, max_size, None)
-    }
-
     /// Opens `blob` for streaming download, or `Ok(None)` when absent.
     pub async fn open_blob_raw(&self, blob: BlobId) -> Result<Option<BlobRead>, BlobError> {
         self.open_path(&path_of(blob)).await
@@ -206,10 +189,9 @@ impl ObjectBlobStore {
         Ok(Some(BlobRead { size, body }))
     }
 
-    /// Stores `bytes` under `key`, replacing what was there. For files that aren't `KMA1`: the
-    /// Bitwarden API keeps its attachments, which are Bitwarden's own format, beside the Kemlock
-    /// ones, in the same folder or bucket, under `<cipher id>/<attachment id>`. Nothing is checked
-    /// about the bytes, and the whole file is held in memory.
+    /// Stores `bytes` under `key`, replacing what was there. For files that aren't `KMA1`, in the
+    /// same folder or bucket as the others. Nothing is checked about the bytes, and the whole file
+    /// is held in memory.
     pub async fn put_raw(&self, key: &str, bytes: Vec<u8>) -> Result<(), BlobError> {
         self.put_path(&raw_path(key)?, bytes).await
     }
@@ -225,8 +207,7 @@ impl ObjectBlobStore {
     }
 
     /// Stores `bytes` as the blob `blob`, in a single put and unchecked, where [`BlobStore::delete`]
-    /// (and so the Send purge and an account's erasure) find and remove it. For a Send's file in a
-    /// Bitwarden app's own format, which arrives whole.
+    /// (and so the Send purge and an account's erasure) find and remove it.
     pub async fn put_blob_raw(&self, blob: BlobId, bytes: Vec<u8>) -> Result<(), BlobError> {
         self.put_path(&path_of(blob), bytes).await
     }
@@ -586,14 +567,6 @@ impl BlobStore for ObjectBlobStore {
 
     async fn presigned_download(&self, blob: BlobId) -> Result<Option<PresignedUrl>, BlobError> {
         self.presigned(Method::GET, &path_of(blob)).await
-    }
-}
-
-impl SendBlobs for ObjectBlobStore {
-    /// A Send's file in a format the server can't check (a Bitwarden app's own), stored under the
-    /// same random blob ids as any file, held to the size cap alone.
-    async fn begin_raw(&self, blob: BlobId, max_size: u64) -> Result<ObjectUpload, BlobError> {
-        Ok(self.upload(blob, max_size, None))
     }
 }
 

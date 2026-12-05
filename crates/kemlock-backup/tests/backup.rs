@@ -8,7 +8,7 @@ use kemlock_backup::{
     BackupSettings, DataLayout, Destination, DestinationConfig, Kind, MacKey, Schedule, Source,
     create_backup, read_archive, verify_unpacked,
 };
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::path::{Path, PathBuf};
 use time::macros::datetime;
@@ -20,7 +20,6 @@ fn account(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("a valid email"),
         name: Some("Ada".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),

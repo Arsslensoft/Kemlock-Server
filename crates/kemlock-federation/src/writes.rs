@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::extra::MemberStore;
 use crate::ports::ReplicaStore;
 use kemlock_crypto::{item_write, owner::Owner as CryptoOwner};
-use kemlock_domain::{ItemFormat, Owner};
+use kemlock_domain::Owner;
 
 /// What a server says in its descriptor when it understands a record with a writer signature
 /// (field 15 of a change record, `docs/federation.md`, "Writer signatures") and ranks the head of an
@@ -68,11 +68,10 @@ pub fn statement_of(record: &ChangeRecord) -> Option<item_write::Statement<'_>> 
     })
 }
 
-/// Judges a record. Any record of a space that names a collection (signed or not, `kem1` or `bw`)
+/// Judges a record. Any record of a space that names a collection (signed or not)
 /// must name one of that space: otherwise a peer could link an item to another space's collection.
 ///
-/// A `kem1` record is judged against the writer's signature and the owner's signed-only flag. A `bw`
-/// record has no `kem1` envelope to sign, so the collection is all there is to check of it.
+/// A record is judged against the writer's signature and the owner's signed-only flag.
 ///
 /// - With a signature: the writer must be allowed for the owner (the vault's own account, or a
 ///   member of the space, from this server's replicated member list); this server must hold the
@@ -115,9 +114,6 @@ pub async fn judge<S: ReplicaStore + MemberStore>(
                 "a change with a revision far above the one this server holds",
             ));
         }
-    }
-    if record.format != ItemFormat::Kem1 {
-        return Ok(Verdict::Accept);
     }
     let Some(write) = &record.write else {
         return Ok(if store.owner_signed_only(record.owner).await? {
@@ -232,7 +228,7 @@ mod tests {
     use kemlock_crypto::{bundle::Bundle, kx1, sig1};
     use kemlock_domain::spaces::CollectionId;
     use kemlock_domain::{
-        AccountMode, ChangeId, Hlc, ItemId, ItemKind, KdfParams, Revision, ServerId, SpaceId,
+        ChangeId, Hlc, ItemFormat, ItemId, ItemKind, KdfParams, Revision, ServerId, SpaceId,
         UserId, WriteSignature,
     };
 
@@ -241,7 +237,6 @@ mod tests {
             id,
             email: "writer@example.org".to_owned(),
             name: None,
-            mode: AccountMode::KemlockOnly,
             kdf: KdfParams::new_account([1; 16]),
             wrapped_root_key: vec![1; 8],
             public_bundle: bundle,
@@ -489,17 +484,15 @@ mod tests {
         store.set_members(space, vec![writer]);
         let signed = signed_record(space, writer, &key);
         let collection = signed.collection.expect("a collection");
-        // An unsigned `kem1` record and a Bitwarden one, naming the same collection.
+        // An unsigned record naming the same collection.
         let mut unsigned = signed.clone();
         unsigned.write = None;
-        let mut bitwarden = unsigned.clone();
-        bitwarden.format = ItemFormat::Bw;
-        for record in [&signed, &unsigned, &bitwarden] {
+        for record in [&signed, &unsigned] {
             assert!(!verdict_is_refusal(judge(&store, record).await));
         }
         // The collection is another space's.
         store.set_has_collection(space, collection, Some(false));
-        for record in [&signed, &unsigned, &bitwarden] {
+        for record in [&signed, &unsigned] {
             assert!(matches!(
                 judge(&store, record).await,
                 Ok(Verdict::Refuse(_))
@@ -507,7 +500,7 @@ mod tests {
         }
         // Or not known here yet.
         store.set_has_collection(space, collection, None);
-        for record in [&signed, &unsigned, &bitwarden] {
+        for record in [&signed, &unsigned] {
             assert!(matches!(judge(&store, record).await, Ok(Verdict::Defer(_))));
         }
     }
@@ -527,12 +520,6 @@ mod tests {
                 judge(&store, &record).await,
                 Ok(Verdict::Refuse(_))
             ));
-            record.format = ItemFormat::Bw;
-            assert!(matches!(
-                judge(&store, &record).await,
-                Ok(Verdict::Refuse(_))
-            ));
-            record.format = ItemFormat::Kem1;
         }
 
         // Far above what is held is refused too, where something is held; a gap a peer that missed
@@ -550,17 +537,6 @@ mod tests {
         record.item = ItemId::random();
         record.revision = Revision(MAX_REVISION_JUMP + 5);
         assert!(!verdict_is_refusal(judge(&store, &record).await));
-    }
-
-    #[tokio::test]
-    async fn a_bitwarden_record_is_not_judged() {
-        let writer = UserId::random();
-        let key = sig1::SigningKey::from_bytes(&[5; 64]);
-        let mut record = signed_record(Owner::User(writer), writer, &key);
-        record.write = None;
-        record.format = ItemFormat::Bw;
-        let store = MemoryStore::new(ServerId::random());
-        assert_eq!(judge(&store, &record).await, Ok(Verdict::Accept));
     }
 
     #[tokio::test]

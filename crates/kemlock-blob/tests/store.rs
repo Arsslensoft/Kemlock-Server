@@ -559,14 +559,14 @@ async fn the_settings_build_the_store_they_describe() {
     );
 }
 
-// ---- raw files: the Bitwarden API's attachments, beside the Kemlock ones ----
+// ---- raw files, beside the KMA1 ones ----
 
 #[tokio::test]
-async fn a_raw_file_round_trips_in_the_layout_vaultwarden_uses() {
+async fn a_raw_file_round_trips_under_its_key() {
     let (store, dir) = local();
     let key = "7f3c4b1e-0000-4000-8000-000000000000/abc_DEF-123";
     assert_eq!(store.get_raw(key).await, Ok(None));
-    // The bytes needn't be KMA1: they are Bitwarden's own encrypted attachment.
+    // The bytes needn't be KMA1.
     store
         .put_raw(key, b"not a kma1 file".to_vec())
         .await
@@ -582,7 +582,7 @@ async fn a_raw_file_round_trips_in_the_layout_vaultwarden_uses() {
                 .join("7f3c4b1e-0000-4000-8000-000000000000")
                 .join("abc_DEF-123")
         )
-        .expect("the file is where Vaultwarden keeps it"),
+        .expect("the file is under its key"),
         b"not a kma1 file"
     );
 
@@ -601,11 +601,11 @@ async fn raw_files_work_in_memory_and_beside_kma1_blobs() {
         .await
         .expect("a blob");
     store
-        .put_raw("cipher-1/att-1", vec![1, 2, 3])
+        .put_raw("folder-1/file-1", vec![1, 2, 3])
         .await
         .expect("a raw file");
     assert_eq!(
-        store.get_raw("cipher-1/att-1").await,
+        store.get_raw("folder-1/file-1").await,
         Ok(Some(vec![1, 2, 3]))
     );
     // Neither touches the other.
@@ -613,7 +613,7 @@ async fn raw_files_work_in_memory_and_beside_kma1_blobs() {
     assert_eq!(bytes, kma1_file(100));
     store.delete(blob).await.expect("the blob goes");
     assert_eq!(
-        store.get_raw("cipher-1/att-1").await,
+        store.get_raw("folder-1/file-1").await,
         Ok(Some(vec![1, 2, 3]))
     );
 }
@@ -646,17 +646,17 @@ async fn a_raw_key_cannot_leave_the_folder_or_name_a_blob_folder() {
 
 #[tokio::test]
 async fn a_blob_stored_whole_and_unchecked_is_removed_by_the_blob_delete() {
-    // A Send's file in a Bitwarden app's own format: not KMA1, but where the purge looks.
+    // A file that is not KMA1, but is where the purge looks.
     let store = ObjectBlobStore::memory();
     let blob = BlobId::random();
     assert_eq!(store.get_blob_raw(blob).await, Ok(None));
     store
-        .put_blob_raw(blob, b"bitwarden's own bytes".to_vec())
+        .put_blob_raw(blob, b"unchecked bytes".to_vec())
         .await
         .expect("stored");
     assert_eq!(
         store.get_blob_raw(blob).await,
-        Ok(Some(b"bitwarden's own bytes".to_vec()))
+        Ok(Some(b"unchecked bytes".to_vec()))
     );
     store.delete(blob).await.expect("the blob delete finds it");
     assert_eq!(store.get_blob_raw(blob).await, Ok(None));
