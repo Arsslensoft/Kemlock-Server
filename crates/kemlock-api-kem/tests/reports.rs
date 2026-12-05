@@ -245,7 +245,7 @@ impl Rig {
     /// Changes the admin's settings.
     fn set(&self, change: impl FnOnce(&mut ReportsSettings)) {
         let mut settings = self.config.0.lock().expect("the lock");
-        change(&mut *settings);
+        change(&mut settings);
     }
 
     /// The lookup on, with a key.
@@ -412,7 +412,7 @@ async fn without_mail_no_proof_is_asked_for() {
 async fn every_route_needs_a_signed_in_account() {
     let rig = rig(true);
     rig.lookup_on();
-    let device = rig.app.client();
+    let device = Client::new(rig.router.clone(), rig.app.clock.clone(), DpopSigner::es256());
     let routes = [
         ("GET", CONFIG),
         ("POST", LOOKUP),
