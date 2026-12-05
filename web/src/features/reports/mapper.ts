@@ -53,7 +53,8 @@ export function passkeysOf(items: readonly VaultItem[]): ReportPasskey[] {
   const out: ReportPasskey[] = [];
   for (const item of live(items)) {
     if (item.kind !== 'passkey') continue;
-    const rpId = typeof item.data?.['rpId'] === 'string' ? item.data['rpId'].trim().toLowerCase() : '';
+    const raw = item.data?.['rpId'];
+    const rpId = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
     if (rpId === '') continue;
     const domain = isIpAddress(rpId) ? '' : registrableDomain(rpId);
     out.push({ id: item.id, rpId, domains: domain === '' ? [] : [domain] });
