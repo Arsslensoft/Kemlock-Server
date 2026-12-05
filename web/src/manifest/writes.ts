@@ -19,8 +19,6 @@
 // with the account's own key (its own vault) or the bundle the space vouches for; at an older one
 // with that version's bundle from the server's history, taken only when it is the one this browser
 // pinned when it was current. A version newer than the current one is unknown.
-//
-// A `bw` item has no `kem1` envelope to sign: it has no verdict at all.
 import type { ItemDto } from '@/api/types';
 import { writeFields } from '@/api/signedWrites';
 import type { CryptoPort } from '@/crypto-port';
@@ -54,7 +52,7 @@ export interface WriteChecker {
    * bundle) is asked again. Within a sync each is asked once, however many items name it.
    */
   beginSync(): void;
-  /** The verdict for an item as served, or `undefined` for one that is not a `kem1` item. */
+  /** The verdict for an item as served. */
   verdict(dto: ItemDto): Promise<WriteVerdict | undefined>;
 }
 
@@ -93,7 +91,6 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
       since = now();
     },
     async verdict(dto) {
-      if (dto.format !== 'kem1') return undefined;
       const { writer, writerKeyVersion, writeSignature } = dto;
       if (!writer && writerKeyVersion == null && !writeSignature) return 'unsigned';
       if (!writer || writerKeyVersion == null || !writeSignature) return 'invalid';

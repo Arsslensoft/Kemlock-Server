@@ -517,8 +517,7 @@ read it) or `400 invalid-request` (what is malformed), and one that loses a race
 8. The staged rows of `rotationId` are exactly the account's live items, each at its `baseRevision`
    now. An item written, deleted or created since the client read it makes the answer
    `rotation-incomplete`, naming how many; the client stages those again (a round that stages only
-   the changed items) and installs again. A live item of format `bw` is `409
-   rotation-unsupported-items`.
+   the changed items) and installs again.
    Each staged item's signature, when it has one, verifies over the statement of the write the install
    makes (the item's id, owner and kind, revision `baseRevision + 1`, its sealed value at `N′`),
    under the new `sig1` key of the bundle the request brings; one that doesn't is refused (`422
@@ -1353,7 +1352,7 @@ is 3373 bytes. `kemlock-crypto`'s `item_write` module builds it, and `test-vecto
 pins the bytes, the envelope hashes, the signatures and the statements a signature must not cover.
 
 What the signature does not cover: the server's change id, HLC time and lineage (the origin server's
-signature covers those), and `bw` items, which have no `kem1` envelope.
+signature covers those).
 
 ### Who may write
 
@@ -1394,8 +1393,7 @@ signature covers those), and `bw` items, which have no `kem1` envelope.
 4. the owner isn't **signed-only** (below) unless the write is signed.
 
 A write that fails 1 or 2 is `422` `invalid-signature`; an unsigned `kem1` write to a signed-only
-owner is `422` `signature-required`. Nothing is stored. A `bw` write is never signed and is not
-subject to this.
+owner is `422` `signature-required`. Nothing is stored.
 
 **A federation peer, on a record** (`apply`), for a `kem1` record:
 
