@@ -88,11 +88,7 @@ impl<D: DeviceRepo, K: KeyCopyRepo> ListDevices<D, K> {
     }
 }
 
-fn entry(
-    device: Device,
-    current: DeviceId,
-    trusted_since: Option<OffsetDateTime>,
-) -> DeviceEntry {
+fn entry(device: Device, current: DeviceId, trusted_since: Option<OffsetDateTime>) -> DeviceEntry {
     DeviceEntry {
         id: device.id,
         last_seen_at: device.last_seen_at,

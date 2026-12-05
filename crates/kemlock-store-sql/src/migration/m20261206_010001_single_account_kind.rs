@@ -166,11 +166,7 @@ async fn delete_owner_rows(
         }
         delete_lineage(manager, by_origin).await?;
     }
-    for table in OWNER_TABLES
-        .iter()
-        .copied()
-        .chain(["items", "changes"])
-    {
+    for table in OWNER_TABLES.iter().copied().chain(["items", "changes"]) {
         if !manager.has_table(table).await? {
             continue;
         }
@@ -517,7 +513,12 @@ impl MigrationTrait for Migration {
 
         if manager.has_column("users", "mode").await? {
             manager
-                .alter_table(Table::alter().table("users").drop_column(col("mode")).to_owned())
+                .alter_table(
+                    Table::alter()
+                        .table("users")
+                        .drop_column(col("mode"))
+                        .to_owned(),
+                )
                 .await?;
         }
         if manager.has_column("refresh_tokens", "api").await? {

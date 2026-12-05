@@ -3,9 +3,7 @@
 //! return `impl Future + Send` and every method is cancel-safe.
 
 use crate::ports::StoreError;
-use kemlock_domain::{
-    CustomField, CustomFieldId, DeviceId, Email, Role, SpaceId, UserId,
-};
+use kemlock_domain::{CustomField, CustomFieldId, DeviceId, Email, Role, SpaceId, UserId};
 use std::future::Future;
 use time::OffsetDateTime;
 use uuid::Uuid;

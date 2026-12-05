@@ -10,8 +10,8 @@ mod common;
 use common::{device, external, file, file_url, memory, unique_email, user};
 use kemlock_app::FirstAdminRepo;
 use kemlock_app::ports::{
-    DeviceRepo, Event, EventLog, RefreshToken, ServerInfo, StoreError, TokenRepo,
-    TwoFactor, TwoFactorMethod, TwoFactorRepo, UserRepo,
+    DeviceRepo, Event, EventLog, RefreshToken, ServerInfo, StoreError, TokenRepo, TwoFactor,
+    TwoFactorMethod, TwoFactorRepo, UserRepo,
 };
 use kemlock_app::second_step_guard::{Reservation, SecondStepGuard};
 use kemlock_domain::{DeviceId, DeviceKind, Role, UserId};

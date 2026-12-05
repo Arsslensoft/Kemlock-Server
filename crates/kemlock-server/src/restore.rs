@@ -19,8 +19,8 @@ use axum::response::IntoResponse;
 use axum::response::Response;
 use kemlock_backup::{
     AgeIdentity, Attachments, BACKUP_PREFIX, MacKey, Manifest, archive_time, check_manifest_mac,
-    is_never_restored, is_restorable_config_name, is_restorable_data_file,
-    parse_identity, read_archive, verify_unpacked,
+    is_never_restored, is_restorable_config_name, is_restorable_data_file, parse_identity,
+    read_archive, verify_unpacked,
 };
 use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::net::SocketAddr;

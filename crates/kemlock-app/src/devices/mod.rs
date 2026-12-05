@@ -17,8 +17,8 @@ pub use approvals::{
 };
 pub use device_key_sign_in::{DeviceKeySignIn, PURPOSE_DEVICE_KEY_CHALLENGE};
 pub use device_sign_in::{DeviceSignIn, PURPOSE_DEVICE_CHALLENGE};
-pub use list::{DeviceEntry, DeviceUseRepo, ListDevices, RecordDeviceUse, USE_GRANULARITY};
 pub use key_copy::{EndSession, KeyCopies, SignOutDevice, UntrustDevice};
+pub use list::{DeviceEntry, DeviceUseRepo, ListDevices, RecordDeviceUse, USE_GRANULARITY};
 pub use ports::{
     ApprovalRepo, DeviceNotices, DevicesStore, KeyCopyRepo, LogNotices, NewDeviceNotice,
     RecentRequest,

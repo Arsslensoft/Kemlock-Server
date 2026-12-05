@@ -98,11 +98,6 @@ impl From<ProfileError> for Problem {
                 "mail-failed",
                 "The mail with the link could not be sent",
             ),
-            ProfileError::AlreadyKemlockOnly => Problem::new(
-                StatusCode::CONFLICT,
-                "already-kemlock-only",
-                "This account is already Kemlock-only",
-            ),
             ProfileError::PasswordlessNotReady => Problem::new(
                 StatusCode::CONFLICT,
                 "passwordless-not-ready",

@@ -11,14 +11,12 @@ use kemlock_app::ports::{Clock, DeviceRepo, Event, UserRepo};
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasedRows, Erasure, ExportAccount, ExportIncident,
     ExportProcessingSummary, IncidentRequest, NewSignIn, NoSends, PrivacyLog, PrivacySettings,
-    ProcessingInputs, Reauthenticate, Requester, RunRetention, SendEraser,
-    TwoFactorInfo,
+    ProcessingInputs, Reauthenticate, Requester, RunRetention, SendEraser, TwoFactorInfo,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::{CustomPermissions, Member, SpaceRole};
 use kemlock_domain::{
-    BlobId, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Role, SpaceId,
-    User, UserId,
+    BlobId, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Role, SpaceId, User, UserId,
 };
 use privacy_fakes::{FakePrivacy, FakeSends};
 use std::net::IpAddr;

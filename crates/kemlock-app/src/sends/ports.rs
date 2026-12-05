@@ -4,8 +4,8 @@
 
 use crate::ports::StoreError;
 use crate::quota::{QuotaRefusal, check};
-use kemlock_domain::sends::{SendId, SendRecord};
 use kemlock_domain::UserId;
+use kemlock_domain::sends::{SendId, SendRecord};
 use std::future::Future;
 use time::OffsetDateTime;
 

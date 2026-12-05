@@ -1,4 +1,4 @@
-//! Saved settings, live: what the admin console saves (sign-ups, file limits, the trash,
+//! Saved settings, live: what the admin console saves (sign-ups, file limits,
 //! retention, rate limits, SMTP) is read at start and again when it changes, into the running
 //! server.
 //!
@@ -104,7 +104,7 @@ impl EnvSettings for Layered {
     }
 }
 
-/// The settings a TOML file sets, by the console's names (`signups_allowed`, `trash_days`,
+/// The settings a TOML file sets, by the console's names (`signups_allowed`, `email_log_days`,
 /// `smtp_host`, …), as text. Anything else in the file is somebody else's.
 pub fn file_settings(text: &str) -> Result<BTreeMap<String, String>, String> {
     let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -146,7 +146,6 @@ pub fn read_file_settings(path: Option<&Path>) -> Result<BTreeMap<String, String
 pub struct RetentionOverrides {
     pub event_log_days: Option<u32>,
     pub sign_in_log_days: Option<u32>,
-    pub trash_days: Option<u32>,
     pub email_log_days: Option<u32>,
     pub backup_days: Option<u32>,
     pub deleted_account_grace_days: Option<u32>,
@@ -173,7 +172,6 @@ impl RetentionOverrides {
             7,
             365,
         );
-        put(&mut retention.trash_days, self.trash_days, 1, 365);
         put(&mut retention.email_log_days, self.email_log_days, 7, 90);
         put(&mut retention.backup_days, self.backup_days, 7, 365);
         put(
@@ -340,7 +338,6 @@ impl Snapshot {
             retention: RetentionOverrides {
                 event_log_days: period(view("event_log_days")?),
                 sign_in_log_days: period(view("sign_in_log_days")?),
-                trash_days: period(view("trash_days")?),
                 email_log_days: period(view("email_log_days")?),
                 backup_days: period(view("backup_days")?),
                 deleted_account_grace_days: period(view("deleted_account_grace_days")?),
@@ -781,7 +778,7 @@ mod tests {
     fn the_environment_outranks_the_file_and_names_map_to_settings() {
         let env = layered(
             &[("TRASH_AUTO_DELETE_DAYS", "10"), ("SMTP_HOST", "  ")],
-            &[("trash_days", "20"), ("smtp_host", "mail.example.org")],
+            &[("email_log_days", "20"), ("smtp_host", "mail.example.org")],
         );
         assert_eq!(env.get("TRASH_AUTO_DELETE_DAYS").as_deref(), Some("10"));
         // An empty variable counts as unset, so the file's value shows.
@@ -797,7 +794,7 @@ mod tests {
         let text = r#"
             domain = "https://vault.example.org"
             signups_allowed = true
-            trash_days = 45
+            email_log_days = 45
             smtp_host = "mail.example.org"
             signups_domains_whitelist = ["Example.org", "corp.example.com"]
             event_log_days = { nested = "no" }
@@ -806,14 +803,14 @@ mod tests {
         let found = file_settings(text).expect("valid");
         let get = |key: &str| found.get(key).map(String::as_str);
         assert_eq!(get("signups_allowed"), Some("true"));
-        assert_eq!(get("trash_days"), Some("45"));
+        assert_eq!(get("email_log_days"), Some("45"));
         assert_eq!(
             get("signups_domains_whitelist"),
             Some("Example.org,corp.example.com")
         );
         assert_eq!(get("domain"), None, "only settings are taken");
         assert_eq!(get("event_log_days"), None, "a table is no value");
-        assert!(file_settings("trash_days = [").is_err());
+        assert!(file_settings("email_log_days = [").is_err());
         assert_eq!(read_file_settings(None), Ok(BTreeMap::new()));
     }
 
@@ -825,7 +822,7 @@ mod tests {
             &[
                 ("signups_allowed", "true"),
                 ("signups_domains_whitelist", "Example.org, corp.example.com"),
-                ("trash_days", "45"),
+                ("email_log_days", "45"),
                 ("rate_sign_in_per_minute", "20"),
                 ("max_file_size_mib", "250"),
                 ("user_attachment_limit_kib", "0"),
@@ -854,7 +851,7 @@ mod tests {
             ["example.org", "corp.example.com"]
         );
         assert!(!snapshot.invitations_allowed);
-        assert_eq!(snapshot.retention.trash_days, Some(45));
+        assert_eq!(snapshot.retention.email_log_days, Some(45));
         assert_eq!(
             snapshot.retention.event_log_days, None,
             "a default leaves the stored retention settings alone"
@@ -892,7 +889,7 @@ mod tests {
             &store,
             &[
                 ("signups_allowed", "true"),
-                ("trash_days", "45"),
+                ("email_log_days", "45"),
                 ("rate_sign_in_per_minute", "20"),
                 ("event_log_days", "200"),
             ],
@@ -903,12 +900,12 @@ mod tests {
                 ("SIGNUPS_ALLOWED", "false"),
                 ("KEMLOCK_RATE_REGISTER_PER_HOUR", "lots"),
             ],
-            &[("trash_days", "60"), ("signups_allowed", "true")],
+            &[("email_log_days", "60"), ("signups_allowed", "true")],
         );
         let snapshot = watching(&store, env).await.current();
         assert!(!snapshot.signups_allowed, "the environment wins");
         assert_eq!(
-            snapshot.retention.trash_days,
+            snapshot.retention.email_log_days,
             Some(60),
             "the file outranks what was saved"
         );
@@ -1022,10 +1019,10 @@ mod tests {
         assert!(!watch.refresh().await.expect("reads"));
         assert!(!rx.has_changed().expect("open"));
 
-        save(&store, &[("trash_days", "45")]).await;
+        save(&store, &[("email_log_days", "45")]).await;
         assert!(watch.refresh().await.expect("reads"));
         assert!(rx.has_changed().expect("open"));
-        assert_eq!(rx.borrow_and_update().retention.trash_days, Some(45));
+        assert_eq!(rx.borrow_and_update().retention.email_log_days, Some(45));
 
         assert!(!watch.refresh().await.expect("reads"), "nothing new");
         assert!(!rx.has_changed().expect("open"));
@@ -1222,7 +1219,7 @@ mod tests {
         save(
             &store,
             &[
-                ("trash_days", "45"),
+                ("email_log_days", "45"),
                 ("event_log_days", "2557"),
                 ("deleted_account_grace_days", "7"),
             ],
@@ -1233,7 +1230,7 @@ mod tests {
         watch.overlay_retention(&store);
 
         let read = PrivacySettings::retention(&store).await.expect("read");
-        assert_eq!(read.trash_days, 45);
+        assert_eq!(read.email_log_days, 45);
         assert_eq!(
             read.event_log_days, 2555,
             "kept inside the domain's 7 years"
@@ -1246,9 +1243,13 @@ mod tests {
         );
 
         // A change reaches the next read.
-        save(&store, &[("trash_days", "50"), ("event_log_days", "120")]).await;
+        save(
+            &store,
+            &[("email_log_days", "50"), ("event_log_days", "120")],
+        )
+        .await;
         assert!(watch.refresh().await.expect("reads"));
         let read = PrivacySettings::retention(&store).await.expect("read");
-        assert_eq!((read.trash_days, read.event_log_days), (50, 120));
+        assert_eq!((read.email_log_days, read.event_log_days), (50, 120));
     }
 }

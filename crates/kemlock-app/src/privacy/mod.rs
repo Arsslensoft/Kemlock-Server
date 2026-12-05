@@ -26,8 +26,7 @@ pub use incident::{
 };
 pub use ports::{
     AccountData, AccountEraser, ErasedRows, ErasureFiles, NewSignIn, NoSends, PrivacyLog,
-    PrivacySettings, ProcessingInputs, ProcessingSource, RetentionStore, SendEraser,
-    TwoFactorInfo,
+    PrivacySettings, ProcessingInputs, ProcessingSource, RetentionStore, SendEraser, TwoFactorInfo,
 };
 pub use processing::{
     ExportProcessingSummary, ProcessingSummary, SUMMARY_FORMAT, render_processing_summary,

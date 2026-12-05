@@ -17,9 +17,7 @@ use crate::first_admin::FirstAdminRepo;
 use crate::first_run::SetupState;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{PasswordAuth, UserRepo};
-use kemlock_domain::{
-    Email, KdfParams, Role, SetupError, User, UserId, UserResilience,
-};
+use kemlock_domain::{Email, KdfParams, Role, SetupError, User, UserId, UserResilience};
 use std::sync::Arc;
 use time::OffsetDateTime;
 

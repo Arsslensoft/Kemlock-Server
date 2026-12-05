@@ -254,11 +254,7 @@ fn doc_opaque_epoch_finish() {}
 
 #[derive(Debug, OpenApi)]
 #[openapi(
-    paths(
-        doc_remove_password,
-        doc_opaque_epoch_start,
-        doc_opaque_epoch_finish
-    ),
+    paths(doc_remove_password, doc_opaque_epoch_start, doc_opaque_epoch_finish),
     components(schemas(
         RemovePasswordRequest,
         RemovePasswordResponse,

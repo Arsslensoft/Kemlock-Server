@@ -8,8 +8,8 @@ use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{
-    AccessClaims, DeviceRepo, Event, EventLog, RefreshToken, StoreError, TokenRepo,
-    TokenSigner, TwoFactorRepo,
+    AccessClaims, DeviceRepo, Event, EventLog, RefreshToken, StoreError, TokenRepo, TokenSigner,
+    TwoFactorRepo,
 };
 use kemlock_domain::{Device, DeviceId, DeviceKind, User, UserId};
 use time::OffsetDateTime;

@@ -520,9 +520,8 @@ mod tests {
         assert_eq!(SendKind::Text.code(), 0);
         assert_eq!(SendKind::File.code(), 1);
         assert_eq!(SendKind::from_code(2), None);
-        for format in [SendFileFormat::Kma1] {
-            assert_eq!(SendFileFormat::parse(format.as_str()), Some(format));
-        }
+        let format = SendFileFormat::Kma1;
+        assert_eq!(SendFileFormat::parse(format.as_str()), Some(format));
     }
 
     #[test]

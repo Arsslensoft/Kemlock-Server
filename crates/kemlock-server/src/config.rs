@@ -1,6 +1,6 @@
 //! Configuration: environment variables first, then an optional TOML file, then defaults. The settings the admin console saves
 //! rank after the file and before the defaults, and are read by `live`, which also reads the
-//! settings the file sets under the console's names (`trash_days`, `smtp_host`, …).
+//! settings the file sets under the console's names (`email_log_days`, `smtp_host`, …).
 //!
 //! Read: `DOMAIN`, `DATABASE_URL`, `DATA_FOLDER`, `ROCKET_ADDRESS`, `ROCKET_PORT`,
 //! `SIGNUPS_ALLOWED`, `LOG_LEVEL` and `IP_HEADER`; `KEMLOCK_CONFIG` (the TOML

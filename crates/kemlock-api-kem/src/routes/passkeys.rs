@@ -47,7 +47,7 @@ use kemlock_app::passkeys::{
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::sso::{MembershipFacts, RequireSso};
-use kemlock_app::{AppError, DeviceInfo, Sessions, TokenPair, b64url};
+use kemlock_app::{AppError, Sessions, TokenPair, b64url};
 use kemlock_crypto::hash;
 use kemlock_domain::{Passkey, PasskeyId, PrfWrap};
 use serde::{Deserialize, Serialize};

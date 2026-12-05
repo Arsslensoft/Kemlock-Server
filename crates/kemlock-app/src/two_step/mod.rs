@@ -29,9 +29,7 @@ pub use data::{
 pub use email::EmailChecked;
 pub use ports::{MailReady, TryRepo, TwoStepSettings};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
-pub use recovery::{
-    PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code,
-};
+pub use recovery::{PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code};
 pub use step::{RecoverySignIn, TwoStepInput, TwoStepSignIn};
 
 use crate::error::AppError;

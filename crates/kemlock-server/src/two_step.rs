@@ -193,8 +193,8 @@ mod tests {
 
     #[test]
     fn bad_values_are_said_so() {
-        let short = settings_from(&lookup(&[("KEMLOCK_EMAIL_TOKEN_SIZE", "4")]), true)
-            .expect_err("short");
+        let short =
+            settings_from(&lookup(&[("KEMLOCK_EMAIL_TOKEN_SIZE", "4")]), true).expect_err("short");
         assert!(short.contains("at least 6"), "{short}");
         // A short size doesn't matter while codes are off.
         let off =

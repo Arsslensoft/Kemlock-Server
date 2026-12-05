@@ -41,13 +41,13 @@ use crate::tables::space_tables;
 use crate::tables::sso;
 use crate::tables::{
     account_bundles, admin, attachments, auth_requests, changes, custom_fields, dedup_owners,
-    device_key_copies, devices, duplicate_dismissals, email_changes,
-    email_confirmations, emergency_access, events, federation, federation_insight, federation_keys,
-    federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
-    pending_erasures, policies, push_tokens, recovery_kits, refresh_tokens, revoked_families,
-    rotation_previous_keys, rotation_staged_items, second_step_attempts, secret_tries, sends,
-    server_meta, settings, sign_in_log, signed_manifests, signed_writes, step_up_attempts, sync_horizon,
-    two_factor, two_factor_recovery, users, webauthn_challenges,
+    device_key_copies, devices, duplicate_dismissals, email_changes, email_confirmations,
+    emergency_access, events, federation, federation_insight, federation_keys, federation_logs,
+    federation_wiring, item_tags, items, opaque_epochs, passkeys, pending_erasures, policies,
+    push_tokens, recovery_kits, refresh_tokens, revoked_families, rotation_previous_keys,
+    rotation_staged_items, second_step_attempts, secret_tries, sends, server_meta, settings,
+    sign_in_log, signed_manifests, signed_writes, step_up_attempts, sync_horizon, two_factor,
+    two_factor_recovery, users, webauthn_challenges,
 };
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;

@@ -418,10 +418,7 @@ impl<S: FedStore> Replica<S> {
                 _ => return Err(FedError::Malformed("an unexpected response to a chunk")),
             }
         }
-        files
-            .store(blob, data)
-            .await
-            .map_err(|e| blob_error(&e))?;
+        files.store(blob, data).await.map_err(|e| blob_error(&e))?;
         Ok(true)
     }
 

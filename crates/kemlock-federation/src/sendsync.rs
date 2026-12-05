@@ -397,10 +397,7 @@ impl<S: FedStore> Replica<S> {
             };
             if !present && !have_row && file.size <= ON_DEMAND_THRESHOLD {
                 let owner = Owner::User(entry.owner);
-                if let Err(e) = self
-                    .fetch_file(channel, owner, file.blob, file.size)
-                    .await
-                {
+                if let Err(e) = self.fetch_file(channel, owner, file.blob, file.size).await {
                     tracing::info!(%peer, send = %entry.id, error = %e, "a Send's file didn't copy");
                     report.skipped += 1;
                     return Ok(false);
@@ -463,10 +460,7 @@ mod tests {
 
     #[test]
     fn a_send_round_trips_with_and_without_its_options() {
-        for send in [
-            sample(Some(file(SendFileFormat::Kma1))),
-            sample(None),
-        ] {
+        for send in [sample(Some(file(SendFileFormat::Kma1))), sample(None)] {
             let bytes = send_to_value(&send).encode();
             let back = send_from_value(&Value::decode(&bytes).expect("decode"), send.owner);
             assert_eq!(back, Ok(send));

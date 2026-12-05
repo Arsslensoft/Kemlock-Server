@@ -5,8 +5,8 @@
 
 use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_domain::{
-    Device, DeviceId, DeviceKind, Email, Item, ItemDraft, ItemFormat, ItemId,
-    ItemKind, KdfParams, Owner, Revision, Role, User, UserId,
+    Device, DeviceId, DeviceKind, Email, Item, ItemDraft, ItemFormat, ItemId, ItemKind, KdfParams,
+    Owner, Revision, Role, User, UserId,
 };
 use kemlock_store_sql::SqlStore;
 use std::path::Path;

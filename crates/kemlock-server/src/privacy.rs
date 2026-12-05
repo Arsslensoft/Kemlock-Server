@@ -1,4 +1,4 @@
-//! Privacy, wired into the server: the files an erasure or the trash purge deletes, the processing
+//! Privacy, wired into the server: the files an erasure deletes, the processing
 //! summary's inputs, and the daily retention job.
 //!
 //! The processing summary reads what this server is set up to do from the environment:
@@ -35,7 +35,7 @@ const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// crash-looping server doesn't run it on every start.
 const FIRST_RETENTION_AFTER: Duration = Duration::from_secs(20 * 60);
 
-/// The files an erasure or the trash purge deletes: attachments (by blob id, in a folder or a
+/// The files an erasure deletes: attachments (by blob id, in a folder or a
 /// bucket).
 #[derive(Clone)]
 pub struct ServerFiles {
@@ -178,7 +178,6 @@ async fn run_retention(
         store: store.clone(),
         items: store.clone(),
         approvals: store.clone(),
-        files: files.clone(),
         clock: crypto.clone(),
     }
     .execute()

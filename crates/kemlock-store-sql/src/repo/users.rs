@@ -4,9 +4,7 @@ use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::user_state;
-use crate::tables::{
-    account_bundles, email_changes, email_confirmations, pending_erasures, users,
-};
+use crate::tables::{account_bundles, email_changes, email_confirmations, pending_erasures, users};
 use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, UserRepo};
 use kemlock_domain::{Email, User, UserId, UserResilience};
 use sea_orm::ActiveValue::{NotSet, Set};

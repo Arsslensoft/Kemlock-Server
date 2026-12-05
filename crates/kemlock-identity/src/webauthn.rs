@@ -328,7 +328,10 @@ mod tests {
     fn the_relying_party_is_the_host_and_the_origin_drops_the_path() {
         let rp = WebAuthnRp::new("https://vault.example.org:8443/vault/").expect("a relying party");
         assert_eq!(rp.rp_id(), "vault.example.org");
-        assert_eq!(rp.app_id(), "https://vault.example.org:8443/vault/app-id.json");
+        assert_eq!(
+            rp.app_id(),
+            "https://vault.example.org:8443/vault/app-id.json"
+        );
         let local = WebAuthnRp::new("http://localhost:41234").expect("localhost");
         assert_eq!(local.rp_id(), "localhost");
         assert_eq!(local.app_id(), "http://localhost:41234/app-id.json");

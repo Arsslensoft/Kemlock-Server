@@ -49,7 +49,7 @@ pub struct RunRetention<S, R, I, A, C> {
     pub clock: C,
 }
 
-impl<S, R, I, A, F, C> RunRetention<S, R, I, A, C>
+impl<S, R, I, A, C> RunRetention<S, R, I, A, C>
 where
     S: PrivacySettings,
     R: RetentionStore,

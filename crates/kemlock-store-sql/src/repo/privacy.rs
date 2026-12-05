@@ -34,8 +34,7 @@ use crate::tables::sync_horizon;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access, secret_tries};
 use crate::tables::{dedup_owners, item_tags};
 use crate::tables::{
-    refresh_tokens, second_step_attempts, step_up_attempts, two_factor, two_factor_recovery,
-    users,
+    refresh_tokens, second_step_attempts, step_up_attempts, two_factor, two_factor_recovery, users,
 };
 use kemlock_app::ports::{DeviceRepo, Event, ItemStore, StoreError, TwoFactorRepo};
 use kemlock_app::privacy::{
@@ -45,16 +44,14 @@ use kemlock_app::privacy::{
 use kemlock_app::spaces::{OWNER_REQUIRED, SpaceRepo};
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, stored_ip};
 use kemlock_domain::spaces::Member;
-use kemlock_domain::{
-    BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector,
-};
+use kemlock_domain::{BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector};
 use kemlock_federation::extra::VaultErased;
 use kemlock_federation::home::Policy;
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, TransactionTrait,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::HashMap;
 use std::net::IpAddr;

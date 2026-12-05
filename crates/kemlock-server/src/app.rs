@@ -195,13 +195,6 @@ where
     let store = SqlStore::connect(&config.database_url)
         .await
         .map_err(|e| RunError::Store(e.to_string()))?;
-    // The personal API keys of accounts are kept sealed under `server.key`.
-    store.set_secret_seal(ServerSeal::new(&server_key));
-    match store.seal_stored_secrets().await {
-        Ok(0) => {}
-        Ok(sealed) => tracing::info!(sealed, "API keys stored in clear are sealed now"),
-        Err(e) => tracing::warn!(error = %e, "couldn't seal the API keys stored in clear"),
-    }
     let crypto = {
         use kemlock_app::ports::OpaqueEpochRepo;
         use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus};
@@ -486,7 +479,6 @@ where
             api.clone(),
             store.clone(),
         ))
-        .merge(kemlock_api_kem::api_key_router(api.clone(), store.clone()))
         .merge(account_routes)
         // The profile: name, master password and sign-in address.
         .merge(kemlock_api_kem::profile_router(api.clone(), store.clone()))
@@ -816,10 +808,7 @@ mod tests {
             let _span = PathOnlySpan.make_span(&request);
         });
         let log = String::from_utf8(captured.0.lock().expect("buffer").clone()).expect("utf-8");
-        assert!(
-            log.contains("/kem/v1/live"),
-            "the path is logged: {log}"
-        );
+        assert!(log.contains("/kem/v1/live"), "the path is logged: {log}");
         assert!(!log.contains("secret"), "the access token leaked: {log}");
         assert!(!log.contains("token"), "the query leaked: {log}");
         assert!(!log.contains("xyz"), "the query leaked: {log}");

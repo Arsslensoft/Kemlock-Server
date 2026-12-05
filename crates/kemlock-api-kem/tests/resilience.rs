@@ -26,7 +26,7 @@ use common::{
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{profile_router, resilience_router};
 use kemlock_app::passkeys::PasskeyRepo;
-use kemlock_app::ports::{Clock, StoreError};
+use kemlock_app::ports::{Clock, PasswordAuth, StoreError};
 use kemlock_app::recovery_kit::RecoveryKitRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_crypto::keys::RootKey;

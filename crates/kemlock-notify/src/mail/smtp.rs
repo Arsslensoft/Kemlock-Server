@@ -89,7 +89,8 @@ impl SmtpConfig {
         let Some(host) = non_empty("KEMLOCK_SMTP_HOST") else {
             return Ok(None);
         };
-        let from = non_empty("KEMLOCK_SMTP_FROM").ok_or(SmtpConfigError::Missing("KEMLOCK_SMTP_FROM"))?;
+        let from =
+            non_empty("KEMLOCK_SMTP_FROM").ok_or(SmtpConfigError::Missing("KEMLOCK_SMTP_FROM"))?;
         from.parse::<Address>()
             .map_err(|e| SmtpConfigError::Invalid("KEMLOCK_SMTP_FROM", e.to_string()))?;
         let security = match non_empty("KEMLOCK_SMTP_SECURITY")
@@ -291,7 +292,10 @@ mod tests {
 
     #[test]
     fn bad_settings_name_the_variable() {
-        let base = [("KEMLOCK_SMTP_HOST", "h"), ("KEMLOCK_SMTP_FROM", "a@example.com")];
+        let base = [
+            ("KEMLOCK_SMTP_HOST", "h"),
+            ("KEMLOCK_SMTP_FROM", "a@example.com"),
+        ];
         let with = |extra: (&'static str, &'static str)| {
             let mut pairs = base.to_vec();
             pairs.push(extra);
@@ -311,7 +315,10 @@ mod tests {
         ));
         assert!(matches!(
             with(("KEMLOCK_SMTP_ACCEPT_INVALID_CERTS", "maybe")),
-            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_ACCEPT_INVALID_CERTS", _))
+            Err(SmtpConfigError::Invalid(
+                "KEMLOCK_SMTP_ACCEPT_INVALID_CERTS",
+                _
+            ))
         ));
         assert!(matches!(
             with(("KEMLOCK_SMTP_USERNAME", "ada")),

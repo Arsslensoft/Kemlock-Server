@@ -6,9 +6,7 @@ mod fakes;
 use fakes::*;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox, TwoStepRecoveredNotice};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
-use kemlock_app::two_step::{
-    RecoveryCodeRepo, RecoveryCodes, RecoverySignIn,
-};
+use kemlock_app::two_step::{RecoveryCodes, RecoverySignIn};
 use kemlock_app::{AppError, SecondStep, SignedIn};
 use kemlock_domain::UserId;
 use std::sync::{Arc, Mutex};

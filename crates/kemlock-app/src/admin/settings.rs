@@ -585,9 +585,7 @@ fn is_folder_inside(value: &str) -> bool {
 /// What a few text settings need beyond their length. `value` is trimmed.
 fn check_text(key: &str, value: &str) -> Result<(), &'static str> {
     match key {
-        "kemlock_push_relay_url"
-            if !value.is_empty() && !is_public_https_url(value) =>
-        {
+        "kemlock_push_relay_url" if !value.is_empty() && !is_public_https_url(value) => {
             Err("must be an https address of a public host (not localhost or a private network)")
         }
         "backup_destination" if !is_folder_inside(value) => {
@@ -1001,10 +999,7 @@ mod tests {
     fn push_settings_are_in_their_group() {
         assert_eq!(def("kemlock_push_relay").group, "push");
         assert_eq!(def("kemlock_push_relay").env, "KEMLOCK_PUSH_RELAY");
-        assert_eq!(
-            validate(def("kemlock_push_relay"), "on"),
-            Ok("true".into())
-        );
+        assert_eq!(validate(def("kemlock_push_relay"), "on"), Ok("true".into()));
     }
 
     #[test]

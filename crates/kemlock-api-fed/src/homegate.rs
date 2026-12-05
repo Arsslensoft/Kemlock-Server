@@ -284,10 +284,7 @@ mod tests {
             space
         );
         // Other admin routes are not home-only writes.
-        assert_eq!(
-            target(Method::POST, format!("/admin/v1/spaces/{id}")),
-            None
-        );
+        assert_eq!(target(Method::POST, format!("/admin/v1/spaces/{id}")), None);
     }
 
     #[test]

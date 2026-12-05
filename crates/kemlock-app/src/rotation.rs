@@ -29,8 +29,8 @@ use kemlock_domain::unlock::{
     DeviceKeyCopy, EmergencyState, GrantId, KeyProtection, MAX_WRAPPED_KEY_LEN,
 };
 use kemlock_domain::{
-    ChangeId, DeviceId, Email, ItemError, ItemFormat, ItemId, Owner, PasskeyId,
-    PrfWrap, Revision, SpaceId, User, UserId, WriteSignature,
+    ChangeId, DeviceId, Email, ItemError, ItemFormat, ItemId, Owner, PasskeyId, PrfWrap, Revision,
+    SpaceId, User, UserId, WriteSignature,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;

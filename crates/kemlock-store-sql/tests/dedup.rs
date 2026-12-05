@@ -9,9 +9,7 @@ mod common;
 use common::{MADE_AT, draft, external, file, memory, put, tombstone, user_owner};
 use kemlock_app::dedup::{DismissalStore, TagStore};
 use kemlock_app::ports::ItemStore;
-use kemlock_domain::{
-    DedupTag, Dismissal, DismissalId, ItemId, Owner, Revision, TagSet, UserId,
-};
+use kemlock_domain::{DedupTag, Dismissal, DismissalId, ItemId, Owner, Revision, TagSet, UserId};
 use kemlock_store_sql::SqlStore;
 
 fn tag(n: u8) -> DedupTag {

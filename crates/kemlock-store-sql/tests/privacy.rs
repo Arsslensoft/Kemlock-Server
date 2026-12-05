@@ -7,8 +7,7 @@ use common::{MADE_AT, device, draft, file, file_url, memory, put, tombstone, uni
 use kemlock_app::Actor;
 use kemlock_app::files::AttachmentRepo;
 use kemlock_app::ports::{
-    Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenRepo,
-    UserRepo,
+    Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenRepo, UserRepo,
 };
 use kemlock_app::privacy::{
     AccountData, AccountEraser, NewSignIn, PrivacyLog, PrivacySettings, RetentionStore,

@@ -273,7 +273,6 @@ where
             .await?;
         Ok(Json(EnrolKeysResponse { key_version }))
     }
-
 }
 
 /// The routes of this module. Merged into the main router by `service::router`.
