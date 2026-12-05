@@ -17742,7 +17742,7 @@
                 }
               }
             },
-            "description": "The list, as JSON, with an `ETag`. `X-Kemlock-List-Source` says which it is: `upstream`, the source's own JSON as the server fetched it, or `bundled`, the copy in the server's release (kemlock-core's `data/reports` file), which has another shape"
+            "description": "The list in core's processed shape (`{generated, source, licence, rows | sites}`), as JSON, with an `ETag`. `X-Kemlock-List-Source` is informational: `upstream` when the server fetched and converted it, `bundled` when it is the copy in the server's release"
           },
           "304": {
             "description": "`If-None-Match` names the list as it is"

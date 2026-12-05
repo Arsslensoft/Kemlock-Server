@@ -63,19 +63,20 @@ could have addresses sent to Have I Been Pwned through the operator's key.
 
 - With `report_lists_fetch` on, the server fetches a list at most once an hour, with no redirects, a
   15-second timeout, a cap of 8 MiB on the body and a check of its shape (it parses, it has the shape
-  its source gives, it has at least half as many entries as the bundled copy). It keeps the last good
+  its source gives, and, made into core's file, it has at least half as many entries as the bundled copy). It keeps the last good
   fetch for a day.
 - Otherwise, and whenever a fetch fails any of that, it serves the copy bundled in the release.
 
-The response carries an `ETag` (and answers `304` to `If-None-Match`) and `X-Kemlock-List-Source`:
+The body is **always core's processed file** (section 8 of the contract): `{"generated", "source",
+"licence", "rows"}` for the breaches, `{"generated", "source", "licence", "sites"}` for the other two.
+A fetched answer is converted the way core's `tool/data/update.dart` does it (`BreachesFile.fromHibp`
+with the breach list's filter, `SitesFile.fromUpstream`), to the same bytes: breaches keep the source's
+order, a verified breach with a domain and none of the fabricated, retired, spam, malware or stealer
+flags becomes `[name, title, domain, breachDate, addedDate, pwnCount, passwords]`; the directories become
+sorted `{domain: {documentation}}` with `https://` addresses only. `generated` is the day of the fetch.
 
-- `upstream`: the source's own JSON as the server fetched it (an array of breaches; 2FA Directory's
-  lists);
-- `bundled`: kemlock-core's `data/reports` file, which has its own shape (`{"generated", "source",
-  "licence", "rows" | "sites"}`).
-
-The two differ in shape, so a client reads the header and accepts both. URL fields in a list are
-checked by the client (`https://` only), as they are for lists it fetches itself.
+The response carries an `ETag` (and answers `304` to `If-None-Match`) and `X-Kemlock-List-Source`,
+`upstream` or `bundled`, which only says where the file came from.
 
 Attribution, shown by clients under the reports: "Breach data: Have I Been Pwned (CC BY 4.0)" and
 "Data sourced from 2FA Directory by 2factorauth".

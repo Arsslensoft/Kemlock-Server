@@ -6,7 +6,7 @@
 //! POST /kem/v1/reports/breached-account     {email}: the breaches of one address, from Have I Been Pwned
 //! POST /kem/v1/reports/email-proof/start    mails a code to the account's email
 //! POST /kem/v1/reports/email-proof/finish   {code}: the account's email is proven
-//! GET  /kem/v1/reports/data/{list}          breaches, two-factor or passkeys: the list
+//! GET  /kem/v1/reports/data/{list}          breaches, two-factor or passkeys: the list, in core's file shape
 //! ```
 //!
 //! Every route needs a signed-in account and answers `Cache-Control: no-store`.
@@ -477,8 +477,7 @@ fn list_response(body: &ListBody, cached: Option<&HeaderValue>) -> Response {
     if let Ok(etag) = HeaderValue::from_str(&body.etag) {
         headers.insert(header::ETAG, etag);
     }
-    // The fetched lists are the sources' own JSON; the bundled ones are kemlock-core's data files.
-    // They differ in shape, so a client reads which it got.
+    // Either way the body is core's processed file; the header only says where it came from.
     headers.insert(
         HeaderName::from_static("x-kemlock-list-source"),
         HeaderValue::from_static(if body.fetched { "upstream" } else { "bundled" }),
@@ -610,7 +609,7 @@ fn doc_reports_email_proof_finish() {}
     security(("dpop" = [])),
     params(("list" = String, Path, description = "`breaches`, `two-factor` or `passkeys`")),
     responses(
-        (status = 200, description = "The list, as JSON, with an `ETag`. `X-Kemlock-List-Source` says which it is: `upstream`, the source's own JSON as the server fetched it, or `bundled`, the copy in the server's release (kemlock-core's `data/reports` file), which has another shape", body = String, content_type = "application/json"),
+        (status = 200, description = "The list in core's processed shape (`{generated, source, licence, rows | sites}`), as JSON, with an `ETag`. `X-Kemlock-List-Source` is informational: `upstream` when the server fetched and converted it, `bundled` when it is the copy in the server's release", body = String, content_type = "application/json"),
         (status = 304, description = "`If-None-Match` names the list as it is"),
         (status = 404, description = "No such list", body = ProblemDoc, content_type = "application/problem+json"),
     )
