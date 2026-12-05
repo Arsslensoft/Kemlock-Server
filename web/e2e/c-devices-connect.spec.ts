@@ -120,22 +120,18 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   await expect(phone.getByRole('tooltip')).toBeHidden();
   await expectAccessible(page);
 
-  // Rows' menus: Trust is for Kemlock apps only, and an app that never used the Kemlock API has Sign out alone, with no
-  // note. Another Kemlock app that is not trusted lists Trust this device off, with the reason.
+  // Rows' menus: a trusted device lists Stop trusting. Any device that is not trusted lists Trust this device off, with
+  // the reason, because only that device can turn it on.
   await page.getByRole('button', { name: "Actions for Sam's iPhone 16" }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['Stop trusting', 'Sign out']);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Actions for Pixel 9' }).click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Trust this device', 'Sign out']);
-  await expect(page.getByRole('menuitem', { name: 'Trust this device' })).toHaveAttribute('aria-disabled', 'true');
   const reason = 'Only that device can turn this on: open Kemlock on it.';
-  await expect(page.locator('.menu-note')).toHaveText(reason);
-  await expect(page.getByRole('menu', { name: 'Actions for Pixel 9' })).toHaveAccessibleDescription(reason);
-  await page.keyboard.press('Escape');
-  for (const name of ['Workstation', 'Build server']) {
+  for (const name of ['Pixel 9', 'Workstation', 'Build server']) {
     await page.getByRole('button', { name: `Actions for ${name}` }).click();
-    await expect(page.getByRole('menuitem')).toHaveText(['Sign out']);
-    await expect(page.locator('.menu-note')).toHaveCount(0);
+    await expect(page.getByRole('menuitem')).toHaveText(['Trust this device', 'Sign out']);
+    await expect(page.getByRole('menuitem', { name: 'Trust this device' })).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.locator('.menu-note')).toHaveText(reason);
+    await expect(page.getByRole('menu', { name: `Actions for ${name}` })).toHaveAccessibleDescription(reason);
     await page.keyboard.press('Escape');
   }
   await expect(page.locator('.row', { hasText: 'Build server' }).getByRole('button', { name: 'Trusted device' })).toHaveCount(0);
