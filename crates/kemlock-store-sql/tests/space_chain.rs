@@ -369,6 +369,44 @@ async fn the_setting_can_refuse_and_an_unchained_space_is_changed_as_before() {
 }
 
 #[tokio::test]
+async fn an_admins_change_to_a_chained_space_is_queued_for_an_admin_app_to_sign() {
+    let store = memory().await;
+    let (space, _, _) = chained(&store).await;
+    let ana = UserId(Uuid::new_v4());
+    let admin = UserId(Uuid::new_v4());
+    let mut changes = invite_changes(space, ana);
+    changes.asked_by = Some(admin);
+    SpaceRepo::apply(&store, changes)
+        .await
+        .expect("kept for an admin's app, nothing applied");
+    let state = SpaceRepo::load(&store, space)
+        .await
+        .expect("load")
+        .expect("a space");
+    assert!(state.member(ana).is_none());
+    let queued = store.pending_external(space).await.expect("pending");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].source, ExternalSource::Admin);
+    assert_eq!(queued[0].requested_by, Some(admin));
+    assert_eq!(queued[0].via, "server admin");
+    assert_eq!(queued[0].account, ana);
+
+    // With the setting on `refuse` the same change is refused and nothing more is queued.
+    store
+        .put_setting("setting.space_chain_external_changes", "refuse")
+        .await
+        .expect("saved");
+    let other = UserId(Uuid::new_v4());
+    let mut again = invite_changes(space, other);
+    again.asked_by = Some(admin);
+    assert!(SpaceRepo::apply(&store, again).await.is_err(), "refused");
+    assert_eq!(
+        store.pending_external(space).await.expect("pending").len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn answering_marks_the_queued_change_done_in_the_appending_transaction() {
     let store = memory().await;
     let (space, sam, first) = chained(&store).await;

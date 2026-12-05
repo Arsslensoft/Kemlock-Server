@@ -2584,8 +2584,8 @@ The server refuses a record unless all of these hold:
 
 ### Changes from outside Kemlock clients
 
-The server's SSO group sync changes members and groups without
-anyone's signing key, which S2 forbids on a space with a chain. The server setting
+The server's SSO group sync and a server admin's change of a space's owner in the admin console
+change members and groups without anyone's signing key, which S2 forbids on a space with a chain. The server setting
 `space_chain_external_changes` (environment `KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES`) says what
 happens to such a change, for a space that has a chain. A space with no chain, such as one made
 before chains existed, is changed as before, and a `create` never makes a chain for a space
@@ -2593,7 +2593,7 @@ that exists (A9), so those stay without one.
 
 | Value | Behaviour |
 | --- | --- |
-| `queue` (default) | The route or the sync answers as it would for a change that worked, and the change is kept as a pending change for an Owner's or Admin's app to read and sign. Nothing changes until a record is appended. |
+| `queue` (default) | The sync or the console answers as it would for a change that worked, and the change is kept as a pending change for an Owner's or Admin's app to read and sign. Nothing changes until a record is appended. |
 | `refuse` | The change is refused (`409`, "the space's changes are signed records"). |
 
 Only a member's client makes a record.
@@ -2611,8 +2611,8 @@ DELETE /kem/v1/spaces/{id}/chain/pending/{n}     drop one: 204, recorded in the 
 ```
 
 ```json
-{"id": uuid, "source": "sso", "queuedAt": unix seconds,
- "requestedBy": {"account": uuid | null, "email": string | null, "via": "SSO group rule"},
+{"id": uuid, "source": "sso" | "admin", "queuedAt": unix seconds,
+ "requestedBy": {"account": uuid | null, "email": string | null, "via": "SSO group rule" | "server admin"},
  "change": {"kind": "add-member" | "remove-member" | "role" | "grant-set" | "grant-remove",
             "account": uuid, "email": string | null,
             "role": "owner" | "admin" | "custom" | "member",                 add-member, role

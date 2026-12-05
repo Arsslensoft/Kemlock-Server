@@ -368,16 +368,16 @@ pub(crate) struct PendingChangeDto {
 pub(crate) struct RequestedByDto {
     account: Option<Uuid>,
     email: Option<String>,
-    /// `SSO group rule`.
+    /// `SSO group rule` or `server admin`.
     via: String,
 }
 
-/// A change from outside Kemlock clients, kept for an Owner or Admin to sign as a record.
+/// A change a chained space can't apply without a record, kept for an Owner or Admin to sign as a record.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingDto {
     id: Uuid,
-    /// `sso`.
+    /// `sso` (group sync at sign-in) or `admin` (a server admin's change in the admin console).
     source: &'static str,
     /// Unix seconds.
     queued_at: i64,

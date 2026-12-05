@@ -43,6 +43,10 @@ pub struct SpaceChanges {
     /// The space's policy settings and the account that set them: written in the same transaction,
     /// by a chain append whose records set the space's policies (`kemlock_app::spaces::chain_project`).
     pub policies: Option<(SpacePolicies, UserId)>,
+    /// The server admin who asked for these changes in the admin console. Set, a store queues
+    /// the changes a chained space would need a signed record for (or refuses them, by the
+    /// outside-changes setting); unset, it refuses them.
+    pub asked_by: Option<UserId>,
 }
 
 impl SpaceChanges {
@@ -62,6 +66,7 @@ impl SpaceChanges {
             key_copies: Vec::new(),
             key_copies_removed: Vec::new(),
             policies: None,
+            asked_by: None,
         }
     }
 }

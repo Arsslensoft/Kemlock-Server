@@ -631,8 +631,10 @@ impl SqlStore {
 
     /// A change to a space that is not a chain append, as `SpaceRepo::apply` meets it. A space
     /// with no chain applies it. A chained space applies nothing the chain didn't sign: a change
-    /// to its members, roles, grants, groups, collections or keys is refused. Steps of the
-    /// server's own (a member accepting) go through.
+    /// to its members, roles or grants is queued for an Admin's app to sign when a server admin
+    /// asked for it (`asked_by`) and the setting says `queue`, and refused otherwise; a change to
+    /// its groups, collections or keys is refused. Steps of the server's own (a member accepting)
+    /// go through.
     pub(crate) async fn apply_outside_chain(
         &self,
         changes: kemlock_app::spaces::SpaceChanges,
@@ -652,9 +654,35 @@ impl SqlStore {
         if queued.is_empty() && !other {
             return self.write_changes_keeping_owner(changes).await;
         }
-        Err(StoreError::Backend(
-            kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
-        ))
+        let Some(asked_by) = changes.asked_by else {
+            return Err(StoreError::Backend(
+                kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
+            ));
+        };
+        if self.read_external_mode().await? != ExternalChangeMode::Queue {
+            return Err(StoreError::Backend(
+                kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
+            ));
+        }
+        if other {
+            tracing::warn!(%space, "an admin's change to groups, collections or keys of a chained space was not applied");
+        }
+        let now = OffsetDateTime::now_utc();
+        for (account, change) in queued {
+            self.write_pending(PendingExternal {
+                id: Uuid::new_v4(),
+                space,
+                source: ExternalSource::Admin,
+                queued_at: now,
+                requested_by: Some(asked_by),
+                via: "server admin".to_owned(),
+                account,
+                email: None,
+                change,
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn write_held(

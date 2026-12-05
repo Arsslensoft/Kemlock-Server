@@ -105,6 +105,7 @@ where
         // On a space with a chain a role changes only by a signed record: the store keeps the change
         // for an owner's or admin's app to sign (or refuses it), and nothing has changed yet.
         let queued = self.spaces.is_chained(space).await?;
+        changes.asked_by = Some(actor.user);
         self.spaces.apply(changes).await?;
 
         let audit = Audit {

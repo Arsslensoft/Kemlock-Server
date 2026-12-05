@@ -64,18 +64,22 @@ pub fn chain_required() -> SpacesError {
 pub enum ExternalSource {
     /// SSO group sync at sign-in.
     Sso,
+    /// A server admin's change in the admin console, which can't sign a record itself.
+    Admin,
 }
 
 impl ExternalSource {
     pub fn as_str(self) -> &'static str {
         match self {
             ExternalSource::Sso => "sso",
+            ExternalSource::Admin => "admin",
         }
     }
 
     pub fn parse(text: &str) -> Option<ExternalSource> {
         match text {
             "sso" => Some(ExternalSource::Sso),
+            "admin" => Some(ExternalSource::Admin),
             _ => None,
         }
     }
@@ -120,7 +124,7 @@ impl PendingChange {
     }
 }
 
-/// A change from outside Kemlock clients, kept for an Owner's or Admin's app to sign.
+/// A change a chained space can't apply without a signed record, kept for an Owner's or Admin's app to sign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingExternal {
     pub id: Uuid,
@@ -129,7 +133,7 @@ pub struct PendingExternal {
     pub queued_at: OffsetDateTime,
     /// The account that asked, when the source knows one.
     pub requested_by: Option<UserId>,
-    /// Who or what asked, in words: "SSO group rule".
+    /// Who or what asked, in words: "SSO group rule", "server admin".
     pub via: String,
     /// The account the change is about.
     pub account: UserId,
@@ -650,6 +654,8 @@ mod tests {
             assert_eq!(ExternalChangeMode::parse(mode.as_str()), mode);
         }
         assert_eq!(ExternalSource::parse("sso"), Some(ExternalSource::Sso));
+        assert_eq!(ExternalSource::parse("admin"), Some(ExternalSource::Admin));
+        assert_eq!(ExternalSource::Admin.as_str(), "admin");
         assert_eq!(ExternalSource::parse("x"), None);
     }
 }
