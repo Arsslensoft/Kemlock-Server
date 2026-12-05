@@ -1,5 +1,5 @@
 // An import batch as Kemlock items: the plaintext JSON each one is sealed from. Field names follow
-// the Kemlock app's own models (mobile/test/fixtures: a login has `uris` with Bitwarden's rule
+// the Kemlock app's own models (mobile/test/fixtures: a login has `uris` with rule
 // numbers and `websites`, a card has `expMonth`/`expYear`, a code has `secret`) and the web vault's
 // existing login and note (`urls`, `text`).
 import type { ItemData } from '@/features/vault/vault';

@@ -8,7 +8,6 @@ import {
   USERS,
   event,
   invite,
-  migration,
 } from '../src/features/admin/fixtures';
 import { expectAccessible, watchForCspProblems } from './helpers';
 import { chooseFromAccountMenu, signInAsAdmin } from './signin';
@@ -158,7 +157,6 @@ const NEEDS_TOKEN = new Set([
   'GET /events.csv',
   'PUT /sso',
   'PUT /settings',
-  'POST /migration/start',
   'POST /push-relay/enable',
   'POST /push-relay/disable',
 ]);
@@ -214,12 +212,6 @@ function answer(request: Request): Answer {
     case 'GET /settings':
     case 'PUT /settings':
       return { body: { settings: SETTINGS } };
-    case 'GET /migration':
-      return { body: migration() };
-    case 'POST /migration/start':
-      return {
-        body: migration({ state: 'planned', source: '/srv/vaultwarden/data', plan: '42 users\n5302 items', at: now }),
-      };
     case 'GET /me':
       return { body: { userId: 'u0', deviceId: 'd1', stepUpTtlSeconds: 300 } };
     case 'GET /push-relay':
@@ -277,7 +269,7 @@ async function mockAdminApi(page: Page): Promise<string[]> {
   return seen;
 }
 
-test('the admin console: users, events, SSO, settings, migration and federation', async ({ page }) => {
+test('the admin console: users, events, SSO, settings and federation', async ({ page }) => {
   test.setTimeout(300_000);
   const problems = watchForCspProblems(page);
   const seen = await mockAdminApi(page);
@@ -293,7 +285,7 @@ test('the admin console: users, events, SSO, settings, migration and federation'
   // Users & spaces: a write asks for a step-up token, made from an authenticator code.
   await page.getByRole('link', { name: 'Users & spaces' }).click();
   await expect(page.getByRole('heading', { name: 'Users & spaces', level: 1 })).toBeVisible();
-  await expect(page.getByRole('row', { name: /Riley Moss/ })).toContainText('Kemlock and Bitwarden apps');
+  await expect(page.getByRole('row', { name: /Riley Moss/ })).toBeVisible();
   await expect(page.getByText('s2bbbbbb')).toBeVisible();
   await expectAccessible(page);
   await page.getByRole('button', { name: 'Disable: Riley Moss' }).click();
@@ -341,14 +333,6 @@ test('the admin console: users, events, SSO, settings, migration and federation'
   await page.getByLabel('SMTP port', { exact: true }).fill('465');
   await page.getByRole('button', { name: 'Save Email' }).click();
   await expect(page.getByText('Saved.')).toBeVisible();
-
-  // Move from Vaultwarden: the server reads the data and plans; copying is the CLI's job for now.
-  await page.getByRole('link', { name: 'Move from Vaultwarden' }).click();
-  await expect(page.getByRole('heading', { name: 'Move from Vaultwarden', level: 1 })).toBeVisible();
-  await page.getByLabel(/Vaultwarden database in the import folder/).fill('db.sqlite3');
-  await page.getByRole('button', { name: 'Check it' }).click();
-  await expect(page.getByRole('heading', { name: 'What a move would do' })).toBeVisible();
-  await expectAccessible(page);
 
   // Federation: peers, vaults, and a peer whose key no longer matches.
   await page.getByRole('link', { name: 'Federation' }).click();

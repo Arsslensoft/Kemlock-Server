@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import type { AccountMode, AdminInvite, AdminSpace, AdminUser, InviteIssued } from '@/api/admin';
+import type { AdminInvite, AdminSpace, AdminUser, InviteIssued } from '@/api/admin';
 import { type MessageId, useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -13,11 +13,6 @@ import { ErrorNotice, Loading, PageHead, SelectBox, TextBox } from './ui';
 
 export type UserAction = 'sign-out' | 'disable' | 'enable' | 'reset-two-step' | 'erase' | 'cancel-erasure';
 export type InviteAction = 'resend' | 'revoke';
-
-const MODE: Record<AccountMode, MessageId> = {
-  'kemlock-only': 'admin.users.mode.kemlock',
-  compatible: 'admin.users.mode.compatible',
-};
 
 function UserRow({
   user,
@@ -55,7 +50,6 @@ function UserRow({
           {user.erasurePending ? ` · ${t('admin.users.erasurePending')}` : ''}
         </div>
       </td>
-      <td>{t(MODE[user.mode])}</td>
       <td>
         {user.twoStep ? (
           <span className="tag ok">{t('admin.users.twoStep.on')}</span>
@@ -120,76 +114,6 @@ function OwnerPanel({
   );
 }
 
-/**
- * The link that accepts an invited member's invitation to a Bitwarden organization, for a server
- * that can't mail it. The server admin names the account; the link is a secret that accepts for
- * it, so it is asked for with a step-up, recorded in the event log, and shown only once here.
- */
-function InviteLinkPanel({
-  space,
-  onGet,
-  onCancel,
-}: {
-  space: AdminSpace;
-  /** The link, or undefined when the request failed (its error is shown by the page). */
-  onGet: (userId: string) => Promise<string | undefined>;
-  onCancel: () => void;
-}) {
-  const t = useT();
-  // Only the space's invited members who have a Bitwarden invitation: nobody else has a link.
-  const members = space.bitwardenInvitations;
-  const [pick, setPick] = useState(members[0]?.userId ?? '');
-  const [link, setLink] = useState<string | undefined>();
-  const [pending, setPending] = useState(false);
-
-  async function get(): Promise<void> {
-    setPending(true);
-    try {
-      setLink(await onGet(pick));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="adm-pad" role="group" aria-label={t('admin.users.inviteLink.title')}>
-      {members.length === 0 ? (
-        <p className="hint">{t('admin.users.inviteLink.none', { space: space.id.slice(0, 8) })}</p>
-      ) : (
-        <SelectBox
-          label={t('admin.users.inviteLink.member', { space: space.id.slice(0, 8) })}
-          value={pick}
-          onChange={(value) => {
-            setPick(value);
-            setLink(undefined);
-          }}
-          hint={t('admin.users.inviteLink.hint')}
-          options={members.map((member) => ({ value: member.userId, label: member.email }))}
-        />
-      )}
-      {link ? (
-        <Notice tone="warn" live>
-          <p>{t('admin.users.inviteLink.warning')}</p>
-          <div className="with-action">
-            <span className="mono">{link}</span>
-            <CopyButton value={link} label={t('admin.users.inviteLink.copy')} secret />
-          </div>
-        </Notice>
-      ) : null}
-      <div className="actions">
-        <Button size="small" onPress={onCancel}>
-          {t('admin.users.inviteLink.close')}
-        </Button>
-        {members.length > 0 ? (
-          <Button size="small" variant="primary" isDisabled={pick === '' || pending} onPress={() => void get()}>
-            {t('admin.users.inviteLink.get')}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 /** What the server did with a new invitation, and the link it will not show again. */
 function Issued({ issued }: { issued: InviteIssued }) {
   const t = useT();
@@ -228,11 +152,6 @@ export interface UsersViewProps {
   onChangeOwner: (space: AdminSpace, userId: string) => Promise<boolean> | void;
   /** The space whose last change of owner was only queued: its owners must sign it (a chained space). */
   ownerQueuedFor?: string | undefined;
-  /**
-   * The link that accepts a member's invitation to a Bitwarden organization: the link, or undefined
-   * when the request failed. Left out where the console has no such route, and it isn't offered.
-   */
-  onInviteLink?: (space: AdminSpace, userId: string) => Promise<string | undefined>;
   hasMore?: boolean;
   onMore?: () => void;
   busy?: boolean;
@@ -254,12 +173,10 @@ export function isEmail(value: string): boolean {
 /** Users, invitations and spaces. Takes data and callbacks, no router and no network. */
 export function UsersView(props: UsersViewProps) {
   const { users, spaces, now } = props;
-  const getLink = props.onInviteLink;
   const t = useT();
   const [email, setEmail] = useState('');
   const [erase, setErase] = useState<AdminUser | null>(null);
   const [ownerOf, setOwnerOf] = useState<AdminSpace | null>(null);
-  const [linkOf, setLinkOf] = useState<AdminSpace | null>(null);
   const candidates = useMemo(() => users.filter((user) => user.disabledAt === null), [users]);
 
   // Checked as it is typed: an address that is not one shows its error and blocks Invite.
@@ -331,7 +248,6 @@ export function UsersView(props: UsersViewProps) {
               <thead>
                 <tr>
                   <th scope="col">{t('admin.users.col.user')}</th>
-                  <th scope="col">{t('admin.users.col.signIn')}</th>
                   <th scope="col">{t('admin.users.col.twoStep')}</th>
                   <th scope="col">{t('admin.users.col.devices')}</th>
                   <th scope="col">{t('admin.users.col.active')}</th>
@@ -462,15 +378,6 @@ export function UsersView(props: UsersViewProps) {
                           >
                             {t('admin.users.owner.changeShort')}
                           </Button>
-                          {getLink && space.bitwardenOrganization ? (
-                            <Button
-                              size="small"
-                              aria-label={t('admin.users.inviteLink.openFor', { space: name })}
-                              onPress={() => setLinkOf(space)}
-                            >
-                              {t('admin.users.inviteLink.open')}
-                            </Button>
-                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -498,14 +405,6 @@ export function UsersView(props: UsersViewProps) {
               if (done === false) return;
               setOwnerOf(null);
             }}
-          />
-        ) : null}
-        {linkOf && getLink ? (
-          <InviteLinkPanel
-            key={linkOf.id}
-            space={linkOf}
-            onCancel={() => setLinkOf(null)}
-            onGet={(userId) => getLink(linkOf, userId)}
           />
         ) : null}
       </section>
@@ -608,10 +507,6 @@ export default function Users() {
       return refresh();
     },
   });
-  const inviteLink = useMutation({
-    mutationFn: ({ space, userId }: { space: AdminSpace; userId: string }) =>
-      guard((token) => admin.spaceInviteLink(space.id, userId, token)),
-  });
 
   const pages = users.data?.pages ?? [];
   const list = pages.flatMap((page) => page.users);
@@ -631,13 +526,10 @@ export default function Users() {
         onAction={(action, user) => act.mutateAsync({ action, user }).then(ok, failed)}
         onChangeOwner={(space, userId) => owner.mutateAsync({ space, userId }).then(ok, failed)}
         ownerQueuedFor={ownerQueuedFor}
-        onInviteLink={(space, userId) =>
-          inviteLink.mutateAsync({ space, userId }).then((result) => result.link, () => undefined)
-        }
         hasMore={users.hasNextPage}
         onMore={() => void users.fetchNextPage()}
-        busy={act.isPending || invite.isPending || inviteAct.isPending || owner.isPending || inviteLink.isPending}
-        error={users.error ?? spaces.error ?? invites.error ?? act.error ?? invite.error ?? inviteAct.error ?? owner.error ?? inviteLink.error}
+        busy={act.isPending || invite.isPending || inviteAct.isPending || owner.isPending}
+        error={users.error ?? spaces.error ?? invites.error ?? act.error ?? invite.error ?? inviteAct.error ?? owner.error}
       />
       {dialog}
     </>

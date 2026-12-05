@@ -39,11 +39,6 @@ const LABELS: Record<string, MessageId> = {
   smtp_password: 'admin.settings.key.smtp_password',
   smtp_from: 'admin.settings.key.smtp_from',
   smtp_from_name: 'admin.settings.key.smtp_from_name',
-  push_enabled: 'admin.settings.key.push_enabled',
-  push_installation_id: 'admin.settings.key.push_installation_id',
-  push_installation_key: 'admin.settings.key.push_installation_key',
-  push_relay_uri: 'admin.settings.key.push_relay_uri',
-  push_identity_uri: 'admin.settings.key.push_identity_uri',
   kemlock_push_relay: 'admin.settings.key.kemlock_push_relay',
   kemlock_push_relay_url: 'admin.settings.key.kemlock_push_relay_url',
   backup_schedule: 'admin.settings.key.backup_schedule',
@@ -54,7 +49,6 @@ const LABELS: Record<string, MessageId> = {
   signups_verify: 'admin.settings.key.signups_verify',
   signups_domains_whitelist: 'admin.settings.key.signups_domains_whitelist',
   invitations_allowed: 'admin.settings.key.invitations_allowed',
-  bw_invites_auto_accept: 'admin.settings.key.bw_invites_auto_accept',
   user_attachment_limit_kib: 'admin.settings.key.user_attachment_limit_kib',
   space_attachment_limit_kib: 'admin.settings.key.space_attachment_limit_kib',
   send_file_limit_kib: 'admin.settings.key.send_file_limit_kib',
@@ -104,8 +98,6 @@ export const SWITCH_HINTS: Record<string, MessageId> = {
   signups_allowed: 'admin.settings.hint.signups_allowed',
   signups_verify: 'admin.settings.hint.signups_verify',
   invitations_allowed: 'admin.settings.hint.invitations_allowed',
-  bw_invites_auto_accept: 'admin.settings.hint.bw_invites_auto_accept',
-  push_enabled: 'admin.settings.hint.push_enabled',
   kemlock_push_relay: 'admin.settings.hint.kemlock_push_relay',
 };
 

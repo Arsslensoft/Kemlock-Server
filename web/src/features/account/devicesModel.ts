@@ -69,7 +69,7 @@ export async function approveRequest(
   await deps.api.approve(row.id, encodeB64(sealed));
 }
 
-/** Whether a device speaks the Kemlock API (the others use the Bitwarden one). */
+/** Whether a device is one of Kemlock's own apps (Amethystora Vault and other clients are told apart by their use). */
 export function isKemlockApp(kind: DeviceKind): boolean {
   return (
     kind === 'kemlock-android' ||
@@ -80,34 +80,14 @@ export function isKemlockApp(kind: DeviceKind): boolean {
   );
 }
 
-/** An API a device is shown speaking, by the badge on its row. */
-export type DeviceApi = 'kemlock' | 'bitwarden';
-
-/**
- * The APIs a device's row names: the ones the server saw it use, Kemlock first. Amethystora Vault
- * talks to both, so its kind alone can't say which. A device with no recorded use (an older
- * server) falls back to what its kind speaks.
- */
-export function deviceApis(device: {
-  kind: DeviceKind;
-  lastKemlockUseAt?: string | null | undefined;
-  lastBitwardenUseAt?: string | null | undefined;
-}): DeviceApi[] {
-  const apis: DeviceApi[] = [];
-  if (device.lastKemlockUseAt) apis.push('kemlock');
-  if (device.lastBitwardenUseAt) apis.push('bitwarden');
-  if (apis.length > 0) return apis;
-  return [isKemlockApp(device.kind) ? 'kemlock' : 'bitwarden'];
-}
-
 /** What a row's menu can do. */
 export type DeviceMenuAction = 'trust' | 'untrust' | 'sign-out';
 
 /**
  * The items of a device row's menu, in order. A device that holds a trusted copy of the key can
  * always be taken off it, whatever its kind: the server keeps a copy for any device on the Kemlock
- * API, Amethystora Vault included. Trust is for devices that speak that API (a Kemlock app, or one
- * the server saw use it); an app that only speaks the Bitwarden API gets Sign out alone. A trusted
+ * API, Amethystora Vault included. Trust is for a Kemlock app, or a device the server saw use the
+ * Kemlock API; any other gets Sign out alone. A trusted
  * copy of the key is wrapped by a key only its device holds, so this browser can start trusting
  * itself but no other device: one that is not trusted still lists Trust this device, which the
  * screen shows off with the reason, because only that app can turn it on.
@@ -117,10 +97,9 @@ export function deviceMenu(device: {
   trusted: boolean;
   current: boolean;
   lastKemlockUseAt?: string | null | undefined;
-  lastBitwardenUseAt?: string | null | undefined;
 }): DeviceMenuAction[] {
   if (device.trusted) return ['untrust', 'sign-out'];
-  return isKemlockApp(device.kind) || deviceApis(device).includes('kemlock') ? ['trust', 'sign-out'] : ['sign-out'];
+  return isKemlockApp(device.kind) || device.lastKemlockUseAt ? ['trust', 'sign-out'] : ['sign-out'];
 }
 
 /** The message that names what kind of app a device is, for the devices list. */
@@ -138,8 +117,6 @@ export function deviceKindLabelId(kind: DeviceKind): MessageId {
       return 'devices.kind.kemlockCli';
     case 'amethystora':
       return 'devices.kind.amethystora';
-    case 'bitwarden':
-      return 'devices.kind.bitwarden';
     default:
       return 'devices.kind.other';
   }

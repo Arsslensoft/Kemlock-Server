@@ -49,7 +49,7 @@ test('account security, spaces and devices & apps', async ({ page }) => {
   const problems = watchForCspProblems(page);
 
   // Devices: a request the server lists with its one-time key (stubbed: a real request needs a
-  // second device to ask) and a device list (stubbed: for a Bitwarden app the test can't run). The
+  // second device to ask) and a device list (stubbed: a second app can't be run here). The
   // words shown are the ones this test works out from the key, never the server's.
   const key = Buffer.alloc(1600, 9);
   await page.route('**/kem/v1/devices/approvals', (route) =>
@@ -81,11 +81,11 @@ test('account security, spaces and devices & apps', async ({ page }) => {
         devices: [
           {
             id: '50000000-0000-4000-8000-0000000000aa',
-            name: 'Bitwarden extension in Firefox',
-            kind: 'bitwarden',
+            name: 'Amethystora Vault on a laptop',
+            kind: 'amethystora',
             createdAt: new Date(Date.now() - 86_400_000).toISOString(),
             lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(),
-            lastBitwardenUseAt: new Date(Date.now() - 3_600_000).toISOString(),
+            lastKemlockUseAt: new Date(Date.now() - 3_600_000).toISOString(),
             current: false,
             trusted: false,
           },
@@ -131,7 +131,7 @@ test('account security, spaces and devices & apps', async ({ page }) => {
   await chooseFromAccountMenu(page, 'Devices & apps');
   await expect(page.getByRole('heading', { name: 'Devices & apps', level: 1 })).toBeVisible();
   await expect(page.getByText('This browser', { exact: true })).toBeVisible();
-  await expect(page.getByText('Bitwarden extension in Firefox')).toBeVisible();
+  await expect(page.getByText('Amethystora Vault on a laptop')).toBeVisible();
   await expect(page.getByText('Firefox on Linux is asking to sign in as you')).toBeVisible();
   await expect(page.getByText(phraseOf(key), { exact: true })).toBeVisible();
   await expect(page.getByText('words from the server that must never show')).toHaveCount(0);

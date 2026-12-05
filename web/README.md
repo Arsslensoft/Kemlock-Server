@@ -111,7 +111,7 @@ forms for every kind (logins, notes, one-time codes, backup codes, cards, identi
 keys, certificates and contacts), the Trash, Sends, spaces, import and export, duplicates, health,
 devices and approvals, account security (an authenticator app, passkeys, security keys,
 an emailed code, the recovery code, the Recovery Kit, emergency contacts) and the admin console (users and
-invitations, event log, settings, SSO, migration, federation).
+invitations, event log, settings, SSO, federation).
 
 The Send list marks an item Send with its item's kind and icon: each text Send's payload is opened in the page
 with its link key and only the kind is kept.
@@ -132,7 +132,7 @@ Not built, or not working yet:
   not settings: `DOMAIN` is checked against sign-in proofs and `DATA_FOLDER` holds the store, so
   neither can change while the server runs. Setup only records the address, and Settings shows it
   beside the one in use and warns when they differ. The last setup screen lists both to copy into
-  the server's environment. Bitwarden's push relay (`PUSH_*`) is set in Settings, not in setup.
+  the server's environment.
 - Where each vault lives (`src/api/placement.ts`): `GET /kem/v1/placement` is served from the
   federation state. A single server answers 404 and the failover banner and storage page show
   nothing. A server is named by the host of its address, and every peer's status is `unknown`,

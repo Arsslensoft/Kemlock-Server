@@ -44,7 +44,7 @@ describe('readCustomFields', () => {
     expect(values).toEqual(['true', 'false', 'false', 'false']);
   });
 
-  it('takes the numbers Bitwarden uses for the kind, and any other kind as text', () => {
+  it('takes the numbers the item format uses for the kind, and any other kind as text', () => {
     const kinds = readCustomFields({
       fields: [
         { name: 'a', value: 'x', kind: 1 },

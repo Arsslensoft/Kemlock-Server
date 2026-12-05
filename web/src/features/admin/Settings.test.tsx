@@ -301,7 +301,6 @@ describe('the hint under each switch', () => {
     setting({ key: 'signups_allowed', group: 'signups', kind: 'bool', value: 'false' }),
     setting({ key: 'signups_verify', group: 'signups', kind: 'bool', value: 'true' }),
     setting({ key: 'invitations_allowed', group: 'signups', kind: 'bool', value: 'true' }),
-    setting({ key: 'push_enabled', group: 'push', kind: 'bool', value: 'false' }),
     setting({ key: 'kemlock_push_relay', group: 'push', kind: 'bool', value: 'false' }),
   ];
 
@@ -348,15 +347,6 @@ describe('the hint under each switch', () => {
     expect(relay).toHaveAccessibleDescription(/only an optional fallback for iPhones on a server with no Apple key/);
     expect(relay).toHaveAccessibleDescription(/never an item or an email/);
     expect(relay).toHaveAccessibleDescription(/to leave the relay, use Turn off on the Overview's Push card/);
-  });
-
-  it("says what Bitwarden's relay is sent: ids and the kind of change, never contents", () => {
-    view({ settings: SWITCHES });
-    const relay = screen.getByRole('switch', { name: "Use Bitwarden's push relay" });
-    expect(relay).toHaveAccessibleDescription(
-      /user, device and item ids and the kind of change, never an item's contents/,
-    );
-    expect(relay).toHaveAccessibleDescription(/Kemlock's apps are woken by this server itself/);
   });
 
   it('keeps the environment note after it when the environment sets the switch', () => {

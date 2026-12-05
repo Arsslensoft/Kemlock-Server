@@ -4,7 +4,7 @@ import { chooseFromAccountMenu, signInAsAdmin } from './signin';
 
 // Devices & apps after a real sign-in: the Connect dialog (the server's own address, copied for
 // real), and trust in the table: the shield and its tooltip, and each row's menu. The device list
-// is stubbed, because a phone and a Bitwarden app can't be made here; the key-copy calls of this
+// is stubbed, because a phone and a second app can't be made here; the key-copy calls of this
 // browser are the real server's.
 //
 // The file is named so that it runs after the numbered journeys, which make the admin it uses.
@@ -22,7 +22,7 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   const config = (await (await page.request.get('/kem/v1/config')).json()) as { domain: string };
   expect(config.domain).toMatch(/^https?:\/\//);
 
-  // Other devices: a trusted Kemlock app, one that is not trusted, and the two Bitwarden-API apps.
+  // Other devices: a trusted Kemlock app, one that is not trusted, and two apps that never used the Kemlock API.
   let phoneTrusted = true;
   const untrusted: string[] = [];
   await page.route('**/kem/v1/devices', (route) => {
@@ -59,17 +59,15 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
             kind: 'amethystora',
             createdAt: ago(30 * DAY),
             lastSeenAt: ago(360_000),
-            lastBitwardenUseAt: ago(360_000),
             current: false,
             trusted: false,
           },
           {
             id: '50000000-0000-4000-8000-0000000000a4',
             name: 'Build server',
-            kind: 'bitwarden',
+            kind: 'other',
             createdAt: ago(30 * DAY),
             lastSeenAt: ago(3 * DAY),
-            lastBitwardenUseAt: ago(3 * DAY),
             current: false,
             trusted: false,
           },
@@ -96,14 +94,13 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   await expect(header.getByRole('button')).toHaveText(['Connect', 'Sign out everyone else']);
   await expect(page.getByText(config.domain, { exact: true })).toHaveCount(0);
 
-  // Connect: the real configured address and Copy, then the three steps stacked.
+  // Connect: the real configured address and Copy, then the two steps stacked.
   await page.getByRole('button', { name: 'Connect an app or device' }).click();
   const connect = page.getByRole('dialog', { name: 'Connect an app or device' });
   await expect(connect.getByText(config.domain, { exact: true })).toBeVisible();
   await expect(connect.locator('.stack-steps > p')).toHaveText([
     'Kemlock: Settings, Sync, Kemlock Server, then sign in.',
     'Amethystora Vault: the Sync page, with this address as the server.',
-    'Bitwarden apps: choose a self-hosted server and paste this address.',
   ]);
   await expectAccessible(page);
   await connect.getByRole('button', { name: 'Copy the address' }).click();
@@ -125,7 +122,7 @@ test('Devices & apps: Connect, and trust in the table', async ({ page, context }
   await expect(phone.getByRole('tooltip')).toBeHidden();
   await expectAccessible(page);
 
-  // Rows' menus: Trust is for Kemlock apps only, and a Bitwarden-API app has Sign out alone, with no
+  // Rows' menus: Trust is for Kemlock apps only, and an app that never used the Kemlock API has Sign out alone, with no
   // note. Another Kemlock app that is not trusted lists Trust this device off, with the reason.
   await page.getByRole('button', { name: "Actions for Sam's iPhone 16" }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['Stop trusting', 'Sign out']);

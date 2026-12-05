@@ -107,7 +107,6 @@ export function AboutView({ config }: { config: AboutConfig | undefined }) {
           {t('about.loading')}
         </p>
       )}
-      <p className="hint">{t('about.notAffiliated')}</p>
       <BackLink />
     </AuthPage>
   );

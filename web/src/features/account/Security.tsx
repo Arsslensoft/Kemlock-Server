@@ -15,7 +15,6 @@ import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
 import { sharingCrypto } from '@/sharing/crypto';
 import type { EmergencyConfirmState } from './EmergencyCard';
 import { bundleIsGranteesOwn, confirmEmergencyContact } from './emergencyModel';
-import { useApiKey } from './useApiKey';
 import { useDeleteAccount } from './useDeleteAccount';
 import { useRecoveryKit } from './useRecoveryKit';
 import { useRotateKeys } from './useRotateKeys';
@@ -66,7 +65,6 @@ export default function Security() {
   const stepsKnown = methods !== undefined;
   const hasSecondStep = (methods?.length ?? 0) > 0;
   const rotation = useRotateKeys(email, hasSecondStep);
-  const apiKey = useApiKey(secondStepOn);
   const signedWrites = useSignedWrites(email, hasSecondStep);
   const navigate = useNavigate();
   const deleteAccount = useDeleteAccount(email, hasSecondStep, () => void navigate({ to: '/sign-in' }));
@@ -119,7 +117,6 @@ export default function Security() {
           secondSteps.props.busy ||
           recoveryKit.props.busy ||
           rotation.props.busy ||
-          apiKey.props.busy ||
           deleteAccount.props.busy ||
           signedWrites.props.busy
         }
@@ -139,14 +136,12 @@ export default function Security() {
           secondSteps.error ??
           recoveryKit.error ??
           rotation.error ??
-          apiKey.error ??
           signedWrites.error ??
           deleteAccount.error
         }
         secondSteps={{ ...secondSteps.props, busy: secondSteps.props.busy || !stepsKnown }}
         recoveryKit={recoveryKit.props}
         rotateKeys={{ ...rotation.props, busy: rotation.props.busy || !stepsKnown }}
-        apiKey={apiKey.props}
         signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
         deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown }}
         totpError={totpRun.error}

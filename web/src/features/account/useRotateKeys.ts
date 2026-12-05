@@ -37,7 +37,6 @@ function describeRotation(error: unknown): Described {
   if (error instanceof RotationPasswordError) return { id: 'profile.error.wrong' };
   if (error instanceof RotationBlockedError) {
     if (error.reason === 'spaces') return { id: 'security.rotate.blocked.spaces' };
-    if (error.reason === 'compatible') return { id: 'security.rotate.blocked.compatible' };
     if (error.reason === 'federated') return { id: 'security.rotate.blocked.federated' };
     return { id: 'security.rotate.error.items' };
   }
@@ -87,13 +86,11 @@ export function useRotateKeys(email: string, twoStep: boolean) {
 
   const planError = plan.error instanceof ApiError ? plan.error : undefined;
   const blocked: RotateKeysProps['blocked'] =
-    planError?.slug === 'compatible-account'
-      ? 'compatible'
-      : planError?.slug === 'rotation-federated'
-        ? 'federated'
-        : (plan.data?.spaces ?? 0) > 0
-          ? 'spaces'
-          : null;
+    planError?.slug === 'rotation-federated'
+      ? 'federated'
+      : (plan.data?.spaces ?? 0) > 0
+        ? 'spaces'
+        : null;
   const impact: RotateImpact | undefined = plan.data
     ? {
         contacts: contacts.data ?? [],

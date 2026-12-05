@@ -89,9 +89,9 @@ describe('approval requests', () => {
 });
 
 describe('device helpers', () => {
-  it('tell Kemlock apps from the Bitwarden-API ones', () => {
+  it('tell Kemlock apps from the others', () => {
     expect(isKemlockApp('kemlock-ios')).toBe(true);
-    expect(isKemlockApp('bitwarden')).toBe(false);
+    expect(isKemlockApp('other')).toBe(false);
     expect(isKemlockApp('amethystora')).toBe(false);
     expect(isKemlockApp('kemlock-browser')).toBe(true);
   });
@@ -112,13 +112,13 @@ describe('device helpers', () => {
     expect(deviceMenu({ kind: 'kemlock-ios', trusted: true, current: false })).toEqual(['untrust', 'sign-out']);
     expect(deviceMenu({ kind: 'kemlock-android', trusted: false, current: false })).toEqual(['trust', 'sign-out']);
     expect(deviceMenu({ kind: 'kemlock-browser', trusted: false, current: false })).toEqual(['trust', 'sign-out']);
-    // Amethystora and Bitwarden that never used the Kemlock API: Sign out alone while not trusted.
-    for (const kind of ['amethystora', 'bitwarden', 'other'] as const) {
+    // Amethystora and any other app that never used the Kemlock API: Sign out alone while not trusted.
+    for (const kind of ['amethystora', 'other'] as const) {
       expect(deviceMenu({ kind, trusted: false, current: false })).toEqual(['sign-out']);
     }
     // A trusted device of any kind can be taken off: the server keeps a copy for any device on the
     // Kemlock API.
-    for (const kind of ['amethystora', 'bitwarden', 'other'] as const) {
+    for (const kind of ['amethystora', 'other'] as const) {
       expect(deviceMenu({ kind, trusted: true, current: false })).toEqual(['untrust', 'sign-out']);
     }
     // An app the server saw use the Kemlock API lists Trust this device, whatever its kind.
@@ -383,23 +383,13 @@ describe('DevicesView', () => {
     expect(screen.getByRole('button', { name: 'Approve Firefox on Linux' })).toBeDisabled();
   });
 
-  it('lists other devices with their API and their last sync', () => {
-    view({
-      others: [
-        device({
-          id: 'd1',
-          name: 'Bitwarden extension in Firefox',
-          kind: 'bitwarden',
-          lastBitwardenUseAt: '2026-11-22T09:01:00Z',
-        }),
-      ],
-    });
-    const row = screen.getByText('Bitwarden extension in Firefox').closest('.row') as HTMLElement;
-    expect(within(row).getByText('Bitwarden API')).toBeInTheDocument();
+  it('lists other devices with their last sync', () => {
+    view({ others: [device({ id: 'd1', name: 'Build server', kind: 'other' })] });
+    const row = screen.getByText('Build server').closest('.row') as HTMLElement;
     expect(within(row).getByText('Last sync 1 hour ago')).toBeInTheDocument();
   });
 
-  it('names the APIs a device used, not the ones its kind suggests', () => {
+  it('colours the tile of a device the server saw use the Kemlock API, not by its kind', () => {
     view({
       others: [
         device({
@@ -408,27 +398,12 @@ describe('DevicesView', () => {
           kind: 'amethystora',
           lastKemlockUseAt: '2026-11-22T09:01:00Z',
         }),
-        device({
-          id: 'a2',
-          name: 'Amethystora on both',
-          kind: 'amethystora',
-          lastKemlockUseAt: '2026-11-22T09:01:00Z',
-          lastBitwardenUseAt: '2026-11-22T09:02:00Z',
-        }),
         device({ id: 'a3', name: 'Amethystora, older server', kind: 'amethystora' }),
       ],
     });
     const kemlock = screen.getByText('Amethystora on Kemlock').closest('.row') as HTMLElement;
-    expect(within(kemlock).getByText('Kemlock API')).toBeInTheDocument();
-    expect(within(kemlock).queryByText('Bitwarden API')).toBeNull();
-    const both = screen.getByText('Amethystora on both').closest('.row') as HTMLElement;
-    expect(within(both).getByText('Kemlock API')).toBeInTheDocument();
-    expect(within(both).getByText('Bitwarden API')).toBeInTheDocument();
     const older = screen.getByText('Amethystora, older server').closest('.row') as HTMLElement;
-    expect(within(older).getByText('Bitwarden API')).toBeInTheDocument();
-    // The tile is Kemlock-coloured for a device on the Kemlock API, not for its kind.
     expect(kemlock.querySelector('.tile')).not.toHaveClass('faint');
-    expect(both.querySelector('.tile')).not.toHaveClass('faint');
     expect(older.querySelector('.tile')).toHaveClass('faint');
   });
 
@@ -505,7 +480,6 @@ describe('the Connect dialog', () => {
     expect(steps).toEqual([
       'Kemlock: Settings, Sync, Kemlock Server, then sign in.',
       'Amethystora Vault: the Sync page, with this address as the server.',
-      'Bitwarden apps: choose a self-hosted server and paste this address.',
     ]);
   });
 
@@ -724,11 +698,11 @@ describe('trust in the table', () => {
     expect(document.querySelector('.menu-note')).toBeNull();
   });
 
-  it('offers Amethystora and Bitwarden rows Sign out alone, with no note', async () => {
+  it('offers Amethystora and other rows Sign out alone, with no note', async () => {
     const props = view({
       others: [
         device({ id: 'a1', name: 'Workstation', kind: 'amethystora' }),
-        device({ id: 'b1', name: 'Build server', kind: 'bitwarden' }),
+        device({ id: 'b1', name: 'Build server', kind: 'other' }),
       ],
     });
     const user = userEvent.setup();
@@ -762,7 +736,7 @@ describe('trust in the table', () => {
   });
 
   it('shows a shield only by a device that holds a copy, whatever its kind', () => {
-    view({ others: [device({ name: 'Build server', kind: 'bitwarden', trusted: false })] });
+    view({ others: [device({ name: 'Build server', kind: 'other', trusted: false })] });
     expect(screen.queryByRole('button', { name: 'Trusted device' })).toBeNull();
   });
 

@@ -8,16 +8,6 @@ import { SettingsView } from './Settings';
 import { groupsOf } from './settingsForm';
 
 const BASICS = [
-  setting({ key: 'push_enabled', group: 'push', kind: 'bool', default: 'false', value: 'false' }),
-  setting({ key: 'push_installation_id', group: 'push', kind: 'secret' }),
-  setting({
-    key: 'push_installation_key',
-    group: 'push',
-    kind: 'secret',
-    secretSet: true,
-    source: 'env',
-    readOnly: true,
-  }),
   setting({ key: 'kemlock_push_relay', group: 'push', kind: 'bool', default: 'false', value: 'false' }),
   setting({
     key: 'backup_schedule',
@@ -30,6 +20,17 @@ const BASICS = [
   setting({ key: 'backup_destination', group: 'backups', kind: 'text', maxLength: 200, default: '', value: '' }),
 ];
 
+const MAIL_PASSWORD_FROM_ENV = setting({
+  key: 'smtp_password',
+  group: 'smtp',
+  kind: 'secret',
+  secretSet: true,
+  source: 'env',
+  readOnly: true,
+  env: 'SMTP_PASSWORD',
+});
+const MAIL_PASSWORD = setting({ key: 'smtp_password', group: 'smtp', kind: 'secret' });
+
 const ADDRESS: ServerAddress = {
   domain: 'https://vault.example.org',
   recordedDomain: 'https://vault.example.org',
@@ -37,9 +38,9 @@ const ADDRESS: ServerAddress = {
   dataFolder: '/data',
 };
 
-function view(address?: ServerAddress) {
+function view(address?: ServerAddress, settings = BASICS) {
   const onSave = vi.fn();
-  renderWithIntl(<SettingsView settings={BASICS} onSave={onSave} address={address} />);
+  renderWithIntl(<SettingsView settings={settings} onSave={onSave} address={address} />);
   return { onSave };
 }
 
@@ -49,23 +50,27 @@ describe('push and backups in Settings', () => {
     expect(groupsOf([...BASICS, later]).map((g) => g.group)).toEqual(['smtp', 'push', 'backups']);
   });
 
-  it('shows a card for each, and says what the environment sets without letting it be edited', () => {
+  it('shows a card for each', () => {
     view();
     expect(screen.getByRole('heading', { name: 'Push' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Backups' })).toBeInTheDocument();
-    const key = screen.getByLabelText('Bitwarden installation key');
+  });
+
+  it('says what the environment sets without letting a secret be edited', () => {
+    view(undefined, [...BASICS, MAIL_PASSWORD_FROM_ENV]);
+    const key = screen.getByLabelText('SMTP password');
     expect(key).toBeDisabled();
     expect(key).toHaveValue('');
-    expect(screen.getByText(/Set by PUSH_INSTALLATION_KEY/)).toBeInTheDocument();
+    expect(screen.getByText(/Set by SMTP_PASSWORD/)).toBeInTheDocument();
   });
 
   it('saves a secret only when one is typed, with its own card', async () => {
-    const { onSave } = view();
+    const { onSave } = view(undefined, [...BASICS, MAIL_PASSWORD]);
     const user = userEvent.setup();
-    const push = screen.getByRole('region', { name: 'Push' });
-    await user.type(within(push).getByLabelText('Bitwarden installation id'), 'abc-123');
-    await user.click(within(push).getByRole('button', { name: /^Save/ }));
-    expect(onSave).toHaveBeenCalledWith({ push_installation_id: 'abc-123' }, 'push');
+    const mail = screen.getByRole('region', { name: 'Email' });
+    await user.type(within(mail).getByLabelText('SMTP password'), 'hunter2');
+    await user.click(within(mail).getByRole('button', { name: /^Save/ }));
+    expect(onSave).toHaveBeenCalledWith({ smtp_password: 'hunter2' }, 'smtp');
   });
 
   it('saves the backup schedule with its own card', async () => {

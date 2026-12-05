@@ -36,8 +36,8 @@ import { parseBundle, uuidBytes } from '@/sharing/bundle';
 
 /** The page can't rotate this account. */
 export class RotationBlockedError extends Error {
-  readonly reason: 'spaces' | 'compatible' | 'federated' | 'unsupported-items';
-  constructor(reason: 'spaces' | 'compatible' | 'federated' | 'unsupported-items') {
+  readonly reason: 'spaces' | 'federated' | 'unsupported-items';
+  constructor(reason: 'spaces' | 'federated' | 'unsupported-items') {
     super(`Keys can't be rotated here: ${reason}`);
     this.name = 'RotationBlockedError';
     this.reason = reason;

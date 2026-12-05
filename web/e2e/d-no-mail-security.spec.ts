@@ -43,11 +43,6 @@ test('security on a server without mail', async ({ page }) => {
   await recoveryForm.getByRole('button', { name: 'Show the code' }).click();
   await expect(page.getByTestId('recovery-code').locator('code')).toHaveText(/^[a-z0-9 ]{20,}$/i, { timeout: 60_000 });
 
-  // An account made through Kemlock's own sign-in has no Bitwarden record, so no API key: the card
-  // says so instead of offering one.
-  const apiCard = page.locator('section.card', { has: page.getByRole('heading', { name: 'API key' }) });
-  await expect(apiCard.getByText(/signs in only through Kemlock/)).toBeVisible();
-
   // The authenticator app goes on again, as the first second step, with no proof asked.
   await app.getByRole('button', { name: 'Set up' }).click();
   const typedKey = await page.locator('.scan .cmd code').innerText({ timeout: 60_000 });

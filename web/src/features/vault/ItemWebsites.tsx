@@ -184,8 +184,8 @@ export function WebsitesView({
             <dl className="defs">
               <dt>{t('sites.apps.kemlock')}</dt>
               <dd>{t('sites.apps.kemlockBody')}</dd>
-              <dt>{t('sites.apps.bitwarden')}</dt>
-              <dd>{t('sites.apps.bitwardenBody')}</dd>
+              <dt>{t('sites.apps.amethystora')}</dt>
+              <dd>{t('sites.apps.amethystoraBody')}</dd>
               <dt>{t('sites.apps.older')}</dt>
               <dd>{t('sites.apps.olderBody')}</dd>
               <dt>{t('sites.apps.server')}</dt>
