@@ -145,7 +145,6 @@ export const SETTINGS: AdminSetting[] = [
   setting({ key: 'signups_allowed', group: 'signups', kind: 'bool', default: 'false', value: 'false' }),
   setting({ key: 'signups_domains_whitelist', group: 'signups', kind: 'domains', value: 'example.co', source: 'saved' }),
   setting({ key: 'max_file_size_mib', group: 'files', kind: 'int', min: 1, max: 5120, default: '100', value: '250', source: 'env', readOnly: true, env: 'KEMLOCK_MAX_FILE_SIZE_MIB' }),
-  setting({ key: 'trash_days', group: 'trash', kind: 'int', min: 1, max: 365, default: '30', value: '30' }),
   setting({ key: 'event_log_days', group: 'retention', kind: 'int', min: 90, max: 2557, default: '365', value: '365' }),
   setting({ key: 'rate_sign_in_per_minute', group: 'rate-limits', kind: 'int', min: 1, max: 1000, default: '10', value: '10' }),
   setting({ key: 'security_contact', group: 'security', kind: 'text', maxLength: 254, default: '', value: '' }),

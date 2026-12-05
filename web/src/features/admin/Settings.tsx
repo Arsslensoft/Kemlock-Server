@@ -23,7 +23,6 @@ const GROUP_TITLES: Record<string, MessageId> = {
   backups: 'admin.settings.group.backups',
   signups: 'admin.settings.group.signups',
   files: 'admin.settings.group.files',
-  trash: 'admin.settings.group.trash',
   retention: 'admin.settings.group.retention',
   'rate-limits': 'admin.settings.group.rateLimits',
   security: 'admin.settings.group.security',
@@ -53,7 +52,6 @@ const LABELS: Record<string, MessageId> = {
   space_attachment_limit_kib: 'admin.settings.key.space_attachment_limit_kib',
   send_file_limit_kib: 'admin.settings.key.send_file_limit_kib',
   max_file_size_mib: 'admin.settings.key.max_file_size_mib',
-  trash_days: 'admin.settings.key.trash_days',
   event_log_days: 'admin.settings.key.event_log_days',
   sign_in_log_days: 'admin.settings.key.sign_in_log_days',
   email_log_days: 'admin.settings.key.email_log_days',
@@ -85,7 +83,6 @@ const CHOICE_LABELS: Record<string, Record<string, MessageId>> = {
   space_chain_external_changes: {
     queue: 'admin.settings.choice.space_chain_external_changes.queue',
     refuse: 'admin.settings.choice.space_chain_external_changes.refuse',
-    unchained: 'admin.settings.choice.space_chain_external_changes.unchained',
   },
   federation_promotion: {
     hold: 'admin.settings.choice.federation_promotion.hold',

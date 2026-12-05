@@ -25,7 +25,6 @@ describe('the settings form', () => {
       'smtp',
       'signups',
       'files',
-      'trash',
       'retention',
       'rate-limits',
       'security',
@@ -96,7 +95,7 @@ describe('the settings form', () => {
 describe('SettingsView', () => {
   it('shows a card for every group', () => {
     view();
-    for (const name of ['Email', 'Who can make an account', 'Files', 'Trash', 'Log retention', 'Rate limits', 'Security']) {
+    for (const name of ['Email', 'Who can make an account', 'Files', 'Log retention', 'Rate limits', 'Security']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     }
   });
@@ -120,7 +119,7 @@ describe('SettingsView', () => {
       key: 'space_chain_external_changes',
       group: 'security',
       kind: 'choice',
-      choices: ['queue', 'refuse', 'unchained'],
+      choices: ['queue', 'refuse'],
       value: 'queue',
     });
     view({ settings: [chained] });
@@ -128,7 +127,6 @@ describe('SettingsView', () => {
     expect(select.getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Keep for an Owner or Admin to sign',
       'Refuse them',
-      'Refuse them, and hide chained spaces from those apps',
     ]);
   });
 
@@ -194,7 +192,7 @@ describe('SettingsView', () => {
   });
 
   it('says which group was saved', () => {
-    view({ savedGroup: 'trash' });
+    view({ savedGroup: 'retention' });
     expect(screen.getAllByText('Saved.')).toHaveLength(1);
   });
 
@@ -270,15 +268,15 @@ describe('saving one group', () => {
     const host = screen.getByDisplayValue('smtp.example.org');
     await user.clear(host);
     await user.type(host, 'mail.example.org');
-    // The server answers with the trash group saved: its data changes, the smtp group's does not.
-    const after = SETTINGS.map((s) => (s.key === 'trash_days' ? { ...s, value: '45' } : s));
+    // The server answers with the retention group saved: its data changes, the smtp group's does not.
+    const after = SETTINGS.map((s) => (s.key === 'event_log_days' ? { ...s, value: '400' } : s));
     rerender(
       <I18nProvider>
         <SettingsView settings={after} onSave={vi.fn()} />
       </I18nProvider>,
     );
     expect(screen.getByDisplayValue('mail.example.org')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('45')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('400')).toBeInTheDocument();
   });
 
   it('starts the group over when the server sends it back unchanged, as after a secret is replaced', async () => {
