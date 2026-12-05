@@ -26,7 +26,7 @@
 //!   `collection_keys.sealed`, `space_recovery_boxes.sealed`, `sends.sealed_key` and
 //!   `passkeys.prf_wrapped_key`.
 //! - **Hashes**: `refresh_tokens`, `admin_invites.token_hash`, `email_changes.token_hash`,
-//!   `email_confirmations.token_hash`
+//!   `email_confirmations.token_hash`, `report_email_proofs.email_mac` (a keyed hash)
 //!   and `sends.password_hash`.
 //! - **Plain**: `push_tokens.token` and `webauthn_challenges.state` (a short-lived ceremony state)
 //!   are not sealed, so the archive's own encryption is all that protects them.
@@ -44,10 +44,10 @@ use crate::tables::{
     device_key_copies, devices, duplicate_dismissals, email_changes, email_confirmations,
     emergency_access, events, federation, federation_insight, federation_keys, federation_logs,
     federation_wiring, item_tags, items, opaque_epochs, passkeys, pending_erasures, policies,
-    push_tokens, recovery_kits, refresh_tokens, revoked_families, rotation_previous_keys,
-    rotation_staged_items, second_step_attempts, sends, server_meta, settings, sign_in_log,
-    signed_manifests, signed_writes, step_up_attempts, sync_horizon, two_factor,
-    two_factor_recovery, users, webauthn_challenges,
+    push_tokens, recovery_kits, refresh_tokens, report_email_proofs, revoked_families,
+    rotation_previous_keys, rotation_staged_items, second_step_attempts, sends, server_meta,
+    settings, sign_in_log, signed_manifests, signed_writes, step_up_attempts, sync_horizon,
+    two_factor, two_factor_recovery, users, webauthn_challenges,
 };
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;
@@ -184,6 +184,7 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         step_up_attempts::Entity,
         passkeys::Entity,
         recovery_kits::Entity,
+        report_email_proofs::Entity,
         rotation_staged_items::Entity,
         rotation_previous_keys::Entity,
         email_changes::Entity,
