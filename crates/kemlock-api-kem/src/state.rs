@@ -13,6 +13,7 @@ use kemlock_app::ports::{
     Totp, TwoFactorRepo, UserRepo,
 };
 use kemlock_app::privacy::PrivacyLog;
+use kemlock_app::reports::{ACCOUNT_LOOKUPS_PER_DAY, SERVER_LOOKUPS_PER_MINUTE};
 use kemlock_app::second_step_guard::SecondStepGuard;
 use kemlock_app::spaces::{PutSpaceBatch, PutSpaceItem};
 use kemlock_app::sso::{
@@ -191,6 +192,13 @@ pub struct Limits {
     /// this slows one account harvesting which emails have accounts; inviting by email makes the
     /// answer part of the product (see `lookup_account`). An invitation takes a lookup or two.
     pub lookup: Limiter,
+    /// Breached-account lookups per account: 20 a day (`reports::ACCOUNT_LOOKUPS_PER_DAY`). Each
+    /// one sends an email address to Have I Been Pwned with the operator's key.
+    pub breach_account: Limiter,
+    /// Breached-account lookups of the whole server, under one key: 10 a minute
+    /// (`reports::SERVER_LOOKUPS_PER_MINUTE`), so no number of accounts can drive the operator's
+    /// key over its limit.
+    pub breach_server: Limiter,
 }
 
 impl Default for Limits {
@@ -210,6 +218,8 @@ impl Default for Limits {
             device_proof: Limiter::new(240, 60),
             email_change: Limiter::new(3, 3600),
             lookup: Limiter::new(10, 600),
+            breach_account: Limiter::new(ACCOUNT_LOOKUPS_PER_DAY, 86_400),
+            breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),
         }
     }
 }
