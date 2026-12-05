@@ -477,6 +477,8 @@ export function goneOn(item: VaultItem): Date | null {
 export interface SaveInput {
   /** The item being edited; absent for a new one. */
   existing?: VaultItem;
+  /** The id of a new item whose id is not random (the account's report settings); ignored for an edit. */
+  id?: string;
   kind: string;
   /** `user:<uuid>` for a new item, or `space:<uuid>` to make it in a space; an edit keeps its owner. */
   owner: string;
@@ -503,7 +505,7 @@ export async function saveItem(
   input: SaveInput,
 ): Promise<VaultItem> {
   const { existing } = input;
-  const id = existing?.id ?? (deps.newId ?? (() => globalThis.crypto.randomUUID()))();
+  const id = existing?.id ?? input.id ?? (deps.newId ?? (() => globalThis.crypto.randomUUID()))();
   const revision = existing ? existing.revision + 1 : 1;
   const owner = existing?.owner ?? input.owner;
   const now = deps.now?.() ?? new Date();

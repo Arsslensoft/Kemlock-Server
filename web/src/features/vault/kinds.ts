@@ -78,6 +78,17 @@ const KIND_ICONS: Record<KnownKind, IconName> = {
   'pgp-key': 'pgpKey',
 };
 
+/**
+ * Kinds that hold the account's own data, not items a person keeps: the report settings
+ * (`settings`, docs/security-reports.md section 7). They are read and merged like any other item and
+ * never listed, counted, filtered or exported.
+ */
+export const HIDDEN_KINDS: readonly string[] = ['settings'];
+
+export function isHiddenKind(kind: string): boolean {
+  return HIDDEN_KINDS.includes(kind);
+}
+
 export function isKnownKind(kind: string): kind is KnownKind {
   return (KIND_ORDER as readonly string[]).includes(kind);
 }

@@ -13,6 +13,7 @@ import { onForget } from '@/app/forget';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
+import { isHiddenKind } from './kinds';
 import { type KindCounts, countByKind } from './listFilters';
 import { vaultFilterStore } from './vaultFilter';
 import { canWriteItem } from './writeAccess';
@@ -138,8 +139,11 @@ export function useVault() {
   const query = useQuery(vaultQuery);
   const all = query.data;
   return useMemo(() => {
-    const items = all ?? [];
+    // The report settings item is the account's own data: never listed, counted or linked to.
+    const items = (all ?? []).filter((item) => !isHiddenKind(item.kind));
     return {
+      /** The account's report settings item, when it has one (features/reports/settings.ts). */
+      settings: (all ?? []).find((item) => item.kind === 'settings'),
       /** Every item that was opened, in the Trash or not: what a link is resolved against. */
       all: items,
       active: items.filter((item) => !isTrashed(item)),
@@ -253,7 +257,15 @@ export function useVaultActions() {
     onSuccess: publish,
     onError: afterFailure,
   });
-  return { save, trash, restore, remove, empty, link, move };
+  // Several items in one batch, all or none (a dismissal on every member of a reuse group).
+  const saveMany = useMutation({
+    mutationFn: async (inputs: SaveInput[]) => {
+      for (let i = 0; i < inputs.length; i += 500) await saveBatch(deps, vaultStore, inputs.slice(i, i + 500));
+    },
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { save, saveMany, trash, restore, remove, empty, link, move };
 }
 
 /** Stable text fields for a form: only strings the form owns. */

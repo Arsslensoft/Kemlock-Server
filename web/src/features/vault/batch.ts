@@ -31,7 +31,7 @@ export async function saveBatch(
   const writes: Array<{ expectedRevision: number | null; item: ItemDto }> = [];
   for (const input of inputs) {
     const { existing } = input;
-    const id = existing?.id ?? newId();
+    const id = existing?.id ?? input.id ?? newId();
     const revision = existing ? existing.revision + 1 : 1;
     const owner = existing?.owner ?? input.owner;
     const data = sealedData(existing, id, input.fields, now);
