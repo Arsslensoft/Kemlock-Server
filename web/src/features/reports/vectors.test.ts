@@ -2,7 +2,6 @@
 // `vectors/phase1/`, see fixtures/README.md). Every case gives an input and the result expected; the
 // numbers inside `detail` (the log10 of the guesses) are compared within 0.01.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { report } from './engine';
 import { estimate } from './testing';
@@ -18,6 +17,8 @@ interface Case {
 }
 
 const files = import.meta.glob<{ default: unknown }>('./vectors/phase1/*.json', { eager: true });
+// The same files as text, for their hashes (import.meta.url is not a file path in the test runner).
+const raw = import.meta.glob<string>('./vectors/phase1/*.json', { query: '?raw', import: 'default', eager: true });
 
 function casesOf(file: unknown): Case[] {
   if (Array.isArray(file)) return file as Case[];
@@ -60,8 +61,9 @@ describe('engine vectors of kemlock-core (phase 1)', () => {
   it('are the files of the pinned core commit', () => {
     expect(Object.keys(files).map((path) => path.split('/').pop()).sort()).toEqual(Object.keys(SHA256).sort());
     for (const [file, sha] of Object.entries(SHA256)) {
-      const bytes = readFileSync(new URL(`./vectors/phase1/${file}`, import.meta.url));
-      expect(createHash('sha256').update(bytes).digest('hex'), file).toBe(sha);
+      const text = raw[`./vectors/phase1/${file}`];
+      expect(text, file).toBeTypeOf('string');
+      expect(createHash('sha256').update(text ?? '', 'utf8').digest('hex'), file).toBe(sha);
     }
   });
 

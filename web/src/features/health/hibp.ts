@@ -80,7 +80,7 @@ export async function pwnedCounts(
   for (const prefix of prefixes) {
     answers.set(prefix, await range(prefix, deps));
     done += 1;
-    onProgress?.(done, prefixes.size);
+    onProgress?.(done, prefixes.length);
   }
   const out = new Map<string, number>();
   for (const [password, hash] of hashes) {

@@ -61,7 +61,16 @@ describe('settings', () => {
     expect(settingsBody(mergeSettings(b, a))).toEqual(settingsBody(merged));
 
     const x = changeSettings(defaultSettings(id), { leakCheck: true, listRefresh: true, oldPasswordDays: 90 }, 100);
-    const y = changeSettings(defaultSettings(id), { leakCheck: true, listRefresh: false, oldPasswordDays: 30 }, 100);
+    // A setting that goes back to its default value is still a change: it has to carry the stamp, so y is written out.
+    const y = readSettings(
+      {
+        id,
+        leakCheck: { value: true, changedAt: 100 },
+        listRefresh: { value: false, changedAt: 100 },
+        oldPasswordDays: { value: 30, changedAt: 100 },
+      },
+      id,
+    );
     const tie = mergeSettings(x, y);
     expect(tie.leakCheck.value).toBe(true);
     expect(tie.listRefresh.value).toBe(false);

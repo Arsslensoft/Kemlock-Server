@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { bigEnough, loadBundled, parseBreaches, parseSites, refreshed } from './data';
 
@@ -10,11 +9,15 @@ const SHA256 = {
   'passkeys.json': 'c639a5b7e66ab533e2d2f2beec96d09b60678db278f357243cc5b10e53e5379a',
 };
 
+// The files are read as text through Vite (their import.meta.url is not a file path in the test runner).
+const raw = import.meta.glob<string>('./data/*.json', { query: '?raw', import: 'default', eager: true });
+
 describe('the bundled lists', () => {
   it('are the files of the pinned core commit', () => {
     for (const [file, sha] of Object.entries(SHA256)) {
-      const bytes = readFileSync(new URL(`./data/${file}`, import.meta.url));
-      expect(createHash('sha256').update(bytes).digest('hex'), file).toBe(sha);
+      const text = raw[`./data/${file}`];
+      expect(text, file).toBeTypeOf('string');
+      expect(createHash('sha256').update(text ?? '', 'utf8').digest('hex'), file).toBe(sha);
     }
   });
 

@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { type Mock, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
-import type { ReportsConfigDto } from '@/api/reports';
+import type { AccountBreachDto, ReportsConfigDto } from '@/api/reports';
 import { renderWithIntl } from '@/test/render';
 import { BreachByEmail } from './BreachByEmail';
 
@@ -14,12 +14,16 @@ function config(over: Partial<ReportsConfigDto['breachedAccount']> = {}): Report
 }
 
 function setup(cfg: ReportsConfigDto, api: Partial<Parameters<typeof BreachByEmail>[0]['api']> = {}, vaultEmails: string[] = []) {
+  const breachedAccount = (api.breachedAccount ?? vi.fn(async () => ({ breaches: [breach] }))) as Mock<
+    (email: string) => Promise<{ breaches: AccountBreachDto[] }>
+  >;
   const http = {
     config: vi.fn(async () => cfg),
-    breachedAccount: vi.fn(async () => ({ breaches: [breach] })),
+    breachedAccount,
     startEmailProof: vi.fn(async () => undefined),
     finishEmailProof: vi.fn(async () => undefined),
-    ...api,
+    ...(api.startEmailProof ? { startEmailProof: api.startEmailProof } : {}),
+    ...(api.finishEmailProof ? { finishEmailProof: api.finishEmailProof } : {}),
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithIntl(
