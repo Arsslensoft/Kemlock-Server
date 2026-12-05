@@ -126,30 +126,6 @@ const confirmEmail = createRoute({
   component: lazyRouteComponent(() => import('@/features/account/ConfirmEmail')),
 });
 
-/**
- * The links Bitwarden's mails carry: an invitation is accepted on a button press and a sign-up is
- * finished on the token in the link, so they are public, as `/confirm-email` is. Bitwarden writes
- * them with the route in the hash (`/#/accept-organization/?…`); `main.tsx` moves that into the path
- * first and keeps the values in the fragment, which the page reads once and removes from the address.
- */
-const accept = {
-  organization: createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/accept-organization',
-    component: lazyRouteComponent(() => import('@/features/invitations/AcceptOrganization')),
-  }),
-  emergency: createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/accept-emergency',
-    component: lazyRouteComponent(() => import('@/features/invitations/AcceptEmergency')),
-  }),
-  signup: createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/finish-signup',
-    component: lazyRouteComponent(() => import('@/features/invitations/FinishSignup')),
-  }),
-};
-
 // ---- First-run setup ----------------------------------------------------------------------
 
 /** Steps after the admin account exists need that admin signed in with the vault open. */
@@ -408,11 +384,6 @@ const adminSso = createRoute({
   path: '/admin/sso',
   component: lazyRouteComponent(() => import('@/features/admin/Sso')),
 });
-const adminMigrate = createRoute({
-  getParentRoute: () => adminLayout,
-  path: '/admin/migrate',
-  component: lazyRouteComponent(() => import('@/features/admin/Migrate')),
-});
 const adminFederation = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/federation',
@@ -438,9 +409,6 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   about,
   confirmEmail,
-  accept.organization,
-  accept.emergency,
-  accept.signup,
   setupCode,
   setupAdmin,
   setupTwoStep,
@@ -477,7 +445,6 @@ const routeTree = rootRoute.addChildren([
     adminSettings,
     adminFields,
     adminSso,
-    adminMigrate,
     adminFederation,
     adminPair,
     adminPeerSecurity,

@@ -14,7 +14,7 @@ import type { Api } from './client';
 export interface MasterPasswordPolicyDto {
   /** The fewest characters (1 to 128). */
   minLength?: number | null;
-  /** Bitwarden's complexity score, 0 to 4. */
+  /** The complexity score, 0 to 4. */
   minComplexity?: number | null;
   requireUpper: boolean;
   requireLower: boolean;

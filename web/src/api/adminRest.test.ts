@@ -3,8 +3,8 @@ import { type AdminTransport, createAdminApi, isCopyFromAnotherServer } from './
 import { ApiError } from './errors';
 import type { FeatureCall } from './client';
 
-// The admin calls added with the passkey step-up, the push relay, account erasure and the
-// migration's running and done states (crates/kemlock-api-admin).
+// The admin calls added with the passkey step-up, the push relay and account erasure
+// (crates/kemlock-api-admin).
 function transport(answers: Record<string, unknown>) {
   const calls: FeatureCall[] = [];
   const answer = async (call: FeatureCall) => {
@@ -71,28 +71,6 @@ describe('the push relay', () => {
   });
 });
 
-describe('the migration status', () => {
-  it('reads the running stage and the done report as the server says them', async () => {
-    const running = {
-      state: 'running',
-      source: '/srv/vw',
-      plan: '1 user',
-      error: null,
-      at: 10,
-      startedBy: 'u0',
-      stage: 'writing items',
-      report: null,
-      finishedAt: null,
-      applies: true,
-    };
-    const done = { ...running, state: 'done', stage: null, report: '1 user written', finishedAt: 20 };
-    const { admin } = transport({ [`GET ${BASE}/migration`]: running });
-    expect(await admin.migration()).toMatchObject({ state: 'running', stage: 'writing items' });
-    const finished = transport({ [`GET ${BASE}/migration`]: done });
-    expect(await finished.admin.migration()).toMatchObject({ state: 'done', report: '1 user written', finishedAt: 20 });
-  });
-});
-
 describe('the custom fields', () => {
   it('reads the fields and the switch as the server sends them', async () => {
     const answer = {
@@ -135,19 +113,6 @@ describe('the custom fields', () => {
       method: 'PUT',
       path: `${BASE}/custom-fields/allow-own`,
       body: { allow: false },
-      headers: { 'Step-Up-Token': 'tok' },
-    });
-  });
-});
-
-describe('the Bitwarden invitation link', () => {
-  it('reads the link of one member with the step-up token', async () => {
-    const answer = { link: 'https://vault.example.org/#/accept-organization/?token=t', expiresAt: 1_800_000_000 };
-    const { admin, calls } = transport({ [`GET ${BASE}/spaces/s1/members/u1/invite-link`]: answer });
-    expect(await admin.spaceInviteLink('s1', 'u1', 'tok')).toEqual(answer);
-    expect(calls[0]).toMatchObject({
-      method: 'GET',
-      path: `${BASE}/spaces/s1/members/u1/invite-link`,
       headers: { 'Step-Up-Token': 'tok' },
     });
   });

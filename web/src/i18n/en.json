@@ -231,7 +231,7 @@
   "setup.done.openAdmin": "Go to the admin console",
 
   "signIn.title": "Sign in",
-  "signIn.lede": "One account for the web vault, Kemlock, Amethystora Vault and Bitwarden apps.",
+  "signIn.lede": "One account for the web vault, Kemlock and Amethystora Vault.",
   "signIn.or": "or",
   "signIn.ssoNamed": "Sign in with {provider}",
   "signIn.passkey": "Sign in with a passkey",
@@ -274,7 +274,6 @@
   "sso.back": "Back to sign in",
   "signIn.footer": "Your master password unlocks your vault in this browser. The server never receives it.",
   "signIn.opening": "Opening your vault",
-  "legal.notAffiliated": "Not affiliated with Bitwarden Inc. or Vaultwarden. Bitwarden is a trademark of Bitwarden Inc.",
 
   "password.title": "Master password",
   "password.notYou": "Not you?",
@@ -470,10 +469,8 @@
   "admin.nav.server": "Server",
   "admin.nav.settings": "Settings",
   "admin.nav.federation": "Federation",
-  "admin.nav.data": "Data",
   "admin.sso": "Sign-in & SSO",
   "admin.federation": "Federation",
-  "admin.migrate": "Move from Vaultwarden",
   "admin.openVault": "My Vault",
   "admin.overview": "Overview",
   "admin.overview.lede": "Kemlock Server {version}",

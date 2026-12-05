@@ -68,7 +68,7 @@ describe('StorageView', () => {
       ...PLACEMENT,
       apps: [
         { name: 'Kemlock on iPhone 16', server: 'VPS', since: '2026-11-22T09:07:00Z' },
-        { name: 'Bitwarden extension', server: 'Home server', localCopy: true, address: 'nas.example.org' },
+        { name: 'Amethystora Vault', server: 'Home server', localCopy: true, address: 'nas.example.org' },
       ],
     };
     await renderInRouter(<StorageView placement={placement} onCancelPending={vi.fn()} />);

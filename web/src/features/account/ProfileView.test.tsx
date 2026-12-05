@@ -15,7 +15,6 @@ function view(over: Partial<ProfileViewProps> = {}, profile: Partial<ProfileDto>
       name: 'Sam Rivera',
       sso: false,
       hasPassword: true,
-      compatible: false,
       pendingEmail: null,
       twoStep: false,
       mail: true,
@@ -150,17 +149,6 @@ describe('an account an identity provider owns', () => {
     await userEvent.setup().type(screen.getByLabelText('Name'), 'x');
     expect(screen.getByLabelText('Name')).toHaveValue('Sam Rivera');
     expect(props.actions.saveIdentity).not.toHaveBeenCalled();
-  });
-});
-
-describe('an account shared with Bitwarden apps', () => {
-  it('can rename itself but not change its address or its password here', () => {
-    view({}, { compatible: true });
-    expect(screen.getByLabelText('Name')).not.toHaveAttribute('readonly');
-    expect(screen.getByLabelText('Email')).toHaveAttribute('readonly');
-    expect(screen.getByText(/shared with Bitwarden apps, which hold its address/)).toBeInTheDocument();
-    expect(within(password()).queryByLabelText('New master password')).toBeNull();
-    expect(within(password()).getByText(/which hold its master password/)).toBeInTheDocument();
   });
 });
 

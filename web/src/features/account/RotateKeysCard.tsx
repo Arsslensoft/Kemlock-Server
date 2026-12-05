@@ -45,8 +45,8 @@ export interface RotateDone {
 export interface RotateKeysProps {
   /** undefined while loading */
   impact: RotateImpact | undefined;
-  /** The account is in a space or shared with Bitwarden apps: the page does not rotate it. */
-  blocked: 'spaces' | 'compatible' | 'federated' | null;
+  /** The account is in a space or on a federated server: the page does not rotate it. */
+  blocked: 'spaces' | 'federated' | null;
   twoStep: boolean;
   keyProof?: KeyProof | undefined;
   busy: boolean;

@@ -278,10 +278,6 @@ export function AdminShell() {
           <Link to="/admin/federation">
             <Item icon="globe">{t('admin.federation')}</Item>
           </Link>
-          <h2>{t('admin.nav.data')}</h2>
-          <Link to="/admin/migrate" activeOptions={{ exact: true }}>
-            <Item icon="move">{t('admin.migrate')}</Item>
-          </Link>
         </nav>
         <main id="main" className="page" tabIndex={-1}>
           <Outlet />

@@ -46,7 +46,6 @@ jobs:
             notify
             federation
             api
-            bitwarden
             admin
             web
             import

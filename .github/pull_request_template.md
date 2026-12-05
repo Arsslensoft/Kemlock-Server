@@ -17,4 +17,4 @@
 
 ## Byte-format and compatibility impact
 
-<!-- Does this change anything in docs/crypto.md, docs/federation.md or an answer of the Bitwarden API? If so, what, and how do existing vaults and clients keep working? Otherwise write "none". -->
+<!-- Does this change anything in docs/crypto.md, docs/federation.md or an answer of the Kemlock API? If so, what, and how do existing vaults and clients keep working? Otherwise write "none". -->

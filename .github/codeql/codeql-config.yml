@@ -18,9 +18,7 @@ paths-ignore:
   - crates/kemlock-crypto/src/vectors/**
   - crates/kemlock-crypto/src/backend/tests.rs
   - test-vectors/**
-  # Tooling that only runs against a test server: the Vaultwarden contract suite and the load
-  # generator.
-  - crates/kemlock-contract-tests/**
+  # Tooling that only runs against a test server: the load generator.
   - crates/kemlock-loadgen/**
   # Browser journeys and the proxy's test client.
   - web/e2e/**

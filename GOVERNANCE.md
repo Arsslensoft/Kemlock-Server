@@ -20,10 +20,9 @@ grow. It is short because the project is small; it will change as the project do
   the licence) is raised in an issue or a discussion first. The lead maintainer decides after
   discussion, and records the decision in the design's Decisions table or in `docs/`.
 - We aim for consensus. When there is none, the lead maintainer decides and says why.
-- Two things are not decided by a vote or by a pull request: the Bitwarden API answers as
-  Vaultwarden does, and the byte formats in [docs/crypto.md](docs/crypto.md) stay stable, because
-  other people's vaults depend on them. Changes to either need the lead maintainer's explicit
-  approval, and for the formats, a migration path.
+- One thing is not decided by a vote or by a pull request: the byte formats in
+  [docs/crypto.md](docs/crypto.md) stay stable, because other people's vaults depend on them.
+  Changes to them need the lead maintainer's explicit approval and a migration path.
 - Security reports are handled privately by the maintainers, under [SECURITY.md](SECURITY.md), not
   in public discussion.
 - The licence is AGPL-3.0, and contributions come under it with a DCO sign-off. Relicensing would

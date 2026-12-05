@@ -168,7 +168,7 @@ test('the failover banner names the replica, and "Where your vault is stored" li
     ],
     apps: [
       { name: 'This browser', server: 'VPS' },
-      { name: 'Bitwarden extension', server: 'Home server', localCopy: true, address: 'nas.example.org' },
+      { name: 'Amethystora Vault', server: 'Home server', localCopy: true, address: 'nas.example.org' },
     ],
   };
   let cancelled = false;
@@ -239,7 +239,7 @@ test('Import & export: a Bitwarden JSON file is read, previewed and imported', a
 
   // A synthetic export (2 logins, 1 secure note, 1 folder) goes through the real import worker.
   await page.getByLabel(/Drop a file here/).setInputFiles(fileURLToPath(new URL('./fixtures/bitwarden-export.json', import.meta.url)));
-  await expect(page.getByText(/bitwarden-export\.json · read as Bitwarden or Vaultwarden/)).toBeVisible();
+  await expect(page.getByText(/bitwarden-export\.json · read as Bitwarden/)).toBeVisible();
   await page.getByRole('button', { name: 'Read the file' }).click();
   await expect(page.getByRole('status').filter({ hasText: '3 items are ready to import.' })).toBeVisible();
 

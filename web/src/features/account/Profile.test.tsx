@@ -44,7 +44,6 @@ const PROFILE: ProfileDto = {
   name: 'Sam Rivera',
   sso: false,
   hasPassword: true,
-  compatible: false,
   pendingEmail: null,
   twoStep: false,
   mail: true,
@@ -289,14 +288,5 @@ describe('changing the master password', () => {
     await userEvent.setup().click(region.getByRole('button', { name: 'Email me a code' }));
     expect(steps.proofRequest).toHaveBeenCalledOnce();
     expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('says why a Bitwarden-shared account is refused', async () => {
-    model.changePassword.mockRejectedValue(
-      new ApiError(403, { type: 'urn:kemlock:problem:compatible-account', title: 'x', status: 403 } as never),
-    );
-    open();
-    await submit(userEvent.setup());
-    expect(await screen.findByText('This account is shared with Bitwarden apps. Change this in a Bitwarden app or the Bitwarden CLI.')).toBeInTheDocument();
   });
 });

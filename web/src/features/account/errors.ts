@@ -33,8 +33,6 @@ export function describeAccountError(error: unknown): Described {
       // Profile: the name, the master password and the address.
       case 'sso-managed':
         return { id: 'profile.error.sso' };
-      case 'compatible-account':
-        return { id: 'profile.error.compatible' };
       case 'no-password':
         return { id: 'profile.error.noPassword' };
       case 'mail-off':

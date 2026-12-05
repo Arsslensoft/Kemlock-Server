@@ -7,7 +7,6 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import '@/styles/account.css';
-import { ApiKeyCard, type ApiKeyProps } from './ApiKeyCard';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
 import { EmergencyCard, type EmergencyCardProps } from './EmergencyCard';
 import { groupSecret } from './emergencyModel';
@@ -53,8 +52,6 @@ export interface SecurityViewProps {
   recoveryKit?: RecoveryKitProps | undefined;
   /** Rotating the root key: a new one, and everything it protects moved under it. */
   rotateKeys?: RotateKeysProps | undefined;
-  /** The personal API key for the Bitwarden CLI: show, copy, replace. */
-  apiKey?: ApiKeyProps | undefined;
   /** Signed writes only for the account's own vault: turn on, turn off with the password. */
   signedWrites?: SignedWritesProps | undefined;
   /** The danger zone: delete the account. */
@@ -82,7 +79,6 @@ export function SecurityView({
   secondSteps,
   recoveryKit,
   rotateKeys,
-  apiKey,
   signedWrites,
   deleteAccount,
 }: SecurityViewProps) {
@@ -315,7 +311,6 @@ export function SecurityView({
         <div className="acct-col">
           <EmergencyCard {...emergency} />
 
-          {apiKey ? <ApiKeyCard {...apiKey} /> : null}
           {signedWrites ? <SignedWritesCard {...signedWrites} /> : null}
           {deleteAccount ? <DeleteAccountCard {...deleteAccount} /> : null}
         </div>

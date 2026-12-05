@@ -76,7 +76,7 @@ the other devices can only take one away.
   deleted and its session goes on (204; 404 for a device of another account; recorded as
   `device.untrust`). Any device of the account may ask, as any may sign another out.
 - `DELETE /kem/v1/devices/key-copy` is the same for the signed-in device itself, as before.
-- Trust is for Kemlock apps only. Amethystora Vault and Bitwarden apps hold no copy, and the web
-  vault offers them Sign out alone.
+- Trust is for Kemlock apps only. Amethystora Vault holds no copy, and the web
+  vault offers it Sign out alone.
 - The web vault lists Trust this device in the menu of a Kemlock app that is not trusted yet, but
   off, with the note "Only that device can turn this on: open Kemlock on it."

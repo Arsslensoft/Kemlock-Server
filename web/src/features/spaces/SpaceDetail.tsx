@@ -1,12 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import { createInviteLinkApi } from '@/api/inviteLink';
 // The manifest keeper plugs into the space deps here: what a key replacement writes is listed in
 // the space's signed manifest.
 import '@/manifest/instance';
 import type { MemberViewDto, OffboardedDto } from '@/api/spaces';
-import { api as http } from '@/app/services';
 import { decodeB64 } from '@/lib/b64url';
 import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
 import { vaultCrypto } from '@/crypto-port';
@@ -48,8 +46,6 @@ import {
 } from './model';
 import { type ConfirmState, SpaceDetailView } from './SpaceDetailView';
 import { MemberNotVerified } from './verify';
-
-const inviteLinks = createInviteLinkApi(http);
 
 /** A member whose keys weren't sealed to gets words of their own; everything else the account screens'. */
 function describeSpaceError(error: unknown): Described {
@@ -256,8 +252,6 @@ export default function SpaceDetail() {
               })
             : Promise.resolve(false),
         restore: (user) => void change(() => api.restore(spaceId, user)),
-        // The link of an invitation to a Bitwarden organization; the server refuses any other space.
-        inviteLink: async (user) => (await inviteLinks.get(spaceId, user)).link,
         remove: (user) =>
           detail
             ? change(() => offboardMember(spaceDeps, detail, user, 'remove')).then((outcome) => {

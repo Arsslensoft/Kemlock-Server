@@ -50,14 +50,13 @@ The latest release gets security fixes. Until 1.0, that is the only one.
 
 ## What counts
 
-In scope: the server and the web vault it serves, the Kemlock API (`/kem/v1`), the Bitwarden API
-as the server answers it, the admin console API, federation between servers, the release
-artefacts (images, binaries, their signatures and SBOMs), and our CI.
+In scope: the server and the web vault it serves, the Kemlock API (`/kem/v1`), the admin console
+API, federation between servers, the release artefacts (images, binaries, their signatures and
+SBOMs), and our CI.
 
 Out of scope: findings that need a modified client or a device the attacker already controls and
 has unlocked; a missing hardening header that has no effect; reports from automated scanners with
-no demonstration; the Bitwarden API's use of RSA-2048 OAEP-SHA1 for sharing, which compatibility
-with Bitwarden clients requires and the design records; and problems in a dependency that don't
+no demonstration; and problems in a dependency that don't
 affect Kemlock Server (report those upstream).
 
 How we look for flaws ourselves: `cargo-deny`, `cargo-audit` and `cargo-vet` on every change,

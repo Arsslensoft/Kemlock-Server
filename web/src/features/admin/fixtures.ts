@@ -9,7 +9,6 @@ import type {
   AdminUser,
   FederationOverview,
   KeyMismatch,
-  MigrationStatus,
   PairingSession,
   Peer,
   PeerSecurity,
@@ -27,7 +26,6 @@ export function user(patch: Partial<AdminUser> = {}): AdminUser {
     email: 'jordan@example.co',
     name: 'Jordan Lee',
     role: 'user',
-    mode: 'kemlock-only',
     createdAt: NOW - 90 * 86_400,
     disabledAt: null,
     devices: 2,
@@ -41,7 +39,7 @@ export function user(patch: Partial<AdminUser> = {}): AdminUser {
 export const USERS: AdminUser[] = [
   user({ id: 'u0', email: 'sam@example.co', name: 'Sam Rivera', role: 'admin', devices: 4 }),
   user(),
-  user({ id: 'u2', email: 'riley@example.net', name: 'Riley Moss', mode: 'compatible', twoStep: false }),
+  user({ id: 'u2', email: 'riley@example.net', name: 'Riley Moss', twoStep: false }),
   user({ id: 'u3', email: 'ana@example.co', name: null, disabledAt: NOW - 86_400, devices: 0, lastSeenAt: null }),
 ];
 
@@ -69,8 +67,6 @@ export const SPACES: AdminSpace[] = [
     owners: [{ userId: 'u0', email: 'sam@example.co' }],
     liveItems: 100,
     keysPendingSince: null,
-    bitwardenOrganization: true,
-    bitwardenInvitations: [{ userId: 'u1', email: 'jordan@example.co' }],
   },
   {
     id: 's2bbbbbbbb',
@@ -80,8 +76,6 @@ export const SPACES: AdminSpace[] = [
     owners: [{ userId: 'u2', email: 'riley@example.net' }],
     liveItems: 17,
     keysPendingSince: NOW - 3_600,
-    bitwardenOrganization: false,
-    bitwardenInvitations: [],
   },
 ];
 
@@ -151,28 +145,11 @@ export const SETTINGS: AdminSetting[] = [
   setting({ key: 'signups_allowed', group: 'signups', kind: 'bool', default: 'false', value: 'false' }),
   setting({ key: 'signups_domains_whitelist', group: 'signups', kind: 'domains', value: 'example.co', source: 'saved' }),
   setting({ key: 'max_file_size_mib', group: 'files', kind: 'int', min: 1, max: 5120, default: '100', value: '250', source: 'env', readOnly: true, env: 'KEMLOCK_MAX_FILE_SIZE_MIB' }),
-  setting({ key: 'trash_days', group: 'trash', kind: 'int', min: 1, max: 365, default: '30', value: '30' }),
   setting({ key: 'event_log_days', group: 'retention', kind: 'int', min: 90, max: 2557, default: '365', value: '365' }),
   setting({ key: 'rate_sign_in_per_minute', group: 'rate-limits', kind: 'int', min: 1, max: 1000, default: '10', value: '10' }),
   setting({ key: 'security_contact', group: 'security', kind: 'text', maxLength: 254, default: '', value: '' }),
   setting({ key: 'security_encryption', group: 'security', kind: 'text', maxLength: 254, default: '', value: '' }),
 ];
-
-export function migration(patch: Partial<MigrationStatus> = {}): MigrationStatus {
-  return {
-    state: 'idle',
-    source: null,
-    plan: null,
-    error: null,
-    at: null,
-    startedBy: null,
-    stage: null,
-    report: null,
-    finishedAt: null,
-    applies: true,
-    ...patch,
-  };
-}
 
 export const SELF = {
   serverId: '01010101010101010101010101010101',

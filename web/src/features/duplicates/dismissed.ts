@@ -1,7 +1,7 @@
 // "Not duplicates": the groups a person said are not duplicates, remembered in this browser only.
 //
 // Decision: not in the vault. A vault item of a made-up kind would show up as an "other" row in
-// every Kemlock, Bitwarden and Amethystora app, and no other app would read it as a dismissal. So
+// every Kemlock and Amethystora app, and no other app would read it as a dismissal. So
 // the dismissed groups are a set of item ids (never a value) in localStorage. Another browser asks
 // again. The canvas's "on every app" is a later step that needs a kind every app agrees on.
 

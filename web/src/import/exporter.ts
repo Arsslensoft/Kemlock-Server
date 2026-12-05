@@ -1,6 +1,6 @@
 // Export: which items go in, the CSV written here, and the file handed to the browser.
 //
-// CSV uses Bitwarden's CSV columns, which every password manager can import, and only holds
+// CSV uses the columns most password managers can import, and only holds
 // logins and notes (the other kinds have no column). A value is quoted when it needs it. Another
 // member of a space can name an item or write a note, and a spreadsheet reads a cell that starts
 // with `=`, `+`, `-` or `@` as a formula, so, unless the person turns the option off ("Protect

@@ -25,7 +25,6 @@ describe('the settings form', () => {
       'smtp',
       'signups',
       'files',
-      'trash',
       'retention',
       'rate-limits',
       'security',
@@ -96,7 +95,7 @@ describe('the settings form', () => {
 describe('SettingsView', () => {
   it('shows a card for every group', () => {
     view();
-    for (const name of ['Email', 'Who can make an account', 'Files', 'Trash', 'Log retention', 'Rate limits', 'Security']) {
+    for (const name of ['Email', 'Who can make an account', 'Files', 'Log retention', 'Rate limits', 'Security']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     }
   });
@@ -120,7 +119,7 @@ describe('SettingsView', () => {
       key: 'space_chain_external_changes',
       group: 'security',
       kind: 'choice',
-      choices: ['queue', 'refuse', 'unchained'],
+      choices: ['queue', 'refuse'],
       value: 'queue',
     });
     view({ settings: [chained] });
@@ -128,7 +127,6 @@ describe('SettingsView', () => {
     expect(select.getAllByRole('option').map((option) => option.textContent)).toEqual([
       'Keep for an Owner or Admin to sign',
       'Refuse them',
-      'Refuse them, and hide chained spaces from those apps',
     ]);
   });
 
@@ -194,7 +192,7 @@ describe('SettingsView', () => {
   });
 
   it('says which group was saved', () => {
-    view({ savedGroup: 'trash' });
+    view({ savedGroup: 'retention' });
     expect(screen.getAllByText('Saved.')).toHaveLength(1);
   });
 
@@ -270,15 +268,15 @@ describe('saving one group', () => {
     const host = screen.getByDisplayValue('smtp.example.org');
     await user.clear(host);
     await user.type(host, 'mail.example.org');
-    // The server answers with the trash group saved: its data changes, the smtp group's does not.
-    const after = SETTINGS.map((s) => (s.key === 'trash_days' ? { ...s, value: '45' } : s));
+    // The server answers with the retention group saved: its data changes, the smtp group's does not.
+    const after = SETTINGS.map((s) => (s.key === 'event_log_days' ? { ...s, value: '400' } : s));
     rerender(
       <I18nProvider>
         <SettingsView settings={after} onSave={vi.fn()} />
       </I18nProvider>,
     );
     expect(screen.getByDisplayValue('mail.example.org')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('45')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('400')).toBeInTheDocument();
   });
 
   it('starts the group over when the server sends it back unchanged, as after a secret is replaced', async () => {
@@ -301,7 +299,6 @@ describe('the hint under each switch', () => {
     setting({ key: 'signups_allowed', group: 'signups', kind: 'bool', value: 'false' }),
     setting({ key: 'signups_verify', group: 'signups', kind: 'bool', value: 'true' }),
     setting({ key: 'invitations_allowed', group: 'signups', kind: 'bool', value: 'true' }),
-    setting({ key: 'push_enabled', group: 'push', kind: 'bool', value: 'false' }),
     setting({ key: 'kemlock_push_relay', group: 'push', kind: 'bool', value: 'false' }),
   ];
 
@@ -348,15 +345,6 @@ describe('the hint under each switch', () => {
     expect(relay).toHaveAccessibleDescription(/only an optional fallback for iPhones on a server with no Apple key/);
     expect(relay).toHaveAccessibleDescription(/never an item or an email/);
     expect(relay).toHaveAccessibleDescription(/to leave the relay, use Turn off on the Overview's Push card/);
-  });
-
-  it("says what Bitwarden's relay is sent: ids and the kind of change, never contents", () => {
-    view({ settings: SWITCHES });
-    const relay = screen.getByRole('switch', { name: "Use Bitwarden's push relay" });
-    expect(relay).toHaveAccessibleDescription(
-      /user, device and item ids and the kind of change, never an item's contents/,
-    );
-    expect(relay).toHaveAccessibleDescription(/Kemlock's apps are woken by this server itself/);
   });
 
   it('keeps the environment note after it when the environment sets the switch', () => {

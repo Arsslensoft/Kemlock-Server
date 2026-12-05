@@ -95,7 +95,6 @@ export type DeviceKind =
   | 'kemlock-browser'
   | 'kemlock-cli'
   | 'amethystora'
-  | 'bitwarden'
   | 'other';
 
 export interface DeviceDto {
