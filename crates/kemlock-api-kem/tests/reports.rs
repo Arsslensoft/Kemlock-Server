@@ -244,7 +244,8 @@ fn rig(mail: bool) -> Rig {
 impl Rig {
     /// Changes the admin's settings.
     fn set(&self, change: impl FnOnce(&mut ReportsSettings)) {
-        change(&mut self.config.0.lock().expect("the lock"));
+        let mut settings = self.config.0.lock().expect("the lock");
+        change(&mut *settings);
     }
 
     /// The lookup on, with a key.
