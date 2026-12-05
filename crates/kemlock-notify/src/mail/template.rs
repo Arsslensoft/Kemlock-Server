@@ -12,8 +12,9 @@ use kemlock_app::emergency::{EmergencyEvent, EmergencyNotice};
 use kemlock_app::notices::{
     EmailChangeNotice, EmailChangeRequestedNotice, EmailChangedNotice, EmailTakenNotice,
     EmergencyContactRekeyedNotice, InvitationNotice, KeysRotatedNotice, Notice,
-    PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice, SignupVerifyNotice,
-    TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
+    PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice,
+    ReportsEmailProofNotice, SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice,
+    TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
 use kemlock_domain::unlock::EmergencyKind;
@@ -415,6 +416,22 @@ fn protected_action(notice: &ProtectedActionNotice, brand: &Branding) -> Rendere
     )
 }
 
+fn reports_email_proof(notice: &ReportsEmailProofNotice, brand: &Branding) -> Rendered {
+    let lead = format!("Your verification code is {}", plain(&notice.code));
+    let body = Body::new(&[
+        &lead,
+        "Enter it to confirm this address for the security reports, which can check whether it \
+         appears in known data breaches. It works for a few minutes. If you didn't ask for it, \
+         ignore this mail: nothing is looked up without the code.",
+    ]);
+    finish(
+        notice.to.as_str(),
+        format!("Your {} verification code", brand.app_name),
+        &body,
+        brand,
+    )
+}
+
 fn email_change(notice: &EmailChangeNotice, brand: &Branding) -> Rendered {
     // The token is base64url, so it needs no escaping in an address.
     let link = format!(
@@ -592,6 +609,7 @@ pub fn render(notice: &Notice, brand: &Branding) -> Rendered {
         Notice::Invitation(n) => invitation(n, brand),
         Notice::TwoStepCode(n) => two_step_code(n, brand),
         Notice::ProtectedAction(n) => protected_action(n, brand),
+        Notice::ReportsEmailProof(n) => reports_email_proof(n, brand),
         Notice::TwoStepRecovered(n) => two_step_recovered(n, brand),
         Notice::TwoStepChanged(n) => two_step_changed(n, brand),
         Notice::RecoveryCodeShown(n) => recovery_code_shown(n, brand),
@@ -810,6 +828,23 @@ mod tests {
         assert!(r.html.contains("730184"));
         assert!(!r.subject.contains("730184"));
         assert!(!format!("{r:?}").contains("730184"));
+    }
+
+    #[test]
+    fn a_reports_email_proof_mail_carries_the_code_in_the_body_only() {
+        let r = render(
+            &Notice::ReportsEmailProof(ReportsEmailProofNotice {
+                to: email(),
+                code: "518204".to_owned(),
+            }),
+            &brand(),
+        );
+        assert_eq!(r.to, "ada@example.com");
+        assert!(r.text.contains("Your verification code is 518204"));
+        assert!(r.text.contains("security reports"));
+        assert!(r.html.contains("518204"));
+        assert!(!r.subject.contains("518204"));
+        assert!(!format!("{r:?}").contains("518204"));
     }
 
     #[test]

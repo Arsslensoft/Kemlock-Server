@@ -11,7 +11,7 @@
 use super::TwoStep;
 use super::data::{open, same, sealed};
 use crate::error::AppError;
-use crate::notices::{Notice, ProtectedActionNotice};
+use crate::notices::{Notice, ProtectedActionNotice, ReportsEmailProofNotice};
 use crate::passkeys::{ChallengeKind, ChallengeRepo};
 use crate::platform::Platform;
 use crate::ports::{SecretSeal, StoreError, TwoFactorRepo};
@@ -21,6 +21,30 @@ use time::{Duration, OffsetDateTime};
 
 /// `SecretSeal` purpose of a protected action's state.
 pub(crate) const PURPOSE_PROTECTED: &str = "protected-action";
+
+/// `SecretSeal` purpose of the state of the code that proves the email of a security report lookup.
+pub(crate) const PURPOSE_REPORTS_EMAIL: &str = "reports-email-proof";
+
+/// Where one kind of mailed code keeps its state: the stored challenge it lives in and the purpose
+/// it is sealed under. Two kinds never share a slot, so a code mailed for one can't answer the
+/// other.
+#[derive(Clone, Copy)]
+struct CodeSlot {
+    kind: ChallengeKind,
+    purpose: &'static str,
+}
+
+/// The code of a protected action (showing the recovery code, changing a second step).
+const PROTECTED_SLOT: CodeSlot = CodeSlot {
+    kind: ChallengeKind::ProtectedAction,
+    purpose: PURPOSE_PROTECTED,
+};
+
+/// The code that proves the account's email before it may be looked up in a breach database.
+const REPORTS_SLOT: CodeSlot = CodeSlot {
+    kind: ChallengeKind::ReportsEmail,
+    purpose: PURPOSE_REPORTS_EMAIL,
+};
 
 /// How long a person must wait before another code is sent.
 pub const PROTECTED_REQUEST_DELAY_SECS: i64 = 30;
@@ -85,35 +109,37 @@ where
             + KEEP_AFTER_EXPIRY
     }
 
-    async fn protected_store(&self, user: UserId, data: &ProtectedData) -> Result<(), StoreError> {
+    async fn code_store(
+        &self,
+        slot: CodeSlot,
+        user: UserId,
+        data: &ProtectedData,
+    ) -> Result<(), StoreError> {
         self.challenges
             .put_challenge(
                 user,
-                ChallengeKind::ProtectedAction,
-                &sealed(&self.seal, PURPOSE_PROTECTED, data),
+                slot.kind,
+                &sealed(&self.seal, slot.purpose, data),
                 self.protected_keep_until(data.token_sent),
             )
             .await
     }
 
-    /// Mails a one-time code to the account's address, replacing any earlier code once 30 seconds
-    /// have passed since it was sent.
-    pub async fn protected_request(&self, user: &User) -> Result<(), ProtectedError> {
+    /// Makes and keeps a new code for `user` in `slot`, replacing any earlier code once 30 seconds
+    /// have passed since it was sent, and returns it for the caller to mail.
+    async fn code_issue(&self, slot: CodeSlot, user: UserId) -> Result<String, ProtectedError> {
         if !self.email_on() {
             return Err(ProtectedError::Disabled);
         }
         let now = self.env.now();
-        let earlier = self
-            .challenges
-            .take_challenge(user.id, ChallengeKind::ProtectedAction, now)
-            .await?;
+        let earlier = self.challenges.take_challenge(user, slot.kind, now).await?;
         if let Some(earlier) =
-            earlier.and_then(|s| open::<ProtectedData, _>(&self.seal, PURPOSE_PROTECTED, &s))
+            earlier.and_then(|s| open::<ProtectedData, _>(&self.seal, slot.purpose, &s))
         {
             let elapsed = now.unix_timestamp() - earlier.token_sent;
             if elapsed < PROTECTED_REQUEST_DELAY_SECS {
                 // Put back what was taken: the code before is still the one that works.
-                self.protected_store(user.id, &earlier).await?;
+                self.code_store(slot, user, &earlier).await?;
                 return Err(ProtectedError::Wait(PROTECTED_REQUEST_DELAY_SECS - elapsed));
             }
         }
@@ -123,9 +149,30 @@ where
             token_sent: now.unix_timestamp(),
             attempts: 0,
         };
-        self.protected_store(user.id, &data).await?;
+        self.code_store(slot, user, &data).await?;
+        Ok(code)
+    }
+
+    /// Mails a one-time code to the account's address, replacing any earlier code once 30 seconds
+    /// have passed since it was sent.
+    pub async fn protected_request(&self, user: &User) -> Result<(), ProtectedError> {
+        let code = self.code_issue(PROTECTED_SLOT, user.id).await?;
         self.notices
             .send(Notice::ProtectedAction(ProtectedActionNotice {
+                to: user.email.clone(),
+                code,
+            }))
+            .await;
+        Ok(())
+    }
+
+    /// [`TwoStep::protected_request`] for the code that proves the account's email before a
+    /// security report may look it up: its own slot, so it is not the code of a protected action,
+    /// and its own mail.
+    pub async fn reports_email_request(&self, user: &User) -> Result<(), ProtectedError> {
+        let code = self.code_issue(REPORTS_SLOT, user.id).await?;
+        self.notices
+            .send(Notice::ReportsEmailProof(ReportsEmailProofNotice {
                 to: user.email.clone(),
                 code,
             }))
@@ -143,15 +190,35 @@ where
         otp: &str,
         delete_if_valid: bool,
     ) -> Result<(), ProtectedError> {
+        self.code_validate(PROTECTED_SLOT, user, otp, delete_if_valid)
+            .await
+    }
+
+    /// Checks the code of [`TwoStep::reports_email_request`]. A right entry uses it up.
+    pub async fn reports_email_validate(
+        &self,
+        user: UserId,
+        code: &str,
+    ) -> Result<(), ProtectedError> {
+        self.code_validate(REPORTS_SLOT, user, code, true).await
+    }
+
+    async fn code_validate(
+        &self,
+        slot: CodeSlot,
+        user: UserId,
+        otp: &str,
+        delete_if_valid: bool,
+    ) -> Result<(), ProtectedError> {
         let now = self.env.now();
         let mut data = self
             .challenges
-            .take_challenge(user, ChallengeKind::ProtectedAction, now)
+            .take_challenge(user, slot.kind, now)
             .await?
-            .and_then(|s| open::<ProtectedData, _>(&self.seal, PURPOSE_PROTECTED, &s))
+            .and_then(|s| open::<ProtectedData, _>(&self.seal, slot.purpose, &s))
             .ok_or(ProtectedError::NotFound)?;
         if data.attempts >= u64::from(self.settings.email_attempts_limit) {
-            self.protected_store(user, &data).await?;
+            self.code_store(slot, user, &data).await?;
             return Err(ProtectedError::Expired);
         }
         // Past its time the code is gone (it was taken above).
@@ -160,11 +227,11 @@ where
         }
         if !same(&data.token, otp) {
             data.attempts = data.attempts.saturating_add(1);
-            self.protected_store(user, &data).await?;
+            self.code_store(slot, user, &data).await?;
             return Err(ProtectedError::Invalid);
         }
         if !delete_if_valid {
-            self.protected_store(user, &data).await?;
+            self.code_store(slot, user, &data).await?;
         }
         Ok(())
     }
