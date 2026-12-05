@@ -1,0 +1,24 @@
+[package]
+name = "kemlock-reports"
+description = "The outbound side of the security reports: the Have I Been Pwned lookup and the breach, 2FA and passkey lists"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kemlock-app.workspace = true
+kemlock-crypto = { workspace = true, features = ["aws-lc"] }
+# The outbound client: no redirects, a timeout and a body cap on every call (see `hibp` and `lists`).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+
+[lints]
+workspace = true

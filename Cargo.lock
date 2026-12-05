@@ -3717,6 +3717,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kemlock-reports"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "kemlock-app",
+ "kemlock-crypto",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "kemlock-server"
 version = "0.3.0"
 dependencies = [

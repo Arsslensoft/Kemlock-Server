@@ -76,6 +76,10 @@ notes = "A tool that never ships."
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
 
+[policy.kemlock-reports]
+criteria = "safe-to-deploy"
+dev-criteria = "safe-to-run"
+
 [policy.kemlock-server]
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
