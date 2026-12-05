@@ -5,8 +5,8 @@
 //!   key made from the PRF output and the server stores it ([`ManagePasskeys`]), never able to
 //!   open it. Without PRF the passkey only signs in, and a device or the password opens the vault.
 //!   An account has at most five. "Require SSO" blocks passkey sign-in for the members it binds.
-//! - A **security key** is a second step, Bitwarden's type 7 ([`SecurityKeys`]). Both APIs share the
-//!   stored keys and the ceremonies; [`SecurityKeyStep`] is the Kemlock API's second step.
+//! - A **security key** is a second step ([`SecurityKeys`]). [`SecurityKeyStep`] is the Kemlock API's
+//!   second step.
 //!
 //! The WebAuthn protocol itself is behind the [`WebAuthn`] port, which `kemlock-identity`
 //! implements. The ports for storage are in [`ports`].
@@ -25,8 +25,8 @@ pub use ports::{ChallengeKind, ChallengeRepo, PasskeyRepo, PasskeyStore};
 pub use proof::{AssertionProof, PROOF_TTL};
 pub use second_step::SecurityKeyStep;
 pub use security_keys::{
-    ImportedKey, KeyCredentials, KeyList, MAX_KEYS, PURPOSE_WEBAUTHN, SecurityKeyError,
-    SecurityKeyInfo, SecurityKeys, encode_key_list,
+    KeyCredentials, KeyList, MAX_KEYS, PURPOSE_WEBAUTHN, SecurityKeyError,
+    SecurityKeyInfo, SecurityKeys,
 };
 pub use sign_in::{
     PURPOSE_PASSKEY_CHALLENGE, PasskeyChallenge, PasskeySignIn, PasskeySignedIn, PasskeyVerifyInput,

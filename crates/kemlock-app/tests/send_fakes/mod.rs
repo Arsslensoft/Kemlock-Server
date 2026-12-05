@@ -2,7 +2,7 @@
 //! reach it with `#[path]`).
 //!
 //! `FakeSendBlobs` keeps to the contract of the real store, which `kemlock-blob` tests: a size cap,
-//! a `KMA1` magic check as bytes arrive for `begin`, and none for `begin_raw`.
+//! a `KMA1` magic check as bytes arrive for `begin`.
 #![allow(dead_code, unused_imports)]
 
 use bytes::Bytes;
@@ -11,7 +11,7 @@ use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUr
 use kemlock_app::policies::{PolicyRepo, StoredPolicies};
 use kemlock_app::ports::StoreError;
 use kemlock_app::quota::QuotaRefusal;
-use kemlock_app::sends::{SendBlobs, SendPolicies, SendRepo, SendRules};
+use kemlock_app::sends::{SendPolicies, SendRepo, SendRules};
 use kemlock_domain::policies::{PoliciesBySpace, SpacePolicies};
 use kemlock_domain::sends::{SendId, SendRecord};
 use kemlock_domain::{BlobId, SpaceId, UserId};
@@ -304,18 +304,6 @@ impl BlobStore for FakeSendBlobs {
 
     async fn presigned_download(&self, _blob: BlobId) -> Result<Option<PresignedUrl>, BlobError> {
         Ok(None)
-    }
-}
-
-impl SendBlobs for FakeSendBlobs {
-    async fn begin_raw(&self, blob: BlobId, max_size: u64) -> Result<FakeSendUpload, BlobError> {
-        Ok(FakeSendUpload {
-            blobs: self.clone(),
-            blob,
-            max: max_size,
-            kma1: false,
-            buffer: Vec::new(),
-        })
     }
 }
 

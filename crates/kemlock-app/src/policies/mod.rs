@@ -12,11 +12,7 @@
 //!   never sees a password; clients enforce them;
 //! - "Require SSO" is enforced at sign-in by `crate::sso::policy`, which reads the facts this
 //!   module's store provides ([`crate::sso::MembershipFacts`]).
-//!
-//! [`bitwarden`] maps a space's policies to Bitwarden's policy type numbers and JSON, and back, for
-//! the Bitwarden API.
 
-pub mod bitwarden;
 pub mod error;
 pub mod guard;
 pub mod ports;

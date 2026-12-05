@@ -120,10 +120,8 @@ pub struct ErasedRows {
     pub space_memberships: u64,
     /// Spaces the account was alone in, removed with their items.
     pub spaces_removed: u64,
-    /// Attachment files of the Kemlock API to delete.
+    /// Attachment files to delete.
     pub blobs: Vec<BlobId>,
-    /// Files of Bitwarden-API ciphers (`<cipher id>/<attachment id>`) to delete.
-    pub cipher_files: Vec<String>,
 }
 
 pub trait AccountEraser: Send + Sync {
@@ -187,19 +185,8 @@ impl SendEraser for NoSends {
 
 /// Deletes the files rows no longer name. A file already gone is not an error.
 pub trait ErasureFiles: Send + Sync {
-    /// An attachment of the Kemlock API.
+    /// An attachment.
     fn delete_blob(&self, blob: BlobId) -> impl Future<Output = Result<(), StoreError>> + Send;
-
-    /// A file of the Bitwarden API, by its `<cipher id>/<attachment id>` key.
-    fn delete_cipher_file(&self, key: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
-}
-
-/// One item the trash purge removed, and the files that went with it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PurgedTrash {
-    pub item: kemlock_domain::ItemId,
-    pub blobs: Vec<BlobId>,
-    pub cipher_files: Vec<String>,
 }
 
 /// What the retention job deletes by age, apart from the tombstones and device approvals that
@@ -222,16 +209,6 @@ pub trait RetentionStore: Send + Sync {
         &self,
         before: OffsetDateTime,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
-
-    /// Deletes the Bitwarden-API items that were put in the trash before `before`, leaving
-    /// tombstones, and their attachment rows. Only `ItemFormat::Bw` items: the server can read the
-    /// trash date only in those. A Kemlock item keeps it inside its ciphertext, so the server
-    /// can't see it is trashed and never purges it; the Kemlock apps empty their own trash.
-    fn purge_trash(
-        &self,
-        before: OffsetDateTime,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Vec<PurgedTrash>, StoreError>> + Send;
 
     /// Deletes the accounts still held back for an unconfirmed address whose link ran out before
     /// `before`, with everything of theirs. Whoever registers an address first would otherwise keep

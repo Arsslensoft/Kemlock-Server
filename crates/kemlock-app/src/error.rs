@@ -22,8 +22,8 @@ pub enum AppError {
     /// Browser web-vault sessions (`KemlockWeb`) are disabled for this server or account.
     #[error("web vault access is disabled")]
     WebVaultDisabled,
-    /// An admin disabled the account (or it came from Vaultwarden disabled): no session, whatever
-    /// the credentials.
+    /// An admin disabled the account: no session, whatever the
+    /// credentials.
     #[error("the account is disabled")]
     AccountDisabled,
     /// The account's owner deleted it and its grace period is running: no session until an admin

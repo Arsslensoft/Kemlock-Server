@@ -1,6 +1,5 @@
 //! Emailed codes as a second step, over fakes: the code and the mailer the use cases call out to
-//! are scripted. Rows written the way the move from Vaultwarden writes them (Vaultwarden's own
-//! JSON, sealed) sign in as the rows the use cases make. Legacy YubiKey OTP and Duo rows are never
+//! are scripted. Rows stored as sealed JSON sign in as the rows the use cases make. Legacy YubiKey OTP and Duo rows are never
 //! usable and are only cleared.
 
 mod fakes;
@@ -132,8 +131,8 @@ impl Fx {
         }
     }
 
-    /// A row as the move from Vaultwarden writes it: Vaultwarden's JSON, sealed.
-    async fn imported(&self, user: UserId, method: TwoFactorMethod, purpose: &str, json: &str) {
+    /// A row as it is stored: JSON, sealed.
+    async fn stored(&self, user: UserId, method: TwoFactorMethod, purpose: &str, json: &str) {
         self.world
             .store
             .put(&TwoFactor {
@@ -384,10 +383,10 @@ async fn a_code_expires() {
 }
 
 #[tokio::test]
-async fn an_email_setup_from_vaultwarden_signs_in_and_keeps_its_address() {
+async fn a_stored_email_setup_signs_in_and_keeps_its_address() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::Email,
         PURPOSE_EMAIL,
@@ -412,7 +411,7 @@ async fn an_email_setup_from_vaultwarden_signs_in_and_keeps_its_address() {
     fx.step()
         .verify(fx.input(&step, TwoFactorMethod::Email, &code))
         .await
-        .expect("signed in with the imported setup");
+        .expect("signed in with the stored setup");
 }
 
 #[test]
@@ -480,14 +479,14 @@ async fn legacy_yubikey_and_duo_rows_are_never_usable_or_listed() {
 async fn an_account_with_only_legacy_yubikey_and_duo_rows_owes_a_second_step_with_no_methods() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::YubiKey,
         PURPOSE_YUBIKEY,
         r#"{"keys":["cccccccccccc"],"nfc":false}"#,
     )
     .await;
-    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+    fx.stored(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
         .await;
     // Listed by neither kind of filter, yet the account still owes a second step: the recovery code
     // is the way in.
@@ -516,14 +515,14 @@ async fn an_account_with_only_legacy_yubikey_and_duo_rows_owes_a_second_step_wit
 async fn yubikey_remove_and_duo_remove_clear_the_legacy_rows_and_leave_the_rest() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::YubiKey,
         PURPOSE_YUBIKEY,
         r#"{"keys":["cccccccccccc"],"nfc":false}"#,
     )
     .await;
-    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+    fx.stored(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
         .await;
     fx.enable_email(user.id).await;
     assert_eq!(fx.world.store.two_factor_of(user.id).len(), 3);
@@ -559,14 +558,14 @@ async fn yubikey_remove_and_duo_remove_clear_the_legacy_rows_and_leave_the_rest(
 async fn an_account_lists_every_method_it_has_and_the_password_endpoint_refuses_them() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::Email,
         PURPOSE_EMAIL,
         r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
     )
     .await;
-    fx.imported(user.id, TwoFactorMethod::Totp, "totp", "secret")
+    fx.stored(user.id, TwoFactorMethod::Totp, "totp", "secret")
         .await;
     let step = fx.password_step().await;
     let mut methods = step.methods.clone();
@@ -606,23 +605,23 @@ async fn the_second_step_lists_only_methods_this_server_can_answer() {
     // authenticator app on, only the authenticator app is listed.
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::YubiKey,
         PURPOSE_YUBIKEY,
         r#"{"keys":["cccccccccccc"],"nfc":false}"#,
     )
     .await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::Email,
         PURPOSE_EMAIL,
         r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
     )
     .await;
-    fx.imported(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
+    fx.stored(user.id, TwoFactorMethod::Duo, PURPOSE_DUO, "")
         .await;
-    fx.imported(user.id, TwoFactorMethod::Totp, "totp", "secret")
+    fx.stored(user.id, TwoFactorMethod::Totp, "totp", "secret")
         .await;
     let bare = StepFilter::new(TwoStepSettings::default());
     let listed = match sign_in_listing_with(
@@ -664,7 +663,7 @@ async fn the_second_step_lists_only_methods_this_server_can_answer() {
 async fn an_account_with_only_methods_this_server_cannot_answer_still_owes_a_second_step() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.imported(
+    fx.stored(
         user.id,
         TwoFactorMethod::Email,
         PURPOSE_EMAIL,

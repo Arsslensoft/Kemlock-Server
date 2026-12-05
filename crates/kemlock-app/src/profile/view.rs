@@ -4,7 +4,7 @@ use super::{ProfileError, ProfileRepo, account};
 use crate::error::AppError;
 use crate::ports::{Clock, UserRepo};
 use crate::register::MAX_NAME_LEN;
-use kemlock_domain::{AccountMode, Email, User, UserId};
+use kemlock_domain::{Email, User, UserId};
 
 /// What the profile page shows and which of its parts may change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,8 +16,6 @@ pub struct ProfileView {
     pub sso: bool,
     /// The account has a master password to change.
     pub has_password: bool,
-    /// The account is shared with the Bitwarden apps.
-    pub compatible: bool,
     /// The address a link was mailed to, while it can still be opened.
     pub pending_email: Option<Email>,
     /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
@@ -95,7 +93,6 @@ impl<U: UserRepo, R: ProfileRepo, C: Clock> Profile<U, R, C> {
             name: account.name.clone(),
             sso: self.repo.has_sso_identity(account.id).await?,
             has_password: has_password(account),
-            compatible: account.mode == AccountMode::Compatible,
             pending_email,
             secret_key_version: resilience.secret_key_version,
             opaque_epoch: resilience.opaque_epoch,

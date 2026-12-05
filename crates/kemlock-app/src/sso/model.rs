@@ -13,7 +13,7 @@ use uuid::Uuid;
 /// `SecretSeal` purpose of the provider's client secret in `sso_settings`.
 pub const PURPOSE_CLIENT_SECRET: &str = "sso-client-secret";
 
-/// The scopes asked for besides `openid`, when the admin names none (Vaultwarden's default).
+/// The scopes asked for besides `openid`, when the admin names none.
 pub const DEFAULT_SCOPES: [&str; 2] = ["email", "profile"];
 
 /// A role inside a space. Spaces are another area's work; this is only what a group rule can

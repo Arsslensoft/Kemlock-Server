@@ -5,11 +5,10 @@
 use crate::authenticate::is_effective_admin;
 use crate::b64url;
 use crate::config::AuthConfig;
-use crate::devices::bitwarden_device_id;
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{
-    AccessClaims, DeviceRepo, Event, EventLog, RefreshToken, StoreError, TokenApi, TokenRepo,
+    AccessClaims, DeviceRepo, Event, EventLog, RefreshToken, StoreError, TokenRepo,
     TokenSigner, TwoFactorRepo,
 };
 use kemlock_domain::{Device, DeviceId, DeviceKind, User, UserId};
@@ -23,22 +22,12 @@ pub struct DeviceInfo {
     pub id: Option<DeviceId>,
     pub name: String,
     pub kind: DeviceKind,
-    /// The identifier the same phone uses on the Bitwarden API (Vaultwarden's `deviceIdentifier`).
-    /// When it is set the device's id is the one the Bitwarden API makes from it, so both APIs
-    /// share one device row, and `id` is ignored.
-    pub bitwarden_identifier: Option<String>,
 }
 
 impl DeviceInfo {
-    /// The id this device has on `user`'s account: the Bitwarden API's id for its identifier when
-    /// it names one, else the id it kept, else a new random one.
-    pub fn resolve<E: Platform>(&self, user: UserId, env: &E) -> DeviceId {
-        match &self.bitwarden_identifier {
-            Some(identifier) => {
-                bitwarden_device_id(|data| env.sha256(data), user, identifier.as_str())
-            }
-            None => self.id.unwrap_or_else(|| DeviceId(random_uuid(env))),
-        }
+    /// The id this device has: the id it kept, else a new random one.
+    pub fn resolve<E: Platform>(&self, env: &E) -> DeviceId {
+        self.id.unwrap_or_else(|| DeviceId(random_uuid(env)))
     }
 }
 
@@ -96,14 +85,12 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         jkt: &str,
     ) -> Result<Device, AppError> {
         let now = self.env.now();
-        let id = info.resolve(user, &self.env);
+        let id = info.resolve(&self.env);
         let known = self.devices.get(id).await?;
         let device = match known {
             Some(d) if d.user != user => return Err(AppError::Duplicate),
             Some(d) => {
-                // A device the Bitwarden API made has no DPoP key yet: binding its first one ends
-                // nothing, because the refresh tokens it holds are the Bitwarden API's, which this
-                // phone still uses. A key that replaces another does end the old key's tokens.
+                // A key that replaces another ends the old key's tokens.
                 if d.dpop_jkt.as_deref().is_some_and(|old| old != jkt) {
                     self.tokens.revoke_device(id).await?;
                 }
@@ -199,7 +186,6 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
                 created_at: signed_in_at,
                 expires_at: refresh_expires_at,
                 used_at: None,
-                api: TokenApi::Kemlock,
             })
             .await;
         match inserted {

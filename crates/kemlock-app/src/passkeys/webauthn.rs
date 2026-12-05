@@ -15,8 +15,8 @@ pub enum CredentialKind {
     /// A passkey, which signs the person in on its own: a discoverable credential with user
     /// verification required, so one gesture is possession and knowledge or a body check.
     Passkey,
-    /// A security key as a second step (Bitwarden's type 7): user verification discouraged and the
-    /// `appid` extension asked for, as Vaultwarden does, so every key Bitwarden's clients take works.
+    /// A security key as a second step user verification discouraged and the
+    /// `appid` extension asked for, so every kind of key works.
     SecurityKey,
 }
 
@@ -92,8 +92,7 @@ pub trait WebAuthn: Send + Sync {
     fn start_registration(&self, request: &RegistrationStart<'_>)
     -> Result<Started, WebAuthnError>;
 
-    /// Finishes a registration with the browser's answer (`PublicKeyCredential.toJSON()`, or the
-    /// Bitwarden clients' spelling of it) and the state `start_registration` made.
+    /// Finishes a registration with the browser's answer (`PublicKeyCredential.toJSON()`) and the state `start_registration` made.
     fn finish_registration(
         &self,
         kind: CredentialKind,

@@ -31,9 +31,6 @@ pub enum ExternalChangeMode {
     Queue,
     /// Refused.
     Refuse,
-    /// Refused, and the chained space isn't shown to Bitwarden-compatible apps at all: they keep
-    /// their own, unchained spaces.
-    Unchained,
 }
 
 impl ExternalChangeMode {
@@ -41,7 +38,6 @@ impl ExternalChangeMode {
         match self {
             ExternalChangeMode::Queue => "queue",
             ExternalChangeMode::Refuse => "refuse",
-            ExternalChangeMode::Unchained => "unchained",
         }
     }
 
@@ -49,14 +45,8 @@ impl ExternalChangeMode {
     pub fn parse(text: &str) -> ExternalChangeMode {
         match text.trim().to_ascii_lowercase().as_str() {
             "refuse" => ExternalChangeMode::Refuse,
-            "unchained" => ExternalChangeMode::Unchained,
             _ => ExternalChangeMode::Queue,
         }
-    }
-
-    /// Whether Bitwarden-compatible apps see a space that has a chain, read-only.
-    pub fn exposes_chained_spaces(self) -> bool {
-        self != ExternalChangeMode::Unchained
     }
 }
 
@@ -72,8 +62,6 @@ pub fn chain_required() -> SpacesError {
 /// Where a queued change came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternalSource {
-    /// The Bitwarden-compatible organisation routes.
-    Bitwarden,
     /// SSO group sync at sign-in.
     Sso,
 }
@@ -81,14 +69,12 @@ pub enum ExternalSource {
 impl ExternalSource {
     pub fn as_str(self) -> &'static str {
         match self {
-            ExternalSource::Bitwarden => "bitwarden",
             ExternalSource::Sso => "sso",
         }
     }
 
     pub fn parse(text: &str) -> Option<ExternalSource> {
         match text {
-            "bitwarden" => Some(ExternalSource::Bitwarden),
             "sso" => Some(ExternalSource::Sso),
             _ => None,
         }
@@ -143,7 +129,7 @@ pub struct PendingExternal {
     pub queued_at: OffsetDateTime,
     /// The account that asked, when the source knows one.
     pub requested_by: Option<UserId>,
-    /// Who or what asked, in words: "Bitwarden-compatible API", "SSO group rule".
+    /// Who or what asked, in words: "SSO group rule".
     pub via: String,
     /// The account the change is about.
     pub account: UserId,
@@ -465,7 +451,7 @@ pub fn pending_from_changes(
 /// record confirmed and no later record removed. `None` for a space with no chain.
 ///
 /// The members table says "confirmed" too, but on a chained space only the chain may: an outside
-/// change (a Bitwarden-compatible confirm) can leave a row confirmed that no record confirmed.
+/// change can leave a row confirmed that no record confirmed.
 /// Whatever asks "is this member confirmed" of a chained space asks here. The server verified
 /// every stored record when it appended it, so replaying skips the signatures.
 ///
@@ -646,14 +632,10 @@ mod tests {
     }
 
     #[test]
-    fn the_mode_reads_its_three_words_and_defaults_to_refuse() {
+    fn the_mode_reads_its_two_words_and_defaults_to_queue() {
         assert_eq!(
             ExternalChangeMode::parse("queue"),
             ExternalChangeMode::Queue
-        );
-        assert_eq!(
-            ExternalChangeMode::parse(" Unchained "),
-            ExternalChangeMode::Unchained
         );
         assert_eq!(
             ExternalChangeMode::parse("refuse"),
@@ -664,17 +646,10 @@ mod tests {
             ExternalChangeMode::Queue
         );
         assert_eq!(ExternalChangeMode::default(), ExternalChangeMode::Queue);
-        for mode in [
-            ExternalChangeMode::Refuse,
-            ExternalChangeMode::Queue,
-            ExternalChangeMode::Unchained,
-        ] {
+        for mode in [ExternalChangeMode::Refuse, ExternalChangeMode::Queue] {
             assert_eq!(ExternalChangeMode::parse(mode.as_str()), mode);
         }
-        assert!(ExternalChangeMode::Refuse.exposes_chained_spaces());
         assert_eq!(ExternalSource::parse("sso"), Some(ExternalSource::Sso));
         assert_eq!(ExternalSource::parse("x"), None);
-        assert!(ExternalChangeMode::Queue.exposes_chained_spaces());
-        assert!(!ExternalChangeMode::Unchained.exposes_chained_spaces());
     }
 }

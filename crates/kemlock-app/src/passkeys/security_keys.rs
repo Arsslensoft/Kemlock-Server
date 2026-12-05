@@ -1,14 +1,13 @@
-//! WebAuthn security keys as a two-step method (Bitwarden's type 7), shared by both APIs.
+//! WebAuthn security keys as a two-step method.
 //!
 //! An account's keys are one `two_factor` row of method `webauthn`: a list of at most five keys,
-//! each with a slot number (1 to 5, the number Bitwarden's clients use), a name and the credential
+//! each with a slot number (1 to 5), a name and the credential
 //! as the WebAuthn library keeps it, sealed together under `server.key` (purpose `"webauthn"`).
 //! The row exists, enabled, while there is a key.
 //!
 //! Registering and signing in are each two calls, and each call pair shares a stored state
 //! ([`ChallengeKind`]). The state is taken out when its answer arrives, so an answer, right or wrong,
 //! uses its challenge up, and asking again replaces the older challenge, whose answer then fails.
-//! This is Vaultwarden's behaviour, which Bitwarden's clients and the Kemlock app depend on.
 
 use super::ceremony_error;
 use super::ports::{ChallengeKind, ChallengeRepo};
@@ -44,42 +43,6 @@ struct StoredKey {
 #[derive(Serialize, Deserialize, Default)]
 struct StoredKeys {
     keys: Vec<StoredKey>,
-}
-
-/// A security key registered somewhere else and carried over, as the move from Vaultwarden does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ImportedKey {
-    /// The slot, 1 to 5.
-    pub slot: u8,
-    pub name: String,
-    pub credential_id: Vec<u8>,
-    /// The credential as the relying party keeps it (`kemlock-identity`'s `WebAuthnRp`): the
-    /// JSON of webauthn-rs-core's `Credential`.
-    pub credential: Vec<u8>,
-}
-
-/// The list [`SecurityKeys`] keeps for an account, for these keys, ready to be sealed under
-/// [`PURPOSE_WEBAUTHN`]. `None` when there are none or more than [`MAX_KEYS`], or two share a
-/// slot.
-pub fn encode_key_list(keys: &[ImportedKey]) -> Option<Vec<u8>> {
-    let slots_ok = keys.iter().enumerate().all(|(i, k)| {
-        (1..=MAX_SLOT).contains(&k.slot) && keys[..i].iter().all(|o| o.slot != k.slot)
-    });
-    if keys.is_empty() || keys.len() > MAX_KEYS || !slots_ok {
-        return None;
-    }
-    let stored = StoredKeys {
-        keys: keys
-            .iter()
-            .map(|k| StoredKey {
-                id: k.slot,
-                name: k.name.clone(),
-                credential_id: b64url::encode(&k.credential_id),
-                credential: b64url::encode(&k.credential),
-            })
-            .collect(),
-    };
-    serde_json::to_vec(&stored).ok()
 }
 
 /// A security key as listed.
@@ -381,8 +344,7 @@ where
     /// exclude the keys the account has, so a key is not enrolled twice.
     ///
     /// Whether a registration may start beside another method that is on is for the caller to
-    /// decide: the Kemlock routes ask for a fresh proof before the method is turned on, and
-    /// Bitwarden's check the master password.
+    /// decide: the Kemlock routes ask for a fresh proof before the method is turned on.
     pub async fn start_registration(&self, user: UserId) -> Result<Value, AppError> {
         let account = self
             .users
@@ -425,7 +387,7 @@ where
         Ok(started.options)
     }
 
-    /// Finishes a registration with the browser's answer. `slot` is the number Bitwarden's client
+    /// Finishes a registration with the browser's answer. `slot` is the number the client
     /// chose, 1 to 5, which replaces the key already there; `None` takes the lowest free slot.
     /// The challenge is used up whatever the answer.
     pub async fn finish_registration(

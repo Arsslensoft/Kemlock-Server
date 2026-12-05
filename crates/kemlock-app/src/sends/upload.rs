@@ -1,13 +1,13 @@
 //! Upload the bytes of a file Send. The body streams into blob storage chunk by chunk, never held
 //! whole, and the Send opens only when exactly the announced number of bytes has arrived.
 
-use super::ports::{SendBlobs, SendRepo, file_send_bytes};
+use super::ports::{SendRepo, file_send_bytes};
 use super::{SendsConfig, SendsError, own_send, record};
 use crate::authenticate::Actor;
-use crate::files::{BlobUpload, BodySource};
+use crate::files::{BlobStore, BlobUpload, BodySource};
 use crate::ports::{Clock, EventLog};
 use crate::quota::check;
-use kemlock_domain::sends::{SendFile, SendFileFormat, SendId, SendRecord};
+use kemlock_domain::sends::{SendFile, SendId, SendRecord};
 
 #[derive(Debug)]
 pub struct UploadSendFile<S, B, V, C> {
@@ -18,7 +18,7 @@ pub struct UploadSendFile<S, B, V, C> {
     pub config: SendsConfig,
 }
 
-impl<S: SendRepo, B: SendBlobs, V: EventLog, C: Clock> UploadSendFile<S, B, V, C> {
+impl<S: SendRepo, B: BlobStore, V: EventLog, C: Clock> UploadSendFile<S, B, V, C> {
     /// Stores `body` as the file of Send `id`. `length` is the request's `Content-Length`, which
     /// must be the size announced when the Send was made; a body that turns out longer or shorter
     /// is refused, and so are bytes that don't start like a `KMA1` file when the Send says its
@@ -53,10 +53,7 @@ impl<S: SendRepo, B: SendBlobs, V: EventLog, C: Clock> UploadSendFile<S, B, V, C
             return Err(SendsError::LengthMismatch);
         }
 
-        let mut upload = match file.format {
-            SendFileFormat::Kma1 => self.blobs.begin(file.blob, file.size).await?,
-            SendFileFormat::Opaque => self.blobs.begin_raw(file.blob, file.size).await?,
-        };
+        let mut upload = self.blobs.begin(file.blob, file.size).await?;
         let mut received: u64 = 0;
         loop {
             match body.next_chunk().await {

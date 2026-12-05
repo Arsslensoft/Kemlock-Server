@@ -1,7 +1,7 @@
 mod fakes;
 
 use fakes::*;
-use kemlock_app::ports::{Clock, DeviceRepo, RefreshToken, TokenApi, TokenRepo, TokenSigner};
+use kemlock_app::ports::{Clock, DeviceRepo, RefreshToken, TokenRepo, TokenSigner};
 use kemlock_app::{AppError, SignedIn, TokenPair};
 use kemlock_domain::UserId;
 use time::Duration;
@@ -137,7 +137,6 @@ async fn a_token_whose_device_is_gone_ends_the_session() {
             created_at: now,
             expires_at: now + Duration::days(1),
             used_at: None,
-            api: TokenApi::Kemlock,
         },
     )
     .await
@@ -280,8 +279,7 @@ async fn every_refresh_token_carries_the_stamp_of_its_account() {
 #[tokio::test]
 async fn a_disabled_account_cannot_refresh_even_with_its_stamp_unchanged() {
     let (world, user, first) = signed_in().await;
-    // The stamp stays what it was: the flag alone must stop the refresh, as it does for an
-    // account Vaultwarden had disabled.
+    // The stamp stays what it was: the flag alone must stop the refresh.
     world.store.set_account_disabled(user, true);
 
     let result = world.refresh().execute(&first.refresh_token, JKT).await;

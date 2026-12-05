@@ -16,7 +16,7 @@ use kemlock_domain::{SpaceId, User};
 pub enum SignInMethod {
     /// The identity provider. Never blocked by this policy.
     Sso,
-    /// The master password, through OPAQUE or the Bitwarden hash.
+    /// The master password, through OPAQUE.
     Password,
     /// A passkey, with or without PRF.
     Passkey,
@@ -24,8 +24,6 @@ pub enum SignInMethod {
     PhoneApproval,
     /// The key a device registered, on a replica holding a copy of the account.
     DeviceKey,
-    /// A personal API key (the Bitwarden `client_credentials` grant).
-    ApiKey,
 }
 
 /// The first space that requires SSO from this account for `method`, or `None` when nothing
@@ -73,12 +71,11 @@ mod tests {
         }
     }
 
-    const BLOCKED: [SignInMethod; 5] = [
+    const BLOCKED: [SignInMethod; 4] = [
         SignInMethod::Password,
         SignInMethod::Passkey,
         SignInMethod::PhoneApproval,
         SignInMethod::DeviceKey,
-        SignInMethod::ApiKey,
     ];
 
     #[test]

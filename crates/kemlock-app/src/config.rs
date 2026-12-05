@@ -8,10 +8,10 @@ pub struct AuthConfig {
     /// `SIGNUPS_ALLOWED`: whether anyone may register. The first admin registers with a setup
     /// grant whatever this says.
     pub signups_allowed: bool,
-    /// "Verify the email of a new account" (`SIGNUPS_VERIFY`) while the server can send mail: an
+    /// "Verify the email of a new account" (`KEMLOCK_SIGNUPS_VERIFY`) while the server can send mail: an
     /// account held for its address can't sign in or be used, and single sign-on doesn't link to
     /// it. With it off a hold does nothing, so turning the setting off (or losing SMTP) releases
-    /// held accounts, as in Vaultwarden.
+    /// held accounts.
     pub signups_verify: bool,
     /// Access tokens live 10 minutes (design, "API and sync").
     pub access_ttl: Duration,

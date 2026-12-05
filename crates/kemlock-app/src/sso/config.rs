@@ -248,7 +248,6 @@ mod tests {
             DeviceKind::KemlockWeb,
             DeviceKind::KemlockCli,
             DeviceKind::Amethystora,
-            DeviceKind::Bitwarden,
             DeviceKind::Other,
         ] {
             assert!(!c.redirect_allowed_for(&address, kind), "{kind:?}");

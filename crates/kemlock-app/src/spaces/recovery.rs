@@ -8,7 +8,7 @@
 //! record that set it (the box's aad carries the same `seq`). When the chain's recovery key
 //! changes the stored boxes stay, and are served marked `stale`.
 //!
-//! Who may recover whom follows Bitwarden: an Owner may recover anyone, an Admin anyone but an
+//! Who may recover whom: an Owner may recover anyone, an Admin anyone but an
 //! Owner.
 
 use super::chain::SpaceChainRepo;

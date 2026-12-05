@@ -1,12 +1,11 @@
-//! Storage quotas, as Vaultwarden's `USER_ATTACHMENT_LIMIT`, `ORG_ATTACHMENT_LIMIT` and
-//! `USER_SEND_LIMIT` work: a limit unset is no limit; one set to 0 switches the feature off; any
-//! other is a number of bytes (the settings take KiB), counted against what the owner stores
+//! Storage quotas (`KEMLOCK_USER_ATTACHMENT_LIMIT`, `KEMLOCK_ORG_ATTACHMENT_LIMIT` and
+//! `KEMLOCK_USER_SEND_LIMIT`): a limit unset is no limit; one set to 0 switches the feature off;
+//! any other is a number of bytes (the settings take KiB), counted against what the owner stores
 //! already.
 //!
-//! Both APIs call [`check`] when a file or a file Send is announced. The Bitwarden API calls it again
-//! when an attachment's bytes arrive, as Vaultwarden's `save_attachment` does, so a quota lowered in
-//! between is held to there (the slot stays, as in Vaultwarden). A file Send is checked once, when it
-//! is made, as in Vaultwarden, and the Kemlock API checks an attachment only when its upload starts.
+//! [`check`] is called when a file or a file Send is announced and again when an attachment's
+//! bytes arrive, so a quota lowered in between is held to there. A file Send is checked once,
+//! when it is made.
 
 /// Why a quota refuses a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +19,7 @@ pub enum QuotaRefusal {
 }
 
 impl QuotaRefusal {
-    /// What Vaultwarden says when an attachment is refused.
+    /// What is said when an attachment is refused.
     pub fn attachment_message(self) -> &'static str {
         match self {
             QuotaRefusal::Disabled => "Attachments are disabled",
@@ -31,7 +30,7 @@ impl QuotaRefusal {
         }
     }
 
-    /// What Vaultwarden says when a file Send is refused.
+    /// What is said when a file Send is refused.
     pub fn send_message(self) -> &'static str {
         match self {
             QuotaRefusal::Disabled => "File uploads are disabled",
