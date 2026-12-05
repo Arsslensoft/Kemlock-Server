@@ -93,10 +93,6 @@ dev-criteria = "safe-to-run"
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
 
-[policy.kemlock-vaultwarden]
-criteria = "safe-to-deploy"
-dev-criteria = "safe-to-run"
-
 [policy.kemlock-wasm]
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"

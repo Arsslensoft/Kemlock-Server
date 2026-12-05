@@ -43,7 +43,7 @@ questions:
             default: ""
         - variable: additional_envs
           label: Additional Environment Variables
-          description: Any other Vaultwarden or KEMLOCK_ setting.
+          description: Any other KEMLOCK_ setting.
           schema:
             type: list
             default: []

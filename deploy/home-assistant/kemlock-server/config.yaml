@@ -2,7 +2,7 @@ name: Kemlock Server
 # Release CI sets this to the Kemlock Server version the add-on is built from.
 version: "1.0.0"
 slug: kemlock-server
-description: Self-hosted vault server for Kemlock, Amethystora Vault and Bitwarden apps
+description: Self-hosted vault server for Kemlock and Amethystora Vault
 url: https://github.com/arsslensoft/kemlock-server
 arch:
   - aarch64

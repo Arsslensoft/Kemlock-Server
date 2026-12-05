@@ -171,7 +171,7 @@ install_release() {
   msg_ok "Installed Kemlock Server ${version}"
 }
 
-# Settings use Vaultwarden's names (crates/kemlock-server/src/config.rs). The server listens on
+# Settings are those of crates/kemlock-server/src/config.rs. The server listens on
 # loopback only; Caddy is the HTTPS front, and the one address trusted to name the client.
 configure_server() {
   local ip="$1"
@@ -194,8 +194,8 @@ EOT
 }
 
 # The server speaks plain HTTP (ROCKET_TLS is not supported), so Caddy terminates TLS on :8443
-# with its own local CA (`tls internal`), the way Vaultwarden's script uses a snakeoil certificate.
-# Reverse proxying passes WebSocket upgrades (/notifications/hub, /kem/v1/live) with no extra setup.
+# with its own local CA (`tls internal`).
+# Reverse proxying passes WebSocket upgrades (/kem/v1/live) with no extra setup.
 configure_caddy() {
   local ip="$1"
   msg_info "Configuring Caddy"
@@ -333,7 +333,7 @@ setup_alpine() {
 #!/sbin/openrc-run
 
 name="Kemlock Server"
-description="Kemlock Server, a Bitwarden-compatible password manager"
+description="Kemlock Server, a self-hosted vault server"
 command="/opt/kemlock-server/bin/kemlock-server"
 command_user="kemlock:kemlock"
 command_background=true

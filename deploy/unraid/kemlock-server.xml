@@ -14,7 +14,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/arsslensoft/kemlock-server/issues</Support>
   <Project>https://github.com/arsslensoft/kemlock-server</Project>
-  <Overview>Self-hosted password vault server for Kemlock, Amethystora Vault and Bitwarden apps. One small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in. Reads Vaultwarden's settings, so a Vaultwarden data folder can be mounted as /data to migrate.&#xD;
+  <Overview>Self-hosted password vault server for Kemlock and Amethystora Vault. One small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in.&#xD;
 &#xD;
 First start: there is no admin token. The server prints a one-time setup code in its log (click the container, then Logs); its setup page asks for that code before it makes the first admin account.&#xD;
 &#xD;

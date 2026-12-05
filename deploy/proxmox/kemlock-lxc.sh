@@ -221,7 +221,7 @@ pct exec "$CTID" -- bash -c '
 env_file="$(mktemp)"
 trap 'rm -f "$unit" "$env_file"' EXIT
 {
-  echo "# Kemlock Server settings: Vaultwarden's names, such as DOMAIN, plus KEMLOCK_*."
+  echo "# Kemlock Server settings, such as DOMAIN, plus KEMLOCK_*."
   if [ -n "$DOMAIN" ]; then echo "DOMAIN=$DOMAIN"; else echo "#DOMAIN=https://vault.example.com"; fi
   echo "SIGNUPS_ALLOWED=false"
 } > "$env_file"

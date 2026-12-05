@@ -51,7 +51,7 @@ pinned, only when it is set explicitly).
   `.github/workflows/release.yml` publishes.
 - `kemlock-server` and `kemlock-cli` in `/opt/kemlock-server/bin`, run by the system user
   `kemlock`. The data (SQLite file, `server.key`) is in `/opt/kemlock-server/data`.
-- `/opt/kemlock-server/.env`, with Vaultwarden's setting names: `DOMAIN`, `DATA_FOLDER`,
+- `/opt/kemlock-server/.env`, with the server's settings: `DOMAIN`, `DATA_FOLDER`,
   `ROCKET_ADDRESS` (`127.0.0.1`), `ROCKET_PORT` (`8080`), `IP_HEADER` and
   `KEMLOCK_TRUSTED_PROXIES`. The other settings are in `docs/self-hosting.md`.
 - A hardened systemd unit (`kemlock-server.service`) on Debian, an OpenRC service on Alpine.
@@ -78,8 +78,7 @@ An install, and every update run inside the container, need HTTPS (port 443) out
 
 Kemlock Server speaks plain HTTP, and its first-run setup works only over HTTPS or from localhost.
 It has no native TLS (`ROCKET_TLS` is ignored), so Caddy listens on `https://<container-ip>:8443`
-with `tls internal` (a certificate from Caddy's own local CA, as Vaultwarden's script uses a
-snakeoil one) and proxies to `127.0.0.1:8080`. WebSocket upgrades pass through. The server listens
+with `tls internal` (a certificate from Caddy's own local CA) and proxies to `127.0.0.1:8080`. WebSocket upgrades pass through. The server listens
 on loopback only. The browser warns once about the certificate; to trust it, import Caddy's root
 certificate, `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt`, on your devices.
 
