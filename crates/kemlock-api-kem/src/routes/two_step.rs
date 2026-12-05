@@ -17,8 +17,7 @@
 //! A signed-in device sets a method up at `/kem/v1/account/two-factor/email` and
 //! reads what it set up at `GET /kem/v1/account/two-step/setup`. A session alone may add the first
 //! step; beside one that is on, the request that turns the method on carries a fresh `proof`, the
-//! one a removal takes, and a method that is on already is refused (remove it, then add it) The Bitwarden API's `/api/two-factor/...` does the same
-//! for its clients, behind the master password.
+//! one a removal takes, and a method that is on already is refused (remove it, then add it).
 
 use super::attempts;
 use super::auth::token_response;
@@ -305,13 +304,7 @@ where
         .recovery_code(user)
         .await
         .map_err(AppError::from)?
-        .is_some()
-        || api
-            .store
-            .legacy_recovery_code(user)
-            .await
-            .map_err(AppError::from)?
-            .is_some();
+        .is_some();
     Ok(Json(TwoStepListResponse {
         methods,
         recovery_codes,
@@ -683,8 +676,7 @@ where
 }
 
 /// What proves it is the account's owner at a keyboard who turns a second step off, not only a
-/// session: the one-time code mailed by `POST /kem/v1/account/two-factor/proof`, as Vaultwarden
-/// takes a mailed code for the master password (`PasswordOrOtpData`).
+/// session: the one-time code mailed by `POST /kem/v1/account/two-factor/proof`.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ProofRequest {

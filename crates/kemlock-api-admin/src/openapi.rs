@@ -492,50 +492,6 @@ doc!(
 );
 
 doc!(
-    doc_space_invite_link,
-    get,
-    path = "/admin/v1/spaces/{id}/members/{user}/invite-link",
-    tag = "spaces",
-    security(("dpop" = [])),
-    params(
-        (
-            "id" = String,
-            Path,
-            description = "The space's UUID: a Bitwarden organization"
-        ),
-        (
-            "user" = String,
-            Path,
-            description = "The invited member: an account id"
-        ),
-        (
-            "Step-Up-Token" = String,
-            Header,
-            description = "A fresh step-up token"
-        ),
-    ),
-    responses(
-        (
-            status = 200,
-            description = "The link that accepts the member's invitation, for a server that can't mail it. Whoever opens it accepts for that account, so it is recorded in the event log and is `Cache-Control: no-store`",
-            body = InviteLinkDto
-        ),
-        (
-            status = 404,
-            description = "No such space or member",
-            body = ProblemDoc,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 409,
-            description = "The space isn't a Bitwarden organization, the member has accepted already, or the Bitwarden API isn't running",
-            body = ProblemDoc,
-            content_type = "application/problem+json"
-        ),
-    )
-);
-
-doc!(
     doc_custom_fields_list,
     get,
     path = "/admin/v1/custom-fields",
@@ -842,52 +798,6 @@ doc!(
     responses((status = 204, description = "The claim is dropped"))
 );
 
-doc!(
-    doc_migration_status,
-    get,
-    path = "/admin/v1/migration",
-    tag = "migration",
-    security(("dpop" = [])),
-    responses((
-        status = 200,
-        description = "Where the move from Vaultwarden stands",
-        body = MigrationDto
-    ))
-);
-
-doc!(
-    doc_migration_start,
-    post,
-    path = "/admin/v1/migration/start",
-    tag = "migration",
-    security(("dpop" = [])),
-    params((
-        "Step-Up-Token" = String,
-        Header,
-        description = "A fresh step-up token"
-    )),
-    request_body = MigrationStartRequest,
-    responses(
-        (
-            status = 202,
-            description = "The move was started in the background; poll GET /admin/v1/migration",
-            body = MigrationDto
-        ),
-        (
-            status = 400,
-            description = "The source isn't a Vaultwarden SQLite database in the import folder of the data folder",
-            body = ProblemDoc,
-            content_type = "application/problem+json"
-        ),
-        (
-            status = 409,
-            description = "A move is already running, or the import isn't set up",
-            body = ProblemDoc,
-            content_type = "application/problem+json"
-        ),
-    )
-);
-
 doc!(doc_compliance_list, get, path = "/admin/v1/compliance/requests", tag = "compliance",
     security(("dpop" = [])),
     params(("open" = Option<bool>, Query, description = "Only requests that still need an answer; default true")),
@@ -1042,11 +952,11 @@ doc!(
         doc_users_list, doc_user_delete, doc_user_sign_out, doc_user_disable, doc_user_enable,
         doc_user_cancel_erasure, doc_user_reset_two_step, doc_invites_list,
         doc_invite_create, doc_invite_resend, doc_invite_revoke, doc_spaces_list, doc_space_get,
-        doc_space_change_owner, doc_space_invite_link, doc_custom_fields_list, doc_custom_field_create,
+        doc_space_change_owner, doc_custom_fields_list, doc_custom_field_create,
         doc_custom_field_update, doc_custom_field_delete, doc_custom_fields_allow_own,
         doc_events_list, doc_events_csv, doc_settings_get,
         doc_settings_put, doc_sso_get, doc_sso_put, doc_sso_domains, doc_sso_domain_add,
-        doc_sso_domain_verify, doc_sso_domain_remove, doc_migration_status, doc_migration_start,
+        doc_sso_domain_verify, doc_sso_domain_remove,
         doc_server_address, doc_push_relay_get, doc_push_relay_enable, doc_push_relay_disable, doc_compliance_list,
         doc_compliance_log, doc_compliance_update
     ),
@@ -1055,9 +965,9 @@ doc!(
         StepUpTotpRequest, StepUpResponse, StepUpPasskeyOptionsResponse, StepUpPasskeyRequest,
         OverviewDto, AdminUserDto, UsersPageDto, InviteRequest,
         InviteDto, InviteIssuedDto, SpaceOwnerDto, AdminSpaceDto, SpacesPageDto,
-        ChangeOwnerRequest, InviteLinkDto, EventDto, EventsPageDto, SettingDto, SettingsResponse,
-        SettingsRequest, GroupRuleDto, SsoDto, SsoRequest, DomainDto, DomainRequest, MigrationDto,
-        MigrationStartRequest, ServerAddressDto, PushRelayDto, ComplianceRequestDto, ComplianceListDto,
+        ChangeOwnerRequest, EventDto, EventsPageDto, SettingDto, SettingsResponse,
+        SettingsRequest, GroupRuleDto, SsoDto, SsoRequest, DomainDto, DomainRequest,
+        ServerAddressDto, PushRelayDto, ComplianceRequestDto, ComplianceListDto,
         LogRequestRequest, UpdateRequestRequest, CustomFieldRequest, AllowOwnRequest, AllowOwnDto,
         CustomFieldsDto, CustomFieldDto, KindsDto
     )),

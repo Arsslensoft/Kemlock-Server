@@ -4,7 +4,6 @@
 use crate::dto::*;
 use crate::error::ApiError;
 use crate::extract::{Caller, Writer};
-use crate::migrate;
 use crate::state::{AdminRuntime, Env};
 use axum::body::Body as HttpBody;
 use axum::extract::rejection::QueryRejection;
@@ -20,16 +19,16 @@ use kemlock_api_kem::problem::rate_limited;
 use kemlock_api_kem::ratelimit::ip_key;
 use kemlock_api_kem::replay::Full;
 use kemlock_api_kem::{
-    Api, Crypto, CustomFieldDto, CustomFieldsDto, MaybeInviteLinks, Problem, Store, forget_step_up,
+    Api, Crypto, CustomFieldDto, CustomFieldsDto, Problem, Store, forget_step_up,
     reserve_step_up,
 };
 use kemlock_app::admin::events::{cursor_text, filter as event_filter, parse_cursor};
 use kemlock_app::admin::{
-    AdminError, AdminRepos, Change, FieldInput, Mailer, MigrationRequest, NewRequest,
+    AdminError, AdminRepos, Change, FieldInput, Mailer, NewRequest,
     PushRelayControl, RequestKind, RequestStatus, RequestUpdate, SecretChange, SsoInput, UserQuery,
 };
 use kemlock_app::b64url;
-use kemlock_app::ports::{TokenSigner, UserRepo};
+use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
 use kemlock_app::sso::{SsoRepos, TxtLookup};
 use kemlock_domain::{CustomFieldId, FieldType, SpaceId, UserId};
@@ -484,38 +483,10 @@ where
 
     // ---- spaces ----
 
-    /// A space as the console shows it: with, when the Bitwarden API is there and the space is
-    /// one of its organizations, that and the members whose invitation link can be copied.
-    async fn describe_space(
-        &self,
-        links: &MaybeInviteLinks,
-        row: &kemlock_app::admin::AdminSpaceRow,
-    ) -> AdminSpaceDto {
-        let mut dto = AdminSpaceDto::from(row);
-        let Some(links) = &links.0 else {
-            return dto;
-        };
-        let Some(pending) = links.pending_invitations(row.id).await else {
-            return dto;
-        };
-        dto.bitwarden_organization = true;
-        for user in pending {
-            // Someone whose account is gone has no link to copy either.
-            if let Ok(Some(account)) = UserRepo::by_id(&self.api.store, user).await {
-                dto.bitwarden_invitations.push(SpaceOwnerDto {
-                    user_id: user.0,
-                    email: account.email.as_str().to_owned(),
-                });
-            }
-        }
-        dto
-    }
-
     /// `GET /admin/v1/spaces?limit&offset`.
     async fn spaces_list(
         State(env): State<Self>,
         _caller: Caller,
-        links: MaybeInviteLinks,
         parsed: Result<Query<PageQuery>, QueryRejection>,
     ) -> Result<Json<SpacesPageDto>, ApiError> {
         let q = query(parsed)?;
@@ -523,12 +494,8 @@ where
             .spaces()
             .list(q.limit.unwrap_or(50), q.offset.unwrap_or(0))
             .await?;
-        let mut spaces = Vec::with_capacity(page.spaces.len());
-        for row in &page.spaces {
-            spaces.push(env.describe_space(&links, row).await);
-        }
         json_ok(SpacesPageDto {
-            spaces,
+            spaces: page.spaces.iter().map(AdminSpaceDto::from).collect(),
             total: page.total,
         })
     }
@@ -537,11 +504,10 @@ where
     async fn space_get(
         State(env): State<Self>,
         _caller: Caller,
-        links: MaybeInviteLinks,
         Path(id): Path<String>,
     ) -> Result<Json<AdminSpaceDto>, ApiError> {
         let row = env.spaces().get(SpaceId(uuid(&id)?)).await?;
-        json_ok(env.describe_space(&links, &row).await)
+        json_ok(AdminSpaceDto::from(&row))
     }
 
     /// `PUT /admin/v1/spaces/{id}/owner`: the new owner must be a confirmed member. On a space with
@@ -567,38 +533,6 @@ where
         let mut dto = AdminSpaceDto::from(&changed.row);
         dto.owner_change_queued = changed.queued;
         json_ok(dto)
-    }
-
-    /// `GET /admin/v1/spaces/{id}/members/{user}/invite-link`: the link that accepts a member's
-    /// invitation to a Bitwarden organization, for a server that can't mail it. The invitee still
-    /// signs in to accept, but it needs a fresh step-up like a write, is recorded in the
-    /// event log and is never cached.
-    async fn space_invite_link(
-        State(env): State<Self>,
-        writer: Writer,
-        links: MaybeInviteLinks,
-        Path((id, user)): Path<(String, String)>,
-    ) -> Result<([(header::HeaderName, &'static str); 1], Json<InviteLinkDto>), ApiError> {
-        let links = links.0.ok_or(AdminError::NotConfigured(
-            "the Bitwarden API isn't running on this server",
-        ))?;
-        let link = env
-            .spaces()
-            .invite_link(
-                &*links,
-                &writer.actor,
-                Some(writer.ip),
-                SpaceId(uuid(&id)?),
-                UserId(uuid(&user)?),
-            )
-            .await?;
-        Ok((
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(InviteLinkDto {
-                link: link.link,
-                expires_at: link.expires_at,
-            }),
-        ))
     }
 
     // ---- custom fields ----
@@ -936,55 +870,6 @@ where
         Ok(StatusCode::NO_CONTENT)
     }
 
-    // ---- migration ----
-
-    /// `GET /admin/v1/migration`.
-    async fn migration_status(
-        State(env): State<Self>,
-        _caller: Caller,
-    ) -> Result<Json<MigrationDto>, ApiError> {
-        json_ok(MigrationDto::from(&env.migration().status().await?))
-    }
-
-    /// `POST /admin/v1/migration/start`: starts the move from Vaultwarden in the background and
-    /// answers 202 with the status (running). `GET /admin/v1/migration` shows its stage while it
-    /// runs and its result when it ends. 409 when a move is already running.
-    async fn migration_start(
-        State(env): State<Self>,
-        writer: Writer,
-        body: Body,
-    ) -> Result<(StatusCode, Json<MigrationDto>), ApiError> {
-        let request: MigrationStartRequest = body.json()?;
-        if !migrate::text_ok(&request.from)
-            || request
-                .files
-                .as_deref()
-                .is_some_and(|f| !migrate::text_ok(f))
-        {
-            return Err(bad(
-                "from and files must be short text with no control characters",
-            ));
-        }
-        let status = env
-            .migration_runner()?
-            .start(MigrationRequest {
-                from: request.from.trim().to_owned(),
-                files: request.files.map(|f| f.trim().to_owned()),
-                by: writer.actor.user,
-            })
-            .await?;
-        env.audit()
-            .record(
-                &writer.actor,
-                Some(writer.ip),
-                "admin.migration.start",
-                status.source.clone(),
-                "started moving a Vaultwarden server's data in",
-            )
-            .await;
-        Ok((StatusCode::ACCEPTED, Json(MigrationDto::from(&status))))
-    }
-
     // ---- address ----
 
     /// `GET /admin/v1/server-address`: the address in use next to the one recorded at setup.
@@ -1284,10 +1169,6 @@ where
         .route("/admin/v1/spaces/{id}", get(h!(space_get)))
         .route("/admin/v1/spaces/{id}/owner", put(h!(space_change_owner)))
         .route(
-            "/admin/v1/spaces/{id}/members/{user}/invite-link",
-            get(h!(space_invite_link)),
-        )
-        .route(
             "/admin/v1/custom-fields",
             get(h!(custom_fields_list)).post(h!(custom_field_create)),
         )
@@ -1318,8 +1199,6 @@ where
             "/admin/v1/sso/domains/{domain}/verify",
             post(h!(sso_domain_verify)),
         )
-        .route("/admin/v1/migration", get(h!(migration_status)))
-        .route("/admin/v1/migration/start", post(h!(migration_start)))
         .route("/admin/v1/server-address", get(h!(server_address)))
         .route("/admin/v1/push-relay", get(h!(push_relay_get)))
         .route("/admin/v1/push-relay/enable", post(h!(push_relay_enable)))

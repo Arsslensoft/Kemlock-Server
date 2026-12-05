@@ -147,8 +147,7 @@ impl PasswordAttempt {
 }
 
 /// Starts a password attempt on `credential` (the account's sign-in name as `credential_id`
-/// makes it) from `ip`, under `scope` (`acct` for the account's password, `bwhash` for the
-/// Bitwarden master password hash).
+/// makes it) from `ip`, under `scope` (`acct` for the account's password).
 ///
 /// The hard limit (10 wrong in 15 minutes by default, then doubling waits) is kept per account
 /// and source, and the attempt is reserved before the password is looked at, so parallel guesses

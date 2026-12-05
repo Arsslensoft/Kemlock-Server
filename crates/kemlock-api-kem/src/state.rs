@@ -6,7 +6,7 @@ use crate::live::LiveHub;
 use crate::ratelimit::{Limiter, Proxy};
 use crate::replay::{Full, TimedSet};
 use kemlock_app::admin::{InviteGate, InviteTicket, Live};
-use kemlock_app::api_use::{ApiUseRepo, RecordApiUse, USE_GRANULARITY};
+use kemlock_app::devices::{DeviceUseRepo, RecordDeviceUse, USE_GRANULARITY};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::ports::{
     DeviceRepo, EventLog, ItemStore, PasswordAuth, SecretSeal, ServerInfo, TokenRepo, TokenSigner,
@@ -26,7 +26,6 @@ use kemlock_app::{
     FirstRun, Platform, Prelogin, PutBatch, PutItem, Refresh, Register, Sessions, SetupCode,
     SetupState, SignIn, SyncDelta,
 };
-use kemlock_domain::api_use::ApiKind;
 use kemlock_domain::{DeviceId, Email, UserId};
 use std::net::IpAddr;
 use std::ops::Deref;
@@ -46,7 +45,7 @@ pub trait Store:
     + EventLog
     + PrivacyLog
     + ServerInfo
-    + ApiUseRepo
+    + DeviceUseRepo
     + MembershipFacts
     + SsoSettingsRepo
     + VerifiedDomainRepo
@@ -68,7 +67,7 @@ impl<T> Store for T where
         + EventLog
         + PrivacyLog
         + ServerInfo
-        + ApiUseRepo
+        + DeviceUseRepo
         + MembershipFacts
         + SsoSettingsRepo
         + VerifiedDomainRepo
@@ -579,19 +578,20 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         }
     }
 
-    /// Notes that `device` used the Kemlock API now, for the device list. Once a minute per
+    /// Notes that `device` was used now, for the device list. Once a minute per
     /// device it reaches the store; it never fails, as the request it rides on has succeeded.
     pub(crate) async fn note_use(&self, device: DeviceId) {
-        let mut key = device.as_bytes().to_vec();
-        key.extend_from_slice(b"kemlock");
-        if matches!(self.recorded_use.insert(&key, self.now()), Ok(false)) {
+        if matches!(
+            self.recorded_use.insert(device.as_bytes(), self.now()),
+            Ok(false)
+        ) {
             return;
         }
-        RecordApiUse {
+        RecordDeviceUse {
             uses: self.store.clone(),
             clock: self.crypto.clone(),
         }
-        .execute(device, ApiKind::Kemlock)
+        .execute(device)
         .await;
     }
 

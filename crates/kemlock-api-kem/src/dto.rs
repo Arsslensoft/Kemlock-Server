@@ -2,7 +2,6 @@
 //! bodies refuse unknown fields.
 
 use crate::problem::Problem;
-use kemlock_app::devices::MAX_IDENTIFIER_LEN;
 use kemlock_app::federation_view::{SiblingSet, VaultServers};
 use kemlock_app::{AppError, DeviceInfo, JoinPolicy, ServerBasics, b64url};
 use kemlock_domain::spaces::CollectionId;
@@ -360,30 +359,18 @@ pub struct DeviceDto {
     pub id: Option<Uuid>,
     pub name: String,
     /// `"kemlock-android"`, `"kemlock-ios"`, `"kemlock-web"`, `"kemlock-browser"` (the browser
-    /// extension), `"kemlock-cli"`, `"amethystora"`, `"bitwarden"` or `"other"`.
+    /// extension), `"kemlock-cli"`, `"amethystora"` or `"other"`.
     #[schema(value_type = Option<String>)]
     pub kind: Option<kemlock_domain::DeviceKind>,
-    /// With `kind` `"kemlock-browser"`: the browser, numbered as Bitwarden numbers its device
-    /// types: 2 Chrome, 3 Firefox, 5 Edge. The server adds the browser's name to the device's name
+    /// With `kind` `"kemlock-browser"`: the browser, by device type: 2 Chrome, 3 Firefox,
+    /// 5 Edge. The server adds the browser's name to the device's name
     /// when it isn't there. Refused with any other kind.
     pub device_type: Option<i32>,
-    /// The identifier this phone sends the Bitwarden API as `deviceIdentifier`, when it signs in
-    /// there too. The device then has the id the Bitwarden API makes from it, so the phone is one
-    /// device on both APIs, and `id` is ignored. 1 to 256 bytes, exactly as the Bitwarden API got
-    /// it.
-    pub bitwarden_device_identifier: Option<String>,
 }
 
 impl DeviceDto {
-    /// What the use cases take, refusing an identifier that is empty or too long.
+    /// What the use cases take, refusing a device type that doesn't fit the kind.
     pub fn into_info(self) -> Result<DeviceInfo, Problem> {
-        if let Some(identifier) = &self.bitwarden_device_identifier
-            && (identifier.is_empty() || identifier.len() > MAX_IDENTIFIER_LEN)
-        {
-            return Err(Problem::bad_request(
-                "bitwardenDeviceIdentifier must be 1 to 256 bytes",
-            ));
-        }
         let kind = self.kind.unwrap_or(DeviceKind::Other);
         let mut name = self.name;
         if let Some(device_type) = self.device_type {
@@ -406,7 +393,6 @@ impl DeviceDto {
             id: self.id.map(DeviceId),
             name,
             kind,
-            bitwarden_identifier: self.bitwarden_device_identifier,
         })
     }
 }
@@ -721,7 +707,7 @@ pub struct ItemDto {
     /// 1 to 64 characters of `a-z`, `0-9`, `-` and `_`.
     #[schema(value_type = String)]
     pub kind: ItemKind,
-    /// `"kem1"` or `"bw"`.
+    /// `"kem1"`.
     #[schema(value_type = String)]
     pub format: ItemFormat,
     /// Assigned by the client: 1 for a new item, then the previous revision plus one.
@@ -1020,8 +1006,7 @@ pub struct ResolveResponse {
 /// `POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as
 /// `{ "password": { "loginState": ..., "finalization": ... } }`, the last two messages of a fresh
 /// OPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password
-/// is how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take
-/// it. It is a proof only while the account has no second step on (with one on, that step or a
+/// is how an account with no mail and no second step proves it. It is a proof only while the account has no second step on (with one on, that step or a
 /// mailed code proves it), and routes that ask the password beside a proof of the second step
 /// refuse it as that proof.
 #[derive(Debug, Clone, Deserialize, ToSchema)]

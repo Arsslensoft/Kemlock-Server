@@ -19,13 +19,12 @@ mod sso_fakes;
 
 use axum::http::StatusCode;
 use common::{Req, b64};
-use kemlock_app::bitwarden::{Asker, InviteLinkError};
 use kemlock_app::ports::Clock;
 use kemlock_app::ports::{TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
 use kemlock_domain::{SpaceId, UserId};
-use rig::{FakeInviteLinks, Rig, slug};
+use rig::{Rig, slug};
 use serde_json::{Value, json};
 use time::Duration;
 use uuid::Uuid;
@@ -72,19 +71,11 @@ fn writes(target: &str) -> Vec<(&'static str, String, Option<Value>)> {
             format!("/admin/v1/spaces/{}/owner", Uuid::new_v4()),
             Some(json!({"newOwner": Uuid::new_v4()})),
         ),
-        (
-            "GET",
-            format!(
-                "/admin/v1/spaces/{}/members/{target}/invite-link",
-                Uuid::new_v4()
-            ),
-            None,
-        ),
         ("GET", "/admin/v1/events.csv".into(), None),
         (
             "PUT",
             "/admin/v1/settings".into(),
-            Some(json!({"changes": {"trash_days": "10"}})),
+            Some(json!({"changes": {"backup_days": "10"}})),
         ),
         (
             "PUT",
@@ -104,11 +95,6 @@ fn writes(target: &str) -> Vec<(&'static str, String, Option<Value>)> {
             None,
         ),
         ("DELETE", "/admin/v1/sso/domains/example.org".into(), None),
-        (
-            "POST",
-            "/admin/v1/migration/start".into(),
-            Some(json!({"from": "/nowhere"})),
-        ),
         (
             "POST",
             "/admin/v1/custom-fields".into(),
@@ -156,7 +142,6 @@ const READS: &[&str] = &[
     "/admin/v1/settings",
     "/admin/v1/sso",
     "/admin/v1/sso/domains",
-    "/admin/v1/migration",
     "/admin/v1/push-relay",
     "/admin/v1/server-address",
     "/admin/v1/compliance/requests",
@@ -1458,13 +1443,13 @@ async fn settings_are_typed_saved_and_reset() {
     let token = root.step_up(&rig).await;
 
     let before = root.get("/admin/v1/settings").await.json();
-    let trash = setting(&before, "trash_days");
-    assert_eq!(trash["value"], "30");
-    assert_eq!(trash["source"], "default");
-    assert_eq!(trash["kind"], "int");
-    assert_eq!(trash["min"], 1);
-    assert_eq!(trash["max"], 365);
-    assert_eq!(trash["readOnly"], false);
+    let backup = setting(&before, "backup_days");
+    assert_eq!(backup["value"], "30");
+    assert_eq!(backup["source"], "default");
+    assert_eq!(backup["kind"], "int");
+    assert_eq!(backup["min"], 7);
+    assert_eq!(backup["max"], 365);
+    assert_eq!(backup["readOnly"], false);
     assert_eq!(
         setting(&before, "smtp_security")["choices"],
         json!(["starttls", "force_tls", "off"])
@@ -1475,7 +1460,7 @@ async fn settings_are_typed_saved_and_reset() {
             "PUT",
             "/admin/v1/settings",
             Some(json!({"changes": {
-                "trash_days": "45",
+                "backup_days": "45",
                 "signups_allowed": "Yes",
                 "smtp_host": "mail.example.org",
                 "rate_sign_in_per_minute": "20",
@@ -1487,15 +1472,15 @@ async fn settings_are_typed_saved_and_reset() {
         .await;
     assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
     let after = saved.json();
-    assert_eq!(setting(&after, "trash_days")["value"], "45");
-    assert_eq!(setting(&after, "trash_days")["source"], "saved");
+    assert_eq!(setting(&after, "backup_days")["value"], "45");
+    assert_eq!(setting(&after, "backup_days")["source"], "saved");
     assert_eq!(setting(&after, "signups_allowed")["value"], "true");
     assert_eq!(
         setting(&after, "signups_domains_whitelist")["value"],
         "example.org,corp.example.com"
     );
     assert_eq!(
-        rig.admin.saved_setting("setting.trash_days").as_deref(),
+        rig.admin.saved_setting("setting.backup_days").as_deref(),
         Some("45")
     );
 
@@ -1504,14 +1489,14 @@ async fn settings_are_typed_saved_and_reset() {
         .write(
             "PUT",
             "/admin/v1/settings",
-            Some(json!({"changes": {"trash_days": null}})),
+            Some(json!({"changes": {"backup_days": null}})),
             &token,
         )
         .await
         .json();
-    assert_eq!(setting(&reset, "trash_days")["value"], "30");
-    assert_eq!(setting(&reset, "trash_days")["source"], "default");
-    assert_eq!(rig.admin.saved_setting("setting.trash_days"), None);
+    assert_eq!(setting(&reset, "backup_days")["value"], "30");
+    assert_eq!(setting(&reset, "backup_days")["source"], "default");
+    assert_eq!(rig.admin.saved_setting("setting.backup_days"), None);
     assert_eq!(
         rig.admin.actions(),
         ["admin.settings.update", "admin.settings.update"]
@@ -1530,7 +1515,7 @@ async fn the_server_is_told_when_settings_are_saved_and_only_then() {
         .write(
             "PUT",
             "/admin/v1/settings",
-            Some(json!({"changes": {"trash_days": "45"}})),
+            Some(json!({"changes": {"backup_days": "45"}})),
             &token,
         )
         .await;
@@ -1542,7 +1527,7 @@ async fn the_server_is_told_when_settings_are_saved_and_only_then() {
         .write(
             "PUT",
             "/admin/v1/settings",
-            Some(json!({"changes": {"trash_days": "0"}})),
+            Some(json!({"changes": {"backup_days": "0"}})),
             &token,
         )
         .await;
@@ -1631,7 +1616,7 @@ async fn verifying_new_accounts_can_only_be_turned_on_where_mail_can_be_sent() {
 
 #[tokio::test]
 async fn verifying_signups_from_the_environment_shows_as_off_while_no_mail_can_be_sent() {
-    let env = [("SIGNUPS_VERIFY", "true")];
+    let env = [("KEMLOCK_SIGNUPS_VERIFY", "true")];
     // No mail server: the server holds nobody back, so the console says off.
     let rig = Rig::with(false, &env);
     let root = rig.admin(ADMIN).await;
@@ -1651,9 +1636,9 @@ async fn settings_refuse_what_is_out_of_bounds_all_or_none() {
     let root = rig.admin(ADMIN).await;
     let token = root.step_up(&rig).await;
     for (key, value) in [
-        ("trash_days", "0"),
-        ("trash_days", "366"),
-        ("trash_days", "soon"),
+        ("backup_days", "0"),
+        ("backup_days", "366"),
+        ("backup_days", "soon"),
         ("event_log_days", "30"),
         ("smtp_port", "70000"),
         ("smtp_security", "ssl3"),
@@ -1694,12 +1679,12 @@ async fn settings_refuse_what_is_out_of_bounds_all_or_none() {
         .write(
             "PUT",
             "/admin/v1/settings",
-            Some(json!({"changes": {"trash_days": "12", "smtp_port": "0"}})),
+            Some(json!({"changes": {"backup_days": "12", "smtp_port": "0"}})),
             &token,
         )
         .await;
     assert_eq!(mixed.status, StatusCode::BAD_REQUEST);
-    assert_eq!(rig.admin.saved_setting("setting.trash_days"), None);
+    assert_eq!(rig.admin.saved_setting("setting.backup_days"), None);
     assert!(rig.admin.actions().is_empty());
 }
 
@@ -1708,8 +1693,8 @@ async fn a_setting_the_environment_sets_is_read_only() {
     let rig = Rig::with(
         true,
         &[
-            ("SIGNUPS_ALLOWED", "true"),
-            ("SMTP_HOST", "smtp.env.example"),
+            ("KEMLOCK_SIGNUPS_ALLOWED", "true"),
+            ("KEMLOCK_SMTP_HOST", "smtp.env.example"),
         ],
     );
     let root = rig.admin(ADMIN).await;
@@ -1720,15 +1705,15 @@ async fn a_setting_the_environment_sets_is_read_only() {
     assert_eq!(signups["source"], "env");
     assert_eq!(signups["readOnly"], true);
     assert_eq!(signups["value"], "true");
-    assert_eq!(signups["env"], "SIGNUPS_ALLOWED");
+    assert_eq!(signups["env"], "KEMLOCK_SIGNUPS_ALLOWED");
     assert_eq!(setting(&list, "smtp_host")["value"], "smtp.env.example");
-    assert_eq!(setting(&list, "trash_days")["readOnly"], false);
+    assert_eq!(setting(&list, "backup_days")["readOnly"], false);
 
     let refused = root
         .write(
             "PUT",
             "/admin/v1/settings",
-            Some(json!({"changes": {"signups_allowed": "false", "trash_days": "10"}})),
+            Some(json!({"changes": {"signups_allowed": "false", "backup_days": "10"}})),
             &token,
         )
         .await;
@@ -1736,7 +1721,7 @@ async fn a_setting_the_environment_sets_is_read_only() {
     assert_eq!(slug(&refused), "setting-read-only");
     assert_eq!(refused.json()["setting"], "signups_allowed");
     assert_eq!(
-        rig.admin.saved_setting("setting.trash_days"),
+        rig.admin.saved_setting("setting.backup_days"),
         None,
         "nothing was applied"
     );
@@ -1821,7 +1806,7 @@ async fn the_audit_trail_records_what_a_setting_was_and_became_but_never_a_secre
             "PUT",
             "/admin/v1/settings",
             Some(json!({"changes": {
-                "trash_days": "45",
+                "backup_days": "45",
                 "smtp_password": "hunter2-hunter2",
             }})),
             &token,
@@ -1829,7 +1814,7 @@ async fn the_audit_trail_records_what_a_setting_was_and_became_but_never_a_secre
         .await;
     assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
     let target = rig.admin.events()[0].target.clone().expect("a target");
-    assert!(target.contains("trash_days: 30 -> 45"), "{target}");
+    assert!(target.contains("backup_days: 30 -> 45"), "{target}");
     assert!(target.contains("smtp_password"), "{target}");
     assert!(!target.contains("hunter2"), "{target}");
 
@@ -1837,7 +1822,7 @@ async fn the_audit_trail_records_what_a_setting_was_and_became_but_never_a_secre
         .write(
             "PUT",
             "/admin/v1/settings",
-            Some(json!({"changes": {"trash_days": null}})),
+            Some(json!({"changes": {"backup_days": null}})),
             &token,
         )
         .await;
@@ -1848,7 +1833,7 @@ async fn the_audit_trail_records_what_a_setting_was_and_became_but_never_a_secre
         .last()
         .and_then(|e| e.target.clone())
         .expect("a target");
-    assert_eq!(target, "trash_days: 45 -> 30");
+    assert_eq!(target, "backup_days: 45 -> 30");
 }
 
 #[tokio::test]
@@ -2105,148 +2090,6 @@ async fn sso_domains_are_claimed_proven_by_dns_and_removed() {
         .write("DELETE", "/admin/v1/sso/domains/example.org", None, &token)
         .await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Migration
-
-/// Starts a move as an admin with a fresh step-up token.
-async fn start_move(root: &rig::Person, token: &str, body: Value) -> common::Reply {
-    root.write("POST", "/admin/v1/migration/start", Some(body), token)
-        .await
-}
-
-#[tokio::test]
-async fn a_move_starts_in_the_background_and_its_progress_and_result_are_shown() {
-    use kemlock_app::admin::MigrationRequest;
-
-    let rig = Rig::new();
-    let root = rig.admin(ADMIN).await;
-    let token = root.step_up(&rig).await;
-    let idle = root.get("/admin/v1/migration").await.json();
-    assert_eq!(idle["state"], "idle");
-    assert_eq!(idle["applies"], true, "a move writes to this server");
-
-    // The start answers at once: 202, with the move running.
-    let started = start_move(
-        &root,
-        &token,
-        json!({"from": " /vw/data ", "files": "/vw/files"}),
-    )
-    .await;
-    assert_eq!(started.status, StatusCode::ACCEPTED, "{:?}", started.json());
-    let started = started.json();
-    assert_eq!(started["state"], "running");
-    assert_eq!(started["source"], "/vw/data");
-    assert_eq!(started["stage"], "starting");
-    assert_eq!(started["startedBy"], root.id.to_string());
-    assert_eq!(
-        rig.migration.requests(),
-        [MigrationRequest {
-            from: "/vw/data".to_owned(),
-            files: Some("/vw/files".to_owned()),
-            by: root.id,
-        }]
-    );
-
-    // While it runs, a GET shows it and a second start is refused.
-    assert_eq!(
-        root.get("/admin/v1/migration").await.json()["state"],
-        "running"
-    );
-    let again = start_move(&root, &token, json!({"from": "/vw/other"})).await;
-    assert_eq!(again.status, StatusCode::CONFLICT);
-    assert_eq!(slug(&again), "wrong-state");
-    assert_eq!(rig.migration.requests().len(), 1);
-
-    // The background job reports its stages and then its result.
-    let job = rig.migration.record();
-    job.progress("writing", Some("12 accounts, 340 items".to_owned()))
-        .await
-        .expect("progress");
-    let shown = root.get("/admin/v1/migration").await.json();
-    assert_eq!(shown["state"], "running");
-    assert_eq!(shown["stage"], "writing");
-    assert_eq!(shown["plan"], "12 accounts, 340 items");
-    assert_eq!(shown["finishedAt"], Value::Null);
-
-    job.finished("wrote 12 accounts and 340 items".to_owned())
-        .await
-        .expect("finished");
-    let done = root.get("/admin/v1/migration").await.json();
-    assert_eq!(done["state"], "done");
-    assert_eq!(done["report"], "wrote 12 accounts and 340 items");
-    assert_eq!(done["stage"], Value::Null);
-    assert_eq!(done["plan"], "12 accounts, 340 items");
-    assert!(done["finishedAt"].as_i64().is_some());
-    assert_eq!(done["startedBy"], root.id.to_string());
-
-    // A finished move doesn't stop the next one, and a late stage doesn't revive the old one.
-    job.progress("reading", None).await.expect("stale");
-    assert_eq!(
-        root.get("/admin/v1/migration").await.json()["state"],
-        "done"
-    );
-    let next = start_move(&root, &token, json!({"from": "/vw/other"})).await;
-    assert_eq!(next.status, StatusCode::ACCEPTED);
-    assert_eq!(rig.migration.requests().len(), 2);
-    assert_eq!(
-        rig.admin.actions(),
-        ["admin.migration.start", "admin.migration.start"],
-        "only the starts that were accepted are recorded"
-    );
-}
-
-#[tokio::test]
-async fn a_move_that_fails_shows_why_and_keeps_who_started_it() {
-    let rig = Rig::new();
-    let root = rig.admin(ADMIN).await;
-    let token = root.step_up(&rig).await;
-    let started = start_move(&root, &token, json!({"from": "/definitely/not/there"})).await;
-    assert_eq!(started.status, StatusCode::ACCEPTED);
-
-    // The source couldn't be read: that is the background job's failure, not the request's.
-    let job = rig.migration.record();
-    job.progress("reading", None).await.expect("progress");
-    job.failed(
-        root.id,
-        "/definitely/not/there".to_owned(),
-        "can't read /definitely/not/there".to_owned(),
-    )
-    .await
-    .expect("failed");
-    let status = root.get("/admin/v1/migration").await.json();
-    assert_eq!(status["state"], "failed");
-    assert_eq!(status["source"], "/definitely/not/there");
-    assert_eq!(status["error"], "can't read /definitely/not/there");
-    assert_eq!(status["startedBy"], root.id.to_string());
-    assert!(status["finishedAt"].as_i64().is_some());
-
-    // A failed move can be started again.
-    let retry = start_move(&root, &token, json!({"from": "/vw/data"})).await;
-    assert_eq!(retry.status, StatusCode::ACCEPTED);
-}
-
-#[tokio::test]
-async fn a_source_that_cannot_be_one_is_refused_before_anything_starts() {
-    let rig = Rig::new();
-    let root = rig.admin(ADMIN).await;
-    let token = root.step_up(&rig).await;
-    for body in [
-        json!({"from": "a\nb"}),
-        json!({"from": "   "}),
-        json!({"from": "/vw", "files": "x\ty"}),
-        json!({"from": "bad:source"}),
-    ] {
-        let reply = start_move(&root, &token, body.clone()).await;
-        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
-    }
-    assert!(rig.migration.requests().is_empty());
-    assert_eq!(
-        root.get("/admin/v1/migration").await.json()["state"],
-        "idle"
-    );
-    assert!(rig.admin.actions().is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2507,9 +2350,7 @@ async fn every_write_in_the_document_asks_for_a_step_up_token() {
                 .map(|p| p.iter().filter_map(|p| p["name"].as_str()).collect())
                 .unwrap_or_default();
             let has_step_up = names.contains(&"Step-Up-Token");
-            // The invitation link is a read that hands out a secret, so it asks like a write.
-            let is_write =
-                method != "get" || path.ends_with(".csv") || path.ends_with("/invite-link");
+            let is_write = method != "get" || path.ends_with(".csv");
             let is_step_up_route = path.starts_with("/admin/v1/step-up/");
             if is_write && !is_step_up_route {
                 writes_seen += 1;
@@ -2831,36 +2672,6 @@ async fn an_ordinary_account_cannot_read_the_address() {
         sam.get("/admin/v1/server-address").await.status,
         StatusCode::FORBIDDEN
     );
-}
-
-#[tokio::test]
-async fn the_push_installation_id_and_key_are_never_returned() {
-    let rig = Rig::new();
-    let root = rig.admin(ADMIN).await;
-    let token = root.step_up(&rig).await;
-    let saved = root
-        .write(
-            "PUT",
-            "/admin/v1/settings",
-            Some(json!({"changes": {
-                "push_installation_id": "id-sekret-1",
-                "push_installation_key": "key-sekret-2",
-                "push_enabled": "true"
-            }})),
-            &token,
-        )
-        .await;
-    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.json());
-    for body in [saved.json(), root.get("/admin/v1/settings").await.json()] {
-        for key in ["push_installation_id", "push_installation_key"] {
-            let s = setting(&body, key);
-            assert_eq!(s["kind"], "secret");
-            assert_eq!(s["secretSet"], true);
-            assert_eq!(s["value"], Value::Null);
-        }
-        let text = body.to_string();
-        assert!(!text.contains("sekret"), "{text}");
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3223,186 +3034,6 @@ async fn the_document_describes_the_custom_fields_routes() {
             "{schema} is in the components"
         );
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// The accept link of a Bitwarden invitation
-
-fn invite_link_uri(space: SpaceId, member: UserId) -> String {
-    format!("/admin/v1/spaces/{space}/members/{member}/invite-link")
-}
-
-#[tokio::test]
-async fn an_admin_with_a_step_up_copies_an_invitation_link_and_it_is_logged() {
-    let links = FakeInviteLinks::working();
-    let rig = Rig::new().with_invite_links(links.shared());
-    let root = rig.admin(ADMIN).await;
-    let invited = rig.user("invited@kemlock.test").await;
-    let space = SpaceId::random();
-    let uri = invite_link_uri(space, invited.id);
-
-    // The link accepts for the account, so a read without a step-up is refused.
-    let bare = root.get(&uri).await;
-    assert_eq!(bare.status, StatusCode::FORBIDDEN);
-    assert_eq!(slug(&bare), "step-up-required");
-    assert!(links.asked().is_empty());
-    assert!(rig.admin.actions().is_empty());
-
-    let token = root.step_up(&rig).await;
-    let reply = root.write("GET", &uri, None, &token).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
-    assert_eq!(
-        reply.json()["link"],
-        "https://vault.test/#/accept-organization/?token=secret"
-    );
-    assert_eq!(reply.json()["expiresAt"], 1_800_000_000);
-    assert_eq!(reply.header("cache-control"), Some("no-store"));
-    assert_eq!(links.asked(), [(space, invited.id, Asker::Server)]);
-    assert_eq!(rig.admin.actions(), ["admin.space.invite_link"]);
-    let events = rig.admin.events();
-    assert_eq!(
-        events[0].target.as_deref(),
-        Some(format!("{space}/{}", invited.id).as_str())
-    );
-}
-
-#[tokio::test]
-async fn the_invitation_link_is_refused_for_what_isnt_an_invitation() {
-    let space = SpaceId::random();
-    let member = UserId::random();
-    let uri = invite_link_uri(space, member);
-    for (answer, status, kind) in [
-        (
-            InviteLinkError::NotOrganization,
-            StatusCode::CONFLICT,
-            "wrong-state",
-        ),
-        (
-            InviteLinkError::NotInvited,
-            StatusCode::CONFLICT,
-            "wrong-state",
-        ),
-        (InviteLinkError::NotFound, StatusCode::NOT_FOUND, ""),
-    ] {
-        let links = FakeInviteLinks::answering(Err(answer.clone()));
-        let rig = Rig::new().with_invite_links(links.shared());
-        let root = rig.admin(ADMIN).await;
-        let token = root.step_up(&rig).await;
-        let reply = root.write("GET", &uri, None, &token).await;
-        assert_eq!(reply.status, status, "{answer:?}: {:?}", reply.json());
-        if !kind.is_empty() {
-            assert_eq!(slug(&reply), kind, "{answer:?}");
-        }
-        assert!(
-            rig.admin.actions().is_empty(),
-            "a refused read isn't logged"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_server_without_the_bitwarden_api_has_no_invitation_link_to_give() {
-    let rig = Rig::new();
-    let root = rig.admin(ADMIN).await;
-    let token = root.step_up(&rig).await;
-    let reply = root
-        .write(
-            "GET",
-            &invite_link_uri(SpaceId::random(), UserId::random()),
-            None,
-            &token,
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::CONFLICT);
-    assert_eq!(slug(&reply), "not-configured");
-    assert!(rig.admin.actions().is_empty());
-}
-
-#[tokio::test]
-async fn a_non_admin_is_refused_the_invitation_link() {
-    let links = FakeInviteLinks::working();
-    let rig = Rig::new().with_invite_links(links.shared());
-    let _root = rig.admin(ADMIN).await;
-    let sam = rig.user("sam@kemlock.test").await;
-    let uri = invite_link_uri(SpaceId::random(), sam.id);
-    let reply = sam.send("GET", &uri, None, Some("made-up")).await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
-    assert_eq!(slug(&reply), "forbidden");
-    assert!(links.asked().is_empty());
-}
-
-#[tokio::test]
-async fn the_console_says_which_spaces_are_organizations_and_who_has_an_invitation() {
-    for (links, organization) in [(true, true), (true, false), (false, false)] {
-        let fake = FakeInviteLinks::working();
-        let rig = if links {
-            Rig::new().with_invite_links(fake.shared())
-        } else {
-            Rig::new()
-        };
-        let root = rig.admin(ADMIN).await;
-        let ada = rig.user("ada@kemlock.test").await;
-        let ivy = rig.user("ivy@kemlock.test").await;
-        let space = SpaceId::random();
-        SpaceRepo::create(
-            &rig.spaces,
-            space_with(
-                space,
-                &[
-                    (ada.id, SpaceRole::Owner, MemberState::Confirmed),
-                    (ivy.id, SpaceRole::Member, MemberState::Invited),
-                ],
-            ),
-        )
-        .await
-        .expect("space");
-        rig.admin.track_space(space);
-        // An organization where Ivy has a Bitwarden invitation, or a space the Bitwarden API
-        // doesn't know (the links have no pending list for it).
-        if organization {
-            fake.set_pending(vec![ivy.id]);
-        }
-
-        let listed = root.get("/admin/v1/spaces").await;
-        assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.json());
-        let one = root.get(&format!("/admin/v1/spaces/{space}")).await;
-        assert_eq!(one.status, StatusCode::OK, "{:?}", one.json());
-        for seen in [listed.json()["spaces"][0].clone(), one.json()] {
-            assert_eq!(seen["bitwardenOrganization"], organization);
-            let expected = if organization {
-                json!([{"userId": ivy.id.to_string(), "email": "ivy@kemlock.test"}])
-            } else {
-                json!([])
-            };
-            assert_eq!(seen["bitwardenInvitations"], expected);
-        }
-    }
-}
-
-#[tokio::test]
-async fn the_invitation_link_is_not_given_when_the_copy_cannot_be_recorded() {
-    let links = FakeInviteLinks::working();
-    let rig = Rig::new().with_invite_links(links.shared());
-    let root = rig.admin(ADMIN).await;
-    let invited = rig.user("invited@kemlock.test").await;
-    let token = root.step_up(&rig).await;
-    rig.admin.fail_events();
-
-    let reply = root
-        .write(
-            "GET",
-            &invite_link_uri(SpaceId::random(), invited.id),
-            None,
-            &token,
-        )
-        .await;
-    assert!(reply.status.is_server_error(), "{:?}", reply.status);
-    // Whatever it says, it doesn't carry the link.
-    assert!(
-        !String::from_utf8_lossy(&reply.body).contains("accept-organization"),
-        "a copy nobody recorded was handed over"
-    );
-    assert!(rig.admin.actions().is_empty());
 }
 
 #[tokio::test]

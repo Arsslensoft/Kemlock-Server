@@ -17,7 +17,7 @@ use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{ProfileApiDoc, profile_router};
 use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
-use kemlock_domain::{AccountMode, User, UserId};
+use kemlock_domain::{User, UserId};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -332,7 +332,6 @@ async fn the_profile_is_shown_and_the_name_changes() {
     assert_eq!(profile["name"], "Sam");
     assert_eq!(profile["sso"], false);
     assert_eq!(profile["hasPassword"], true);
-    assert_eq!(profile["compatible"], false);
     assert_eq!(profile["twoStep"], false);
     assert_eq!(profile["mail"], true);
     assert!(profile["pendingEmail"].is_null());
@@ -716,7 +715,7 @@ async fn a_write_of_another_request_in_between_is_a_conflict_that_changes_nothin
 const TOTP_SECRET: &[u8] = b"12345678901234567890";
 const TOTP_SECRET_BASE32: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 
-/// Turns the account's authenticator app on, the way the move from Vaultwarden writes it.
+/// Turns the account's authenticator app on, the way an older server wrote it.
 async fn turn_totp_on(rig: &Rig, user: UserId) {
     use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
     rig.app
@@ -863,7 +862,7 @@ async fn with_no_second_step_no_proof_is_asked_and_one_sent_is_not_read() {
 }
 
 #[tokio::test]
-async fn an_account_shared_with_bitwarden_apps_or_with_no_password_is_refused() {
+async fn an_account_with_no_password_is_refused() {
     let rig = rig();
     let sam = rig.person(EMAIL).await;
     let account = rig.app.store.user(sam.id).expect("the account");
@@ -876,16 +875,6 @@ async fn an_account_shared_with_bitwarden_apps_or_with_no_password_is_refused() 
             Some(json!({"request": b64(&request)})),
         )
     };
-
-    rig.app.store.put_user(User {
-        mode: AccountMode::Compatible,
-        ..account.clone()
-    });
-    let compatible = start().await;
-    assert_eq!(compatible.status, StatusCode::FORBIDDEN);
-    assert_eq!(compatible.problem(), "compatible-account");
-    let shown = sam.call("GET", "/kem/v1/account/profile", None).await;
-    assert_eq!(shown.json()["compatible"], true);
 
     rig.app.store.put_user(User {
         opaque_record: None,

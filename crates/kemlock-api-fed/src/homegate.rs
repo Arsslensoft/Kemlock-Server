@@ -3,9 +3,7 @@
 //! Members, roles, policies, groups, collections, grants and key replacement are home-only writes
 //! (`docs/federation.md`, "Home epochs, promotion and the fence"). [`home_gate`] is a middleware for
 //! the merged router. For a write to `/kem/v1/spaces/{id}/{members, collections, groups, grants,
-//! key-replacement, reseal, policies, chain}`, to the Bitwarden API's `/api/organizations/{id}/{users,
-//! collections, groups, policies, keys, leave}` (and a `PUT` or `DELETE` of `/api/organizations/{id}`
-//! itself) or to the admin console's
+//! key-replacement, reseal, policies, chain}` or to the admin console's
 //! `/admin/v1/spaces/{id}/owner`, of a space this server federates:
 //!
 //! - at a server that is **not** the home (a replica, or an old home that was promoted over) the
@@ -42,17 +40,6 @@ const HOME_ONLY: [&str; 8] = [
     "reseal",
     "policies",
     "chain",
-];
-
-/// The parts of `/api/organizations/{id}/…` (the Bitwarden API's name for a space) only the home
-/// may write: members, collections, groups, policies, the organization's keys and leaving it.
-const BITWARDEN_HOME_ONLY: [&str; 6] = [
-    "users",
-    "collections",
-    "groups",
-    "policies",
-    "keys",
-    "leave",
 ];
 
 /// What the gate needs: the engine, and what to call when the home changed something so the
@@ -119,9 +106,8 @@ fn decode_segment(segment: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// What a request writes home-only state of, if it is such a write: `/kem/v1/spaces/{id}/…`, the
-/// Bitwarden API's `/api/organizations/{id}/…` and the admin console's
-/// `/admin/v1/spaces/{id}/owner`. The router matches the literal parts of a path as they came and
+/// What a request writes home-only state of, if it is such a write: `/kem/v1/spaces/{id}/…` and the
+/// admin console's `/admin/v1/spaces/{id}/owner`. The router matches the literal parts of a path as they came and
 /// decodes its parameters, so the space's id is decoded here too: `%30` is `0` to the handler.
 pub fn home_only_target(method: &Method, path: &str) -> Option<HomeTarget> {
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
@@ -130,15 +116,6 @@ pub fn home_only_target(method: &Method, path: &str) -> Option<HomeTarget> {
     let segments: Vec<&str> = path.split('/').collect();
     let id = match segments.as_slice() {
         ["", "kem", "v1", "spaces", id, section, ..] if HOME_ONLY.contains(section) => id,
-        ["", "api", "organizations", id, section, ..] if BITWARDEN_HOME_ONLY.contains(section) => {
-            id
-        }
-        // The organization itself: its update (`PUT`) and its deletion (`DELETE`).
-        ["", "api", "organizations", id] | ["", "api", "organizations", id, ""]
-            if matches!(*method, Method::PUT | Method::DELETE) =>
-        {
-            id
-        }
         ["", "admin", "v1", "spaces", id, "owner", ..] => id,
         _ => return None,
     };
@@ -298,60 +275,19 @@ mod tests {
     }
 
     #[test]
-    fn the_bitwarden_organization_routes_and_the_admin_owner_route_are_fenced_too() {
+    fn the_admin_owner_route_is_fenced_too() {
         let id = uuid::Uuid::new_v4();
         let space = Some(HomeTarget::Space(SpaceId(id)));
         let target = |method: Method, path: String| home_only_target(&method, &path);
-        for section in BITWARDEN_HOME_ONLY {
-            assert_eq!(
-                target(Method::POST, format!("/api/organizations/{id}/{section}")),
-                space,
-                "{section}"
-            );
-            assert_eq!(
-                target(Method::GET, format!("/api/organizations/{id}/{section}")),
-                None
-            );
-        }
-        assert_eq!(
-            target(
-                Method::PUT,
-                format!("/api/organizations/{id}/users/{id}/confirm")
-            ),
-            space
-        );
         assert_eq!(
             target(Method::PUT, format!("/admin/v1/spaces/{id}/owner")),
             space
         );
-        // The organization itself: updating and deleting it are home-only, reading it is not.
-        for method in [Method::PUT, Method::DELETE] {
-            assert_eq!(
-                target(method.clone(), format!("/api/organizations/{id}")),
-                space,
-                "{method}"
-            );
-        }
-        for method in [Method::GET, Method::POST] {
-            assert_eq!(
-                target(method.clone(), format!("/api/organizations/{id}")),
-                None,
-                "{method}"
-            );
-        }
+        // Other admin routes are not home-only writes.
         assert_eq!(
-            target(Method::PUT, "/api/organizations/not-an-id".to_owned()),
-            Some(HomeTarget::Malformed)
+            target(Method::POST, format!("/admin/v1/spaces/{id}")),
+            None
         );
-        // Other organization and admin routes are not home-only writes.
-        for path in [
-            "/api/organizations".to_owned(),
-            format!("/api/organizations/{id}/api-key"),
-            format!("/api/organizations/{id}/export"),
-            format!("/admin/v1/spaces/{id}"),
-        ] {
-            assert_eq!(target(Method::POST, path.clone()), None, "{path}");
-        }
     }
 
     #[test]
@@ -365,13 +301,6 @@ mod tests {
         encoded.insert_str(0, &format!("%{:02X}", u32::from(first)));
         assert_eq!(
             home_only_target(&Method::POST, &format!("/kem/v1/spaces/{encoded}/members")),
-            space
-        );
-        assert_eq!(
-            home_only_target(
-                &Method::POST,
-                &format!("/api/organizations/{encoded}/users/invite")
-            ),
             space
         );
         // An id that can't be read is refused by the gate, not passed on.
