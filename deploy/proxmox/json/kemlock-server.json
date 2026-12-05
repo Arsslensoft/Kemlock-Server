@@ -13,7 +13,7 @@
   "website": "https://github.com/Arsslensoft/Kemlock-Server",
   "logo": "https://raw.githubusercontent.com/Arsslensoft/Kemlock-Server/main/.github/assets/kemlock-icon.svg",
   "config_path": "/opt/kemlock-server/.env",
-  "description": "Kemlock Server is a self-hosted password manager written in Rust and shipped as one static binary with a built-in web vault. It answers the Bitwarden API as Vaultwarden does, so the Kemlock, Amethystora Vault and Bitwarden apps connect to it.",
+  "description": "Kemlock Server is a self-hosted password manager written in Rust and shipped as one static binary with a built-in web vault. The Kemlock and Amethystora Vault apps connect to it.",
   "install_methods": [
     {
       "type": "default",

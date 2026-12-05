@@ -97,7 +97,6 @@ samples is the server's.
 | Binary and image size | `run.sh` (binary); release.yml checks the image on disk and the pull size per architecture |
 | Cold start | `run.sh`: process start to the first 200 from `/alive`, no migrations pending, median of 10 starts (3 in the short suite) |
 | Sign-in, OPAQUE | `kemlock-loadgen signin` |
-| Sign-in, Compatible | Not here yet: it needs the Bitwarden API (`kemlock-api-bw`) and a replay of the Bitwarden CLI's requests, with the hash's own cost timed alone and subtracted |
 | Delta sync, 0 changes | oha through the proxy |
 | Delta sync, 100 changes | `k6/delta100.js` |
 | Full sync, 5,000 items | `k6/full-sync.js`. The API pages at 500 today; the walk of ten pages is timed. When the streaming full sync lands, one request will do, and `first byte` is then the response's `http_req_waiting` |
@@ -128,6 +127,6 @@ target.
 
 - Sign-ins use a new device each time. A long run adds devices to each account; if the server
   later caps devices per account, the driver needs to reuse one.
-- The Compatible sign-in and the web vault targets are not measured yet (see the table).
+- The web vault targets are not measured yet (see the table).
 - `compare.mjs` reads oha's JSON as `latencyPercentiles` in seconds and `statusCodeDistribution`;
   check them against the oha version in `perf.yml`.

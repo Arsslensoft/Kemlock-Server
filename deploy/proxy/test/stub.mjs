@@ -1,6 +1,5 @@
-// A stand-in for Kemlock's WebSocket routes, for testing proxies: it answers an upgrade on
-// /kem/v1/live and /notifications/hub with one text frame, "sync now", and the plain GET /alive
-// with 200. Node only, no packages.
+// A stand-in for Kemlock's WebSocket route, for testing proxies: it answers an upgrade on
+// /kem/v1/live with one text frame, "sync now", and the plain GET /alive with 200. Node only, no packages.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -15,7 +14,7 @@ const server = createServer((req, res) => {
   res.end();
 });
 server.on('upgrade', (req, socket) => {
-  if (!['/kem/v1/live', '/notifications/hub'].includes(req.url)) {
+  if (req.url !== '/kem/v1/live') {
     socket.destroy();
     return;
   }

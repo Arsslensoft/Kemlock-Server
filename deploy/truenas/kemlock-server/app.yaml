@@ -5,10 +5,8 @@ capabilities: []
 categories:
   - security
 description: >-
-  Kemlock Server is a self-hosted vault server for Kemlock, Amethystora Vault and Bitwarden
-  apps: one small static binary, SQLite by default, post-quantum key exchange and OPAQUE
-  sign-in. It reads Vaultwarden's settings, so a Vaultwarden data folder can be mounted to
-  migrate.
+  Kemlock Server is a self-hosted vault server for Kemlock and Amethystora Vault: one
+  small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in.
 home: https://github.com/arsslensoft/kemlock-server
 host_mounts: []
 lib_version: 2.1.0

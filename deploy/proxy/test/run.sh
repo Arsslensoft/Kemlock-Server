@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens a WebSocket on both routes through one proxy example and checks the message that comes
+# Opens a WebSocket on the route through one proxy example and checks the message that comes
 # back from a stand-in upstream.
 #
 #   deploy/proxy/test/run.sh caddy|traefik|nginx|haproxy
@@ -57,8 +57,6 @@ if [ "$ready" != 1 ]; then
   exit 1
 fi
 
-for route in /kem/v1/live /notifications/hub; do
-  docker run --rm --network "$net" -v "$here/client.mjs":/client.mjs:ro "$node_image" \
-    node /client.mjs "ws://proxy$route"
-done
-echo "$proxy: both WebSocket routes pass"
+docker run --rm --network "$net" -v "$here/client.mjs":/client.mjs:ro "$node_image" \
+  node /client.mjs "ws://proxy/kem/v1/live"
+echo "$proxy: the WebSocket route passes"

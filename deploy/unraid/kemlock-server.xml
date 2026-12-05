@@ -14,11 +14,11 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/arsslensoft/kemlock-server/issues</Support>
   <Project>https://github.com/arsslensoft/kemlock-server</Project>
-  <Overview>Self-hosted password vault server for Kemlock, Amethystora Vault and Bitwarden apps. One small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in. Reads Vaultwarden's settings, so a Vaultwarden data folder can be mounted as /data to migrate.&#xD;
+  <Overview>Self-hosted password vault server for Kemlock and Amethystora Vault. One small static binary, SQLite by default, post-quantum key exchange and OPAQUE sign-in.&#xD;
 &#xD;
 First start: there is no admin token. The server prints a one-time setup code in its log (click the container, then Logs); its setup page asks for that code before it makes the first admin account.&#xD;
 &#xD;
-Put it behind a reverse proxy with TLS (Nginx Proxy Manager, SWAG, Caddy or Traefik) and set Domain to the public address: DPoP proofs are checked against it. WebSocket routes are /notifications/hub and /kem/v1/live.</Overview>
+Put it behind a reverse proxy with TLS (Nginx Proxy Manager, SWAG, Caddy or Traefik) and set Domain to the public address: DPoP proofs are checked against it. The WebSocket route is /kem/v1/live.</Overview>
   <Category>Security: Tools: Network:Web</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/deploy/unraid/kemlock-server.xml</TemplateURL>
