@@ -7,8 +7,6 @@
 //! fragment, which browsers keep to themselves. [`PurgeSends`] is the job that deletes Sends
 //! whose date has come.
 //!
-//! The Bitwarden layer calls the same use cases; see [`ports`].
-//!
 //! **Password.** A Send with a password keeps a salted HMAC-SHA-256 of a value the client derived
 //! from it (a client-side stretch of the password bound to the Send's key), so the server never
 //! sees the password and a copy of the database can't be replayed as an access. Wrong tries are
@@ -31,7 +29,7 @@ pub use create::{CreateSend, CreateSendInput, UpdateSend, UpdateSendInput};
 pub use erase::EraseSends;
 pub use expire::PurgeSends;
 pub use manage::{DeleteSend, GetSend, ListSends};
-pub use ports::{NoSendPolicies, SendBlobs, SendPolicies, SendRepo, SendRules, file_send_bytes};
+pub use ports::{NoSendPolicies, SendPolicies, SendRepo, SendRules, file_send_bytes};
 pub use upload::UploadSendFile;
 
 use crate::authenticate::Actor;
@@ -55,7 +53,7 @@ pub struct SendsConfig {
     /// How long a file Send whose bytes never arrived is kept before [`PurgeSends`] removes it.
     pub abandoned_after: Duration,
     /// The most bytes of file Sends one account may keep, `None` for no limit and `Some(0)` for
-    /// none allowed (Vaultwarden's `USER_SEND_LIMIT`, in bytes).
+    /// none allowed (in bytes).
     pub quota: Option<u64>,
 }
 
@@ -147,8 +145,7 @@ impl From<SendError> for SendsError {
     }
 }
 
-/// The access id a Send's link carries: its id's 16 bytes in unpadded base64url, as Bitwarden and
-/// Vaultwarden write it, so links made by either server read alike.
+/// The access id a Send's link carries: its id's 16 bytes in unpadded base64url, as links carry it.
 pub fn access_id(id: SendId) -> String {
     b64url::encode(id.as_bytes())
 }

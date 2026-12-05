@@ -51,9 +51,6 @@ reviews:
           for missing checks, IDOR, and answers that differ in a way that leaks existence.
         - Dependencies point inward only (domain <- app <- adapters <- api crates <- binaries);
           domain has no I/O.
-        - The Bitwarden API (kemlock-api-bw) answers exactly as Vaultwarden does, quirks included:
-          a "fix" that changes a response shape or status is a compatibility break unless the
-          contract tests are changed with a reason.
         - Errors must not leak internals to the client; secrets never appear in logs or errors.
         - New or changed behaviour needs a test; a fix needs its regression test.
     - path: "crates/kemlock-crypto/**"

@@ -36,7 +36,7 @@ const BASE = '/kem/v1';
 
 /**
  * The server basics `POST /setup/finish` takes. The address is only recorded (the server's
- * `DOMAIN` is configuration); the file folder is not sent.
+ * `KEMLOCK_DOMAIN` is configuration); the file folder is not sent.
  */
 export interface SetupBasicsBody {
   join: 'invite' | 'domains' | 'anyone';

@@ -312,7 +312,7 @@ chain" below): a vault's servers need only form a chain of pairings.
 | 4 | item id | 16 bytes |
 | 5 | owner | 17 bytes |
 | 6 | kind | text (`[a-z0-9_-]`, 1 to 64) |
-| 7 | format | `"kem1"` or `"bw"` |
+| 7 | format | `"kem1"`, the only format |
 | 8 | revision | from 1 |
 | 9 | key version | |
 | 10 | ciphertext | bytes; absent on a tombstone |
@@ -320,7 +320,7 @@ chain" below): a vault's servers need only form a chain of pairings.
 | 12 | deleted | 0 or 1 |
 | 13 | written at | Unix milliseconds; a tombstone's deletion time too |
 | 14 | lineage | up to 64 change keys, packed, nearest ancestor first |
-| 15 | writer signature | 3393 bytes; absent on a `bw` record and on a `kem1` record written unsigned |
+| 15 | writer signature | 3393 bytes; absent on a record written unsigned |
 | 16 | collection | 16 bytes, the collection of an item of a space, which the writer's signature covers; absent for an item of a vault, and on a record of a space written before collections were signed (a signed record of a space must have it) |
 
 A change key is `origin (16) ‖ u64be(seq)` (24 bytes). A record is refused when it has a zero
@@ -356,7 +356,7 @@ origin's key is simply not known yet.
 
 A `kem1` record also carries the **writing account's** signature of the write
 (`docs/crypto.md`, "Signed item writes"), in field 15: `writer (16) ‖ u32be(key version) ‖ sig1
-signature (3373)`, 3393 bytes, absent on a `bw` record and on a `kem1` record written without one,
+signature (3373)`, 3393 bytes, absent on a record written without one,
 and the collection of an item of a space in field 16.
 The origin's signature covers the field, so a relay can't strip or swap it. A receiver of a `kem1`
 record checks, before it applies it:
@@ -371,8 +371,8 @@ record checks, before it applies it:
    confirmed member with edit on it, or one taken out since who held edit on it through the grants that
    stay with their row and whose record is dated (by its origin's HLC) no later than when they were
    taken out plus 300 seconds, as the receiver's copy of the space says; a collection it doesn't
-   know yet is left out for now. Any record of a space that names a collection (signed or not,
-   `kem1` or `bw`) must name one of that space: another space's is refused, one not known yet waits.
+   know yet is left out for now. Any record of a space that names a collection (signed or not)
+   must name one of that space: another space's is refused, one not known yet waits.
    A record's revision is refused above 4,294,967,295 or more than 10,000 above the highest the
    receiver holds of the item, so no record can take the head of an item for good. A signed record of a space without
    a collection is refused, so a replica that moves a signed item to another collection, or strips
@@ -385,8 +385,6 @@ record checks, before it applies it:
    change for a signed-only owner) is not retried at once, or each visit would fetch it again.
 2. **Without one.** If the receiver holds the owner as **signed-only** (the owner asked for it at that server) the record is refused. A signed record does not set
    the flag.
-
-A `bw` record is checked by neither rule.
 
 **The flag.** The owner's request for signed writes only (`docs/crypto.md`, "The signed-only flag")
 reaches the replicas as a home record of kind `signed-writes`, deterministic CBOR `{0: 1, 1: owner (17
@@ -442,7 +440,7 @@ the ranking is part of what every server of a set must be upgraded for. A server
 a vault by revision from the first time every server of its set says it does, and keeps doing so:
 a server that later leaves the capability out of its own descriptor does not turn rollback
 protection off for the others.) It
-is what devices sync and what Bitwarden apps see. The others are **siblings**, kept until a write
+is what devices sync. The others are **siblings**, kept until a write
 supersedes them; the next Kemlock app to sync merges them with its field-level merge and writes a
 version whose lineage names every one. The rule depends only on the set of versions, so servers
 that hold the same set choose the same head whatever order the versions arrived in.
@@ -621,7 +619,7 @@ checked by CI to regenerate byte for byte. Each file is `{"format", "version", "
 | `federation-handshake.json` | Hello, reply, transcript hash, the three shared secrets, the master secret, per-direction keys and the first frames, for both implemented suites; hellos that must be refused |
 | `federation-frames.json` | Frames of both suites with and without padding, the rekey, the key schedule, and streams that must fail (replayed, dropped, reordered, flipped last flag, truncated, after the last) |
 | `federation-pairing.json` | CPace with its two random draws, the ISK, the derived keys, the binding and sealed descriptors; the fingerprint; proquints; code normalisation |
-| `federation-change.json` | Signed change records (live, tombstone, Bitwarden format, with and without lineage, with a writer signature), a promotion and a home record, the epoch verdicts |
+| `federation-change.json` | Signed change records (live, tombstone, with and without lineage, with a writer signature), a promotion and a home record, the epoch verdicts |
 | `federation-hashtree.json` | Leaf digests, bucket digests and the root |
 
 A verifier rebuilds every value from the inputs a file lists: derives public keys from seeds,
@@ -671,7 +669,7 @@ file as it copies an attachment: `Blob` requests of at most 2 MiB (the responder
 a Send of the vault's owner whose bytes have arrived), only up to 50 MiB, and a larger file gets its
 row only and is fetched from a peer the first time someone opens the Send. A file of more than 512
 MiB is not taken. A `kma1` file is stored through the blob store's `KMA1` check, as an upload is; an
-`opaque` file (a Bitwarden app's own format, which the server can't read) is held to the announced
+`opaque` file (one whose format the server can't read) is held to the announced
 size alone. A file that can't be fetched or fails its check leaves its Send out until the next
 visit, and the other Sends go on. A row already held takes the larger of the two view counts from any server in the vault's set, so
 a view limit used up at one server stays used up at the others. It takes a newer revision (the

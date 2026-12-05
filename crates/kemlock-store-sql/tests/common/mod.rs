@@ -5,8 +5,8 @@
 
 use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_domain::{
-    AccountMode, Device, DeviceId, DeviceKind, Email, Item, ItemDraft, ItemFormat, ItemId,
-    ItemKind, KdfParams, Owner, Revision, Role, User, UserId,
+    Device, DeviceId, DeviceKind, Email, Item, ItemDraft, ItemFormat, ItemId, ItemKind, KdfParams,
+    Owner, Revision, Role, User, UserId,
 };
 use kemlock_store_sql::SqlStore;
 use std::path::Path;
@@ -118,7 +118,6 @@ pub(crate) fn user(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("a valid email"),
         name: Some("Test User".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),

@@ -3,8 +3,7 @@
 //! Servers can't read items, so they can't merge them. What they can do is keep every version
 //! that no other version replaced. A version replaces another when the other is in its lineage.
 //! Of the versions nobody replaced, the one with the latest HLC time (then the higher origin id,
-//! then the higher sequence number) is the **head**, the one devices sync and Bitwarden apps
-//! see; the others are **siblings**, kept until a write supersedes them. The rule depends only on
+//! then the higher sequence number) is the **head**, the one devices sync; the others are **siblings**, kept until a write supersedes them. The rule depends only on
 //! the set of versions, so every server that holds the same set picks the same head, whatever
 //! order the versions arrived in.
 

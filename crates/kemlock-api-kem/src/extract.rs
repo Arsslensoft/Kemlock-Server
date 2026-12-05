@@ -115,7 +115,7 @@ const FORWARDING_HEADERS: [&str; 5] = [
 /// - TLS terminated by this server will count too, when it exists.
 ///
 /// The `Origin` header is the browser's claim about its page, which any client can write, so it
-/// decides nothing; nor does the configured `DOMAIN`, which says what clients are meant to use,
+/// decides nothing; nor does the configured `KEMLOCK_DOMAIN`, which says what clients are meant to use,
 /// not what this connection is.
 pub fn is_secure_connection(
     peer: IpAddr,
@@ -394,7 +394,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> FromRequestParts<Api
                 api.now(),
             )
             .map_err(|e| dpop_problem(api, e))?;
-        // The device used the API; the device list shows it beside the Bitwarden API's use.
+        // The device was used; the device list shows when.
         api.note_use(actor.device).await;
         Ok(Authed {
             actor,

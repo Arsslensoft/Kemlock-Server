@@ -4,8 +4,8 @@
 use kemlock_api_kem::{Api, Crypto, Store};
 use kemlock_app::admin::{
     AccountErasure, AdminError, AdminRepos, AdminSpaces, AdminUsers, Audit, Compliance,
-    CustomFields, EnvSettings, EventLogView, Mailer, MigrationRecord, MigrationRunner, Overview,
-    PasskeyStepper, PushRelayControl, Settings, SsoAdmin, StepUp,
+    CustomFields, EnvSettings, EventLogView, Mailer, Overview, PasskeyStepper, PushRelayControl,
+    Settings, SsoAdmin, StepUp,
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
@@ -29,9 +29,6 @@ pub struct AdminRuntime<R, Sp, So, D, M> {
     /// The passkey step-up, when the server has a WebAuthn relying party. Without it the passkey
     /// routes answer that they are not set up.
     pub passkeys: Option<Arc<dyn PasskeyStepper>>,
-    /// What starts the move from Vaultwarden in the background. Without it the start route
-    /// answers that the import isn't set up.
-    pub migration: Option<Arc<dyn MigrationRunner>>,
     /// Kemlock's push relay, when the server has one to turn on and off (see
     /// [`AdminRuntime::with_push_relay`]).
     pub push_relay: Option<Arc<dyn PushRelayControl>>,
@@ -61,7 +58,6 @@ impl<R, Sp, So, D, M> AdminRuntime<R, Sp, So, D, M> {
             env: Arc::new(env),
             settings_saved: None,
             passkeys: None,
-            migration: None,
             push_relay: None,
             erasure: None,
             data_folder: None,
@@ -97,13 +93,6 @@ impl<R, Sp, So, D, M> AdminRuntime<R, Sp, So, D, M> {
 pub type SettingsSaved = Arc<dyn Fn() + Send + Sync>;
 
 impl<R, Sp, So, D, M> AdminRuntime<R, Sp, So, D, M> {
-    /// Lets an admin start the move from Vaultwarden (see `kemlock_app::admin::MigrationRunner`).
-    #[must_use]
-    pub fn with_migration(mut self, runner: Arc<dyn MigrationRunner>) -> Self {
-        self.migration = Some(runner);
-        self
-    }
-
     /// Lets an admin step up with a passkey (see `kemlock_app::admin::PasskeyStepUp`).
     #[must_use]
     pub fn with_passkeys(mut self, stepper: Arc<dyn PasskeyStepper>) -> Self {
@@ -161,13 +150,6 @@ where
             totp: api.crypto.clone(),
             env: api.crypto.clone(),
         }
-    }
-
-    /// What starts a move, or "not set up" when the server has no import wired in.
-    pub(crate) fn migration_runner(&self) -> Result<Arc<dyn MigrationRunner>, AdminError> {
-        self.rt.migration.clone().ok_or(AdminError::NotConfigured(
-            "the Vaultwarden import isn't set up on this server",
-        ))
     }
 
     /// The passkey step-up, or "not set up" when the server has no relying party.
@@ -243,13 +225,6 @@ where
     pub(crate) fn events(&self) -> EventLogView<R> {
         EventLogView {
             events: self.rt.repos.clone(),
-        }
-    }
-
-    pub(crate) fn migration(&self) -> MigrationRecord<R, P> {
-        MigrationRecord {
-            repo: self.rt.repos.clone(),
-            clock: self.api.crypto.clone(),
         }
     }
 

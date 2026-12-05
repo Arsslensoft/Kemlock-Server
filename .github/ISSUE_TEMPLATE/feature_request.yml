@@ -7,8 +7,7 @@ body:
     attributes:
       value: |
         Kemlock Server follows a settled design (see the README and `docs/`). A request that departs
-        from it, from Vaultwarden's answers on the Bitwarden API or from the byte formats in
-        `docs/crypto.md` needs a good reason. If you are not sure it fits, start in
+        from it, or from the byte formats in `docs/crypto.md`, needs a good reason. If you are not sure it fits, start in
         [Discussions](https://github.com/Arsslensoft/Kemlock-Server/discussions).
   - type: checkboxes
     id: checks
@@ -71,7 +70,6 @@ body:
       label: Client
       options:
         - Kemlock app
-        - Bitwarden app
         - Amethystora Vault
         - Web vault
         - Admin console

@@ -33,8 +33,8 @@ fn config(data: &Path) -> Config {
     let data = data.display().to_string();
     Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some("https://kemlock.test".to_owned()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some("https://kemlock.test".to_owned()),
             _ => None,
         },
         None,
@@ -200,8 +200,8 @@ async fn the_operators_source_address_replaces_the_projects() {
     let data = dir.0.display().to_string();
     let config = Config::from_sources(
         &|name| match name {
-            "DATA_FOLDER" => Some(data.clone()),
-            "DOMAIN" => Some("https://kemlock.test".to_owned()),
+            "KEMLOCK_DATA_FOLDER" => Some(data.clone()),
+            "KEMLOCK_DOMAIN" => Some("https://kemlock.test".to_owned()),
             "KEMLOCK_SOURCE_URL" => Some("https://git.example.org/me/kemlock".to_owned()),
             _ => None,
         },
@@ -211,5 +211,39 @@ async fn the_operators_source_address_replaces_the_projects() {
     let built = build(&config).await.expect("the server builds");
     let (_, served) = get(&built.router, "/kem/v1/config").await;
     assert_eq!(served["sourceUrl"], "https://git.example.org/me/kemlock");
+    built.store.close().await.expect("closes");
+}
+
+#[tokio::test]
+async fn the_removed_api_addresses_are_not_served() {
+    let dir = TempDir::new("no-removed-paths");
+    let built = build(&config(&dir.0)).await.expect("the server builds");
+    // A POST that no route takes is a 404 (a 405 when the web vault, which only reads, is built in).
+    for path in [
+        "/identity/connect/token",
+        "/api/accounts/prelogin",
+        "/notifications/hub/negotiate",
+    ] {
+        let response = built
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+            .expect("infallible");
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+            ),
+            "{path}: {}",
+            response.status()
+        );
+    }
     built.store.close().await.expect("closes");
 }

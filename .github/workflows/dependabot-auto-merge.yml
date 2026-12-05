@@ -8,7 +8,7 @@ name: dependabot auto-merge
 # built into the image, the GitHub Actions the release workflow runs with `packages: write` and
 # `id-token: write`, and the Docker base images. A compromised upstream there could ship a signed
 # image that auto-updating installs pull. Only the end-to-end test images (docker-compose) and the
-# contract-test and API-generator tooling (npm in bw-cli and gen-api) merge on their own.
+# API-generator tooling (npm in gen-api) merge on their own.
 #
 # A plain pull_request trigger, as GitHub documents for Dependabot: a Dependabot pull request's
 # run gets the permissions below, so no pull_request_target (and its write token on untrusted
@@ -45,7 +45,7 @@ jobs:
           (steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor')
           && (steps.metadata.outputs.package-ecosystem == 'docker_compose'
           || (steps.metadata.outputs.package-ecosystem == 'npm_and_yarn'
-          && (steps.metadata.outputs.directory == '/crates/kemlock-contract-tests/bw-cli' || steps.metadata.outputs.directory == '/web/tools/gen-api')))
+          && steps.metadata.outputs.directory == '/web/tools/gen-api'))
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,5 +58,5 @@ jobs:
           steps.metadata.outputs.update-type == 'version-update:semver-major'
           || !(steps.metadata.outputs.package-ecosystem == 'docker_compose'
           || (steps.metadata.outputs.package-ecosystem == 'npm_and_yarn'
-          && (steps.metadata.outputs.directory == '/crates/kemlock-contract-tests/bw-cli' || steps.metadata.outputs.directory == '/web/tools/gen-api')))
+          && steps.metadata.outputs.directory == '/web/tools/gen-api'))
         run: echo "::notice::Major update or release-path dependency, left for a maintainer"

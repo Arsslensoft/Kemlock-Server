@@ -1,16 +1,11 @@
 //! The ports the Send use cases call. `kemlock-store-sql` implements [`SendRepo`] and
-//! `kemlock-blob` implements [`SendBlobs`]; tests use in-memory fakes. Methods have names no other
-//! port has, so one store implements them all without disambiguation.
-//!
-//! These are also the port the Bitwarden layer builds its Send routes on: it maps Bitwarden's
-//! `name`, `notes`, `key` and `data` onto the sealed parts of a `SendRecord` and calls the same use
-//! cases, so a Send made through either API follows one set of rules.
+//! `kemlock-blob` implements [`crate::files::BlobStore`] for the file bytes; tests use in-memory fakes.
+//! Methods have names no other port has, so one store implements them all without disambiguation.
 
-use crate::files::{BlobError, BlobStore};
 use crate::ports::StoreError;
 use crate::quota::{QuotaRefusal, check};
+use kemlock_domain::UserId;
 use kemlock_domain::sends::{SendId, SendRecord};
-use kemlock_domain::{BlobId, UserId};
 use std::future::Future;
 use time::OffsetDateTime;
 
@@ -113,19 +108,6 @@ pub trait SendRepo: Send + Sync {
         abandoned_before: OffsetDateTime,
         limit: u32,
     ) -> impl Future<Output = Result<Vec<SendRecord>, StoreError>> + Send;
-}
-
-/// Where a file Send's bytes live: the same blob storage attachments use, under random ids, with
-/// one addition. A Bitwarden app encrypts a Send's file in its own buffer format, which is not
-/// `KMA1`, so a Send may also store bytes of any format ([`SendBlobs::begin_raw`]), capped in size.
-pub trait SendBlobs: BlobStore {
-    /// Starts an upload of at most `max_size` bytes to `blob` that checks only the size, not a
-    /// `KMA1` header. Kemlock's own clients use [`BlobStore::begin`].
-    fn begin_raw(
-        &self,
-        blob: BlobId,
-        max_size: u64,
-    ) -> impl Future<Output = Result<Self::Upload, BlobError>> + Send;
 }
 
 /// What a person's space policies let them do with Sends.

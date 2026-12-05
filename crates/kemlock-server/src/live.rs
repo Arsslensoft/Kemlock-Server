@@ -1,4 +1,4 @@
-//! Saved settings, live: what the admin console saves (sign-ups, file limits, the trash,
+//! Saved settings, live: what the admin console saves (sign-ups, file limits,
 //! retention, rate limits, SMTP) is read at start and again when it changes, into the running
 //! server.
 //!
@@ -24,7 +24,6 @@ use kemlock_app::admin::{AdminError, EnvSettings, Live, Settings, SettingsRepo};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::SecretSeal;
 use kemlock_domain::privacy::Retention;
-use kemlock_notify::bitwarden::BitwardenPushConfig;
 use kemlock_notify::mail::{LogMailer, Mail, MailError, Mailer, SmtpConfig, SmtpMailer};
 use kemlock_store_sql::SqlStore;
 use std::collections::BTreeMap;
@@ -86,7 +85,7 @@ impl Layered {
         )
     }
 
-    /// A variable of the environment alone: for what isn't a setting, such as `SMTP_TIMEOUT`.
+    /// A variable of the environment alone: for what isn't a setting, such as `KEMLOCK_SMTP_TIMEOUT`.
     pub fn var(&self, name: &str) -> Option<String> {
         (self.env)(name).filter(|v| !v.trim().is_empty())
     }
@@ -105,7 +104,7 @@ impl EnvSettings for Layered {
     }
 }
 
-/// The settings a TOML file sets, by the console's names (`signups_allowed`, `trash_days`,
+/// The settings a TOML file sets, by the console's names (`signups_allowed`, `email_log_days`,
 /// `smtp_host`, …), as text. Anything else in the file is somebody else's.
 pub fn file_settings(text: &str) -> Result<BTreeMap<String, String>, String> {
     let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -147,7 +146,6 @@ pub fn read_file_settings(path: Option<&Path>) -> Result<BTreeMap<String, String
 pub struct RetentionOverrides {
     pub event_log_days: Option<u32>,
     pub sign_in_log_days: Option<u32>,
-    pub trash_days: Option<u32>,
     pub email_log_days: Option<u32>,
     pub backup_days: Option<u32>,
     pub deleted_account_grace_days: Option<u32>,
@@ -174,7 +172,6 @@ impl RetentionOverrides {
             7,
             365,
         );
-        put(&mut retention.trash_days, self.trash_days, 1, 365);
         put(&mut retention.email_log_days, self.email_log_days, 7, 90);
         put(&mut retention.backup_days, self.backup_days, 7, 365);
         put(
@@ -195,20 +192,18 @@ pub struct Snapshot {
     pub signups_verify: bool,
     /// The setting is on but no SMTP server is set up, so it does nothing: no link could be sent.
     pub signups_verify_needs_mail: bool,
-    /// `bw_invites_auto_accept`: a Bitwarden invitation to an existing account counts as accepted.
-    pub bw_invites_auto_accept: bool,
     /// Lower-case; empty means no whitelist.
     pub signups_domains: Vec<String>,
     pub invitations_allowed: bool,
     /// Bytes. None leaves the routes' own limit (`KEMLOCK_ATTACHMENT_MAX_SIZE` or 100 MiB).
     pub max_file_size: Option<u64>,
-    /// Bytes of attachments an account may keep (`USER_ATTACHMENT_LIMIT`, set in KiB): `None` when
+    /// Bytes of attachments an account may keep (`KEMLOCK_USER_ATTACHMENT_LIMIT`, set in KiB): `None` when
     /// nothing sets it, which is no limit, and `Some(0)` when something sets 0, which switches
-    /// attachments off, as in Vaultwarden.
+    /// attachments off.
     pub user_attachment_limit: Option<u64>,
-    /// The same for a space (`ORG_ATTACHMENT_LIMIT`).
+    /// The same for a space (`KEMLOCK_ORG_ATTACHMENT_LIMIT`).
     pub space_attachment_limit: Option<u64>,
-    /// The same for the file Sends of an account (`USER_SEND_LIMIT`).
+    /// The same for the file Sends of an account (`KEMLOCK_USER_SEND_LIMIT`).
     pub send_limit: Option<u64>,
     pub retention: RetentionOverrides,
     pub rate_sign_in_per_minute: u32,
@@ -220,9 +215,6 @@ pub struct Snapshot {
     /// make a valid one: then `smtp_error` says why and the sender in use stays as it was.
     pub smtp: Option<SmtpConfig>,
     pub smtp_error: Option<String>,
-    /// Bitwarden's push relay (`PUSH_*`). `push_error` says why they could not be read.
-    pub push: PushValues,
-    pub push_error: Option<String>,
     /// `KEMLOCK_PUSH_RELAY`: register with Kemlock's relay when the server hasn't.
     pub kemlock_relay: bool,
     /// Kemlock's relay address; empty means the default.
@@ -239,8 +231,6 @@ pub struct Snapshot {
     /// `space_chain_external_changes`: `queue`, `refuse` or `unchained`.
     pub space_chain_external_changes: String,
     /// Post-breach resilience policy settings (`resilience-spec.md`, Pillars 2 & 4).
-    pub allow_compatible_signups: bool,
-    pub allow_bitwarden_password_grant: bool,
     pub require_2skd: bool,
     pub allow_web_vault: bool,
 }
@@ -279,7 +269,7 @@ fn count(view: &SettingView) -> u32 {
 }
 
 /// A storage quota in bytes from a setting in KiB: unset (the default) is no limit, and a 0 that
-/// something set is a limit of none, as in Vaultwarden.
+/// something set is a limit of none.
 fn quota(view: &SettingView) -> Option<u64> {
     (view.source != Source::Default)
         .then(|| u64::try_from(int(view)).unwrap_or(0).saturating_mul(1024))
@@ -294,7 +284,7 @@ fn period(view: &SettingView) -> Option<u32> {
 
 impl Snapshot {
     /// Reads every setting as the server follows it. `process_env` is the environment, for what
-    /// is no setting (`SMTP_TIMEOUT`, `KEMLOCK_ATTACHMENT_MAX_SIZE`).
+    /// is no setting (`KEMLOCK_SMTP_TIMEOUT`, `KEMLOCK_ATTACHMENT_MAX_SIZE`).
     pub async fn load<R, S, E>(
         settings: &Settings<R, S, E>,
         process_env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -334,16 +324,11 @@ impl Snapshot {
 
         let (smtp, smtp_error) = smtp_of(settings, &views, process_env).await;
         let verify_wanted = flag(view("signups_verify")?);
-        let (push, push_error) = match push_of(settings, &views).await {
-            Ok(push) => (push, None),
-            Err(why) => (PushValues::default(), Some(why)),
-        };
 
         Ok(Snapshot {
             signups_allowed: flag(view("signups_allowed")?),
             signups_verify: verify_wanted && smtp.is_some(),
             signups_verify_needs_mail: verify_wanted && smtp.is_none(),
-            bw_invites_auto_accept: flag(view("bw_invites_auto_accept")?),
             signups_domains: domains,
             invitations_allowed: flag(view("invitations_allowed")?),
             max_file_size,
@@ -353,7 +338,6 @@ impl Snapshot {
             retention: RetentionOverrides {
                 event_log_days: period(view("event_log_days")?),
                 sign_in_log_days: period(view("sign_in_log_days")?),
-                trash_days: period(view("trash_days")?),
                 email_log_days: period(view("email_log_days")?),
                 backup_days: period(view("backup_days")?),
                 deleted_account_grace_days: period(view("deleted_account_grace_days")?),
@@ -365,8 +349,6 @@ impl Snapshot {
             rate_register_per_hour: count(view("rate_register_per_hour")?),
             smtp,
             smtp_error,
-            push,
-            push_error,
             kemlock_relay: flag(view("kemlock_push_relay")?),
             kemlock_relay_url: view("kemlock_push_relay_url")?
                 .value
@@ -379,8 +361,6 @@ impl Snapshot {
             backup_recipient: text("backup_recipient")?,
             federation_promotion: text("federation_promotion")?,
             space_chain_external_changes: text("space_chain_external_changes")?,
-            allow_compatible_signups: flag(view("allow_compatible_signups")?),
-            allow_bitwarden_password_grant: flag(view("allow_bitwarden_password_grant")?),
             require_2skd: flag(view("require_2skd")?),
             allow_web_vault: flag(view("allow_web_vault")?),
         })
@@ -388,7 +368,7 @@ impl Snapshot {
 }
 
 /// The SMTP server the settings describe: through `SmtpConfig::from_lookup`, with the settings'
-/// values under the names Vaultwarden gives them, and the environment for the rest.
+/// values under the variable names the lookup reads, and the environment for the rest.
 async fn smtp_of<R, S, E>(
     settings: &Settings<R, S, E>,
     views: &[SettingView],
@@ -411,12 +391,16 @@ where
         }
         values.insert(view.definition.env, value.to_owned());
     }
+    let password_env = DEFINITIONS
+        .iter()
+        .find(|d| d.key == "smtp_password")
+        .map_or("KEMLOCK_SMTP_PASSWORD", |d| d.env);
     match settings.secret("smtp_password").await {
         Ok(Some(password)) => match String::from_utf8(password.to_vec()) {
             Ok(text) => {
-                values.insert("SMTP_PASSWORD", text);
+                values.insert(password_env, text);
             }
-            Err(_) => return (None, Some("SMTP_PASSWORD isn't text".to_owned())),
+            Err(_) => return (None, Some(format!("{password_env} isn't text"))),
         },
         Ok(None) => {}
         Err(e) => return (None, Some(format!("the saved SMTP password: {e}"))),
@@ -426,84 +410,6 @@ where
         Ok(smtp) => (smtp, None),
         Err(e) => (None, Some(e.to_string())),
     }
-}
-
-/// Bitwarden's push relay settings as saved or set: what `PUSH_*` say. The key stays out of
-/// `Debug` output.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct PushValues {
-    pub enabled: bool,
-    pub installation_id: String,
-    pub installation_key: String,
-    pub relay_uri: String,
-    pub identity_uri: String,
-}
-
-impl std::fmt::Debug for PushValues {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PushValues")
-            .field("enabled", &self.enabled)
-            .field("relay_uri", &self.relay_uri)
-            .field("identity_uri", &self.identity_uri)
-            .finish_non_exhaustive()
-    }
-}
-
-impl PushValues {
-    /// The relay the values describe: `Ok(None)` when pushes are off, an error that says what is
-    /// missing or wrong when they are on without what they need.
-    pub fn config(&self) -> Result<Option<BitwardenPushConfig>, String> {
-        let get = |name: &str| -> Option<String> {
-            match name {
-                "PUSH_ENABLED" => Some(self.enabled.to_string()),
-                "PUSH_INSTALLATION_ID" => Some(self.installation_id.clone()),
-                "PUSH_INSTALLATION_KEY" => Some(self.installation_key.clone()),
-                "PUSH_RELAY_URI" => Some(self.relay_uri.clone()),
-                "PUSH_IDENTITY_URI" => Some(self.identity_uri.clone()),
-                _ => None,
-            }
-        };
-        BitwardenPushConfig::from_lookup(&get).map_err(|e| e.to_string())
-    }
-}
-
-/// The push settings in effect, secrets opened. A secret that doesn't open is an error the
-/// follower reports, leaving the relay as it was.
-async fn push_of<R, S, E>(
-    settings: &Settings<R, S, E>,
-    views: &[SettingView],
-) -> Result<PushValues, String>
-where
-    R: SettingsRepo,
-    S: SecretSeal,
-    E: EnvSettings,
-{
-    let text = |key: &str| {
-        views
-            .iter()
-            .find(|v| v.definition.key == key)
-            .and_then(|v| v.value.clone())
-            .unwrap_or_default()
-    };
-    let secret = |key: &'static str| async move {
-        match settings.secret(key).await {
-            Ok(Some(bytes)) => {
-                String::from_utf8(bytes.to_vec()).map_err(|_| format!("{key} isn't text"))
-            }
-            Ok(None) => Ok(String::new()),
-            Err(e) => Err(format!("the saved {key}: {e}")),
-        }
-    };
-    Ok(PushValues {
-        enabled: matches!(
-            text("push_enabled").trim().to_ascii_lowercase().as_str(),
-            "true" | "1" | "yes" | "on"
-        ),
-        installation_id: secret("push_installation_id").await?,
-        installation_key: secret("push_installation_key").await?,
-        relay_uri: text("push_relay_uri"),
-        identity_uri: text("push_identity_uri"),
-    })
 }
 
 /// A mail sender whose SMTP server can be replaced while the server runs: every sender the
@@ -579,10 +485,9 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
     live.set_signups_verify(snapshot.signups_verify);
     if snapshot.signups_verify_needs_mail {
         tracing::warn!(
-            "SIGNUPS_VERIFY is on but no SMTP server is set up (SMTP_HOST), so it does nothing: new accounts are not held back"
+            "KEMLOCK_SIGNUPS_VERIFY is on but no SMTP server is set up (KEMLOCK_SMTP_HOST), so it does nothing: new accounts are not held back"
         );
     }
-    live.set_bw_invites_auto_accept(snapshot.bw_invites_auto_accept);
     live.set_signup_domains(&snapshot.signups_domains);
     live.set_invitations_allowed(snapshot.invitations_allowed);
     live.set_max_file_size(snapshot.max_file_size.unwrap_or(0));
@@ -601,8 +506,6 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
         .challenges
         .set_limit(snapshot.rate_second_step_challenges);
     limits.register.set_limit(snapshot.rate_register_per_hour);
-    live.set_allow_compatible_signups(snapshot.allow_compatible_signups);
-    live.set_allow_bitwarden_password_grant(snapshot.allow_bitwarden_password_grant);
     live.set_require_2skd(snapshot.require_2skd);
     live.set_allow_web_vault(snapshot.allow_web_vault);
     mailer.follow(snapshot);
@@ -878,16 +781,22 @@ mod tests {
     #[test]
     fn the_environment_outranks_the_file_and_names_map_to_settings() {
         let env = layered(
-            &[("TRASH_AUTO_DELETE_DAYS", "10"), ("SMTP_HOST", "  ")],
-            &[("trash_days", "20"), ("smtp_host", "mail.example.org")],
+            &[
+                ("KEMLOCK_EMAIL_LOG_DAYS", "10"),
+                ("KEMLOCK_SMTP_HOST", "  "),
+            ],
+            &[("email_log_days", "20"), ("smtp_host", "mail.example.org")],
         );
-        assert_eq!(env.get("TRASH_AUTO_DELETE_DAYS").as_deref(), Some("10"));
+        assert_eq!(env.get("KEMLOCK_EMAIL_LOG_DAYS").as_deref(), Some("10"));
         // An empty variable counts as unset, so the file's value shows.
-        assert_eq!(env.get("SMTP_HOST").as_deref(), Some("mail.example.org"));
-        assert_eq!(env.get("SIGNUPS_ALLOWED"), None);
+        assert_eq!(
+            env.get("KEMLOCK_SMTP_HOST").as_deref(),
+            Some("mail.example.org")
+        );
+        assert_eq!(env.get("KEMLOCK_SIGNUPS_ALLOWED"), None);
         assert_eq!(env.get("NOT_A_SETTING"), None);
         // `var` is the environment alone.
-        assert_eq!(env.var("SMTP_HOST"), None);
+        assert_eq!(env.var("KEMLOCK_SMTP_HOST"), None);
     }
 
     #[test]
@@ -895,7 +804,7 @@ mod tests {
         let text = r#"
             domain = "https://vault.example.org"
             signups_allowed = true
-            trash_days = 45
+            email_log_days = 45
             smtp_host = "mail.example.org"
             signups_domains_whitelist = ["Example.org", "corp.example.com"]
             event_log_days = { nested = "no" }
@@ -904,14 +813,14 @@ mod tests {
         let found = file_settings(text).expect("valid");
         let get = |key: &str| found.get(key).map(String::as_str);
         assert_eq!(get("signups_allowed"), Some("true"));
-        assert_eq!(get("trash_days"), Some("45"));
+        assert_eq!(get("email_log_days"), Some("45"));
         assert_eq!(
             get("signups_domains_whitelist"),
             Some("Example.org,corp.example.com")
         );
         assert_eq!(get("domain"), None, "only settings are taken");
         assert_eq!(get("event_log_days"), None, "a table is no value");
-        assert!(file_settings("trash_days = [").is_err());
+        assert!(file_settings("email_log_days = [").is_err());
         assert_eq!(read_file_settings(None), Ok(BTreeMap::new()));
     }
 
@@ -923,7 +832,7 @@ mod tests {
             &[
                 ("signups_allowed", "true"),
                 ("signups_domains_whitelist", "Example.org, corp.example.com"),
-                ("trash_days", "45"),
+                ("email_log_days", "45"),
                 ("rate_sign_in_per_minute", "20"),
                 ("max_file_size_mib", "250"),
                 ("user_attachment_limit_kib", "0"),
@@ -934,13 +843,11 @@ mod tests {
                 ("smtp_host", "mail.example.org"),
                 ("smtp_from", "ops@example.org"),
                 ("signups_verify", "true"),
-                ("bw_invites_auto_accept", "true"),
             ],
         )
         .await;
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert!(snapshot.signups_verify);
-        assert!(snapshot.bw_invites_auto_accept);
         assert_eq!(
             snapshot.user_attachment_limit,
             Some(0),
@@ -954,7 +861,7 @@ mod tests {
             ["example.org", "corp.example.com"]
         );
         assert!(!snapshot.invitations_allowed);
-        assert_eq!(snapshot.retention.trash_days, Some(45));
+        assert_eq!(snapshot.retention.email_log_days, Some(45));
         assert_eq!(
             snapshot.retention.event_log_days, None,
             "a default leaves the stored retention settings alone"
@@ -970,7 +877,6 @@ mod tests {
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert!(!snapshot.signups_allowed);
         assert!(!snapshot.signups_verify);
-        assert!(!snapshot.bw_invites_auto_accept);
         assert!(snapshot.invitations_allowed);
         assert!(snapshot.signups_domains.is_empty());
         assert_eq!(snapshot.max_file_size, None);
@@ -993,7 +899,7 @@ mod tests {
             &store,
             &[
                 ("signups_allowed", "true"),
-                ("trash_days", "45"),
+                ("email_log_days", "45"),
                 ("rate_sign_in_per_minute", "20"),
                 ("event_log_days", "200"),
             ],
@@ -1001,15 +907,15 @@ mod tests {
         .await;
         let env = layered(
             &[
-                ("SIGNUPS_ALLOWED", "false"),
+                ("KEMLOCK_SIGNUPS_ALLOWED", "false"),
                 ("KEMLOCK_RATE_REGISTER_PER_HOUR", "lots"),
             ],
-            &[("trash_days", "60"), ("signups_allowed", "true")],
+            &[("email_log_days", "60"), ("signups_allowed", "true")],
         );
         let snapshot = watching(&store, env).await.current();
         assert!(!snapshot.signups_allowed, "the environment wins");
         assert_eq!(
-            snapshot.retention.trash_days,
+            snapshot.retention.email_log_days,
             Some(60),
             "the file outranks what was saved"
         );
@@ -1054,7 +960,7 @@ mod tests {
             ],
         )
         .await;
-        let env = layered(&[("SMTP_TIMEOUT", "30")], &[]);
+        let env = layered(&[("KEMLOCK_SMTP_TIMEOUT", "30")], &[]);
         let snapshot = watching(&store, env).await.current();
         let smtp = snapshot.smtp.clone().expect("a server");
         assert_eq!(smtp.host, "mail.example.org");
@@ -1074,7 +980,7 @@ mod tests {
     #[tokio::test]
     async fn verifying_new_accounts_follows_only_while_the_server_can_mail() {
         let store = new_store().await;
-        let without = watching(&store, layered(&[("SIGNUPS_VERIFY", "true")], &[]))
+        let without = watching(&store, layered(&[("KEMLOCK_SIGNUPS_VERIFY", "true")], &[]))
             .await
             .current();
         assert!(!without.signups_verify, "no link could be sent");
@@ -1082,9 +988,9 @@ mod tests {
 
         let env = layered(
             &[
-                ("SIGNUPS_VERIFY", "true"),
-                ("SMTP_HOST", "mail.example.org"),
-                ("SMTP_FROM", "vault@example.org"),
+                ("KEMLOCK_SIGNUPS_VERIFY", "true"),
+                ("KEMLOCK_SMTP_HOST", "mail.example.org"),
+                ("KEMLOCK_SMTP_FROM", "vault@example.org"),
             ],
             &[],
         );
@@ -1104,7 +1010,7 @@ mod tests {
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert_eq!(snapshot.smtp, None);
         let why = snapshot.smtp_error.as_deref().expect("a reason");
-        assert!(why.contains("SMTP_FROM"), "{why}");
+        assert!(why.contains("KEMLOCK_SMTP_FROM"), "{why}");
 
         // No host at all is no error: mail is only logged.
         let bare = new_store().await;
@@ -1123,10 +1029,10 @@ mod tests {
         assert!(!watch.refresh().await.expect("reads"));
         assert!(!rx.has_changed().expect("open"));
 
-        save(&store, &[("trash_days", "45")]).await;
+        save(&store, &[("email_log_days", "45")]).await;
         assert!(watch.refresh().await.expect("reads"));
         assert!(rx.has_changed().expect("open"));
-        assert_eq!(rx.borrow_and_update().retention.trash_days, Some(45));
+        assert_eq!(rx.borrow_and_update().retention.email_log_days, Some(45));
 
         assert!(!watch.refresh().await.expect("reads"), "nothing new");
         assert!(!rx.has_changed().expect("open"));
@@ -1274,7 +1180,7 @@ mod tests {
         let current = watching(&store, layered(&[], &[])).await.current();
         let mut snapshot = current.as_ref().clone();
 
-        snapshot.smtp_error = Some("SMTP_FROM is not set".to_owned());
+        snapshot.smtp_error = Some("KEMLOCK_SMTP_FROM is not set".to_owned());
         switch.follow(&snapshot);
         switch.send(mail("a")).await.expect("sent");
         assert_eq!(*sent.lock().expect("lock"), ["old:a"]);
@@ -1323,7 +1229,7 @@ mod tests {
         save(
             &store,
             &[
-                ("trash_days", "45"),
+                ("email_log_days", "45"),
                 ("event_log_days", "2557"),
                 ("deleted_account_grace_days", "7"),
             ],
@@ -1334,7 +1240,7 @@ mod tests {
         watch.overlay_retention(&store);
 
         let read = PrivacySettings::retention(&store).await.expect("read");
-        assert_eq!(read.trash_days, 45);
+        assert_eq!(read.email_log_days, 45);
         assert_eq!(
             read.event_log_days, 2555,
             "kept inside the domain's 7 years"
@@ -1347,9 +1253,13 @@ mod tests {
         );
 
         // A change reaches the next read.
-        save(&store, &[("trash_days", "50"), ("event_log_days", "120")]).await;
+        save(
+            &store,
+            &[("email_log_days", "50"), ("event_log_days", "120")],
+        )
+        .await;
         assert!(watch.refresh().await.expect("reads"));
         let read = PrivacySettings::retention(&store).await.expect("read");
-        assert_eq!((read.trash_days, read.event_log_days), (50, 120));
+        assert_eq!((read.email_log_days, read.event_log_days), (50, 120));
     }
 }

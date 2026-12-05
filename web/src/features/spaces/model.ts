@@ -1086,7 +1086,6 @@ async function scanItems(
       if (
         dto.owner === `space:${spaceId}` &&
         !dto.deleted &&
-        dto.format === 'kem1' &&
         dto.collectionId &&
         dto.ciphertext &&
         dto.itemKey &&

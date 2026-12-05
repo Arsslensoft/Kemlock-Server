@@ -11,8 +11,7 @@
 //! - [`SetMatching`] turns server matching on or off (off deletes the tags), [`GetMatching`] reads
 //!   it, and [`RotateDedupKey`] moves the key version when a user key or space key is replaced.
 //!
-//! The ports are in [`ports`]. A write through any API clears the item's tags in the store's own
-//! transaction, which is how a Bitwarden-API write clears them.
+//! The ports are in [`ports`]. A write clears the item's tags in the store's own transaction.
 
 mod access;
 pub mod dismissals;

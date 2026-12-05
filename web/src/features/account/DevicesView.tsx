@@ -10,7 +10,7 @@ import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
-import { type ApprovalRow, deviceKindLabelId, deviceApis, deviceMenu } from './devicesModel';
+import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp } from './devicesModel';
 import type { Described } from './errors';
 
 export interface DevicesViewProps {
@@ -168,7 +168,6 @@ export function ConnectDialog({
               <div className="stack-steps">
                 <p className="hint">{t('devices.connect.kemlock')}</p>
                 <p className="hint">{t('devices.connect.amethystora')}</p>
-                <p className="hint">{t('devices.connect.bitwarden')}</p>
               </div>
               <div className="dlg-foot">
                 <Button onPress={close}>{t('devices.connect.done')}</Button>
@@ -350,7 +349,6 @@ export function DevicesView({
             </div>
             <div className="hint">{t('devices.thisBrowser.hint')}</div>
           </div>
-          <span className="tag ok">{t('devices.api.kemlock')}</span>
           <span className="hint">{t('devices.now')}</span>
           <RowMenu
             label={t('devices.actionsFor', { name: t('devices.thisBrowser.name') })}
@@ -395,7 +393,7 @@ export function DevicesView({
             });
             return (
               <div className="row" key={device.id}>
-                <Tile kemlock={deviceApis(device).includes('kemlock')}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
+                <Tile kemlock={isKemlockApp(device.kind)}>{(device.name[0] ?? '?').toUpperCase()}</Tile>
                 <div className="grow">
                   <div>
                     {device.name}
@@ -408,11 +406,6 @@ export function DevicesView({
                       : t('devices.neverSynced')}
                   </div>
                 </div>
-                {deviceApis(device).map((api) => (
-                  <span key={api} className={api === 'kemlock' ? 'tag ok' : 'tag'}>
-                    {t(api === 'kemlock' ? 'devices.api.kemlock' : 'devices.api.bitwarden')}
-                  </span>
-                ))}
                 <RowMenu
                   label={t('devices.actionsFor', { name: device.name })}
                   items={items}

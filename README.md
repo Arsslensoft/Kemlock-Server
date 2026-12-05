@@ -8,7 +8,7 @@
 <h3 align="center">Kemlock Server</h3>
 
 <p align="center">
-  A self-hosted, end-to-end encrypted sync server for Kemlock, inspired by Vaultwarden.
+  A self-hosted, end-to-end encrypted sync server for Kemlock.
 </p>
 
 <p align="center">
@@ -40,21 +40,19 @@
 ---
 
 A self-hosted sync server for [Kemlock](https://github.com/Arsslensoft/Kemlock), the post-quantum
-encrypted authenticator and password manager. It is inspired by Vaultwarden:
+encrypted authenticator and password manager:
 
 - **End-to-end encrypted.** Every item is sealed on the device that wrote it. The server stores
   ciphertext, wrapped keys, sizes and dates, and never holds a key that opens a vault.
-- **Two APIs in one binary.** The Kemlock API carries every Kemlock kind with ML-KEM-1024 + X25519
-  key sharing. The Bitwarden® API answers as Vaultwarden does, so Bitwarden apps and Amethystora
-  Vault keep syncing.
-- **Moves in from Vaultwarden.** A Vaultwarden data folder is copied as stored, nothing decrypted,
-  and apps notice nothing.
+- **One API, for Kemlock's own apps.** The Kemlock API carries every Kemlock kind with ML-KEM-1024
+  + X25519 key sharing. The Kemlock app, the browser extension and Amethystora Vault use it; no
+  other client does.
 - **Federation.** Servers can copy chosen vaults to each other as ciphertext, and Kemlock apps fall
   back to a replica when a vault's home server is down.
 - **SSO without key escrow.** OpenID Connect decides who signs in; a trusted device, an approval
   from another device or the master password opens the vault.
-- **Homelab friendly.** One static binary and multi-arch images for every architecture Vaultwarden
-  supports, SQLite by default, PostgreSQL or MySQL when wanted.
+- **Homelab friendly.** One static binary and multi-arch images for the common architectures,
+  SQLite by default, PostgreSQL or MySQL when wanted.
 
 Written in Rust (axum, SeaORM) in clean-architecture crates, with a React and TypeScript web vault
 built into the binary.
@@ -91,9 +89,3 @@ never in a public issue. [SECURITY.md](SECURITY.md) says what to include and wha
 ## Licence
 
 [AGPL-3.0](LICENSE). Anyone who runs a modified server for others must offer them its source.
-
-## Trademarks
-
-Bitwarden® is a registered trademark of Bitwarden Inc. Vaultwarden is a project by Daniel García and
-its contributors. Kemlock is not affiliated with, endorsed by or sponsored by Bitwarden Inc. or the
-Vaultwarden project; the names are used only to say which apps and servers Kemlock works with.

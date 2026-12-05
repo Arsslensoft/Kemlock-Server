@@ -7,8 +7,7 @@ use common::{MADE_AT, device, draft, file, file_url, memory, put, tombstone, uni
 use kemlock_app::Actor;
 use kemlock_app::files::AttachmentRepo;
 use kemlock_app::ports::{
-    Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenApi, TokenRepo,
-    UserRepo,
+    Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenRepo, UserRepo,
 };
 use kemlock_app::privacy::{
     AccountData, AccountEraser, NewSignIn, PrivacyLog, PrivacySettings, RetentionStore,
@@ -22,8 +21,7 @@ use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, SEALED_KEY_LEN, SpaceRole,
 };
 use kemlock_domain::{
-    Attachment, AttachmentId, AttachmentStatus, BlobId, DeviceId, ItemDraft, ItemFormat, ItemId,
-    Owner, SpaceId, UserId,
+    Attachment, AttachmentId, AttachmentStatus, BlobId, DeviceId, ItemId, Owner, SpaceId, UserId,
 };
 use kemlock_store_sql::SqlStore;
 use std::net::IpAddr;
@@ -68,7 +66,7 @@ async fn retention_defaults_saves_and_refuses_values_outside_the_ranges() {
     );
 
     let custom = Retention {
-        trash_days: 60,
+        backup_days: 60,
         full_ip_days: 7,
         ..Retention::default()
     };
@@ -78,7 +76,7 @@ async fn retention_defaults_saves_and_refuses_values_outside_the_ranges() {
     assert_eq!(PrivacySettings::retention(&store).await, Ok(custom));
 
     let bad = Retention {
-        trash_days: 0,
+        backup_days: 0,
         ..Retention::default()
     };
     assert!(PrivacySettings::save_retention(&store, &bad).await.is_err());
@@ -93,7 +91,7 @@ async fn retention_defaults_saves_and_refuses_values_outside_the_ranges() {
 async fn an_overlay_is_applied_over_the_saved_retention_on_every_read() {
     let store = memory().await;
     let saved = Retention {
-        trash_days: 60,
+        backup_days: 60,
         ..Retention::default()
     };
     PrivacySettings::save_retention(&store, &saved)
@@ -109,7 +107,7 @@ async fn an_overlay_is_applied_over_the_saved_retention_on_every_read() {
     let read = PrivacySettings::retention(&store).await.expect("read");
     assert_eq!(read.event_log_days, 120, "the overlay's value");
     assert_eq!(
-        read.trash_days, 60,
+        read.backup_days, 60,
         "what the overlay leaves is the saved value"
     );
 
@@ -300,17 +298,7 @@ async fn the_retention_deletes_remove_only_what_is_older_than_the_cutoff() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The trash.
-
-fn bw_item(id: ItemId, owner: Owner, cipher: &str) -> ItemDraft {
-    ItemDraft {
-        format: ItemFormat::Bw,
-        key_version: 0,
-        ciphertext: Some(cipher.as_bytes().to_vec()),
-        item_key: None,
-        ..draft(id, owner, None, 1)
-    }
-}
+// Files.
 
 fn attachment(item: ItemId, owner: Owner, blob: BlobId) -> Attachment {
     Attachment {
@@ -322,76 +310,6 @@ fn attachment(item: ItemId, owner: Owner, blob: BlobId) -> Attachment {
         status: AttachmentStatus::Ready,
         created_at: MADE_AT,
     }
-}
-
-#[tokio::test]
-async fn trash_older_than_the_cutoff_becomes_a_tombstone_with_its_files() {
-    let store = memory().await;
-    let owner = Owner::User(UserId::random());
-    let trashed = ItemId::random();
-    let recent = ItemId::random();
-    let live = ItemId::random();
-    let kemlock = ItemId::random();
-    put(
-        &store,
-        bw_item(
-            trashed,
-            owner,
-            r#"{"id":"cipher-1","deletedDate":"2026-01-01T00:00:00.000000Z","attachments":[{"id":"att-1"}]}"#,
-        ),
-    )
-    .await;
-    put(
-        &store,
-        bw_item(
-            recent,
-            owner,
-            r#"{"id":"cipher-2","deletedDate":"2026-05-30T00:00:00.000000Z"}"#,
-        ),
-    )
-    .await;
-    put(
-        &store,
-        bw_item(live, owner, r#"{"id":"cipher-3","deletedDate":null}"#),
-    )
-    .await;
-    // A Kemlock item's trash is sealed: the server can't tell, and leaves it.
-    put(&store, draft(kemlock, owner, None, 1)).await;
-    let blob = BlobId::random();
-    AttachmentRepo::add(&store, &attachment(trashed, owner, blob))
-        .await
-        .expect("an attachment");
-
-    let purged = RetentionStore::purge_trash(&store, datetime!(2026-03-01 00:00 UTC), MADE_AT)
-        .await
-        .expect("the purge runs");
-
-    assert_eq!(purged.len(), 1);
-    assert_eq!(purged[0].item, trashed);
-    assert_eq!(purged[0].cipher_files, vec!["cipher-1/att-1".to_owned()]);
-    assert_eq!(purged[0].blobs, vec![blob]);
-    let stored = ItemStore::get(&store, trashed)
-        .await
-        .expect("a read")
-        .expect("the tombstone");
-    assert!(stored.is_tombstone());
-    assert_eq!(stored.ciphertext, None);
-    assert_eq!(stored.revision.0, 2);
-    for kept in [recent, live, kemlock] {
-        let item = ItemStore::get(&store, kept)
-            .await
-            .expect("a read")
-            .expect("still there");
-        assert!(!item.is_tombstone(), "{kept}");
-    }
-
-    // It doesn't run twice over the same item.
-    assert!(
-        RetentionStore::purge_trash(&store, datetime!(2026-03-01 00:00 UTC), MADE_AT)
-            .await
-            .expect("the purge runs")
-            .is_empty()
-    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -572,7 +490,7 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     let ada_id = ada.user.id;
     let ada_email = ada.user.email.as_str().to_owned();
 
-    // Ada's data: a device with a token, items (one a Bitwarden cipher with a file), a file row
+    // Ada's data: a device with a token, items (one with a file), a file row
     // of the Kemlock API, logs, a scheduled erasure.
     let phone = device(ada_id, "Pixel", MADE_AT);
     DeviceRepo::upsert(&store, &phone).await.expect("device");
@@ -587,7 +505,6 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
             created_at: MADE_AT,
             expires_at: MADE_AT + Duration::days(30),
             used_at: None,
-            api: TokenApi::Kemlock,
         },
     )
     .await
@@ -595,18 +512,8 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     let ada_owner = Owner::User(ada_id);
     let item_one = ItemId::random();
     let item_two = ItemId::random();
-    let cipher = ItemId::random();
     put(&store, draft(item_one, ada_owner, None, 1)).await;
     put(&store, draft(item_two, ada_owner, None, 1)).await;
-    put(
-        &store,
-        bw_item(
-            cipher,
-            ada_owner,
-            r#"{"id":"c-ada","attachments":[{"id":"a-1"}]}"#,
-        ),
-    )
-    .await;
     let ada_blob = BlobId::random();
     AttachmentRepo::add(&store, &attachment(item_one, ada_owner, ada_blob))
         .await
@@ -679,19 +586,18 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
         .await
         .expect("the erasure works");
 
-    assert_eq!(rows.items, 3);
+    assert_eq!(rows.items, 2);
     assert_eq!(rows.devices, 1);
     assert_eq!(rows.refresh_tokens, 1);
     assert_eq!(rows.sign_ins, 1);
     assert_eq!(rows.spaces_removed, 1);
     assert_eq!(rows.space_memberships, 1);
     assert_eq!(rows.blobs, vec![ada_blob]);
-    assert_eq!(rows.cipher_files, vec!["c-ada/a-1".to_owned()]);
     assert!(rows.events_scrubbed >= 3, "{rows:?}");
 
     // Ada is gone, with her vault, devices, logs, schedule and spaces.
     assert_eq!(UserRepo::by_id(&store, ada_id).await, Ok(None));
-    for id in [item_one, item_two, cipher] {
+    for id in [item_one, item_two] {
         assert_eq!(
             ItemStore::get(&store, id).await.map(|i| i.is_some()),
             Ok(false)

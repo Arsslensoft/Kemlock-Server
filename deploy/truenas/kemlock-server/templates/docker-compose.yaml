@@ -7,12 +7,12 @@
 {% do c.healthcheck.set_custom_test("/usr/local/bin/kemlock-server healthcheck") %}
 {% do c.remove_devices() %}
 
-{% do c.environment.add_env("DOMAIN", values.kemlock.domain) %}
-{% do c.environment.add_env("DATA_FOLDER", values.consts.data_path) %}
-{% do c.environment.add_env("ROCKET_PORT", values.consts.container_port) %}
-{% do c.environment.add_env("SIGNUPS_ALLOWED", values.kemlock.signups_allowed | string | lower) %}
+{% do c.environment.add_env("KEMLOCK_DOMAIN", values.kemlock.domain) %}
+{% do c.environment.add_env("KEMLOCK_DATA_FOLDER", values.consts.data_path) %}
+{% do c.environment.add_env("KEMLOCK_PORT", values.consts.container_port) %}
+{% do c.environment.add_env("KEMLOCK_SIGNUPS_ALLOWED", values.kemlock.signups_allowed | string | lower) %}
 {% if values.kemlock.ip_header %}
-{% do c.environment.add_env("IP_HEADER", values.kemlock.ip_header) %}
+{% do c.environment.add_env("KEMLOCK_IP_HEADER", values.kemlock.ip_header) %}
 {% endif %}
 {% if values.kemlock.trusted_proxies %}
 {% do c.environment.add_env("KEMLOCK_TRUSTED_PROXIES", values.kemlock.trusted_proxies) %}

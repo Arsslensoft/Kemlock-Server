@@ -138,15 +138,11 @@ export interface CustomFieldInput {
 // ---- Users, invitations and spaces ---------------------------------------------------------
 
 export type UserRole = 'user' | 'admin';
-/** `compatible`: an account that also signs in on the Bitwarden API. */
-export type AccountMode = 'kemlock-only' | 'compatible';
-
 export interface AdminUser {
   id: string;
   email: string;
   name: string | null;
   role: UserRole;
-  mode: AccountMode;
   createdAt: number;
   /** Set while the account is disabled. */
   disabledAt: number | null;
@@ -182,13 +178,13 @@ export interface PushRelay {
 
 /** The address and data folder (`GET /admin/v1/server-address`): configuration, shown not edited. */
 export interface ServerAddress {
-  /** `DOMAIN` as the server runs with it. */
+  /** `KEMLOCK_DOMAIN` as the server runs with it. */
   domain: string;
   /** The address chosen at setup, when one was recorded. */
   recordedDomain: string | null;
   /** A recorded address that is not the one in use. */
   differs: boolean;
-  /** `DATA_FOLDER`, which only the environment sets. */
+  /** `KEMLOCK_DATA_FOLDER`, which only the environment sets. */
   dataFolder: string | null;
 }
 
@@ -240,25 +236,11 @@ export interface AdminSpace {
   liveItems: number;
   /** Set while the space waits for its keys to be replaced. */
   keysPendingSince: number | null;
-  /** Whether the space is a Bitwarden organization (the list and one-space routes say; the answer to a change of owner leaves it false). */
-  bitwardenOrganization: boolean;
-  /** The invited members of an organization who have a Bitwarden invitation, whose link can be copied. */
-  bitwardenInvitations: SpaceOwner[];
   /**
    * Only on the answer to a change of owner: true on a chained space, where the change is queued and
    * takes effect when the space's owners have signed it, not now.
    */
   ownerChangeQueued?: boolean;
-}
-
-/**
- * The link that accepts a member's invitation to a Bitwarden organization, for a server that can't
- * mail it. Whoever opens it accepts for that account.
- */
-export interface InviteLink {
-  link: string;
-  /** When it stops working, in Unix seconds. */
-  expiresAt: number;
 }
 
 export interface SpacesPage {
@@ -407,35 +389,6 @@ export interface VerifiedDomain {
   createdAt: number;
   verifiedAt: number | null;
   verified: boolean;
-}
-
-// ---- Moving from Vaultwarden ---------------------------------------------------------------
-
-export type MigrationState = 'idle' | 'planned' | 'running' | 'done' | 'failed';
-
-export interface MigrationStatus {
-  state: MigrationState;
-  source: string | null;
-  /** The dry-run plan, in words. */
-  plan: string | null;
-  error: string | null;
-  at: number | null;
-  startedBy: string | null;
-  /** While running: what it is doing now (`reading the Vaultwarden data`, `writing`, ...). */
-  stage: string | null;
-  /** When done: what was written, in words. */
-  report: string | null;
-  /** When it ended, done or failed, in Unix seconds. */
-  finishedAt: number | null;
-  /** Whether a move writes to Kemlock Server: `start` runs the import in the background. */
-  applies: boolean;
-}
-
-export interface MigrationStartRequest {
-  /** A SQLite file, or a folder holding `db.sqlite3`, inside the `import` folder of the data folder. */
-  from: string;
-  /** A folder inside the import folder with the attachments, sends and `rsa_key.pem`. */
-  files?: string;
 }
 
 // ---- Compliance requests -------------------------------------------------------------------
@@ -884,18 +837,6 @@ export function createAdminApi(api: AdminTransport) {
     /** `PUT /admin/v1/spaces/{id}/owner { newOwner, demotePrevious }` */
     changeOwner: (spaceId: string, request: ChangeOwnerRequest, token?: string) =>
       put<AdminSpace>(`/spaces/${spaceId}/owner`, request, token),
-    /**
-     * `GET /admin/v1/spaces/{id}/members/{user}/invite-link`: the link that accepts a member's
-     * invitation to a Bitwarden organization. Takes a step-up token like a write, because whoever
-     * opens the link accepts for that account; it is recorded in the event log.
-     */
-    spaceInviteLink: (spaceId: string, userId: string, token?: string) =>
-      api.request<InviteLink>({
-        method: 'GET',
-        path: `${BASE}/spaces/${spaceId}/members/${userId}/invite-link`,
-        headers: withToken(token),
-      }),
-
     /** `GET /admin/v1/events?actor&action&target&from&to&limit&cursor` */
     events: (q: EventsQuery = {}) =>
       get<EventsPage>(
@@ -952,12 +893,6 @@ export function createAdminApi(api: AdminTransport) {
     /** `DELETE /admin/v1/sso/domains/{domain}` */
     removeSsoDomain: (domain: string, token?: string) =>
       act('DELETE', `/sso/domains/${encodeURIComponent(domain)}`, undefined, token),
-
-    /** `GET /admin/v1/migration` */
-    migration: () => get<MigrationStatus>('/migration'),
-    /** `POST /admin/v1/migration/start { from, files }`: reads the data (read-only) and records the plan. */
-    startMigration: (request: MigrationStartRequest, token?: string) =>
-      post<MigrationStatus>('/migration/start', request, token),
 
     /** `GET /admin/v1/compliance/requests?open`: soonest due first. */
     complianceRequests: (open = true) =>

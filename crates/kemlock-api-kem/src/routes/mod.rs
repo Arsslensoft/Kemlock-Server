@@ -2,7 +2,6 @@
 //! port bounds once. `router::router` wires them to paths.
 
 pub(crate) mod account;
-pub(crate) mod api_key;
 pub(crate) mod attempts;
 mod auth;
 pub(crate) mod connector;
@@ -14,7 +13,6 @@ pub(crate) mod duplicates;
 pub(crate) mod emergency;
 pub(crate) mod failover;
 pub(crate) mod files;
-pub(crate) mod invite_link;
 pub(crate) mod items;
 pub(crate) mod large_bodies;
 pub(crate) mod manifests;

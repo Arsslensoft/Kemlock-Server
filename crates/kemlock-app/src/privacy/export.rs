@@ -77,7 +77,6 @@ impl<U: UserRepo, D: AccountData, L: PrivacyLog, C: Clock> ExportAccount<U, D, L
                 "id": account.id.to_string(),
                 "email": account.email.as_str(),
                 "name": account.name,
-                "mode": serde_json::to_value(account.mode).unwrap_or(Value::Null),
                 "role": serde_json::to_value(account.role).unwrap_or(Value::Null),
                 "kdf": {
                     "memoryKib": account.kdf.memory_kib,

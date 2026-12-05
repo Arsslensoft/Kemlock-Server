@@ -16,8 +16,6 @@ export interface ProfileDto {
   sso: boolean;
   /** The account has a master password. One that signs in through SSO only may not. */
   hasPassword: boolean;
-  /** The account is shared with Bitwarden apps, which hold its password and its address. */
-  compatible: boolean;
   /** An address change waits for its link to be opened. */
   pendingEmail: string | null;
   /** A second step is on: changing the password or the address asks a fresh proof of it. */

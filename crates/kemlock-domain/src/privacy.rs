@@ -38,10 +38,6 @@ pub struct Retention {
     /// How long full addresses are kept beside the truncated ones: 0 (off, the default) or 1 to
     /// 30 days.
     pub full_ip_days: u32,
-    /// The trash: 1 to 365 days. Default 30. The server purges only Bitwarden-API items
-    /// (it reads their trash date); Kemlock apps keep the date sealed in the item and empty their
-    /// own trash on their own schedule.
-    pub trash_days: u32,
     /// The grace period of a deleted account: 0 (erased at once, the default) to 30 days.
     pub deleted_account_grace_days: u32,
     /// Backups: 7 to 365 days. Default 30.
@@ -56,7 +52,6 @@ impl Default for Retention {
             event_log_days: 365,
             sign_in_log_days: 90,
             full_ip_days: 0,
-            trash_days: 30,
             deleted_account_grace_days: 0,
             backup_days: 30,
             email_log_days: 30,
@@ -74,7 +69,6 @@ impl Retention {
             ("eventLogDays", self.event_log_days, 90, SEVEN_YEARS),
             ("signInLogDays", self.sign_in_log_days, 7, 365),
             ("fullIpDays", self.full_ip_days, 0, 30),
-            ("trashDays", self.trash_days, 1, 365),
             (
                 "deletedAccountGraceDays",
                 self.deleted_account_grace_days,
@@ -112,10 +106,6 @@ impl Retention {
 
     pub fn full_ip_cutoff(&self, now: OffsetDateTime) -> OffsetDateTime {
         now - Duration::days(i64::from(self.full_ip_days))
-    }
-
-    pub fn trash_cutoff(&self, now: OffsetDateTime) -> OffsetDateTime {
-        now - Duration::days(i64::from(self.trash_days))
     }
 
     pub fn backup_cutoff(&self, now: OffsetDateTime) -> OffsetDateTime {
@@ -215,7 +205,6 @@ mod tests {
         assert_eq!(r.event_log_days, 365);
         assert_eq!(r.sign_in_log_days, 90);
         assert_eq!(r.full_ip_days, 0);
-        assert_eq!(r.trash_days, 30);
         assert_eq!(r.deleted_account_grace_days, 0);
         assert_eq!(r.backup_days, 30);
         assert_eq!(r.email_log_days, 30);
@@ -226,11 +215,10 @@ mod tests {
     #[test]
     fn every_range_accepts_its_ends_and_refuses_beyond() {
         type Set = fn(&mut Retention, u32);
-        let cases: [(&str, Set, u32, u32); 7] = [
+        let cases: [(&str, Set, u32, u32); 6] = [
             ("eventLogDays", |r, v| r.event_log_days = v, 90, 2555),
             ("signInLogDays", |r, v| r.sign_in_log_days = v, 7, 365),
             ("fullIpDays", |r, v| r.full_ip_days = v, 0, 30),
-            ("trashDays", |r, v| r.trash_days = v, 1, 365),
             (
                 "deletedAccountGraceDays",
                 |r, v| r.deleted_account_grace_days = v,
@@ -271,7 +259,6 @@ mod tests {
         let r = Retention::default();
         assert_eq!(r.event_cutoff(now), datetime!(2025-12-01 00:00:00 UTC));
         assert_eq!(r.sign_in_cutoff(now), datetime!(2026-09-02 00:00:00 UTC));
-        assert_eq!(r.trash_cutoff(now), datetime!(2026-11-01 00:00:00 UTC));
         assert_eq!(
             Retention::tombstone_cutoff(now),
             datetime!(2026-06-04 00:00:00 UTC)
@@ -280,10 +267,10 @@ mod tests {
 
     #[test]
     fn partial_json_keeps_the_defaults_and_unknown_keys_are_refused() {
-        let r: Retention = serde_json::from_str(r#"{"trashDays": 60}"#).expect("parses");
-        assert_eq!(r.trash_days, 60);
+        let r: Retention = serde_json::from_str(r#"{"backupDays": 60}"#).expect("parses");
+        assert_eq!(r.backup_days, 60);
         assert_eq!(r.event_log_days, 365);
-        assert!(serde_json::from_str::<Retention>(r#"{"trashDay": 60}"#).is_err());
+        assert!(serde_json::from_str::<Retention>(r#"{"backupDay": 60}"#).is_err());
     }
 
     #[test]

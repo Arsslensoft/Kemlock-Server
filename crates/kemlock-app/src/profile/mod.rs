@@ -30,26 +30,22 @@ pub use devices::OtherDevices;
 pub use email::{ConfirmEmailChange, EmailChangeAsked, EmailChangeDone, EmailChanges};
 pub use error::ProfileError;
 pub use ports::ProfileRepo;
-pub use resilience::{RekeyOpaqueEpoch, RemovePassword, UpgradeMode, UpgradeModeInput};
+pub use resilience::{RekeyOpaqueEpoch, RemovePassword};
 pub use ticket::PURPOSE_REGISTRATION;
 pub use view::{Profile, ProfileView};
 
 use crate::error::AppError;
 use crate::ports::UserRepo;
-use kemlock_domain::{AccountMode, Email, User, UserId};
+use kemlock_domain::{Email, User, UserId};
 
 /// The account that asks. A token that names no account is an ended session.
 async fn account<U: UserRepo>(users: &U, user: UserId) -> Result<User, AppError> {
     users.by_id(user).await?.ok_or(AppError::Unauthorized)
 }
 
-/// The account must have a master password this API can change: not one shared with the Bitwarden
-/// apps (their password hash lives in the Bitwarden account record), and not one single sign-on
-/// made without a password.
+/// The account must have a master password this API can change: not one single sign-on made
+/// without a password.
 fn changeable_password(account: &User) -> Result<(), ProfileError> {
-    if account.mode == AccountMode::Compatible {
-        return Err(ProfileError::CompatibleAccount);
-    }
     if !view::has_password(account) {
         return Err(ProfileError::NoPassword);
     }

@@ -1,7 +1,7 @@
 //! Where files go: the settings, read from the environment.
 //!
-//! - `ATTACHMENTS_FOLDER` (Vaultwarden's name): the local folder, default
-//!   `<DATA_FOLDER>/attachments`. Used unless a bucket is named.
+//! - `KEMLOCK_ATTACHMENTS_FOLDER`: the local folder, default
+//!   `<KEMLOCK_DATA_FOLDER>/attachments`. Used unless a bucket is named.
 //! - `KEMLOCK_S3_BUCKET`: names an S3-compatible bucket (MinIO, Garage, Backblaze B2, AWS) and
 //!   switches to it. Then `KEMLOCK_S3_ACCESS_KEY_ID` and `KEMLOCK_S3_SECRET_ACCESS_KEY` are
 //!   needed, and `KEMLOCK_S3_ENDPOINT` (for anything but AWS), `KEMLOCK_S3_REGION` (default
@@ -160,7 +160,7 @@ impl BlobConfig {
                 })
             }
             None => Backend::Local {
-                folder: get("ATTACHMENTS_FOLDER")
+                folder: get("KEMLOCK_ATTACHMENTS_FOLDER")
                     .map_or_else(|| data_folder.join("attachments"), PathBuf::from),
             },
         };
@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn the_folder_and_the_limit_can_be_set() {
         let c = config(&[
-            ("ATTACHMENTS_FOLDER", "/srv/files"),
+            ("KEMLOCK_ATTACHMENTS_FOLDER", "/srv/files"),
             ("KEMLOCK_ATTACHMENT_MAX_SIZE", "5000"),
         ])
         .expect("valid");

@@ -167,7 +167,7 @@ impl MemberState {
     }
 }
 
-/// The permission list behind the Custom role: a few of Bitwarden's, as a bit set. Owners and
+/// The permission list behind the Custom role: a few rights, as a bit set. Owners and
 /// admins have all of them; members none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CustomPermissions(u16);
@@ -1259,7 +1259,7 @@ mod tests {
     }
 
     #[test]
-    fn permissions_give_the_rights_bitwarden_names() {
+    fn permissions_give_the_rights_their_names() {
         let view = CollectionPermission::View.access();
         assert!(!view.edit && !view.hide_passwords && !view.manage);
         let hidden = CollectionPermission::EditHidePasswords.access();

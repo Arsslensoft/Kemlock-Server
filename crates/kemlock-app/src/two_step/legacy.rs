@@ -1,6 +1,6 @@
-//! Legacy YubiKey (Bitwarden's type 3) and Duo (type 2) rows. YubiKey OTPs, checked with Yubico's
+//! Legacy YubiKey (method 3) and Duo (method 2) rows. YubiKey OTPs, checked with Yubico's
 //! cloud, and Duo are not supported: a YubiKey works as a security key. A row an account kept
-//! from before (or imported from Vaultwarden) is never usable (see `usable_with`), and these
+//! from before is never usable (see `usable_with`), and these
 //! clear it.
 
 use super::TwoStep;

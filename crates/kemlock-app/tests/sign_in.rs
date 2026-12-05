@@ -347,7 +347,6 @@ fn known_device(id: kemlock_domain::DeviceId) -> DeviceInfo {
         id: Some(id),
         name: "Pixel".to_owned(),
         kind: DeviceKind::KemlockAndroid,
-        bitwarden_identifier: None,
     }
 }
 
@@ -727,7 +726,7 @@ async fn a_secret_stored_before_binding_still_signs_in_and_is_sealed_to_its_acco
     use kemlock_app::ports::TwoFactorRepo;
     use kemlock_app::sealed::bound_purpose;
     let (world, user) = two_step_world().await;
-    // Put the secret back the way earlier versions (and an import from Vaultwarden) stored it:
+    // Put the secret back the way earlier versions stored it:
     // under the bare purpose.
     let mut row = totp_row(&world, user);
     let secret = world

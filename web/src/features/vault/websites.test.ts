@@ -9,7 +9,7 @@ import {
 } from './websites';
 
 describe('readWebsites', () => {
-  it('reads the app\'s uris with Bitwarden rule numbers', () => {
+  it('reads the app\'s uris with rule numbers', () => {
     const rules = readWebsites({
       uris: [
         { uri: 'example.co' },
@@ -94,7 +94,7 @@ describe('hintOf and phoneDomains', () => {
     expect(hintOf({ uri: 'x.example', match: 'never' }).id).toBe('sites.hint.never');
   });
 
-  it('flags the rules Bitwarden calls dangerous', () => {
+  it('flags the rules that are dangerous', () => {
     expect(isRisky('startsWith')).toBe(true);
     expect(isRisky('regex')).toBe(true);
     expect(isRisky('host')).toBe(false);

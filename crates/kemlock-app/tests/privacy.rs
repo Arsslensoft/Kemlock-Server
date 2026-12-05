@@ -11,14 +11,12 @@ use kemlock_app::ports::{Clock, DeviceRepo, Event, UserRepo};
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasedRows, Erasure, ExportAccount, ExportIncident,
     ExportProcessingSummary, IncidentRequest, NewSignIn, NoSends, PrivacyLog, PrivacySettings,
-    ProcessingInputs, PurgedTrash, Reauthenticate, Requester, RunRetention, SendEraser,
-    TwoFactorInfo,
+    ProcessingInputs, Reauthenticate, Requester, RunRetention, SendEraser, TwoFactorInfo,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::{CustomPermissions, Member, SpaceRole};
 use kemlock_domain::{
-    AccountMode, BlobId, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Role, SpaceId,
-    User, UserId,
+    BlobId, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Role, SpaceId, User, UserId,
 };
 use privacy_fakes::{FakePrivacy, FakeSends};
 use std::net::IpAddr;
@@ -34,7 +32,6 @@ fn account(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("a valid email"),
         name: Some("Ada Lovelace".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),
@@ -226,17 +223,15 @@ async fn exporting_an_unknown_account_is_not_found() {
 // ---------------------------------------------------------------------------------------------
 // Erasure.
 
-fn canned_rows(privacy: &FakePrivacy) -> (BlobId, String) {
+fn canned_rows(privacy: &FakePrivacy) -> BlobId {
     let blob = BlobId::random();
-    let key = "cipher-1/attachment-1".to_owned();
     privacy.lock().canned = ErasedRows {
         items: 4,
         devices: 2,
         blobs: vec![blob],
-        cipher_files: vec![key.clone()],
         ..ErasedRows::default()
     };
-    (blob, key)
+    blob
 }
 
 #[tokio::test]
@@ -246,7 +241,7 @@ async fn erasing_an_account_removes_its_rows_sends_and_files() {
     world.store.put_user(user.clone());
     let privacy = FakePrivacy::new(&world.store);
     let sends = FakeSends::default();
-    let (blob, key) = canned_rows(&privacy);
+    let blob = canned_rows(&privacy);
 
     let outcome = erase(&world, &privacy, &sends)
         .execute(user.id, Requester::Account)
@@ -258,12 +253,11 @@ async fn erasing_an_account_removes_its_rows_sends_and_files() {
     };
     assert_eq!(report.rows.items, 4);
     assert_eq!(report.sends, 2);
-    assert_eq!(report.files_deleted, 2);
+    assert_eq!(report.files_deleted, 1);
     assert_eq!(report.files_failed, 0);
     assert_eq!(privacy.lock().erased, vec![user.id]);
     assert_eq!(sends.0.lock().expect("lock").clone(), vec![user.id]);
     assert_eq!(privacy.lock().deleted_blobs, vec![blob]);
-    assert_eq!(privacy.lock().deleted_cipher_files, vec![key]);
 
     // The event that says it happened names no one: not the account, not its email or name.
     let events = privacy.events();
@@ -316,7 +310,7 @@ async fn files_that_wont_delete_are_counted_not_fatal() {
         panic!("expected an erasure");
     };
     assert_eq!(report.files_deleted, 0);
-    assert_eq!(report.files_failed, 2);
+    assert_eq!(report.files_failed, 1);
     assert_eq!(privacy.lock().erased, vec![user.id], "the rows went");
 }
 
@@ -502,7 +496,7 @@ async fn a_bad_finalization_a_forged_state_or_an_old_one_is_refused() {
 // ---------------------------------------------------------------------------------------------
 // Retention.
 
-type Retain = RunRetention<FakePrivacy, FakePrivacy, FakeStore, FakeStore, FakePrivacy, FakeEnv>;
+type Retain = RunRetention<FakePrivacy, FakePrivacy, FakeStore, FakeStore, FakeEnv>;
 
 fn retain(world: &World, privacy: &FakePrivacy) -> Retain {
     RunRetention {
@@ -510,7 +504,6 @@ fn retain(world: &World, privacy: &FakePrivacy) -> Retain {
         store: privacy.clone(),
         items: world.store.clone(),
         approvals: world.store.clone(),
-        files: privacy.clone(),
         clock: world.env.clone(),
     }
 }
@@ -541,7 +534,6 @@ async fn the_retention_job_cuts_each_kind_at_its_default() {
     };
     assert_eq!(cutoff("events"), now - Duration::days(365));
     assert_eq!(cutoff("sign_ins"), now - Duration::days(90));
-    assert_eq!(cutoff("trash"), now - Duration::days(30));
     assert_eq!(cutoff("email_log"), now - Duration::days(30));
     // A signup is held for the life of its link, which a day-old hold has used up by `now`.
     assert_eq!(cutoff("held_signups"), now);
@@ -556,7 +548,7 @@ async fn a_longer_setting_moves_the_cutoffs_and_full_addresses_age_out() {
     let retention = Retention {
         event_log_days: 730,
         full_ip_days: 7,
-        trash_days: 90,
+        backup_days: 90,
         ..Retention::default()
     };
     privacy.save_retention(&retention).await.expect("saved");
@@ -568,11 +560,10 @@ async fn a_longer_setting_moves_the_cutoffs_and_full_addresses_age_out() {
     let cutoff = |name: &str| calls.iter().find(|(n, _)| *n == name).expect("call").1;
     assert_eq!(cutoff("events"), now - Duration::days(730));
     assert_eq!(cutoff("full_ips"), now - Duration::days(7));
-    assert_eq!(cutoff("trash"), now - Duration::days(90));
 }
 
 #[tokio::test]
-async fn old_tombstones_go_and_the_files_of_purged_trash_are_deleted() {
+async fn old_tombstones_go_and_live_items_stay() {
     let world = World::new().with_signups();
     let user = make_user(&world, "ada@example.org").await;
     let privacy = FakePrivacy::new(&world.store);
@@ -596,12 +587,6 @@ async fn old_tombstones_go_and_the_files_of_purged_trash_are_deleted() {
         .execute(&actor(user), delete(user, kept, 1, 2))
         .await
         .expect("a later deletion");
-    let blob = BlobId::random();
-    privacy.lock().trash = vec![PurgedTrash {
-        item: ItemId::random(),
-        blobs: vec![blob],
-        cipher_files: vec!["c/a".to_owned()],
-    }];
 
     let report = retain(&world, &privacy).execute().await.expect("runs");
 
@@ -609,10 +594,6 @@ async fn old_tombstones_go_and_the_files_of_purged_trash_are_deleted() {
     assert!(world.store.item(doomed).is_none());
     assert!(world.store.item(kept).is_some());
     assert_eq!(report.approvals, 0);
-    assert_eq!(report.trashed_items, 1);
-    assert_eq!(report.files_deleted, 2);
-    assert_eq!(privacy.lock().deleted_blobs, vec![blob]);
-    assert_eq!(privacy.lock().deleted_cipher_files, vec!["c/a".to_owned()]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -630,7 +611,7 @@ async fn the_processing_summary_follows_the_settings() {
         update_check: true,
         ..ProcessingInputs::default()
     };
-    privacy.lock().retention.trash_days = 45;
+    privacy.lock().retention.sign_in_log_days = 45;
     let summary = ExportProcessingSummary {
         source: privacy.clone(),
         settings: privacy.clone(),
@@ -655,18 +636,18 @@ async fn the_processing_summary_follows_the_settings() {
     assert!(names.iter().any(|n| n.contains("smtp.example.org")));
     assert!(names.iter().any(|n| n.contains("push relay")));
     assert!(names.iter().any(|n| n.contains("s3.example.org")));
-    let trash = summary.json["retention"]
+    let row = summary.json["retention"]
         .as_array()
         .expect("retention")
         .iter()
-        .find(|r| r["data"] == "Trash")
-        .expect("the trash row");
-    assert_eq!(trash["period"], "45 days");
+        .find(|r| r["data"] == "Sign-in log")
+        .expect("the sign-in log row");
+    assert_eq!(row["period"], "45 days");
     assert_eq!(summary.json["generatedAt"], "2026-03-01T12:00:00Z");
 
     let md = &summary.markdown;
     assert!(md.contains("Example GmbH"));
-    assert!(md.contains("| Trash | 45 days |"));
+    assert!(md.contains("| Sign-in log | 45 days |"));
     assert!(md.contains("Update check"), "optional processing is listed");
     assert!(!md.contains("Website icons"));
     assert!(md.contains("Art. 30"));
@@ -992,7 +973,7 @@ async fn the_store_refusing_the_last_admin_is_a_plain_refusal_and_nothing_is_rep
     privacy.lock().last_admin = true;
     let sends = FakeSends::default();
     let refused = erase(&world, &privacy, &sends)
-        .execute_now(user, kemlock_app::privacy::Requester::Account)
+        .execute(user, kemlock_app::privacy::Requester::Account)
         .await;
     assert_eq!(
         refused,

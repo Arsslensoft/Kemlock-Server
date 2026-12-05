@@ -167,7 +167,7 @@ mod tests {
     use kemlock_app::ports::UserRepo;
     use kemlock_app::sends::SendRepo;
     use kemlock_domain::sends::{SendId, SendKind, SendRecord};
-    use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+    use kemlock_domain::{Email, KdfParams, Role, User, UserId};
     use uuid::Uuid;
 
     async fn store() -> SqlStore {
@@ -182,7 +182,6 @@ mod tests {
             id: UserId::random(),
             email: Email::parse("sam@example.org").expect("an email"),
             name: None,
-            mode: AccountMode::KemlockOnly,
             role: Role::User,
             kdf: KdfParams::new_account([3; 16]),
             opaque_record: None,

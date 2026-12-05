@@ -13,16 +13,15 @@ The November 2026 1Password security incident demonstrated a realistic, high-imp
 
 Kemlock's existing `v1` architecture ([crypto.md](./crypto.md)) already outperforms classic SRP-only designs against a **database-only breach**:
 
-- Native (`KemlockOnly`) accounts use **OPAQUE-3DH (RFC 9807)** (`kemlock-crypto/src/opaque.rs`, `kemlock-core/lib/crypto/opaque/`) with **Argon2id** (`m = 65536` KiB, `t = 3`, `p = 4`), so the master password never crosses the wire.
+- Accounts use **OPAQUE-3DH (RFC 9807)** (`kemlock-crypto/src/opaque.rs`, `kemlock-core/lib/crypto/opaque/`) with **Argon2id** (`m = 65536` KiB, `t = 3`, `p = 4`), so the master password never crosses the wire.
 - `wrappedRootKey` is encrypted under `HKDF(masterKey || OPAQUE_export_key)` (`password_wrap.dart`), so a database dump without `OpaqueServer`'s OPRF secret cannot even test password guesses offline.
 - Vault items (`kem1`), the 2-of-3 Shamir Recovery Kit, Passkey PRF wraps, and trusted-device copies are decrypted exclusively client-side from the 64-byte `rootKey`.
 
-However, under a **1Password-style backend code-execution / memory+DB compromise — or worse** — four concrete weaknesses remain in `v1`:
+However, under a **1Password-style backend code-execution / memory+DB compromise — or worse** — three concrete weaknesses remain in `v1`:
 
 1. **Master-password-only entropy (`v1`):** If an attacker steals *both* the database (`opaque_record`, `kdf_salt`, `wrapped_root_key`) *and* the live server's `OpaqueServer` (`ServerSetup` OPRF private seed in `kemlock-server/src/keys.rs`), OPAQUE's OPRF rate-limiting is bypassed. The attacker can run an offline dictionary/brute-force attack against `Argon2id(password, salt)`, recover `masterKey` and `exportKey`, and unwrap `rootKey`.
-2. **`Compatible` mode (Bitwarden password grant):** Accounts in `AccountMode::Compatible` authenticate via `bwMasterPasswordHash` (`PBKDF2-SHA256(masterKey, password, 1)`) sent over TLS to `/identity/connect/token` or `/kem/v1/auth/bitwarden/start`. Malicious backend code can log these password-equivalent hashes in plaintext during sign-in.
-3. **Single global `OpaqueServer` key:** `load_opaque_server` loads one static `ServerSetup` for the entire server. Compromising that key compromises the OPRF seed for every user on the instance, with no built-in epoch rotation or process/HSM isolation.
-4. **Server-served Web Vault (`kemlock-server/web`):** If CI/CD or backend code is compromised, malicious JavaScript served to web-vault users can exfiltrate plaintext passwords or `rootKey` before OPAQUE runs.
+2. **Single global `OpaqueServer` key:** `load_opaque_server` loads one static `ServerSetup` for the entire server. Compromising that key compromises the OPRF seed for every user on the instance, with no built-in epoch rotation or process/HSM isolation.
+3. **Server-served Web Vault (`kemlock-server/web`):** If CI/CD or backend code is compromised, malicious JavaScript served to web-vault users can exfiltrate plaintext passwords or `rootKey` before OPAQUE runs.
 
 This specification defines **Kemlock Resilience v2** to ensure user passwords and vaults remain mathematically immune even under full backend, database, key-store, and TLS compromise.
 
@@ -35,16 +34,15 @@ This specification defines **Kemlock Resilience v2** to ensure user passwords an
 | ID | Adversary Capability | `v1` Exposure | `v2` Target Guarantee |
 | --- | --- | --- | --- |
 | **T1** | **Database-only dump** (`users`, `items`, `recovery_kits`, backups) | Safe (OPAQUE OPRF secret missing) | Safe (OPAQUE OPRF + 2SKD) |
-| **T2** | **1Password-style full backend compromise** (malicious backend code, live memory dump, DB + `ServerSeal` + `OpaqueServer` OPRF key + TLS private key) | **Vulnerable:** offline Argon2id cracking of weak/medium master passwords; plaintext capture of `bwMasterPasswordHash` in `Compatible` mode | **Immune:** `2^128` offline work factor via 2SKD; Bitwarden password grant disabled/migrated; OPRF key isolated/rotatable |
+| **T2** | **1Password-style full backend compromise** (malicious backend code, live memory dump, DB + `ServerSeal` + `OpaqueServer` OPRF key + TLS private key) | **Vulnerable:** offline Argon2id cracking of weak/medium master passwords | **Immune:** `2^128` offline work factor via 2SKD; OPRF key isolated/rotatable |
 | **T3** | **Malicious Web Vault JS delivery** via compromised backend/CI-CD | **Vulnerable** for browser web-vault users | **Mitigated:** signed/SRI-pinned static web origin, reproducible builds, optional "Native/Extension-only" account policy |
-| **T4** | **Active MitM / Downgrade server** attempting to force `v1` password-only, `Compatible` mode, or weak KDF parameters | Partial (`opaqueSeen` pins OPAQUE; `checkArgon2Bounds` checks bounds) | **Immune:** client-side pinning of `secretKeyVersion` and `KemlockOnly` mode; strict KDF floors |
+| **T4** | **Active MitM / Downgrade server** attempting to force `v1` password-only or weak KDF parameters | Partial (`opaqueSeen` pins OPAQUE; `checkArgon2Bounds` checks bounds) | **Immune:** client-side pinning of `secretKeyVersion`; strict KDF floors |
 | **T5** | **Post-compromise recovery** after suspected server key exposure | No OPRF rotation mechanism | **Supported:** zero-downtime `opaque_epoch` rotation + optional Secret Key rotation without touching vault items |
 | **T6** | **User device loss / password loss** | 2-of-3 Recovery Kit, Passkey PRF, device approval | Preserved: Secret Key is included in Emergency Sheet; Recovery Kit & Passkey PRF remain independent unlock paths |
 
 ### 2.2 Non-Goals
 
 - Protecting a user whose **local device OS/runtime** is actively compromised with keyloggers or memory scrapers while the vault is unlocked.
-- Protecting accounts that intentionally remain in `AccountMode::Compatible` using third-party Bitwarden clients that cannot support 2SKD or OPAQUE.
 
 ---
 
@@ -156,46 +154,15 @@ Analogous to `opaqueSeen` in `km_signin.dart`:
 - **Upgrade `v1 -> v2`:** Client verifies current `v1` password via OPAQUE, generates a new `secretKey`, computes `v2` `authSecret` + new `RegistrationUpload` + `v2` `wrappedRootKey` over the *same* `rootKey`, and commits atomically.
 - **Rotate Secret Key (`v2 -> v2`):** Same endpoint with fresh `secretKey`, new salt, new OPAQUE upload, and new `v2` `wrappedRootKey`. `rootKey` and all vault items remain untouched.
 
----
+### 3.8 Requiring a Secret Key (`require_2skd`)
 
-## 4. Pillar 2: `Compatible` Mode Lockdown & One-Way Upgrade
-
-### 4.1 The Risk
-
-In `AccountMode::Compatible` (`kemlock-domain/src/user.rs`):
-- Bitwarden clients authenticate to `/identity/connect/token` by sending `bwMasterPasswordHash` (`PBKDF2-SHA256(masterKey, password, 1)`).
-- Kemlock clients authenticating a not-yet-OPAQUE-enrolled Compatible account send `bwMasterPasswordHash` once to `/kem/v1/auth/bitwarden/start`.
-
-Under a **T2** (malicious backend code) attack, `bwMasterPasswordHash` is observed in plaintext on the server.
-
-### 4.2 Server & Organization Policy Controls
-
-Add server configuration and Space/Org policy flags (defaulting to strict for new deployments):
-
-| Setting | Default (New) | Default (Upgraded) | Effect |
-| --- | --- | --- | --- |
-| `allow_compatible_signups` | `false` | `true` | Blocks new registrations on `/identity/accounts/register/finish` with `403` |
-| `allow_bitwarden_password_grant` | `false` | `true` | Blocks `/identity/connect/token` (`grant_type=password`) globally or per-org |
-| `require_2skd` | `true` | `false` | Requires `secretKeyVersion >= 1` on `/kem/v1/accounts/register/finish` |
-
-### 4.3 One-Way Upgrade: `Compatible` -> `KemlockOnly`
-
-Add `POST /kem/v1/account/upgrade-mode` (authenticated with DPoP + fresh OPAQUE login + 2FA proof if enabled):
-
-1. Client executes a full **Root Key Rotation** (`key_version + 1`, per [crypto.md](./crypto.md#L396) "Rotating the root key") so the new `rootKey` is cryptographically independent of the old Bitwarden `userKey` (which may have been wrapped under a weaker PBKDF2 `masterKey`).
-2. Client enrols a `v2` Secret Key (`secretKeyVersion = 1`), new Argon2id salt, new OPAQUE `RegistrationUpload`, and new `v2` `wrappedRootKey`.
-3. Server atomically:
-   - Updates `users.mode = 'kemlock-only'`, `secret_key_version = 1`, `key_version`, `opaque_record`, `wrapped_root_key`, `kdf_*`.
-   - Wipes any legacy Bitwarden password hash / Bitwarden KDF columns in `bw_users` (or equivalent table).
-   - Revokes all Bitwarden/Compatible sessions and increments `security_stamp`.
-   - Writes audit event `account.mode_upgraded`.
-4. **Irreversibility:** No endpoint may transition `KemlockOnly` -> `Compatible`. Clients pin `mode = KemlockOnly` locally and permanently close `_bitwardenEnrol()`.
+The server setting `require_2skd` (default `true` for a new deployment, `false` for an upgraded one) makes `/kem/v1/accounts/register/finish` refuse a registration with `secretKeyVersion < 1`.
 
 ---
 
-## 5. Pillar 3: OPRF Key Isolation & Epoch Rotation
+## 4. Pillar 2: OPRF Key Isolation & Epoch Rotation
 
-### 5.1 Versioned OPRF Epochs (`opaque_epochs`)
+### 4.1 Versioned OPRF Epochs (`opaque_epochs`)
 
 Replace the single static `OpaqueServer` file loaded by `load_opaque_server` (`kemlock-server/src/keys.rs`) with a versioned key ring:
 
@@ -212,7 +179,7 @@ Replace the single static `OpaqueServer` file loaded by `load_opaque_server` (`k
   - The client (which still holds `authSecret` in memory/WASM during sign-in) immediately runs a background OPAQUE registration against `E_new` via `POST /kem/v1/account/opaque-epoch/start` & `PUT /kem/v1/account/opaque-epoch/finish` (also re-wrapping `wrappedRootKey` under the new `exportKey`), updating `users.opaque_epoch = E_new`.
   - Once no active accounts remain on `E_old` (or after an admin-configured expiry), `E_old`'s `sealed_setup` is cryptographically erased.
 
-### 5.2 Isolated OPRF Signer Boundary (`OprfSigner` Trait)
+### 4.2 Isolated OPRF Signer Boundary (`OprfSigner` Trait)
 
 Define an async `OprfSigner` port in `kemlock-app` / `kemlock-crypto`:
 
@@ -241,7 +208,7 @@ pub trait OprfSigner: Send + Sync {
 
 ---
 
-## 6. Pillar 4: Web Vault Integrity & CI/CD Supply-Chain Hardening
+## 5. Pillar 3: Web Vault Integrity & CI/CD Supply-Chain Hardening
 
 Because the November 2026 1Password breach entered via a **compromised GitHub account + CI/CD pipeline**, cryptographic protocol upgrades must be paired with delivery integrity:
 
@@ -258,17 +225,17 @@ Because the November 2026 1Password breach entered via a **compromised GitHub ac
 
 ---
 
-## 7. Pillar 5: Passwordless / Passkey PRF Primary Unlock
+## 6. Pillar 4: Passwordless / Passkey PRF Primary Unlock
 
 Kemlock already implements Passkey PRF root-key wrapping (`openWithPrf` in `km_signin.dart`, `kemlock-wasm/src/prf.rs`) and passwordless accounts ([crypto.md](./crypto.md#L382) "Keys of an account that has no password").
 
 To reduce password attack surface even further:
-- Promote **Passkey + PRF** as the recommended primary sign-in & unlock method for `KemlockOnly` accounts (with 2-of-3 Recovery Kit as offline backup).
+- Promote **Passkey + PRF** as the recommended primary sign-in & unlock method (with 2-of-3 Recovery Kit as offline backup).
 - Provide a guided flow to **remove the master password** (`DELETE /kem/v1/account/password`, requiring at least 2 registered PRF-capable passkeys + a verified Recovery Kit) so no password-derived wrap or OPAQUE record exists on the server at all.
 
 ---
 
-## 8. Security Invariants & Test Vectors
+## 7. Security Invariants & Test Vectors
 
 All implementations (`kemlock-crypto`, `kemlock-wasm`, `kemlock-core`) MUST share deterministic test vectors in `vectors/`:
 
@@ -280,4 +247,4 @@ All implementations (`kemlock-crypto`, `kemlock-wasm`, `kemlock-core`) MUST shar
    - Right `secretKey` with wrong `password` MUST fail both.
    - `v1` wrap key MUST NOT open a `v2` `wrappedRootKey` (distinct `info` and `aad`).
    - Prelogin for unknown emails MUST NOT reveal `secretKeyVersion` or `opaqueEpoch` differences from real accounts.
-   - Downgrade from `secretKeyVersion = 1` to `0` or `KemlockOnly` to `Compatible` MUST be rejected by both server and pinned clients.
+   - Downgrade from `secretKeyVersion = 1` to `0` MUST be rejected by both server and pinned clients.

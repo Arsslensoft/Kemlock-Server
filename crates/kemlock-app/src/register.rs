@@ -1,7 +1,7 @@
 //! Register: OPAQUE registration, start and finish, creating a Kemlock-only account with its
 //! public bundle, bundle signature, sealed private keys and wrapped root key.
 //!
-//! Allowed while `SIGNUPS_ALLOWED`, or with a setup grant, which makes the account the first
+//! Allowed while `KEMLOCK_SIGNUPS_ALLOWED`, or with a setup grant, which makes the account the first
 //! admin to be: it stays a plain user until `finish_setup` sees a confirmed two-step method, and
 //! only then becomes an admin. The client makes the account id and the salt (it needs them to
 //! make the master key OPAQUE takes as its password); the KDF settings must be the defaults (64
@@ -17,9 +17,7 @@ use crate::first_admin::FirstAdminRepo;
 use crate::first_run::SetupState;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{PasswordAuth, UserRepo};
-use kemlock_domain::{
-    AccountMode, Email, KdfParams, Role, SetupError, User, UserId, UserResilience,
-};
+use kemlock_domain::{Email, KdfParams, Role, SetupError, User, UserId, UserResilience};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
@@ -246,7 +244,6 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             id: input.user,
             email,
             name,
-            mode: AccountMode::KemlockOnly,
             // The first admin is a plain user until setup finishes with a two-step method.
             role: Role::User,
             kdf: input.kdf,

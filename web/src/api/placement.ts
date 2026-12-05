@@ -58,7 +58,7 @@ export interface PlacementApp {
   server: string;
   /** ISO time it moved there, for Kemlock apps that switch on their own. */
   since?: string | null;
-  /** A Bitwarden-compatible app that stays on its address and works from its local copy. */
+  /** An app that stays on its address and works from its local copy. */
   localCopy?: boolean;
   /** The address it stays on, when `localCopy`. */
   address?: string | null;

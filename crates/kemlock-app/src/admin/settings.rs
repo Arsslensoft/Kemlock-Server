@@ -1,9 +1,8 @@
 //! The typed settings store behind the console's Settings screen: SMTP, sign-ups, file limits,
-//! the trash, retention and rate limits.
+//! retention and rate limits.
 //!
 //! Each setting has a name, a type and bounds, written down once in [`DEFINITIONS`]. A value
-//! comes from the first of these that has one: the environment (Vaultwarden's variable names
-//! where it has one, `KEMLOCK_<NAME>` otherwise), what the console saved, the default. A value
+//! comes from the first of these that has one: the environment (`KEMLOCK_<NAME>`), what the console saved, the default. A value
 //! the environment sets is shown but can't be changed from the console. Secrets (the SMTP
 //! password) are sealed under `server.key` before they are stored and are never read back out:
 //! the console learns only that one is set.
@@ -46,7 +45,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Definition {
     pub key: &'static str,
-    /// The console's section: `smtp`, `signups`, `files`, `trash`, `retention`, `rate-limits`, `security`, `federation`.
+    /// The console's section: `smtp`, `signups`, `files`, `retention`, `rate-limits`, `security`, `federation`.
     pub group: &'static str,
     pub kind: Kind,
     /// The value when nothing sets one; empty for "unset".
@@ -55,7 +54,7 @@ pub struct Definition {
     pub env: &'static str,
 }
 
-/// The SMTP security choices, as Vaultwarden spells them.
+/// The SMTP security choices.
 const SMTP_SECURITY: &[&str] = &["starttls", "force_tls", "off"];
 
 /// How often backups run: `nightly` is 03:00 UTC, `6h` is 03:00, 09:00, 15:00 and 21:00 UTC.
@@ -68,84 +67,77 @@ pub const DEFINITIONS: &[Definition] = &[
         group: "smtp",
         kind: Kind::Text { max_len: 253 },
         default: "",
-        env: "SMTP_HOST",
+        env: "KEMLOCK_SMTP_HOST",
     },
     Definition {
         key: "smtp_port",
         group: "smtp",
         kind: Kind::Int { min: 1, max: 65535 },
         default: "587",
-        env: "SMTP_PORT",
+        env: "KEMLOCK_SMTP_PORT",
     },
     Definition {
         key: "smtp_security",
         group: "smtp",
         kind: Kind::Choice(SMTP_SECURITY),
         default: "starttls",
-        env: "SMTP_SECURITY",
+        env: "KEMLOCK_SMTP_SECURITY",
     },
     Definition {
         key: "smtp_username",
         group: "smtp",
         kind: Kind::Text { max_len: 254 },
         default: "",
-        env: "SMTP_USERNAME",
+        env: "KEMLOCK_SMTP_USERNAME",
     },
     Definition {
         key: "smtp_password",
         group: "smtp",
         kind: Kind::Secret,
         default: "",
-        env: "SMTP_PASSWORD",
+        env: "KEMLOCK_SMTP_PASSWORD",
     },
     Definition {
         key: "smtp_from",
         group: "smtp",
         kind: Kind::Email,
         default: "",
-        env: "SMTP_FROM",
+        env: "KEMLOCK_SMTP_FROM",
     },
     Definition {
         key: "smtp_from_name",
         group: "smtp",
         kind: Kind::Text { max_len: 64 },
         default: "Kemlock Server",
-        env: "SMTP_FROM_NAME",
+        env: "KEMLOCK_SMTP_FROM_NAME",
     },
     Definition {
         key: "signups_allowed",
         group: "signups",
         kind: Kind::Bool,
         default: "false",
-        env: "SIGNUPS_ALLOWED",
+        env: "KEMLOCK_SIGNUPS_ALLOWED",
     },
     Definition {
         key: "signups_verify",
         group: "signups",
         kind: Kind::Bool,
         default: "false",
-        env: "SIGNUPS_VERIFY",
-    },
-    Definition {
-        key: "bw_invites_auto_accept",
-        group: "signups",
-        kind: Kind::Bool,
-        default: "false",
-        env: "KEMLOCK_BW_INVITES_AUTO_ACCEPT",
+        env: "KEMLOCK_SIGNUPS_VERIFY",
     },
     Definition {
         key: "signups_domains_whitelist",
         group: "signups",
         kind: Kind::Domains,
         default: "",
-        env: "SIGNUPS_DOMAINS_WHITELIST",
+        env: "KEMLOCK_SIGNUPS_DOMAINS_WHITELIST",
     },
     Definition {
         key: "invitations_allowed",
         group: "signups",
         kind: Kind::Bool,
         default: "true",
-        env: "INVITATIONS_ALLOWED",
+        env: "KEMLOCK_INVITATIONS_ALLOWED",
     },
     Definition {
         key: "user_attachment_limit_kib",
@@ -155,7 +147,7 @@ pub const DEFINITIONS: &[Definition] = &[
             max: 1_073_741_824,
         },
         default: "0",
-        env: "USER_ATTACHMENT_LIMIT",
+        env: "KEMLOCK_USER_ATTACHMENT_LIMIT",
     },
     Definition {
         key: "space_attachment_limit_kib",
@@ -165,7 +157,7 @@ pub const DEFINITIONS: &[Definition] = &[
             max: 1_073_741_824,
         },
         default: "0",
-        env: "ORG_ATTACHMENT_LIMIT",
+        env: "KEMLOCK_ORG_ATTACHMENT_LIMIT",
     },
     Definition {
         key: "send_file_limit_kib",
@@ -175,7 +167,7 @@ pub const DEFINITIONS: &[Definition] = &[
             max: 1_073_741_824,
         },
         default: "0",
-        env: "USER_SEND_LIMIT",
+        env: "KEMLOCK_USER_SEND_LIMIT",
     },
     Definition {
         key: "max_file_size_mib",
@@ -185,18 +177,11 @@ pub const DEFINITIONS: &[Definition] = &[
         env: "KEMLOCK_MAX_FILE_SIZE_MIB",
     },
     Definition {
-        key: "trash_days",
-        group: "trash",
-        kind: Kind::Int { min: 1, max: 365 },
-        default: "30",
-        env: "TRASH_AUTO_DELETE_DAYS",
-    },
-    Definition {
         key: "event_log_days",
         group: "retention",
         kind: Kind::Int { min: 90, max: 2557 },
         default: "365",
-        env: "EVENTS_DAYS_RETAIN",
+        env: "KEMLOCK_EVENTS_DAYS_RETAIN",
     },
     Definition {
         key: "sign_in_log_days",
@@ -261,44 +246,8 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "10",
         env: "KEMLOCK_RATE_REGISTER_PER_HOUR",
     },
-    // Bitwarden's push relay, under Vaultwarden's names (`PUSH_*`), and Kemlock's own relay
-    // (`KEMLOCK_PUSH_RELAY*`). The installation id and key are secrets, sealed like the SMTP
-    // password. The running server follows them (`live`): no restart.
-    Definition {
-        key: "push_enabled",
-        group: "push",
-        kind: Kind::Bool,
-        default: "false",
-        env: "PUSH_ENABLED",
-    },
-    Definition {
-        key: "push_installation_id",
-        group: "push",
-        kind: Kind::Secret,
-        default: "",
-        env: "PUSH_INSTALLATION_ID",
-    },
-    Definition {
-        key: "push_installation_key",
-        group: "push",
-        kind: Kind::Secret,
-        default: "",
-        env: "PUSH_INSTALLATION_KEY",
-    },
-    Definition {
-        key: "push_relay_uri",
-        group: "push",
-        kind: Kind::Text { max_len: 512 },
-        default: "https://push.bitwarden.com",
-        env: "PUSH_RELAY_URI",
-    },
-    Definition {
-        key: "push_identity_uri",
-        group: "push",
-        kind: Kind::Text { max_len: 512 },
-        default: "https://identity.bitwarden.com",
-        env: "PUSH_IDENTITY_URI",
-    },
+    // Kemlock's push relay (`KEMLOCK_PUSH_RELAY*`). The running server follows them (`live`):
+    // no restart.
     // Registers this server with Kemlock's relay when it isn't yet. Turning the relay off, which
     // erases the installation at the relay, stays the console's own action.
     Definition {
@@ -365,30 +314,15 @@ pub const DEFINITIONS: &[Definition] = &[
         default: "",
         env: "KEMLOCK_SECURITY_ENCRYPTION",
     },
-    // What happens to a member or group change that comes from outside Kemlock clients (the
-    // Bitwarden-compatible routes, SSO group sync) on a space that has a chain: keep it for an
-    // Owner's or Admin's app to sign (the default), refuse it, or hide chained spaces from those clients
-    // (docs/crypto.md, "Changes from outside Kemlock clients").
+    // What happens to a member or group change that comes from outside Kemlock clients (SSO
+    // group sync) on a space that has a chain: keep it for an Owner's or Admin's app to sign (the
+    // default) or refuse it (docs/crypto.md, "Changes from outside Kemlock clients").
     Definition {
         key: "space_chain_external_changes",
         group: "security",
-        kind: Kind::Choice(&["queue", "refuse", "unchained"]),
+        kind: Kind::Choice(&["queue", "refuse"]),
         default: "queue",
         env: "KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES",
-    },
-    Definition {
-        key: "allow_compatible_signups",
-        group: "security",
-        kind: Kind::Bool,
-        default: "true",
-        env: "KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS",
-    },
-    Definition {
-        key: "allow_bitwarden_password_grant",
-        group: "security",
-        kind: Kind::Bool,
-        default: "true",
-        env: "KEMLOCK_ALLOW_BW_PASSWORD_GRANT",
     },
     Definition {
         key: "require_2skd",
@@ -651,9 +585,7 @@ fn is_folder_inside(value: &str) -> bool {
 /// What a few text settings need beyond their length. `value` is trimmed.
 fn check_text(key: &str, value: &str) -> Result<(), &'static str> {
     match key {
-        "push_relay_uri" | "push_identity_uri" | "kemlock_push_relay_url"
-            if !value.is_empty() && !is_public_https_url(value) =>
-        {
+        "kemlock_push_relay_url" if !value.is_empty() && !is_public_https_url(value) => {
             Err("must be an https address of a public host (not localhost or a private network)")
         }
         "backup_destination" if !is_folder_inside(value) => {
@@ -984,14 +916,6 @@ mod tests {
     }
 
     #[test]
-    fn bitwarden_invitations_are_not_taken_for_accepted_unless_the_operator_says_so() {
-        let d = def("bw_invites_auto_accept");
-        assert_eq!(d.kind, Kind::Bool);
-        assert_eq!(d.default, "false");
-        assert_eq!(d.env, "KEMLOCK_BW_INVITES_AUTO_ACCEPT");
-    }
-
-    #[test]
     fn names_and_variables_are_unique() {
         for (i, a) in DEFINITIONS.iter().enumerate() {
             for b in &DEFINITIONS[i + 1..] {
@@ -1005,10 +929,10 @@ mod tests {
     fn booleans_numbers_and_choices_are_checked() {
         assert_eq!(validate(def("signups_allowed"), " Yes "), Ok("true".into()));
         assert!(validate(def("signups_allowed"), "maybe").is_err());
-        assert_eq!(validate(def("trash_days"), "45"), Ok("45".into()));
-        assert!(validate(def("trash_days"), "0").is_err());
-        assert!(validate(def("trash_days"), "366").is_err());
-        assert!(validate(def("trash_days"), "ten").is_err());
+        assert_eq!(validate(def("backup_days"), "45"), Ok("45".into()));
+        assert!(validate(def("backup_days"), "0").is_err());
+        assert!(validate(def("backup_days"), "366").is_err());
+        assert!(validate(def("backup_days"), "ten").is_err());
         assert_eq!(
             validate(def("smtp_security"), "StartTLS"),
             Ok("starttls".into())
@@ -1072,23 +996,15 @@ mod tests {
     }
 
     #[test]
-    fn push_settings_are_in_their_group_and_the_id_and_key_are_secrets() {
-        for key in ["push_installation_id", "push_installation_key"] {
-            assert_eq!(def(key).kind, Kind::Secret);
-            assert_eq!(def(key).group, "push");
-        }
-        assert_eq!(def("push_enabled").env, "PUSH_ENABLED");
+    fn push_settings_are_in_their_group() {
+        assert_eq!(def("kemlock_push_relay").group, "push");
         assert_eq!(def("kemlock_push_relay").env, "KEMLOCK_PUSH_RELAY");
-        assert_eq!(validate(def("push_enabled"), "on"), Ok("true".into()));
+        assert_eq!(validate(def("kemlock_push_relay"), "on"), Ok("true".into()));
     }
 
     #[test]
     fn push_addresses_must_be_https() {
-        for key in [
-            "push_relay_uri",
-            "push_identity_uri",
-            "kemlock_push_relay_url",
-        ] {
+        for key in ["kemlock_push_relay_url"] {
             let d = def(key);
             assert!(validate(d, "https://push.example.org").is_ok(), "{key}");
             assert!(validate(d, "http://127.0.0.1:9000").is_err(), "{key}");

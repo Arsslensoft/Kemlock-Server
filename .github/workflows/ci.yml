@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --workspace --locked --exclude kemlock-contract-tests
+      - run: cargo test --workspace --locked
 
   deny:
     runs-on: ubuntu-24.04
@@ -264,7 +264,7 @@ jobs:
         run: |
           set -euo pipefail
           docker volume create kdata >/dev/null
-          docker run -d --name kemlock --read-only --cap-drop ALL             --security-opt no-new-privileges:true -v kdata:/data             -p 127.0.0.1:8080:8080 -e DOMAIN=http://localhost:8080 kemlock-server:ci >/dev/null
+          docker run -d --name kemlock --read-only --cap-drop ALL             --security-opt no-new-privileges:true -v kdata:/data             -p 127.0.0.1:8080:8080 -e KEMLOCK_DOMAIN=http://localhost:8080 kemlock-server:ci >/dev/null
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/alive; then
               echo; echo "answered /alive"; exit 0

@@ -54,7 +54,7 @@ describe('Import', () => {
   it('detects the file, reads it, shows a preview and imports into the chosen place', async () => {
     const { importInto } = setup();
     const user = await choose(BITWARDEN);
-    expect(await screen.findByText(/export\.json · read as Bitwarden or Vaultwarden \(\.json\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/export\.json · read as Bitwarden \(\.json\)/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Read the file' }));
     expect(await screen.findByText('2 items are ready to import.')).toBeInTheDocument();

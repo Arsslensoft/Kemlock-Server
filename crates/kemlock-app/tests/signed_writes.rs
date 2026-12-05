@@ -8,7 +8,7 @@ use fakes::*;
 use kemlock_app::AppError;
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_domain::spaces::{CollectionPermission, SpaceRole};
-use kemlock_domain::{ItemError, ItemFormat, ItemId, ItemWrite, Owner, UserId, WriteSignature};
+use kemlock_domain::{ItemError, ItemId, ItemWrite, Owner, UserId, WriteSignature};
 use space_fakes::SpaceWorld;
 
 fn signed(user: UserId, mut w: ItemWrite) -> ItemWrite {
@@ -126,24 +126,6 @@ async fn a_batch_with_an_unsigned_write_is_refused_whole() {
         .await;
     assert_eq!(result, Err(AppError::Item(ItemError::SignatureRequired)));
     assert!(world.store.item(a).is_none(), "nothing was stored");
-}
-
-#[tokio::test]
-async fn a_bitwarden_format_write_is_never_held_to_the_flag() {
-    let world = World::new().with_signups();
-    let user = make_user(&world, "sam@example.org").await;
-    let who = actor(user);
-    setting(&world)
-        .execute(&who, Owner::User(user), true)
-        .await
-        .expect("the owner asks");
-    let mut bw = write(user, ItemId::random(), None, 1);
-    bw.format = ItemFormat::Bw;
-    world
-        .put_item()
-        .execute(&who, bw)
-        .await
-        .expect("a bw write needs no signature");
 }
 
 #[tokio::test]

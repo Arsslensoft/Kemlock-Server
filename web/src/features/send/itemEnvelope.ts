@@ -1,6 +1,6 @@
 // An item Send: a Send of kind text whose text is a versioned JSON envelope built in the browser
-// from one vault item. The wire stays what every Send is (a text Send, kind 0 to a Bitwarden
-// client, which just shows the JSON), so the server and its routes know nothing about it.
+// from one vault item. The wire stays what every Send is (a text Send, kind 0, which any
+// client just shows as the JSON), so the server and its routes know nothing about it.
 // Documented in docs/crypto.md, "Sending an item".
 //
 //   {"kemlockSend":1,"kind":"card","name":"Visa","fields":{"number":"4111...","expiry":"05/2029"}}

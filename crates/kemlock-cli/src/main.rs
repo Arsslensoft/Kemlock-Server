@@ -1,10 +1,9 @@
-//! kemlock-cli: migrate, healthcheck, reset-admin, backup, restore, import-vaultwarden.
+//! kemlock-cli: migrate, healthcheck, reset-admin, backup, restore, opaque-epoch.
 //!
 //! It reads the same configuration as the server (environment, then the TOML file), so
 //! `kemlock-cli migrate` and the container's `HEALTHCHECK` need nothing more.
 
 mod backup_cmd;
-mod import_vaultwarden;
 mod opaque_epoch_cmd;
 
 use kemlock_server::Config;
@@ -23,10 +22,6 @@ commands:
                  start over with a new first admin: demotes every admin, then the next start
                  prints a new setup code (needs --yes); with --promote <email>, that existing
                  account (it needs a confirmed two-step method) becomes the admin instead
-  import-vaultwarden --from <folder|url> | --from-env <NAME> [--files <folder>] [--twice] [--apply]
-                 [--adopt-existing]
-                 move in from Vaultwarden: prints a dry-run plan; --apply writes it to the server
-                 move in from Vaultwarden: prints a dry-run plan; --apply writes (see below)
   backup [--to <folder|s3://bucket/prefix>] [--recipient <age1...>] [--allow-unauthenticated]
                  take an encrypted backup now (settings: KEMLOCK_BACKUP_*); server.key is never in it;
                  without a readable server.key it refuses, unless --allow-unauthenticated
@@ -44,23 +39,14 @@ commands:
                  inspect, rotate or purge server OPRF epochs (zero-downtime lazy re-keying)
   help           show this text
 
-The commands read the server's configuration: DATABASE_URL, DATA_FOLDER, ROCKET_PORT and the
-optional TOML file (KEMLOCK_CONFIG), and KEMLOCK_SERVER_KEY. import-vaultwarden never
-writes to Vaultwarden's data (without --apply it reads no configuration at all); its --from is
-a Vaultwarden data folder or a mysql:// or
-postgres:// URL (one with a password goes in an environment variable named by --from-env, never
-on the command line, where every user of the machine can read it), --files the data folder
-beside a MySQL or PostgreSQL server, and --twice copies
-once while Vaultwarden runs and again, for what changed, after you stop it. It writes only
-accounts and spaces an earlier import made or that do not exist yet, and lists the others;
---adopt-existing overwrites those on purpose.";
+The commands read the server's configuration: KEMLOCK_DATABASE_URL, KEMLOCK_DATA_FOLDER, KEMLOCK_PORT and the
+optional TOML file (KEMLOCK_CONFIG), and KEMLOCK_SERVER_KEY.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Migrate,
     Healthcheck,
     ResetAdmin { yes: bool, promote: Option<String> },
-    ImportVaultwarden(import_vaultwarden::ImportArgs),
     Backup(backup_cmd::BackupArgs),
     Restore(backup_cmd::RestoreArgs),
     OpaqueEpoch(opaque_epoch_cmd::OpaqueEpochArgs),
@@ -99,9 +85,6 @@ fn parse(args: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::ResetAdmin { yes, promote })
-        }
-        "import-vaultwarden" => {
-            import_vaultwarden::parse_args(rest).map(Command::ImportVaultwarden)
         }
         "backup" => backup_cmd::parse_backup(rest).map(Command::Backup),
         "restore" => backup_cmd::parse_restore(rest).map(Command::Restore),
@@ -250,13 +233,6 @@ async fn main() -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    // The Vaultwarden import reads no server configuration, only its arguments.
-    let command = match command {
-        Command::ImportVaultwarden(args) => {
-            return ExitCode::from(import_vaultwarden::run(args).await);
-        }
-        other => other,
-    };
     let config = match Config::load() {
         Ok(config) => config,
         Err(e) => {
@@ -277,7 +253,7 @@ async fn main() -> ExitCode {
             ExitCode::from(backup_cmd::run_restore_command(&config, args).await)
         }
         Command::OpaqueEpoch(args) => ExitCode::from(opaque_epoch_cmd::run(&config, args).await),
-        Command::Help | Command::ImportVaultwarden(_) => ExitCode::SUCCESS,
+        Command::Help => ExitCode::SUCCESS,
     }
 }
 
@@ -327,20 +303,6 @@ mod tests {
         );
         assert!(parse(&args(&["reset-admin", "--promote"])).is_err());
         assert!(parse(&args(&["reset-admin", "--now"])).is_err());
-    }
-
-    #[test]
-    fn import_vaultwarden_parses_its_arguments() {
-        let parsed = parse(&args(&["import-vaultwarden", "--from", "/data", "--twice"]));
-        match parsed {
-            Ok(Command::ImportVaultwarden(a)) => {
-                assert_eq!(a.from, "/data");
-                assert!(a.twice);
-                assert!(!a.apply, "a dry run unless --apply is given");
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-        assert!(parse(&args(&["import-vaultwarden"])).is_err());
     }
 
     #[test]

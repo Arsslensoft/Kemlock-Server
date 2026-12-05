@@ -8,7 +8,7 @@
 //! - `X-Content-Type-Options: nosniff`;
 //! - `Referrer-Policy: no-referrer`;
 //! - `X-Frame-Options: DENY`;
-//! - `Strict-Transport-Security: max-age=31536000` when `DOMAIN` is an `https://` address, so a
+//! - `Strict-Transport-Security: max-age=31536000` when `KEMLOCK_DOMAIN` is an `https://` address, so a
 //!   browser that has seen the server once never asks for it over plain HTTP again. Without
 //!   `includeSubDomains`: the server doesn't speak for the rest of the domain.
 //!
@@ -30,7 +30,7 @@ pub struct SecurityHeaders {
 }
 
 impl SecurityHeaders {
-    /// HSTS only for a `DOMAIN` that starts with `https://`: said over plain HTTP it would be
+    /// HSTS only for a `KEMLOCK_DOMAIN` that starts with `https://`: said over plain HTTP it would be
     /// ignored, and said for a name that has no TLS it would lock people out.
     pub fn for_domain(domain: &str) -> SecurityHeaders {
         SecurityHeaders {

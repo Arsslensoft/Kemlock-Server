@@ -3,9 +3,7 @@
 //! return `impl Future + Send` and every method is cancel-safe.
 
 use crate::ports::StoreError;
-use kemlock_domain::{
-    AccountMode, CustomField, CustomFieldId, DeviceId, Email, Role, SpaceId, UserId,
-};
+use kemlock_domain::{CustomField, CustomFieldId, DeviceId, Email, Role, SpaceId, UserId};
 use std::future::Future;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -20,7 +18,6 @@ pub struct AdminUserRow {
     pub email: String,
     pub name: Option<String>,
     pub role: Role,
-    pub mode: AccountMode,
     pub created_at: OffsetDateTime,
     /// Set while the account is disabled.
     pub disabled_at: Option<OffsetDateTime>,

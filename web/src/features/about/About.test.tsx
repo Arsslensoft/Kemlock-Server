@@ -75,13 +75,8 @@ describe('the about page', () => {
     expect(screen.queryByRole('link', { name: 'Source code' })).not.toBeInTheDocument();
   });
 
-  it('says it is not affiliated with Bitwarden or Vaultwarden, before the config has loaded too', () => {
+  it('says it is loading before the config has', () => {
     renderWithIntl(<AboutView config={undefined} />);
-    expect(
-      screen.getByText(
-        'Not affiliated with Bitwarden Inc. or Vaultwarden. Bitwarden is a trademark of Bitwarden Inc.',
-      ),
-    ).toBeInTheDocument();
     expect(screen.getByRole('status')).toBeInTheDocument();
   });
 

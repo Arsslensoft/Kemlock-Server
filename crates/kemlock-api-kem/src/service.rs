@@ -11,7 +11,6 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use kemlock_app::admin::SettingsRepo;
-use kemlock_app::bitwarden::BwAccountRepo;
 use kemlock_app::devices::DevicesStore;
 use kemlock_app::emergency::EmergencyRepo;
 use kemlock_app::manifests::ManifestRepo;
@@ -47,7 +46,7 @@ async fn not_found() -> Problem {
 /// segment that doesn't start with one is plain text.
 pub fn router<S, P, K, R>(api: Api<S, P, K>, spaces: R) -> Router
 where
-    S: Store + DevicesStore + EmergencyRepo + ManifestRepo + BwAccountRepo + SettingsRepo,
+    S: Store + DevicesStore + EmergencyRepo + ManifestRepo + SettingsRepo,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     R: SpaceRepo + Clone + 'static,

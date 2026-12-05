@@ -12,13 +12,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use kemlock_api_admin::{AdminRuntime, admin_router};
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_app::admin::{
-    AdminError, FnEnv, MigrationRecord, MigrationRequest, MigrationRunner, MigrationState,
-    MigrationStatus, PasskeyStepUp, PushRelayControl,
-};
-use kemlock_app::bitwarden::{
-    Asker, BwInviteLinks, InviteLinkError, MemberInviteLink, SharedInviteLinks,
-};
+use kemlock_app::admin::{AdminError, FnEnv, PasskeyStepUp, PushRelayControl};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_domain::{Role, SpaceId, UserId};
@@ -43,8 +37,6 @@ pub(crate) struct Rig {
     pub(crate) settings_saves: Arc<AtomicU32>,
     /// The passkeys the step-up checks against.
     pub(crate) passkeys: FakePasskeys,
-    /// The runner the start route hands the move to.
-    pub(crate) migration: FakeMigration,
 }
 
 impl Rig {
@@ -76,11 +68,6 @@ impl Rig {
         let settings_saves = Arc::new(AtomicU32::new(0));
         let saved = settings_saves.clone();
         let passkeys = FakePasskeys::default();
-        let migration = FakeMigration {
-            admin: admin.clone(),
-            crypto: app.crypto.clone(),
-            started: Arc::default(),
-        };
         let stepper = PasskeyStepUp {
             passkeys: passkeys.clone(),
             webauthn: ScriptedWebAuthn::default(),
@@ -97,7 +84,6 @@ impl Rig {
             FnEnv(move |name: &str| vars.get(name).cloned()),
         )
         .with_passkeys(Arc::new(stepper))
-        .with_migration(Arc::new(migration.clone()))
         .with_account_erasure(Arc::new(admin.clone()))
         .on_settings_saved(move || {
             saved.fetch_add(1, Ordering::SeqCst);
@@ -119,7 +105,6 @@ impl Rig {
             mail,
             settings_saves,
             passkeys,
-            migration,
         }
     }
 
@@ -319,141 +304,4 @@ impl Person {
 /// The problem's `type` slug.
 pub(crate) fn slug(reply: &Reply) -> String {
     reply.problem()
-}
-
-/// Stands in for the server's import: it records what it was asked and the "running" status the
-/// real one records, and a test plays the background job by calling the record itself.
-#[derive(Clone)]
-pub(crate) struct FakeMigration {
-    admin: FakeAdmin,
-    crypto: crate::common::TestCrypto,
-    /// The moves that were started.
-    pub(crate) started: Arc<Mutex<Vec<MigrationRequest>>>,
-}
-
-impl FakeMigration {
-    /// The record the real job writes its stages and result to.
-    pub(crate) fn record(&self) -> MigrationRecord<FakeAdmin, crate::common::TestCrypto> {
-        MigrationRecord {
-            repo: self.admin.clone(),
-            clock: self.crypto.clone(),
-        }
-    }
-
-    pub(crate) fn requests(&self) -> Vec<MigrationRequest> {
-        self.started
-            .lock()
-            .expect("the lock isn't poisoned")
-            .clone()
-    }
-}
-
-impl MigrationRunner for FakeMigration {
-    fn start<'a>(
-        &'a self,
-        request: MigrationRequest,
-    ) -> BoxFuture<'a, Result<MigrationStatus, AdminError>> {
-        Box::pin(async move {
-            // A source the real runner couldn't even parse.
-            if request.from.starts_with("bad:") {
-                return Err(AdminError::Invalid(
-                    "that isn't a Vaultwarden source".to_owned(),
-                ));
-            }
-            let record = self.record();
-            if record.status().await?.state == MigrationState::Running {
-                return Err(AdminError::State("a move is already running"));
-            }
-            self.started
-                .lock()
-                .expect("the lock isn't poisoned")
-                .push(request.clone());
-            record.running(request.by, request.from).await
-        })
-    }
-}
-
-/// Stands in for the Bitwarden API's invitation links: it records who asked about whom, and
-/// answers what a test set.
-#[derive(Clone)]
-pub(crate) struct FakeInviteLinks {
-    asked: Arc<Mutex<Vec<(SpaceId, UserId, Asker)>>>,
-    answer: Arc<Mutex<Result<MemberInviteLink, InviteLinkError>>>,
-    /// Who is invited with a Bitwarden invitation, in an organization; None outside one.
-    pending: Arc<Mutex<Option<Vec<UserId>>>>,
-}
-
-impl FakeInviteLinks {
-    pub(crate) fn answering(answer: Result<MemberInviteLink, InviteLinkError>) -> Self {
-        FakeInviteLinks {
-            asked: Arc::default(),
-            answer: Arc::new(Mutex::new(answer)),
-            pending: Arc::default(),
-        }
-    }
-
-    /// A link that works.
-    pub(crate) fn working() -> Self {
-        Self::answering(Ok(MemberInviteLink {
-            link: "https://vault.test/#/accept-organization/?token=secret".to_owned(),
-            expires_at: 1_800_000_000,
-        }))
-    }
-
-    /// Makes every space an organization where these members are invited (from now on, for a rig
-    /// that was already built on these links).
-    pub(crate) fn set_pending(&self, users: Vec<UserId>) {
-        *self.pending.lock().expect("the lock isn't poisoned") = Some(users);
-    }
-
-    pub(crate) fn asked(&self) -> Vec<(SpaceId, UserId, Asker)> {
-        self.asked.lock().expect("the lock isn't poisoned").clone()
-    }
-
-    pub(crate) fn shared(&self) -> SharedInviteLinks {
-        Arc::new(self.clone())
-    }
-}
-
-impl BwInviteLinks for FakeInviteLinks {
-    fn member_link(
-        &self,
-        space: SpaceId,
-        member: UserId,
-        asker: Asker,
-    ) -> BoxFuture<'_, Result<MemberInviteLink, InviteLinkError>> {
-        Box::pin(async move {
-            self.asked
-                .lock()
-                .expect("the lock isn't poisoned")
-                .push((space, member, asker));
-            self.answer.lock().expect("the lock isn't poisoned").clone()
-        })
-    }
-
-    fn is_organization(&self, _space: SpaceId) -> BoxFuture<'_, bool> {
-        Box::pin(async move {
-            !matches!(
-                *self.answer.lock().expect("the lock isn't poisoned"),
-                Err(InviteLinkError::NotOrganization)
-            )
-        })
-    }
-
-    fn pending_invitations(&self, _space: SpaceId) -> BoxFuture<'_, Option<Vec<UserId>>> {
-        Box::pin(async move {
-            self.pending
-                .lock()
-                .expect("the lock isn't poisoned")
-                .clone()
-        })
-    }
-}
-
-impl Rig {
-    /// The same rig on a server whose Bitwarden API gives these invitation links.
-    pub(crate) fn with_invite_links(mut self, links: SharedInviteLinks) -> Rig {
-        self.router = self.router.layer(axum::Extension(links));
-        self
-    }
 }

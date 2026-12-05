@@ -40,12 +40,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
-use kemlock_app::files::{BodyError, BodySource};
+use kemlock_app::files::{BlobStore, BodyError, BodySource};
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::sends::{
-    AccessSend, CreateSend, CreateSendInput, DeleteSend, GetSend, ListSends, SendBlobs,
-    SendPolicies, SendRepo, SendsConfig, SendsError, UpdateSend, UpdateSendInput, UploadSendFile,
-    access_id, parse_access_id,
+    AccessSend, CreateSend, CreateSendInput, DeleteSend, GetSend, ListSends, SendPolicies,
+    SendRepo, SendsConfig, SendsError, UpdateSend, UpdateSendInput, UploadSendFile, access_id,
+    parse_access_id,
 };
 use kemlock_crypto::{kma1, send as format};
 use kemlock_domain::sends::{NewSend, SendFileFormat, SendId, SendKind, SendOptions, SendRecord};
@@ -532,7 +532,7 @@ where
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     R: SendRepo + Clone + 'static,
-    B: SendBlobs + Clone + 'static,
+    B: BlobStore + Clone + 'static,
     Q: SendPolicies + Clone + 'static,
 {
     fn create(&self) -> CreateSend<R, Q, S, P> {
@@ -955,7 +955,7 @@ where
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     R: SendRepo + Clone + 'static,
-    B: SendBlobs + Clone + 'static,
+    B: BlobStore + Clone + 'static,
     Q: SendPolicies + Clone + 'static,
 {
     type A<S, P, K, R, B, Q> = SendsApi<S, P, K, R, B, Q>;

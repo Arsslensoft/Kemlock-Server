@@ -1,19 +1,13 @@
-//! The two crypto ports of the contract routes, over `kemlock-crypto` and aws-lc-rs.
+//! The crypto port of the contract routes, over `kemlock-crypto`.
 //!
-//! `kemlock-app` has no crypto of its own, so a manifest's signature and the Bitwarden password
-//! check reach it through ports; these are their adapters.
+//! `kemlock-app` has no crypto of its own, so a manifest's signature reaches it through a port;
+//! this is its adapter.
 
-use aws_lc_rs::pbkdf2;
-use kemlock_app::bitwarden::enrol::BwPasswordCheck;
 use kemlock_app::manifests::{ManifestHeader, ManifestVerifier};
 use kemlock_app::ports::CryptoError;
 use kemlock_crypto::bundle::Bundle;
 use kemlock_crypto::manifest::Manifest;
 use kemlock_domain::Owner;
-use std::num::NonZeroU32;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Checks a manifest with `kemlock_crypto::manifest` and `sig1`: both the ML-DSA-65 and the
 /// Ed25519 signature must verify under the signing key in the signer's bundle.
@@ -35,45 +29,6 @@ impl ManifestVerifier for Sig1Manifests {
             owner,
             counter: opened.counter,
         })
-    }
-}
-
-/// The Bitwarden API's password check: PBKDF2-HMAC-SHA-256 over the text of the client's
-/// `masterPasswordHash`, exactly as `kemlock-api-bw` makes it, compared in constant time.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Pbkdf2Check;
-
-/// How many of these checks run at once, about the CPU count: each is 600,000 rounds of HMAC.
-fn gate() -> &'static Arc<Semaphore> {
-    static GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    GATE.get_or_init(|| {
-        Arc::new(Semaphore::new(
-            std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get),
-        ))
-    })
-}
-
-/// A place in the gate, or `None` when none came free within five seconds (the caller answers 429).
-pub(crate) async fn hash_permit() -> Option<OwnedSemaphorePermit> {
-    tokio::time::timeout(Duration::from_secs(5), Arc::clone(gate()).acquire_owned())
-        .await
-        .ok()?
-        .ok()
-}
-
-impl BwPasswordCheck for Pbkdf2Check {
-    fn matches(&self, secret: &[u8], salt: &[u8], stored: &[u8], iterations: u32) -> bool {
-        let Some(rounds) = NonZeroU32::new(iterations) else {
-            return false;
-        };
-        let check =
-            || pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256, rounds, salt, secret, stored).is_ok();
-        // The caller holds a place in the gate ([`hash_permit`]); on a multi-threaded runtime the
-        // worker hands its other tasks to another thread while it hashes.
-        match tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()) {
-            Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(check),
-            _ => check(),
-        }
     }
 }
 
@@ -141,22 +96,5 @@ mod tests {
                 .is_err()
         );
         assert!(Sig1Manifests.verify(&[1; 10], &bytes, &signature).is_err());
-    }
-
-    #[test]
-    fn the_password_check_is_pbkdf2_sha256() {
-        let rounds = NonZeroU32::new(1_000).expect("non-zero");
-        let mut stored = [0u8; 32];
-        pbkdf2::derive(
-            pbkdf2::PBKDF2_HMAC_SHA256,
-            rounds,
-            b"salty",
-            b"the-hash",
-            &mut stored,
-        );
-        assert!(Pbkdf2Check.matches(b"the-hash", b"salty", &stored, 1_000));
-        assert!(!Pbkdf2Check.matches(b"other", b"salty", &stored, 1_000));
-        assert!(!Pbkdf2Check.matches(b"the-hash", b"salty", &[], 1_000));
-        assert!(!Pbkdf2Check.matches(b"the-hash", b"salty", &stored, 0));
     }
 }

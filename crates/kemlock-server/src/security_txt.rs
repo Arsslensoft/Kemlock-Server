@@ -138,7 +138,7 @@ where
     }
 }
 
-/// `GET /.well-known/security.txt` and `GET /security.txt`. `domain` is the configured `DOMAIN`.
+/// `GET /.well-known/security.txt` and `GET /security.txt`. `domain` is the configured `KEMLOCK_DOMAIN`.
 pub fn router<R, S, E>(settings: Settings<R, S, E>, domain: &str) -> Router
 where
     R: SettingsRepo + 'static,

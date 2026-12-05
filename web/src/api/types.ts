@@ -95,7 +95,6 @@ export type DeviceKind =
   | 'kemlock-browser'
   | 'kemlock-cli'
   | 'amethystora'
-  | 'bitwarden'
   | 'other';
 
 export interface DeviceDto {
@@ -154,7 +153,7 @@ export interface ItemDto {
   /** `user:<uuid>` or `space:<uuid>`. */
   owner: string;
   kind: string;
-  format: 'kem1' | 'bw';
+  format: 'kem1';
   revision: number;
   keyVersion: number;
   /** Absent on a tombstone. */

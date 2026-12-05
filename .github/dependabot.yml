@@ -3,8 +3,8 @@
 # version updates only), so a fix for an advisory is one small pull request, opened at once.
 # A new release waits a week (cooldown) before a version update proposes it, which gives
 # a malicious or broken release time to be pulled; security updates ignore the cooldown.
-# Patch and minor pull requests for test-only tooling (the docker-compose entry and the bw-cli and
-# gen-api npm entries) merge by themselves once CI passes (dependabot-auto-merge.yml). Cargo, web
+# Patch and minor pull requests for test-only tooling (the docker-compose entry and the
+# gen-api npm entry) merge by themselves once CI passes (dependabot-auto-merge.yml). Cargo, web
 # npm, GitHub Actions and Docker base images are on the release path and wait for a maintainer.
 version: 2
 
@@ -60,24 +60,6 @@ updates:
       npm-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
-  # The Bitwarden CLI the contract tests run against: not shipped, so its patch and minor updates
-  # may auto-merge (dependabot-auto-merge.yml). Apart from /web so the two never share a pull request.
-  - package-ecosystem: npm
-    directory: /crates/kemlock-contract-tests/bw-cli
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    labels: [dependencies, javascript]
-    commit-message:
-      prefix: "chore(deps)"
-    cooldown:
-      default-days: 7
-    groups:
-      bw-cli-minor-patch:
-        applies-to: version-updates
-        update-types: [minor, patch]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

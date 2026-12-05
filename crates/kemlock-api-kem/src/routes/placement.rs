@@ -88,9 +88,6 @@ pub(crate) struct PlacementAppDto {
     /// The server it uses now, by name.
     server: String,
     since: Option<String>,
-    /// A Bitwarden-compatible app, which stays on its address.
-    local_copy: bool,
-    address: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -159,8 +156,6 @@ impl PlacementDto {
                     name: app.name,
                     server: app.server,
                     since: None,
-                    local_copy: app.local_copy,
-                    address: app.address,
                 })
                 .collect(),
         }

@@ -78,8 +78,8 @@ impl<
             .ok_or(AppError::SessionEnded("signed-out"))?;
         if self.users.account_disabled(user.id).await? {
             // The account was disabled after this token was issued. Disabling from the admin
-            // console also changes the stamp, but an account Vaultwarden had disabled keeps its
-            // stamp, and neither may carry a session on.
+            // console also changes the stamp, but a disabled account is refused whatever its
+            // stamp.
             self.sessions.tokens.revoke_family(token.family).await?;
             self.sessions
                 .record("auth.refresh_disabled", token.user, Some(token.device))

@@ -1,5 +1,5 @@
 //! [`AdminMail`]: the admin console's mail (its alerts and invitations to the server) over the same
-//! [`Mailer`] every other notice goes through, so one set of `SMTP_*` settings serves them all.
+//! [`Mailer`] every other notice goes through, so one set of `KEMLOCK_SMTP_*` settings serves them all.
 //!
 //! The console writes its own subject and text. The HTML part is that text, escaped, so a client
 //! that shows HTML shows the same words.

@@ -1,6 +1,7 @@
 //! The space chain on SQLite: an append is one transaction that checks the head, stores the
 //! records, boxes and names and derives the space tables; a racing append is `Stale`; and outside
-//! changes to a chained space are queued (the default), refused or applied as the setting says.
+//! changes to a chained space that a record should make are refused, and the changes queued for an
+//! Admin's app are kept, listed and dropped once.
 
 mod common;
 // Real signed records, as the API tests make them: sync takes a chained space's members from the
@@ -16,7 +17,7 @@ use kemlock_app::ports::ItemStore;
 use kemlock_app::spaces::chain_project::{Batch, project};
 use kemlock_app::spaces::{
     AppendOutcome, ChainAppend, ChainHead, ExternalChangeMode, ExternalSource, PendingChange,
-    SpaceChainRepo, SpaceChanges, SpaceRepo, StoredName, StoredRecord, StoredSeal,
+    PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo, StoredName, StoredRecord, StoredSeal,
 };
 use kemlock_crypto::space_chain::{self as sc, KeyRef, NameTarget};
 use kemlock_domain::spaces::{
@@ -221,49 +222,77 @@ fn invite_changes(space: SpaceId, user: UserId) -> SpaceChanges {
     changes
 }
 
+/// Queues an add-member change for `account`, as the SSO group sync does.
+async fn queue_add(store: &SqlStore, space: SpaceId, account: UserId) -> Uuid {
+    let id = Uuid::new_v4();
+    store
+        .queue_external(PendingExternal {
+            id,
+            space,
+            source: ExternalSource::Sso,
+            queued_at: NOW,
+            requested_by: None,
+            via: "SSO group rule".to_owned(),
+            account,
+            email: None,
+            change: PendingChange::AddMember {
+                role: SpaceRole::Member,
+                custom: CustomPermissions::NONE,
+                grants: Vec::new(),
+            },
+        })
+        .await
+        .expect("queued");
+    id
+}
+
 #[tokio::test]
-async fn an_outside_change_to_a_chained_space_is_queued_by_default_and_answers_ok() {
+async fn a_change_a_record_should_make_is_refused_and_a_queued_one_is_listed_and_dropped_once() {
     let store = memory().await;
     let (space, _, _) = chained(&store).await;
     let ana = UserId(Uuid::new_v4());
     let mut changes = invite_changes(space, ana);
-    let collection = CollectionId(Uuid::new_v4());
     changes.grants = vec![kemlock_domain::spaces::CollectionGrant {
-        collection,
+        collection: CollectionId(Uuid::new_v4()),
         grantee: Grantee::Member(ana),
         permission: CollectionPermission::Edit,
     }];
-    // Vaultwarden-style success, nothing applied.
-    SpaceRepo::apply(&store, changes)
-        .await
-        .expect("answers as if it worked");
+    assert!(
+        SpaceRepo::apply(&store, changes).await.is_err(),
+        "a chained space takes members only from its chain"
+    );
     let state = SpaceRepo::load(&store, space)
         .await
         .expect("load")
         .expect("a space");
     assert!(state.member(ana).is_none());
-    let queued = store.pending_external(space).await.expect("pending");
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].source, ExternalSource::Bitwarden);
-    assert_eq!(queued[0].account, ana);
-    assert_eq!(queued[0].via, "Bitwarden-compatible API");
-    assert_eq!(
-        queued[0].change,
-        PendingChange::AddMember {
-            role: SpaceRole::Member,
-            custom: CustomPermissions::NONE,
-            grants: vec![(collection, CollectionPermission::Edit)],
-        }
+    assert!(
+        store
+            .pending_external(space)
+            .await
+            .expect("pending")
+            .is_empty()
     );
     assert_eq!(
         store.external_change_mode().await.expect("mode"),
         ExternalChangeMode::Queue
     );
 
-    // A removal and a role change queue too; a member's own accept step does not.
-    let mut removal = SpaceChanges::new(space);
-    removal.members_removed = vec![ana];
-    SpaceRepo::apply(&store, removal).await.expect("ok");
+    let id = queue_add(&store, space, ana).await;
+    let queued = store.pending_external(space).await.expect("pending");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].id, id);
+    assert_eq!(queued[0].source, ExternalSource::Sso);
+    assert_eq!(queued[0].account, ana);
+    assert_eq!(
+        queued[0].change,
+        PendingChange::AddMember {
+            role: SpaceRole::Member,
+            custom: CustomPermissions::NONE,
+            grants: Vec::new(),
+        }
+    );
+
     let one = store
         .pending_external_one(space, queued[0].id)
         .await
@@ -340,13 +369,49 @@ async fn the_setting_can_refuse_and_an_unchained_space_is_changed_as_before() {
 }
 
 #[tokio::test]
+async fn an_admins_change_to_a_chained_space_is_queued_for_an_admin_app_to_sign() {
+    let store = memory().await;
+    let (space, _, _) = chained(&store).await;
+    let ana = UserId(Uuid::new_v4());
+    let admin = UserId(Uuid::new_v4());
+    let mut changes = invite_changes(space, ana);
+    changes.asked_by = Some(admin);
+    SpaceRepo::apply(&store, changes)
+        .await
+        .expect("kept for an admin's app, nothing applied");
+    let state = SpaceRepo::load(&store, space)
+        .await
+        .expect("load")
+        .expect("a space");
+    assert!(state.member(ana).is_none());
+    let queued = store.pending_external(space).await.expect("pending");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].source, ExternalSource::Admin);
+    assert_eq!(queued[0].requested_by, Some(admin));
+    assert_eq!(queued[0].via, "server admin");
+    assert_eq!(queued[0].account, ana);
+
+    // With the setting on `refuse` the same change is refused and nothing more is queued.
+    store
+        .put_setting("setting.space_chain_external_changes", "refuse")
+        .await
+        .expect("saved");
+    let other = UserId(Uuid::new_v4());
+    let mut again = invite_changes(space, other);
+    again.asked_by = Some(admin);
+    assert!(SpaceRepo::apply(&store, again).await.is_err(), "refused");
+    assert_eq!(
+        store.pending_external(space).await.expect("pending").len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn answering_marks_the_queued_change_done_in_the_appending_transaction() {
     let store = memory().await;
     let (space, sam, first) = chained(&store).await;
     let ana = UserId(Uuid::new_v4());
-    SpaceRepo::apply(&store, invite_changes(space, ana))
-        .await
-        .expect("queued");
+    queue_add(&store, space, ana).await;
     let queued = store.pending_external(space).await.expect("pending");
     assert_eq!(queued.len(), 1);
 
@@ -383,9 +448,7 @@ async fn answering_marks_the_queued_change_done_in_the_appending_transaction() {
 
     // A stale answer changes nothing, the entry included.
     let other = UserId(Uuid::new_v4());
-    SpaceRepo::apply(&store, invite_changes(space, other))
-        .await
-        .expect("queued");
+    queue_add(&store, space, other).await;
     let queued = store.pending_external(space).await.expect("pending");
     let mut late = append(Some(first), vec![record(1, 8, sam)]);
     late.answers = Some(queued[0].id);

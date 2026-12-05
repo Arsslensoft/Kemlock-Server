@@ -22,7 +22,7 @@ pub const CALLBACK_PATH: &str = "/kem/v1/auth/sso/callback";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SsoConfig {
-    /// `DOMAIN`: the address clients use, without a trailing slash.
+    /// `KEMLOCK_DOMAIN`: the address clients use, without a trailing slash.
     pub domain: String,
     /// How long a sign-in may take at the provider, from `start` to the callback.
     pub state_ttl: Duration,
@@ -248,7 +248,6 @@ mod tests {
             DeviceKind::KemlockWeb,
             DeviceKind::KemlockCli,
             DeviceKind::Amethystora,
-            DeviceKind::Bitwarden,
             DeviceKind::Other,
         ] {
             assert!(!c.redirect_allowed_for(&address, kind), "{kind:?}");

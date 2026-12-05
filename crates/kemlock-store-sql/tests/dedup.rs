@@ -9,9 +9,7 @@ mod common;
 use common::{MADE_AT, draft, external, file, memory, put, tombstone, user_owner};
 use kemlock_app::dedup::{DismissalStore, TagStore};
 use kemlock_app::ports::ItemStore;
-use kemlock_domain::{
-    DedupTag, Dismissal, DismissalId, ItemFormat, ItemId, Owner, Revision, TagSet, UserId,
-};
+use kemlock_domain::{DedupTag, Dismissal, DismissalId, ItemId, Owner, Revision, TagSet, UserId};
 use kemlock_store_sql::SqlStore;
 
 fn tag(n: u8) -> DedupTag {
@@ -195,34 +193,6 @@ async fn any_write_clears_the_tags(store: &SqlStore) {
             .expect("stored")
     );
     assert_eq!(store.groups(owner, 1).await.expect("groups").len(), 1);
-
-    // A Bitwarden-format item loses its tags the same way: the Bitwarden API writes through the
-    // same store.
-    let bw_item = ItemId::random();
-    let mut first = draft(bw_item, owner, None, 1);
-    first.format = ItemFormat::Bw;
-    put(store, first).await;
-    assert!(
-        store
-            .put_tags(owner, bw_item, Revision(1), &set(1, &[8]))
-            .await
-            .expect("stored")
-    );
-    let partner = tagged(store, owner, 1, &[8]).await;
-    assert_eq!(
-        store.matches(owner, 1, partner).await.expect("m"),
-        vec![bw_item]
-    );
-    let mut second = draft(bw_item, owner, Some(1), 2);
-    second.format = ItemFormat::Bw;
-    put(store, second).await;
-    assert!(
-        store
-            .matches(owner, 1, partner)
-            .await
-            .expect("m")
-            .is_empty()
-    );
 
     // A batch clears every item it writes, and only those.
     let c = tagged(store, owner, 1, &[1]).await;

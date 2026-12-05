@@ -238,7 +238,7 @@ describe('changing the master password', () => {
   });
 
   it('lets the server\'s other refusals through', async () => {
-    const refusal = new ApiError(403, { type: 'urn:kemlock:problem:compatible-account', title: 'x', status: 403 } as never);
+    const refusal = new ApiError(403, { type: 'urn:kemlock:problem:sso-managed', title: 'x', status: 403 } as never);
     const { wiring } = deps({ api: { changePassword: vi.fn().mockRejectedValue(refusal) } });
     await expect(changePassword(wiring, input)).rejects.toBe(refusal);
   });
@@ -358,7 +358,6 @@ describe('the profile client', () => {
 
   it('words each refusal the server gives', () => {
     expect(describeAccountError(problem('sso-managed', 403)).id).toBe('profile.error.sso');
-    expect(describeAccountError(problem('compatible-account', 403)).id).toBe('profile.error.compatible');
     expect(describeAccountError(problem('no-password', 403)).id).toBe('profile.error.noPassword');
     expect(describeAccountError(problem('mail-off', 409)).id).toBe('profile.error.mailOff');
     expect(describeAccountError(problem('mail-failed', 502)).id).toBe('profile.error.mailFailed');

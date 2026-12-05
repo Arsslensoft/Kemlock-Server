@@ -27,8 +27,8 @@ pub struct AccountKeys<U> {
 }
 
 impl<U: UserRepo> AccountKeys<U> {
-    /// The account's keys; `NotFound` for an account that has none yet (a Compatible account that
-    /// has not enrolled OPAQUE, or an SSO account whose device has not made its keys).
+    /// The account's keys; `NotFound` for an account that has none yet (an SSO account whose device
+    /// has not made its keys).
     pub async fn execute(&self, user: UserId) -> Result<AccountKeysView, AppError> {
         let account = self
             .users

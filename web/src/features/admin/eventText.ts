@@ -1,6 +1,5 @@
 // How the admin console words an event of the log. Every row gets words: an action code has its
-// message, a Bitwarden-API event (`bw.event`) is worded by the Vaultwarden event type in its
-// target, and a code this build doesn't know yet is read out from its parts.
+// message, and a code this build doesn't know yet is read out from its parts.
 import type { AdminEvent } from '@/api/admin';
 import type { MessageId, Values } from '@/i18n';
 
@@ -24,7 +23,6 @@ const ACTIONS: Record<string, MessageId> = {
   [`auth.device_approval`]: 'admin.events.action.signInApproved',
   [`auth.device_key`]: 'admin.events.action.signInDeviceKey',
   [`auth.two_step_recovered`]: 'admin.events.action.twoStepRecovered',
-  [`auth.bitwarden_enrol`]: 'admin.events.action.bitwardenEnrol',
   [`auth.refresh_reuse`]: 'admin.events.action.refreshReuse',
   [`auth.refresh_key_mismatch`]: 'admin.events.action.refreshKeyMismatch',
   [`auth.refresh_disabled`]: 'admin.events.action.refreshDisabled',
@@ -38,9 +36,6 @@ const ACTIONS: Record<string, MessageId> = {
   [`account.erase_scheduled`]: 'admin.events.action.accountEraseScheduled',
   [`account.erased`]: 'admin.events.action.accountErased',
   [`account.keys_enrolled`]: 'admin.events.action.keysEnrolled',
-  [`account.api_key_created`]: 'admin.events.action.apiKeyCreated',
-  [`account.api_key_viewed`]: 'admin.events.action.apiKeyViewed',
-  [`account.api_key_rotated`]: 'admin.events.action.apiKeyRotated',
   [`account.recovery_kit_created`]: 'admin.events.action.recoveryKitCreated',
   [`account.recovery_kit_regenerated`]: 'admin.events.action.recoveryKitRegenerated',
   [`account.recovery_kit_removed`]: 'admin.events.action.recoveryKitRemoved',
@@ -128,96 +123,9 @@ const ACTIONS: Record<string, MessageId> = {
   [`admin.compliance.update`]: 'admin.events.action.complianceUpdate',
   [`admin.push-relay.enable`]: 'admin.events.action.pushRelayOn',
   [`admin.push-relay.disable`]: 'admin.events.action.pushRelayOff',
-  [`admin.migration.start`]: 'admin.events.action.migrationStart',
   [`admin.events.export`]: 'admin.events.action.eventsExport',
   [`admin.reset`]: 'admin.events.action.adminReset',
 };
-
-/** The action code of an event that a Bitwarden-API client or route made. */
-const BW_EVENT = `bw.event`;
-
-// Vaultwarden's `EventType` numbers (src/db/models/event.rs), the ones it doesn't comment out.
-const BW_TYPES: Record<number, MessageId> = {
-  1000: 'admin.events.bw.userLoggedIn',
-  1001: 'admin.events.bw.userChangedPassword',
-  1002: 'admin.events.bw.userUpdated2fa',
-  1003: 'admin.events.bw.userDisabled2fa',
-  1004: 'admin.events.bw.userRecovered2fa',
-  1005: 'admin.events.bw.userFailedLogIn',
-  1006: 'admin.events.bw.userFailedLogIn2fa',
-  1007: 'admin.events.bw.userExportedVault',
-  1010: 'admin.events.bw.userRequestedDeviceApproval',
-  1100: 'admin.events.bw.cipherCreated',
-  1101: 'admin.events.bw.cipherUpdated',
-  1102: 'admin.events.bw.cipherDeleted',
-  1103: 'admin.events.bw.cipherAttachmentCreated',
-  1104: 'admin.events.bw.cipherAttachmentDeleted',
-  1105: 'admin.events.bw.cipherShared',
-  1106: 'admin.events.bw.cipherUpdatedCollections',
-  1107: 'admin.events.bw.cipherViewed',
-  1108: 'admin.events.bw.cipherShowedPassword',
-  1109: 'admin.events.bw.cipherShowedHiddenField',
-  1110: 'admin.events.bw.cipherShowedCardCode',
-  1111: 'admin.events.bw.cipherCopiedPassword',
-  1112: 'admin.events.bw.cipherCopiedHiddenField',
-  1113: 'admin.events.bw.cipherCopiedCardCode',
-  1114: 'admin.events.bw.cipherAutofilled',
-  1115: 'admin.events.bw.cipherSoftDeleted',
-  1116: 'admin.events.bw.cipherRestored',
-  1117: 'admin.events.bw.cipherShowedCardNumber',
-  1133: 'admin.events.bw.cipherHttpAuthReleased',
-  1300: 'admin.events.bw.collectionCreated',
-  1301: 'admin.events.bw.collectionUpdated',
-  1302: 'admin.events.bw.collectionDeleted',
-  1400: 'admin.events.bw.groupCreated',
-  1401: 'admin.events.bw.groupUpdated',
-  1402: 'admin.events.bw.groupDeleted',
-  1500: 'admin.events.bw.memberInvited',
-  1501: 'admin.events.bw.memberConfirmed',
-  1502: 'admin.events.bw.memberUpdated',
-  1503: 'admin.events.bw.memberRemoved',
-  1504: 'admin.events.bw.memberUpdatedGroups',
-  1505: 'admin.events.bw.memberUnlinkedSso',
-  1506: 'admin.events.bw.memberResetPasswordEnroll',
-  1507: 'admin.events.bw.memberResetPasswordWithdraw',
-  1508: 'admin.events.bw.memberAdminResetPassword',
-  1511: 'admin.events.bw.memberRevoked',
-  1512: 'admin.events.bw.memberRestored',
-  1513: 'admin.events.bw.memberApprovedAuthRequest',
-  1514: 'admin.events.bw.memberRejectedAuthRequest',
-  1515: 'admin.events.bw.memberDeleted',
-  1516: 'admin.events.bw.memberLeft',
-  1519: 'admin.events.bw.memberAdminResetTwoFactor',
-  1520: 'admin.events.bw.memberRevokedTwoFactor',
-  1521: 'admin.events.bw.memberRevokedSingleOrg',
-  1522: 'admin.events.bw.memberBannerClicked',
-  1600: 'admin.events.bw.organizationUpdated',
-  1601: 'admin.events.bw.organizationPurgedVault',
-  1602: 'admin.events.bw.organizationExportedVault',
-  1700: 'admin.events.bw.policyUpdated',
-};
-
-/** A type Vaultwarden doesn't list yet, worded by its hundred, as Bitwarden groups them. */
-function bwRange(type: number): MessageId {
-  if (type >= 1000 && type < 1100) return 'admin.events.bw.range.user';
-  if (type >= 1100 && type < 1200) return 'admin.events.bw.range.cipher';
-  if (type >= 1300 && type < 1400) return 'admin.events.bw.range.collection';
-  if (type >= 1400 && type < 1500) return 'admin.events.bw.range.group';
-  if (type >= 1500 && type < 1600) return 'admin.events.bw.range.member';
-  if (type >= 1600 && type < 1700) return 'admin.events.bw.range.organization';
-  if (type >= 1700 && type < 1800) return 'admin.events.bw.range.policy';
-  return 'admin.events.bw.range.other';
-}
-
-/** The target's column that names what a Bitwarden event is about, by the type's hundred. */
-function bwSourceKey(type: number): string | undefined {
-  if (type >= 1100 && type < 1200) return 'cipherId';
-  if (type >= 1300 && type < 1400) return 'collectionId';
-  if (type >= 1400 && type < 1500) return 'groupId';
-  if (type >= 1500 && type < 1600) return 'organizationUserId';
-  if (type >= 1700 && type < 1800) return 'policyId';
-  return undefined;
-}
 
 // The areas of an action code's first part, for a code this build doesn't word yet.
 const AREAS: Record<string, MessageId> = {
@@ -234,7 +142,6 @@ const AREAS: Record<string, MessageId> = {
   attachment: 'admin.events.area.attachment',
   dedup: 'admin.events.area.dedup',
   incident: 'admin.events.area.incident',
-  bw: 'admin.events.area.bitwarden',
 };
 
 function own<V>(record: Record<string, V>, key: string | number): V | undefined {
@@ -258,40 +165,6 @@ export interface EventText {
   target: string | null;
 }
 
-/** `bw.event`'s target: the JSON of Vaultwarden's event columns. */
-function bwText(target: string | null): EventText {
-  let parsed: Record<string, unknown> = {};
-  try {
-    const value: unknown = target === null ? null : JSON.parse(target);
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      parsed = value as Record<string, unknown>;
-    }
-  } catch {
-    // Not JSON: worded as a Bitwarden event of no known type.
-  }
-  const type = typeof parsed.type === 'number' && Number.isInteger(parsed.type) ? parsed.type : null;
-  if (type === null) {
-    return { words: { id: 'admin.events.bw.unknown' }, target: null };
-  }
-  const known = own(BW_TYPES, type);
-  // A string, so ICU doesn't group the digits (1,118).
-  const what: Words = known ? { id: known } : { id: bwRange(type), values: { type: String(type) } };
-  const key = bwSourceKey(type);
-  const source = key === undefined ? undefined : parsed[key];
-  const about = uuidOrNull(source) ?? uuidOrNull(parsed.organizationId);
-  return { words: { id: 'admin.events.bw', values: { what } }, target: about };
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * An id out of a `bw.event` target, only if it is a UUID. The server stores only UUIDs there, but
- * the target is JSON that Bitwarden clients' reports feed, so nothing else in it is shown.
- */
-function uuidOrNull(value: unknown): string | null {
-  return typeof value === 'string' && UUID.test(value) ? value : null;
-}
-
 /** The longest read-out of a code this build doesn't word. */
 const MAX_WHAT = 60;
 
@@ -313,7 +186,6 @@ function unknownText(action: string): Words {
 
 /** The words for an event of the log, and what it was about. */
 export function eventText(event: Pick<AdminEvent, 'action' | 'target'>): EventText {
-  if (event.action === BW_EVENT) return bwText(event.target);
   const id = actionMessage(event.action);
   if (id) return { words: { id }, target: event.target };
   return { words: unknownText(event.action), target: event.target };

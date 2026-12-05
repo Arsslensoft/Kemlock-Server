@@ -1,12 +1,11 @@
-//! Signed manifests and per-API device use, on in-memory SQLite.
+//! Signed manifests and device use, on in-memory SQLite.
 
 mod common;
 
 use common::{device, memory, unique_email, user};
-use kemlock_app::api_use::ApiUseRepo;
+use kemlock_app::devices::DeviceUseRepo;
 use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::ports::{DeviceRepo, StoreError, UserRepo};
-use kemlock_domain::api_use::ApiKind;
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::{DeviceId, Owner, UserId};
 use time::Duration;
@@ -83,91 +82,49 @@ async fn a_manifest_of_a_missing_signer_is_not_stored() {
 }
 
 #[tokio::test]
-async fn use_of_each_api_is_recorded_apart() {
+async fn a_use_moves_the_last_seen_time_at_most_once_a_minute() {
     let store = memory().await;
     let account = user(&unique_email("use"));
     UserRepo::insert(&store, &account).await.expect("insert");
-    let phone = device(account.id, "Pixel", datetime!(2026-06-01 00:00:00 UTC));
+    let t0 = datetime!(2026-06-01 00:00:00 UTC);
+    let phone = device(account.id, "Pixel", t0);
     DeviceRepo::upsert(&store, &phone).await.expect("device");
-
-    assert_eq!(store.uses_of(&[phone.id]).await, Ok(vec![]));
-
-    let t0 = datetime!(2026-06-02 10:00:00 UTC);
-    store
-        .record_use(phone.id, ApiKind::Bitwarden, t0)
-        .await
-        .expect("record");
-    let usage = store.uses_of(&[phone.id]).await.expect("read");
-    assert_eq!(usage.len(), 1);
-    assert_eq!(usage[0].bitwarden, Some(t0));
-    assert_eq!(usage[0].kemlock, None);
 
     let t1 = t0 + Duration::hours(1);
-    store
-        .record_use(phone.id, ApiKind::Kemlock, t1)
-        .await
-        .expect("record");
-    let usage = store.uses_of(&[phone.id]).await.expect("read");
-    assert_eq!(usage[0].bitwarden, Some(t0), "the other API's column stays");
-    assert_eq!(usage[0].kemlock, Some(t1));
-}
-
-#[tokio::test]
-async fn a_use_moves_at_most_once_a_minute() {
-    let store = memory().await;
-    let account = user(&unique_email("use"));
-    UserRepo::insert(&store, &account).await.expect("insert");
-    let phone = device(account.id, "Pixel", datetime!(2026-06-01 00:00:00 UTC));
-    DeviceRepo::upsert(&store, &phone).await.expect("device");
-
-    let t0 = datetime!(2026-06-02 10:00:00 UTC);
-    store
-        .record_use(phone.id, ApiKind::Kemlock, t0)
-        .await
-        .expect("record");
+    store.record_use(phone.id, t1).await.expect("record");
+    let seen = |store: &kemlock_store_sql::SqlStore| {
+        let store = store.clone();
+        async move {
+            DeviceRepo::get(&store, phone.id)
+                .await
+                .expect("read")
+                .expect("the device")
+                .last_seen_at
+        }
+    };
+    assert_eq!(seen(&store).await, t1);
     // Half a minute later: within the granularity, so nothing moves.
     store
-        .record_use(phone.id, ApiKind::Kemlock, t0 + Duration::seconds(30))
+        .record_use(phone.id, t1 + Duration::seconds(30))
         .await
         .expect("record");
-    let usage = store.uses_of(&[phone.id]).await.expect("read");
-    assert_eq!(usage[0].kemlock, Some(t0));
+    assert_eq!(seen(&store).await, t1);
     // Two minutes later it moves.
-    let later = t0 + Duration::minutes(2);
-    store
-        .record_use(phone.id, ApiKind::Kemlock, later)
-        .await
-        .expect("record");
-    let usage = store.uses_of(&[phone.id]).await.expect("read");
-    assert_eq!(usage[0].kemlock, Some(later));
+    let later = t1 + Duration::minutes(2);
+    store.record_use(phone.id, later).await.expect("record");
+    assert_eq!(seen(&store).await, later);
+    // An earlier time never moves it back.
+    store.record_use(phone.id, t0).await.expect("record");
+    assert_eq!(seen(&store).await, later);
 }
 
 #[tokio::test]
-async fn use_of_a_device_that_is_gone_is_not_found_and_removal_takes_the_row() {
+async fn use_of_a_device_that_is_gone_is_not_found() {
     let store = memory().await;
     assert_eq!(
         store
-            .record_use(
-                DeviceId::random(),
-                ApiKind::Kemlock,
-                datetime!(2026-06-02 10:00:00 UTC)
-            )
+            .record_use(DeviceId::random(), datetime!(2026-06-02 10:00:00 UTC))
             .await,
         Err(StoreError::NotFound)
     );
-
-    let account = user(&unique_email("use"));
-    UserRepo::insert(&store, &account).await.expect("insert");
-    let phone = device(account.id, "Pixel", datetime!(2026-06-01 00:00:00 UTC));
-    DeviceRepo::upsert(&store, &phone).await.expect("device");
-    store
-        .record_use(
-            phone.id,
-            ApiKind::Kemlock,
-            datetime!(2026-06-02 10:00:00 UTC),
-        )
-        .await
-        .expect("record");
-    DeviceRepo::remove(&store, phone.id).await.expect("remove");
-    assert_eq!(store.uses_of(&[phone.id]).await, Ok(vec![]));
 }

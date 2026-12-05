@@ -36,8 +36,8 @@ import { parseBundle, uuidBytes } from '@/sharing/bundle';
 
 /** The page can't rotate this account. */
 export class RotationBlockedError extends Error {
-  readonly reason: 'spaces' | 'compatible' | 'federated' | 'unsupported-items';
-  constructor(reason: 'spaces' | 'compatible' | 'federated' | 'unsupported-items') {
+  readonly reason: 'spaces' | 'federated' | 'unsupported-items';
+  constructor(reason: 'spaces' | 'federated' | 'unsupported-items') {
     super(`Keys can't be rotated here: ${reason}`);
     this.name = 'RotationBlockedError';
     this.reason = reason;
@@ -353,7 +353,6 @@ export async function rotateKeys(
   try {
     // The items.
     let items = await liveItems(deps);
-    if (items.some((item) => item.format !== 'kem1')) throw new RotationBlockedError('unsupported-items');
     onProgress({ phase: 'items', done: 0, total: items.length });
     await stageItems(deps, rotationId, toVersion, items, staged, rewritten, (done, total) =>
       onProgress({ phase: 'items', done, total }),

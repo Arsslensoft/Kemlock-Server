@@ -35,10 +35,10 @@ pub(crate) fn remember_nonce(nonce: &str) {
 pub(crate) struct Target {
     /// Where requests go, such as `http://127.0.0.1:8080`.
     pub(crate) base_url: String,
-    /// The server's `DOMAIN`: a proof's `htu` is this plus the path.
+    /// The server's `KEMLOCK_DOMAIN`: a proof's `htu` is this plus the path.
     pub(crate) domain: String,
     /// A header that carries a made-up client address. The server's sign-in and registration
-    /// limits count per address, so the harness needs `IP_HEADER` set to the same name and
+    /// limits count per address, so the harness needs `KEMLOCK_IP_HEADER` set to the same name and
     /// `KEMLOCK_TRUSTED_PROXIES` to include the harness.
     pub(crate) ip_header: Option<String>,
 }
@@ -252,7 +252,7 @@ impl Device {
             )
             .await?;
         if started.status != 200 {
-            return Err(started.error("register/start (is SIGNUPS_ALLOWED=true?)"));
+            return Err(started.error("register/start (is KEMLOCK_SIGNUPS_ALLOWED=true?)"));
         }
         let response = b64url::decode(&text(&started.json()?, "response")?)
             .ok_or("register/start sent bad base64url")?;

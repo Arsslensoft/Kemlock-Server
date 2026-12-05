@@ -216,31 +216,6 @@ pub trait UserRepo: Send + Sync {
         }
     }
 
-    /// One-way upgrade from `Compatible` to `KemlockOnly`: atomically updates `users` (including
-    /// rotated bundle/keys, `mode = KemlockOnly`, and `resilience`), clears any legacy Bitwarden
-    /// password hash / API key in `bw_accounts`, and revokes Bitwarden tokens. Conditional on
-    /// `before.updated_at` and `before.security_stamp`.
-    fn upgrade_to_kemlock_only(
-        &self,
-        before: &User,
-        after: &User,
-        resilience: UserResilience,
-    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
-        async move {
-            match self.by_id(before.id).await? {
-                Some(cur)
-                    if cur.updated_at == before.updated_at
-                        && cur.security_stamp == before.security_stamp =>
-                {
-                    self.update(after).await?;
-                    self.set_resilience(after.id, resilience).await?;
-                    Ok(true)
-                }
-                _ => Ok(false),
-            }
-        }
-    }
-
     /// Removes the master password (`opaque_record = None`, `wrapped_root_key = empty`, new
     /// `security_stamp`), conditional on `before.updated_at` and `before.security_stamp`.
     fn remove_password(
@@ -261,14 +236,13 @@ pub trait UserRepo: Send + Sync {
             }
         }
     }
-    /// Whether the account may not sign in: an admin disabled it, or Vaultwarden had it disabled
-    /// before the move. Sign-in and refresh on both APIs ask this and issue nothing to a disabled
-    /// account.
+    /// Whether the account may not sign in: an admin disabled it. Sign-in and refresh ask this and issue
+    /// nothing to a disabled account.
     fn account_disabled(&self, id: UserId)
     -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// When the account's erasure is due, while one is pending (the deleted-account grace
-    /// period). Sign-in and refresh on both APIs ask this after the credentials check out and
+    /// period). Sign-in and refresh ask this after the credentials check out and
     /// answer that the account is being deleted. A store with no erasure schedule keeps this
     /// default: nothing is pending.
     fn erasure_pending(
@@ -439,39 +413,6 @@ pub trait DeviceRepo: Send + Sync {
     }
 }
 
-/// Which API issued a refresh token. The two APIs share one table and one token form, but a Kemlock
-/// token is bound to a DPoP key and a Bitwarden one is a bearer token, so one API refuses the
-/// other's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TokenApi {
-    /// Issued before the tag existed: no one knows. The Bitwarden API takes it only for a device
-    /// with no DPoP key.
-    #[default]
-    Unknown,
-    Kemlock,
-    Bitwarden,
-}
-
-impl TokenApi {
-    /// The value stored in the `api` column.
-    pub fn as_i16(self) -> i16 {
-        match self {
-            TokenApi::Unknown => 0,
-            TokenApi::Kemlock => 1,
-            TokenApi::Bitwarden => 2,
-        }
-    }
-
-    /// The tag a stored value stands for; one that is none of them is `Unknown`.
-    pub fn from_i16(value: i16) -> Self {
-        match value {
-            1 => TokenApi::Kemlock,
-            2 => TokenApi::Bitwarden,
-            _ => TokenApi::Unknown,
-        }
-    }
-}
-
 /// A refresh token as stored: only its SHA-256, so a database copy can't be replayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RefreshToken {
@@ -488,8 +429,6 @@ pub struct RefreshToken {
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub used_at: Option<OffsetDateTime>,
-    /// The API that issued the token.
-    pub api: TokenApi,
 }
 
 pub trait TokenRepo: Send + Sync {
@@ -953,17 +892,17 @@ pub trait TokenSigner: Send + Sync {
 /// A two-step method an account has set up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TwoFactorMethod {
-    /// An authenticator app (RFC 6238, SHA-1, 6 digits, 30 s), as Bitwarden's type 0.
+    /// An authenticator app (RFC 6238, SHA-1, 6 digits, 30 s).
     Totp,
-    /// A WebAuthn security key, as Bitwarden's type 7.
+    /// A WebAuthn security key.
     WebAuthn,
-    /// A code sent to an email address, as Bitwarden's type 1.
+    /// A code sent to an email address.
     Email,
-    /// Legacy: a YubiKey OTP checked with Yubico's API, as Bitwarden's type 3. No longer supported
+    /// Legacy: a YubiKey OTP checked with Yubico's API. No longer supported
     /// (a YubiKey works as a security key), but the value stays so stored rows still parse; it is
     /// never offered at sign-in.
     YubiKey,
-    /// Legacy: Duo's Universal Prompt, as Bitwarden's type 2. No longer supported, but the value
+    /// Legacy: Duo's Universal Prompt. No longer supported, but the value
     /// stays so stored rows still parse; it is never offered at sign-in.
     Duo,
 }
@@ -1044,19 +983,6 @@ pub trait TwoFactorRepo: Send + Sync {
         user: UserId,
         method: TwoFactorMethod,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
-    /// The account's two-step version: a counter that moves whenever a method is turned on or off
-    /// (set up, enabled, disabled, removed, or all of them by a recovery code or an admin's
-    /// reset), but not when a method's stored state changes (an emailed code, a spent TOTP step).
-    /// The Bitwarden API binds its "remember this device" tokens to it, so any change ends them, as
-    /// Vaultwarden clears the remembered devices. 0 for an account that never changed. A store
-    /// that keeps none says 0 for every account.
-    fn two_step_version(
-        &self,
-        user: UserId,
-    ) -> impl Future<Output = Result<i64, StoreError>> + Send {
-        let _ = user;
-        async { Ok(0) }
-    }
 }
 
 /// Checks two-step codes.

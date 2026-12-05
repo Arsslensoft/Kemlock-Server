@@ -629,11 +629,13 @@ impl SqlStore {
         Ok(())
     }
 
-    /// A change from outside Kemlock clients to a space, as `SpaceRepo::apply` meets it. A space
-    /// with no chain applies it. A chained space applies nothing the chain didn't sign: the
-    /// change is queued for an Admin's app (mode `queue`, and the caller is told it worked, as
-    /// Vaultwarden would) or refused. Steps of the server's own (a member accepting) go through.
-    pub(crate) async fn external_apply(
+    /// A change to a space that is not a chain append, as `SpaceRepo::apply` meets it. A space
+    /// with no chain applies it. A chained space applies nothing the chain didn't sign: a change
+    /// to its members, roles or grants is queued for an Admin's app to sign when a server admin
+    /// asked for it (`asked_by`) and the setting says `queue`, and refused otherwise; a change to
+    /// its groups, collections or keys is refused. Steps of the server's own (a member accepting)
+    /// go through.
+    pub(crate) async fn apply_outside_chain(
         &self,
         changes: kemlock_app::spaces::SpaceChanges,
         creating: bool,
@@ -652,23 +654,28 @@ impl SqlStore {
         if queued.is_empty() && !other {
             return self.write_changes_keeping_owner(changes).await;
         }
+        let Some(asked_by) = changes.asked_by else {
+            return Err(StoreError::Backend(
+                kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
+            ));
+        };
         if self.read_external_mode().await? != ExternalChangeMode::Queue {
             return Err(StoreError::Backend(
                 kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
             ));
         }
         if other {
-            tracing::warn!(%space, "an outside change to groups, collections or keys of a chained space was not applied");
+            tracing::warn!(%space, "an admin's change to groups, collections or keys of a chained space was not applied");
         }
         let now = OffsetDateTime::now_utc();
         for (account, change) in queued {
             self.write_pending(PendingExternal {
                 id: Uuid::new_v4(),
                 space,
-                source: ExternalSource::Bitwarden,
+                source: ExternalSource::Admin,
                 queued_at: now,
-                requested_by: None,
-                via: "Bitwarden-compatible API".to_owned(),
+                requested_by: Some(asked_by),
+                via: "server admin".to_owned(),
                 account,
                 email: None,
                 change,

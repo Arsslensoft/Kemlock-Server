@@ -1,5 +1,5 @@
-//! The server admin's use cases, behind the console's six screens (Overview, Users, Events, SSO,
-//! Settings, Migration) and its requests queue.
+//! The server admin's use cases, behind the console's five screens (Overview, Users, Events, SSO,
+//! Settings) and its requests queue.
 //!
 //! An admin is an ordinary account with the admin role and a confirmed two-step method
 //! ([`crate::authenticate::is_effective_admin`]). Reads need that; a write also needs a
@@ -15,8 +15,6 @@
 //! - [`step_up::StepUp`] and [`passkey_step_up::PasskeyStepUp`]: the password, authenticator code
 //!   and passkey checks that make a step-up token.
 //! - [`sso_admin::SsoAdmin`]: the provider connection and email domains.
-//! - [`migration::MigrationRecord`] and [`migration::MigrationRunner`]: where the move from
-//!   Vaultwarden stands, and what starts it in the background.
 //! - [`compliance::Compliance`]: privacy requests with their due dates.
 //! - [`overview::Overview`][]: counts.
 //! - [`live::Live`]: the settings the running server reads on every request (sign-ups, the
@@ -33,7 +31,6 @@ pub mod error;
 pub mod events;
 pub mod invites;
 pub mod live;
-pub mod migration;
 pub mod overview;
 pub mod passkey_step_up;
 pub mod ports;
@@ -53,9 +50,6 @@ pub use error::AdminError;
 pub use events::{EventLogView, EventRetention};
 pub use invites::{AcceptInvite, InviteGate, InviteTicket};
 pub use live::Live;
-pub use migration::{
-    MigrationRecord, MigrationRequest, MigrationRunner, MigrationState, MigrationStatus,
-};
 pub use overview::{Overview, OverviewCounts};
 pub use passkey_step_up::{PasskeyStepUp, PasskeyStepUpChallenge, PasskeyStepper, StepUpKeys};
 pub use ports::{

@@ -3,7 +3,7 @@
 
 use kemlock_app::FirstAdminRepo;
 use kemlock_app::ports::UserRepo;
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_store_sql::SqlStore;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -24,8 +24,8 @@ fn run(data: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kemlock-cli"))
         .arg("reset-admin")
         .args(args)
-        .env("DATABASE_URL", url(data))
-        .env("DATA_FOLDER", data)
+        .env("KEMLOCK_DATABASE_URL", url(data))
+        .env("KEMLOCK_DATA_FOLDER", data)
         .env("KEMLOCK_SERVER_KEY", SERVER_KEY)
         .output()
         .expect("the program starts")
@@ -37,7 +37,6 @@ fn admin(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("an email"),
         name: None,
-        mode: AccountMode::KemlockOnly,
         role: Role::Admin,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),

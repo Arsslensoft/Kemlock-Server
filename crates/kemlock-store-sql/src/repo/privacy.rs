@@ -31,25 +31,20 @@ use crate::tables::space_tables::{
 };
 use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
-use crate::tables::{
-    auth_requests, bw_accounts, bw_user_key_ids, device_key_copies, devices, emergency_access,
-};
+use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
 use crate::tables::{dedup_owners, item_tags};
 use crate::tables::{
-    refresh_tokens, second_step_attempts, step_up_attempts, two_factor, two_factor_recovery,
-    two_step_versions, users,
+    refresh_tokens, second_step_attempts, step_up_attempts, two_factor, two_factor_recovery, users,
 };
 use kemlock_app::ports::{DeviceRepo, Event, ItemStore, StoreError, TwoFactorRepo};
 use kemlock_app::privacy::{
-    AccountData, AccountEraser, ErasedRows, NewSignIn, PrivacyLog, PrivacySettings, PurgedTrash,
-    RetentionStore, TwoFactorInfo,
+    AccountData, AccountEraser, ErasedRows, NewSignIn, PrivacyLog, PrivacySettings, RetentionStore,
+    TwoFactorInfo,
 };
 use kemlock_app::spaces::{OWNER_REQUIRED, SpaceRepo};
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, stored_ip};
 use kemlock_domain::spaces::Member;
-use kemlock_domain::{
-    BlobId, Device, Item, ItemDraft, ItemId, Owner, ServerId, SpaceId, User, UserId, VersionVector,
-};
+use kemlock_domain::{BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector};
 use kemlock_federation::extra::VaultErased;
 use kemlock_federation::home::Policy;
 use sea_orm::ActiveValue::Set;
@@ -64,7 +59,6 @@ use time::OffsetDateTime;
 
 /// How long past its link's expiry a held signup is kept before the retention job erases it.
 const HELD_SIGNUP_GRACE: time::Duration = time::Duration::days(7);
-use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 /// The `settings` key of the retention settings, as JSON.
@@ -288,34 +282,6 @@ fn redact(text: &str, needles: &[String]) -> Option<String> {
     changed.then_some(out)
 }
 
-/// The `<cipher id>/<attachment id>` keys of the files of a Bitwarden-API cipher, from its stored
-/// JSON.
-fn cipher_file_keys(bytes: &[u8]) -> Vec<String> {
-    let Ok(cipher) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return Vec::new();
-    };
-    let Some(id) = cipher.get("id").and_then(serde_json::Value::as_str) else {
-        return Vec::new();
-    };
-    cipher
-        .get("attachments")
-        .and_then(serde_json::Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|a| a.get("id").and_then(serde_json::Value::as_str))
-                .map(|attachment| format!("{id}/{attachment}"))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// When a Bitwarden-API cipher was put in the trash, from its stored JSON.
-fn trashed_at(bytes: &[u8]) -> Option<OffsetDateTime> {
-    let cipher = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
-    let text = cipher.get("deletedDate")?.as_str()?;
-    OffsetDateTime::parse(text, &Rfc3339).ok()
-}
-
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
@@ -334,20 +300,6 @@ async fn delete_owner_data(
         .store()?;
     out.blobs
         .extend(files.iter().map(|f| BlobId::from_uuid(f.blob_id)));
-
-    let ciphers = items::Entity::find()
-        .filter(items::Column::OwnerType.eq(owner_type))
-        .filter(items::Column::OwnerId.eq(owner_id))
-        .filter(items::Column::Format.eq("bw"))
-        .filter(items::Column::Ciphertext.is_not_null())
-        .all(txn)
-        .await
-        .store()?;
-    for row in &ciphers {
-        if let Some(bytes) = &row.ciphertext {
-            out.cipher_files.extend(cipher_file_keys(bytes));
-        }
-    }
 
     attachments::Entity::delete_many()
         .filter(attachments::Column::OwnerType.eq(owner_type))
@@ -741,11 +693,6 @@ async fn erase_in(
         .exec(txn)
         .await
         .store()?;
-    two_step_versions::Entity::delete_many()
-        .filter(two_step_versions::Column::UserId.eq(uid))
-        .exec(txn)
-        .await
-        .store()?;
     second_step_attempts::Entity::delete_many()
         .filter(second_step_attempts::Column::UserId.eq(uid))
         .exec(txn)
@@ -753,16 +700,6 @@ async fn erase_in(
         .store()?;
     step_up_attempts::Entity::delete_many()
         .filter(step_up_attempts::Column::UserId.eq(uid))
-        .exec(txn)
-        .await
-        .store()?;
-    bw_user_key_ids::Entity::delete_many()
-        .filter(bw_user_key_ids::Column::UserId.eq(uid))
-        .exec(txn)
-        .await
-        .store()?;
-    bw_accounts::Entity::delete_many()
-        .filter(bw_accounts::Column::UserId.eq(uid))
         .exec(txn)
         .await
         .store()?;
@@ -1059,9 +996,6 @@ impl AccountEraser for SqlStore {
 // ---------------------------------------------------------------------------------------------
 // The retention job's deletes.
 
-/// How many Bitwarden-API items one page of the trash scan reads.
-const TRASH_PAGE: u64 = 200;
-
 impl RetentionStore for SqlStore {
     async fn purge_events(&self, before: OffsetDateTime) -> Result<u64, StoreError> {
         Ok(events::Entity::delete_many()
@@ -1151,7 +1085,7 @@ impl RetentionStore for SqlStore {
                     return Ok(false);
                 }
                 let rows = erase_in(&txn, &user, self.origin()).await?;
-                if !rows.blobs.is_empty() || !rows.cipher_files.is_empty() {
+                if !rows.blobs.is_empty() {
                     // A held account can't have used its vault, so this should not happen.
                     tracing::warn!(
                         user = %user.id,
@@ -1178,108 +1112,11 @@ impl RetentionStore for SqlStore {
         }
         Ok(purged)
     }
-
-    async fn purge_trash(
-        &self,
-        before: OffsetDateTime,
-        now: OffsetDateTime,
-    ) -> Result<Vec<PurgedTrash>, StoreError> {
-        let mut purged = Vec::new();
-        let mut after: Option<Uuid> = None;
-        loop {
-            let mut query = items::Entity::find()
-                .filter(items::Column::Format.eq("bw"))
-                .filter(items::Column::DeletedAt.is_null())
-                .filter(items::Column::Ciphertext.is_not_null())
-                .filter(items::Column::Kind.ne("bw-folder"));
-            if let Some(last) = after {
-                query = query.filter(items::Column::Id.gt(last));
-            }
-            let page = query
-                .order_by_asc(items::Column::Id)
-                .limit(TRASH_PAGE)
-                .all(self.reader())
-                .await
-                .store()?;
-            let Some(last) = page.last().map(|row| row.id) else {
-                return Ok(purged);
-            };
-            after = Some(last);
-
-            for row in page {
-                let trashed = row
-                    .ciphertext
-                    .as_deref()
-                    .and_then(trashed_at)
-                    .is_some_and(|at| at < before);
-                if !trashed {
-                    continue;
-                }
-                let cipher_files = row
-                    .ciphertext
-                    .as_deref()
-                    .map(cipher_file_keys)
-                    .unwrap_or_default();
-                let item = row.into_domain()?;
-                let Some(next) = item.revision.next() else {
-                    continue;
-                };
-                let tombstone = ItemDraft {
-                    id: item.id,
-                    owner: item.owner,
-                    kind: item.kind.clone(),
-                    format: item.format,
-                    expected: Some(item.revision),
-                    revision: next,
-                    key_version: item.key_version,
-                    ciphertext: None,
-                    item_key: None,
-                    deleted_at: Some(now),
-                    updated_at: now,
-                    signature: None,
-                };
-                match ItemStore::put(self, tombstone).await {
-                    Ok(_) => {}
-                    // Someone changed it since the scan: it isn't trash any more, or the next run
-                    // finds it again.
-                    Err(StoreError::Conflict { .. }) => continue,
-                    Err(e) => return Err(e),
-                }
-                let blobs = self.remove_item_files(item.id).await?;
-                purged.push(PurgedTrash {
-                    item: item.id,
-                    blobs,
-                    cipher_files,
-                });
-            }
-        }
-    }
-}
-
-impl SqlStore {
-    /// Deletes the attachment rows of an item and returns the files they named.
-    async fn remove_item_files(&self, item: ItemId) -> Result<Vec<BlobId>, StoreError> {
-        let rows = attachments::Entity::find()
-            .filter(attachments::Column::ItemId.eq(item.0))
-            .all(self.reader())
-            .await
-            .store()?;
-        let mut blobs = Vec::with_capacity(rows.len());
-        for row in rows {
-            blobs.push(BlobId::from_uuid(row.blob_id));
-            attachments::Entity::delete_by_id(row.id)
-                .exec(self.writer())
-                .await
-                .store()?;
-        }
-        Ok(blobs)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use time::macros::datetime;
 
     fn needles(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
@@ -1301,32 +1138,6 @@ mod tests {
         assert_eq!(
             redact("ed met ed", &needles(&["ed"])),
             Some("[erased] met [erased]".to_owned())
-        );
-    }
-
-    #[test]
-    fn cipher_files_are_named_by_cipher_and_attachment() {
-        let json = br#"{"id":"c1","attachments":[{"id":"a1"},{"id":"a2"},{"x":1}]}"#;
-        assert_eq!(
-            cipher_file_keys(json),
-            vec!["c1/a1".to_owned(), "c1/a2".to_owned()]
-        );
-        assert!(cipher_file_keys(b"not json").is_empty());
-        assert!(cipher_file_keys(br#"{"attachments":[{"id":"a"}]}"#).is_empty());
-    }
-
-    #[test]
-    fn the_trash_date_is_read_from_the_cipher() {
-        let json = br#"{"id":"c1","deletedDate":"2026-11-07T10:16:50.428380Z"}"#;
-        assert_eq!(
-            trashed_at(json),
-            Some(datetime!(2026-11-07 10:16:50.42838 UTC))
-        );
-        assert_eq!(trashed_at(br#"{"id":"c1","deletedDate":null}"#), None);
-        assert_eq!(trashed_at(br#"{"id":"c1"}"#), None);
-        assert_eq!(
-            trashed_at(br#"{"deletedDate":"0001-01-01T00:00:00"}"#),
-            None
         );
     }
 }

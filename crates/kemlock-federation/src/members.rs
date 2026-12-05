@@ -17,7 +17,7 @@
 //! | 1 | user id, 16 bytes |
 //! | 2 | email, text |
 //! | 3 | name, text, absent when none |
-//! | 4 | mode, `"kemlock-only"` or `"compatible"` |
+//! | 4 | unused |
 //! | 5 | KDF: array `[memory KiB, iterations, parallelism, salt]` |
 //! | 6 | wrapped root key |
 //! | 7 | public bundle |
@@ -31,7 +31,7 @@
 
 use crate::cbor::Value;
 use crate::error::{FedError, Result};
-use kemlock_domain::{AccountMode, DeviceId, DeviceKind, KdfParams, UserId};
+use kemlock_domain::{DeviceId, DeviceKind, KdfParams, UserId};
 use uuid::Uuid;
 
 /// The home-record kind that carries one member account.
@@ -73,7 +73,6 @@ pub struct MemberAccount {
     pub id: UserId,
     pub email: String,
     pub name: Option<String>,
-    pub mode: AccountMode,
     pub kdf: KdfParams,
     pub wrapped_root_key: Vec<u8>,
     pub public_bundle: Vec<u8>,
@@ -98,7 +97,6 @@ fn kind_name(kind: DeviceKind) -> &'static str {
         DeviceKind::KemlockBrowser => "kemlock-browser",
         DeviceKind::KemlockCli => "kemlock-cli",
         DeviceKind::Amethystora => "amethystora",
-        DeviceKind::Bitwarden => "bitwarden",
         DeviceKind::Other => "other",
     }
 }
@@ -111,23 +109,7 @@ fn kind_from(name: &str) -> DeviceKind {
         "kemlock-browser" => DeviceKind::KemlockBrowser,
         "kemlock-cli" => DeviceKind::KemlockCli,
         "amethystora" => DeviceKind::Amethystora,
-        "bitwarden" => DeviceKind::Bitwarden,
         _ => DeviceKind::Other,
-    }
-}
-
-fn mode_name(mode: AccountMode) -> &'static str {
-    match mode {
-        AccountMode::KemlockOnly => "kemlock-only",
-        AccountMode::Compatible => "compatible",
-    }
-}
-
-fn mode_from(name: &str) -> Result<AccountMode> {
-    match name {
-        "kemlock-only" => Ok(AccountMode::KemlockOnly),
-        "compatible" => Ok(AccountMode::Compatible),
-        _ => Err(FedError::Malformed("an unknown account mode")),
     }
 }
 
@@ -159,7 +141,6 @@ impl MemberAccount {
             entries.push((3, Value::text(name)));
         }
         entries.extend([
-            (4, Value::text(mode_name(self.mode))),
             (
                 5,
                 Value::Array(vec![
@@ -283,7 +264,6 @@ impl MemberAccount {
                 .get(3)
                 .map(|v| v.as_text().map(str::to_owned))
                 .transpose()?,
-            mode: mode_from(f.text(4)?)?,
             kdf,
             wrapped_root_key: f.bytes(6)?.to_vec(),
             public_bundle: f.bytes(7)?.to_vec(),
@@ -312,7 +292,6 @@ mod tests {
             id: UserId::random(),
             email: "ada@example.org".to_owned(),
             name: Some("Ada".to_owned()),
-            mode: AccountMode::KemlockOnly,
             kdf: KdfParams::new_account([3; 16]),
             wrapped_root_key: vec![1; 80],
             public_bundle: vec![2; 300],

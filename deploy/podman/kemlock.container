@@ -22,10 +22,10 @@ PublishPort=127.0.0.1:8080:8080
 # A named volume takes the image's /data, which belongs to the container's user (65532).
 Volume=kemlock-data.volume:/data
 
-Environment=DOMAIN=https://vault.example.com
-Environment=SIGNUPS_ALLOWED=false
+Environment=KEMLOCK_DOMAIN=https://vault.example.com
+Environment=KEMLOCK_SIGNUPS_ALLOWED=false
 # Behind a proxy on this host, so real client addresses reach the rate limits:
-# Environment=IP_HEADER=X-Forwarded-For
+# Environment=KEMLOCK_IP_HEADER=X-Forwarded-For
 # Environment=KEMLOCK_TRUSTED_PROXIES=10.0.2.2
 # The server key, from a Podman secret instead of /data/server.key:
 # Secret=kemlock-server-key,type=env,target=KEMLOCK_SERVER_KEY

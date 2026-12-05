@@ -16,7 +16,7 @@ use crate::error::AppError;
 use crate::federation_view::{FederationView, PeerHealthView, PeerStatus, ServerRole};
 use crate::ports::DeviceRepo;
 use crate::spaces::SpaceRepo;
-use kemlock_domain::{DeviceKind, Owner, ServerId, UserId};
+use kemlock_domain::{Owner, ServerId, UserId};
 
 /// One server a vault is held on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,10 +64,6 @@ pub struct PlacementApp {
     pub name: String,
     /// The server it uses now, by name: the one answering.
     pub server: String,
-    /// A Bitwarden-compatible app, which stays on its address and works from its local copy.
-    pub local_copy: bool,
-    /// The address it stays on, when `local_copy`.
-    pub address: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +108,7 @@ pub struct ReadPlacement<D, Q> {
 }
 
 impl<D: DeviceRepo, Q: SpaceRepo> ReadPlacement<D, Q> {
-    /// `own_address` is this server's `DOMAIN`. `None` when none of the account's vaults is
+    /// `own_address` is this server's `KEMLOCK_DOMAIN`. `None` when none of the account's vaults is
     /// federated here.
     pub async fn execute(
         &self,
@@ -196,14 +192,9 @@ impl<D: DeviceRepo, Q: SpaceRepo> ReadPlacement<D, Q> {
             .list(user)
             .await?
             .into_iter()
-            .map(|device| {
-                let local_copy = device.kind == DeviceKind::Bitwarden;
-                PlacementApp {
-                    name: device.name,
-                    server: own_name.clone(),
-                    local_copy,
-                    address: local_copy.then(|| own_address.trim_end_matches('/').to_owned()),
-                }
+            .map(|device| PlacementApp {
+                name: device.name,
+                server: own_name.clone(),
             })
             .collect();
         Ok(Some(Placement { vaults, apps }))

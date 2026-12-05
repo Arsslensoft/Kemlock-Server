@@ -62,7 +62,6 @@ fn kind_str(kind: DeviceKind) -> &'static str {
         DeviceKind::KemlockBrowser => "kemlock-browser",
         DeviceKind::KemlockCli => "kemlock-cli",
         DeviceKind::Amethystora => "amethystora",
-        DeviceKind::Bitwarden => "bitwarden",
         DeviceKind::Other => "other",
     }
 }
@@ -75,7 +74,6 @@ fn kind_from(s: &str) -> Result<DeviceKind, StoreError> {
         "kemlock-browser" => Ok(DeviceKind::KemlockBrowser),
         "kemlock-cli" => Ok(DeviceKind::KemlockCli),
         "amethystora" => Ok(DeviceKind::Amethystora),
-        "bitwarden" => Ok(DeviceKind::Bitwarden),
         "other" => Ok(DeviceKind::Other),
         _ => Err(corrupt("device kind")),
     }
@@ -147,7 +145,6 @@ mod tests {
             DeviceKind::KemlockBrowser,
             DeviceKind::KemlockCli,
             DeviceKind::Amethystora,
-            DeviceKind::Bitwarden,
             DeviceKind::Other,
         ] {
             assert_eq!(kind_from(kind_str(kind)), Ok(kind));

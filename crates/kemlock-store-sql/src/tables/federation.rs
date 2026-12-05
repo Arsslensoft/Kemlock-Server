@@ -462,7 +462,6 @@ pub(crate) mod item_siblings {
     fn format_from(s: &str) -> Result<ItemFormat, StoreError> {
         match s {
             "kem1" => Ok(ItemFormat::Kem1),
-            "bw" => Ok(ItemFormat::Bw),
             _ => Err(corrupt("item format")),
         }
     }

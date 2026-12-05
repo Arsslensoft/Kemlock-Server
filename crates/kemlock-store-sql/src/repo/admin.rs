@@ -15,9 +15,8 @@ use crate::tables::space_tables::{
     collection_grants, collection_keys, group_members, members, spaces,
 };
 use crate::tables::{
-    auth_requests, bw_account_extras, bw_accounts, changes, device_key_copies, devices,
-    emergency_access, items, pending_erasures, refresh_tokens, settings, sso, sync_horizon,
-    two_factor, users,
+    auth_requests, changes, device_key_copies, devices, emergency_access, items, pending_erasures,
+    refresh_tokens, settings, sso, sync_horizon, two_factor, users,
 };
 use kemlock_app::admin::{
     AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow, AdminUserRepo,
@@ -26,9 +25,9 @@ use kemlock_app::admin::{
     UserPage, UserQuery,
 };
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{AccountMode, DeviceId, Email, Owner, Role, SpaceId, UserId};
+use kemlock_domain::{DeviceId, Email, Owner, Role, SpaceId, UserId};
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,
@@ -65,7 +64,7 @@ fn corrupt(what: &str) -> StoreError {
 // Users
 
 /// The columns of an account the Users list needs.
-type BaseRow = (Uuid, String, Option<String>, String, String, OffsetDateTime);
+type BaseRow = (Uuid, String, Option<String>, String, OffsetDateTime);
 
 impl SqlStore {
     async fn base_rows(&self, ids: Option<&[Uuid]>) -> Result<Vec<BaseRow>, StoreError> {
@@ -74,7 +73,6 @@ impl SqlStore {
             .column(users::Column::Id)
             .column(users::Column::Email)
             .column(users::Column::Name)
-            .column(users::Column::Mode)
             .column(users::Column::Role)
             .column(users::Column::CreatedAt);
         if let Some(ids) = ids {
@@ -143,7 +141,7 @@ impl SqlStore {
             .collect();
 
         base.into_iter()
-            .map(|(id, email, name, mode, role, created_at)| {
+            .map(|(id, email, name, role, created_at)| {
                 let (count, seen) = devices_of.get(&id).copied().unwrap_or((0, None));
                 Ok(AdminUserRow {
                     id: UserId(id),
@@ -155,11 +153,6 @@ impl SqlStore {
                         Role::User
                     } else {
                         return Err(corrupt("role"));
-                    },
-                    mode: match mode.as_str() {
-                        "kemlock-only" => AccountMode::KemlockOnly,
-                        "compatible" => AccountMode::Compatible,
-                        _ => return Err(corrupt("account mode")),
                     },
                     created_at,
                     disabled_at: disabled.get(&id).copied(),
@@ -230,15 +223,6 @@ impl AdminUserRepo for SqlStore {
                 .exec(&txn)
                 .await
                 .store()?;
-            } else {
-                // Enabling clears the flag an account moved from Vaultwarden arrived with, too,
-                // so one action enables it whichever way it was disabled.
-                bw_account_extras::Entity::update_many()
-                    .col_expr(bw_account_extras::Column::Enabled, Expr::value(true))
-                    .filter(bw_account_extras::Column::UserId.eq(user.0))
-                    .exec(&txn)
-                    .await
-                    .store()?;
             }
             Ok::<(), StoreError>(())
         }
@@ -460,10 +444,6 @@ async fn erase_in(txn: &DatabaseTransaction, user: UserId) -> Result<(), StoreEr
         .store()?;
     two_factor::Entity::delete_many()
         .filter(two_factor::Column::UserId.eq(user.0))
-        .exec(txn)
-        .await
-        .store()?;
-    bw_accounts::Entity::delete_by_id(user.0)
         .exec(txn)
         .await
         .store()?;

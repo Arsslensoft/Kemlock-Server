@@ -18,7 +18,6 @@ use crate::replicate::{Channel, FedStore, Replica};
 use bytes::Bytes;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUrl};
-use kemlock_app::sends::SendBlobs;
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, BlobId, Owner, ServerId};
 use std::sync::Arc;
 use std::time::Instant;
@@ -44,16 +43,6 @@ pub trait BlobFiles: Send + Sync {
 
     /// Stores a whole file. The blob store checks it is a `KMA1` file.
     fn store(&self, blob: BlobId, data: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>>;
-
-    /// Stores a whole file of a format storage can't check, a Bitwarden app's Send file: only its
-    /// size is checked. The default checks it as a `KMA1` file.
-    fn store_raw(
-        &self,
-        blob: BlobId,
-        data: Vec<u8>,
-    ) -> BoxFut<'_, std::result::Result<(), BlobError>> {
-        self.store(blob, data)
-    }
 
     /// Deletes a file, for a vault its home erased. One that is already gone is not an error. The
     /// default keeps nothing to delete.
@@ -97,7 +86,7 @@ async fn read_range(
     Ok((size, out))
 }
 
-impl<B: SendBlobs + 'static> BlobFiles for StoreFiles<B> {
+impl<B: BlobStore + 'static> BlobFiles for StoreFiles<B> {
     fn read_chunk(
         &self,
         blob: BlobId,
@@ -123,21 +112,6 @@ impl<B: SendBlobs + 'static> BlobFiles for StoreFiles<B> {
     fn store(&self, blob: BlobId, data: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>> {
         Box::pin(async move {
             let mut upload = self.0.begin(blob, data.len() as u64).await?;
-            if let Err(e) = upload.write(Bytes::from(data)).await {
-                upload.abort().await;
-                return Err(e);
-            }
-            upload.finish().await.map(|_| ())
-        })
-    }
-
-    fn store_raw(
-        &self,
-        blob: BlobId,
-        data: Vec<u8>,
-    ) -> BoxFut<'_, std::result::Result<(), BlobError>> {
-        Box::pin(async move {
-            let mut upload = self.0.begin_raw(blob, data.len() as u64).await?;
             if let Err(e) = upload.write(Bytes::from(data)).await {
                 upload.abort().await;
                 return Err(e);
@@ -365,7 +339,7 @@ impl<S: FedStore> Replica<S> {
         blob: BlobId,
         size: u64,
     ) -> Result<()> {
-        self.fetch_file(channel, vault, blob, size, false).await
+        self.fetch_file(channel, vault, blob, size).await
     }
 
     /// [`fetch_blob`](Self::fetch_blob) that gives up when `until` has passed, between two chunks.
@@ -378,21 +352,19 @@ impl<S: FedStore> Replica<S> {
         size: u64,
         until: Instant,
     ) -> Result<bool> {
-        self.fetch_file_until(channel, vault, blob, size, false, Some(until))
+        self.fetch_file_until(channel, vault, blob, size, Some(until))
             .await
     }
 
-    /// As [`fetch_blob`](Self::fetch_blob); `raw` is the file of a Send in a format storage can't
-    /// check (a Bitwarden app's), held to its size alone.
+    /// As [`fetch_blob`](Self::fetch_blob), for the file of an attachment or a Send.
     pub(crate) async fn fetch_file<C: Channel>(
         &self,
         channel: &mut C,
         vault: Owner,
         blob: BlobId,
         size: u64,
-        raw: bool,
     ) -> Result<()> {
-        self.fetch_file_until(channel, vault, blob, size, raw, None)
+        self.fetch_file_until(channel, vault, blob, size, None)
             .await
             .map(|_| ())
     }
@@ -405,7 +377,6 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         blob: BlobId,
         size: u64,
-        raw: bool,
         until: Option<Instant>,
     ) -> Result<bool> {
         let files = self
@@ -447,12 +418,7 @@ impl<S: FedStore> Replica<S> {
                 _ => return Err(FedError::Malformed("an unexpected response to a chunk")),
             }
         }
-        let stored = if raw {
-            files.store_raw(blob, data).await
-        } else {
-            files.store(blob, data).await
-        };
-        stored.map_err(|e| blob_error(&e))?;
+        files.store(blob, data).await.map_err(|e| blob_error(&e))?;
         Ok(true)
     }
 

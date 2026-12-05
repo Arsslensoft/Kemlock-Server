@@ -64,7 +64,7 @@ pub enum EmailTrust {
 }
 
 /// Applies the email rule: refuse tokens without `email_verified: true`, unless
-/// `SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` is set and the claim is absent (an explicit `false`
+/// `KEMLOCK_SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` is set and the claim is absent (an explicit `false`
 /// is never accepted). The exception still needs the email's domain proven by DNS.
 pub fn email_trust(settings: &SsoSettings, claims: &IdentityClaims) -> EmailTrust {
     if claims.email.is_none() {

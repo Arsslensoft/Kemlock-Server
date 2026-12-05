@@ -34,11 +34,11 @@ struct TargetArgs {
     /// Where the server listens.
     #[arg(long, global = true, default_value = "http://127.0.0.1:8080")]
     base_url: String,
-    /// The server's DOMAIN, which DPoP proofs must name. Defaults to --base-url.
+    /// The server's KEMLOCK_DOMAIN, which DPoP proofs must name. Defaults to --base-url.
     #[arg(long, global = true)]
     domain: Option<String>,
     /// A header to send a made-up client address in, such as X-Forwarded-For. Set the server's
-    /// IP_HEADER to the same name and KEMLOCK_TRUSTED_PROXIES to this machine's address, or the
+    /// KEMLOCK_IP_HEADER to the same name and KEMLOCK_TRUSTED_PROXIES to this machine's address, or the
     /// per-address sign-in and registration limits will refuse the load.
     #[arg(long, global = true)]
     ip_header: Option<String>,

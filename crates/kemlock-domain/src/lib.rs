@@ -3,7 +3,6 @@
 //! Everything here is plain data and pure functions, so use cases in
 //! `kemlock-app` can be tested without a database, a network or a clock.
 
-pub mod api_use;
 pub mod attachment;
 pub mod change;
 pub mod custom_field;
@@ -45,6 +44,6 @@ pub use recovery_kit::RecoveryKit;
 pub use setup::{SetupError, is_secure_context};
 pub use sync_cursor::SyncCursor;
 pub use user::{
-    AccountMode, Email, EmailError, KdfParams, OPAQUE2_RECORD_LEN, OpaqueEpoch, OpaqueEpochStatus,
-    Role, User, UserResilience, is_opaque2_record,
+    Email, EmailError, KdfParams, OPAQUE2_RECORD_LEN, OpaqueEpoch, OpaqueEpochStatus, Role, User,
+    UserResilience, is_opaque2_record,
 };

@@ -3,7 +3,7 @@
 //!
 //! One [`Live`] handle is made with the API and cloned into everything that reads one of these
 //! values: the registration routes (sign-ups, the invitation gate), the file routes (the largest
-//! file) and the Bitwarden API's registration. The server's settings watcher writes to it when
+//! file). The server's settings watcher writes to it when
 //! the effective settings change (environment, then the TOML file, then what the console saved).
 //! Reads are lock-free or take a short read lock; nothing here waits on I/O.
 
@@ -25,11 +25,8 @@ fn quota(value: &AtomicU64) -> Option<u64> {
 
 struct Shared {
     signups_allowed: AtomicBool,
-    /// `SIGNUPS_VERIFY`: an address is proven by a mailed link before its account is made.
+    /// `KEMLOCK_SIGNUPS_VERIFY`: an address is proven by a mailed link before its account is made.
     signups_verify: AtomicBool,
-    /// `KEMLOCK_BW_INVITES_AUTO_ACCEPT`: an invitation of the Bitwarden API to an existing account with
-    /// a password counts as accepted at once, when the server doesn't mail.
-    bw_invites_auto_accept: AtomicBool,
     invitations_allowed: AtomicBool,
     /// Lower-case domains; empty means no whitelist.
     signup_domains: RwLock<Vec<String>>,
@@ -45,8 +42,6 @@ struct Shared {
     /// Wrong passwords an account may have in a window before it slows down (`rate_password_failures_per_15_minutes`).
     password_limit: AtomicU32,
     /// Post-breach resilience policy toggles (`resilience-spec.md`, Pillars 2 & 4).
-    allow_compatible_signups: AtomicBool,
-    allow_bitwarden_password_grant: AtomicBool,
     require_2skd: AtomicBool,
     allow_web_vault: AtomicBool,
     invites: OnceLock<Arc<dyn InviteGate>>,
@@ -75,13 +70,12 @@ impl PartialEq for Live {
 impl Eq for Live {}
 
 impl Live {
-    /// A handle with sign-ups as given, invitations on (Vaultwarden's default), no domain
+    /// A handle with sign-ups as given, invitations on, no domain
     /// whitelist and the file routes' own size limit.
     pub fn new(signups_allowed: bool) -> Live {
         Live(Arc::new(Shared {
             signups_allowed: AtomicBool::new(signups_allowed),
             signups_verify: AtomicBool::new(false),
-            bw_invites_auto_accept: AtomicBool::new(false),
             invitations_allowed: AtomicBool::new(true),
             signup_domains: RwLock::new(Vec::new()),
             max_file_size: AtomicU64::new(0),
@@ -90,34 +84,10 @@ impl Live {
             send_limit: AtomicU64::new(NO_QUOTA),
             second_step_limit: AtomicU32::new(5),
             password_limit: AtomicU32::new(10),
-            allow_compatible_signups: AtomicBool::new(true),
-            allow_bitwarden_password_grant: AtomicBool::new(true),
             require_2skd: AtomicBool::new(false),
             allow_web_vault: AtomicBool::new(true),
             invites: OnceLock::new(),
         }))
-    }
-
-    pub fn allow_compatible_signups(&self) -> bool {
-        self.0.allow_compatible_signups.load(Ordering::Relaxed)
-    }
-
-    pub fn set_allow_compatible_signups(&self, allow: bool) {
-        self.0
-            .allow_compatible_signups
-            .store(allow, Ordering::Relaxed);
-    }
-
-    pub fn allow_bitwarden_password_grant(&self) -> bool {
-        self.0
-            .allow_bitwarden_password_grant
-            .load(Ordering::Relaxed)
-    }
-
-    pub fn set_allow_bitwarden_password_grant(&self, allow: bool) {
-        self.0
-            .allow_bitwarden_password_grant
-            .store(allow, Ordering::Relaxed);
     }
 
     pub fn require_2skd(&self) -> bool {
@@ -152,16 +122,6 @@ impl Live {
 
     pub fn set_signups_verify(&self, verify: bool) {
         self.0.signups_verify.store(verify, Ordering::Relaxed);
-    }
-
-    /// Whether a Bitwarden invitation to an existing account is taken as accepted at once, as
-    /// Vaultwarden does with its mailer off. Off by default: the invitee accepts for themselves.
-    pub fn bw_invites_auto_accept(&self) -> bool {
-        self.0.bw_invites_auto_accept.load(Ordering::Relaxed)
-    }
-
-    pub fn set_bw_invites_auto_accept(&self, on: bool) {
-        self.0.bw_invites_auto_accept.store(on, Ordering::Relaxed);
     }
 
     /// How many second-step codes an account may try in a window before it has to wait.
@@ -208,7 +168,7 @@ impl Live {
             .unwrap_or_else(PoisonError::into_inner) = domains;
     }
 
-    /// Whether `email`'s domain is allowed by `SIGNUPS_DOMAINS_WHITELIST` (true when no whitelist
+    /// Whether `email`'s domain is allowed by `KEMLOCK_SIGNUPS_DOMAINS_WHITELIST` (true when no whitelist
     /// is configured).
     pub fn domain_allowed(&self, email: &Email) -> bool {
         let domains = self
@@ -226,7 +186,7 @@ impl Live {
     }
 
     /// Whether `email` may register without an invitation. With a domain whitelist set, only
-    /// its domains may, whatever `signups_allowed` says (Vaultwarden's rule: the whitelist
+    /// its domains may, whatever `signups_allowed` says (the whitelist
     /// overrides the switch); with none, everyone may while sign-ups are on.
     pub fn signups_open_for(&self, email: &Email) -> bool {
         let domains = self
@@ -256,7 +216,7 @@ impl Live {
         self.0.max_file_size.store(bytes, Ordering::Relaxed);
     }
 
-    /// The most bytes of attachments an account may keep (Vaultwarden's `USER_ATTACHMENT_LIMIT`),
+    /// The most bytes of attachments an account may keep (`KEMLOCK_USER_ATTACHMENT_LIMIT`),
     /// `None` for no limit; `Some(0)` switches personal attachments off.
     pub fn user_attachment_limit(&self) -> Option<u64> {
         quota(&self.0.user_attachment_limit)
@@ -268,7 +228,7 @@ impl Live {
             .store(bytes.unwrap_or(NO_QUOTA), Ordering::Relaxed);
     }
 
-    /// The most bytes of attachments a space may keep (`ORG_ATTACHMENT_LIMIT`).
+    /// The most bytes of attachments a space may keep (`KEMLOCK_ORG_ATTACHMENT_LIMIT`).
     pub fn space_attachment_limit(&self) -> Option<u64> {
         quota(&self.0.space_attachment_limit)
     }
@@ -279,7 +239,7 @@ impl Live {
             .store(bytes.unwrap_or(NO_QUOTA), Ordering::Relaxed);
     }
 
-    /// The most bytes of file Sends an account may keep (`USER_SEND_LIMIT`).
+    /// The most bytes of file Sends an account may keep (`KEMLOCK_USER_SEND_LIMIT`).
     pub fn send_limit(&self) -> Option<u64> {
         quota(&self.0.send_limit)
     }
@@ -322,15 +282,6 @@ mod tests {
         assert!(other.signups_allowed());
         assert_eq!(live, other);
         assert_ne!(live, Live::new(true));
-    }
-
-    #[test]
-    fn bitwarden_invitations_are_not_auto_accepted_until_set() {
-        let live = Live::new(true);
-        let other = live.clone();
-        assert!(!other.bw_invites_auto_accept());
-        live.set_bw_invites_auto_accept(true);
-        assert!(other.bw_invites_auto_accept());
     }
 
     #[test]

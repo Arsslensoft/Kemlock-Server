@@ -48,7 +48,7 @@ pub struct ChangeRecord {
     /// The versions this one replaced, nearest first, at most [`MAX_LINEAGE`].
     pub lineage: Vec<ChangeKey>,
     /// The writing account's signature of a `kem1` write (docs/crypto.md, "Signed item writes").
-    /// Absent on a `bw` record and on a `kem1` record written without one.
+    /// Absent on a record written without one.
     pub write: Option<WriteSignature>,
     /// The collection of an item of a space, which the writer's signature covers (docs/crypto.md,
     /// "Signed item writes"): a replica can't move a signed item to another collection, and checks
@@ -71,7 +71,6 @@ pub fn ms_to_time(ms: u64) -> Result<OffsetDateTime> {
 fn format_from(name: &str) -> Result<ItemFormat> {
     match name {
         "kem1" => Ok(ItemFormat::Kem1),
-        "bw" => Ok(ItemFormat::Bw),
         _ => Err(FedError::Malformed("unknown item format")),
     }
 }
@@ -233,11 +232,6 @@ impl ChangeRecord {
         if record.collection.is_some() && !matches!(record.owner, Owner::Space(_)) {
             return Err(FedError::Malformed(
                 "only a record of a space names a collection",
-            ));
-        }
-        if record.write.is_some() && record.format != ItemFormat::Kem1 {
-            return Err(FedError::Malformed(
-                "only a kem1 record carries a writer signature",
             ));
         }
         if record.lineage.len() > MAX_LINEAGE || record.lineage.contains(&record.key()) {
@@ -580,12 +574,8 @@ mod tests {
     }
 
     #[test]
-    fn a_bitwarden_record_or_a_short_signature_is_refused() {
+    fn a_short_signature_is_refused() {
         let origin = ServerId::random();
-        let mut bw = with_writer(record(origin, 5, 3));
-        bw.format = ItemFormat::Bw;
-        assert!(ChangeRecord::from_body(&bw.to_body()).is_err());
-
         let mut short = with_writer(record(origin, 5, 3));
         if let Some(write) = &mut short.write {
             write.signature.pop();

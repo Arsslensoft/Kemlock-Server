@@ -17,7 +17,7 @@ REPO="Arsslensoft/Kemlock-Server"
 APP_DIR="/opt/kemlock-server"
 
 # The address clients will use. First-run setup works only over HTTPS (or from localhost), so
-# DOMAIN is https://<this address>:8443, which Caddy serves below.
+# KEMLOCK_DOMAIN is https://<this address>:8443, which Caddy serves below.
 container_ip() {
   local ip
   ip="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)"
@@ -171,18 +171,18 @@ install_release() {
   msg_ok "Installed Kemlock Server ${version}"
 }
 
-# Settings use Vaultwarden's names (crates/kemlock-server/src/config.rs). The server listens on
+# Settings are read as crates/kemlock-server/src/config.rs describes. The server listens on
 # loopback only; Caddy is the HTTPS front, and the one address trusted to name the client.
 configure_server() {
   local ip="$1"
   msg_info "Configuring Kemlock Server"
   mkdir -p "${APP_DIR}/data"
   cat <<EOT >"${APP_DIR}/.env"
-DOMAIN=https://${ip}:8443
-DATA_FOLDER=${APP_DIR}/data
-ROCKET_ADDRESS=127.0.0.1
-ROCKET_PORT=8080
-IP_HEADER=X-Forwarded-For
+KEMLOCK_DOMAIN=https://${ip}:8443
+KEMLOCK_DATA_FOLDER=${APP_DIR}/data
+KEMLOCK_ADDRESS=127.0.0.1
+KEMLOCK_PORT=8080
+KEMLOCK_IP_HEADER=X-Forwarded-For
 KEMLOCK_TRUSTED_PROXIES=127.0.0.1
 EOT
   chown -R root:root "${APP_DIR}/bin"
@@ -193,9 +193,9 @@ EOT
   msg_ok "Configured Kemlock Server"
 }
 
-# The server speaks plain HTTP (ROCKET_TLS is not supported), so Caddy terminates TLS on :8443
-# with its own local CA (`tls internal`), the way Vaultwarden's script uses a snakeoil certificate.
-# Reverse proxying passes WebSocket upgrades (/notifications/hub, /kem/v1/live) with no extra setup.
+# The server speaks plain HTTP, so Caddy terminates TLS on :8443
+# with its own local CA (`tls internal`).
+# Reverse proxying passes WebSocket upgrades (/kem/v1/live) with no extra setup.
 configure_caddy() {
   local ip="$1"
   msg_info "Configuring Caddy"
@@ -333,7 +333,7 @@ setup_alpine() {
 #!/sbin/openrc-run
 
 name="Kemlock Server"
-description="Kemlock Server, a Bitwarden-compatible password manager"
+description="Kemlock Server, a self-hosted password manager"
 command="/opt/kemlock-server/bin/kemlock-server"
 command_user="kemlock:kemlock"
 command_background=true

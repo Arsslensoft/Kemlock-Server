@@ -17,7 +17,7 @@ use kemlock_app::profile::{
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_app::{Actor, AppError, OpaqueFinishInput, OpaqueStartInput, SignedIn, TokenPair};
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, GrantId};
-use kemlock_domain::{AccountMode, Email, KdfParams, UserId};
+use kemlock_domain::{Email, KdfParams, UserId};
 use std::sync::{Arc, Mutex};
 use time::Duration;
 
@@ -374,7 +374,6 @@ async fn the_profile_says_what_the_account_is() {
             name: Some("Test Person".to_owned()),
             sso: false,
             has_password: true,
-            compatible: false,
             pending_email: None,
             secret_key_version: 0,
             opaque_epoch: 1,
@@ -522,28 +521,11 @@ async fn credentials_that_break_the_rules_change_nothing() {
 }
 
 #[tokio::test]
-async fn an_account_shared_with_bitwarden_apps_or_with_no_password_is_refused() {
+async fn an_account_with_no_password_is_refused() {
     let s = scene().await;
     let registration = s.registration(None).await;
     let ticket = registration.ticket.clone();
     let account = s.world.store.user(s.user).expect("the account");
-
-    s.world.store.put_user(kemlock_domain::User {
-        mode: AccountMode::Compatible,
-        ..account.clone()
-    });
-    assert_eq!(
-        s.change_password(registration, false).await,
-        Err(ProfileError::CompatibleAccount)
-    );
-    assert_eq!(
-        s.credentials().check(s.user, &ticket, JKT).await,
-        Err(ProfileError::CompatibleAccount)
-    );
-    assert_eq!(
-        s.credentials().start(s.user, None, &[1; 32], JKT).await,
-        Err(ProfileError::CompatibleAccount)
-    );
 
     s.world.store.put_user(kemlock_domain::User {
         opaque_record: None,
@@ -1084,20 +1066,11 @@ async fn an_address_is_not_changed_without_mail_or_for_the_wrong_kind_of_account
     assert!(invalid(ask(s.changes(), EMAIL).await));
     assert!(invalid(ask(s.changes(), "nope").await));
 
-    // An identity provider's account, and one shared with Bitwarden apps.
+    // An identity provider's account.
     s.repo.link_sso(s.user);
     assert_eq!(
         ask(s.changes(), NEW_EMAIL).await,
         Err(ProfileError::SsoManaged)
-    );
-    let account = s.world.store.user(s.user).expect("the account");
-    s.world.store.put_user(kemlock_domain::User {
-        mode: AccountMode::Compatible,
-        ..account
-    });
-    assert_eq!(
-        ask(s.changes(), NEW_EMAIL).await,
-        Err(ProfileError::CompatibleAccount)
     );
 }
 
@@ -1282,18 +1255,6 @@ async fn an_account_that_cannot_change_its_address_any_more_is_refused_and_the_a
     );
     assert_eq!(s.repo.pending(s.user), None);
     assert_eq!(s.world.store.user(s.user), Some(before));
-
-    // Shared with the Bitwarden apps since then.
-    let (s, token, before) = account().await;
-    s.world.store.put_user(kemlock_domain::User {
-        mode: AccountMode::Compatible,
-        ..before.clone()
-    });
-    assert_eq!(
-        s.confirm().confirm(&token).await,
-        Err(ProfileError::CompatibleAccount)
-    );
-    assert_eq!(s.repo.pending(s.user), None);
 
     // Left with no password since then.
     let (s, token, before) = account().await;

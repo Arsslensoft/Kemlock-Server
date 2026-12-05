@@ -208,7 +208,7 @@ impl<U: UserRepo, R: ProfileRepo, D: DeviceRepo, T: TokenRepo, E: Platform>
     /// The account is looked at again before anything is written, as it is now and not as it was
     /// when the link was asked for: an account that was disabled or is being deleted gets
     /// [`ProfileError::EmailChangeInvalid`] too, and one that has since been linked to an identity
-    /// provider, shared with the Bitwarden apps or left with no password gets the refusal the
+    /// provider or left with no password gets the refusal the
     /// request would have had, and its pending change is dropped, since it can never be applied.
     pub async fn confirm(&self, token: &str) -> Result<EmailChangeDone, ProfileError> {
         let now = self.env.now();

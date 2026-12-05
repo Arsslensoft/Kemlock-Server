@@ -1,16 +1,16 @@
 //! The WebAuthn relying party: [`WebAuthnRp`] implements `kemlock_app::passkeys::WebAuthn` over
 //! `webauthn-rs-core`.
 //!
-//! The relying party is this server at its `DOMAIN`: the relying party id is the domain's host and
+//! The relying party is this server at its `KEMLOCK_DOMAIN`: the relying party id is the domain's host and
 //! the one allowed origin is its scheme, host and port. The core is used directly rather than
 //! through the `webauthn-rs` wrapper, because the two kinds of credential need different policies
 //! and the wrapper fixes one:
 //!
-//! | | passkey | security key (Bitwarden's type 7) |
+//! | | passkey | security key |
 //! |---|---|---|
-//! | user verification | required | discouraged, as Vaultwarden asks |
+//! | user verification | required | discouraged |
 //! | discoverable credential | required | no |
-//! | `appid` extension | no | `<DOMAIN>/app-id.json` |
+//! | `appid` extension | no | `<KEMLOCK_DOMAIN>/app-id.json` |
 //! | attestation | none | none |
 //!
 //! Every ceremony is stateless here: the registration and authentication state the core makes
@@ -18,8 +18,8 @@
 //! the answer comes. A stored credential is the core's `Credential` as JSON: the public key, the
 //! signature counter and the backup flags.
 //!
-//! Answers arrive as `PublicKeyCredential.toJSON()` or in the spelling Bitwarden's clients use
-//! (`AttestationObject`, `clientDataJson`); both are read.
+//! Answers arrive as `PublicKeyCredential.toJSON()`; the members of `response` are read under any
+//! letter case (`AttestationObject`, `clientDataJson`).
 
 use kemlock_app::passkeys::{
     Assertion, CredentialKind, NewCredential, RegistrationStart, ResponseIds, Started, WebAuthn,
@@ -35,13 +35,13 @@ use webauthn_rs_core::proto::{
     RequestAuthenticationExtensions, RequestRegistrationExtensions, UserVerificationPolicy,
 };
 
-/// How long a browser is asked to wait for the authenticator, as Vaultwarden asks.
+/// How long a browser is asked to wait for the authenticator.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The name the relying party gives itself, which an authenticator may show.
 const RP_NAME: &str = "Kemlock";
 
-/// The members of `response` whose spelling the Bitwarden clients vary, as the core reads them.
+/// The members of `response` whose letter case clients vary, as the core reads them.
 const RESPONSE_MEMBERS: [&str; 6] = [
     "attestationObject",
     "clientDataJSON",
@@ -60,23 +60,23 @@ pub struct WebAuthnRp {
 }
 
 impl WebAuthnRp {
-    /// The relying party for the server at `domain` (`DOMAIN`, such as `https://vault.example.org`):
+    /// The relying party for the server at `domain` (`KEMLOCK_DOMAIN`, such as `https://vault.example.org`):
     /// its host is the relying party id, and its origin the only one answers may come from.
     pub fn new(domain: &str) -> Result<Self, WebAuthnError> {
         let url = Url::parse(domain.trim())
-            .map_err(|_| WebAuthnError::Failed("DOMAIN isn't a URL".to_owned()))?;
+            .map_err(|_| WebAuthnError::Failed("KEMLOCK_DOMAIN isn't a URL".to_owned()))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(WebAuthnError::Failed(
-                "DOMAIN must be an http or https address".to_owned(),
+                "KEMLOCK_DOMAIN must be an http or https address".to_owned(),
             ));
         }
         let rp_id = url
             .host_str()
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| WebAuthnError::Failed("DOMAIN has no host".to_owned()))?
+            .ok_or_else(|| WebAuthnError::Failed("KEMLOCK_DOMAIN has no host".to_owned()))?
             .to_owned();
         let origin = Url::parse(&url.origin().ascii_serialization())
-            .map_err(|_| WebAuthnError::Failed("DOMAIN has no origin".to_owned()))?;
+            .map_err(|_| WebAuthnError::Failed("KEMLOCK_DOMAIN has no origin".to_owned()))?;
         let app_id = format!("{}/app-id.json", domain.trim().trim_end_matches('/'));
         Ok(WebAuthnRp {
             core: WebauthnCore::new_unsafe_experts_only(
@@ -97,7 +97,7 @@ impl WebAuthnRp {
         &self.rp_id
     }
 
-    /// The address Bitwarden's `appid` extension names: `<DOMAIN>/app-id.json`.
+    /// The address the `appid` extension names: `<KEMLOCK_DOMAIN>/app-id.json`.
     pub fn app_id(&self) -> &str {
         &self.app_id
     }
@@ -326,9 +326,12 @@ mod tests {
 
     #[test]
     fn the_relying_party_is_the_host_and_the_origin_drops_the_path() {
-        let rp = WebAuthnRp::new("https://vault.example.org:8443/bw/").expect("a relying party");
+        let rp = WebAuthnRp::new("https://vault.example.org:8443/vault/").expect("a relying party");
         assert_eq!(rp.rp_id(), "vault.example.org");
-        assert_eq!(rp.app_id(), "https://vault.example.org:8443/bw/app-id.json");
+        assert_eq!(
+            rp.app_id(),
+            "https://vault.example.org:8443/vault/app-id.json"
+        );
         let local = WebAuthnRp::new("http://localhost:41234").expect("localhost");
         assert_eq!(local.rp_id(), "localhost");
         assert_eq!(local.app_id(), "http://localhost:41234/app-id.json");

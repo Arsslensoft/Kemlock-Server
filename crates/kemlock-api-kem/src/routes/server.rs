@@ -89,14 +89,13 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             setup: setup.to_owned(),
             signups_allowed: api.live.signups_allowed(),
             features: {
-                let mut f = vec![
+                vec![
                     "opaque".to_owned(),
                     "opaque2".to_owned(),
                     "sig2".to_owned(),
                     "2skd".to_owned(),
                     "sk2".to_owned(),
                     "opaque-epochs".to_owned(),
-                    "upgrade-mode".to_owned(),
                     "passwordless".to_owned(),
                     "dpop".to_owned(),
                     "totp".to_owned(),
@@ -106,11 +105,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     "device-list".to_owned(),
                     "account-keys".to_owned(),
                     "sends".to_owned(),
-                ];
-                if api.live.allow_bitwarden_password_grant() {
-                    f.push("bitwarden-enrol".to_owned());
-                }
-                f
+                ]
             },
             vaults,
             opaque2_identity_key: api
@@ -133,7 +128,6 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .merge_from(super::spaces::openapi())
             .merge_from(super::space_chain::openapi())
             .merge_from(super::space_recovery::openapi())
-            .merge_from(super::invite_link::openapi())
             .merge_from(super::account::document())
             .merge_from(super::profile::ProfileApiDoc::openapi())
             .merge_from(super::resilience::ResilienceApiDoc::openapi())
@@ -146,8 +140,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .merge_from(super::duplicates::openapi())
             .merge_from(super::placement::document())
             .merge_from(super::two_step::TwoStepApiDoc::openapi())
-            .merge_from(super::recovery_kit::RecoveryKitApiDoc::openapi())
-            .merge_from(super::api_key::ApiKeyApiDoc::openapi());
+            .merge_from(super::recovery_kit::RecoveryKitApiDoc::openapi());
         // The answers every route can give, over the whole merged document.
         CommonAnswers.modify(&mut document);
         Json(document)
@@ -163,7 +156,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         guard(&api.limits.setup, &ip_key(ip), api.now())?;
         let request: SetupVerifyRequest = body.json()?;
         // Setup goes no further than a secure context, which the connection decides (see
-        // `is_secure_connection`), not the `Origin` header or `DOMAIN`.
+        // `is_secure_connection`), not the `Origin` header or `KEMLOCK_DOMAIN`.
         let grant = api
             .first_run()
             .verify(&request.code, secure, &ip_key(ip))

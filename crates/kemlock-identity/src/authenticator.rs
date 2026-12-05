@@ -6,8 +6,7 @@
 //! test plays the whole ceremony against the real relying party in [`crate::WebAuthnRp`].
 //!
 //! Knobs make it misbehave: another origin or relying party id, no user verification, a counter
-//! that does not move. The Bitwarden spelling of an answer (`AttestationObject`, `clientDataJson`)
-//! is [`bitwarden_registration`] and [`bitwarden_assertion`].
+//! that does not move.
 
 use kemlock_app::b64url;
 use kemlock_crypto::{hash, p256, rand};
@@ -183,38 +182,6 @@ impl SoftwareAuthenticator {
             "clientExtensionResults": {},
         })
     }
-}
-
-/// A registration answer in the spelling Bitwarden's clients send as `deviceResponse`:
-/// `AttestationObject` and `clientDataJson`, with `extensions` for the extension results.
-pub fn bitwarden_registration(answer: &Value) -> Value {
-    json!({
-        "id": answer["id"],
-        "rawId": answer["rawId"],
-        "type": answer["type"],
-        "extensions": {},
-        "response": {
-            "AttestationObject": answer["response"]["attestationObject"],
-            "clientDataJson": answer["response"]["clientDataJSON"],
-        },
-    })
-}
-
-/// A sign-in answer in the spelling the Bitwarden clients send as the `twoFactorToken` of provider
-/// 7 (`clientDataJson`, no user handle, `extensions.appid`), as the text the client sends.
-pub fn bitwarden_assertion(answer: &Value) -> String {
-    json!({
-        "id": answer["id"],
-        "rawId": answer["rawId"],
-        "type": answer["type"],
-        "extensions": {"appid": false},
-        "response": {
-            "authenticatorData": answer["response"]["authenticatorData"],
-            "clientDataJson": answer["response"]["clientDataJSON"],
-            "signature": answer["response"]["signature"],
-        },
-    })
-    .to_string()
 }
 
 /// A short CBOR text string.

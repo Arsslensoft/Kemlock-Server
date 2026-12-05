@@ -118,7 +118,6 @@ where
                     id: Some(challenge.device),
                     name: challenge.device_name,
                     kind: challenge.device_kind,
-                    bitwarden_identifier: None,
                 },
                 jkt,
             )

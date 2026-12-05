@@ -46,7 +46,7 @@ describe('WebsitesView', () => {
     expect(screen.getAllByText(/Browser: this address only\. Phones: example\.co only/).length).toBeGreaterThan(0);
   });
 
-  it('warns about the rules Bitwarden calls dangerous', async () => {
+  it('warns about the rules that are dangerous', async () => {
     renderWithIntl(<Harness initial={START} />);
     const user = userEvent.setup();
     expect(screen.queryByText(/dangerous if used carelessly/)).not.toBeInTheDocument();

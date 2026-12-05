@@ -1,6 +1,6 @@
 apiVersion: v2
 name: kemlock-server
-description: Kemlock Server, the self-hosted vault server for Kemlock, Amethystora Vault and Bitwarden apps
+description: Kemlock Server, the self-hosted vault server for Kemlock and Amethystora Vault
 type: application
 # The chart's version moves with its templates; appVersion is the image tag used when
 # image.tag is empty. Release CI sets both from the git tag.
@@ -13,8 +13,6 @@ sources:
 keywords:
   - password-manager
   - vault
-  - vaultwarden
-  - bitwarden
 maintainers:
   - name: Kemlock
     url: https://github.com/arsslensoft

@@ -1,10 +1,10 @@
-//! Privacy, wired into the server: the files an erasure or the trash purge deletes, the processing
+//! Privacy, wired into the server: the files an erasure deletes, the processing
 //! summary's inputs, and the daily retention job.
 //!
 //! The processing summary reads what this server is set up to do from the environment:
-//! `KEMLOCK_OPERATOR_NAME` and `KEMLOCK_DPO_CONTACT` fill the controller's lines; `SMTP_HOST` names
-//! the mail provider, `SSO_AUTHORITY` the identity provider, `KEMLOCK_S3_BUCKET` (with
-//! `KEMLOCK_S3_ENDPOINT`) the object storage, `PUSH_ENABLED` the push relay,
+//! `KEMLOCK_OPERATOR_NAME` and `KEMLOCK_DPO_CONTACT` fill the controller's lines; `KEMLOCK_SMTP_HOST` names
+//! the mail provider, `KEMLOCK_SSO_AUTHORITY` the identity provider, `KEMLOCK_S3_BUCKET` (with
+//! `KEMLOCK_S3_ENDPOINT`) the object storage, `KEMLOCK_PUSH_RELAY` the push relay,
 //! `KEMLOCK_UPDATE_CHECK` and `KEMLOCK_WEBSITE_ICONS` the two optional requests the server can
 //! make, and the backup settings the backup destination.
 
@@ -35,12 +35,11 @@ const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// crash-looping server doesn't run it on every start.
 const FIRST_RETENTION_AFTER: Duration = Duration::from_secs(20 * 60);
 
-/// The files an erasure or the trash purge deletes: attachments of the Kemlock API (by blob id,
-/// in a folder or a bucket) and files of the Bitwarden API (by `<cipher id>/<attachment id>`, in
-/// the data folder's `attachments`).
+/// The files an erasure deletes: attachments (by blob id, in a folder or a
+/// bucket).
 #[derive(Clone)]
 pub struct ServerFiles {
-    /// Kemlock files and, under their `<cipher>/<attachment>` keys, the Bitwarden API's.
+    /// The file storage.
     blobs: ObjectBlobStore,
 }
 
@@ -71,13 +70,6 @@ impl ErasureFiles for ServerFiles {
             Ok(()) | Err(BlobError::NotFound) => Ok(()),
             Err(e) => Err(StoreError::Backend(e.to_string())),
         }
-    }
-
-    async fn delete_cipher_file(&self, key: &str) -> Result<(), StoreError> {
-        self.blobs
-            .delete_raw(key)
-            .await
-            .map_err(|e| StoreError::Backend(e.to_string()))
     }
 }
 
@@ -111,11 +103,11 @@ pub fn processing_inputs(
     ProcessingInputs {
         operator_name: lookup(env, "KEMLOCK_OPERATOR_NAME"),
         dpo_contact: lookup(env, "KEMLOCK_DPO_CONTACT"),
-        smtp_provider: lookup(env, "SMTP_HOST"),
-        identity_provider: on(env, "SSO_ENABLED")
-            .then(|| lookup(env, "SSO_AUTHORITY"))
+        smtp_provider: lookup(env, "KEMLOCK_SMTP_HOST"),
+        identity_provider: on(env, "KEMLOCK_SSO_ENABLED")
+            .then(|| lookup(env, "KEMLOCK_SSO_AUTHORITY"))
             .flatten(),
-        push_relay: on(env, "PUSH_ENABLED"),
+        push_relay: on(env, "KEMLOCK_PUSH_RELAY"),
         s3_storage: lookup(env, "KEMLOCK_S3_BUCKET").map(|bucket| {
             lookup(env, "KEMLOCK_S3_ENDPOINT").unwrap_or_else(|| format!("AWS S3 ({bucket})"))
         }),
@@ -186,7 +178,6 @@ async fn run_retention(
         store: store.clone(),
         items: store.clone(),
         approvals: store.clone(),
-        files: files.clone(),
         clock: crypto.clone(),
     }
     .execute()
@@ -262,10 +253,10 @@ mod tests {
         let i = inputs(
             &[
                 ("KEMLOCK_OPERATOR_NAME", "Example GmbH"),
-                ("SMTP_HOST", "smtp.example.org"),
-                ("SSO_ENABLED", "true"),
-                ("SSO_AUTHORITY", "https://id.example.org"),
-                ("PUSH_ENABLED", "TRUE"),
+                ("KEMLOCK_SMTP_HOST", "smtp.example.org"),
+                ("KEMLOCK_SSO_ENABLED", "true"),
+                ("KEMLOCK_SSO_AUTHORITY", "https://id.example.org"),
+                ("KEMLOCK_PUSH_RELAY", "TRUE"),
                 ("KEMLOCK_S3_BUCKET", "vault"),
                 ("KEMLOCK_UPDATE_CHECK", "1"),
             ],
@@ -286,7 +277,7 @@ mod tests {
 
     #[test]
     fn an_identity_provider_that_is_switched_off_is_not_named() {
-        let i = inputs(&[("SSO_AUTHORITY", "https://id.example.org")], None);
+        let i = inputs(&[("KEMLOCK_SSO_AUTHORITY", "https://id.example.org")], None);
         assert_eq!(i.identity_provider, None);
     }
 

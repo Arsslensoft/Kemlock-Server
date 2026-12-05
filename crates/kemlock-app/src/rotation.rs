@@ -29,8 +29,8 @@ use kemlock_domain::unlock::{
     DeviceKeyCopy, EmergencyState, GrantId, KeyProtection, MAX_WRAPPED_KEY_LEN,
 };
 use kemlock_domain::{
-    AccountMode, ChangeId, DeviceId, Email, ItemError, ItemFormat, ItemId, Owner, PasskeyId,
-    PrfWrap, Revision, SpaceId, User, UserId, WriteSignature,
+    ChangeId, DeviceId, Email, ItemError, ItemFormat, ItemId, Owner, PasskeyId, PrfWrap, Revision,
+    SpaceId, User, UserId, WriteSignature,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -228,9 +228,6 @@ pub enum RotationError {
     /// vault has replicas): another server holds wraps and ciphertext this one can't replace.
     #[error("the account's vault is federated")]
     Federated,
-    /// The account is shared with the Bitwarden apps, which hold its root key.
-    #[error("the account is shared with Bitwarden apps")]
-    CompatibleAccount,
     /// The account row changed while the rotation was made: nothing was written.
     #[error("the account changed meanwhile")]
     AccountChanged,
@@ -531,16 +528,13 @@ where
     E: Platform,
     N: Notifier,
 {
-    /// The account, if it can be rotated: it has keys and is not shared with the Bitwarden apps.
+    /// The account, if it can be rotated: it has keys.
     async fn account(&self, user: UserId) -> Result<User, RotationError> {
         let account = self
             .users
             .by_id(user)
             .await?
             .ok_or(AppError::Unauthorized)?;
-        if account.mode == AccountMode::Compatible {
-            return Err(RotationError::CompatibleAccount);
-        }
         if account.public_bundle.is_empty() || account.key_version == 0 {
             return Err(AppError::NotFound.into());
         }
@@ -869,7 +863,6 @@ mod tests {
             id: UserId::random(),
             email: kemlock_domain::Email::parse("a@b.co").expect("email"),
             name: None,
-            mode: AccountMode::KemlockOnly,
             role: Role::User,
             kdf: KdfParams::new_account([0; 16]),
             opaque_record: None,
@@ -1148,19 +1141,6 @@ mod tests {
         assert_eq!(
             check_install(&install(request()), &holdings, &staged),
             Ok(())
-        );
-    }
-
-    #[test]
-    fn an_item_that_is_not_kem1_stops_the_rotation() {
-        let a = ItemId::random();
-        let holdings = Holdings {
-            live_items: vec![(a, Revision(1), ItemFormat::Bw)],
-            ..Holdings::default()
-        };
-        assert_eq!(
-            check_install(&install(request()), &holdings, &[(a, Revision(1))]),
-            Err(RotationError::UnsupportedItems)
         );
     }
 

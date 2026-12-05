@@ -77,11 +77,6 @@ impl From<RotationError> for Problem {
                 "rotation-federated",
                 "This account's vault is federated: its keys can't be rotated while other servers hold it",
             ),
-            RotationError::CompatibleAccount => Problem::new(
-                StatusCode::FORBIDDEN,
-                "compatible-account",
-                "This account is shared with Bitwarden apps, which hold its root key",
-            ),
             RotationError::AccountChanged => conflict(
                 "account-changed",
                 "The account changed while this was being saved: nothing was written, try again",
@@ -848,7 +843,6 @@ where
     security(("dpop" = [])),
     responses(
         (status = 200, description = "What the account holds that a rotation of its root key must cover", body = PlanDto),
-        (status = 403, description = "`compatible-account`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "The account has no keys yet", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -884,7 +878,6 @@ fn doc_abandon() {}
         (status = 200, description = "The new root key is installed and every wrap of the old one is gone, in one transaction; every other session ended with the new security stamp", body = RotatedDto),
         (status = 400, description = "Something sent is malformed", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "`compatible-account`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`rotation-incomplete`, `rotation-stale-version`, `rotation-unsupported-items`, `spaces-need-rekey` or `account-changed`; nothing was written", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]

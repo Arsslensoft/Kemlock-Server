@@ -36,7 +36,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
-{{/* The Secret holding DATABASE_URL, and the key in it. */}}
+{{/* The Secret holding KEMLOCK_DATABASE_URL, and the key in it. */}}
 {{- define "kemlock.databaseSecretName" -}}
 {{- default (printf "%s-database" (include "kemlock.fullname" .)) .Values.database.existingSecret }}
 {{- end }}

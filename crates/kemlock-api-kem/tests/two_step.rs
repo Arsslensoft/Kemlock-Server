@@ -1,6 +1,6 @@
 //! The emailed-code second step through the router, in-process, with a real DPoP client and a
-//! pretend mail sender. The setups are rows written the way the move from Vaultwarden writes them
-//! (its JSON, sealed). YubiKey OTPs and Duo are gone: their routes answer 404, and a row left from
+//! pretend mail sender. The setups are rows written the way the server stores them
+//! (JSON, sealed). YubiKey OTPs and Duo are gone: their routes answer 404, and a row left from
 //! before is on but never offered at sign-in.
 
 mod common;
@@ -161,8 +161,7 @@ impl Rig {
             .await
     }
 
-    /// The account, signed in on a first device, with the method set up as the move from
-    /// Vaultwarden would have it.
+    /// The account, signed in on a first device, with the method set up as the server stores it.
     async fn account_with(&self, method: TwoFactorMethod, purpose: &str, json: &str) -> Session {
         let first = self.device();
         let session = register_and_sign_in(&first, EMAIL).await;
@@ -412,7 +411,7 @@ async fn the_emailed_code_is_offered_while_the_mailer_is_set_up() {
     let runtime = TwoStepRuntime {
         challenges: FakePasskeys::default(),
         notices: notices.clone(),
-        // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+        // No `KEMLOCK_EMAIL_2FA`: the offer follows the mailer.
         settings: TwoStepSettings {
             email_follows_mailer: true,
             email_mail: MailReady::of(&notices),
@@ -1208,7 +1207,7 @@ async fn the_authenticator_app_is_turned_off_with_a_proof() {
 // never offered.
 
 impl Rig {
-    /// A row of `method` for `user`, as the move from Vaultwarden (or an older server) left it.
+    /// A row of `method` for `user`, as an older server left it.
     async fn seed(
         &self,
         user: UserId,
@@ -1270,7 +1269,7 @@ async fn the_yubikey_and_duo_routes_are_gone() {
 async fn a_leftover_yubikey_or_duo_row_is_never_offered_at_sign_in() {
     for (method, purpose, row) in [
         (TwoFactorMethod::YubiKey, PURPOSE_YUBIKEY, LEGACY_YUBIKEY),
-        // An empty setup, as Vaultwarden kept for an account on the global Duo integration.
+        // An empty setup, as an older server kept for an account on the global Duo integration.
         (TwoFactorMethod::Duo, PURPOSE_DUO, ""),
     ] {
         // Beside an emailed code that is on, only the emailed code is listed.

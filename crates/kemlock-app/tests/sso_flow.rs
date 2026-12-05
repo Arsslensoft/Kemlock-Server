@@ -547,7 +547,6 @@ async fn only_a_browser_device_may_start_at_an_extensions_address() {
         DeviceKind::Other,
         DeviceKind::KemlockWeb,
         DeviceKind::KemlockAndroid,
-        DeviceKind::Bitwarden,
     ] {
         assert!(
             matches!(
@@ -1610,7 +1609,6 @@ async fn a_password_sign_in_of_the_same_device_is_no_longer_an_sso_session() {
                 id: Some(device),
                 name: "Pixel".to_owned(),
                 kind: DeviceKind::KemlockAndroid,
-                bitwarden_identifier: None,
             },
             JKT,
         )
@@ -1701,7 +1699,6 @@ async fn admin_account_without_2fa_is_never_auto_linked_by_email() {
         id: UserId::random(),
         email: Email::parse(admin_email).expect("email"),
         name: Some("Admin".to_owned()),
-        mode: kemlock_domain::AccountMode::KemlockOnly,
         role: Role::Admin,
         kdf: kemlock_domain::KdfParams::new_account([9u8; 16]),
         opaque_record: Some(vec![1; 32]),

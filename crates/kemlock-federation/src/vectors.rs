@@ -1222,7 +1222,6 @@ fn record_from_json(v: &Json) -> Result<ChangeRecord> {
         .collect::<Result<Vec<ChangeKey>>>()?;
     let format = match text_of(v, "format")? {
         "kem1" => ItemFormat::Kem1,
-        "bw" => ItemFormat::Bw,
         _ => return Err(FedError::Malformed("an item format")),
     };
     let write = match v.get("writer_signature") {
@@ -1313,17 +1312,6 @@ fn change_doc() -> Result<Json> {
             lineage: vec![ChangeKey { origin, seq: 7 }],
             ..live.clone()
         };
-        let bitwarden = ChangeRecord {
-            change: ChangeId {
-                origin,
-                seq: 10,
-                hlc: Hlc::from_parts(1_800_000_000_789, 1),
-            },
-            format: ItemFormat::Bw,
-            owner: Owner::Space(kemlock_domain::SpaceId(uuid::Uuid::from_bytes([0x32; 16]))),
-            lineage: Vec::new(),
-            ..live.clone()
-        };
         // A write that carries its writing account's signature too: the origin's signature covers
         // the field, and the writer's covers the statement of docs/crypto.md, "Signed item writes".
         let writer_seed: [u8; 64] = counting(0xe0);
@@ -1379,7 +1367,6 @@ fn change_doc() -> Result<Json> {
         for (name, record) in [
             ("live-item-with-lineage", &live),
             ("tombstone", &tombstone),
-            ("bitwarden-item-in-a-space-without-lineage", &bitwarden),
             ("live-item-signed-by-its-writer", &written),
             ("live-item-in-a-collection-signed-by-its-writer", &in_space),
         ] {

@@ -10,11 +10,10 @@
 use kemlock_app::devices::NewDeviceNotice;
 use kemlock_app::emergency::{EmergencyEvent, EmergencyNotice};
 use kemlock_app::notices::{
-    BwEmergencyInviteNotice, BwOrgInviteNotice, EmailChangeNotice, EmailChangeRequestedNotice,
-    EmailChangedNotice, EmailTakenNotice, EmergencyContactRekeyedNotice, InvitationNotice,
-    KeysRotatedNotice, Notice, PasswordChangedNotice, ProtectedActionNotice,
-    RecoveryCodeShownNotice, RegisterVerifyNotice, SignupVerifyNotice, TwoStepChangedNotice,
-    TwoStepCodeNotice, TwoStepRecoveredNotice,
+    EmailChangeNotice, EmailChangeRequestedNotice, EmailChangedNotice, EmailTakenNotice,
+    EmergencyContactRekeyedNotice, InvitationNotice, KeysRotatedNotice, Notice,
+    PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice, SignupVerifyNotice,
+    TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
 use kemlock_domain::unlock::EmergencyKind;
@@ -25,7 +24,7 @@ use time::{OffsetDateTime, UtcOffset};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Branding {
     pub app_name: String,
-    /// The server's public URL (`DOMAIN`), linked from the mails.
+    /// The server's public URL (`KEMLOCK_DOMAIN`), linked from the mails.
     pub domain: String,
 }
 
@@ -93,7 +92,6 @@ fn kind_label(kind: DeviceKind) -> &'static str {
         DeviceKind::KemlockBrowser => "Kemlock for browsers",
         DeviceKind::KemlockCli => "Kemlock command line",
         DeviceKind::Amethystora => "Amethystora Vault",
-        DeviceKind::Bitwarden => "a Bitwarden app",
         DeviceKind::Other => "an app",
     }
 }
@@ -585,79 +583,6 @@ fn emergency_contact_rekeyed(notice: &EmergencyContactRekeyedNotice, brand: &Bra
     )
 }
 
-/// The mail of a registration that has to prove its address first. The link is the Bitwarden web
-/// vault's `finish-signup`; its token proves the mailbox is the person's, and works for 30 minutes.
-fn register_verify(notice: &RegisterVerifyNotice, brand: &Branding) -> Rendered {
-    let email: String =
-        url::form_urlencoded::byte_serialize(notice.to.as_str().as_bytes()).collect();
-    let link = format!(
-        "{}/#/finish-signup/?token={}&email={}",
-        brand.domain.trim_end_matches('/'),
-        notice.token,
-        email
-    );
-    let body = Body::new(&[
-        "Open this link to verify this address and finish creating your account:",
-        &link,
-        "It runs out in 30 minutes. If you didn't ask for an account, ignore this mail.",
-    ]);
-    finish(
-        notice.to.as_str(),
-        format!("Verify your email for {}", brand.app_name),
-        &body,
-        brand,
-    )
-}
-
-/// The invitation of the Bitwarden API to an organization. The link carries the signed token of the
-/// invitation, which accepts nothing by itself: the person signs in to accept. It runs out in five days.
-fn bw_org_invite(notice: &BwOrgInviteNotice, brand: &Branding) -> Rendered {
-    let who = notice
-        .inviter
-        .as_deref()
-        .map(plain)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Someone".to_owned());
-    let lead = format!(
-        "{who} invited you to join the organization \"{}\" on {}.",
-        plain(&notice.organization),
-        brand.app_name
-    );
-    let body = Body::new(&[
-        &lead,
-        "Open this link and sign in to accept the invitation:",
-        &notice.link,
-        "It runs out in five days. An administrator then confirms you before you can see anything in it. If you don't know who this is from, ignore this mail.",
-    ]);
-    finish(
-        notice.to.as_str(),
-        format!("You were invited to an organization on {}", brand.app_name),
-        &body,
-        brand,
-    )
-}
-
-/// The invitation of the Bitwarden API to be an emergency contact.
-fn bw_emergency_invite(notice: &BwEmergencyInviteNotice, brand: &Branding) -> Rendered {
-    let lead = format!(
-        "{} named you as an emergency contact on {}.",
-        plain(&notice.grantor),
-        brand.app_name
-    );
-    let body = Body::new(&[
-        &lead,
-        "Open this link and sign in to accept:",
-        &notice.link,
-        "It runs out in five days. Accepting gives you nothing yet: they confirm you, and you may later ask for access, which they can refuse during the wait they chose. If you don't know who this is from, ignore this mail.",
-    ]);
-    finish(
-        notice.to.as_str(),
-        format!("You were named an emergency contact on {}", brand.app_name),
-        &body,
-        brand,
-    )
-}
-
 /// Writes a notice out as a mail.
 pub fn render(notice: &Notice, brand: &Branding) -> Rendered {
     match notice {
@@ -678,9 +603,6 @@ pub fn render(notice: &Notice, brand: &Branding) -> Rendered {
         Notice::KeysRotated(n) => keys_rotated(n, brand),
         Notice::EmergencyContactRekeyed(n) => emergency_contact_rekeyed(n, brand),
         Notice::SignupVerify(n) => signup_verify(n, brand),
-        Notice::RegisterVerify(n) => register_verify(n, brand),
-        Notice::BwOrgInvite(n) => bw_org_invite(n, brand),
-        Notice::BwEmergencyInvite(n) => bw_emergency_invite(n, brand),
     }
 }
 
@@ -1027,56 +949,6 @@ mod tests {
         assert!(r.html.contains(link), "{}", r.html);
         assert!(!r.subject.contains("tok_en"));
         assert!(!format!("{r:?}").contains("tok_en"));
-    }
-
-    #[test]
-    fn the_verification_mail_carries_the_link_with_the_address_encoded() {
-        let r = render(
-            &Notice::RegisterVerify(RegisterVerifyNotice {
-                to: Email::parse("new.tag@example.com").expect("email"),
-                token: "tok_en-123.sig".to_owned(),
-            }),
-            &Branding::new("https://vault.example.com/"),
-        );
-        assert_eq!(r.to, "new.tag@example.com");
-        assert_eq!(r.subject, "Verify your email for Kemlock");
-        let link = "https://vault.example.com/#/finish-signup/?token=tok_en-123.sig&email=new.tag%40example.com";
-        assert!(r.text.contains(link), "{}", r.text);
-        assert!(!r.subject.contains("tok_en"));
-        assert!(!format!("{r:?}").contains("tok_en"));
-    }
-
-    #[test]
-    fn the_bitwarden_invitations_carry_their_links() {
-        let link = "https://vault.example.com/#/accept-organization/?organizationId=o&token=tok.en";
-        let r = render(
-            &Notice::BwOrgInvite(BwOrgInviteNotice {
-                to: email(),
-                organization: "Family".to_owned(),
-                inviter: Some("sam@example.com".to_owned()),
-                link: link.to_owned(),
-            }),
-            &brand(),
-        );
-        assert_eq!(r.to, "ada@example.com");
-        assert!(r.text.contains(link), "{}", r.text);
-        assert!(r.text.contains("sam@example.com invited you"), "{}", r.text);
-        assert!(r.text.contains("\"Family\""));
-        assert!(!r.subject.contains("tok.en"));
-        assert!(!format!("{r:?}").contains("tok.en"));
-
-        let link = "https://vault.example.com/#/accept-emergency/?id=g&token=tok.en";
-        let r = render(
-            &Notice::BwEmergencyInvite(BwEmergencyInviteNotice {
-                to: email(),
-                grantor: "Sam".to_owned(),
-                link: link.to_owned(),
-            }),
-            &brand(),
-        );
-        assert!(r.text.contains(link), "{}", r.text);
-        assert!(r.text.contains("Sam named you as an emergency contact"));
-        assert!(!r.subject.contains("tok.en"));
     }
 
     #[test]

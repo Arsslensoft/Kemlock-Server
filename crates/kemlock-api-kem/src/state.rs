@@ -6,8 +6,8 @@ use crate::live::LiveHub;
 use crate::ratelimit::{Limiter, Proxy};
 use crate::replay::{Full, TimedSet};
 use kemlock_app::admin::{InviteGate, InviteTicket, Live};
-use kemlock_app::api_use::{ApiUseRepo, RecordApiUse, USE_GRANULARITY};
 use kemlock_app::dedup::TagStore;
+use kemlock_app::devices::{DeviceUseRepo, RecordDeviceUse, USE_GRANULARITY};
 use kemlock_app::ports::{
     DeviceRepo, EventLog, ItemStore, PasswordAuth, SecretSeal, ServerInfo, TokenRepo, TokenSigner,
     Totp, TwoFactorRepo, UserRepo,
@@ -26,7 +26,6 @@ use kemlock_app::{
     FirstRun, Platform, Prelogin, PutBatch, PutItem, Refresh, Register, Sessions, SetupCode,
     SetupState, SignIn, SyncDelta,
 };
-use kemlock_domain::api_use::ApiKind;
 use kemlock_domain::{DeviceId, Email, UserId};
 use std::net::IpAddr;
 use std::ops::Deref;
@@ -46,7 +45,7 @@ pub trait Store:
     + EventLog
     + PrivacyLog
     + ServerInfo
-    + ApiUseRepo
+    + DeviceUseRepo
     + MembershipFacts
     + SsoSettingsRepo
     + VerifiedDomainRepo
@@ -68,7 +67,7 @@ impl<T> Store for T where
         + EventLog
         + PrivacyLog
         + ServerInfo
-        + ApiUseRepo
+        + DeviceUseRepo
         + MembershipFacts
         + SsoSettingsRepo
         + VerifiedDomainRepo
@@ -98,7 +97,7 @@ pub(crate) const RESEND_WINDOW_SECS: i64 = 600;
 /// Settings of the API.
 #[derive(Clone, Debug)]
 pub struct ApiConfig {
-    /// `DOMAIN`: the address clients use, such as `https://vault.example.org`. DPoP proofs name
+    /// `KEMLOCK_DOMAIN`: the address clients use, such as `https://vault.example.org`. DPoP proofs name
     /// it in `htu`. It says nothing about the connection a request came over.
     pub domain: String,
     /// The server's version, for `/config`.
@@ -108,12 +107,12 @@ pub struct ApiConfig {
     /// Where the Corresponding Source of this exact build can be had, for `/config`: AGPL-3.0
     /// section 13 offers it to every user of the server over the network.
     pub source_url: String,
-    /// Token lifetimes, `SIGNUPS_ALLOWED` and item limits.
+    /// Token lifetimes, `KEMLOCK_SIGNUPS_ALLOWED` and item limits.
     pub auth: AuthConfig,
     /// `KEMLOCK_TRUSTED_PROXIES`: peers (addresses or blocks of them) whose forwarded header is
     /// believed.
     pub trusted_proxies: Vec<Proxy>,
-    /// `IP_HEADER`: the header naming the client behind a trusted proxy.
+    /// `KEMLOCK_IP_HEADER`: the header naming the client behind a trusted proxy.
     pub ip_header: Option<String>,
     /// `KEMLOCK_BROWSER_EXTENSION_IDS`: the ids of the Kemlock browser extensions that may take an
     /// SSO code at their own redirect address. Empty by default: any other extension gets none.
@@ -579,19 +578,20 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         }
     }
 
-    /// Notes that `device` used the Kemlock API now, for the device list. Once a minute per
+    /// Notes that `device` was used now, for the device list. Once a minute per
     /// device it reaches the store; it never fails, as the request it rides on has succeeded.
     pub(crate) async fn note_use(&self, device: DeviceId) {
-        let mut key = device.as_bytes().to_vec();
-        key.extend_from_slice(b"kemlock");
-        if matches!(self.recorded_use.insert(&key, self.now()), Ok(false)) {
+        if matches!(
+            self.recorded_use.insert(device.as_bytes(), self.now()),
+            Ok(false)
+        ) {
             return;
         }
-        RecordApiUse {
+        RecordDeviceUse {
             uses: self.store.clone(),
             clock: self.crypto.clone(),
         }
-        .execute(device, ApiKind::Kemlock)
+        .execute(device)
         .await;
     }
 

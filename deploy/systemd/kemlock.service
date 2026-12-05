@@ -5,7 +5,7 @@
 #   install -m 0644 kemlock.service /etc/systemd/system/
 #   systemctl daemon-reload && systemctl enable --now kemlock
 #
-# Settings go in /etc/kemlock/kemlock.env (Vaultwarden's names, such as DOMAIN, plus KEMLOCK_*).
+# Settings go in /etc/kemlock/kemlock.env (such as KEMLOCK_DOMAIN, plus KEMLOCK_*).
 # The first run prints a one-time setup code: journalctl -u kemlock
 
 [Unit]
@@ -19,7 +19,7 @@ Type=simple
 User=kemlock
 Group=kemlock
 EnvironmentFile=-/etc/kemlock/kemlock.env
-Environment=DATA_FOLDER=/var/lib/kemlock
+Environment=KEMLOCK_DATA_FOLDER=/var/lib/kemlock
 ExecStart=/usr/local/bin/kemlock-server
 Restart=on-failure
 RestartSec=5

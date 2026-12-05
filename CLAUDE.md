@@ -1,7 +1,6 @@
 # Kemlock Server
 
-The Rust backend and React web vault, inspired by Vaultwarden, for Kemlock, Amethystora Vault and
-Bitwarden apps. Licensed AGPL-3.0.
+The Rust backend and React web vault for Kemlock and Amethystora Vault. Licensed AGPL-3.0.
 
 The design is the "Kemlock Server: design and architecture" doc
 (https://claude.ai/artifact/2NWbdYSZaFK84mnLMWvx1Y), and its screens are on the design canvas
@@ -19,7 +18,7 @@ The Kemlock app lives in the sibling repo `../kemlock` (git@github.com:Arsslenso
     OPAQUE; aws-lc-rs natively, RustCrypto in WebAssembly;
   - adapters: `kemlock-store-sql`, `kemlock-blob`, `kemlock-identity`, `kemlock-notify`,
     `kemlock-federation`;
-  - web: `kemlock-api-kem`, `kemlock-api-bw`, `kemlock-api-fed`, `kemlock-api-admin`;
+  - web: `kemlock-api-kem`, `kemlock-api-fed`, `kemlock-api-admin`;
   - binaries: `kemlock-server`, `kemlock-cli`;
   - shared with other clients: `kemlock-client`, `kemlock-import`.
 - `web/`: the React and TypeScript web vault and admin console, built into the server binary.
@@ -27,10 +26,10 @@ The Kemlock app lives in the sibling repo `../kemlock` (git@github.com:Arsslenso
 
 ## Compatibility
 
-- The Bitwarden API answers exactly as Vaultwarden does, quirks included. Kemlock and Amethystora
-  Vault were built against Vaultwarden, and contract tests replay their traffic.
-- Formats the Kemlock app writes (vault, `KMA1` attachments, sync files, invites, the items it
-  keeps in Vaultwarden) stay byte for byte. Its fixtures are in `../kemlock/mobile/test/fixtures`.
+- Kemlock Server works with Kemlock's own apps (the Kemlock app, the browser extension, Amethystora
+  Vault) and nothing else. It speaks the Kemlock API (`/kem/v1`) only.
+- Formats the Kemlock app writes (vault, `KMA1` attachments, sync files, invites) stay byte for
+  byte. Its fixtures are in `../kemlock/mobile/test/fixtures`.
 
 ## Commits
 
@@ -41,7 +40,7 @@ chore, docs change or refactor gets its own commit; never lump unrelated work to
   `type(scope): what the change does`, in plain words, lowercase after the colon, no trailing period.
 - Types: `feat`, `fix`, `test`, `chore`, `docs`, `refactor`, `revert`.
 - The scope is the area touched: `domain`, `app`, `crypto`, `store`, `blob`, `identity`, `notify`,
-  `federation`, `api`, `bitwarden`, `admin`, `web`, `import`, `client`, `cli`, `server`, `sync`,
+  `federation`, `api`, `admin`, `web`, `import`, `client`, `cli`, `server`, `sync`,
   `sso`, `docker`, `ci`, `deps`, `docs`.
 - A test goes in its own `test(scope)` commit after the code it checks, unless it is the regression
   test of a fix, which goes in with the fix.

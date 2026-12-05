@@ -117,9 +117,9 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
 
   const nameLocked = profile.sso;
   // A new address needs the master password (the sign-in record is made again under it), which an
-  // account an identity provider owns, one shared with Bitwarden apps or one with no password lacks.
+  // account an identity provider owns or one with no password lacks.
   // Nor can a server that sends no mail: the link that confirms the address would never arrive.
-  const emailLocked = profile.sso || profile.compatible || !profile.hasPassword || !profile.mail;
+  const emailLocked = profile.sso || !profile.hasPassword || !profile.mail;
   const nameChanged = !nameLocked && name.trim() !== (profile.name ?? '');
   const emailChanged = !emailLocked && !sameEmail(email, profile.email);
   const emailInvalid = emailChanged && !isEmail(email);
@@ -133,13 +133,11 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
     !busy;
   const lockedNote: MessageId | undefined = profile.sso
     ? 'profile.locked.sso'
-    : profile.compatible
-      ? 'profile.locked.compatible'
-      : !profile.hasPassword
-        ? 'profile.locked.noPassword'
-        : !profile.mail
-          ? 'profile.locked.noMail'
-          : undefined;
+    : !profile.hasPassword
+      ? 'profile.locked.noPassword'
+      : !profile.mail
+        ? 'profile.locked.noMail'
+        : undefined;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -304,11 +302,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
         <h2 id="h-pw">{t('profile.pw.title')}</h2>
         <p className="hint">{t('profile.pw.hint')}</p>
       </div>
-      {profile.compatible ? (
-        <Notice>
-          <p>{t('profile.pw.compatible')}</p>
-        </Notice>
-      ) : !profile.hasPassword ? (
+      {!profile.hasPassword ? (
         <Notice>
           <p>{t('profile.pw.none')}</p>
         </Notice>

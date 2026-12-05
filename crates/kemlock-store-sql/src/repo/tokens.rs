@@ -73,7 +73,6 @@ impl TokenRepo for SqlStore {
             expires_at: NotSet,
             security_stamp: NotSet,
             used_at: Set(Some(utc(now))),
-            api: NotSet,
         };
         let result = refresh_tokens::Entity::update_many()
             .set(mark)
@@ -143,8 +142,8 @@ impl TokenRepo for SqlStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kemlock_app::ports::{DeviceRepo, TokenApi, UserRepo};
-    use kemlock_domain::{AccountMode, Device, DeviceKind, Email, KdfParams, Role, User, UserId};
+    use kemlock_app::ports::{DeviceRepo, UserRepo};
+    use kemlock_domain::{Device, DeviceKind, Email, KdfParams, Role, User, UserId};
     use time::macros::datetime;
 
     fn an_account() -> (User, Device) {
@@ -153,7 +152,6 @@ mod tests {
             id: UserId::random(),
             email: Email::parse("race@example.org").expect("valid"),
             name: None,
-            mode: AccountMode::KemlockOnly,
             role: Role::User,
             kdf: KdfParams::new_account([1; 16]),
             opaque_record: None,
@@ -199,7 +197,6 @@ mod tests {
             created_at: datetime!(2026-01-02 03:04:05 UTC),
             expires_at: datetime!(2026-02-02 03:04:05 UTC),
             used_at: None,
-            api: TokenApi::Kemlock,
         };
         TokenRepo::revoke_family(&store, family)
             .await

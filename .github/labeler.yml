@@ -27,7 +27,6 @@ api:
   - changed-files:
       - any-glob-to-any-file:
           - "crates/kemlock-api-*/**"
-          - "crates/kemlock-contract-tests/**"
 
 docs:
   - changed-files:
@@ -62,7 +61,6 @@ tests:
   - changed-files:
       - any-glob-to-any-file:
           - "**/tests/**"
-          - "crates/kemlock-contract-tests/**"
           - "web/e2e/**"
           - "web/e2e-sso/**"
           - "**/*.test.ts"

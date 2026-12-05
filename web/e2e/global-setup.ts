@@ -2,7 +2,7 @@
 //
 //   KEMLOCK_BIN      path to the server binary (default ../target/debug/kemlock-server)
 //   BASE_URL         use a server that is already running instead (E2E_BASE_URL works too). It must
-//                    have been started with DOMAIN set to this same address. Give E2E_SETUP_CODE too
+//                    have been started with KEMLOCK_DOMAIN set to this same address. Give E2E_SETUP_CODE too
 //                    when it is a fresh server and the setup journey is to run
 //   E2E_PORT         port for the server this starts (default 18080)
 import { type ChildProcess, spawn } from 'node:child_process';
@@ -51,7 +51,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const child: ChildProcess = spawn(binary, [], {
     env: {
       ...process.env,
-      DOMAIN: baseURL,
+      KEMLOCK_DOMAIN: baseURL,
       // The journeys sign in and step up many times a minute from one address; the per-IP
       // sign-in limit (10 a minute) is for people, not for a test run. 100 is the most the setting
       // takes: a value past it is ignored and the limit stays at 10.
@@ -59,10 +59,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       // The admin signs in with a two-step code in nearly every journey: more than an account is
       // given in 5 minutes. 30 is the most the setting takes.
       KEMLOCK_RATE_SECOND_STEP_CHALLENGES: process.env['KEMLOCK_RATE_SECOND_STEP_CHALLENGES'] ?? '30',
-      DATA_FOLDER: data,
-      ROCKET_ADDRESS: '127.0.0.1',
-      ROCKET_PORT: port,
-      LOG_LEVEL: 'info',
+      KEMLOCK_DATA_FOLDER: data,
+      KEMLOCK_ADDRESS: '127.0.0.1',
+      KEMLOCK_PORT: port,
+      KEMLOCK_LOG_LEVEL: 'info',
       NO_COLOR: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],

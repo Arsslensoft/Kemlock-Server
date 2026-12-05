@@ -43,10 +43,6 @@ beforeEach(async () => {
 });
 
 describe('the verdict on a write signature', () => {
-  it('has none for an item that is not kem1', async () => {
-    expect(await checker().verdict({ ...item(OWN), format: 'bw' })).toBeUndefined();
-  });
-
   it('is unsigned for an item that carries no signature', async () => {
     expect(await checker().verdict(item(OWN))).toBe('unsigned');
   });

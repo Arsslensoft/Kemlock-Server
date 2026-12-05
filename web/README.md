@@ -26,7 +26,7 @@ npm test             # Vitest, with a fake of the crypto worker
 npm run build        # tsc, vite build, precompress, and the 250 KiB sign-in budget check
 ```
 
-`npm run dev` needs a server: `DOMAIN=http://localhost:5173 ROCKET_PORT=8000 cargo run -p kemlock-server`.
+`npm run dev` needs a server: `KEMLOCK_DOMAIN=http://localhost:5173 KEMLOCK_PORT=8000 cargo run -p kemlock-server`.
 The server prints the setup code in its log on first run.
 
 ### The API client
@@ -52,7 +52,7 @@ npm run e2e                                      # KEMLOCK_BIN, E2E_PORT, or BAS
 ```
 
 With `BASE_URL=http://localhost:8080` the journeys use a server that is already running instead of
-starting one; it must have been started with `DOMAIN` set to that same address, and
+starting one; it must have been started with `KEMLOCK_DOMAIN` set to that same address, and
 `E2E_SETUP_CODE` is the code it printed if the setup journey is to run.
 
 The passkey journey (`e2e/a-passkey.spec.ts`) runs with the others after the numbered ones; it uses
@@ -64,7 +64,7 @@ the sign-in screen takes a different path for every email. It signs in through K
 
 ```sh
 docker compose -f ../deploy/e2e/compose.yml up -d         # Keycloak 26.4, realm "kemlock" imported
-set -a; . ../deploy/e2e/server.env; set +a                # SSO_ENABLED, SSO_AUTHORITY, SSO_CLIENT_*
+set -a; . ../deploy/e2e/server.env; set +a                # KEMLOCK_SSO_ENABLED, KEMLOCK_SSO_AUTHORITY, KEMLOCK_SSO_CLIENT_*
 npm run e2e:sso                                           # starts a server on 18081 with those
 docker compose -f ../deploy/e2e/compose.yml down -v
 ```
@@ -111,7 +111,7 @@ forms for every kind (logins, notes, one-time codes, backup codes, cards, identi
 keys, certificates and contacts), the Trash, Sends, spaces, import and export, duplicates, health,
 devices and approvals, account security (an authenticator app, passkeys, security keys,
 an emailed code, the recovery code, the Recovery Kit, emergency contacts) and the admin console (users and
-invitations, event log, settings, SSO, migration, federation).
+invitations, event log, settings, SSO, federation).
 
 The Send list marks an item Send with its item's kind and icon: each text Send's payload is opened in the page
 with its link key and only the kind is kept.
@@ -129,10 +129,10 @@ Not built, or not working yet:
   (schedule, count, recipient) are saved by the server when setup finishes (as the admin
   Settings, where push and backups also have their own cards), and checked first; a value the
   server's environment sets stays as it is. The address and the files folder are configuration,
-  not settings: `DOMAIN` is checked against sign-in proofs and `DATA_FOLDER` holds the store, so
+  not settings: `KEMLOCK_DOMAIN` is checked against sign-in proofs and `KEMLOCK_DATA_FOLDER` holds the store, so
   neither can change while the server runs. Setup only records the address, and Settings shows it
   beside the one in use and warns when they differ. The last setup screen lists both to copy into
-  the server's environment. Bitwarden's push relay (`PUSH_*`) is set in Settings, not in setup.
+  the server's environment.
 - Where each vault lives (`src/api/placement.ts`): `GET /kem/v1/placement` is served from the
   federation state. A single server answers 404 and the failover banner and storage page show
   nothing. A server is named by the host of its address, and every peer's status is `unknown`,

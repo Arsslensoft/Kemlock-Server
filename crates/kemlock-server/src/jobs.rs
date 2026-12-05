@@ -507,7 +507,7 @@ mod tests {
         use kemlock_app::notices::{BoxFuture, Notice, Outbox};
         use kemlock_app::ports::{Random, UserRepo};
         use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, EmergencyState, GrantId};
-        use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+        use kemlock_domain::{Email, KdfParams, Role, User, UserId};
         use std::sync::Mutex;
 
         #[derive(Default)]
@@ -529,7 +529,6 @@ mod tests {
             id: UserId::random(),
             email: Email::parse(email).expect("email"),
             name: None,
-            mode: AccountMode::KemlockOnly,
             role: Role::User,
             kdf: KdfParams::new_account(env.bytes::<16>()),
             opaque_record: None,

@@ -17,9 +17,9 @@
 //! A recipient proves a password with a value their client derived from it, which the server keeps
 //! only as a salted hash ([`SendPassword`]); the server never sees the password itself.
 //!
-//! A Send has two dates, as in Bitwarden: `expires_at` ends access (the link stops working, the
-//! owner still sees the Send) and `deletion_at` removes the Send. Both are optional in Bitwarden's
-//! UI; here the deletion date is required and is at most 30 days away.
+//! A Send has two dates: `expires_at` ends access (the link stops working, the
+//! owner still sees the Send) and `deletion_at` removes the Send. The deletion date is required and is at most
+//! 30 days away.
 
 use crate::attachment::BlobId;
 use crate::ids::UserId;
@@ -45,7 +45,7 @@ pub const PASSWORD_HASH_LEN: usize = 32;
 pub const PASSWORD_SALT_LEN: usize = 32;
 
 /// A Send's id. Its public face, the *access id* the link carries, is the same 16 bytes in unpadded
-/// base64url (as in Bitwarden and Vaultwarden; `kemlock-app` converts).
+/// base64url (`kemlock-app` converts).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SendId(pub Uuid);
 
@@ -79,7 +79,7 @@ impl std::str::FromStr for SendId {
     }
 }
 
-/// What a Send holds. The numbers are Bitwarden's.
+/// What a Send holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SendKind {
     Text,
@@ -87,7 +87,7 @@ pub enum SendKind {
 }
 
 impl SendKind {
-    /// Bitwarden's `type`: 0 text, 1 file.
+    /// The stored code: 0 text, 1 file.
     pub fn code(self) -> i16 {
         match self {
             SendKind::Text => 0,
@@ -125,22 +125,18 @@ pub enum SendFileFormat {
     /// `KMA1` chunked AES-256-GCM, as Kemlock's own clients write it. Storage checks the header
     /// and the length.
     Kma1,
-    /// Whatever a Bitwarden app encrypted (its own buffer format). Storage checks only the size.
-    Opaque,
 }
 
 impl SendFileFormat {
     pub fn as_str(self) -> &'static str {
         match self {
             SendFileFormat::Kma1 => "kma1",
-            SendFileFormat::Opaque => "opaque",
         }
     }
 
     pub fn parse(text: &str) -> Option<SendFileFormat> {
         match text {
             "kma1" => Some(SendFileFormat::Kma1),
-            "opaque" => Some(SendFileFormat::Opaque),
             _ => None,
         }
     }
@@ -516,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn kinds_round_trip_bitwardens_numbers_and_text() {
+    fn kinds_round_trip_their_codes_and_text() {
         for kind in [SendKind::Text, SendKind::File] {
             assert_eq!(SendKind::from_code(kind.code()), Some(kind));
             assert_eq!(SendKind::parse(kind.as_str()), Some(kind));
@@ -524,9 +520,8 @@ mod tests {
         assert_eq!(SendKind::Text.code(), 0);
         assert_eq!(SendKind::File.code(), 1);
         assert_eq!(SendKind::from_code(2), None);
-        for format in [SendFileFormat::Kma1, SendFileFormat::Opaque] {
-            assert_eq!(SendFileFormat::parse(format.as_str()), Some(format));
-        }
+        let format = SendFileFormat::Kma1;
+        assert_eq!(SendFileFormat::parse(format.as_str()), Some(format));
     }
 
     #[test]

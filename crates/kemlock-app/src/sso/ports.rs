@@ -13,7 +13,7 @@ use kemlock_domain::{SpaceId, UserId};
 use std::future::Future;
 use time::OffsetDateTime;
 
-/// The provider connection: one row, edited by the admin console or seeded from `SSO_*`.
+/// The provider connection: one row, edited by the admin console or seeded from `KEMLOCK_SSO_*`.
 pub trait SsoSettingsRepo: Send + Sync {
     fn sso_settings(&self) -> impl Future<Output = Result<Option<SsoSettings>, StoreError>> + Send;
     /// Inserts the settings, or replaces the row that is there.

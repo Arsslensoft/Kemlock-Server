@@ -23,10 +23,6 @@ url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
 
-[policy.kemlock-api-bw]
-criteria = "safe-to-deploy"
-dev-criteria = "safe-to-run"
-
 [policy.kemlock-api-fed]
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
@@ -50,11 +46,6 @@ dev-criteria = "safe-to-run"
 [policy.kemlock-cli]
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
-
-[policy.kemlock-contract-tests]
-criteria = "safe-to-run"
-dev-criteria = "safe-to-run"
-notes = "A tool that never ships."
 
 [policy.kemlock-crypto]
 criteria = "safe-to-deploy"
@@ -90,10 +81,6 @@ criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
 
 [policy.kemlock-store-sql]
-criteria = "safe-to-deploy"
-dev-criteria = "safe-to-run"
-
-[policy.kemlock-vaultwarden]
 criteria = "safe-to-deploy"
 dev-criteria = "safe-to-run"
 

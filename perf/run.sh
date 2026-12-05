@@ -65,10 +65,10 @@ now_ms() { echo $(( $(date +%s%N) / 1000000 )); }
 rss_kib() { awk '/^VmRSS:/ {print $2}' "/proc/$1/status"; }
 
 start_server() {
-  # `env`, so the optional DATABASE_URL assignment is read as one.
-  env DATA_FOLDER="$work/data" DOMAIN="$base" ROCKET_ADDRESS=127.0.0.1 ROCKET_PORT="$port" \
-    SIGNUPS_ALLOWED=true LOG_LEVEL=warn IP_HEADER="$ip_header" \
-    KEMLOCK_TRUSTED_PROXIES="127.0.0.1,::1" ${database_url:+DATABASE_URL="$database_url"} \
+  # `env`, so the optional KEMLOCK_DATABASE_URL assignment is read as one.
+  env KEMLOCK_DATA_FOLDER="$work/data" KEMLOCK_DOMAIN="$base" KEMLOCK_ADDRESS=127.0.0.1 KEMLOCK_PORT="$port" \
+    KEMLOCK_SIGNUPS_ALLOWED=true KEMLOCK_LOG_LEVEL=warn KEMLOCK_IP_HEADER="$ip_header" \
+    KEMLOCK_TRUSTED_PROXIES="127.0.0.1,::1" ${database_url:+KEMLOCK_DATABASE_URL="$database_url"} \
     "$bin/kemlock-server" > "$work/server.log" 2>&1 &
   server_pid=$!
 }

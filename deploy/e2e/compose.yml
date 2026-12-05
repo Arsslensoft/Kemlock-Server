@@ -10,7 +10,7 @@
 #
 # Keycloak answers on http://localhost:8180 both to the browser and to the server, because the
 # server runs on the host (or with --network host). KC_HOSTNAME pins the issuer to that address so
-# the ID token's `iss` is the one the server was told in SSO_AUTHORITY.
+# the ID token's `iss` is the one the server was told in KEMLOCK_SSO_AUTHORITY.
 services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8

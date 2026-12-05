@@ -4,7 +4,6 @@ import { isApiError } from '@/api/errors';
 import { createProfileApi } from '@/api/profile';
 import { signOut } from '@/app/actions';
 import { api, session } from '@/app/services';
-import { scrubAddress } from '@/features/invitations/linkParams';
 import { useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { AuthPage } from '@/ui/AuthPage';
@@ -21,6 +20,17 @@ type Outcome =
   | { status: 'invalid' }
   | { status: 'taken' }
   | { status: 'failed'; message: ReturnType<typeof describeError> };
+
+/** Takes the token out of the address bar and out of the history entry. */
+function scrubAddress(): void {
+  try {
+    const { pathname } = window.location;
+    // The state object stays: the router keeps its history index in it.
+    window.history.replaceState(window.history.state, '', pathname);
+  } catch {
+    // A frame or an old browser that refuses: the address keeps what it had.
+  }
+}
 
 /**
  * Where the link mailed to a new address lands (`/confirm-email?token=…`). The token is the proof,

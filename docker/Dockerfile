@@ -212,14 +212,14 @@ RUN set -eu; \
 FROM scratch AS base
 COPY --from=rootfs /rootfs/ /
 LABEL org.opencontainers.image.title="Kemlock Server" \
-      org.opencontainers.image.description="Self-hosted vault server for Kemlock, Amethystora Vault and Bitwarden apps" \
+      org.opencontainers.image.description="Self-hosted vault server for Kemlock and Amethystora Vault" \
       org.opencontainers.image.source="https://github.com/arsslensoft/kemlock-server" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 # The licence texts the binary and the web vault require to travel with them.
 COPY --from=notices /out/ /usr/share/doc/kemlock-server/
 # Everything the server writes is under /data (database, server.key, attachments, backups), so
-# the root filesystem can be read-only. Vaultwarden's DATA_FOLDER name is the one it reads.
-ENV DATA_FOLDER=/data
+# the root filesystem can be read-only.
+ENV KEMLOCK_DATA_FOLDER=/data
 WORKDIR /data
 VOLUME ["/data"]
 USER 65532:65532
@@ -231,8 +231,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 ENTRYPOINT ["/usr/local/bin/kemlock-server"]
 
 # ---------------------------------------------------------------------------------------------
-# `--target tools`: the image plus kemlock-cli (restore, the restore drill, import-vaultwarden,
-# migrate), for one-off runs:
+# `--target tools`: the image plus kemlock-cli (restore, the restore drill, migrate), for one-off runs:
 #   docker run --rm -v ./kemlock-data:/data --entrypoint /usr/local/bin/kemlock-cli <tools> restore ...
 # The CLI links the whole server library, so shipping it in the default image doubled its size.
 # ---------------------------------------------------------------------------------------------

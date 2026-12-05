@@ -568,10 +568,10 @@ async fn an_outside_change_is_listed_answered_and_dropped_by_an_admin() {
     let queue = |change: PendingChange| PendingExternal {
         id: Uuid::new_v4(),
         space: SpaceId(space),
-        source: ExternalSource::Bitwarden,
+        source: ExternalSource::Sso,
         queued_at: rig.app.clock.now(),
         requested_by: None,
-        via: "Bitwarden-compatible API".to_owned(),
+        via: "SSO group rule".to_owned(),
         account: ana.id,
         email: None,
         change,
@@ -596,9 +596,9 @@ async fn an_outside_change_is_listed_answered_and_dropped_by_an_admin() {
     assert_eq!(list.as_array().map(Vec::len), Some(1));
     let item = &list[0];
     assert_eq!(item["id"], add.id.to_string());
-    assert_eq!(item["source"], "bitwarden");
+    assert_eq!(item["source"], "sso");
     assert!(item["queuedAt"].is_i64());
-    assert_eq!(item["requestedBy"]["via"], "Bitwarden-compatible API");
+    assert_eq!(item["requestedBy"]["via"], "SSO group rule");
     assert_eq!(item["change"]["kind"], "add-member");
     assert_eq!(item["change"]["account"], ana.id.to_string());
     assert_eq!(item["change"]["email"], "ana@example.org");

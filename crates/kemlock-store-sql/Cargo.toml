@@ -10,12 +10,9 @@ publish.workspace = true
 [dependencies]
 kemlock-domain.workspace = true
 kemlock-app.workspace = true
-# Seals two-step secrets under server.key and hashes refresh tokens, as the Bitwarden API does.
+# Seals two-step secrets under server.key and hashes refresh tokens.
 kemlock-crypto = { workspace = true, features = ["aws-lc"] }
 kemlock-federation = { path = "../kemlock-federation" }
-# The SQL side of the move from Vaultwarden: `SqlImportSink` implements its `ImportSink`.
-# Not a workspace dependency yet: the root manifest is the merge session's to edit.
-kemlock-vaultwarden = { path = "../kemlock-vaultwarden" }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde_json.workspace = true

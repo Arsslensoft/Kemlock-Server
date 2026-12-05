@@ -132,46 +132,6 @@
         ],
         "type": "object"
       },
-      "ApiKeyDto": {
-        "description": "The key with its secret.",
-        "properties": {
-          "clientId": {
-            "type": "string"
-          },
-          "clientSecret": {
-            "description": "The secret (`client_secret`). Shown on request only.",
-            "type": "string"
-          },
-          "revisionDate": {
-            "description": "The account's revision date, RFC 3339.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "clientId",
-          "clientSecret",
-          "revisionDate"
-        ],
-        "type": "object"
-      },
-      "ApiKeyInfoDto": {
-        "description": "What an account's key looks like without its secret.",
-        "properties": {
-          "clientId": {
-            "description": "`user.<id>`: what the CLI calls `client_id`.",
-            "type": "string"
-          },
-          "set": {
-            "description": "Whether the key was made yet.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "clientId",
-          "set"
-        ],
-        "type": "object"
-      },
       "AppendRequestDto": {
         "additionalProperties": false,
         "properties": {
@@ -341,111 +301,6 @@
         },
         "required": [
           "items"
-        ],
-        "type": "object"
-      },
-      "BitwardenFinishRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "bundleSignature": {
-            "type": "string"
-          },
-          "kdf": {
-            "$ref": "#/components/schemas/KdfDto"
-          },
-          "publicBundle": {
-            "type": "string"
-          },
-          "sealedPrivateKeys": {
-            "type": "string"
-          },
-          "ticket": {
-            "type": "string"
-          },
-          "twoFactorCode": {
-            "description": "A current authenticator-app code, or the account's recovery code, for an account with a\nsecond step on.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "upload": {
-            "description": "OPAQUE's `RegistrationUpload`, base64url.",
-            "type": "string"
-          },
-          "wrappedRootKey": {
-            "description": "The root key (the Bitwarden user key) wrapped as docs/crypto.md's password wrap.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "ticket",
-          "upload",
-          "kdf",
-          "publicBundle",
-          "bundleSignature",
-          "sealedPrivateKeys",
-          "wrappedRootKey"
-        ],
-        "type": "object"
-      },
-      "BitwardenStartRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "email": {
-            "type": "string"
-          },
-          "masterPasswordHash": {
-            "description": "The text of the Bitwarden `masterPasswordHash`, as the client sends it to the Bitwarden API.",
-            "type": "string"
-          },
-          "request": {
-            "description": "OPAQUE's `RegistrationRequest`, base64url.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "email",
-          "masterPasswordHash",
-          "request"
-        ],
-        "type": "object"
-      },
-      "BitwardenStartResponse": {
-        "properties": {
-          "key": {
-            "description": "The account's Bitwarden user key wrapped under its master key (`akey`), returned only when\nno second step is required. Omitted while 2FA is active so password-only callers never\nobtain the wrapped key pre-2FA.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response": {
-            "description": "OPAQUE's `RegistrationResponse`, base64url.",
-            "type": "string"
-          },
-          "ticket": {
-            "description": "Sealed state: send it back unread with the last message. Valid for 5 minutes and for the\nDPoP key that asked.",
-            "type": "string"
-          },
-          "twoFactor": {
-            "description": "What `finish` takes as `twoFactorCode`: `\"totp\"` when the account has the authenticator app\n(its current code), and `\"recovery\"` whenever the account has any second step on (its\nrecovery code, which switches its methods off). An empty list means no code is needed. An\naccount with only an emailed code or a security key lists just `\"recovery\"`.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "userId": {
-            "description": "The account's id.",
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "userId",
-          "response",
-          "ticket",
-          "twoFactor"
         ],
         "type": "object"
       },
@@ -759,7 +614,7 @@
             ]
           },
           "domain": {
-            "description": "The address the server believes it has (`DOMAIN`); proofs are checked against it.",
+            "description": "The address the server believes it has (`KEMLOCK_DOMAIN`); proofs are checked against it.",
             "type": "string"
           },
           "features": {
@@ -1308,17 +1163,10 @@
         "type": "object"
       },
       "DeviceDto": {
-        "additionalProperties": false,
+        "description": "The device a sign-in names. A field it doesn't know is ignored, not refused: apps that are out\nin the world send fields this server no longer reads, and a sign-in must not fail on them.",
         "properties": {
-          "bitwardenDeviceIdentifier": {
-            "description": "The identifier this phone sends the Bitwarden API as `deviceIdentifier`, when it signs in\nthere too. The device then has the id the Bitwarden API makes from it, so the phone is one\ndevice on both APIs, and `id` is ignored. 1 to 256 bytes, exactly as the Bitwarden API got\nit.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "deviceType": {
-            "description": "With `kind` `\"kemlock-browser\"`: the browser, numbered as Bitwarden numbers its device\ntypes: 2 Chrome, 3 Firefox, 5 Edge. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
+            "description": "With `kind` `\"kemlock-browser\"`: the browser, by device type: 2 Chrome, 3 Firefox,\n5 Edge. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
             "format": "int32",
             "type": [
               "integer",
@@ -1334,7 +1182,7 @@
             ]
           },
           "kind": {
-            "description": "`\"kemlock-android\"`, `\"kemlock-ios\"`, `\"kemlock-web\"`, `\"kemlock-browser\"` (the browser\nextension), `\"kemlock-cli\"`, `\"amethystora\"`, `\"bitwarden\"` or `\"other\"`.",
+            "description": "`\"kemlock-android\"`, `\"kemlock-ios\"`, `\"kemlock-web\"`, `\"kemlock-browser\"` (the browser\nextension), `\"kemlock-cli\"`, `\"amethystora\"` or `\"other\"`.",
             "type": [
               "string",
               "null"
@@ -1391,22 +1239,8 @@
           "kind": {
             "type": "string"
           },
-          "lastBitwardenUseAt": {
-            "description": "The last authenticated request on the Bitwarden API; absent when there was none.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastKemlockUseAt": {
-            "description": "The last authenticated request on the Kemlock API; absent when there was none.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "lastSeenAt": {
-            "description": "The latest sign-in, refresh or use of either API.",
+            "description": "The latest sign-in, refresh or authenticated request.",
             "type": "string"
           },
           "name": {
@@ -2124,7 +1958,7 @@
         "type": "object"
       },
       "FreshProof": {
-        "description": "A fresh proof that it is the account's owner at a keyboard, not only a session. Either a code\n(the mailed one, a current code of the authenticator app, or, where the route takes it, the\nrecovery code) as a string, or the answer of a security key or passkey as\n`{ \"webauthn\": <PublicKeyCredential.toJSON()> }`, to the options at\n`POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as\n`{ \"password\": { \"loginState\": ..., \"finalization\": ... } }`, the last two messages of a fresh\nOPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password\nis how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take\nit. It is a proof only while the account has no second step on (with one on, that step or a\nmailed code proves it), and routes that ask the password beside a proof of the second step\nrefuse it as that proof.",
+        "description": "A fresh proof that it is the account's owner at a keyboard, not only a session. Either a code\n(the mailed one, a current code of the authenticator app, or, where the route takes it, the\nrecovery code) as a string, or the answer of a security key or passkey as\n`{ \"webauthn\": <PublicKeyCredential.toJSON()> }`, to the options at\n`POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as\n`{ \"password\": { \"loginState\": ..., \"finalization\": ... } }`, the last two messages of a fresh\nOPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password\nis how an account with no mail and no second step proves it. It is a proof only while the account has no second step on (with one on, that step or a\nmailed code proves it), and routes that ask the password beside a proof of the second step\nrefuse it as that proof.",
         "oneOf": [
           {
             "description": "A code, as typed.",
@@ -2481,25 +2315,6 @@
         ],
         "type": "object"
       },
-      "InviteLinkDto": {
-        "description": "The link of an invitation.",
-        "properties": {
-          "expiresAt": {
-            "description": "When the link stops working, in Unix seconds.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "link": {
-            "description": "The address to open in the web vault. Whoever opens it accepts for the invited account.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "link",
-          "expiresAt"
-        ],
-        "type": "object"
-      },
       "InviteRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2560,7 +2375,7 @@
             ]
           },
           "format": {
-            "description": "`\"kem1\"` or `\"bw\"`.",
+            "description": "`\"kem1\"`.",
             "type": "string"
           },
           "held": {
@@ -3056,7 +2871,7 @@
           },
           "minComplexity": {
             "default": null,
-            "description": "Bitwarden's complexity score, 0 to 4.",
+            "description": "The complexity score, 0 to 4.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -3253,10 +3068,6 @@
           },
           {
             "properties": {
-              "bitwardenInvitation": {
-                "description": "An invited member of a Bitwarden organization who has a Bitwarden invitation, so an owner or\nadmin can copy its link. False for a member invited through the Kemlock API alone.",
-                "type": "boolean"
-              },
               "bundleSignature": {
                 "type": "string"
               },
@@ -3288,8 +3099,7 @@
               "publicBundle",
               "bundleSignature",
               "userKeyVersion",
-              "needsReconfirmation",
-              "bitwardenInvitation"
+              "needsReconfirmation"
             ],
             "type": "object"
           }
@@ -4185,7 +3995,7 @@
         "type": "object"
       },
       "PendingDto": {
-        "description": "A change from outside Kemlock clients, kept for an Owner or Admin to sign as a record.",
+        "description": "A change a chained space can't apply without a record, kept for an Owner or Admin to sign as a record.",
         "properties": {
           "change": {
             "$ref": "#/components/schemas/PendingChangeDto"
@@ -4203,7 +4013,7 @@
             "$ref": "#/components/schemas/RequestedByDto"
           },
           "source": {
-            "description": "`bitwarden` or `sso`.",
+            "description": "`sso` (group sync at sign-in) or `admin` (a server admin's change in the admin console).",
             "type": "string"
           }
         },
@@ -4235,16 +4045,6 @@
       },
       "PlacementAppDto": {
         "properties": {
-          "address": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "localCopy": {
-            "description": "A Bitwarden-compatible app, which stays on its address.",
-            "type": "boolean"
-          },
           "name": {
             "type": "string"
           },
@@ -4261,8 +4061,7 @@
         },
         "required": [
           "name",
-          "server",
-          "localCopy"
+          "server"
         ],
         "type": "object"
       },
@@ -4862,10 +4661,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "compatible": {
-            "description": "The account is shared with the Bitwarden apps, which hold its password: it is changed there.",
-            "type": "boolean"
-          },
           "email": {
             "description": "The address the account signs in with.",
             "type": "string"
@@ -4922,7 +4717,6 @@
           "email",
           "sso",
           "hasPassword",
-          "compatible",
           "twoStep",
           "mail",
           "secretKeyVersion",
@@ -4934,7 +4728,7 @@
       },
       "ProofRequest": {
         "additionalProperties": false,
-        "description": "What proves it is the account's owner at a keyboard who turns a second step off, not only a\nsession: the one-time code mailed by `POST /kem/v1/account/two-factor/proof`, as Vaultwarden\ntakes a mailed code for the master password (`PasswordOrOtpData`).",
+        "description": "What proves it is the account's owner at a keyboard who turns a second step off, not only a\nsession: the one-time code mailed by `POST /kem/v1/account/two-factor/proof`.",
         "properties": {
           "proof": {
             "$ref": "#/components/schemas/FreshProof",
@@ -5408,7 +5202,7 @@
             ]
           },
           "via": {
-            "description": "`Bitwarden-compatible API` or `SSO group rule`.",
+            "description": "`SSO group rule` or `server admin`.",
             "type": "string"
           }
         },
@@ -5861,7 +5655,7 @@
         "type": "object"
       },
       "ServerBasicsDto": {
-        "description": "The server basics a setup screen sends. The public address is only recorded (the server's\n`DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a\nclient may send its whole form.",
+        "description": "The server basics a setup screen sends. The public address is only recorded (the server's\n`KEMLOCK_DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a\nclient may send its whole form.",
         "properties": {
           "address": {
             "description": "The public address chosen at setup; recorded for the console, not applied.",
@@ -6165,10 +5959,6 @@
       },
       "SpaceViewDto": {
         "properties": {
-          "bitwardenOrganization": {
-            "description": "Whether the space is a Bitwarden organization, so the page offers an invited member's\ninvitation link only where it applies. Always false in the answer to a create.",
-            "type": "boolean"
-          },
           "collectionKeys": {
             "description": "The collection keys sealed to the caller.",
             "items": {
@@ -6207,8 +5997,7 @@
           "collections",
           "groups",
           "grants",
-          "collectionKeys",
-          "bitwardenOrganization"
+          "collectionKeys"
         ],
         "type": "object"
       },
@@ -6861,133 +6650,6 @@
         ],
         "type": "object"
       },
-      "UpgradeModeRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "authProtocolVersion": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "bundleSignature": {
-            "type": "string"
-          },
-          "finalization": {
-            "type": "string"
-          },
-          "kdf": {
-            "$ref": "#/components/schemas/KdfDto"
-          },
-          "keyVersion": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "loginState": {
-            "type": "string"
-          },
-          "proof": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/FreshProof"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "publicBundle": {
-            "type": "string"
-          },
-          "sealedPrivateKeys": {
-            "type": "string"
-          },
-          "secretKeyVersion": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "ticket": {
-            "type": "string"
-          },
-          "upload": {
-            "type": "string"
-          },
-          "wrappedRootKey": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "loginState",
-          "finalization",
-          "upload",
-          "kdf",
-          "wrappedRootKey",
-          "publicBundle",
-          "bundleSignature",
-          "sealedPrivateKeys",
-          "keyVersion",
-          "secretKeyVersion",
-          "ticket"
-        ],
-        "type": "object"
-      },
-      "UpgradeModeResponse": {
-        "properties": {
-          "keyVersion": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "tokens": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/TokenResponse"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "keyVersion"
-        ],
-        "type": "object"
-      },
-      "UpgradeModeStartRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "authProtocolVersion": {
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "request": {
-            "description": "OPAQUE `RegistrationRequest`, base64url.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "request"
-        ],
-        "type": "object"
-      },
-      "UpgradeModeStartResponse": {
-        "properties": {
-          "response": {
-            "type": "string"
-          },
-          "ticket": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "response",
-          "ticket"
-        ],
-        "type": "object"
-      },
       "UserKeyDto": {
         "additionalProperties": false,
         "description": "`{ user, sealed }`: a key sealed to one member.",
@@ -7164,305 +6826,6 @@
         ]
       }
     },
-    "/kem/v1/account/api-key": {
-      "get": {
-        "operationId": "doc_show",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiKeyInfoDto"
-                }
-              }
-            },
-            "description": "The client id, and whether a key was made"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account has no Bitwarden record, so no key"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "api-key"
-        ]
-      },
-      "post": {
-        "operationId": "doc_reveal",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProofRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiKeyDto"
-                }
-              }
-            },
-            "description": "The key with its secret; made now when there was none"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The proof is wrong or spent"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account has no Bitwarden record, so no key"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "api-key"
-        ]
-      }
-    },
-    "/kem/v1/account/api-key/rotate": {
-      "post": {
-        "operationId": "doc_rotate",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProofRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiKeyDto"
-                }
-              }
-            },
-            "description": "A new key; the old secret no longer signs in"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The proof is wrong or spent"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account has no Bitwarden record, so no key"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "api-key"
-        ]
-      }
-    },
     "/kem/v1/account/credentials/start": {
       "post": {
         "operationId": "doc_credentials_start",
@@ -7529,7 +6892,7 @@
                 }
               }
             },
-            "description": "`sso-managed` (a new address for an identity provider's account), `compatible-account` or `no-password`"
+            "description": "`sso-managed` (a new address for an identity provider's account) or `no-password`"
           },
           "429": {
             "content": {
@@ -7690,7 +7053,7 @@
                 }
               }
             },
-            "description": "`sso-managed`, `compatible-account` or `no-password`"
+            "description": "`sso-managed` or `no-password`"
           },
           "409": {
             "content": {
@@ -7785,7 +7148,7 @@
                 }
               }
             },
-            "description": "`sso-managed`, `compatible-account` or `no-password`: the account became one that can't change its address; the ask is dropped"
+            "description": "`sso-managed` or `no-password`: the account became one that can't change its address; the ask is dropped"
           },
           "409": {
             "content": {
@@ -8893,7 +8256,7 @@
                 }
               }
             },
-            "description": "`compatible-account` or `no-password`"
+            "description": "`no-password`"
           },
           "409": {
             "content": {
@@ -8994,7 +8357,7 @@
                 }
               }
             },
-            "description": "`compatible-account` or `no-password`"
+            "description": "`no-password`"
           },
           "409": {
             "content": {
@@ -9738,16 +9101,6 @@
               }
             }
           },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "`compatible-account`"
-          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -9838,16 +9191,6 @@
               }
             },
             "description": "Wrong password, or not signed in"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "`compatible-account`"
           },
           "409": {
             "content": {
@@ -11327,210 +10670,6 @@
         ]
       }
     },
-    "/kem/v1/account/upgrade-mode": {
-      "post": {
-        "operationId": "doc_upgrade_finish",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpgradeModeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UpgradeModeResponse"
-                }
-              }
-            },
-            "description": "Account upgraded to KemlockOnly with rotated root key and 2SKD enrolled"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Malformed bundle, KDF, wrap, ticket, or missing 2FA proof"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "`already-kemlock-only` or `account-changed`"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "account"
-        ]
-      }
-    },
-    "/kem/v1/account/upgrade-mode/start": {
-      "post": {
-        "operationId": "doc_upgrade_start",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpgradeModeStartRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UpgradeModeStartResponse"
-                }
-              }
-            },
-            "description": "OPAQUE registration response and sealed ticket for upgrading Compatible -> KemlockOnly"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "`already-kemlock-only`: the account is already Kemlock-only"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "account"
-        ]
-      }
-    },
     "/kem/v1/accounts/confirm-email": {
       "get": {
         "operationId": "doc_confirm_email_page",
@@ -11928,189 +11067,6 @@
         ],
         "tags": [
           "items"
-        ]
-      }
-    },
-    "/kem/v1/auth/bitwarden/finish": {
-      "post": {
-        "operationId": "doc_bitwarden_finish",
-        "parameters": [
-          {
-            "description": "A DPoP proof signed by the same key as `start`",
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BitwardenFinishRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "OPAQUE is enrolled and the keys are stored; sign in through `/auth/opaque/start`"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The ticket expired, or a key blob is malformed"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Another DPoP key than `start`'s, or a wrong or missing second-step code"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account's only second step is a security key: sign in to the web vault first"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account has enrolled OPAQUE already"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "tags": [
-          "auth"
-        ]
-      }
-    },
-    "/kem/v1/auth/bitwarden/start": {
-      "post": {
-        "operationId": "doc_bitwarden_start",
-        "parameters": [
-          {
-            "description": "A DPoP proof (RFC 9449) signed by the device key",
-            "in": "header",
-            "name": "DPoP",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BitwardenStartRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BitwardenStartResponse"
-                }
-              }
-            },
-            "description": "The hash is right: OPAQUE's registration response, a ticket, and the account's id and wrapped Bitwarden user key"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Unknown email, not a Compatible account, or a wrong hash"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The account has enrolled OPAQUE already"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "tags": [
-          "auth"
         ]
       }
     },
@@ -14087,7 +13043,7 @@
                 }
               }
             },
-            "description": "The account's devices, each with its last use of the Kemlock API and of the Bitwarden API. A device that only ever used the Bitwarden API is listed with `lastBitwardenUseAt` and no `lastKemlockUseAt`"
+            "description": "The account's devices, most recently seen first"
           },
           "401": {
             "content": {
@@ -19620,7 +18576,7 @@
                 }
               }
             },
-            "description": "The space as its member sees it. `bitwardenOrganization` says whether it is a Bitwarden organization, so the page offers an invited member's invitation link (`.../members/{user}/invite-link`) only there"
+            "description": "The space as its member sees it"
           },
           "401": {
             "content": {
@@ -19909,7 +18865,7 @@
                 }
               }
             },
-            "description": "Outside changes (Bitwarden-compatible API, SSO group rules) queued for the space's admins to sign"
+            "description": "Outside changes (SSO group rules) queued for the space's admins to sign"
           },
           "401": {
             "content": {
@@ -21557,7 +20513,7 @@
                 }
               }
             },
-            "description": "The members the caller's role may see. `bitwardenInvitation` is true for an invited member of a Bitwarden organization who has a Bitwarden invitation, whose link `.../members/{user}/invite-link` can be copied"
+            "description": "The members the caller's role may see"
           },
           "401": {
             "content": {
@@ -21988,133 +20944,6 @@
           },
           "423": {
             "description": "The space waits for its keys to be replaced"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "Something went wrong on the server"
-          }
-        },
-        "security": [
-          {
-            "dpop": []
-          }
-        ],
-        "tags": [
-          "spaces"
-        ]
-      }
-    },
-    "/kem/v1/spaces/{id}/members/{user}/invite-link": {
-      "get": {
-        "operationId": "doc_invite_link",
-        "parameters": [
-          {
-            "description": "The space's UUID: a Bitwarden organization",
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The invited member: an account id",
-            "in": "path",
-            "name": "user",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InviteLinkDto"
-                }
-              }
-            },
-            "description": "The link that accepts the member's invitation, for a server that can't mail it. Whoever opens it accepts for that account, so the answer is `Cache-Control: no-store`"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
-            "headers": {
-              "DPoP-Nonce": {
-                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "WWW-Authenticate": {
-                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "The caller isn't a confirmed Owner or Admin of the organization, or is an Admin asking for the invitation of a Manager, Admin or Owner"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "No such space or member, the space isn't a Bitwarden organization, or the caller isn't in it"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDoc"
-                }
-              }
-            },
-            "description": "not-invited: the member has accepted already"
           },
           "429": {
             "content": {

@@ -18,7 +18,7 @@ use kemlock_domain::UserId;
 /// two admins erasing each other cannot both pass it; [`EraseAccount`] turns it into a refusal.
 pub const LAST_ADMIN: &str = "the last admin cannot be erased";
 
-pub use erase::{EraseAccount, Erasure, ErasureReport, OwnErasure, Reauthenticate};
+pub use erase::{EraseAccount, Erasure, ErasureReport, Reauthenticate};
 pub use export::{AccountExport, EXPORT_FORMAT, ExportAccount};
 pub use grace::ensure_not_pending;
 pub use incident::{
@@ -26,8 +26,7 @@ pub use incident::{
 };
 pub use ports::{
     AccountData, AccountEraser, ErasedRows, ErasureFiles, NewSignIn, NoSends, PrivacyLog,
-    PrivacySettings, ProcessingInputs, ProcessingSource, PurgedTrash, RetentionStore, SendEraser,
-    TwoFactorInfo,
+    PrivacySettings, ProcessingInputs, ProcessingSource, RetentionStore, SendEraser, TwoFactorInfo,
 };
 pub use processing::{
     ExportProcessingSummary, ProcessingSummary, SUMMARY_FORMAT, render_processing_summary,

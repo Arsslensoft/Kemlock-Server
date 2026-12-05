@@ -10,8 +10,8 @@ mod common;
 use common::{device, external, file, file_url, memory, unique_email, user};
 use kemlock_app::FirstAdminRepo;
 use kemlock_app::ports::{
-    DeviceRepo, Event, EventLog, RefreshToken, ServerInfo, StoreError, TokenApi, TokenRepo,
-    TwoFactor, TwoFactorMethod, TwoFactorRepo, UserRepo,
+    DeviceRepo, Event, EventLog, RefreshToken, ServerInfo, StoreError, TokenRepo, TwoFactor,
+    TwoFactorMethod, TwoFactorRepo, UserRepo,
 };
 use kemlock_app::second_step_guard::{Reservation, SecondStepGuard};
 use kemlock_domain::{DeviceId, DeviceKind, Role, UserId};
@@ -277,7 +277,6 @@ fn refresh_token(user: &UserId, device: &DeviceId, n: u8) -> RefreshToken {
         created_at: datetime!(2026-01-02 03:04:05 UTC),
         expires_at: datetime!(2026-02-02 03:04:05 UTC),
         used_at: None,
-        api: TokenApi::Kemlock,
     }
 }
 
@@ -461,59 +460,6 @@ async fn two_factor(store: &SqlStore) {
     assert_eq!(
         TwoFactorRepo::put(store, &orphan).await,
         Err(StoreError::NotFound)
-    );
-}
-
-async fn two_step_version_moves_when_a_method_is_turned_on_or_off(store: &SqlStore) {
-    let owner = user(&unique_email("2fa-version"));
-    UserRepo::insert(store, &owner).await.expect("insert user");
-    let version = || TwoFactorRepo::two_step_version(store, owner.id);
-    assert_eq!(version().await, Ok(0), "no row is version 0");
-
-    let totp = TwoFactor {
-        user: owner.id,
-        method: TwoFactorMethod::Totp,
-        sealed_secret: vec![1; 48],
-        enabled: false,
-        created_at: datetime!(2026-01-02 03:04:05 UTC),
-    };
-    // A new method moves it, and turning it on moves it again.
-    TwoFactorRepo::put(store, &totp).await.expect("put");
-    assert_eq!(version().await, Ok(1));
-    let on = TwoFactor {
-        enabled: true,
-        ..totp.clone()
-    };
-    TwoFactorRepo::put(store, &on).await.expect("put");
-    assert_eq!(version().await, Ok(2));
-
-    // Changing what a method stores (an emailed code, a new secret) doesn't.
-    let state = TwoFactor {
-        sealed_secret: vec![9; 48],
-        ..on.clone()
-    };
-    TwoFactorRepo::put(store, &state).await.expect("put");
-    assert!(
-        TwoFactorRepo::accept_totp_step(store, owner.id, 5)
-            .await
-            .expect("step")
-    );
-    assert_eq!(version().await, Ok(2));
-
-    // Taking one off does; taking off what isn't there doesn't.
-    TwoFactorRepo::remove(store, owner.id, TwoFactorMethod::Totp)
-        .await
-        .expect("remove");
-    assert_eq!(version().await, Ok(3));
-    TwoFactorRepo::remove(store, owner.id, TwoFactorMethod::Totp)
-        .await
-        .expect("remove");
-    assert_eq!(version().await, Ok(3));
-
-    // It is the account's own.
-    assert_eq!(
-        TwoFactorRepo::two_step_version(store, UserId::random()).await,
-        Ok(0)
     );
 }
 
@@ -757,7 +703,6 @@ async fn run_all(store: &SqlStore) {
     devices(store).await;
     tokens(store).await;
     two_factor(store).await;
-    two_step_version_moves_when_a_method_is_turned_on_or_off(store).await;
     second_step_attempts_are_reserved_atomically_and_kept(store).await;
     step_up_attempts_are_counted_apart_from_the_sign_in_second_step(store).await;
     events(store).await;

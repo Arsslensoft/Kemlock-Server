@@ -51,8 +51,8 @@ pinned, only when it is set explicitly).
   `.github/workflows/release.yml` publishes.
 - `kemlock-server` and `kemlock-cli` in `/opt/kemlock-server/bin`, run by the system user
   `kemlock`. The data (SQLite file, `server.key`) is in `/opt/kemlock-server/data`.
-- `/opt/kemlock-server/.env`, with Vaultwarden's setting names: `DOMAIN`, `DATA_FOLDER`,
-  `ROCKET_ADDRESS` (`127.0.0.1`), `ROCKET_PORT` (`8080`), `IP_HEADER` and
+- `/opt/kemlock-server/.env`, with the setting names `KEMLOCK_DOMAIN`, `KEMLOCK_DATA_FOLDER`,
+  `KEMLOCK_ADDRESS` (`127.0.0.1`), `KEMLOCK_PORT` (`8080`), `KEMLOCK_IP_HEADER` and
   `KEMLOCK_TRUSTED_PROXIES`. The other settings are in `docs/self-hosting.md`.
 - A hardened systemd unit (`kemlock-server.service`) on Debian, an OpenRC service on Alpine.
 - Caddy from the distribution's packages, as the HTTPS front on port **8443**.
@@ -77,14 +77,13 @@ An install, and every update run inside the container, need HTTPS (port 443) out
 ## HTTPS
 
 Kemlock Server speaks plain HTTP, and its first-run setup works only over HTTPS or from localhost.
-It has no native TLS (`ROCKET_TLS` is ignored), so Caddy listens on `https://<container-ip>:8443`
-with `tls internal` (a certificate from Caddy's own local CA, as Vaultwarden's script uses a
-snakeoil one) and proxies to `127.0.0.1:8080`. WebSocket upgrades pass through. The server listens
+It has no native TLS, so Caddy listens on `https://<container-ip>:8443`
+with `tls internal` (a certificate from Caddy's own local CA) and proxies to `127.0.0.1:8080`. WebSocket upgrades pass through. The server listens
 on loopback only. The browser warns once about the certificate; to trust it, import Caddy's root
 certificate, `/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt`, on your devices.
 
-The install script sets `DOMAIN=https://<container-ip>:8443`. Sign-in proofs are checked against
-`DOMAIN`, so it has to be the address clients use.
+The install script sets `KEMLOCK_DOMAIN=https://<container-ip>:8443`. Sign-in proofs are checked against
+`KEMLOCK_DOMAIN`, so it has to be the address clients use.
 
 ### For production
 
@@ -92,14 +91,14 @@ Use a name and a certificate that clients trust:
 
 1. Put a reverse proxy with a real certificate in front (Caddy, Traefik, nginx, Nginx Proxy
    Manager; the configs are in `deploy/proxy/`) and point it at `<container-ip>:8080`. For that,
-   set `ROCKET_ADDRESS=0.0.0.0` in `.env`, and set `KEMLOCK_TRUSTED_PROXIES` to the proxy's address,
+   set `KEMLOCK_ADDRESS=0.0.0.0` in `.env`, and set `KEMLOCK_TRUSTED_PROXIES` to the proxy's address,
    or every client looks like the proxy.
-2. Set `DOMAIN=https://vault.example.com` in `/opt/kemlock-server/.env`.
+2. Set `KEMLOCK_DOMAIN=https://vault.example.com` in `/opt/kemlock-server/.env`.
 3. `systemctl restart kemlock-server` (Alpine: `rc-service kemlock-server restart`).
 
 Or edit `/etc/caddy/Caddyfile` to your host name, and Caddy gets a Let's Encrypt certificate itself
-if the container is reachable on ports 80 and 443. Then set `DOMAIN` to match and restart both
-services. If the container's address changes (DHCP), do the same for the IP in `DOMAIN` and in the
+if the container is reachable on ports 80 and 443. Then set `KEMLOCK_DOMAIN` to match and restart both
+services. If the container's address changes (DHCP), do the same for the IP in `KEMLOCK_DOMAIN` and in the
 Caddyfile, or reserve an address for it.
 
 ## The setup code

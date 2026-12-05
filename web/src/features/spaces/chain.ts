@@ -3,8 +3,7 @@
 // asks the person to compare the fingerprint first contact needs, and says how far a space can be
 // trusted:
 //
-//  - `unchained`: the server serves no chain, as for a space made before chains or through the
-//    Bitwarden routes. Its roster is only as good as what `verify.ts` can check.
+//  - `unchained`: the server serves no chain, as for a space made before chains. Its roster is only as good as what `verify.ts` can check.
 //  - `verified`: the chain verified, and first contact is done (the anchor is kept, or this
 //    account's own key made the chain). Members, roles, grants, key versions and keys come from
 //    the chain.

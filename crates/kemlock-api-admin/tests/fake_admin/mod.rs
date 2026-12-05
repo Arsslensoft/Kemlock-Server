@@ -124,7 +124,6 @@ impl FakeAdmin {
             email: user.email.as_str().to_owned(),
             name: user.name.clone(),
             role: user.role,
-            mode: user.mode,
             created_at: user.created_at,
             disabled_at: disabled,
             devices: u32::try_from(devices.len()).unwrap_or(u32::MAX),

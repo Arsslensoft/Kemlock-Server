@@ -1,6 +1,6 @@
 {
   "about.title": "About Kemlock Server",
-  "about.lede": "A self-hosted vault server for Kemlock, Amethystora Vault and Bitwarden apps.",
+  "about.lede": "A self-hosted vault server for Kemlock and Amethystora Vault.",
   "about.version": "Version",
   "about.commit": "Commit",
   "about.licence": "Licence",
@@ -15,7 +15,6 @@
   "about.documents": "Documents",
   "about.thirdParty": "Third-party notices",
   "about.notices": "Notices",
-  "about.notAffiliated": "Not affiliated with Bitwarden Inc. or Vaultwarden. Bitwarden is a trademark of Bitwarden Inc.",
   "about.loading": "Reading what this server says about itself",
   "about.link": "About",
   "about.nav": "About this server",

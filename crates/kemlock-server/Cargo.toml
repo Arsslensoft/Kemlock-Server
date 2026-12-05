@@ -30,7 +30,6 @@ axum.workspace = true
 hyper = { version = "1.12.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio", "http1", "server-auto"] }
 kemlock-api-admin = { path = "../kemlock-api-admin" }
-kemlock-api-bw = { path = "../kemlock-api-bw" }
 kemlock-api-fed = { path = "../kemlock-api-fed" }
 kemlock-api-kem.workspace = true
 kemlock-app.workspace = true
@@ -42,7 +41,6 @@ kemlock-identity = { path = "../kemlock-identity" }
 kemlock-federation = { path = "../kemlock-federation" }
 kemlock-notify = { path = "../kemlock-notify" }
 kemlock-store-sql.workspace = true
-kemlock-vaultwarden = { path = "../kemlock-vaultwarden" }
 # `include-exclude`: only the compressed copies of the web vault's text assets are embedded (web.rs).
 rust-embed = { version = "8.14.0", optional = true, features = ["include-exclude"] }
 # Unpacks a text asset's gzip copy for a client that takes no encoding (web.rs); both are already in
@@ -65,9 +63,6 @@ uuid.workspace = true
 [dev-dependencies]
 age = "0.11.2"
 kemlock-domain.workspace = true
-# The Vaultwarden fixture builder of kemlock-vaultwarden's tests (a SQLite database made by
-# running Vaultwarden's migrations) is shared with the migration test.
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 
 [lints]
 workspace = true

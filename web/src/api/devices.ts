@@ -76,12 +76,8 @@ export interface DeviceEntryDto {
   name: string;
   kind: DeviceKind;
   createdAt: string;
-  /** The latest sign-in, refresh or use of either API. */
+  /** The latest sign-in, refresh or use. */
   lastSeenAt: string;
-  /** The last authenticated request on the Kemlock API; absent when there was none. */
-  lastKemlockUseAt?: string | null;
-  /** The last authenticated request on the Bitwarden API; absent when there was none. */
-  lastBitwardenUseAt?: string | null;
   /** Whether this is the device that asked. */
   current: boolean;
   /** Whether the device keeps a trusted-device copy of the root key on the server. */

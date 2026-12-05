@@ -593,7 +593,7 @@ async fn a_broken_upload_can_be_sent_again() {
 }
 
 #[tokio::test]
-async fn a_kma1_send_refuses_other_bytes_and_an_opaque_one_takes_them() {
+async fn a_kma1_send_refuses_other_bytes() {
     let s = Sends::new();
     let sam = s.user("sam@example.org").await;
     let kma1 = s.make(&sam, s.file(100, SendFileFormat::Kma1)).await;
@@ -603,14 +603,6 @@ async fn a_kma1_send_refuses_other_bytes_and_an_opaque_one_takes_them() {
         .execute(&sam, kma1.id, 100, &mut VecBody::new(&other, 25))
         .await;
     assert!(matches!(refused.err(), Some(SendsError::NotKma1(_))));
-
-    let opaque = s.make(&sam, s.file(100, SendFileFormat::Opaque)).await;
-    s.upload()
-        .execute(&sam, opaque.id, 100, &mut VecBody::new(&other, 25))
-        .await
-        .expect("opaque bytes are taken as they are");
-    let blob = opaque.file.expect("a file").blob;
-    assert_eq!(s.blobs.get(blob), Some(other));
 }
 
 #[tokio::test]
@@ -1111,7 +1103,7 @@ async fn the_file_send_quota_counts_the_accounts_files_and_zero_is_off() {
     let sam = s.user("sam@example.org").await;
     let make = |s: &Sends, size: u64| {
         let create = s.create();
-        let send = s.file(size, SendFileFormat::Opaque);
+        let send = s.file(size, SendFileFormat::Kma1);
         let who = sam;
         async move {
             create
@@ -1154,10 +1146,11 @@ async fn a_quota_lowered_after_the_send_was_made_is_held_to_when_the_bytes_arriv
     let mut s = Sends::new();
     let sam = s.user("sam@example.org").await;
     s.config.quota = Some(10_000);
-    let send = s.make(&sam, s.file(5_000, SendFileFormat::Opaque)).await;
+    let send = s.make(&sam, s.file(5_000, SendFileFormat::Kma1)).await;
 
     s.config.quota = Some(4_000);
-    let bytes = vec![7u8; 5_000];
+    let mut bytes = vec![7u8; 5_000];
+    bytes[..4].copy_from_slice(b"KMA1");
     let refused = s
         .upload()
         .execute(&sam, send.id, 5_000, &mut VecBody::new(&bytes, 100))

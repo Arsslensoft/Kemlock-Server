@@ -368,16 +368,16 @@ pub(crate) struct PendingChangeDto {
 pub(crate) struct RequestedByDto {
     account: Option<Uuid>,
     email: Option<String>,
-    /// `Bitwarden-compatible API` or `SSO group rule`.
+    /// `SSO group rule` or `server admin`.
     via: String,
 }
 
-/// A change from outside Kemlock clients, kept for an Owner or Admin to sign as a record.
+/// A change a chained space can't apply without a record, kept for an Owner or Admin to sign as a record.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingDto {
     id: Uuid,
-    /// `bitwarden` or `sso`.
+    /// `sso` (group sync at sign-in) or `admin` (a server admin's change in the admin console).
     source: &'static str,
     /// Unix seconds.
     queued_at: i64,
@@ -977,7 +977,7 @@ fn doc_get_seals() {}
     security(("dpop" = [])),
     params(("id" = String, Path, description = "The space's UUID")),
     responses(
-        (status = 200, description = "Outside changes (Bitwarden-compatible API, SSO group rules) queued for the space's admins to sign", body = Vec<PendingDto>),
+        (status = 200, description = "Outside changes (SSO group rules) queued for the space's admins to sign", body = Vec<PendingDto>),
         (status = 403, description = "The caller is not an owner or admin"),
     )
 )]

@@ -64,8 +64,7 @@ inputs.
 
 ## Account keys
 
-- **Root key**: 64 random bytes, shaped like Bitwarden's user key so one account has one root
-  whichever API it uses. On a Compatible account it is the Bitwarden user key.
+- **Root key**: 64 random bytes, the one key an account's other keys come from.
 - **Kemlock user key**: `HKDF(ikm = root, salt = absent, info = "kemlock/v1/user", L = 32)`.
 - **Child keys** of the user key (or of a space key), each with its own label:
   `HKDF(ikm = user key, salt = absent, info = label, L = 32)`.
@@ -83,7 +82,7 @@ form. New accounts use `m = 65536` KiB, `t = 3`, `p = 4` and a random 16-byte sa
 server and returned before sign-in. The server answers unknown emails with settings and a salt
 derived from the email under a server secret, so they look like real accounts.
 
-### The password wrap of the root key (Kemlock-only accounts)
+### The password wrap of the root key
 
 ```
 wrap key = HKDF(ikm = master key ‖ OPAQUE export key, salt = absent,
@@ -134,7 +133,7 @@ address over.
 
 | Route | |
 |---|---|
-| `GET /kem/v1/account/profile` | `{userId, email, name, sso, hasPassword, compatible, pendingEmail, twoStep}`: `sso` is true when an identity provider is linked, `compatible` when the account is shared with Bitwarden apps, `pendingEmail` while a link can still be opened, `twoStep` when the account has a second step on. |
+| `GET /kem/v1/account/profile` | `{userId, email, name, sso, hasPassword, pendingEmail, twoStep}`: `sso` is true when an identity provider is linked, `pendingEmail` while a link can still be opened, `twoStep` when the account has a second step on. |
 | `PATCH /kem/v1/account/profile` | `{name}`: trimmed, blank clears it, at most 100 characters and no control characters. Answers the profile. `403 sso-managed` for an identity provider's account. Event `account.name_changed`. |
 | `POST /kem/v1/account/credentials/start` | `{request, email?}`: OPAQUE's `RegistrationResponse` for the account's own address, or for `email`, which must be well formed and not the account's own (`400`). Answers `{response, ticket}`, and answers the same for an address another account has (see "No account enumeration"). |
 | `PUT /kem/v1/account/password` | `{loginState, finalization, upload, kdf, wrappedRootKey, ticket, proof?, signOutOthers?}`: replaces the OPAQUE record, the KDF settings and the wrap in one conditional write. `200 {tokens}`: new tokens for the device that asked unless `signOutOthers` was false, else `null`. `409 account-changed` when the account was written meanwhile. Event `account.password_changed`. |
@@ -179,7 +178,7 @@ change that did not happen.
 **The address changes only when the link is opened.** Asking keeps one pending change per account (a
 new ask replaces the old one, whose link stops working): the new address, the new record, settings
 and wrap, and the SHA-256 of the link's token, which is 32 random bytes as base64url and is never
-stored. The mail to the new address carries `<DOMAIN>/confirm-email?token=<token>`, good once and for
+stored. The mail to the new address carries `<KEMLOCK_DOMAIN>/confirm-email?token=<token>`, good once and for
 24 hours; the mail to the old address says a change was asked for, names the new address and carries
 no link. The server must be able to send mail (`409 mail-off` otherwise), and a mail that cannot be
 sent leaves nothing pending (`502 mail-failed`). Three asks an hour per account are accepted, counted
@@ -188,7 +187,7 @@ whether the address is free or not, on top of the limits every password check ha
 
 Opening the link looks at the account again, as it is now. An account that has been disabled or is
 being deleted gets `400 email-change-invalid`, as an unknown token does. One that has since been linked
-to an identity provider, shared with the Bitwarden apps or left with no password gets the refusal the
+to an identity provider or left with no password gets the refusal the
 ask would have had (`403`), and its pending change is dropped, since it can never be applied; so does
 an address another account has taken meanwhile (`409 email-taken`). Otherwise one conditional write
 replaces the account's address, record, settings and wrap with the pending ones, gives it a **new
@@ -220,9 +219,6 @@ Who may change what:
 
 - An account an identity provider owns (an SSO identity is linked) cannot change its name or its
   address: `403 sso-managed`. It may change its master password, if it has one.
-- An account shared with the Bitwarden apps (`compatible`) holds its password hash and key in the
-  Bitwarden account record, so this API leaves them alone: `403 compatible-account`. Its master
-  password is changed through the Bitwarden API, with a Bitwarden app or the Bitwarden CLI (below).
 - An account with no master password (single sign-on made it) has none to change, and a new address
   needs one: `403 no-password`. Adding a password to such an account is a separate change.
 
@@ -232,41 +228,6 @@ ticket, or a login state that was used or has run out; `401 unauthorized` for a 
 disabled or being deleted (never which); `409 email-taken` when someone took the address between the
 ask and the link (the ask is then dropped); `409 account-changed` for a write that lost a race with
 another write of the account; `429 rate-limited` for the fourth ask in an hour.
-
-**A Compatible account's master password.** The Bitwarden API has Vaultwarden's
-`POST /api/accounts/password` (`masterPasswordHash`, `newMasterPasswordHash`, `masterPasswordHint`,
-`key`). It checks the old hash, hashes the new one with the server's PBKDF2 as registration does,
-and stores the hash, the hint and `key`, the user key wrapped under the new master key. The user
-key is the root key and does not change, so nothing in the vault is re-encrypted. The security stamp
-moves, which ends every session of the account on both APIs: the refresh tokens of every device
-are revoked, the other Bitwarden apps' live connections are told to sign out (the device that asked
-is not pushed to, as in Vaultwarden, but its token goes stale with the stamp like the rest, and
-Bitwarden clients sign out after a password change), and the Kemlock app's tokens stop working with
-the stamp. An account that
-also enrolled OPAQUE (`POST /kem/v1/auth/bitwarden/start` and `finish`) holds a record that still
-proves the old password, and a wrap of the root key under it; both are dropped in the same write,
-so the old password signs in nowhere. The keys the account published (bundle, signature, sealed
-private keys, key version) stay: they are sealed under the root key. The Kemlock app signs in again
-with the new Bitwarden hash and enrols again; that enrolment takes a record, KDF settings and wrap
-and keeps the keys the account has, and asks for the second step's code (or the recovery code)
-when one is on, as the first enrolment does. `POST /api/accounts/kdf` keeps the password, so it
-leaves the OPAQUE record as it is. The password change is in the event log as
-`account.password_changed`, and as Vaultwarden's `UserChangedPassword` for the clients. Not served:
-`POST /api/accounts/key-management/rotate-user-account-keys` and `POST /api/accounts/keys`, which
-rotate the user key itself (rotation is Kemlock's own operation, above, and refused for these accounts).
-
-**Second steps on a Compatible account.** A second step is changed only by someone who holds more
-than a session and the password. The Bitwarden API's two-step routes take the master password hash
-alone, as Vaultwarden's do, and the Kemlock API takes the recovery code as a fresh proof, so for an
-account that has a second step on and a Kemlock enrolment (an OPAQUE record, or the keys one
-published) the routes that read the recovery code or a method's key, or turn a method on or off
-(`get-recover`, `get-authenticator`, `get-email`, `send-email`, `get-webauthn`,
-`get-webauthn-challenge` and the `PUT`, `POST` and `DELETE` of `authenticator`, `email` and
-`webauthn`), refuse with the Vaultwarden-shaped error "Manage two-step login from the Kemlock web
-vault" before the password is looked at. Signing in with a second step, and listing the methods, are
-as before. An account that never enrolled with the Kemlock API, or one with no second step on, keeps
-Vaultwarden's behaviour exactly. Reading the recovery code through the Bitwarden API is in the event
-log as `account.recovery_code_shown`, as the Kemlock API's read is.
 
 ### The account's private keys
 
@@ -345,7 +306,7 @@ security key or passkey as `{"webauthn": ...}`, to the options of
 `POST /kem/v1/account/two-factor/proof/webauthn/options`; the challenge is single use and lasts two minutes;
 or the master password as `{"password": {"loginState": ..., "finalization": ...}}`, the last two
 messages of a fresh OPAQUE login, which is how an account on a server with no mail and with no
-second step proves it, as Bitwarden and Vaultwarden take the master password; with a second step
+second step proves it; with a second step
 on it is refused, so a session and a password alone can't take a step off):
 
 | Route | |
@@ -405,9 +366,7 @@ at the next key version and moves everything `R` protected under it, so a copy o
 what existed before the rotation.
 
 The root key is the account's own, so a rotation is the person's own act, from a device that has
-the root key open. It cannot be made for an account shared with the Bitwarden apps (`compatible`:
-the root key is the Bitwarden user key, which those apps hold: `403 compatible-account`), nor for
-one that has no keys yet (`404`).
+the root key open. It cannot be made for an account that has no keys yet (`404`).
 
 **What changes.** With `N` the account's key version, a rotation installs `N′ = N + 1` (the
 version after `N`, at most `2^32 - 1`; nothing else is accepted):
@@ -527,7 +486,7 @@ fails any check writes nothing and answers `409 rotation-incomplete` (what chang
 read it) or `400 invalid-request` (what is malformed), and one that loses a race answers
 `409 account-changed`:
 
-1. The account is not `compatible`, is not federated (it is not a copy made by a replica, and its
+1. The account is not federated (it is not a copy made by a replica, and its
    personal vault has no replicas: `409 rotation-federated`, a limitation: another server holds
    copies of the wraps and of the items that a rotation here cannot replace), has keys, and
    `fromVersion` is its `key_version` and `toVersion` is the next one (`409 rotation-stale-version`
@@ -558,8 +517,7 @@ read it) or `400 invalid-request` (what is malformed), and one that loses a race
 8. The staged rows of `rotationId` are exactly the account's live items, each at its `baseRevision`
    now. An item written, deleted or created since the client read it makes the answer
    `rotation-incomplete`, naming how many; the client stages those again (a round that stages only
-   the changed items) and installs again. A live item of format `bw` is `409
-   rotation-unsupported-items`.
+   the changed items) and installs again.
    Each staged item's signature, when it has one, verifies over the statement of the write the install
    makes (the item's id, owner and kind, revision `baseRevision + 1`, its sealed value at `N′`),
    under the new `sig1` key of the bundle the request brings; one that doesn't is refused (`422
@@ -682,7 +640,7 @@ opens the vault with the new keys can finish the spaces: it opens `sealedPreviou
 
 **What a client must do** (the Kemlock app, the browser extension and any other):
 
-- Offer rotation only to an unlocked account that is not `compatible`; say that it signs every
+- Offer rotation only to an unlocked account; say that it signs every
   other device out and needs each passkey's use and each emergency contact's current bundle; ask
   for the password (or, with none, the account's way in).
 - Make `R′`, the new pair and the bundle, re-encrypt every item and Send in a worker and stage
@@ -1144,7 +1102,7 @@ Any kind but `passkey` and `file` may hold custom fields, as a list of
 | `text` | any text |
 | `hidden` | any text, shown masked |
 | `boolean` | `"true"` or `"false"` (a checkbox) |
-| `linked` | written by the Bitwarden importer; a client that can't edit it keeps it as it is |
+| `linked` | written by an importer; a client that can't edit it keeps it as it is |
 
 `adminField` is the id of the admin's definition (`GET /kem/v1/custom-fields`) the field was made
 from. Its `name` and `kind` are the admin's and are fixed; the person fills in the value. A field
@@ -1158,7 +1116,7 @@ with no name) where it was.
 
 A login's websites are written three ways in step, so an older client reads the one it knows:
 
-- `uris`: a list of `{ "uri", "match"? }` where `match` is Bitwarden's rule number (absent is the
+- `uris`: a list of `{ "uri", "match"? }` where `match` is the rule number (absent is the
   default rule, which fills on the base domain): `0` base domain, `1` host, `2` starts with, `3`
   exact, `4` regular expression, `5` never. A regular expression is a pattern, not an address.
 - `urls`: the addresses, in order, without the regular expressions (the web vault's own key, always
@@ -1288,7 +1246,7 @@ per route in the server's OpenAPI spec (`/kem/v1/openapi.json`); for registratio
 ## Legacy ids
 
 The server keys items and spaces by UUID, but the Kemlock app holds older ids it can't change,
-because sync pairs copies of an entry across WebDAV, Vaultwarden and the server by them: 0.1.0
+because sync pairs copies of an entry across WebDAV and the server by them: 0.1.0
 entries such as `acc-1`, 16-hex entry ids such as `3f2c9a71e4b0d856`, and space ids of 1 to 64
 characters of `[A-Za-z0-9_-]`. A client maps any id that isn't a hyphenated lower-case UUID to a
 deterministic UUIDv8 (RFC 9562 §5.8), so every client makes the same one:
@@ -1394,7 +1352,7 @@ is 3373 bytes. `kemlock-crypto`'s `item_write` module builds it, and `test-vecto
 pins the bytes, the envelope hashes, the signatures and the statements a signature must not cover.
 
 What the signature does not cover: the server's change id, HLC time and lineage (the origin server's
-signature covers those), and `bw` items, which have no `kem1` envelope.
+signature covers those).
 
 ### Who may write
 
@@ -1435,8 +1393,7 @@ signature covers those), and `bw` items, which have no `kem1` envelope.
 4. the owner isn't **signed-only** (below) unless the write is signed.
 
 A write that fails 1 or 2 is `422` `invalid-signature`; an unsigned `kem1` write to a signed-only
-owner is `422` `signature-required`. Nothing is stored. A `bw` write is never signed and is not
-subject to this.
+owner is `422` `signature-required`. Nothing is stored.
 
 **A federation peer, on a record** (`apply`), for a `kem1` record:
 
@@ -1484,7 +1441,7 @@ next manifest may list the item as deleted.
 
 ### The signed-only flag
 
-Bitwarden-API writes, an older Kemlock client and the import tools can't sign. So the server keeps,
+An older Kemlock client and the import tools can't sign. So the server keeps,
 per owner, a flag **signed-only**:
 
 - it is set only when the owner asks: `PUT /kem/v1/owners/{owner}/signed-writes` (`204`), by the
@@ -1500,9 +1457,7 @@ per owner, a flag **signed-only**:
   replicas hold it too, and drop it when the owner clears it at the home. Ask at the home: a flag
   set at a replica holds there only, until the home's record next says otherwise.
 
-**What stays unprotected.** `bw` items (a Bitwarden-format cipher has no `kem1` envelope), so
-Bitwarden apps' writes are accepted whatever the flag says, and so can be rolled back, deleted and
-re-signed by a malicious replica. A vault or space that no signing client has written is not
+**What stays unprotected.** A vault or space that no signing client has written is not
 signed-only, so a replica can still delete or roll back its items. And signing does not stop a
 replica from **withholding** records, or from replaying an old signed revision *to a client that
 never saw a later one*; the manifest and "Sync cursor" are what notice those. A signer who has lost
@@ -2627,18 +2582,17 @@ The server refuses a record unless all of these hold:
 
 ### Changes from outside Kemlock clients
 
-The server's Bitwarden-compatible routes and its SSO group sync change members and groups without
-anyone's signing key, which S2 forbids on a space with a chain. The server setting
+The server's SSO group sync and a server admin's change of a space's owner in the admin console
+change members and groups without anyone's signing key, which S2 forbids on a space with a chain. The server setting
 `space_chain_external_changes` (environment `KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES`) says what
 happens to such a change, for a space that has a chain. A space with no chain, such as one made
-through the Bitwarden routes, is changed as before, and a `create` never makes a chain for a space
+before chains existed, is changed as before, and a `create` never makes a chain for a space
 that exists (A9), so those stay without one.
 
 | Value | Behaviour |
 | --- | --- |
-| `queue` (default) | The route or the sync answers as it would for a change that worked, and the change is kept as a pending change for an Owner's or Admin's app to read and sign. Nothing changes until a record is appended. |
-| `refuse` | The change is refused (`409`, "the space's changes are signed records"). The space is read-only to Bitwarden apps. |
-| `unchained` | As `refuse`, and Bitwarden-compatible apps don't list the chained space at all. |
+| `queue` (default) | The sync or the console answers as it would for a change that worked, and the change is kept as a pending change for an Owner's or Admin's app to read and sign. Nothing changes until a record is appended. |
+| `refuse` | The change is refused (`409`, "the space's changes are signed records"). |
 
 Only a member's client makes a record.
 
@@ -2655,8 +2609,8 @@ DELETE /kem/v1/spaces/{id}/chain/pending/{n}     drop one: 204, recorded in the 
 ```
 
 ```json
-{"id": uuid, "source": "bitwarden" | "sso", "queuedAt": unix seconds,
- "requestedBy": {"account": uuid | null, "email": string | null, "via": "Bitwarden-compatible API" | "SSO group rule"},
+{"id": uuid, "source": "sso" | "admin", "queuedAt": unix seconds,
+ "requestedBy": {"account": uuid | null, "email": string | null, "via": "SSO group rule" | "server admin"},
  "change": {"kind": "add-member" | "remove-member" | "role" | "grant-set" | "grant-remove",
             "account": uuid, "email": string | null,
             "role": "owner" | "admin" | "custom" | "member",                 add-member, role
@@ -2844,10 +2798,8 @@ access id   = base64url(send id (16))                              22 characters
 link        = https://<host>/#/send/<access id>/<base64url(K)>     the key is 43 characters
 ```
 
-`K` is 32 bytes, not the 16 of Bitwarden's Send keys, so the whole chain stays at 256 bits. A
-Bitwarden app's Sends keep Bitwarden's own format and the server stores them opaque; nothing here
-applies to them, and a client never mixes the two. The fragment is the only place `K` goes: not the
-server, not a log, not a referrer.
+`K` is 32 bytes, so the whole chain stays at 256 bits. The fragment is the only place `K` goes:
+not the server, not a log, not a referrer.
 
 The client picks the id, as it assigns an item's revision, because the seals below bind it and the
 client seals before the server could name one. The server refuses an id that isn't a version 4 UUID
@@ -2931,8 +2883,8 @@ then each guess costs an Argon2id.
 ### Sending an item
 
 A Send can share an item of the vault. It is a note Send (`kind` `text`) whose `text` is a JSON
-envelope the browser builds from the chosen item, so the sealing, the server, its routes and a
-Bitwarden client are unchanged; a client that doesn't know the envelope shows the JSON as text.
+envelope the browser builds from the chosen item, so the sealing, the server and its routes are
+unchanged; a client that doesn't know the envelope shows the JSON as text.
 
 ```
 {"kemlockSend":1,"kind":"card","name":"Visa","fields":{"number":"4111 1111 1111 1111","expiry":"05/2029"}}
@@ -3002,11 +2954,11 @@ The server's OPAQUE setup (OPRF seed and server key pair) is sealed with `server
 
 ## Password-protected exports
 
-Kemlock writes a vault out as Bitwarden's password-protected JSON export (`kemlock-import`'s
-`bitwarden_export`; the web vault runs it in the browser as WebAssembly), so the file opens in
-Bitwarden and Vaultwarden and reads back into Kemlock. It is a Bitwarden format, not a Kemlock
-one, and the server never sees it; it is written down here because a Kemlock client must write
-and read it byte for byte. Two variants exist: `bitwarden-json`, which is exactly Bitwarden's file, and
+Kemlock writes a vault out as a password-protected JSON export in the file format Bitwarden uses
+(`kemlock-import`'s `bitwarden_export`; the web vault runs it in the browser as WebAssembly), so
+the file reads back into Kemlock and into other password managers that read that format. It is
+a file format, not a Kemlock one, and the server never sees it; it is written down here because a
+Kemlock client must write and read it byte for byte. Two variants exist: `bitwarden-json`, which is exactly Bitwarden's file, and
 `kemlock-json`, which is the same file with one more member, `kemlock`, inside the encrypted data.
 
 ### The file

@@ -230,7 +230,6 @@ export default function SignIn() {
         </div>
       ) : null}
       <p className="hint">{t('signIn.footer')}</p>
-      <p className="hint">{t('legal.notAffiliated')}</p>
     </AuthPage>
   );
 }

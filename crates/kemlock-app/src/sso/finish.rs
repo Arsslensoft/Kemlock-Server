@@ -29,7 +29,7 @@ use crate::sso::ports::{
 use crate::sso::rules::map_groups;
 use crate::sso::state::{PURPOSE_CODE, SsoCode, open_value};
 use crate::two_step::StepFilter;
-use kemlock_domain::{AccountMode, DeviceKind, Email, KdfParams, Role, User, UserId};
+use kemlock_domain::{DeviceKind, Email, KdfParams, Role, User, UserId};
 use subtle::ConstantTimeEq;
 use time::OffsetDateTime;
 
@@ -201,7 +201,7 @@ where
         let provider_did_mfa = amr_shows_mfa(&claims.amr) && amr_trusted;
         if !rows.is_empty() && !provider_did_mfa {
             // The device is registered only after the second step, as after a password.
-            let device = input.device.resolve(user.id, &self.sessions.env);
+            let device = input.device.resolve(&self.sessions.env);
             let challenge = Challenge {
                 expires_at: (now + self.sessions.config.challenge_ttl).unix_timestamp(),
                 user: user.id,
@@ -437,7 +437,6 @@ where
             id: UserId(random_uuid(env)),
             email: email.clone(),
             name,
-            mode: AccountMode::KemlockOnly,
             role: Role::User,
             kdf: KdfParams::new_account(env.bytes::<{ KdfParams::SALT_LEN }>()),
             opaque_record: None,

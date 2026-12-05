@@ -2,7 +2,6 @@
 //! bodies refuse unknown fields.
 
 use crate::problem::Problem;
-use kemlock_app::devices::MAX_IDENTIFIER_LEN;
 use kemlock_app::federation_view::{SiblingSet, VaultServers};
 use kemlock_app::{AppError, DeviceInfo, JoinPolicy, ServerBasics, b64url};
 use kemlock_domain::spaces::CollectionId;
@@ -38,7 +37,7 @@ pub struct ConfigResponse {
     /// Where the Corresponding Source of this exact version can be had (AGPL-3.0 section 13).
     pub source_url: String,
     pub server_id: Uuid,
-    /// The address the server believes it has (`DOMAIN`); proofs are checked against it.
+    /// The address the server believes it has (`KEMLOCK_DOMAIN`); proofs are checked against it.
     pub domain: String,
     /// `"needs-admin"`, `"pending"` or `"complete"`.
     pub setup: String,
@@ -124,7 +123,7 @@ pub struct SetupFinishRequest {
 }
 
 /// The server basics a setup screen sends. The public address is only recorded (the server's
-/// `DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a
+/// `KEMLOCK_DOMAIN` is configuration). The file folder has no setting and is accepted and ignored, so a
 /// client may send its whole form.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -353,37 +352,27 @@ pub struct OpaqueStartResponse {
     pub login_state: String,
 }
 
+/// The device a sign-in names. A field it doesn't know is ignored, not refused: apps that are out
+/// in the world send fields this server no longer reads, and a sign-in must not fail on them.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DeviceDto {
     /// The id the device kept from an earlier sign-in; omit it on the first.
     pub id: Option<Uuid>,
     pub name: String,
     /// `"kemlock-android"`, `"kemlock-ios"`, `"kemlock-web"`, `"kemlock-browser"` (the browser
-    /// extension), `"kemlock-cli"`, `"amethystora"`, `"bitwarden"` or `"other"`.
+    /// extension), `"kemlock-cli"`, `"amethystora"` or `"other"`.
     #[schema(value_type = Option<String>)]
     pub kind: Option<kemlock_domain::DeviceKind>,
-    /// With `kind` `"kemlock-browser"`: the browser, numbered as Bitwarden numbers its device
-    /// types: 2 Chrome, 3 Firefox, 5 Edge. The server adds the browser's name to the device's name
+    /// With `kind` `"kemlock-browser"`: the browser, by device type: 2 Chrome, 3 Firefox,
+    /// 5 Edge. The server adds the browser's name to the device's name
     /// when it isn't there. Refused with any other kind.
     pub device_type: Option<i32>,
-    /// The identifier this phone sends the Bitwarden API as `deviceIdentifier`, when it signs in
-    /// there too. The device then has the id the Bitwarden API makes from it, so the phone is one
-    /// device on both APIs, and `id` is ignored. 1 to 256 bytes, exactly as the Bitwarden API got
-    /// it.
-    pub bitwarden_device_identifier: Option<String>,
 }
 
 impl DeviceDto {
-    /// What the use cases take, refusing an identifier that is empty or too long.
+    /// What the use cases take, refusing a device type that doesn't fit the kind.
     pub fn into_info(self) -> Result<DeviceInfo, Problem> {
-        if let Some(identifier) = &self.bitwarden_device_identifier
-            && (identifier.is_empty() || identifier.len() > MAX_IDENTIFIER_LEN)
-        {
-            return Err(Problem::bad_request(
-                "bitwardenDeviceIdentifier must be 1 to 256 bytes",
-            ));
-        }
         let kind = self.kind.unwrap_or(DeviceKind::Other);
         let mut name = self.name;
         if let Some(device_type) = self.device_type {
@@ -406,7 +395,6 @@ impl DeviceDto {
             id: self.id.map(DeviceId),
             name,
             kind,
-            bitwarden_identifier: self.bitwarden_device_identifier,
         })
     }
 }
@@ -721,7 +709,7 @@ pub struct ItemDto {
     /// 1 to 64 characters of `a-z`, `0-9`, `-` and `_`.
     #[schema(value_type = String)]
     pub kind: ItemKind,
-    /// `"kem1"` or `"bw"`.
+    /// `"kem1"`.
     #[schema(value_type = String)]
     pub format: ItemFormat,
     /// Assigned by the client: 1 for a new item, then the previous revision plus one.
@@ -1020,8 +1008,7 @@ pub struct ResolveResponse {
 /// `POST /kem/v1/account/two-factor/proof/webauthn/options`, or the master password as
 /// `{ "password": { "loginState": ..., "finalization": ... } }`, the last two messages of a fresh
 /// OPAQUE login (`POST /kem/v1/auth/opaque/start` first, with the same device key). The password
-/// is how an account with no mail and no second step proves it, as Bitwarden and Vaultwarden take
-/// it. It is a proof only while the account has no second step on (with one on, that step or a
+/// is how an account with no mail and no second step proves it. It is a proof only while the account has no second step on (with one on, that step or a
 /// mailed code proves it), and routes that ask the password beside a proof of the second step
 /// refuse it as that proof.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -1206,6 +1193,17 @@ mod tests {
     fn unknown_fields_are_refused() {
         let json = r#"{"id":"00000000-0000-0000-0000-000000000001","owner":"user:00000000-0000-0000-0000-000000000002","kind":"login","format":"kem1","revision":1,"keyVersion":1,"extra":true}"#;
         assert!(serde_json::from_str::<ItemDto>(json).is_err());
+    }
+
+    #[test]
+    fn a_device_with_a_field_this_server_does_not_know_is_read() {
+        let json = r#"{"name":"Pixel","kind":"kemlock-android","somethingOlderAppsSend":"x"}"#;
+        let device = serde_json::from_str::<DeviceDto>(json).expect("unknown fields are ignored");
+        assert_eq!(device.name, "Pixel");
+        assert_eq!(
+            device.kind,
+            Some(kemlock_domain::DeviceKind::KemlockAndroid)
+        );
     }
 
     #[test]

@@ -637,7 +637,6 @@ dependencies = [
  "matchit",
  "memchr",
  "mime",
- "multer",
  "percent-encoding",
  "pin-project-lite",
  "serde_core",
@@ -1324,12 +1323,6 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
-name = "core_detect"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "cpubits"
@@ -2098,20 +2091,6 @@ name = "email_address"
 version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
-
-[[package]]
-name = "encoding_rs"
-version = "0.8.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
-dependencies = [
- "cfg-if",
- "core_detect",
- "multiversion_no_op",
- "rustversion",
- "scopeguard",
- "simdutf8",
-]
 
 [[package]]
 name = "equivalent"
@@ -3446,7 +3425,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-api-admin"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "axum",
  "kemlock-api-kem",
@@ -3464,33 +3443,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "kemlock-api-bw"
-version = "0.2.1"
-dependencies = [
- "aws-lc-rs",
- "axum",
- "kemlock-app",
- "kemlock-crypto",
- "kemlock-domain",
- "kemlock-identity",
- "kemlock-store-sql",
- "kemlock-vaultwarden",
- "serde",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tower",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "kemlock-api-fed"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "axum",
  "hex",
@@ -3511,9 +3465,8 @@ dependencies = [
 
 [[package]]
 name = "kemlock-api-kem"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
- "aws-lc-rs",
  "axum",
  "bytes",
  "futures-util",
@@ -3535,7 +3488,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "futures-core",
@@ -3556,7 +3509,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-backup"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "age",
  "futures-util",
@@ -3580,7 +3533,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-blob"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3596,15 +3549,13 @@ dependencies = [
 
 [[package]]
 name = "kemlock-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "kemlock-app",
  "kemlock-crypto",
  "kemlock-domain",
  "kemlock-server",
  "kemlock-store-sql",
- "kemlock-vaultwarden",
- "sqlx",
  "tempfile",
  "time",
  "tokio",
@@ -3612,26 +3563,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "kemlock-contract-tests"
-version = "0.2.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kemlock-server",
- "serde_json",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "kemlock-crypto"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -3662,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-domain"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3673,7 +3606,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-federation"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -3703,7 +3636,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-identity"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "axum",
  "hickory-resolver",
@@ -3719,7 +3652,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-import"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aes 0.9.4",
  "argon2 0.6.0",
@@ -3738,7 +3671,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-import-wasm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -3752,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-loadgen"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "axum",
  "clap",
@@ -3768,24 +3701,20 @@ dependencies = [
 
 [[package]]
 name = "kemlock-notify"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "futures-util",
  "kemlock-app",
  "kemlock-domain",
  "kemlock-store-sql",
  "lettre",
  "reqwest 0.13.5",
- "rmpv",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "time",
  "tokio",
- "tokio-tungstenite",
- "tower",
  "tracing",
  "url",
  "uuid",
@@ -3793,7 +3722,7 @@ dependencies = [
 
 [[package]]
 name = "kemlock-server"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "age",
  "axum",
@@ -3802,7 +3731,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "kemlock-api-admin",
- "kemlock-api-bw",
  "kemlock-api-fed",
  "kemlock-api-kem",
  "kemlock-app",
@@ -3814,11 +3742,9 @@ dependencies = [
  "kemlock-identity",
  "kemlock-notify",
  "kemlock-store-sql",
- "kemlock-vaultwarden",
  "rust-embed",
  "serde",
  "serde_json",
- "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -3833,13 +3759,12 @@ dependencies = [
 
 [[package]]
 name = "kemlock-store-sql"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "kemlock-app",
  "kemlock-crypto",
  "kemlock-domain",
  "kemlock-federation",
- "kemlock-vaultwarden",
  "sea-orm",
  "sea-orm-migration",
  "serde_json",
@@ -3852,22 +3777,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "kemlock-vaultwarden"
-version = "0.2.1"
-dependencies = [
- "kemlock-domain",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "kemlock-wasm"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
@@ -4228,29 +4139,6 @@ dependencies = [
  "tagptr",
  "uuid",
 ]
-
-[[package]]
-name = "multer"
-version = "3.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83e87776546dc87511aa5ee218730c92b666d7264ab6ed41f9d215af9cd5224b"
-dependencies = [
- "bytes",
- "encoding_rs",
- "futures-util",
- "http",
- "httparse",
- "memchr",
- "mime",
- "spin 0.9.9",
- "version_check",
-]
-
-[[package]]
-name = "multiversion_no_op"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "ndk-context"
@@ -5622,24 +5510,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bd124222d17ad93a644ed9d011a40f4fb64aa54275c08cc216524a9ea82fb09f"
 dependencies = [
  "digest 0.10.7",
-]
-
-[[package]]
-name = "rmp"
-version = "0.8.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "rmpv"
-version = "1.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a4e1d4b9b938a26d2996af33229f0ca0956c652c1375067f0b45291c1df8417"
-dependencies = [
- "rmp",
 ]
 
 [[package]]

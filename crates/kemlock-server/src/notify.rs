@@ -1,13 +1,11 @@
 //! Wires `kemlock-notify` into the server: mail for the notices the API raises, the live hub
-//! and its fan-out between replicas, push to the phones, Bitwarden's `/notifications/hub` and
-//! the events the Bitwarden API publishes to it, with Bitwarden's own push relay (`PUSH_*`).
+//! and its fan-out between replicas, and push to the phones.
 //!
-//! Settings are Vaultwarden's where they exist: `SMTP_HOST`, `SMTP_FROM`, `SMTP_FROM_NAME`,
-//! `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TIMEOUT`,
-//! `SMTP_ACCEPT_INVALID_CERTS` and `SMTP_ACCEPT_INVALID_HOSTNAMES`; `PUSH_ENABLED`,
-//! `PUSH_INSTALLATION_ID`, `PUSH_INSTALLATION_KEY`, `PUSH_RELAY_URI`, `PUSH_IDENTITY_URI` and
-//! `REQUIRE_DEVICE_EMAIL`.
-//! Kemlock's own: the server pushes to iPhones itself with an Apple key,
+//! Mail is set up by `KEMLOCK_SMTP_HOST`, `KEMLOCK_SMTP_FROM`, `KEMLOCK_SMTP_FROM_NAME`, `KEMLOCK_SMTP_PORT`, `KEMLOCK_SMTP_SECURITY`,
+//! `KEMLOCK_SMTP_USERNAME`, `KEMLOCK_SMTP_PASSWORD`, `KEMLOCK_SMTP_TIMEOUT`, `KEMLOCK_SMTP_ACCEPT_INVALID_CERTS` and
+//! `KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES`.
+//!
+//! The server pushes to iPhones itself with an Apple key,
 //! `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three or none),
 //! `KEMLOCK_APNS_TOPIC` (default `com.kemlock.app`) and `KEMLOCK_APNS_SANDBOX` (default false); to
 //! Android phones through UnifiedPush with no setting. The hosted relay is an optional fallback for
@@ -17,23 +15,13 @@
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
 use crate::config::Config;
-use crate::live::{PushValues, Snapshot, SwitchMailer};
-use axum::Router;
-use kemlock_api_bw::BwLive;
-use kemlock_api_bw::BwSettings;
-use kemlock_api_bw::tokens::{LoginClaims, TokenKeys};
+use crate::live::{Snapshot, SwitchMailer};
 use kemlock_api_kem::LiveHub;
 use kemlock_app::admin::PushRelayControl;
-use kemlock_app::bw_events::BwRelay;
-use kemlock_app::notices::{BoxFuture, Notices};
-use kemlock_app::ports::{DeviceRepo, UserRepo};
-use kemlock_domain::{DeviceId, Owner, UserId};
+use kemlock_app::notices::Notices;
+use kemlock_domain::Owner;
 use kemlock_notify::Notify;
 use kemlock_notify::audience::{Audience, SpaceMembers};
-use kemlock_notify::bitwarden::{
-    BitwardenPush, BitwardenPushConfig, BwHub, BwNotifier, BwPushSwitch, BwPushing, HubAuth,
-    HubConfig, HubIdentity, Recheck,
-};
 use kemlock_notify::fanout::{Fanout, FanoutOptions, Sink};
 use kemlock_notify::mail::{
     AdminMail, Branding, LogMailer, MailOutbox, Mailer, SmtpConfig, SmtpMailer,
@@ -44,26 +32,19 @@ use kemlock_notify::push::{
 };
 use kemlock_store_sql::SqlStore;
 use std::sync::{Arc, Mutex, PoisonError};
-use time::OffsetDateTime;
-use uuid::Uuid;
 
 /// What the server needs from the wiring.
 pub struct Notifications {
     /// The hub the API is built with: its sockets, its mail and its path to the fan-out.
     pub hub: LiveHub,
-    /// `/notifications/hub` for Bitwarden's apps; empty when the Bitwarden API is off.
-    pub bitwarden: Router,
-    /// What the Bitwarden API tells of every change: the hub, Bitwarden's push relay (when
-    /// `PUSH_ENABLED`) and the owner's Kemlock devices.
-    pub bw_live: BwLive,
-    /// The sender mail goes out through (SMTP, or a log line without `SMTP_HOST`): the emailed
+    /// The sender mail goes out through (SMTP, or a log line without `KEMLOCK_SMTP_HOST`): the emailed
     /// two-step codes use it too.
     pub notices: Notices,
     /// The switch under `notices`: the settings the console saves point it at another SMTP
     /// server while the server runs.
     pub mailer: SwitchMailer,
     /// The same SMTP server for the admin console's alerts and invitations to the server; says no
-    /// mail is set up without `SMTP_HOST`.
+    /// mail is set up without `KEMLOCK_SMTP_HOST`.
     pub admin_mail: AdminMail,
     /// Shows push for the admin console and turns Kemlock's optional relay on and off
     /// (`/admin/v1/push-relay`).
@@ -80,94 +61,7 @@ impl std::fmt::Debug for Notifications {
     }
 }
 
-/// Checks a Bitwarden access token the way the Bitwarden API does: signed by `rsa_key.pem`, issued
-/// for this server, not expired, naming a device of its account, with the account's current
-/// security stamp.
-struct BwHubAuth {
-    keys: TokenKeys,
-    issuer: String,
-    store: SqlStore,
-}
-
-impl HubAuth for BwHubAuth {
-    fn authenticate(&self, token: &str) -> BoxFuture<'_, Option<HubIdentity>> {
-        let token = token.to_owned();
-        Box::pin(async move {
-            let now = OffsetDateTime::now_utc().unix_timestamp();
-            let claims: LoginClaims = self.keys.decode(&token, &self.issuer, now).ok()?;
-            let user = UserId(Uuid::parse_str(&claims.sub).ok()?);
-            let device = DeviceId(Uuid::parse_str(&claims.device).ok()?);
-            let stored = DeviceRepo::get(&self.store, device).await.ok()??;
-            if stored.user != user {
-                return None;
-            }
-            let account = UserRepo::by_id(&self.store, user).await.ok()??;
-            // A password change moves the stamp, and a disabled account has no session.
-            if account.security_stamp.to_string() != claims.sstamp {
-                return None;
-            }
-            if UserRepo::account_disabled(&self.store, user).await.ok()? {
-                return None;
-            }
-            Some(HubIdentity {
-                user,
-                device: Some(device),
-            })
-        })
-    }
-
-    /// A second look at an open socket's token. A token or a row that says no closes the socket; a
-    /// store that fails (a lost connection, a timeout) says nothing, and the socket stays.
-    fn recheck(&self, token: &str, user: UserId) -> BoxFuture<'_, Recheck> {
-        let token = token.to_owned();
-        Box::pin(async move {
-            let now = OffsetDateTime::now_utc().unix_timestamp();
-            let Ok(claims) = self.keys.decode::<LoginClaims>(&token, &self.issuer, now) else {
-                return Recheck::Refused;
-            };
-            let (Some(sub), Some(device)) = (
-                Uuid::parse_str(&claims.sub).ok().map(UserId),
-                Uuid::parse_str(&claims.device).ok().map(DeviceId),
-            ) else {
-                return Recheck::Refused;
-            };
-            if sub != user {
-                return Recheck::Refused;
-            }
-            let Ok(stored) = DeviceRepo::get(&self.store, device).await else {
-                return Recheck::Unknown;
-            };
-            if stored.is_none_or(|d| d.user != user) {
-                return Recheck::Refused;
-            }
-            let Ok(account) = UserRepo::by_id(&self.store, user).await else {
-                return Recheck::Unknown;
-            };
-            let Some(account) = account else {
-                return Recheck::Refused;
-            };
-            if account.security_stamp.to_string() != claims.sstamp {
-                return Recheck::Refused;
-            }
-            match UserRepo::account_disabled(&self.store, user).await {
-                Ok(true) => Recheck::Refused,
-                Ok(false) => Recheck::Valid,
-                Err(_) => Recheck::Unknown,
-            }
-        })
-    }
-}
-
-fn enabled(value: Option<String>) -> bool {
-    value.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "true" | "1" | "yes" | "on"
-        )
-    })
-}
-
-/// Builds the mail senders: SMTP when `SMTP_HOST` is set, else a sender that only logs for the
+/// Builds the mail senders: SMTP when `KEMLOCK_SMTP_HOST` is set, else a sender that only logs for the
 /// notices, while the admin console's says no mail is set up until an SMTP server is in use. The
 /// notices sit behind a
 /// [`SwitchMailer`], so the SMTP settings saved in the console can replace the server while it runs
@@ -205,19 +99,12 @@ pub async fn start(
 ) -> Result<Notifications, RunError> {
     let (notices, mailer, admin_mail) = mail(config, env)?;
 
-    // The hub every replica's sockets hang off, and Bitwarden's, which hears the same nudges.
+    // The hub every replica's sockets hang off.
     let local = LiveHub::new().with_notices(notices.clone());
     let audience = Arc::new(SpaceMembers(store.clone()));
-    let bw_hub = BwHub::new(
-        audience.clone(),
-        HubConfig {
-            ip_header: config.ip_header.clone(),
-            ..HubConfig::default()
-        },
-    );
     let sink = {
-        let (hub, bw) = (local.clone(), bw_hub.clone());
-        let (hub_all, bw_all) = (local.clone(), bw_hub.clone());
+        let hub = local.clone();
+        let hub_all = local.clone();
         Sink::new(
             move |owner| {
                 match owner {
@@ -233,11 +120,9 @@ pub async fn start(
                         });
                     }
                 }
-                bw.nudge(owner);
             },
             move || {
                 hub_all.nudge_all();
-                bw_all.nudge_everyone();
             },
         )
     };
@@ -292,18 +177,11 @@ pub async fn start(
 
     // A commit goes to `notify`, which nudges every replica's sockets (this one's included, by
     // calling back into `local`) and wakes the phones from here only.
-    let hub = local.with_outbound({
-        let notify = notify.clone();
-        move |owner| notify.nudge(owner)
-    });
+    let hub = local.with_outbound(move |owner| notify.nudge(owner));
 
-    let (bw_live, bw_switch) = bitwarden_live(env, store, &bw_hub, notify, notices.clone())?;
-    let push_follower = PushFollower::new(bw_switch, client, store.clone(), crypto.clone());
-    let bitwarden = bitwarden_hub(config, store, &bw_hub)?;
+    let push_follower = PushFollower::new(client, store.clone(), crypto.clone());
     Ok(Notifications {
         hub,
-        bitwarden,
-        bw_live,
         notices,
         mailer,
         admin_mail,
@@ -312,20 +190,17 @@ pub async fn start(
     })
 }
 
-/// What the push relays last followed, so a snapshot that changed something else leaves them be.
+/// What the push relay last followed, so a snapshot that changed something else leaves it be.
 #[derive(Default)]
 struct Followed {
-    bitwarden: Option<PushValues>,
     registered: bool,
 }
 
-/// Makes the push relays follow the saved settings while the server runs: Bitwarden's relay is
-/// rebuilt when its settings change, Kemlock's client is pointed at the relay address now set, and
-/// the server registers with Kemlock's relay the first time `KEMLOCK_PUSH_RELAY` turns on. A
-/// setting that doesn't make a usable relay leaves the one in use as it is.
+/// Makes the push relay follow the saved settings while the server runs: Kemlock's client is
+/// pointed at the relay address now set, and the server registers with Kemlock's relay the first
+/// time `KEMLOCK_PUSH_RELAY` turns on.
 #[derive(Clone)]
 pub struct PushFollower {
-    switch: BwPushSwitch,
     client: RelayClient,
     store: SqlStore,
     crypto: ServerCrypto,
@@ -339,14 +214,8 @@ impl std::fmt::Debug for PushFollower {
 }
 
 impl PushFollower {
-    pub fn new(
-        switch: BwPushSwitch,
-        client: RelayClient,
-        store: SqlStore,
-        crypto: ServerCrypto,
-    ) -> PushFollower {
+    pub fn new(client: RelayClient, store: SqlStore, crypto: ServerCrypto) -> PushFollower {
         PushFollower {
-            switch,
             client,
             store,
             crypto,
@@ -357,29 +226,6 @@ impl PushFollower {
     /// Applies `snapshot`. Call it from a Tokio runtime: registering is a background task.
     pub fn follow(&self, snapshot: &Snapshot) {
         let mut followed = self.followed.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(why) = &snapshot.push_error {
-            tracing::warn!(%why, "the push settings are unusable; pushes go out as before");
-        } else if followed.bitwarden.as_ref() != Some(&snapshot.push) {
-            match snapshot.push.config().and_then(|config| {
-                config
-                    .map(|config| BitwardenPush::new(config).map(Arc::new))
-                    .transpose()
-                    .map_err(|e| e.to_string())
-            }) {
-                Ok(relay) => {
-                    if relay.is_some() {
-                        tracing::info!("Bitwarden's push relay is on");
-                    } else {
-                        tracing::info!("Bitwarden's push relay is off");
-                    }
-                    self.switch.set(relay);
-                    followed.bitwarden = Some(snapshot.push.clone());
-                }
-                Err(why) => {
-                    tracing::warn!(%why, "the Bitwarden push settings are unusable; pushes go out as before");
-                }
-            }
-        }
         let url = if snapshot.kemlock_relay_url.trim().is_empty() {
             DEFAULT_RELAY_URL.to_owned()
         } else {
@@ -444,185 +290,4 @@ pub(crate) fn register_with_relay(store: SqlStore, crypto: ServerCrypto, client:
             Err(error) => tracing::warn!(%error, "couldn't register with the push relay"),
         }
     });
-}
-
-/// What the Bitwarden API publishes to: Bitwarden's hub, the Kemlock devices and the other replicas
-/// through `notify`, and Bitwarden's push relay when `PUSH_ENABLED` is true with
-/// `PUSH_INSTALLATION_ID` and `PUSH_INSTALLATION_KEY` (`PUSH_RELAY_URI` and `PUSH_IDENTITY_URI` for
-/// the EU cloud). A setting that is wrong stops the start rather than leave pushes silently off.
-/// `REQUIRE_DEVICE_EMAIL` makes a sign-in from a new device fail when its mail can't be sent.
-fn bitwarden_live(
-    env: &dyn Fn(&str) -> Option<String>,
-    store: &SqlStore,
-    bw_hub: &BwHub,
-    notify: Notify,
-    notices: Notices,
-) -> Result<(BwLive, BwPushSwitch), RunError> {
-    let relay = BitwardenPushConfig::from_lookup(env)
-        .map_err(|e| RunError::Config(e.to_string()))?
-        .map(|config| BitwardenPush::new(config).map(Arc::new))
-        .transpose()
-        .map_err(|e| RunError::Config(format!("PUSH_*: {e}")))?;
-    if relay.is_some() {
-        tracing::info!("Bitwarden's push relay is on (PUSH_ENABLED)");
-    }
-    // The switch is what the later settings change: the notifier and the device routes both
-    // hold it.
-    let switch = BwPushSwitch::new(relay);
-    let pushing = Some(BwPushing {
-        relay: switch.clone(),
-        devices: store.clone(),
-    });
-    let live = BwLive {
-        events: Arc::new(BwNotifier::new(bw_hub.clone(), notify, pushing)),
-        relay: Some(Arc::new(switch.clone()) as Arc<dyn BwRelay>),
-        notices,
-        require_device_email: enabled(env("REQUIRE_DEVICE_EMAIL")),
-        // Set by the app, which holds the files the erasure deletes.
-        erasure: None,
-    };
-    Ok((live, switch))
-}
-
-/// `/notifications/hub`, over the Bitwarden API's token keys. Empty when that API is off.
-fn bitwarden_hub(config: &Config, store: &SqlStore, bw_hub: &BwHub) -> Result<Router, RunError> {
-    let settings = BwSettings::new(&config.domain, config.signups_allowed).compat_from_env();
-    if !settings.compat {
-        return Ok(Router::new());
-    }
-    let keys = TokenKeys::load_or_create(&config.data_folder)
-        .map_err(|e| RunError::Config(format!("the Bitwarden token key: {e}")))?;
-    let auth = BwHubAuth {
-        keys,
-        issuer: format!("{}|login", settings.origin),
-        store: store.clone(),
-    };
-    Ok(kemlock_notify::bitwarden::router(
-        bw_hub.clone(),
-        Arc::new(auth),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::live::{Layered, SettingsWatch};
-    use kemlock_app::admin::{Change, NoEnv, Settings};
-    use kemlock_crypto::opaque::OpaqueServer;
-    use kemlock_crypto::seal::ServerSeal;
-    use std::collections::BTreeMap;
-
-    fn crypto() -> ServerCrypto {
-        ServerCrypto::new(ServerSeal::new(&[7u8; 32]), OpaqueServer::generate())
-    }
-
-    async fn save(store: &SqlStore, pairs: &[(&str, &str)]) {
-        let settings = Settings {
-            repo: store.clone(),
-            seal: crypto(),
-            env: NoEnv,
-        };
-        let changes = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), Change::Set((*v).to_owned())))
-            .collect();
-        settings.apply(&changes).await.expect("saved");
-    }
-
-    struct Rig {
-        store: SqlStore,
-        watch: Arc<SettingsWatch>,
-        follower: PushFollower,
-        switch: BwPushSwitch,
-    }
-
-    async fn rig() -> Rig {
-        let store = SqlStore::connect("sqlite::memory:").await.expect("a store");
-        let watch = SettingsWatch::start(
-            store.clone(),
-            crypto(),
-            Layered::new(|_| None, BTreeMap::new()),
-        )
-        .await
-        .expect("read");
-        let switch = BwPushSwitch::new(None);
-        let client = RelayClient::new("https://relay.example.org").expect("a client");
-        let follower = PushFollower::new(switch.clone(), client, store.clone(), crypto());
-        Rig {
-            store,
-            watch,
-            follower,
-            switch,
-        }
-    }
-
-    impl Rig {
-        async fn follow(&self) {
-            self.watch.refresh().await.expect("read again");
-            self.follower.follow(&self.watch.current());
-        }
-    }
-
-    #[tokio::test]
-    async fn bitwardens_relay_is_switched_on_swapped_and_left_alone_when_nothing_changed() {
-        let rig = rig().await;
-        rig.follow().await;
-        assert!(rig.switch.get().is_none());
-
-        save(
-            &rig.store,
-            &[
-                ("push_enabled", "true"),
-                ("push_installation_id", "inst-1"),
-                ("push_installation_key", "key-1"),
-            ],
-        )
-        .await;
-        rig.follow().await;
-        let first = rig.switch.get().expect("on");
-
-        // A snapshot with the same push settings leaves the relay (and its token) in place.
-        save(&rig.store, &[("trash_days", "45")]).await;
-        rig.follow().await;
-        assert!(Arc::ptr_eq(&first, &rig.switch.get().expect("on")));
-
-        // New settings swap it.
-        save(&rig.store, &[("push_installation_id", "inst-2")]).await;
-        rig.follow().await;
-        assert!(!Arc::ptr_eq(&first, &rig.switch.get().expect("on")));
-
-        // Turning it off switches it off.
-        save(&rig.store, &[("push_enabled", "false")]).await;
-        rig.follow().await;
-        assert!(rig.switch.get().is_none());
-    }
-
-    #[tokio::test]
-    async fn an_unusable_push_setting_keeps_the_relay_in_use() {
-        let rig = rig().await;
-        save(
-            &rig.store,
-            &[
-                ("push_enabled", "true"),
-                ("push_installation_id", "inst-1"),
-                ("push_installation_key", "key-1"),
-            ],
-        )
-        .await;
-        rig.follow().await;
-        let before = rig.switch.get().expect("on");
-
-        // A sealed value that doesn't open: the snapshot says so and the relay stays.
-        kemlock_app::admin::SettingsRepo::put_setting(
-            &rig.store,
-            "setting.push_installation_key",
-            "AAAA",
-        )
-        .await
-        .expect("saved");
-        rig.watch.refresh().await.expect("read again");
-        assert!(rig.watch.current().push_error.is_some());
-        rig.follower.follow(&rig.watch.current());
-        assert!(Arc::ptr_eq(&before, &rig.switch.get().expect("still on")));
-    }
 }

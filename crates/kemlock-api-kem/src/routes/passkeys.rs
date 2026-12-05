@@ -47,7 +47,7 @@ use kemlock_app::passkeys::{
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::sso::{MembershipFacts, RequireSso};
-use kemlock_app::{AppError, DeviceInfo, Sessions, TokenPair, b64url};
+use kemlock_app::{AppError, Sessions, TokenPair, b64url};
 use kemlock_crypto::hash;
 use kemlock_domain::{Passkey, PasskeyId, PrfWrap};
 use serde::{Deserialize, Serialize};
@@ -465,10 +465,7 @@ where
         .verify(PasskeyVerifyInput {
             challenge,
             response,
-            device: DeviceInfo {
-                bitwarden_identifier: None,
-                ..request.device.into_info()?
-            },
+            device: request.device.into_info()?,
             jkt: proof.jkt,
         })
         .await;
@@ -730,7 +727,7 @@ where
         .finish_registration(authed.actor.user, None, &request.name, &credential)
         .await
         .map_err(AppError::from)?;
-    // The first second step an account turns on gives it a recovery code, as in Vaultwarden; a
+    // The first second step an account turns on gives it a recovery code; a
     // code made before then (with the master password alone) is replaced.
     api.recovery_codes()
         .ensure_for_first_step(authed.actor.user, had_step)

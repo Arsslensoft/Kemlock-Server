@@ -2,30 +2,30 @@
 
 use crate::notices::Notices;
 
-/// The settings of the second steps, Vaultwarden's names in brackets.
+/// The settings of the second steps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TwoStepSettings {
-    /// Whether an emailed code is offered (`_ENABLE_EMAIL_2FA`, which Vaultwarden turns on with
-    /// SMTP). Without a mailer the codes would never arrive.
+    /// Whether an emailed code is offered. Without a mailer the codes would never
+    /// arrive.
     pub email_enabled: bool,
     /// Whether the emailed code follows the mailer instead of `email_enabled`: set when
-    /// `_ENABLE_EMAIL_2FA` isn't, so SMTP saved in the admin console after the start turns the
+    /// the setting isn't, so SMTP saved in the admin console after the start turns the
     /// method on (and taking it away turns it off) without a restart.
     pub email_follows_mailer: bool,
     /// What `email_follows_mailer` asks, at each use. The server sets it to its notice sender
     /// (which asks the live mailer); settings copied into other parts keep the handle, so they all
     /// see the SMTP settings of the moment, not those of the start.
     pub email_mail: MailReady,
-    /// How many digits a code has (`EMAIL_TOKEN_SIZE`, 6).
+    /// How many digits a code has (6).
     pub email_token_size: u8,
-    /// How long a code works, in seconds (`EMAIL_EXPIRATION_TIME`, 600).
+    /// How long a code works, in seconds (600).
     pub email_expiration_secs: u32,
-    /// How many wrong entries a code survives (`EMAIL_ATTEMPTS_LIMIT`, 3).
+    /// How many wrong entries a code survives (3).
     pub email_attempts_limit: u8,
 }
 
 impl TwoStepSettings {
-    /// Whether an emailed code is offered now: `_ENABLE_EMAIL_2FA` when it was set, else whether
+    /// Whether an emailed code is offered now: `email_enabled` when it was set, else whether
     /// the server really mails at this moment.
     pub fn email_offered(&self) -> bool {
         if self.email_follows_mailer {
@@ -70,7 +70,7 @@ impl PartialEq for MailReady {
 impl Eq for MailReady {}
 
 impl Default for TwoStepSettings {
-    /// Nothing offered but the numbers Vaultwarden defaults to.
+    /// Nothing offered, with the default numbers.
     fn default() -> Self {
         TwoStepSettings {
             email_enabled: false,

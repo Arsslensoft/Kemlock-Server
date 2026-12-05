@@ -69,10 +69,6 @@ impl From<ProfileError> for Problem {
                 "sso-managed",
                 "The name and the address come from the identity provider",
             ),
-            ProfileError::CompatibleAccount => forbidden(
-                "compatible-account",
-                "This account is shared with Bitwarden apps: change it in a Bitwarden app or the Bitwarden CLI",
-            ),
             ProfileError::NoPassword => {
                 forbidden("no-password", "This account has no master password")
             }
@@ -102,11 +98,6 @@ impl From<ProfileError> for Problem {
                 "mail-failed",
                 "The mail with the link could not be sent",
             ),
-            ProfileError::AlreadyKemlockOnly => Problem::new(
-                StatusCode::CONFLICT,
-                "already-kemlock-only",
-                "This account is already Kemlock-only",
-            ),
             ProfileError::PasswordlessNotReady => Problem::new(
                 StatusCode::CONFLICT,
                 "passwordless-not-ready",
@@ -132,8 +123,6 @@ pub(crate) struct ProfileDto {
     sso: bool,
     /// The account has a master password to change.
     has_password: bool,
-    /// The account is shared with the Bitwarden apps, which hold its password: it is changed there.
-    compatible: bool,
     /// The address a link was mailed to, while it can still be opened.
     pending_email: Option<String>,
     /// The account has a second step on: changing the master password or the address asks a fresh
@@ -160,7 +149,6 @@ impl ProfileDto {
             name: view.name.clone(),
             sso: view.sso,
             has_password: view.has_password,
-            compatible: view.compatible,
             pending_email: view.pending_email.as_ref().map(|e| e.as_str().to_owned()),
             two_step,
             mail,
@@ -848,7 +836,7 @@ fn doc_profile_rename() {}
     responses(
         (status = 200, description = "OPAQUE's registration response, bound to the new address when one was given, else to the account's own, and the ticket that goes with it. An address another account has is answered exactly as a free one is", body = CredentialsStartResponse),
         (status = 400, description = "The request or the address is malformed, or the address is the account's own", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "`sso-managed` (a new address for an identity provider's account), `compatible-account` or `no-password`", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "`sso-managed` (a new address for an identity provider's account) or `no-password`", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -862,7 +850,7 @@ fn doc_credentials_start() {}
         (status = 200, description = "The password's records are replaced; the root key and its version stay. With `signOutOthers` (the default) the security stamp is replaced in the same write, every other session ends at once, and `tokens` are the device's new ones; without it the stamp stays and `tokens` is null", body = ChangedPasswordDto),
         (status = 400, description = "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address; a second step is on and the proof is missing, wrong or spent; the settings, the wrap or the upload are malformed", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "`compatible-account` or `no-password`", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "`no-password`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`account-changed`: the account was written meanwhile and nothing was; ask again", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -877,7 +865,7 @@ fn doc_change_password() {}
         (status = 202, description = "The link is mailed to the new address; nothing changes until it is opened. The same answer whether or not another account has the address: that address is mailed a notice that says so instead of the link", body = EmailChangeAskedDto),
         (status = 400, description = "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address; a second step is on and the proof is missing, wrong or spent; the address, the settings, the wrap or the upload are malformed, or the address is the account's own", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "`sso-managed`, `compatible-account` or `no-password`", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "`sso-managed` or `no-password`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`mail-off`: the server sends no mail", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Three asks an hour per account, and the limits of every password check", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 502, description = "`mail-failed`: the mail with the link could not be sent", body = ProblemDoc, content_type = "application/problem+json"),
@@ -902,7 +890,7 @@ fn doc_cancel_email() {}
     responses(
         (status = 200, description = "The address is the account's now, and every session has ended: sign in again with it", body = ConfirmedEmailDto),
         (status = 400, description = "`email-change-invalid`: the token is unknown, used or out of time, or the account is disabled or being deleted", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "`sso-managed`, `compatible-account` or `no-password`: the account became one that can't change its address; the ask is dropped", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "`sso-managed` or `no-password`: the account became one that can't change its address; the ask is dropped", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`email-taken`: someone took the address meanwhile, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]

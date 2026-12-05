@@ -1,8 +1,7 @@
 //! The join check: what a space's policies say about someone about to join it.
 //!
 //! Call [`JoinGuard::check`] when a person accepts an invitation and when an admin confirms them,
-//! with the role they have in the space. It is what Vaultwarden runs as `check_user_allowed`, and it
-//! refuses in these cases:
+//! with the role they have in the space. It refuses in these cases:
 //!
 //! - the space requires two-step login and the person has no confirmed two-step method;
 //! - the space allows one space per member and the person is in another (accepted or confirmed);

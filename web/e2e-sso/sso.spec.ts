@@ -5,7 +5,7 @@ import { chooseFromAccountMenu, enterCode } from '../e2e/signin';
 import { ADMIN, readState, saveState } from '../e2e/state';
 
 // Single sign-on against Keycloak (deploy/e2e/compose.yml; its realm has the two users below). The
-// server was started with the SSO_* variables of deploy/e2e/server.env, and the setup journey has
+// server was started with the KEMLOCK_SSO_* variables of deploy/e2e/server.env, and the setup journey has
 // made the admin sam@example.co, who is also a user in the realm: the SSO sign-in finds the account
 // by its verified email.
 //

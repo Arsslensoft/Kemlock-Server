@@ -10,14 +10,11 @@
 //!   through Apple's push service with the operator's own key, Android phones through
 //!   UnifiedPush. Kemlock's hosted relay is an optional fallback for iPhones on a server with no
 //!   Apple key; its HTTP contract is `docs/push-relay.md`.
-//! - [`bitwarden`]: what Bitwarden's apps use: the `/notifications/hub` WebSocket in SignalR
-//!   (MessagePack and JSON), and Bitwarden's own push relay with an installation id and key.
 //!
 //! A change reaches people through [`Notify::nudge`]: every replica's sockets hear of it through
 //! the fan-out, and this replica (the one that took the write) alone pushes to the phones.
 
 pub mod audience;
-pub mod bitwarden;
 pub mod fanout;
 pub mod mail;
 pub mod push;
