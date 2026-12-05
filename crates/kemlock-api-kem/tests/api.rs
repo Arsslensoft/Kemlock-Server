@@ -745,12 +745,12 @@ async fn finishes_that_never_reach_the_password_spend_no_one_s_attempts() {
     // A genuine login state made for another account, sent with sam's email.
     let mut wrong_account = finish_body(&client, "alex@example.org", &PASSWORD).await;
     wrong_account["email"] = json!("sam@example.org");
-    // A genuine login state for sam with a device identifier that is empty.
+    // A genuine login state for sam with a device type that does not fit its kind.
     let mut bad_device = finish_body(&client, "sam@example.org", &PASSWORD).await;
     bad_device["device"] = json!({
         "name": "Test device",
         "kind": "kemlock-cli",
-        "bitwardenDeviceIdentifier": "",
+        "deviceType": 2,
     });
     for n in 0..20 {
         for body in [&wrong_account, &bad_device] {

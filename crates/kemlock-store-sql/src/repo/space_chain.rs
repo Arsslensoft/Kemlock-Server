@@ -629,11 +629,11 @@ impl SqlStore {
         Ok(())
     }
 
-    /// A change from outside Kemlock clients to a space, as `SpaceRepo::apply` meets it. A space
-    /// with no chain applies it. A chained space applies nothing the chain didn't sign: the
-    /// change is queued for an Admin's app (mode `queue`, and the caller is told it worked, as
-    /// Vaultwarden would) or refused. Steps of the server's own (a member accepting) go through.
-    pub(crate) async fn external_apply(
+    /// A change to a space that is not a chain append, as `SpaceRepo::apply` meets it. A space
+    /// with no chain applies it. A chained space applies nothing the chain didn't sign: a change
+    /// to its members, roles, grants, groups, collections or keys is refused. Steps of the
+    /// server's own (a member accepting) go through.
+    pub(crate) async fn apply_outside_chain(
         &self,
         changes: kemlock_app::spaces::SpaceChanges,
         creating: bool,
@@ -652,30 +652,9 @@ impl SqlStore {
         if queued.is_empty() && !other {
             return self.write_changes_keeping_owner(changes).await;
         }
-        if self.read_external_mode().await? != ExternalChangeMode::Queue {
-            return Err(StoreError::Backend(
-                kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
-            ));
-        }
-        if other {
-            tracing::warn!(%space, "an outside change to groups, collections or keys of a chained space was not applied");
-        }
-        let now = OffsetDateTime::now_utc();
-        for (account, change) in queued {
-            self.write_pending(PendingExternal {
-                id: Uuid::new_v4(),
-                space,
-                source: ExternalSource::Bitwarden,
-                queued_at: now,
-                requested_by: None,
-                via: "Bitwarden-compatible API".to_owned(),
-                account,
-                email: None,
-                change,
-            })
-            .await?;
-        }
-        Ok(())
+        Err(StoreError::Backend(
+            kemlock_app::spaces::CHAIN_REQUIRED.to_owned(),
+        ))
     }
 
     pub(crate) async fn write_held(

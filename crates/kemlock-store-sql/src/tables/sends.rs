@@ -14,7 +14,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub owner_id: Uuid,
-    /// Bitwarden's type number: 0 text, 1 file.
+    /// The kind's number: 0 text, 1 file.
     pub kind: i16,
     /// The name and notes, sealed under the owner's key.
     pub meta: Vec<u8>,
@@ -215,7 +215,7 @@ mod tests {
             sample(None, None),
             sample(None, Some(password.clone())),
             sample(Some(file(false, SendFileFormat::Kma1)), None),
-            sample(Some(file(true, SendFileFormat::Opaque)), Some(password)),
+            sample(Some(file(true, SendFileFormat::Kma1)), Some(password)),
         ] {
             assert_eq!(model_of(&send).into_domain(), Ok(send));
         }
@@ -223,11 +223,11 @@ mod tests {
 
     #[test]
     fn the_row_holds_the_blob_by_its_uuid_and_the_format_as_text() {
-        let f = file(true, SendFileFormat::Opaque);
+        let f = file(true, SendFileFormat::Kma1);
         let send = sample(Some(f), None);
         let row = active(&send).expect("fits");
         assert_eq!(row.file_blob_id, Set(Some(f.blob.to_uuid())));
-        assert_eq!(row.file_format, Set(Some("opaque".to_owned())));
+        assert_eq!(row.file_format, Set(Some("kma1".to_owned())));
         assert_eq!(row.file_size, Set(Some(65_680)));
         assert_eq!(row.file_ready, Set(true));
         assert_eq!(row.kind, Set(1));

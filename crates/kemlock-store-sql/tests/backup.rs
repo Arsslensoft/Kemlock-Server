@@ -29,7 +29,7 @@ async fn populate(store: &SqlStore) -> (kemlock_domain::User, ItemId) {
     PrivacySettings::save_retention(
         store,
         &Retention {
-            trash_days: 45,
+            backup_days: 45,
             ..Retention::default()
         },
     )
@@ -131,7 +131,7 @@ async fn a_snapshot_counts_its_rows_and_restores_into_another_database() {
     assert_eq!(
         PrivacySettings::retention(&target)
             .await
-            .map(|r| r.trash_days),
+            .map(|r| r.backup_days),
         Ok(45)
     );
     assert_eq!(

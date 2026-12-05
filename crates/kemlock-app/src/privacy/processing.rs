@@ -116,11 +116,6 @@ fn retention_rows(r: &Retention) -> Vec<(&'static str, String, &'static str)> {
             "purged; a device offline longer runs a full sync",
         ),
         (
-            "Trash",
-            format!("{} days", r.trash_days),
-            "Bitwarden-API items: the item, its files and its history are deleted. Kemlock items keep their trash inside the ciphertext, which the server cannot read: the apps empty it",
-        ),
-        (
             "Deleted accounts",
             grace,
             "rows and files removed; backups age out",

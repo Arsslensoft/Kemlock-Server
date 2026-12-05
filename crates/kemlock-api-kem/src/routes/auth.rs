@@ -695,7 +695,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         api.confirm_totp()
             .execute(authed.actor.user, &request.code)
             .await?;
-        // The first second step an account turns on gives it a recovery code, as in Vaultwarden;
+        // The first second step an account turns on gives it a recovery code;
         // a code made before then (with the master password alone) is replaced.
         api.recovery_codes()
             .ensure_for_first_step(authed.actor.user, had_step)
@@ -739,8 +739,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// proves removals and additions, so a session alone must not be able to read it): a code, a
     /// security key's answer or the master password, which is how an account with no mail and no
     /// second step proves it. An account with no code gets one made after the proof checks, so an
-    /// owner can always have one, as Bitwarden lets them. The Bitwarden API shows the same code
-    /// for the master password.
+    /// owner can always have one.
     pub(crate) async fn handle_recovery_code(
         State(api): State<Self>,
         authed: Authed,

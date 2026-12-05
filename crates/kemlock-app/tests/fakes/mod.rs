@@ -78,9 +78,8 @@ struct StoreInner {
     memberships: HashMap<UserId, Vec<SpaceMembership>>,
     sso_settings: Option<SsoSettings>,
     domains: HashMap<String, VerifiedDomain>,
-    /// The sealed recovery code of each account, and the legacy one an import left.
+    /// The sealed recovery code of each account.
     recovery: HashMap<UserId, Vec<u8>>,
-    legacy_recovery: HashMap<UserId, Vec<u8>>,
     /// The accounts that may not sign in.
     disabled: HashSet<UserId>,
     /// The accounts whose deletion is pending (the grace period), with when it is due.
@@ -223,11 +222,6 @@ impl FakeStore {
             .filter(|d| d.user == user)
             .cloned()
             .collect()
-    }
-
-    /// Leaves a sealed legacy recovery code on the account, as an import from Vaultwarden does.
-    pub(crate) fn set_legacy_recovery(&self, user: UserId, sealed: Vec<u8>) {
-        self.lock().legacy_recovery.insert(user, sealed);
     }
 
     pub(crate) fn two_factor_of(&self, user: UserId) -> Vec<TwoFactor> {
@@ -460,32 +454,6 @@ impl UserRepo for FakeStore {
             .and_then(|u| u.opaque_record.clone())
             .filter(|b| kemlock_domain::is_opaque2_record(b)))
     }
-
-    async fn upgrade_to_kemlock_only(
-        &self,
-        before: &User,
-        after: &User,
-        resilience: kemlock_domain::UserResilience,
-    ) -> Result<bool, StoreError> {
-        let ok = {
-            let mut g = self.lock();
-            match g.users.get_mut(&before.id) {
-                Some(cur)
-                    if cur.updated_at == before.updated_at
-                        && cur.security_stamp == before.security_stamp =>
-                {
-                    *cur = after.clone();
-                    g.resilience.insert(after.id, resilience);
-                    true
-                }
-                _ => false,
-            }
-        };
-        if ok {
-            self.remove_bw_account(before.id);
-        }
-        Ok(ok)
-    }
 }
 
 impl kemlock_app::FirstAdminRepo for FakeStore {
@@ -657,10 +625,6 @@ impl RecoveryCodeRepo for FakeStore {
         Ok(self.lock().recovery.get(&user).cloned())
     }
 
-    async fn legacy_recovery_code(&self, user: UserId) -> Result<Option<Vec<u8>>, StoreError> {
-        Ok(self.lock().legacy_recovery.get(&user).cloned())
-    }
-
     async fn put_recovery_code_if_absent(
         &self,
         user: UserId,
@@ -668,7 +632,7 @@ impl RecoveryCodeRepo for FakeStore {
         _at: OffsetDateTime,
     ) -> Result<bool, StoreError> {
         let mut g = self.lock();
-        if g.recovery.contains_key(&user) || g.legacy_recovery.contains_key(&user) {
+        if g.recovery.contains_key(&user) {
             return Ok(false);
         }
         g.recovery.insert(user, sealed.to_vec());
@@ -677,9 +641,7 @@ impl RecoveryCodeRepo for FakeStore {
 
     async fn remove_recovery_code(&self, user: UserId) -> Result<bool, StoreError> {
         let mut g = self.lock();
-        let had_new = g.recovery.remove(&user).is_some();
-        let had_legacy = g.legacy_recovery.remove(&user).is_some();
-        Ok(had_new || had_legacy)
+        Ok(g.recovery.remove(&user).is_some())
     }
 }
 
@@ -1623,7 +1585,6 @@ pub(crate) fn device(name: &str) -> DeviceInfo {
         id: None,
         name: name.to_owned(),
         kind: DeviceKind::KemlockAndroid,
-        bitwarden_identifier: None,
     }
 }
 

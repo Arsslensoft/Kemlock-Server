@@ -304,7 +304,7 @@ where
 
         // The device is registered only after the second step, so a stolen password alone
         // leaves no trace on the account's device list.
-        let id = input.device.resolve(user.id, &self.sessions.env);
+        let id = input.device.resolve(&self.sessions.env);
         let challenge = Challenge {
             expires_at: (self.sessions.env.now() + self.sessions.config.challenge_ttl)
                 .unix_timestamp(),
@@ -475,7 +475,6 @@ where
                     id: Some(challenge.device),
                     name: challenge.device_name,
                     kind: challenge.device_kind,
-                    bitwarden_identifier: None,
                 },
                 &input.jkt,
             )

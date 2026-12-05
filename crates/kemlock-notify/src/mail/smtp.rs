@@ -1,6 +1,6 @@
-//! SMTP with lettre, set up from the same variables Vaultwarden reads (`SMTP_HOST`, `SMTP_FROM`,
-//! `SMTP_FROM_NAME`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
-//! `SMTP_TIMEOUT`, `SMTP_ACCEPT_INVALID_CERTS`, `SMTP_ACCEPT_INVALID_HOSTNAMES`).
+//! SMTP with lettre, set up from environment variables (`KEMLOCK_SMTP_HOST`, `KEMLOCK_SMTP_FROM`,
+//! `KEMLOCK_SMTP_FROM_NAME`, `KEMLOCK_SMTP_PORT`, `KEMLOCK_SMTP_SECURITY`, `KEMLOCK_SMTP_USERNAME`, `KEMLOCK_SMTP_PASSWORD`,
+//! `KEMLOCK_SMTP_TIMEOUT`, `KEMLOCK_SMTP_ACCEPT_INVALID_CERTS`, `KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES`).
 
 use super::{Mail, MailError, Mailer};
 use kemlock_app::notices::BoxFuture;
@@ -77,7 +77,7 @@ fn flag(value: &str) -> Option<bool> {
 
 impl SmtpConfig {
     /// Reads the settings through `get` (the environment, in the server). `Ok(None)` when
-    /// `SMTP_HOST` is not set: the server then only logs its mail.
+    /// `KEMLOCK_SMTP_HOST` is not set: the server then only logs its mail.
     pub fn from_lookup(
         get: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Option<SmtpConfig>, SmtpConfigError> {
@@ -86,13 +86,13 @@ impl SmtpConfig {
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
         };
-        let Some(host) = non_empty("SMTP_HOST") else {
+        let Some(host) = non_empty("KEMLOCK_SMTP_HOST") else {
             return Ok(None);
         };
-        let from = non_empty("SMTP_FROM").ok_or(SmtpConfigError::Missing("SMTP_FROM"))?;
+        let from = non_empty("KEMLOCK_SMTP_FROM").ok_or(SmtpConfigError::Missing("KEMLOCK_SMTP_FROM"))?;
         from.parse::<Address>()
-            .map_err(|e| SmtpConfigError::Invalid("SMTP_FROM", e.to_string()))?;
-        let security = match non_empty("SMTP_SECURITY")
+            .map_err(|e| SmtpConfigError::Invalid("KEMLOCK_SMTP_FROM", e.to_string()))?;
+        let security = match non_empty("KEMLOCK_SMTP_SECURITY")
             .map(|v| v.to_ascii_lowercase())
             .as_deref()
         {
@@ -101,22 +101,22 @@ impl SmtpConfig {
             Some("off") => SmtpSecurity::Off,
             Some(other) => {
                 return Err(SmtpConfigError::Invalid(
-                    "SMTP_SECURITY",
+                    "KEMLOCK_SMTP_SECURITY",
                     format!("{other:?} is none of starttls, force_tls, off"),
                 ));
             }
         };
-        let port = match non_empty("SMTP_PORT") {
+        let port = match non_empty("KEMLOCK_SMTP_PORT") {
             None => security.default_port(),
             Some(text) => text
                 .parse::<u16>()
-                .map_err(|e| SmtpConfigError::Invalid("SMTP_PORT", e.to_string()))?,
+                .map_err(|e| SmtpConfigError::Invalid("KEMLOCK_SMTP_PORT", e.to_string()))?,
         };
-        let timeout = match non_empty("SMTP_TIMEOUT") {
+        let timeout = match non_empty("KEMLOCK_SMTP_TIMEOUT") {
             None => Duration::from_secs(15),
             Some(text) => Duration::from_secs(
                 text.parse::<u64>()
-                    .map_err(|e| SmtpConfigError::Invalid("SMTP_TIMEOUT", e.to_string()))?,
+                    .map_err(|e| SmtpConfigError::Invalid("KEMLOCK_SMTP_TIMEOUT", e.to_string()))?,
             ),
         };
         let parse_flag = |name: &'static str| match non_empty(name) {
@@ -124,13 +124,13 @@ impl SmtpConfig {
             Some(text) => flag(&text)
                 .ok_or_else(|| SmtpConfigError::Invalid(name, "expected true or false".to_owned())),
         };
-        let username = non_empty("SMTP_USERNAME");
+        let username = non_empty("KEMLOCK_SMTP_USERNAME");
         // A password is kept as typed: spaces inside one are legitimate.
-        let password = get("SMTP_PASSWORD").filter(|v| !v.is_empty());
+        let password = get("KEMLOCK_SMTP_PASSWORD").filter(|v| !v.is_empty());
         if username.is_some() != password.is_some() {
             return Err(SmtpConfigError::Invalid(
-                "SMTP_USERNAME",
-                "SMTP_USERNAME and SMTP_PASSWORD go together".to_owned(),
+                "KEMLOCK_SMTP_USERNAME",
+                "KEMLOCK_SMTP_USERNAME and KEMLOCK_SMTP_PASSWORD go together".to_owned(),
             ));
         }
         Ok(Some(SmtpConfig {
@@ -140,10 +140,10 @@ impl SmtpConfig {
             username,
             password,
             from,
-            from_name: non_empty("SMTP_FROM_NAME").unwrap_or_else(|| "Kemlock".to_owned()),
+            from_name: non_empty("KEMLOCK_SMTP_FROM_NAME").unwrap_or_else(|| "Kemlock".to_owned()),
             timeout,
-            accept_invalid_certs: parse_flag("SMTP_ACCEPT_INVALID_CERTS")?,
-            accept_invalid_hostnames: parse_flag("SMTP_ACCEPT_INVALID_HOSTNAMES")?,
+            accept_invalid_certs: parse_flag("KEMLOCK_SMTP_ACCEPT_INVALID_CERTS")?,
+            accept_invalid_hostnames: parse_flag("KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES")?,
         }))
     }
 }
@@ -250,16 +250,16 @@ mod tests {
     fn no_host_means_no_smtp() {
         assert_eq!(SmtpConfig::from_lookup(&lookup(&[])), Ok(None));
         assert_eq!(
-            SmtpConfig::from_lookup(&lookup(&[("SMTP_HOST", "  ")])),
+            SmtpConfig::from_lookup(&lookup(&[("KEMLOCK_SMTP_HOST", "  ")])),
             Ok(None)
         );
     }
 
     #[test]
-    fn defaults_follow_vaultwarden() {
+    fn the_defaults_are_the_usual_submission_settings() {
         let config = SmtpConfig::from_lookup(&lookup(&[
-            ("SMTP_HOST", "mail.example.com"),
-            ("SMTP_FROM", "vault@example.com"),
+            ("KEMLOCK_SMTP_HOST", "mail.example.com"),
+            ("KEMLOCK_SMTP_FROM", "vault@example.com"),
         ]))
         .expect("valid")
         .expect("on");
@@ -275,9 +275,9 @@ mod tests {
     fn the_security_sets_the_default_port() {
         let port = |security: &str| {
             SmtpConfig::from_lookup(&lookup(&[
-                ("SMTP_HOST", "h"),
-                ("SMTP_FROM", "a@example.com"),
-                ("SMTP_SECURITY", security),
+                ("KEMLOCK_SMTP_HOST", "h"),
+                ("KEMLOCK_SMTP_FROM", "a@example.com"),
+                ("KEMLOCK_SMTP_SECURITY", security),
             ]))
             .expect("valid")
             .expect("on")
@@ -291,52 +291,52 @@ mod tests {
 
     #[test]
     fn bad_settings_name_the_variable() {
-        let base = [("SMTP_HOST", "h"), ("SMTP_FROM", "a@example.com")];
+        let base = [("KEMLOCK_SMTP_HOST", "h"), ("KEMLOCK_SMTP_FROM", "a@example.com")];
         let with = |extra: (&'static str, &'static str)| {
             let mut pairs = base.to_vec();
             pairs.push(extra);
             SmtpConfig::from_lookup(&lookup(&pairs))
         };
         assert!(matches!(
-            with(("SMTP_PORT", "http")),
-            Err(SmtpConfigError::Invalid("SMTP_PORT", _))
+            with(("KEMLOCK_SMTP_PORT", "http")),
+            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_PORT", _))
         ));
         assert!(matches!(
-            with(("SMTP_SECURITY", "ssl")),
-            Err(SmtpConfigError::Invalid("SMTP_SECURITY", _))
+            with(("KEMLOCK_SMTP_SECURITY", "ssl")),
+            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_SECURITY", _))
         ));
         assert!(matches!(
-            with(("SMTP_TIMEOUT", "-1")),
-            Err(SmtpConfigError::Invalid("SMTP_TIMEOUT", _))
+            with(("KEMLOCK_SMTP_TIMEOUT", "-1")),
+            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_TIMEOUT", _))
         ));
         assert!(matches!(
-            with(("SMTP_ACCEPT_INVALID_CERTS", "maybe")),
-            Err(SmtpConfigError::Invalid("SMTP_ACCEPT_INVALID_CERTS", _))
+            with(("KEMLOCK_SMTP_ACCEPT_INVALID_CERTS", "maybe")),
+            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_ACCEPT_INVALID_CERTS", _))
         ));
         assert!(matches!(
-            with(("SMTP_USERNAME", "ada")),
-            Err(SmtpConfigError::Invalid("SMTP_USERNAME", _))
+            with(("KEMLOCK_SMTP_USERNAME", "ada")),
+            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_USERNAME", _))
         ));
         assert_eq!(
-            SmtpConfig::from_lookup(&lookup(&[("SMTP_HOST", "h")])),
-            Err(SmtpConfigError::Missing("SMTP_FROM"))
+            SmtpConfig::from_lookup(&lookup(&[("KEMLOCK_SMTP_HOST", "h")])),
+            Err(SmtpConfigError::Missing("KEMLOCK_SMTP_FROM"))
         );
         assert!(matches!(
             SmtpConfig::from_lookup(&lookup(&[
-                ("SMTP_HOST", "h"),
-                ("SMTP_FROM", "not an address")
+                ("KEMLOCK_SMTP_HOST", "h"),
+                ("KEMLOCK_SMTP_FROM", "not an address")
             ])),
-            Err(SmtpConfigError::Invalid("SMTP_FROM", _))
+            Err(SmtpConfigError::Invalid("KEMLOCK_SMTP_FROM", _))
         ));
     }
 
     #[test]
     fn the_password_stays_out_of_debug_output() {
         let config = SmtpConfig::from_lookup(&lookup(&[
-            ("SMTP_HOST", "h"),
-            ("SMTP_FROM", "a@example.com"),
-            ("SMTP_USERNAME", "ada"),
-            ("SMTP_PASSWORD", "hunter2 with spaces"),
+            ("KEMLOCK_SMTP_HOST", "h"),
+            ("KEMLOCK_SMTP_FROM", "a@example.com"),
+            ("KEMLOCK_SMTP_USERNAME", "ada"),
+            ("KEMLOCK_SMTP_PASSWORD", "hunter2 with spaces"),
         ]))
         .expect("valid")
         .expect("on");

@@ -3,10 +3,10 @@
 //! Deleting is allowed even where a policy forbids making Sends ("you may only delete an existing
 //! Send").
 
-use super::ports::{SendBlobs, SendRepo};
+use super::ports::SendRepo;
 use super::{SendsError, own_send, record};
 use crate::authenticate::Actor;
-use crate::files::BlobError;
+use crate::files::{BlobError, BlobStore};
 use crate::ports::{Clock, EventLog};
 use kemlock_domain::sends::{SendId, SendRecord};
 
@@ -42,7 +42,7 @@ pub struct DeleteSend<S, B, V, C> {
     pub clock: C,
 }
 
-impl<S: SendRepo, B: SendBlobs, V: EventLog, C: Clock> DeleteSend<S, B, V, C> {
+impl<S: SendRepo, B: BlobStore, V: EventLog, C: Clock> DeleteSend<S, B, V, C> {
     /// Deletes the Send and, for a file Send, its bytes (bytes first, so a blob that can't be
     /// deleted leaves the row for a retry).
     pub async fn execute(&self, actor: &Actor, id: SendId) -> Result<(), SendsError> {

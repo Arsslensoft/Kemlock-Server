@@ -67,7 +67,7 @@ impl Mailer for LogMailer {
 
     fn send(&self, mail: Mail) -> BoxFuture<'_, Result<(), MailError>> {
         Box::pin(async move {
-            tracing::info!(subject = %mail.subject, "mail not sent (SMTP_HOST is not set)");
+            tracing::info!(subject = %mail.subject, "mail not sent (KEMLOCK_SMTP_HOST is not set)");
             Ok(())
         })
     }

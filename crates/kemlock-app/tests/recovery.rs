@@ -1,6 +1,5 @@
 //! The recovery code over fakes: made at the first enrolment, shown, spent as a second step that
-//! switches every method off, and read from the legacy column of an account moved from
-//! Vaultwarden.
+//! switches every method off.
 
 mod fakes;
 
@@ -8,7 +7,7 @@ use fakes::*;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox, TwoStepRecoveredNotice};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
-    PURPOSE_LEGACY_RECOVERY, RecoveryCodeRepo, RecoveryCodes, RecoverySignIn,
+    RecoveryCodeRepo, RecoveryCodes, RecoverySignIn,
 };
 use kemlock_app::{AppError, SecondStep, SignedIn};
 use kemlock_domain::UserId;
@@ -166,7 +165,7 @@ async fn the_code_switches_every_method_off_and_is_spent() {
     );
     assert_eq!(world.store.two_factor_of(user).len(), 2);
 
-    // Spaces and case don't matter, as in Vaultwarden.
+    // Spaces and case don't matter.
     let typed = format!("{} {}", code[..16].to_lowercase(), &code[16..]);
     assert_eq!(codes(&world).recover(user, &typed).await, Ok(()));
     assert!(world.store.two_factor_of(user).is_empty());
@@ -195,37 +194,6 @@ async fn an_account_with_no_code_cannot_recover() {
         Err(AppError::Unauthorized)
     );
     assert_eq!(world.store.two_factor_of(user).len(), 2);
-}
-
-#[tokio::test]
-async fn a_code_an_import_left_is_read_from_the_legacy_column_and_no_other_is_made() {
-    let world = World::new().with_signups();
-    let user = account_with_two_methods(&world).await;
-    world.store.set_legacy_recovery(
-        user,
-        world
-            .seal
-            .seal(PURPOSE_LEGACY_RECOVERY, b"LEGACYCODELEGACYCODELEGACYCODE22"),
-    );
-
-    codes(&world).ensure(user).await.expect("nothing to make");
-    assert_eq!(
-        world.store.recovery_code(user).await,
-        Ok(None),
-        "no second code beside the legacy one"
-    );
-    assert_eq!(
-        codes(&world).show(user).await,
-        Ok(Some("LEGACYCODELEGACYCODELEGACYCODE22".to_owned()))
-    );
-    assert_eq!(
-        codes(&world)
-            .recover(user, "legacycodelegacycodelegacycode22")
-            .await,
-        Ok(())
-    );
-    assert!(world.store.two_factor_of(user).is_empty());
-    assert_eq!(codes(&world).show(user).await, Ok(None), "spent");
 }
 
 #[tokio::test]

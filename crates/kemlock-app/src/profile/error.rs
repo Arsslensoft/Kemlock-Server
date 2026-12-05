@@ -10,13 +10,6 @@ pub enum ProfileError {
     /// The name and the address come from the identity provider, which changes them.
     #[error("the name and the address come from the identity provider")]
     SsoManaged,
-    /// The account is shared with the Bitwarden apps, whose password hash and key live in the
-    /// Bitwarden account record: its password is changed through the Bitwarden API (a Bitwarden app
-    /// or the CLI), which also drops the account's OPAQUE record.
-    #[error(
-        "the account is shared with Bitwarden apps: change it in a Bitwarden app or the Bitwarden CLI"
-    )]
-    CompatibleAccount,
     /// The account signs in without a master password (single sign-on made it), so there is none
     /// to change.
     #[error("the account has no master password")]
@@ -39,9 +32,6 @@ pub enum ProfileError {
     /// The mail with the link could not be sent.
     #[error("the mail with the link could not be sent")]
     MailFailed,
-    /// The account is already `KemlockOnly`, so `upgrade-mode` does not apply.
-    #[error("the account is already Kemlock-only")]
-    AlreadyKemlockOnly,
     /// Removing the master password requires at least 2 PRF-capable passkeys and a current Recovery Kit.
     #[error(
         "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"

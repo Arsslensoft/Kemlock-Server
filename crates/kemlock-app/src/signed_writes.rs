@@ -15,8 +15,7 @@ use crate::ports::{Clock, Event, EventLog, ItemStore, StoreError};
 use kemlock_domain::{ItemDraft, ItemFormat, Owner};
 
 /// Whether the write `draft` came from must be refused for lacking a signature: it is a `kem1`
-/// write with none, and the owner accepts signed writes only. A `bw` write is never signed and never
-/// refused.
+/// write with none, and the owner accepts signed writes only.
 ///
 /// It is asked of the draft, after the use case has checked the caller's right to write the owner,
 /// the revision and the sizes, so a caller who may not write the owner learns nothing about it.

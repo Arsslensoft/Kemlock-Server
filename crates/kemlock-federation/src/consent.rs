@@ -379,7 +379,7 @@ mod tests {
     use crate::ports::VaultRepo;
     use crate::suite::Suite;
     use crate::testing::identity;
-    use kemlock_domain::{AccountMode, DeviceKind, KdfParams, SpaceId, UserId};
+    use kemlock_domain::{DeviceKind, KdfParams, SpaceId, UserId};
     use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_000;
@@ -404,7 +404,6 @@ mod tests {
             id,
             email: "ada@example.org".to_owned(),
             name: None,
-            mode: AccountMode::KemlockOnly,
             kdf: KdfParams::new_account([3; 16]),
             wrapped_root_key: vec![1; 80],
             public_bundle,

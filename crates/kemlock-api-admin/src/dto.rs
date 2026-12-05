@@ -5,10 +5,10 @@ use kemlock_api_kem::KindsDto;
 use kemlock_app::admin::settings::{Kind, SettingView};
 use kemlock_app::admin::{
     AdminSpaceRow, AdminUserRow, ComplianceRequest, EventRecord, Invite, InviteIssued,
-    MigrationState, MigrationStatus, OverviewCounts, RelayStatus, SsoView,
+    OverviewCounts, RelayStatus, SsoView,
 };
 use kemlock_app::sso::{GroupRule, SpaceRole, VerifiedDomain};
-use kemlock_domain::{AccountMode, Role};
+use kemlock_domain::Role;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
@@ -137,8 +137,6 @@ pub struct AdminUserDto {
     pub name: Option<String>,
     /// `user` or `admin`.
     pub role: String,
-    /// `kemlock-only` or `compatible`.
-    pub mode: String,
     pub created_at: i64,
     /// Set while the account is disabled.
     pub disabled_at: Option<i64>,
@@ -160,11 +158,6 @@ impl From<&AdminUserRow> for AdminUserDto {
             role: match u.role {
                 Role::User => "user",
                 Role::Admin => "admin",
-            }
-            .to_owned(),
-            mode: match u.mode {
-                AccountMode::KemlockOnly => "kemlock-only",
-                AccountMode::Compatible => "compatible",
             }
             .to_owned(),
             created_at: secs(u.created_at),
@@ -264,12 +257,6 @@ pub struct AdminSpaceDto {
     pub live_items: u64,
     /// Set while the space waits for its keys to be replaced.
     pub keys_pending_since: Option<i64>,
-    /// Whether the space is a Bitwarden organization. Only the list and one-space routes say; the
-    /// answer to a change of owner leaves it false.
-    pub bitwarden_organization: bool,
-    /// The members of a Bitwarden organization who are still invited and have a Bitwarden
-    /// invitation, whose link the console can copy. Empty outside an organization.
-    pub bitwarden_invitations: Vec<SpaceOwnerDto>,
     /// Only in the answer to a change of owner: the space has a chain, which takes a change of roles
     /// only as a signed record, so the change is queued for its owners or admins to sign and
     /// `owners` are still the old ones.
@@ -293,8 +280,6 @@ impl From<&AdminSpaceRow> for AdminSpaceDto {
                 .collect(),
             live_items: s.live_items,
             keys_pending_since: s.keys_pending_since.map(secs),
-            bitwarden_organization: false,
-            bitwarden_invitations: Vec::new(),
             owner_change_queued: false,
         }
     }
@@ -630,68 +615,6 @@ pub struct DomainRequest {
     pub domain: String,
 }
 
-// ---- migration ----
-
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MigrationDto {
-    /// `idle`, `planned`, `running`, `done` or `failed`.
-    pub state: String,
-    pub source: Option<String>,
-    /// The plan of what the move does, in words, once the source was read.
-    pub plan: Option<String>,
-    pub error: Option<String>,
-    /// When it was started, in Unix seconds.
-    pub at: Option<i64>,
-    pub started_by: Option<Uuid>,
-    /// While running: what it is doing now (`reading the Vaultwarden data`, `writing`, …).
-    pub stage: Option<String>,
-    /// When done: what was written, in words.
-    pub report: Option<String>,
-    /// When it ended, done or failed, in Unix seconds.
-    pub finished_at: Option<i64>,
-    /// Whether a move writes to Kemlock Server. It does: `start` runs the import in the
-    /// background, and a `done` status says what it wrote.
-    pub applies: bool,
-}
-
-impl From<&MigrationStatus> for MigrationDto {
-    fn from(m: &MigrationStatus) -> Self {
-        MigrationDto {
-            state: match m.state {
-                MigrationState::Idle => "idle",
-                MigrationState::Planned => "planned",
-                MigrationState::Running => "running",
-                MigrationState::Done => "done",
-                MigrationState::Failed => "failed",
-            }
-            .to_owned(),
-            source: m.source.clone(),
-            plan: m.plan.clone(),
-            error: m.error.clone(),
-            at: m.at,
-            started_by: m.started_by.map(|u| u.0),
-            stage: m.stage.clone(),
-            report: m.report.clone(),
-            finished_at: m.finished_at,
-            applies: true,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MigrationStartRequest {
-    /// A Vaultwarden SQLite file, or a folder holding `db.sqlite3`, inside the `import` folder of
-    /// the server's data folder (a name relative to it). Database URLs and paths outside it are
-    /// refused; `kemlock-cli import-vaultwarden` takes those.
-    pub from: String,
-    /// A folder inside the import folder with the attachments, sends, `rsa_key.pem` and
-    /// `config.json`, when they aren't beside the database.
-    #[serde(default)]
-    pub files: Option<String>,
-}
-
 // ---- compliance ----
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -823,14 +746,4 @@ pub struct ServerAddressDto {
     pub differs: bool,
     /// `DATA_FOLDER`, when the server says; the environment alone sets it.
     pub data_folder: Option<String>,
-}
-
-/// The link that accepts a member's invitation to a Bitwarden organization.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteLinkDto {
-    /// The address to open in the web vault. Whoever opens it accepts for the invited account.
-    pub link: String,
-    /// When the link stops working, in Unix seconds.
-    pub expires_at: i64,
 }

@@ -11,11 +11,8 @@
 
 pub mod account_keys;
 pub mod admin;
-pub mod api_use;
 pub mod authenticate;
 pub mod b64url;
-pub mod bitwarden;
-pub mod bw_events;
 pub mod config;
 pub mod confirm_totp;
 pub mod dedup;
@@ -24,7 +21,6 @@ pub mod emergency;
 pub mod enrol_keys;
 pub mod enrol_totp;
 pub mod error;
-pub mod event_reader;
 pub mod federation_view;
 pub mod files;
 pub mod finish_setup;

@@ -6,20 +6,17 @@ use crate::owner::Owner;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-/// How an item's bytes are laid out. `kem1` is Kemlock's envelope (docs/crypto.md); `bw` keeps
-/// Vaultwarden's cipher JSON byte for byte for the Bitwarden API.
+/// How an item's bytes are laid out. `kem1` is Kemlock's envelope (docs/crypto.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemFormat {
     Kem1,
-    Bw,
 }
 
 impl ItemFormat {
     pub fn as_str(self) -> &'static str {
         match self {
             ItemFormat::Kem1 => "kem1",
-            ItemFormat::Bw => "bw",
         }
     }
 }
@@ -288,8 +285,7 @@ impl ItemWrite {
             return Err(ItemError::Immutable);
         }
         if let Some(signature) = &self.signature
-            && (self.format != ItemFormat::Kem1
-                || signature.writer != actor
+            && (signature.writer != actor
                 || !WriteSignature::is_signature_len(signature.signature.len()))
         {
             return Err(ItemError::BadSignature);
@@ -610,11 +606,6 @@ mod tests {
         let mut short = signature(me);
         short.signature.pop();
         w.signature = Some(short);
-        assert_eq!(apply(w), Err(ItemError::BadSignature));
-        // Only kem1 envelopes are signed.
-        let mut w = write(me, None, 1);
-        w.format = ItemFormat::Bw;
-        w.signature = Some(signature(me));
         assert_eq!(apply(w), Err(ItemError::BadSignature));
     }
 

@@ -147,7 +147,6 @@ where
                     id: Some(request.device),
                     name: request.device_name,
                     kind: request.device_kind,
-                    bitwarden_identifier: None,
                 },
                 jkt,
             )

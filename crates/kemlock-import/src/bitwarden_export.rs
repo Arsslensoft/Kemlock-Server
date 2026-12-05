@@ -7,7 +7,7 @@
 // AGPL-3.0-only, as the GPL-3.0 permits. See the crate's NOTICE.
 
 //! Writing Bitwarden's password-protected JSON export: the counterpart of [`bitwarden`]'s reader,
-//! so a file made here opens in Bitwarden and Vaultwarden, and back in Kemlock.
+//! so a file made here opens in Bitwarden, and back in Kemlock.
 //!
 //! The file is what Bitwarden's `buildPasswordExport` writes, byte for byte in layout:
 //!

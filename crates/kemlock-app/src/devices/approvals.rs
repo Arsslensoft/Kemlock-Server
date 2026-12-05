@@ -138,7 +138,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         let request = AuthRequest {
             id: ApprovalId(random_uuid(&self.env)),
             user: user.id,
-            device: input.device.resolve(user.id, &self.env),
+            device: input.device.resolve(&self.env),
             device_name: device_name.clone(),
             device_kind: input.device.kind,
             public_key: input.public_key,

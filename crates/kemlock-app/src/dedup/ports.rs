@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 
 /// Tags, the dedup key version and the on/off switch of server matching.
 ///
-/// Whatever writes an item (the Kemlock API, the Bitwarden API, a space, a key replacement) clears
+/// Whatever writes an item (the Kemlock API, a space, a key replacement) clears
 /// that item's tags in the same transaction, so a tag never outlives the revision it was made
 /// for. A write that carries tags stores them afterwards with [`put_tags`](Self::put_tags).
 pub trait TagStore: Send + Sync {

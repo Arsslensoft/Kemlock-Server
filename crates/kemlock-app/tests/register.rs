@@ -3,7 +3,7 @@ mod fakes;
 use fakes::*;
 use kemlock_app::ports::Clock;
 use kemlock_app::{AppError, RegisterStartInput, SetupPhase};
-use kemlock_domain::{AccountMode, Role, SetupError, UserId};
+use kemlock_domain::{Role, SetupError, UserId};
 
 #[tokio::test]
 async fn registration_is_closed_unless_signups_are_allowed() {
@@ -37,7 +37,6 @@ async fn a_kemlock_only_account_is_stored_with_its_keys() {
 
     let user = world.store.user(registered.user).expect("the user exists");
     assert_eq!(user.email.as_str(), "sam@example.org");
-    assert_eq!(user.mode, AccountMode::KemlockOnly);
     assert_eq!(user.role, Role::User);
     assert!(user.opaque_record.as_ref().is_some_and(|r| !r.is_empty()));
     assert_eq!(user.key_version, 1);

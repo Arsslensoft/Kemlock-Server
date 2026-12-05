@@ -3,8 +3,7 @@
 // Copyright (C) Daniel García and the Vaultwarden contributors. Licensed AGPL-3.0-only, the licence
 // of this repository. See NOTICE item 6.
 
-//! What each two-step method keeps in its `two_factor` row, in Vaultwarden's own JSON, so a
-//! setup moved from Vaultwarden is read as it was written.
+//! What each two-step method keeps in its `two_factor` row.
 //!
 //! The row's `sealed_secret` is that JSON sealed under `server.key`, with a purpose per method.
 
@@ -16,23 +15,23 @@ use subtle::ConstantTimeEq;
 
 /// `SecretSeal` purpose of an email setup's row.
 pub const PURPOSE_EMAIL: &str = "two-step-email";
-/// `SecretSeal` purpose of a legacy YubiKey row (YubiKey OTPs are no longer supported; imports
-/// still keep the row).
+/// `SecretSeal` purpose of a legacy YubiKey row (YubiKey OTPs are no longer supported; a stored
+/// row is still kept).
 pub const PURPOSE_YUBIKEY: &str = "two-step-yubikey";
-/// `SecretSeal` purpose of a legacy Duo row (Duo is no longer supported; imports still keep the
-/// row).
+/// `SecretSeal` purpose of a legacy Duo row (Duo is no longer supported; a stored row is still
+/// kept).
 pub const PURPOSE_DUO: &str = "two-step-duo";
 /// `SecretSeal` purpose of an email address waiting for its first code.
 pub(crate) const PURPOSE_EMAIL_SETUP: &str = "two-step-email-setup";
 
-/// Bitwarden's number for an email code.
+/// The stored number of an email code.
 pub const PROVIDER_EMAIL: i32 = 1;
-/// Bitwarden's number for Duo (legacy: never offered).
+/// The stored number of Duo (legacy: never offered).
 pub const PROVIDER_DUO: i32 = 2;
-/// Bitwarden's number for a YubiKey (legacy: never offered).
+/// The stored number of a YubiKey (legacy: never offered).
 pub const PROVIDER_YUBIKEY: i32 = 3;
 
-/// Bitwarden's number for a method: 0 an authenticator app, 1 email, 2 Duo, 3 a YubiKey, 7 a
+/// The stored number of a method: 0 an authenticator app, 1 email, 2 Duo, 3 a YubiKey, 7 a
 /// security key.
 pub fn provider_type(method: TwoFactorMethod) -> i32 {
     match method {
@@ -44,7 +43,7 @@ pub fn provider_type(method: TwoFactorMethod) -> i32 {
     }
 }
 
-/// The method Bitwarden's number names, for the numbers that are two-step methods.
+/// The method a stored number names, for the numbers that are two-step methods.
 pub fn method_of_provider(provider: i32) -> Option<TwoFactorMethod> {
     match provider {
         0 => Some(TwoFactorMethod::Totp),
@@ -56,7 +55,7 @@ pub fn method_of_provider(provider: i32) -> Option<TwoFactorMethod> {
     }
 }
 
-/// What an email setup keeps: Vaultwarden's `EmailTokenData`.
+/// What an email setup keeps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmailData {
     /// Where the codes go. It can be another address than the account's.
@@ -90,8 +89,8 @@ impl EmailData {
     }
 }
 
-/// An address with all but its first two characters (none, up to three) hidden, as Vaultwarden
-/// shows it before a code is asked for.
+/// An address with all but its first two characters (none, up to three) hidden, as shown before a
+/// code is asked for.
 pub fn obscure_email(email: &str) -> String {
     let Some((name, domain)) = email.rsplit_once('@') else {
         return email.to_owned();
@@ -111,7 +110,7 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 
-/// `size` random digits, as Vaultwarden makes an email code.
+/// `size` random digits, for an email code.
 pub(crate) fn numeric_code<R: Random>(random: &R, size: u8) -> String {
     random_text(random, usize::from(size), b"0123456789")
 }
@@ -192,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_obscured_as_vaultwarden_does() {
+    fn addresses_are_obscured_but_for_the_first_two_characters() {
         assert_eq!(obscure_email("bytes@example.ext"), "by***@example.ext");
         assert_eq!(obscure_email("byt@example.ext"), "***@example.ext");
         assert_eq!(obscure_email("a@b.c"), "*@b.c");
@@ -210,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn email_data_is_vaultwardens_json() {
+    fn email_data_keeps_its_json_form() {
         let json = r#"{"email":"a@b.c","last_token":null,"token_sent":1700000000,"attempts":2}"#;
         let data: EmailData = serde_json::from_str(json).expect("reads");
         assert_eq!(data.email, "a@b.c");

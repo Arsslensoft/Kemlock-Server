@@ -191,7 +191,7 @@ impl BodySource for RequestBody {
 }
 
 /// A quota that refuses a file: 403 when the feature is switched off, 413 when the owner is over
-/// the limit or the file would take them over it. The text is Vaultwarden's.
+/// the limit or the file would take them over it.
 pub(crate) fn quota_problem(refusal: QuotaRefusal, message: &'static str) -> Problem {
     match refusal {
         QuotaRefusal::Disabled => Problem::new(StatusCode::FORBIDDEN, "storage-disabled", message),
@@ -639,7 +639,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_quota_refusal_is_a_403_when_off_and_a_413_when_full_with_vaultwardens_words() {
+    fn a_quota_refusal_is_a_403_when_off_and_a_413_when_full_with_its_fixed_words() {
         let off = quota_problem(
             QuotaRefusal::Disabled,
             QuotaRefusal::Disabled.attachment_message(),

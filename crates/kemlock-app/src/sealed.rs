@@ -231,7 +231,6 @@ fn kind_code(kind: DeviceKind) -> u8 {
         DeviceKind::KemlockWeb => 3,
         DeviceKind::KemlockCli => 4,
         DeviceKind::Amethystora => 5,
-        DeviceKind::Bitwarden => 6,
         DeviceKind::Other => 7,
         DeviceKind::KemlockBrowser => 8,
     }
@@ -244,7 +243,6 @@ fn kind_from_code(code: u8) -> Option<DeviceKind> {
         3 => DeviceKind::KemlockWeb,
         4 => DeviceKind::KemlockCli,
         5 => DeviceKind::Amethystora,
-        6 => DeviceKind::Bitwarden,
         7 => DeviceKind::Other,
         8 => DeviceKind::KemlockBrowser,
         _ => return None,

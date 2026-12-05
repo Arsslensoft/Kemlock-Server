@@ -1,4 +1,4 @@
-//! Emailed codes (Bitwarden's type 1), as Vaultwarden's `email.rs` has them.
+//! Emailed codes, a two-step method.
 
 use super::TwoStep;
 use super::data::{
@@ -66,8 +66,7 @@ where
             .map(|(_, data)| data.email))
     }
 
-    /// Sends a first code to `address`, to check it is one the person reads. As Vaultwarden does,
-    /// an account that already has the method loses it here: it is on again once the code is
+    /// Sends a first code to `address`, to check it is one the person reads. An account that already has the method loses it here: it is on again once the code is
     /// entered ([`TwoStep::email_confirm`]).
     pub async fn email_begin(&self, user: UserId, address: &str) -> Result<(), AppError> {
         self.email_allowed()?;
@@ -222,9 +221,9 @@ where
         Ok(())
     }
 
-    /// Checks a code at sign-in, as Vaultwarden does. A code is good once: it is gone after it
+    /// Checks a code at sign-in. A code is good once: it is gone after it
     /// is entered, right or too late. A wrong entry counts, and the code is gone after
-    /// `EMAIL_ATTEMPTS_LIMIT` of them.
+    /// the attempts limit of them.
     pub async fn email_verify(&self, user: UserId, code: &str) -> Result<(), AppError> {
         let (row, mut data) = self
             .email_row(user)

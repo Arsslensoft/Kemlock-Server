@@ -394,7 +394,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> FromRequestParts<Api
                 api.now(),
             )
             .map_err(|e| dpop_problem(api, e))?;
-        // The device used the API; the device list shows it beside the Bitwarden API's use.
+        // The device was used; the device list shows when.
         api.note_use(actor.device).await;
         Ok(Authed {
             actor,

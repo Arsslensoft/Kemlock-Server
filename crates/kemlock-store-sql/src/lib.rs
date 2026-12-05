@@ -39,8 +39,3 @@ pub use migrate::{pending_migrations, pre_migration_path};
 pub use owner_lock::AccountHold;
 pub use request_ip::{request_ip, with_request_ip};
 pub use store::SqlStore;
-
-pub use repo::vaultwarden::{
-    DEFAULT_EVENTS_RETENTION_DAYS, ImportError, ImportFiles, ImportFilesFuture, ImportOptions,
-    SqlImportSink,
-};

@@ -4,14 +4,11 @@
 //! 1. **2SKD (`sk1` + `v2` wrap/OPAQUE)**: anti-enumeration `prelogin`, `require_2skd` signup
 //!    policy, `v2` registration/login/unwrap, `v1 -> v2` password upgrade, and `1 -> 0` downgrade
 //!    refusal.
-//! 2. **`Compatible` mode lockdown & upgrade**: `allow_bitwarden_password_grant = false` blocking
-//!    `/kem/v1/auth/bitwarden/start`, and one-way `Compatible -> KemlockOnly` upgrade with root-key
-//!    rotation and legacy `bw_accounts` erasure.
-//! 3. **OPRF epoch rotation**: multi-epoch login continuity, `rekeyOpaqueEpoch` signal, and online
+//! 2. **OPRF epoch rotation**: multi-epoch login continuity, `rekeyOpaqueEpoch` signal, and online
 //!    `/kem/v1/account/opaque-epoch/{start,finish}` migration.
-//! 4. **Web Vault policy**: global and per-account `allow_web_vault = false` blocking
+//! 3. **Web Vault policy**: global and per-account `allow_web_vault = false` blocking
 //!    `DeviceKind::KemlockWeb` while desktop/mobile/CLI devices stay open.
-//! 5. **Passwordless / Passkey PRF**: `DELETE /kem/v1/account/password` gated on 2+ PRF passkeys
+//! 4. **Passwordless / Passkey PRF**: `DELETE /kem/v1/account/password` gated on 2+ PRF passkeys
 //!    and a current Recovery Kit.
 
 #![allow(clippy::unwrap_used)]
@@ -28,17 +25,14 @@ use common::{
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{profile_router, resilience_router};
-use kemlock_app::bitwarden::BwAccount;
 use kemlock_app::passkeys::PasskeyRepo;
-use kemlock_app::ports::{Clock, PasswordAuth, StoreError};
+use kemlock_app::ports::{Clock, StoreError};
 use kemlock_app::recovery_kit::RecoveryKitRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_crypto::keys::RootKey;
 use kemlock_crypto::password_wrap::{auth_secret_v2, open_v2, seal_v2};
 use kemlock_crypto::sk1::ClientSecretKey;
-use kemlock_domain::{
-    AccountMode, Email, KdfParams, Passkey, PasskeyId, PrfWrap, RecoveryKit, Role, User, UserId,
-};
+use kemlock_domain::{KdfParams, Passkey, PasskeyId, PrfWrap, RecoveryKit, UserId};
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -46,7 +40,6 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
-use uuid::Uuid;
 
 fn next_peer() -> SocketAddr {
     static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -538,165 +531,6 @@ async fn password_change_upgrades_v1_to_v2_and_refuses_downgrade() {
         )
         .await;
     assert_eq!(downgrade.status, StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn compatible_mode_lockdown_and_one_way_upgrade_to_kemlock_only() {
-    let rig = rig();
-    let client = rig.client();
-
-    // Seed a Compatible account with an enrolled OPAQUE record AND a legacy BwAccount row.
-    let user_id = UserId::random();
-    let (reg_state, reg_req) =
-        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("reg start");
-    let resp = rig
-        .app
-        .crypto
-        .password
-        .registration_response(b"bw@example.org", &reg_req)
-        .unwrap();
-    let (upload, _) =
-        kemlock_crypto::opaque::client_registration_finish(reg_state, &PASSWORD, &resp).unwrap();
-    let record = rig
-        .app
-        .crypto
-        .password
-        .registration_record(&upload)
-        .unwrap();
-    let (bundle, sig) = common::fakes::bundle_and_signature(user_id);
-    let now = rig.app.clock.now();
-    rig.app.store.put_user(User {
-        id: user_id,
-        email: Email::parse("bw@example.org").unwrap(),
-        name: None,
-        role: Role::User,
-        mode: AccountMode::Compatible,
-        opaque_record: Some(record),
-        kdf: KdfParams::new_account([1u8; 16]),
-        wrapped_root_key: vec![0x11; WRAPPED_ROOT_KEY_LEN],
-        public_bundle: bundle,
-        bundle_signature: sig,
-        sealed_private_keys: vec![0x22; 64],
-        key_version: 1,
-        security_stamp: Uuid::new_v4(),
-        created_at: now,
-        updated_at: now,
-    });
-    rig.app.store.put_bw_account(BwAccount {
-        user: user_id,
-        password_hash: b"legacy-pbkdf2-hash".to_vec(),
-        salt: vec![0xaa; 64],
-        password_iterations: 600_000,
-        kdf_type: 1,
-        kdf_iterations: 3,
-        kdf_memory: Some(64),
-        kdf_parallelism: Some(4),
-        akey: "2.iv|ct|mac".to_owned(),
-        public_key: None,
-        private_key: None,
-        password_hint: None,
-        api_key: None,
-        avatar_color: None,
-        revision_ms: 0,
-    });
-
-    // Policy flag: disabling Bitwarden password grant blocks /kem/v1/auth/bitwarden/start with 403.
-    rig.app.api.live.set_allow_bitwarden_password_grant(false);
-    let bw_blocked = client
-        .post(
-            "/kem/v1/auth/bitwarden/start",
-            json!({
-                "email": "bw@example.org",
-                "masterPasswordHash": b64(&[9u8; 32]),
-                "request": b64(&reg_req),
-            }),
-        )
-        .await;
-    assert_eq!(bw_blocked.status, StatusCode::FORBIDDEN);
-
-    // Sign in over OPAQUE and run one-way Compatible -> KemlockOnly upgrade with root-key rotation.
-    let (signed, _) = rig
-        .sign_in_with_secret(&client, "bw@example.org", &PASSWORD, test_device())
-        .await
-        .unwrap();
-    assert_eq!(signed.status, StatusCode::OK);
-    let session = Session::from_tokens(&signed.json()["tokens"]);
-
-    let sk = ClientSecretKey::generate();
-    let up_salt = [9u8; 16];
-    let new_auth = auth_secret_v2(&PASSWORD, sk.as_bytes(), &up_salt).unwrap();
-    let (up_state, up_req) = kemlock_crypto::opaque::client_registration_start(&new_auth).unwrap();
-    let up_started = rig
-        .authed(
-            &client,
-            &session,
-            "POST",
-            "/kem/v1/account/upgrade-mode/start",
-            Some(json!({"request": b64(&up_req)})),
-        )
-        .await;
-    assert_eq!(up_started.status, StatusCode::OK, "{:?}", up_started.json());
-    let usj = up_started.json();
-    let (up_upload, _) = kemlock_crypto::opaque::client_registration_finish(
-        up_state,
-        &new_auth,
-        &unb64(usj["response"].as_str().unwrap()),
-    )
-    .unwrap();
-    let (ls, fin) = rig.reauth(&client, "bw@example.org", &PASSWORD).await;
-    let signing = common::fakes::bundle_key();
-    let v2_bundle = kemlock_crypto::bundle::Bundle {
-        account_id: *user_id.0.as_bytes(),
-        key_version: 2,
-        kx1_public: kemlock_crypto::kx1::PublicKey::from_bytes(&[0x42; 1600]).unwrap(),
-        sig_public: signing.public_key().unwrap().into(),
-    };
-    let sig2 = v2_bundle.sign(&signing).unwrap();
-    let bundle2 = v2_bundle.to_bytes();
-    let upgraded = rig
-        .authed(
-            &client,
-            &session,
-            "POST",
-            "/kem/v1/account/upgrade-mode",
-            Some(json!({
-                "loginState": ls,
-                "finalization": fin,
-                "upload": b64(&up_upload),
-                "kdf": default_kdf_json(&up_salt),
-                "wrappedRootKey": b64(&[0x33; WRAPPED_ROOT_KEY_LEN]),
-                "publicBundle": b64(&bundle2),
-                "bundleSignature": b64(&sig2),
-                "sealedPrivateKeys": b64(&[0x44; 64]),
-                "keyVersion": 2,
-                "secretKeyVersion": 1,
-                "ticket": usj["ticket"],
-            })),
-        )
-        .await;
-    assert_eq!(upgraded.status, StatusCode::OK, "{:?}", upgraded.json());
-    let uj = upgraded.json();
-    assert_eq!(uj["keyVersion"], 2);
-    let new_session = Session::from_tokens(&uj["tokens"]);
-
-    // Legacy bw_accounts row was erased and mode is now KemlockOnly!
-    assert!(rig.app.store.bw_account_of(user_id).is_none());
-    assert_eq!(
-        rig.app.store.user(user_id).unwrap().mode,
-        AccountMode::KemlockOnly
-    );
-
-    // Calling upgrade-mode/start again returns 409 already-kemlock-only (irreversible).
-    let again = rig
-        .authed(
-            &client,
-            &new_session,
-            "POST",
-            "/kem/v1/account/upgrade-mode/start",
-            Some(json!({"request": b64(&up_req)})),
-        )
-        .await;
-    assert_eq!(again.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]

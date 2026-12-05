@@ -1,11 +1,11 @@
-//! Protected actions, as Vaultwarden's `protected_actions.rs` has them: a one-time code mailed to
+//! Protected actions: a one-time code mailed to
 //! the account stands in for the master password on the calls that take either (`otp` beside
 //! `masterPasswordHash`), for a person who has no password to type, such as one who signed in with
 //! a device or a single sign-on.
 //!
 //! One code at a time per account. Asking again within 30 seconds is refused, and a code asked for
-//! after that replaces the one before. A code works for `EMAIL_EXPIRATION_TIME` seconds (the same
-//! setting as an emailed second-step code) and survives `EMAIL_ATTEMPTS_LIMIT` wrong entries; the
+//! after that replaces the one before. A code works for the emailed-code lifetime (the same
+//! setting as an emailed second-step code) and survives the emailed-code attempts limit of wrong entries; the
 //! state is [`ProtectedData`], sealed, in the stored challenges (`ChallengeKind::ProtectedAction`).
 
 use super::TwoStep;
@@ -29,7 +29,7 @@ pub const PROTECTED_REQUEST_DELAY_SECS: i64 = 30;
 /// mistaken for never having asked.
 const KEEP_AFTER_EXPIRY: Duration = Duration::hours(1);
 
-/// What is kept of a code: Vaultwarden's `ProtectedActionData`.
+/// What is kept of a code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ProtectedData {
     token: String,
@@ -39,7 +39,7 @@ struct ProtectedData {
     attempts: u64,
 }
 
-/// Why a protected action's code wasn't sent or accepted. Each is a message Vaultwarden says.
+/// Why a protected action's code wasn't sent or accepted. Each has a message of its own.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProtectedError {
     /// The server can't mail.
@@ -154,7 +154,7 @@ where
             self.protected_store(user, &data).await?;
             return Err(ProtectedError::Expired);
         }
-        // Past its time the code is gone (it was taken above), as Vaultwarden deletes it.
+        // Past its time the code is gone (it was taken above).
         if now.unix_timestamp() - data.token_sent > self.protected_lifetime().whole_seconds() {
             return Err(ProtectedError::Expired);
         }

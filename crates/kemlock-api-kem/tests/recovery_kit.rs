@@ -428,7 +428,7 @@ async fn the_routes_need_a_session_and_are_in_the_openapi_document() {
     }
 }
 
-/// The account's authenticator app, set up the way the move from Vaultwarden writes it.
+/// The account's authenticator app, set up the way the server stores it.
 async fn turn_totp_on(rig: &Rig, user: UserId, secret: &[u8]) {
     use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
     rig.app

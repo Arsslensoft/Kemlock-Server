@@ -21,7 +21,7 @@ pub struct Model {
     pub owner_type: i16,
     pub owner_id: Uuid,
     pub kind: String,
-    /// `kem1` or `bw`.
+    /// `kem1`.
     pub format: String,
     pub revision: i64,
     pub key_version: i64,
@@ -34,7 +34,7 @@ pub struct Model {
     pub seq: i64,
     pub hlc: i64,
     /// The writing account's signature of this revision: `writer (16) ‖ u32be(key version) ‖
-    /// signature`. Absent on an item written unsigned and on every `bw` item.
+    /// signature`. Absent on an item written unsigned.
     pub write_sig: Option<Vec<u8>>,
 }
 
@@ -64,7 +64,6 @@ pub(crate) fn owner_from(owner_type: i16, owner_id: Uuid) -> Result<Owner, Store
 fn format_from(s: &str) -> Result<ItemFormat, StoreError> {
     match s {
         "kem1" => Ok(ItemFormat::Kem1),
-        "bw" => Ok(ItemFormat::Bw),
         _ => Err(corrupt("item format")),
     }
 }
@@ -203,7 +202,6 @@ mod tests {
         let mut model = model_of(&sample(Owner::User(UserId::random())));
         model.format = "xml".to_owned();
         assert!(model.clone().into_domain().is_err());
-        model.format = "bw".to_owned();
         model.kind = "Not Valid".to_owned();
         assert!(model.into_domain().is_err());
     }

@@ -117,7 +117,7 @@ impl Files {
     /// Makes the account `user` in the store, unless it is there already.
     async fn account(&self, user: UserId) {
         use kemlock_app::ports::UserRepo;
-        use kemlock_domain::{AccountMode, Email, KdfParams, Role, User};
+        use kemlock_domain::{Email, KdfParams, Role, User};
         if UserRepo::by_id(&self.world.store, user)
             .await
             .expect("a read")
@@ -130,7 +130,6 @@ impl Files {
             id: user,
             email: Email::parse(&format!("{}@example.org", user.0)).expect("an email"),
             name: None,
-            mode: AccountMode::KemlockOnly,
             role: Role::User,
             kdf: KdfParams::new_account([1; 16]),
             opaque_record: None,

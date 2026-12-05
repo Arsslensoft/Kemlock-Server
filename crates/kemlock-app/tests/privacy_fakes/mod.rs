@@ -6,7 +6,7 @@ use crate::fakes::FakeStore;
 use kemlock_app::ports::{DeviceRepo, Event, ItemStore, StoreError};
 use kemlock_app::privacy::{
     AccountData, AccountEraser, ErasedRows, ErasureFiles, NewSignIn, PrivacyLog, PrivacySettings,
-    ProcessingInputs, ProcessingSource, PurgedTrash, RetentionStore, SendEraser, TwoFactorInfo,
+    ProcessingInputs, ProcessingSource, RetentionStore, SendEraser, TwoFactorInfo,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, truncate_ip};
 use kemlock_domain::spaces::Member;
@@ -34,11 +34,9 @@ pub(crate) struct Inner {
     /// The store refuses the erasure because the account is the last admin.
     pub(crate) last_admin: bool,
     pub(crate) deleted_blobs: Vec<BlobId>,
-    pub(crate) deleted_cipher_files: Vec<String>,
     pub(crate) fail_files: bool,
     /// Each retention call and the cutoff it was given.
     pub(crate) calls: Vec<(&'static str, OffsetDateTime)>,
-    pub(crate) trash: Vec<PurgedTrash>,
     pub(crate) inputs: ProcessingInputs,
 }
 
@@ -245,15 +243,6 @@ impl ErasureFiles for FakePrivacy {
         g.deleted_blobs.push(blob);
         Ok(())
     }
-
-    async fn delete_cipher_file(&self, key: &str) -> Result<(), StoreError> {
-        let mut g = self.lock();
-        if g.fail_files {
-            return Err(StoreError::Backend("disk on fire".to_owned()));
-        }
-        g.deleted_cipher_files.push(key.to_owned());
-        Ok(())
-    }
 }
 
 impl RetentionStore for FakePrivacy {
@@ -270,16 +259,6 @@ impl RetentionStore for FakePrivacy {
     async fn drop_full_ips(&self, before: OffsetDateTime) -> Result<u64, StoreError> {
         self.lock().calls.push(("full_ips", before));
         Ok(1)
-    }
-
-    async fn purge_trash(
-        &self,
-        before: OffsetDateTime,
-        _now: OffsetDateTime,
-    ) -> Result<Vec<PurgedTrash>, StoreError> {
-        let mut g = self.lock();
-        g.calls.push(("trash", before));
-        Ok(g.trash.clone())
     }
 
     async fn purge_email_log(&self, before: OffsetDateTime) -> Result<u64, StoreError> {

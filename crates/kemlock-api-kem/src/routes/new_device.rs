@@ -1,10 +1,6 @@
 //! The mail about a device that signs in for the first time ("a new device signed in to your
 //! account"), sent after the sign-in completes by any route: the password, a second step, a
 //! passkey or single sign-on. A device the account has used before is not announced.
-//!
-//! The Bitwarden API sends the same mail when its own sign-in meets a device it hasn't seen
-//! (Vaultwarden's new-device notice); both share one device row, so a device that signed in on
-//! one API is not new to the other.
 
 use crate::state::{Api, Crypto, Store};
 use kemlock_app::TokenPair;

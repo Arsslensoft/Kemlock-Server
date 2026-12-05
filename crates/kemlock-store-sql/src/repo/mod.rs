@@ -1,20 +1,13 @@
 //! The `SqlStore` repositories: one module per port, all implemented on the same handle.
 
 mod admin;
-mod api_use;
 mod approvals;
 mod attachments;
-mod bw_accounts;
-mod bw_devices;
-mod bw_docs;
-mod bw_tries;
-mod bw_user_key_ids;
 mod custom_fields;
 mod dedup;
 mod devices;
 mod email_changes;
 mod emergency;
-mod event_reader;
 mod events;
 mod federation;
 mod federation_forget;
@@ -39,6 +32,7 @@ mod recovery_kits;
 mod resilience;
 mod rotation;
 mod second_step_attempts;
+mod secret_tries;
 mod sends;
 mod space_chain;
 mod space_recovery;
@@ -48,4 +42,3 @@ mod sso;
 mod tokens;
 mod two_factor;
 mod users;
-pub(crate) mod vaultwarden;

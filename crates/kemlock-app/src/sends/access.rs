@@ -6,9 +6,9 @@
 //! learns only that it is not there. A wrong password and a missing one are told apart, because a
 //! recipient needs to know to ask for one. The API counts wrong tries (10 a minute per Send).
 
-use super::ports::{SendBlobs, SendRepo};
+use super::ports::SendRepo;
 use super::{SendsError, parse_access_id, proof_matches};
-use crate::files::BlobRead;
+use crate::files::{BlobRead, BlobStore};
 use crate::platform::Platform;
 use crate::ports::UserRepo;
 use kemlock_domain::UserId;
@@ -45,7 +45,7 @@ pub struct SendDownload {
     pub read: BlobRead,
 }
 
-impl<S: SendRepo, U: UserRepo, B: SendBlobs, E: Platform> AccessSend<S, U, B, E> {
+impl<S: SendRepo, U: UserRepo, B: BlobStore, E: Platform> AccessSend<S, U, B, E> {
     /// Whether the Send's owner may have Sends open: an account an admin disabled, or one that
     /// waits out its erasure, has none (they open again if the account does).
     async fn owner_is_active(&self, owner: UserId) -> Result<bool, SendsError> {

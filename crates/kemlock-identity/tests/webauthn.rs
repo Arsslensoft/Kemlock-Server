@@ -6,9 +6,7 @@ use kemlock_app::passkeys::{
     CredentialKind, NewCredential, RegistrationStart, Started, WebAuthn, WebAuthnError,
 };
 use kemlock_identity::WebAuthnRp;
-use kemlock_identity::authenticator::{
-    SoftwareAuthenticator, bitwarden_assertion, bitwarden_registration,
-};
+use kemlock_identity::authenticator::SoftwareAuthenticator;
 use serde_json::{Value, json};
 
 const DOMAIN: &str = "https://kemlock.test";
@@ -324,7 +322,7 @@ fn credentials_already_registered_are_excluded() {
 // Security keys.
 
 #[test]
-fn a_security_keys_challenge_has_the_shape_vaultwarden_sends() {
+fn a_security_keys_challenge_has_the_expected_shape() {
     let rp = rp();
     let mut authenticator = authenticator();
     authenticator.set_user_verified(false);
@@ -334,7 +332,7 @@ fn a_security_keys_challenge_has_the_shape_vaultwarden_sends() {
         .start_authentication(CredentialKind::SecurityKey, &[made.credential.as_slice()])
         .expect("options");
     let options = &started.options;
-    // fixtures/webauthn/providers2-7.json, key for key.
+    // The options of a security key, key for key.
     assert_eq!(
         sorted_keys(options),
         [
@@ -411,36 +409,6 @@ fn a_security_key_registers_without_user_verification_and_signs_in() {
         &bytes(&authenticator.get(&again.options)),
         &[assertion.credential.as_slice()],
     )));
-}
-
-#[test]
-fn bitwardens_spelling_of_an_answer_is_read() {
-    let rp = rp();
-    let mut authenticator = authenticator();
-    authenticator.set_user_verified(false);
-    let started = start(&rp, CredentialKind::SecurityKey, &[]);
-    let standard = authenticator.create(&started.options);
-    let made = rp
-        .finish_registration(
-            CredentialKind::SecurityKey,
-            &started.state,
-            &bytes(&bitwarden_registration(&standard)),
-        )
-        .expect("deviceResponse as Bitwarden's client sends it");
-
-    let started = rp
-        .start_authentication(CredentialKind::SecurityKey, &[made.credential.as_slice()])
-        .expect("options");
-    let token = bitwarden_assertion(&authenticator.get(&started.options));
-    assert!(token.contains("clientDataJson"));
-    assert!(!token.contains("userHandle"));
-    rp.finish_authentication(
-        CredentialKind::SecurityKey,
-        &started.state,
-        token.as_bytes(),
-        &[made.credential.as_slice()],
-    )
-    .expect("twoFactorToken as Bitwarden's client sends it");
 }
 
 #[test]

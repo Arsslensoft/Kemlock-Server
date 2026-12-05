@@ -102,7 +102,7 @@ impl std::fmt::Debug for Passkey {
 }
 
 impl Passkey {
-    /// An account may register this many (Bitwarden's limit too).
+    /// An account may register this many.
     pub const MAX_PER_ACCOUNT: usize = 5;
     pub const MAX_NAME_CHARS: usize = 64;
 

@@ -1099,15 +1099,14 @@ where
             use kemlock_app::files::BlobError;
             let replica = &self.runner.replica;
             let backend = |e: &dyn std::fmt::Display| BlobError::Backend(e.to_string());
-            // An attachment's file, or the file of a Send (which a Bitwarden app may have made in
-            // a format storage can't check).
-            let (file_owner, file_size, raw) = match replica
+            // An attachment's file, or the file of a Send.
+            let (file_owner, file_size) = match replica
                 .store()
                 .attachment_of_blob(blob)
                 .await
                 .map_err(|e| backend(&e))?
             {
-                Some(attachment) => (attachment.owner, attachment.size, false),
+                Some(attachment) => (attachment.owner, attachment.size),
                 None => {
                     let send = replica
                         .store()
@@ -1116,11 +1115,7 @@ where
                         .map_err(|e| backend(&e))?
                         .ok_or(BlobError::NotFound)?;
                     let file = send.file.ok_or(BlobError::NotFound)?;
-                    (
-                        Owner::User(send.owner),
-                        file.size,
-                        file.format == kemlock_domain::sends::SendFileFormat::Opaque,
-                    )
+                    (Owner::User(send.owner), file.size)
                 }
             };
             let vault = replica
@@ -1152,7 +1147,7 @@ where
                     }
                 };
                 let fetched = replica
-                    .fetch_file(&mut channel, file_owner, blob, file_size, raw)
+                    .fetch_file(&mut channel, file_owner, blob, file_size)
                     .await;
                 if let Err(e) = self.runner.connector.close(channel).await {
                     tracing::debug!(error = %e, "a peer session did not close cleanly");

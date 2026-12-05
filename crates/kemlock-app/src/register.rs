@@ -18,7 +18,7 @@ use crate::first_run::SetupState;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{PasswordAuth, UserRepo};
 use kemlock_domain::{
-    AccountMode, Email, KdfParams, Role, SetupError, User, UserId, UserResilience,
+    Email, KdfParams, Role, SetupError, User, UserId, UserResilience,
 };
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -246,7 +246,6 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             id: input.user,
             email,
             name,
-            mode: AccountMode::KemlockOnly,
             // The first admin is a plain user until setup finishes with a two-step method.
             role: Role::User,
             kdf: input.kdf,

@@ -54,7 +54,7 @@ use uuid::Uuid;
 pub struct MasterPasswordDto {
     /// The fewest characters (1 to 128).
     pub min_length: Option<u32>,
-    /// Bitwarden's complexity score, 0 to 4.
+    /// The complexity score, 0 to 4.
     pub min_complexity: Option<u8>,
     pub require_upper: bool,
     pub require_lower: bool,

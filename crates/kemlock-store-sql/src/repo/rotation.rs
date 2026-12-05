@@ -140,11 +140,10 @@ async fn holdings_in<C: ConnectionTrait>(db: &C, user: UserId) -> Result<Holding
     for (id, revision, format) in rows {
         let revision = u64::try_from(revision)
             .map_err(|_| StoreError::Backend("an item revision is negative".into()))?;
-        let format = if format == ItemFormat::Kem1.as_str() {
-            ItemFormat::Kem1
-        } else {
-            ItemFormat::Bw
-        };
+        if format != ItemFormat::Kem1.as_str() {
+            return Err(StoreError::Backend("an item has an unknown format".into()));
+        }
+        let format = ItemFormat::Kem1;
         live_items.push((ItemId(id), Revision(revision), format));
     }
 

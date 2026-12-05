@@ -50,9 +50,9 @@ pub struct FilesConfig {
     /// must be longer than any upload takes.
     pub orphan_grace: Duration,
     /// The most bytes of attachments an account may keep, `None` for no limit and `Some(0)` for
-    /// none allowed (Vaultwarden's `USER_ATTACHMENT_LIMIT`, in bytes).
+    /// none allowed (in bytes).
     pub user_quota: Option<u64>,
-    /// The same for a space (`ORG_ATTACHMENT_LIMIT`).
+    /// The same for a space (`KEMLOCK_ORG_ATTACHMENT_LIMIT`).
     pub space_quota: Option<u64>,
 }
 

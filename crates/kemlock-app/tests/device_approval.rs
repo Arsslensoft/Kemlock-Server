@@ -52,7 +52,6 @@ fn input(email: &str, key: Vec<u8>) -> ApprovalRequestInput {
         device: DeviceInfo {
             id: None,
             name: "Firefox on Linux".to_owned(),
-            bitwarden_identifier: None,
             kind: DeviceKind::KemlockWeb,
         },
         public_key: key,

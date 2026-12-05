@@ -1,9 +1,9 @@
 //! The job that deletes Sends whose date has come, bytes included. It also removes file Sends
 //! whose bytes never arrived after a day, so an abandoned upload leaves nothing behind.
 
-use super::ports::{SendBlobs, SendRepo};
+use super::ports::SendRepo;
 use super::{SendsConfig, SendsError};
-use crate::files::BlobError;
+use crate::files::{BlobError, BlobStore};
 use crate::ports::Clock;
 
 /// How many Sends one round of the job reads.
@@ -17,7 +17,7 @@ pub struct PurgeSends<S, B, C> {
     pub config: SendsConfig,
 }
 
-impl<S: SendRepo, B: SendBlobs, C: Clock> PurgeSends<S, B, C> {
+impl<S: SendRepo, B: BlobStore, C: Clock> PurgeSends<S, B, C> {
     /// Removes every Send past its deletion date, and every file Send that was abandoned. Returns
     /// how many went. A blob that can't be deleted stops the run with the error, leaving its row
     /// for the next one.

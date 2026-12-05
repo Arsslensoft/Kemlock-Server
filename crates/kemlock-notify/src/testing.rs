@@ -144,19 +144,3 @@ impl PushRepo for MemoryPush {
         Ok(())
     }
 }
-
-/// Like [`serve`], with peer addresses available to handlers (`ConnectInfo`).
-pub(crate) async fn serve_with_peers(router: Router) -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("binds");
-    let address = listener.local_addr().expect("address");
-    tokio::spawn(async move {
-        let _ = axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await;
-    });
-    address
-}

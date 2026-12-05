@@ -52,7 +52,6 @@ impl Scene {
                     id: None,
                     name: "Firefox on Linux".to_owned(),
                     kind: DeviceKind::KemlockWeb,
-                    bitwarden_identifier: None,
                 },
                 public_key: vec![9; KX1_PUBLIC_KEY_LEN],
                 jkt: NEW_JKT.to_owned(),

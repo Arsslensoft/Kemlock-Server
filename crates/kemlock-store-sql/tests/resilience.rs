@@ -1,19 +1,13 @@
 //! Post-breach resilience SQL persistence tests:
 //! - `UserResilience` (`secret_key_version`, `opaque_epoch`, `allow_web_vault`) preserved across `UserRepo::update`
 //! - `OpaqueEpochRepo` (`opaque_epochs` lifecycle and user counting)
-//! - `upgrade_to_kemlock_only` (mode switch, bundle history, Bitwarden hash/token erasure)
 //! - `remove_password` (conditional password wipe)
 
 mod common;
 
 use common::{memory, unique_email, user};
-use kemlock_app::bitwarden::{BwAccount, BwAccountRepo};
-use kemlock_app::ports::{
-    DeviceRepo, OpaqueEpochRepo, RefreshToken, TokenApi, TokenRepo, UserRepo,
-};
-use kemlock_domain::{
-    AccountMode, Device, DeviceId, DeviceKind, OpaqueEpoch, OpaqueEpochStatus, User, UserResilience,
-};
+use kemlock_app::ports::{OpaqueEpochRepo, UserRepo};
+use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus, User, UserResilience};
 use time::Duration;
 use time::macros::datetime;
 use uuid::Uuid;
@@ -128,125 +122,19 @@ async fn opaque_epochs_lifecycle_and_user_counts() {
 }
 
 #[tokio::test]
-async fn upgrade_to_kemlock_only_wipes_bitwarden_secrets_and_tokens() {
+async fn remove_password_wipes_the_password_and_checks_the_row_it_read() {
     let store = memory().await;
-    let mut before = user(&unique_email("compat"));
-    before.mode = AccountMode::Compatible;
+    let mut before = user(&unique_email("passwordless"));
+    before.opaque_record = Some(vec![1, 2, 3]);
+    before.wrapped_root_key = vec![4; 60];
     UserRepo::insert(&store, &before)
         .await
         .expect("insert user");
-
-    let bw = BwAccount {
-        user: before.id,
-        password_hash: vec![1, 2, 3, 4],
-        salt: vec![5, 6, 7, 8],
-        password_iterations: 600_000,
-        kdf_type: 0,
-        kdf_iterations: 600_000,
-        kdf_memory: None,
-        kdf_parallelism: None,
-        akey: "2.fake|fake|fake".to_owned(),
-        private_key: None,
-        public_key: None,
-        password_hint: None,
-        api_key: Some("secret-api-key".to_owned()),
-        avatar_color: None,
-        revision_ms: 1_000,
-    };
-    BwAccountRepo::insert(&store, &bw).await.expect("insert bw");
-
-    let dev_id = DeviceId::random();
-    DeviceRepo::upsert(
-        &store,
-        &Device {
-            id: dev_id,
-            user: before.id,
-            name: "BW Desktop".to_owned(),
-            kind: DeviceKind::Bitwarden,
-            dpop_jkt: None,
-            created_at: before.created_at,
-            last_seen_at: before.created_at,
-        },
-    )
-    .await
-    .expect("device");
-
-    let bw_token_hash = [0x77u8; 32];
-    TokenRepo::insert(
-        &store,
-        &RefreshToken {
-            hash: bw_token_hash,
-            family: Uuid::new_v4(),
-            user: before.id,
-            device: dev_id,
-            security_stamp: before.security_stamp,
-            created_at: before.created_at,
-            expires_at: before.created_at + Duration::days(30),
-            used_at: None,
-            api: TokenApi::Bitwarden,
-        },
-    )
-    .await
-    .expect("bw token");
-
-    let read_before = UserRepo::by_id(&store, before.id)
-        .await
-        .expect("read")
-        .expect("exists");
-    let after = User {
-        mode: AccountMode::KemlockOnly,
-        key_version: read_before.key_version + 1,
-        public_bundle: vec![9; 80],
-        bundle_signature: vec![8; 70],
-        security_stamp: Uuid::new_v4(),
-        updated_at: read_before.updated_at + Duration::seconds(10),
-        ..read_before.clone()
-    };
-    let upgraded = store
-        .upgrade_to_kemlock_only(
-            &read_before,
-            &after,
-            UserResilience {
-                secret_key_version: 1,
-                opaque_epoch: 1,
-                allow_web_vault: false,
-                auth_protocol_version: 1,
-            },
-        )
-        .await
-        .expect("upgrade");
-    assert!(upgraded);
 
     let stored_user = UserRepo::by_id(&store, before.id)
         .await
         .expect("read")
         .expect("exists");
-    assert_eq!(stored_user.mode, AccountMode::KemlockOnly);
-    assert_eq!(stored_user.key_version, read_before.key_version + 1);
-    assert_eq!(
-        store
-            .resilience(before.id)
-            .await
-            .expect("res")
-            .secret_key_version,
-        1
-    );
-
-    let stored_bw = BwAccountRepo::get(&store, before.id)
-        .await
-        .expect("bw")
-        .expect("bw row");
-    assert!(stored_bw.password_hash.is_empty());
-    assert!(stored_bw.salt.is_empty());
-    assert!(stored_bw.api_key.is_none());
-    assert!(
-        TokenRepo::take(&store, bw_token_hash, after.updated_at)
-            .await
-            .expect("tok")
-            .is_none()
-    );
-
-    // Now test remove_password on the upgraded Kemlock-only account
     let passwordless = User {
         opaque_record: None,
         wrapped_root_key: Vec::new(),
@@ -266,6 +154,14 @@ async fn upgrade_to_kemlock_only_wipes_bitwarden_secrets_and_tokens() {
         .expect("exists");
     assert!(final_user.opaque_record.is_none());
     assert!(final_user.wrapped_root_key.is_empty());
+
+    // A second removal from the row as it was read before the first one is refused.
+    assert!(
+        !store
+            .remove_password(&stored_user, &passwordless)
+            .await
+            .expect("remove pw again")
+    );
 }
 
 #[tokio::test]

@@ -15,8 +15,7 @@
 //! enable, reset two-step, delete); spaces (list, change owner to a confirmed member); the event
 //! log (filters, pages, CSV, addresses cut to /24 or /48); typed settings (SMTP, sign-ups, file
 //! limits, trash days, retention, rate limits) with secrets sealed and environment-set values
-//! read-only; the SSO provider and its domains; the Vaultwarden move (a POST starts it in the
-//! background and a GET shows its progress and result); the privacy requests queue; and Kemlock's
+//! read-only; the SSO provider and its domains; the privacy requests queue; and Kemlock's
 //! push relay (show where it stands, turn it on or off). Every write goes to the event log and is
 //! mailed to the other admins.
 //!
@@ -29,7 +28,6 @@
 pub mod dto;
 pub mod error;
 mod extract;
-mod migrate;
 pub mod openapi;
 mod routes;
 mod state;

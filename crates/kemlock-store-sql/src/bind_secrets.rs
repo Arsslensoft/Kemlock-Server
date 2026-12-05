@@ -15,14 +15,12 @@
 
 use crate::error::StoreResult;
 use crate::store::SqlStore;
-use crate::tables::{bw_account_extras, two_factor, two_factor_recovery};
+use crate::tables::{two_factor, two_factor_recovery};
 use kemlock_app::admin::SettingsRepo;
 use kemlock_app::passkeys::PURPOSE_WEBAUTHN;
 use kemlock_app::ports::{SecretSeal, StoreError, TwoFactorMethod};
 use kemlock_app::sealed::{PURPOSE_TOTP, SECRETS_BOUND_KEY, bound_purpose, seal_bound};
-use kemlock_app::two_step::{
-    PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_LEGACY_RECOVERY, PURPOSE_RECOVERY, PURPOSE_YUBIKEY,
-};
+use kemlock_app::two_step::{PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_RECOVERY, PURPOSE_YUBIKEY};
 use kemlock_domain::UserId;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
@@ -119,31 +117,6 @@ impl SqlStore {
                         .col_expr(two_factor_recovery::Column::SealedCode, Expr::value(sealed))
                         .filter(two_factor_recovery::Column::UserId.eq(row.user_id))
                         .filter(two_factor_recovery::Column::SealedCode.eq(row.sealed_code.clone()))
-                        .exec(&txn)
-                        .await
-                        .store()?;
-                    report.sealed_again += 1;
-                }
-            }
-        }
-
-        // The recovery code an account moved from Vaultwarden still has in its imported row.
-        for row in bw_account_extras::Entity::find().all(&txn).await.store()? {
-            let Some(held) = row.sealed_totp_recover.clone() else {
-                continue;
-            };
-            let user = UserId(row.user_id);
-            match rebind(seal, PURPOSE_LEGACY_RECOVERY, user, &held) {
-                Rebound::Bound => {}
-                Rebound::Unreadable => report.unreadable += 1,
-                Rebound::Again(sealed) => {
-                    bw_account_extras::Entity::update_many()
-                        .col_expr(
-                            bw_account_extras::Column::SealedTotpRecover,
-                            Expr::value(sealed),
-                        )
-                        .filter(bw_account_extras::Column::UserId.eq(row.user_id))
-                        .filter(bw_account_extras::Column::SealedTotpRecover.eq(held))
                         .exec(&txn)
                         .await
                         .store()?;

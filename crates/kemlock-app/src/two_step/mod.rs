@@ -1,18 +1,17 @@
-//! The two-step method beyond an authenticator app and a security key: emailed codes (Bitwarden's
-//! type 1), as Vaultwarden 1.37.5 has them.
+//! The two-step method beyond an authenticator app and a security key: emailed codes.
 //!
-//! It is one `two_factor` row (method `email`) whose data is Vaultwarden's own JSON sealed under
-//! `server.key` ([`data`]), so a setup moved from Vaultwarden works as it did. [`TwoStep`] is the use case both APIs share: setting a method up and taking it off, and
+//! It is one `two_factor` row (method `email`) whose data is JSON sealed under `server.key`
+//! ([`data`]). [`TwoStep`] is the use case for setting a method up and taking it off, and
 //! checking its code at sign-in. [`TwoStepSignIn`] is the Kemlock API's second step with them.
 //!
-//! - **Email**: a code of `EMAIL_TOKEN_SIZE` digits goes to the address through the notice
-//!   sender (so through the mailer), lives `EMAIL_EXPIRATION_TIME` seconds and survives
-//!   `EMAIL_ATTEMPTS_LIMIT` wrong entries. A new address is confirmed with a first code before
+//! - **Email**: a code of `email_token_size` digits goes to the address through the notice
+//!   sender (so through the mailer), lives `email_expiration_secs` seconds and survives
+//!   `email_attempts_limit` wrong entries. A new address is confirmed with a first code before
 //!   the method is on.
 //!
-//! YubiKey OTPs (Bitwarden's type 3, checked with Yubico's cloud) and Duo (2) are not supported:
-//! a YubiKey works as a security key. A `yubikey` or `duo` row an account kept from before (or
-//! imported from Vaultwarden) is never usable, so it is never offered at sign-in;
+//! YubiKey OTPs (method 3, checked with Yubico's cloud) and Duo (2) are not supported:
+//! a YubiKey works as a security key. A `yubikey` or `duo` row an account kept from before
+//! is never usable, so it is never offered at sign-in;
 //! [`TwoStep::yubikey_remove`] and [`TwoStep::duo_remove`] clear them.
 
 mod data;
@@ -28,10 +27,10 @@ pub use data::{
     PURPOSE_YUBIKEY, method_of_provider, obscure_email, provider_type,
 };
 pub use email::EmailChecked;
-pub use ports::{MailReady, TwoStepSettings};
+pub use ports::{MailReady, TryRepo, TwoStepSettings};
 pub use protected::{PROTECTED_REQUEST_DELAY_SECS, ProtectedError};
 pub use recovery::{
-    PURPOSE_LEGACY_RECOVERY, PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code,
+    PURPOSE_RECOVERY, RecoveryCodeRepo, RecoveryCodes, spend_code,
 };
 pub use step::{RecoverySignIn, TwoStepInput, TwoStepSignIn};
 
