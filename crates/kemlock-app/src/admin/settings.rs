@@ -45,7 +45,8 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Definition {
     pub key: &'static str,
-    /// The console's section: `smtp`, `signups`, `files`, `retention`, `rate-limits`, `security`, `federation`.
+    /// The console's section: `smtp`, `signups`, `files`, `retention`, `rate-limits`, `security`, `federation`,
+    /// `reports`.
     pub group: &'static str,
     pub kind: Kind,
     /// The value when nothing sets one; empty for "unset".
@@ -348,6 +349,42 @@ pub const DEFINITIONS: &[Definition] = &[
         kind: Kind::Choice(&["hold", "auto"]),
         default: "hold",
         env: "KEMLOCK_FEDERATION_PROMOTION",
+    },
+    // Security reports (docs/security-reports.md). The breached-account lookup sends one email
+    // address a person chose to Have I Been Pwned, through this server and with the operator's
+    // own key, so it is off until an admin turns it on. Changes are audited by name only.
+    Definition {
+        key: "breach_lookup_enabled",
+        group: "reports",
+        kind: Kind::Bool,
+        default: "false",
+        env: "KEMLOCK_BREACH_LOOKUP_ENABLED",
+    },
+    // The operator's Have I Been Pwned API key (`hibp-api-key`). Sealed, never returned.
+    Definition {
+        key: "hibp_api_key",
+        group: "reports",
+        kind: Kind::Secret,
+        default: "",
+        env: "KEMLOCK_HIBP_API_KEY",
+    },
+    // Whether an address other than the account's own may be looked up (the addresses in the
+    // person's vault). Off: only the account email, which is proven first when mail is set up.
+    Definition {
+        key: "breach_lookup_vault_emails",
+        group: "reports",
+        kind: Kind::Bool,
+        default: "false",
+        env: "KEMLOCK_BREACH_LOOKUP_VAULT_EMAILS",
+    },
+    // Whether the server fetches the breach, 2FA and passkey lists from their sources (at most
+    // once an hour each). Off: it serves the copies bundled in the release.
+    Definition {
+        key: "report_lists_fetch",
+        group: "reports",
+        kind: Kind::Bool,
+        default: "false",
+        env: "KEMLOCK_REPORT_LISTS_FETCH",
     },
 ];
 
@@ -993,6 +1030,26 @@ mod tests {
         assert_eq!(validate(d, " Auto "), Ok("auto".into()));
         assert_eq!(validate(d, "hold"), Ok("hold".into()));
         assert!(validate(d, "yes").is_err());
+    }
+
+    #[test]
+    fn the_report_settings_are_off_and_their_key_is_a_secret() {
+        for key in [
+            "breach_lookup_enabled",
+            "breach_lookup_vault_emails",
+            "report_lists_fetch",
+        ] {
+            let d = def(key);
+            assert_eq!((d.group, d.default, d.kind), ("reports", "false", Kind::Bool));
+            assert_eq!(validate(d, " On "), Ok("true".into()));
+        }
+        let key = def("hibp_api_key");
+        assert_eq!(
+            (key.group, key.kind, key.env),
+            ("reports", Kind::Secret, "KEMLOCK_HIBP_API_KEY")
+        );
+        assert!(validate(key, "").is_err());
+        assert_eq!(validate(key, "0123abcd"), Ok("0123abcd".into()));
     }
 
     #[test]
