@@ -85,6 +85,29 @@ impl Mailbox {
             .expect("a protected-action code was mailed")
             .1
     }
+
+    /// The address and code of every code mailed to prove an email for the security reports,
+    /// oldest first.
+    fn reports_codes(&self) -> Vec<(String, String)> {
+        self.0
+            .lock()
+            .expect("the mailbox lock")
+            .iter()
+            .filter_map(|n| match n {
+                Notice::ReportsEmailProof(code) => {
+                    Some((code.to.as_str().to_owned(), code.code.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn last_reports_code(&self) -> String {
+        self.reports_codes()
+            .pop()
+            .expect("a reports email code was mailed")
+            .1
+    }
 }
 
 struct Fx {
@@ -874,4 +897,114 @@ async fn asking_for_another_setup_code_keeps_the_wrong_entries_so_far() {
         "the code was used up by the wrong entries, even the right one is refused"
     );
     assert_eq!(fx.steps().email_address(user).await, Ok(None));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The code that proves an email for the security reports.
+
+#[tokio::test]
+async fn a_reports_email_code_is_mailed_in_its_own_notice_and_good_once() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.steps().reports_email_request(&user).await.expect("sent");
+    let codes = fx.mailbox.reports_codes();
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].0, EMAIL);
+    assert!(fx.mailbox.protected_codes().is_empty(), "not a protected action's mail");
+    let code = codes[0].1.clone();
+    assert_eq!(code.len(), 6);
+
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, "000000").await,
+        Err(ProtectedError::Invalid)
+    );
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, &code).await,
+        Ok(())
+    );
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, &code).await,
+        Err(ProtectedError::NotFound),
+        "the code was used up"
+    );
+}
+
+#[tokio::test]
+async fn a_protected_action_code_and_a_reports_code_never_answer_each_other() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.steps().protected_request(&user).await.expect("sent");
+    fx.steps().reports_email_request(&user).await.expect("sent");
+    let protected = fx.mailbox.last_protected_code();
+    let reports = fx.mailbox.last_reports_code();
+
+    // Each is its own slot: neither is asked for by the other, and a wrong entry of one is no
+    // count against the other.
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, &protected).await,
+        Err(ProtectedError::Invalid)
+    );
+    assert_eq!(
+        fx.steps().protected_validate(user.id, &reports, true).await,
+        Err(ProtectedError::Invalid)
+    );
+    assert_eq!(
+        fx.steps().protected_validate(user.id, &protected, true).await,
+        Ok(())
+    );
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, &reports).await,
+        Ok(())
+    );
+}
+
+#[tokio::test]
+async fn a_reports_email_code_runs_out_is_refused_after_three_wrong_entries_and_waits_thirty_seconds() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.steps().reports_email_request(&user).await.expect("sent");
+    let code = fx.mailbox.last_reports_code();
+    fx.world.env.clock.advance(Duration::seconds(12));
+    assert_eq!(
+        fx.steps().reports_email_request(&user).await,
+        Err(ProtectedError::Wait(18))
+    );
+    assert_eq!(fx.mailbox.reports_codes().len(), 1, "nothing was sent");
+
+    for _ in 0..3 {
+        assert_eq!(
+            fx.steps().reports_email_validate(user.id, "wrong!").await,
+            Err(ProtectedError::Invalid)
+        );
+    }
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, &code).await,
+        Err(ProtectedError::Expired),
+        "even the right code is refused after the limit"
+    );
+
+    fx.world
+        .env
+        .clock
+        .advance(Duration::seconds(PROTECTED_REQUEST_DELAY_SECS));
+    fx.steps().reports_email_request(&user).await.expect("sent");
+    let fresh = fx.mailbox.last_reports_code();
+    fx.world.env.clock.advance(Duration::seconds(601));
+    assert_eq!(
+        fx.steps().reports_email_validate(user.id, &fresh).await,
+        Err(ProtectedError::Expired),
+        "a code lives ten minutes"
+    );
+}
+
+#[tokio::test]
+async fn no_reports_email_code_is_sent_when_the_server_cannot_mail() {
+    let mut fx = Fx::new();
+    fx.settings.email_enabled = false;
+    let user = fx.user().await;
+    assert_eq!(
+        fx.steps().reports_email_request(&user).await,
+        Err(ProtectedError::Disabled)
+    );
+    assert!(fx.mailbox.reports_codes().is_empty());
 }
