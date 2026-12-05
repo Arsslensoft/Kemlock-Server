@@ -12,9 +12,8 @@ use kemlock_app::emergency::{EmergencyEvent, EmergencyNotice};
 use kemlock_app::notices::{
     EmailChangeNotice, EmailChangeRequestedNotice, EmailChangedNotice, EmailTakenNotice,
     EmergencyContactRekeyedNotice, InvitationNotice, KeysRotatedNotice, Notice,
-    PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice,
-    ReportsEmailProofNotice, SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice,
-    TwoStepRecoveredNotice,
+    PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice, ReportsEmailProofNotice,
+    SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
 };
 use kemlock_domain::DeviceKind;
 use kemlock_domain::unlock::EmergencyKind;

@@ -12,7 +12,7 @@ use crate::live::Layered;
 use crate::two_step::TwoStepWiring;
 use kemlock_api_kem::ReportsRuntime;
 use kemlock_app::AppError;
-use kemlock_app::admin::{AdminError, Settings, SettingView};
+use kemlock_app::admin::{AdminError, SettingView, Settings};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::reports::{ReportsConfig, ReportsSettings};
 use kemlock_reports::{Hibp, Lists};

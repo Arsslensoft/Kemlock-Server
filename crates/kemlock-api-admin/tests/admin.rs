@@ -1816,7 +1816,10 @@ async fn the_report_settings_are_off_the_key_is_sealed_and_changes_are_audited_b
         .admin
         .saved_setting("setting.hibp_api_key")
         .expect("stored");
-    assert!(!stored.contains("the-operators-key"), "the stored key is sealed");
+    assert!(
+        !stored.contains("the-operators-key"),
+        "the stored key is sealed"
+    );
 
     // The trail names the settings and says nothing of their values, a switch's included.
     let target = rig.admin.events()[0].target.clone().expect("a target");

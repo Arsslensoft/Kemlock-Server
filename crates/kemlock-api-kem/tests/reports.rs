@@ -315,8 +315,14 @@ impl Rig {
 
     /// A lookup of `email`.
     async fn look_up(&self, client: &Client, token: &str, email: &str) -> Reply {
-        self.authed(client, "POST", LOOKUP, token, Some(json!({ "email": email })))
-            .await
+        self.authed(
+            client,
+            "POST",
+            LOOKUP,
+            token,
+            Some(json!({ "email": email })),
+        )
+        .await
     }
 
     /// Proves the account's email: asks for a code, enters it.
@@ -412,7 +418,11 @@ async fn without_mail_no_proof_is_asked_for() {
 async fn every_route_needs_a_signed_in_account() {
     let rig = rig(true);
     rig.lookup_on();
-    let device = Client::new(rig.router.clone(), rig.app.clock.clone(), DpopSigner::es256());
+    let device = Client::new(
+        rig.router.clone(),
+        rig.app.clock.clone(),
+        DpopSigner::es256(),
+    );
     let routes = [
         ("GET", CONFIG),
         ("POST", LOOKUP),
@@ -461,7 +471,8 @@ async fn a_lookup_answers_the_breaches_with_the_contract_fields_only() {
     let (device, session, _) = rig.plain().await;
     let token = session.access_token.as_str();
 
-    rig.lookup.answer(Ok(vec![breach("Adobe"), breach("Canva")]));
+    rig.lookup
+        .answer(Ok(vec![breach("Adobe"), breach("Canva")]));
     let found = rig.look_up(&device, token, EMAIL).await;
     assert_eq!(found.status, StatusCode::OK, "{:?}", found.json());
     no_store(&found);
@@ -519,7 +530,10 @@ async fn a_body_that_is_not_a_lookup_or_an_address_that_is_not_one_is_a_400() {
             String::from_utf8_lossy(&body)
         );
         let text = String::from_utf8_lossy(&reply.body).to_string();
-        assert!(!text.contains("needle"), "the address is in an error: {text}");
+        assert!(
+            !text.contains("needle"),
+            "the address is in an error: {text}"
+        );
         no_store(&reply);
     }
     assert!(rig.lookup.calls().is_empty(), "nothing was sent upstream");
@@ -546,7 +560,9 @@ async fn another_address_needs_the_admin_to_allow_it_and_the_accounts_own_is_com
 
     // Another one, once the admin allows addresses of the vault.
     rig.set(|s| s.vault_emails = true);
-    let other = rig.look_up(&device, token, &format!(" {} ", NEEDLE.to_uppercase())).await;
+    let other = rig
+        .look_up(&device, token, &format!(" {} ", NEEDLE.to_uppercase()))
+        .await;
     assert_eq!(other.status, StatusCode::OK, "{:?}", other.json());
     assert_eq!(rig.lookup.calls()[1], (KEY.to_owned(), NEEDLE.to_owned()));
 }
@@ -640,7 +656,12 @@ async fn the_server_wide_limit_counts_every_account_and_gives_back_the_account_t
         );
     }
     let over = rig.look_up(&device, token, EMAIL).await;
-    assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS, "{:?}", over.json());
+    assert_eq!(
+        over.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        over.json()
+    );
     assert!(over.header("retry-after").is_some());
     assert_eq!(rig.lookup.calls().len(), 10);
 
@@ -688,7 +709,13 @@ async fn without_mail_a_proof_cannot_be_started() {
     no_store(&start);
     assert!(rig.mailbox.proofs().is_empty());
     let finish = rig
-        .authed(&device, "POST", FINISH, token, Some(json!({"code": "123456"})))
+        .authed(
+            &device,
+            "POST",
+            FINISH,
+            token,
+            Some(json!({"code": "123456"})),
+        )
         .await;
     assert_eq!(finish.problem(), "invalid-request", "no code was asked for");
 }
@@ -713,12 +740,24 @@ async fn a_proof_is_a_mailed_code_asked_for_every_thirty_seconds_and_good_once()
 
     let code = rig.mailbox.last_code();
     let wrong = rig
-        .authed(&device, "POST", FINISH, token, Some(json!({"code": "000000"})))
+        .authed(
+            &device,
+            "POST",
+            FINISH,
+            token,
+            Some(json!({"code": "000000"})),
+        )
         .await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
     no_store(&wrong);
     let right = rig
-        .authed(&device, "POST", FINISH, token, Some(json!({"code": format!(" {code} ")})))
+        .authed(
+            &device,
+            "POST",
+            FINISH,
+            token,
+            Some(json!({"code": format!(" {code} ")})),
+        )
         .await;
     assert_eq!(right.status, StatusCode::NO_CONTENT, "{:?}", right.body);
     let again = rig
@@ -743,7 +782,13 @@ async fn guessing_the_proof_code_is_slowed_down_per_account() {
     let mut last = StatusCode::OK;
     for _ in 0..7 {
         let guess = rig
-            .authed(&device, "POST", FINISH, token, Some(json!({"code": "000000"})))
+            .authed(
+                &device,
+                "POST",
+                FINISH,
+                token,
+                Some(json!({"code": "000000"})),
+            )
             .await;
         last = guess.status;
     }
@@ -801,7 +846,12 @@ async fn a_list_the_caller_has_is_not_sent_again_and_an_unknown_list_is_a_404() 
     let uri = "/kem/v1/reports/data/breaches";
 
     let etag = "\"etag-breaches\"".to_owned();
-    for header in [etag.clone(), format!("W/{etag}"), format!("\"x\", {etag}"), "*".to_owned()] {
+    for header in [
+        etag.clone(),
+        format!("W/{etag}"),
+        format!("\"x\", {etag}"),
+        "*".to_owned(),
+    ] {
         let reply = rig
             .send_with(&device, uri, token, &[("if-none-match", header.clone())])
             .await;
@@ -811,11 +861,22 @@ async fn a_list_the_caller_has_is_not_sent_again_and_an_unknown_list_is_a_404() 
         no_store(&reply);
     }
     let changed = rig
-        .send_with(&device, uri, token, &[("if-none-match", "\"old\"".to_owned())])
+        .send_with(
+            &device,
+            uri,
+            token,
+            &[("if-none-match", "\"old\"".to_owned())],
+        )
         .await;
     assert_eq!(changed.status, StatusCode::OK);
 
-    for list in ["strength", "Breaches", "../breaches", "breaches.json", "two_factor"] {
+    for list in [
+        "strength",
+        "Breaches",
+        "../breaches",
+        "breaches.json",
+        "two_factor",
+    ] {
         let reply = rig
             .authed(
                 &device,
@@ -839,7 +900,15 @@ impl Rig {
         headers: &[(&str, String)],
     ) -> Reply {
         let n = self.calls.fetch_add(1, Ordering::Relaxed);
-        let peer = SocketAddr::from(([10, 6, u8::try_from(n / 250).unwrap_or(0), u8::try_from(n % 250).unwrap_or(0) + 1], 40_000));
+        let peer = SocketAddr::from((
+            [
+                10,
+                6,
+                u8::try_from(n / 250).unwrap_or(0),
+                u8::try_from(n % 250).unwrap_or(0) + 1,
+            ],
+            40_000,
+        ));
         let headers: Vec<(&str, String)> = headers.to_vec();
         client
             .send(
@@ -928,21 +997,37 @@ async fn the_address_of_a_lookup_is_in_no_response_no_log_line_and_no_stored_val
     note(&rig.look_up(&device, token, NEEDLE).await);
     let malformed = format!(r#"{{"email": "{NEEDLE}", "email": 1, "x"#);
     note(
-        &rig.send(&device, "POST", LOOKUP, token, None, Some(malformed.as_bytes()))
-            .await,
+        &rig.send(
+            &device,
+            "POST",
+            LOOKUP,
+            token,
+            None,
+            Some(malformed.as_bytes()),
+        )
+        .await,
     );
     // And the proof, which goes through the mailer and the store.
     rig.prove(&device, token).await;
 
     let logged = logs.0.lock().expect("the lock").join("\n");
-    assert!(logged.contains("capture"), "the capture saw the test's own line");
+    assert!(
+        logged.contains("capture"),
+        "the capture saw the test's own line"
+    );
     for text in seen.iter().chain(std::iter::once(&logged)) {
         assert!(!text.contains(NEEDLE), "the address leaked: {text}");
-        assert!(!text.contains("needle"), "part of the address leaked: {text}");
+        assert!(
+            !text.contains("needle"),
+            "part of the address leaked: {text}"
+        );
     }
     // The lookup itself was made: the address left only through the port.
     assert!(rig.lookup.calls().iter().any(|(_, email)| email == NEEDLE));
-    let stored = format!("{:?}", rig.repos.proofs.lock().expect("the lock").get(&user));
+    let stored = format!(
+        "{:?}",
+        rig.repos.proofs.lock().expect("the lock").get(&user)
+    );
     assert!(!stored.contains("needle") && !stored.contains(EMAIL));
 }
 

@@ -1040,7 +1040,10 @@ mod tests {
             "report_lists_fetch",
         ] {
             let d = def(key);
-            assert_eq!((d.group, d.default, d.kind), ("reports", "false", Kind::Bool));
+            assert_eq!(
+                (d.group, d.default, d.kind),
+                ("reports", "false", Kind::Bool)
+            );
             assert_eq!(validate(d, " On "), Ok("true".into()));
         }
         let key = def("hibp_api_key");

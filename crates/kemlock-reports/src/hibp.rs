@@ -208,7 +208,11 @@ fn parse(body: &[u8]) -> Option<Vec<Breach>> {
         }
         let title = plain(row.title.as_deref().unwrap_or_default(), 256);
         out.push(Breach {
-            title: if title.is_empty() { name.clone() } else { title },
+            title: if title.is_empty() {
+                name.clone()
+            } else {
+                title
+            },
             name,
             domain: plain(row.domain.as_deref().unwrap_or_default(), 253),
             breach_date: date,
@@ -269,7 +273,10 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("a local port");
-        let base = format!("http://{}/api/v3", listener.local_addr().expect("an address"));
+        let base = format!(
+            "http://{}/api/v3",
+            listener.local_addr().expect("an address")
+        );
         tokio::spawn(async move {
             axum::serve(listener, app).await.expect("the mock serves");
         });
@@ -355,7 +362,10 @@ mod tests {
     async fn not_found_is_no_breach() {
         let (base, _) = mock(|_| StatusCode::NOT_FOUND.into_response()).await;
         let hibp = Hibp::with_base_url(base).expect("a client");
-        assert_eq!(hibp.breached_account("k", "ada@example.org").await, Ok(vec![]));
+        assert_eq!(
+            hibp.breached_account("k", "ada@example.org").await,
+            Ok(vec![])
+        );
     }
 
     #[tokio::test]

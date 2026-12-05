@@ -322,7 +322,11 @@ mod tests {
     async fn with_fetching_off_the_bundled_copy_is_served_and_nothing_is_fetched() {
         let (url, calls) = source(StatusCode::OK, breaches(5000)).await;
         let lists = lists_at(same(&url));
-        for list in [ReportList::Breaches, ReportList::TwoFactor, ReportList::Passkeys] {
+        for list in [
+            ReportList::Breaches,
+            ReportList::TwoFactor,
+            ReportList::Passkeys,
+        ] {
             let body = lists.list(list, false).await;
             assert!(!body.fetched);
             assert_eq!(&*body.bytes, bundled::bytes(list));
@@ -353,14 +357,22 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_fetch_falls_back_to_the_bundled_copy_and_waits_out_the_hour() {
-        for status in [StatusCode::INTERNAL_SERVER_ERROR, StatusCode::FOUND, StatusCode::NOT_FOUND] {
+        for status in [
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::FOUND,
+            StatusCode::NOT_FOUND,
+        ] {
             let (url, calls) = source(status, breaches(5000)).await;
             let lists = lists_at(same(&url));
             let body = lists.list(ReportList::Breaches, true).await;
             assert!(!body.fetched, "{status}");
             assert_eq!(&*body.bytes, bundled::bytes(ReportList::Breaches));
             lists.list(ReportList::Breaches, true).await;
-            assert_eq!(calls.load(Ordering::SeqCst), 1, "{status}: no retry within the hour");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "{status}: no retry within the hour"
+            );
         }
     }
 
@@ -422,7 +434,11 @@ mod tests {
 
     #[test]
     fn the_upstream_addresses_are_https() {
-        for list in [ReportList::Breaches, ReportList::TwoFactor, ReportList::Passkeys] {
+        for list in [
+            ReportList::Breaches,
+            ReportList::TwoFactor,
+            ReportList::Passkeys,
+        ] {
             assert!(url_of(list).starts_with("https://"));
         }
     }

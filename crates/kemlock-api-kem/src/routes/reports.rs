@@ -362,14 +362,15 @@ where
         return Err(rate_limited(wait));
     }
     let key = settings.hibp_key.as_deref().unwrap_or_default();
-    let found = runtime
-        .lookup
-        .breached_account(key, &email)
-        .await
-        .map_err(|error| match error {
-            LookupError::RateLimited { retry_after } => rate_limited(retry_after),
-            LookupError::Unavailable => lookup_failed(),
-        })?;
+    let found =
+        runtime
+            .lookup
+            .breached_account(key, &email)
+            .await
+            .map_err(|error| match error {
+                LookupError::RateLimited { retry_after } => rate_limited(retry_after),
+                LookupError::Unavailable => lookup_failed(),
+            })?;
     Ok(Json(BreachedAccountResponse {
         breaches: found
             .into_iter()
@@ -541,7 +542,10 @@ where
             "/kem/v1/reports/email-proof/finish",
             post(handle_proof_finish::<S, P, K, R>),
         )
-        .route("/kem/v1/reports/data/{list}", get(handle_data::<S, P, K, R>))
+        .route(
+            "/kem/v1/reports/data/{list}",
+            get(handle_data::<S, P, K, R>),
+        )
         .layer(Extension(Arc::new(runtime)))
         .layer(middleware::from_fn_with_state(
             api.clone(),

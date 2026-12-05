@@ -910,7 +910,10 @@ async fn a_reports_email_code_is_mailed_in_its_own_notice_and_good_once() {
     let codes = fx.mailbox.reports_codes();
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].0, EMAIL);
-    assert!(fx.mailbox.protected_codes().is_empty(), "not a protected action's mail");
+    assert!(
+        fx.mailbox.protected_codes().is_empty(),
+        "not a protected action's mail"
+    );
     let code = codes[0].1.clone();
     assert_eq!(code.len(), 6);
 
@@ -949,7 +952,9 @@ async fn a_protected_action_code_and_a_reports_code_never_answer_each_other() {
         Err(ProtectedError::Invalid)
     );
     assert_eq!(
-        fx.steps().protected_validate(user.id, &protected, true).await,
+        fx.steps()
+            .protected_validate(user.id, &protected, true)
+            .await,
         Ok(())
     );
     assert_eq!(
@@ -959,7 +964,8 @@ async fn a_protected_action_code_and_a_reports_code_never_answer_each_other() {
 }
 
 #[tokio::test]
-async fn a_reports_email_code_runs_out_is_refused_after_three_wrong_entries_and_waits_thirty_seconds() {
+async fn a_reports_email_code_runs_out_is_refused_after_three_wrong_entries_and_waits_thirty_seconds()
+ {
     let fx = Fx::new();
     let user = fx.user().await;
     fx.steps().reports_email_request(&user).await.expect("sent");

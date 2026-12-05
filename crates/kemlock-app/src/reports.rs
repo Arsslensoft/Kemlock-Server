@@ -42,7 +42,11 @@ pub struct ReportsSettings {
 impl ReportsSettings {
     /// Whether lookups work: the switch is on and a key is set.
     pub fn lookup_available(&self) -> bool {
-        self.lookup_enabled && self.hibp_key.as_deref().is_some_and(|k| !k.trim().is_empty())
+        self.lookup_enabled
+            && self
+                .hibp_key
+                .as_deref()
+                .is_some_and(|k| !k.trim().is_empty())
     }
 }
 
@@ -228,7 +232,10 @@ mod tests {
         ] {
             assert_eq!(clean_email(bad), None, "{bad:?}");
         }
-        assert_eq!(clean_email(&format!("{}@example.org", "a".repeat(250))), None);
+        assert_eq!(
+            clean_email(&format!("{}@example.org", "a".repeat(250))),
+            None
+        );
     }
 
     #[test]

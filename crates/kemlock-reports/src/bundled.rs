@@ -69,7 +69,12 @@ mod tests {
                 );
             }
             let generated = value["generated"].as_str().unwrap_or_default();
-            assert_eq!(generated.len(), 10, "{}: generated is YYYY-MM-DD", list.as_str());
+            assert_eq!(
+                generated.len(),
+                10,
+                "{}: generated is YYYY-MM-DD",
+                list.as_str()
+            );
             assert!(
                 entries(list) > 100,
                 "{} has {} entries: it looks like a placeholder",
@@ -85,8 +90,14 @@ mod tests {
             let value: serde_json::Value = serde_json::from_slice(bytes(list)).expect("JSON");
             value["source"].as_str().unwrap_or_default().to_owned()
         };
-        assert_eq!(source(ReportList::Breaches), "haveibeenpwned.com/api/v3/breaches");
-        assert_eq!(source(ReportList::TwoFactor), "api.2fa.directory/v4/totp.json");
+        assert_eq!(
+            source(ReportList::Breaches),
+            "haveibeenpwned.com/api/v3/breaches"
+        );
+        assert_eq!(
+            source(ReportList::TwoFactor),
+            "api.2fa.directory/v4/totp.json"
+        );
         assert_eq!(
             source(ReportList::Passkeys),
             "passkeys-api.2fa.directory/v1/supported.json"

@@ -62,7 +62,15 @@ pub(crate) struct SitesFile {
 /// `yyyy-mm-dd`, with a month and a day in range.
 fn is_day(text: &str) -> bool {
     let b = text.as_bytes();
-    if b.len() != 10 || !b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() }) {
+    if b.len() != 10
+        || !b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    {
         return false;
     }
     let month: u32 = text[5..7].parse().unwrap_or(0);
@@ -81,7 +89,9 @@ fn is_domain(text: &str) -> bool {
     };
     alnum(first)
         && alnum(last)
-        && head.chars().all(|c| alnum(c) || matches!(c, '.' | '_' | '-'))
+        && head
+            .chars()
+            .all(|c| alnum(c) || matches!(c, '.' | '_' | '-'))
         && !tld.is_empty()
         && tld.chars().all(|c| alnum(c) || c == '-')
 }
@@ -94,7 +104,10 @@ fn is_https_url(url: &str) -> bool {
     };
     url.chars().count() <= 2048
         && !url.chars().any(bad)
-        && rest.chars().next().is_some_and(|c| !matches!(c, '/' | '?' | '#'))
+        && rest
+            .chars()
+            .next()
+            .is_some_and(|c| !matches!(c, '/' | '?' | '#'))
 }
 
 /// The number a breach row holds as `pwnCount`: any JSON number, rounded.
@@ -141,7 +154,13 @@ fn row_from_hibp(json: &Value) -> Option<Row> {
     if object.get("IsVerified") != Some(&Value::Bool(true)) {
         return None;
     }
-    for flag in ["IsFabricated", "IsRetired", "IsSpamList", "IsMalware", "IsStealerLog"] {
+    for flag in [
+        "IsFabricated",
+        "IsRetired",
+        "IsSpamList",
+        "IsMalware",
+        "IsStealerLog",
+    ] {
         if object.get(flag) == Some(&Value::Bool(true)) {
             return None;
         }
@@ -232,7 +251,10 @@ fn json_text(text: &str) -> String {
 
 #[cfg(test)]
 fn text_field(map: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
-    map.get(key)?.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+    map.get(key)?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 /// Core's `BreachesFile.fromJson`: a processed breaches file, strictly.
@@ -265,7 +287,11 @@ impl SitesFile {
     /// Core's `SitesFile.fromUpstream`: a 2FA Directory answer, an object of `domain: entry` or a
     /// list of `[domain, entry]` pairs, read on `generated`. A domain is lower-cased; a
     /// `documentation` that is not an `https://` address is dropped. `None` for anything else.
-    pub(crate) fn from_upstream(json: &Value, generated: &str, list: ReportList) -> Option<SitesFile> {
+    pub(crate) fn from_upstream(
+        json: &Value,
+        generated: &str,
+        list: ReportList,
+    ) -> Option<SitesFile> {
         let pairs: Vec<(Option<&str>, &Value)> = match json {
             Value::Object(map) => map.iter().map(|(k, v)| (Some(k.as_str()), v)).collect(),
             Value::Array(items) => {
@@ -357,7 +383,11 @@ pub(crate) fn parse_sites(bytes: &[u8]) -> Option<SitesFile> {
 
 /// The processed file for a source's answer, read on `generated`: its bytes and how many entries it
 /// holds (rows or sites). `None` when the answer is not what the source gives.
-pub(crate) fn processed(list: ReportList, upstream: &[u8], generated: &str) -> Option<(Vec<u8>, usize)> {
+pub(crate) fn processed(
+    list: ReportList,
+    upstream: &[u8],
+    generated: &str,
+) -> Option<(Vec<u8>, usize)> {
     let json: Value = serde_json::from_slice(upstream).ok()?;
     match list {
         ReportList::Breaches => {
@@ -421,7 +451,8 @@ mod tests {
             // No Passwords, an empty title (the name), a count with a fraction.
             r#"{"Name":"Beta","Title":"","Domain":"beta.example","BreachDate":"2019-01-31","AddedDate":"2019-02-01T00:00:00Z","PwnCount":99.6,"DataClasses":["Email addresses"],"IsVerified":true,"IsSpamList":false}"#,
         );
-        let (bytes, count) = processed(ReportList::Breaches, answer.as_bytes(), DAY).expect("a file");
+        let (bytes, count) =
+            processed(ReportList::Breaches, answer.as_bytes(), DAY).expect("a file");
         assert_eq!(count, 2);
         let expected = "{\"generated\":\"2026-12-06\",\"source\":\"haveibeenpwned.com/api/v3/breaches\",\"licence\":\"CC BY 4.0, Have I Been Pwned\",\"rows\":[\n\
             [\"Alpha\",\"Alpha T\",\"alpha.example\",\"2020-02-02\",\"2020-03-04\",1500,1],\n\
@@ -433,7 +464,11 @@ mod tests {
     #[test]
     fn something_that_is_not_a_list_of_breaches_is_refused() {
         for body in ["{}", "42", "not json", "\"x\""] {
-            assert_eq!(processed(ReportList::Breaches, body.as_bytes(), DAY), None, "{body}");
+            assert_eq!(
+                processed(ReportList::Breaches, body.as_bytes(), DAY),
+                None,
+                "{body}"
+            );
         }
     }
 
@@ -454,12 +489,14 @@ mod tests {
             \"c.example.net\":{\"documentation\":\"https://c.example.net/help\"},\n\
             \"d.example.io\":{}\n\
             }}\n";
-        let (bytes, count) = processed(ReportList::TwoFactor, pairs.as_bytes(), DAY).expect("a file");
+        let (bytes, count) =
+            processed(ReportList::TwoFactor, pairs.as_bytes(), DAY).expect("a file");
         assert_eq!(count, 4);
         assert_eq!(String::from_utf8(bytes).expect("text"), expected);
 
         // An object of domain to entry is the passkey list's shape, with its own source.
-        let (bytes, count) = processed(ReportList::Passkeys, object.as_bytes(), DAY).expect("a file");
+        let (bytes, count) =
+            processed(ReportList::Passkeys, object.as_bytes(), DAY).expect("a file");
         assert_eq!(count, 2);
         let text = String::from_utf8(bytes).expect("text");
         assert!(text.contains("\"source\":\"passkeys-api.2fa.directory/v1/supported.json\""));
@@ -477,13 +514,21 @@ mod tests {
             r#"{"a.example.org":5}"#,
             "42",
         ] {
-            assert_eq!(processed(ReportList::TwoFactor, body.as_bytes(), DAY), None, "{body}");
+            assert_eq!(
+                processed(ReportList::TwoFactor, body.as_bytes(), DAY),
+                None,
+                "{body}"
+            );
         }
     }
 
     #[test]
     fn the_bundled_files_read_back_and_write_the_same_bytes() {
-        for list in [ReportList::Breaches, ReportList::TwoFactor, ReportList::Passkeys] {
+        for list in [
+            ReportList::Breaches,
+            ReportList::TwoFactor,
+            ReportList::Passkeys,
+        ] {
             let bytes = crate::bundled::bytes(list);
             let text = std::str::from_utf8(bytes).expect("text");
             let again = match list {
@@ -511,13 +556,24 @@ mod tests {
     #[test]
     fn the_checks_follow_core() {
         assert!(is_domain("a.example.com") && is_domain("a-b_c.d.co") && is_domain("1.io"));
-        for bad in ["a", ".com", "a..", "-a.com", "a-.com", "a.com.", "A.com", "a.c_m", "a b.com"] {
+        for bad in [
+            "a", ".com", "a..", "-a.com", "a-.com", "a.com.", "A.com", "a.c_m", "a b.com",
+        ] {
             assert!(!is_domain(bad), "{bad}");
         }
         assert!(is_https_url("https://a.example/x"));
-        for bad in ["http://a.example", "https://", "https:///x", "https://a b", "ftp://a"] {
+        for bad in [
+            "http://a.example",
+            "https://",
+            "https:///x",
+            "https://a b",
+            "ftp://a",
+        ] {
             assert!(!is_https_url(bad), "{bad}");
         }
-        assert!(!is_https_url(&format!("https://a.example/{}", "x".repeat(2048))));
+        assert!(!is_https_url(&format!(
+            "https://a.example/{}",
+            "x".repeat(2048)
+        )));
     }
 }
