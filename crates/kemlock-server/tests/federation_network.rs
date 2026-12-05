@@ -17,7 +17,7 @@
 use kemlock_api_fed::pair_router;
 use kemlock_app::ports::{ItemStore, UserRepo};
 use kemlock_domain::{
-    AccountMode, Email, ItemId, KdfParams, Owner, Role, ServerId, User, UserId, VersionVector,
+    Email, ItemId, KdfParams, Owner, Role, ServerId, User, UserId, VersionVector,
 };
 use kemlock_federation::extra::{Acknowledgement, FedAdminRepo};
 use kemlock_federation::home::Policy;
@@ -189,7 +189,6 @@ fn new_user(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("an email"),
         name: Some("Ada".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([1; 16]),
         opaque_record: Some(vec![7; 96]),

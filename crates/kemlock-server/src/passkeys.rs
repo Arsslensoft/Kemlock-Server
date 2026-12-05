@@ -1,9 +1,9 @@
 //! Passkeys and WebAuthn security keys, wired: the relying party for the server's own `DOMAIN`, and
 //! the runtime the `/kem/v1` passkey routes run on.
 //!
-//! One relying party serves both APIs: the Kemlock API's passkey sign-in and security-key second
-//! step, and the Bitwarden API's provider 7. Its id is the host of `DOMAIN` and its only origin the
-//! origin of `DOMAIN`, so a passkey made at one address does not work at another.
+//! One relying party serves the Kemlock API's passkey sign-in and security-key second step. Its id
+//! is the host of `DOMAIN` and its only origin the origin of `DOMAIN`, so a passkey made at one
+//! address does not work at another.
 //!
 //! "Require SSO" reads space membership from the store, the same facts every other way in reads, so
 //! a space that requires single sign-on closes passkey sign-in to its members here as it does the

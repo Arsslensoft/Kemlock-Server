@@ -8,7 +8,7 @@ use kemlock_blob::ObjectBlobStore;
 use kemlock_crypto::opaque::OpaqueServer;
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::{SendId, SendKind, SendRecord};
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_server::adapters::ServerCrypto;
 use kemlock_server::privacy::{RETENTION_LEASE, ServerFiles, retention_once};
 use kemlock_store_sql::SqlStore;
@@ -21,7 +21,6 @@ fn account(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("a valid email"),
         name: Some("Ada".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),

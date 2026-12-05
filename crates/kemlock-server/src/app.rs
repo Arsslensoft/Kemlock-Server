@@ -10,7 +10,6 @@ use crate::jobs;
 use crate::keys::{self, KeyError};
 use crate::listener::{ServeLimits, serve};
 use crate::live::{self, Layered, SettingsWatch, SwitchMailer};
-use crate::migration::VaultwardenMove;
 use crate::notify;
 use crate::passkeys;
 use crate::security_headers;
@@ -20,12 +19,10 @@ use crate::sso;
 use crate::two_step;
 use axum::Router;
 use axum::http::StatusCode;
-use kemlock_api_bw::SendStore;
 use kemlock_api_fed::AdminGate;
 use kemlock_api_kem::{Api, ApiConfig, ApiSecrets, JwsTokenSigner};
 use kemlock_app::AuthConfig;
 use kemlock_app::admin::AcceptInvite;
-use kemlock_app::passkeys::WebAuthn;
 use kemlock_app::ports::Zeroizing;
 use kemlock_crypto::hash;
 use kemlock_crypto::seal::ServerSeal;
@@ -37,8 +34,8 @@ use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::{MakeSpan, TraceLayer};
 
 /// The span of a request: the method and the path, never the query. Several routes carry a secret
-/// in the query (`/notifications/hub?access_token=<JWT>`, `?token=` on attachments and invites,
-/// `?t=` on Sends), and tower-http's default span records the whole URI at DEBUG.
+/// in the query (`?token=` on attachments and invites, `?t=` on Sends), and tower-http's default
+/// span records the whole URI at DEBUG.
 #[derive(Debug, Clone, Copy, Default)]
 struct PathOnlySpan;
 
@@ -128,8 +125,6 @@ pub struct Built {
     pub notices: kemlock_app::notices::Notices,
     /// Makes the push relays follow the saved settings.
     pub push: crate::notify::PushFollower,
-    /// What starts the move from Vaultwarden in the background; `run` recovers an orphaned one.
-    pub migration: VaultwardenMove,
 }
 
 impl std::fmt::Debug for Built {
@@ -200,7 +195,7 @@ where
     let store = SqlStore::connect(&config.database_url)
         .await
         .map_err(|e| RunError::Store(e.to_string()))?;
-    // The personal API keys of Bitwarden accounts are kept sealed under `server.key`.
+    // The personal API keys of accounts are kept sealed under `server.key`.
     store.set_secret_seal(ServerSeal::new(&server_key));
     match store.seal_stored_secrets().await {
         Ok(0) => {}
@@ -335,16 +330,6 @@ where
         Ok(spaces) => tracing::info!(spaces, "the policies of chained spaces follow their chains"),
         Err(e) => tracing::warn!(error = %e, "couldn't project the policies of chained spaces"),
     }
-    // Archives made before the Bitwarden token key was left out of them hold the live key. Once, at
-    // the first start after that change, the key is replaced (the Bitwarden API makes a new one
-    // below), so a copy of an old archive signs nothing on this server.
-    match keys::rotate_token_key_once(&store, &config.data_folder).await {
-        Ok(true) => tracing::warn!(
-            "the Bitwarden token key was replaced once: \n             \"remember this device\", invitation and verification tokens made before end, \n             second steps are asked once more, and pending invitation links must be sent again"
-        ),
-        Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "couldn't replace the Bitwarden token key"),
-    }
     // SSO settings from `SSO_*` fill an empty table; a bad value turns SSO off and says why.
     match sso::seed_from_env(&store, &crypto, &|name| std::env::var(name).ok()).await {
         Ok(true) => tracing::info!("single sign-on is set up from the SSO_* settings"),
@@ -352,12 +337,11 @@ where
         Err(e) => tracing::warn!(error = %e, "single sign-on isn't set up from the SSO_* settings"),
     }
 
-    // Mail, live sync between replicas, the push relay and Bitwarden's hub (`SMTP_*`, `KEMLOCK_PUSH_*`).
+    // Mail, live sync between replicas and the push relay (`SMTP_*`, `KEMLOCK_PUSH_*`).
     let notifications =
         notify::start(config, &|name| std::env::var(name).ok(), &store, &crypto).await?;
-    // Emailed codes: Vaultwarden's settings, from the environment and config.json.
+    // Emailed codes, from the environment (`KEMLOCK_EMAIL_*`).
     let two_step = two_step::wire(
-        config,
         &|name| std::env::var(name).ok(),
         notifications.notices.clone(),
     )?;
@@ -420,12 +404,6 @@ where
                 _ => None,
             })
     };
-    if let Some(v) = env_bool("KEMLOCK_ALLOW_COMPATIBLE_SIGNUPS") {
-        api.live.set_allow_compatible_signups(v);
-    }
-    if let Some(v) = env_bool("KEMLOCK_ALLOW_BW_PASSWORD_GRANT") {
-        api.live.set_allow_bitwarden_password_grant(v);
-    }
     if let Some(v) = env_bool("KEMLOCK_REQUIRE_2SKD") {
         api.live.set_require_2skd(v);
     }
@@ -434,14 +412,6 @@ where
     }
 
     let (blobs, blob_settings) = files::open_blobs(&config.data_folder)?;
-    // The move puts attachments and Send files in the file storage the Bitwarden API reads.
-    let migration = VaultwardenMove::new(
-        store.clone(),
-        api.crypto.clone(),
-        &server_key,
-        config.data_folder.clone(),
-        Arc::new(files::BitwardenBlobs::new(blobs.clone())),
-    );
 
     let (sends_router, spaces_router, send_jobs) = sends::wire(&config.data_folder, &api, &store)?;
     let sso_runtime =
@@ -450,15 +420,6 @@ where
         .map_err(|e| RunError::Config(format!("DOMAIN (WebAuthn): {e}")))?;
     let erasure_files =
         crate::privacy::server_files(&config.data_folder).map_err(RunError::Config)?;
-    let own_erasure = kemlock_app::privacy::EraseAccount {
-        users: store.clone(),
-        eraser: store.clone(),
-        sends: erasure_files.send_eraser(&store),
-        files: erasure_files.clone(),
-        settings: store.clone(),
-        log: store.clone(),
-        env: api.crypto.clone(),
-    };
     let admin_erasure = kemlock_app::privacy::EraseAccount {
         users: store.clone(),
         eraser: store.clone(),
@@ -485,28 +446,6 @@ where
     )?;
     let (files_router, files) =
         files::wire(&api, &store, blobs, &blob_settings, federated.fetcher())?;
-    // The Bitwarden API, and the invitation links it gives the Kemlock API and the admin console
-    // (a space page and the console copy the link of an invitation a server can't mail).
-    let (bitwarden_router, invite_links) = kemlock_api_bw::mount_live_linked(
-        store.clone(),
-        &server_key,
-        &config.domain,
-        &config.data_folder,
-        files.bitwarden_blobs(),
-        api.live.clone(),
-        Some(relying_party.clone() as Arc<dyn WebAuthn>),
-        two_step.bitwarden(),
-        // The Bitwarden API's account deletion is the web vault's: the same erasure.
-        kemlock_api_bw::BwLive {
-            erasure: Some(Arc::new(own_erasure)),
-            ..notifications.bw_live.clone()
-        },
-        // Bitwarden Sends live in the database, not in memory.
-        Some(Arc::new(crate::bw_sends::SqlSends::new(store.clone())) as Arc<dyn SendStore>),
-        // Read through the server's own lookup, as the settings are (see Config).
-        &|name| config.bitwarden_env.get(name).cloned(),
-    )
-    .map_err(RunError::Config)?;
     let router = Router::new()
         .merge(health::router(HealthState::new(
             store.clone(),
@@ -519,9 +458,7 @@ where
         .merge(kemlock_api_kem::custom_fields_router(
             api.clone(),
             store.clone(),
-        ))
-        .merge(notifications.bitwarden)
-        .merge(bitwarden_router);
+        ));
     // The web vault takes the GET addresses the API and the health routes don't.
     #[cfg(feature = "web")]
     let router = router.merge(crate::web::router());
@@ -536,8 +473,6 @@ where
             api.clone(),
             store.clone(),
         ))
-        // The invitation link of a Bitwarden organization, for its owners and admins.
-        .merge(kemlock_api_kem::invite_link_router(api.clone()))
         .merge(kemlock_api_kem::sso_router(api.clone(), sso_runtime))
         .merge(kemlock_api_kem::passkeys_router(
             api.clone(),
@@ -584,7 +519,6 @@ where
                 relying_party,
                 api.crypto.clone(),
             ))
-            .with_migration(Arc::new(migration.clone()))
             // "Delete user" takes the whole erasure: Sends, files, the sign-in log, federated peers.
             .with_account_erasure(Arc::new(admin_erasure))
             .on_settings_saved({
@@ -632,13 +566,6 @@ where
             security_headers::SecurityHeaders::for_domain(&config.domain),
             security_headers::add_security_headers,
         ));
-    // What the Kemlock API and the admin console read of the Bitwarden API: the link that accepts
-    // an invitation. A server with the Bitwarden API off has none, and they answer as for a space
-    // that isn't an organization.
-    let router = match invite_links {
-        Some(links) => router.layer(axum::Extension(links)),
-        None => router,
-    };
     Ok(Built {
         api,
         store,
@@ -651,7 +578,6 @@ where
         mailer: notifications.mailer,
         notices: notifications.notices,
         push: notifications.push_follower,
-        migration,
     })
 }
 
@@ -748,12 +674,6 @@ pub async fn run(config: Config) -> Result<(), RunError> {
              reverse proxy"
         );
     }
-    if !config.ignored.is_empty() {
-        tracing::warn!(
-            settings = %config.ignored.join(", "),
-            "ignoring Vaultwarden settings that Kemlock Server doesn't use"
-        );
-    }
     let Built {
         api,
         store,
@@ -765,17 +685,9 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         mailer,
         notices,
         push,
-        migration,
         ..
     } = build(&config).await?;
     send_jobs.spawn_purge();
-    // A move that was running when the server last stopped can't finish: say so, so it can be
-    // started again.
-    match migration.recover().await {
-        Ok(true) => tracing::warn!("a move from Vaultwarden was interrupted by the last stop"),
-        Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "couldn't check for an interrupted Vaultwarden move"),
-    }
     // Peers are visited, nudged and pulled from, and the descriptor refreshed, in the background.
     let replication_tasks = replication.spawn();
     // Settings saved in the console, here or on another replica, reach the running server.
@@ -898,14 +810,14 @@ mod tests {
             .finish();
         tracing::subscriber::with_default(subscriber, || {
             let request = axum::http::Request::builder()
-                .uri("/notifications/hub?access_token=eyJsecret.jwt.value&token=abc&t=xyz")
+                .uri("/kem/v1/live?token=eyJsecret.jwt.value&t=xyz")
                 .body(())
                 .expect("request");
             let _span = PathOnlySpan.make_span(&request);
         });
         let log = String::from_utf8(captured.0.lock().expect("buffer").clone()).expect("utf-8");
         assert!(
-            log.contains("/notifications/hub"),
+            log.contains("/kem/v1/live"),
             "the path is logged: {log}"
         );
         assert!(!log.contains("secret"), "the access token leaked: {log}");

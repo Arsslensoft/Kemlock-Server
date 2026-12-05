@@ -3464,31 +3464,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kemlock-api-bw"
-version = "0.2.1"
-dependencies = [
- "aws-lc-rs",
- "axum",
- "kemlock-app",
- "kemlock-crypto",
- "kemlock-domain",
- "kemlock-identity",
- "kemlock-store-sql",
- "kemlock-vaultwarden",
- "serde",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tower",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "kemlock-api-fed"
 version = "0.2.1"
 dependencies = [
@@ -3603,28 +3578,8 @@ dependencies = [
  "kemlock-domain",
  "kemlock-server",
  "kemlock-store-sql",
- "kemlock-vaultwarden",
- "sqlx",
  "tempfile",
  "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "kemlock-contract-tests"
-version = "0.2.1"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "kemlock-server",
- "serde_json",
- "sha1 0.11.0",
- "sha2 0.11.1",
  "tokio",
  "uuid",
 ]
@@ -3802,7 +3757,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "kemlock-api-admin",
- "kemlock-api-bw",
  "kemlock-api-fed",
  "kemlock-api-kem",
  "kemlock-app",
@@ -3814,11 +3768,9 @@ dependencies = [
  "kemlock-identity",
  "kemlock-notify",
  "kemlock-store-sql",
- "kemlock-vaultwarden",
  "rust-embed",
  "serde",
  "serde_json",
- "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -3839,7 +3791,6 @@ dependencies = [
  "kemlock-crypto",
  "kemlock-domain",
  "kemlock-federation",
- "kemlock-vaultwarden",
  "sea-orm",
  "sea-orm-migration",
  "serde_json",
@@ -3848,20 +3799,6 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
- "uuid",
-]
-
-[[package]]
-name = "kemlock-vaultwarden"
-version = "0.2.1"
-dependencies = [
- "kemlock-domain",
- "serde_json",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
  "uuid",
 ]
 

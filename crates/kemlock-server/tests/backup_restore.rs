@@ -5,7 +5,7 @@
 use age::secrecy::ExposeSecret;
 use kemlock_app::ports::UserRepo;
 use kemlock_backup::{AgeIdentity, BackupSettings, DestinationConfig, Schedule};
-use kemlock_domain::{AccountMode, Email, KdfParams, Role, User, UserId};
+use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_server::backups::{layout, run_backup};
 use kemlock_server::restore::{RestoreOptions, restore, restore_check};
 use kemlock_server::{Config, build};
@@ -31,7 +31,6 @@ fn account(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("a valid email"),
         name: Some("Ada".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),

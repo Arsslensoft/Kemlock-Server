@@ -1,75 +1,23 @@
-//! The second step beyond an authenticator app and a security key, wired: emailed codes, for both
-//! APIs.
+//! The second step beyond an authenticator app and a security key, wired: emailed codes.
 //!
-//! The settings are Vaultwarden's, read from the environment first and then from `config.json` in
-//! the data folder (the file Vaultwarden's admin page writes, so a server moved with its data folder
-//! keeps its mail setup; its names are the lower-case ones):
+//! The settings come from the environment:
 //!
 //! | setting | default |
 //! |---|---|
-//! | `_ENABLE_EMAIL_2FA` | on while the server can mail: `SMTP_HOST`, or SMTP saved in the admin console, live |
-//! | `EMAIL_TOKEN_SIZE` | 6 (at least 6) |
-//! | `EMAIL_EXPIRATION_TIME` | 600 seconds |
-//! | `EMAIL_ATTEMPTS_LIMIT` | 3 |
-//!
-//! YubiKey OTPs (`YUBICO_*`) and Duo (`DUO_*`) are not supported: a YubiKey works as a security
-//! key, and those settings are ignored.
+//! | `KEMLOCK_EMAIL_2FA` | on while the server can mail: `SMTP_HOST`, or SMTP saved in the admin console, live |
+//! | `KEMLOCK_EMAIL_TOKEN_SIZE` | 6 (at least 6) |
+//! | `KEMLOCK_EMAIL_EXPIRATION_TIME` | 600 seconds |
+//! | `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` | 3 |
 
 use crate::app::RunError;
-use crate::config::Config;
-use kemlock_api_bw::TwoStepParts;
 use kemlock_api_kem::TwoStepRuntime;
 use kemlock_app::notices::Notices;
 use kemlock_app::two_step::{MailReady, TwoStepSettings};
 use kemlock_notify::mail::SmtpConfig;
 use kemlock_store_sql::SqlStore;
-use serde_json::{Map, Value};
-use std::path::Path;
 
-/// The lowest number of digits Vaultwarden accepts for an emailed code.
+/// The lowest number of digits an emailed code may have.
 const MIN_TOKEN_SIZE: u8 = 6;
-
-/// A setting's text: a string that isn't blank, or a number or boolean written as one.
-fn text(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }
-}
-
-/// `config.json` of the data folder as Vaultwarden writes it: one object of lower-case names.
-/// A missing file is no settings; one that can't be read is said so and ignored.
-fn read_config_json(data_folder: &Path) -> Map<String, Value> {
-    let path = data_folder.join("config.json");
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return Map::new();
-    };
-    match serde_json::from_str::<Value>(&content) {
-        Ok(Value::Object(map)) => map
-            .into_iter()
-            .map(|(name, value)| (name.to_ascii_lowercase(), value))
-            .collect(),
-        _ => {
-            tracing::warn!(path = %path.display(), "config.json isn't a JSON object; its two-step settings are not read");
-            Map::new()
-        }
-    }
-}
-
-/// A lookup that asks the environment first and then `file`, by the setting's name.
-fn layered<'a>(
-    env: &'a dyn Fn(&str) -> Option<String>,
-    file: &'a Map<String, Value>,
-) -> impl Fn(&str) -> Option<String> + 'a {
-    move |name| {
-        env(name)
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .or_else(|| file.get(&name.to_ascii_lowercase()).and_then(text))
-    }
-}
 
 fn flag(get: &dyn Fn(&str) -> Option<String>, name: &'static str) -> Result<Option<bool>, String> {
     match get(name) {
@@ -96,21 +44,21 @@ fn number<T: std::str::FromStr>(
 }
 
 /// The settings of the second steps from a lookup. `mail_configured` says whether the server can
-/// send mail, which turns emailed codes on unless `_ENABLE_EMAIL_2FA` says otherwise. Without that
+/// send mail, which turns emailed codes on unless `KEMLOCK_EMAIL_2FA` says otherwise. Without that
 /// flag the offer follows the live mailer from then on (`email_follows_mailer`), so SMTP saved in
 /// the admin console after the start turns emailed codes on.
 pub fn settings_from(
     get: &dyn Fn(&str) -> Option<String>,
     mail_configured: bool,
 ) -> Result<TwoStepSettings, String> {
-    let email_flag = flag(get, "_ENABLE_EMAIL_2FA")?;
+    let email_flag = flag(get, "KEMLOCK_EMAIL_2FA")?;
     let email_enabled = email_flag.unwrap_or(mail_configured);
     let email_follows_mailer = email_flag.is_none();
-    let mut email_token_size = number(get, "EMAIL_TOKEN_SIZE", 6u8)?;
+    let mut email_token_size = number(get, "KEMLOCK_EMAIL_TOKEN_SIZE", 6u8)?;
     if email_token_size < MIN_TOKEN_SIZE {
         if email_enabled {
             return Err(format!(
-                "EMAIL_TOKEN_SIZE must be at least {MIN_TOKEN_SIZE}"
+                "KEMLOCK_EMAIL_TOKEN_SIZE must be at least {MIN_TOKEN_SIZE}"
             ));
         }
         // Codes are off now but may come on with the mailer: they get the shortest size allowed.
@@ -120,13 +68,13 @@ pub fn settings_from(
         email_enabled,
         email_follows_mailer,
         email_token_size,
-        email_expiration_secs: number(get, "EMAIL_EXPIRATION_TIME", 600u32)?,
-        email_attempts_limit: number(get, "EMAIL_ATTEMPTS_LIMIT", 3u8)?,
+        email_expiration_secs: number(get, "KEMLOCK_EMAIL_EXPIRATION_TIME", 600u32)?,
+        email_attempts_limit: number(get, "KEMLOCK_EMAIL_ATTEMPTS_LIMIT", 3u8)?,
         email_mail: kemlock_app::two_step::MailReady::default(),
     })
 }
 
-/// What both APIs are given for the second steps.
+/// What the API is given for the second steps.
 pub struct TwoStepWiring {
     pub settings: TwoStepSettings,
     pub notices: Notices,
@@ -141,14 +89,6 @@ impl std::fmt::Debug for TwoStepWiring {
 }
 
 impl TwoStepWiring {
-    /// For the Bitwarden API.
-    pub fn bitwarden(&self) -> TwoStepParts {
-        TwoStepParts {
-            settings: self.settings.clone(),
-            notices: self.notices.clone(),
-        }
-    }
-
     /// For the Kemlock API's routes.
     pub fn runtime(&self, store: SqlStore) -> TwoStepRuntime<SqlStore> {
         TwoStepRuntime {
@@ -161,15 +101,17 @@ impl TwoStepWiring {
 
 /// Reads the settings and makes the clients. `notices` is the sender the mail goes out through.
 pub fn wire(
-    config: &Config,
     env: &dyn Fn(&str) -> Option<String>,
     notices: Notices,
 ) -> Result<TwoStepWiring, RunError> {
-    let file = read_config_json(&config.data_folder);
-    let get = layered(env, &file);
-    // The start's view of mail (the environment alone); without `_ENABLE_EMAIL_2FA` the offer then
+    // The start's view of mail (the environment alone); without `KEMLOCK_EMAIL_2FA` the offer then
     // follows the live mailer, so SMTP saved in the admin console counts.
     let mail = matches!(SmtpConfig::from_lookup(env), Ok(Some(_)));
+    let get = |name: &str| {
+        env(name)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
     let mut settings = settings_from(&get, mail)
         .map_err(|e| RunError::Config(format!("two-step settings: {e}")))?;
     // What the live mailer says, asked at each use by everything holding a copy of the settings.
@@ -184,7 +126,6 @@ pub fn wire(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::collections::HashMap;
 
     fn lookup<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
@@ -198,7 +139,7 @@ mod tests {
         assert_eq!(
             settings,
             TwoStepSettings {
-                // No `_ENABLE_EMAIL_2FA`: the offer follows the mailer.
+                // No `KEMLOCK_EMAIL_2FA`: the offer follows the mailer.
                 email_follows_mailer: true,
                 ..TwoStepSettings::default()
             }
@@ -216,9 +157,9 @@ mod tests {
                 .email_enabled
         );
         // The flag, set either way, is honoured and the mailer is not followed.
-        let off = settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "false")]), true).expect("valid");
+        let off = settings_from(&lookup(&[("KEMLOCK_EMAIL_2FA", "false")]), true).expect("valid");
         assert!(!off.email_enabled && !off.email_follows_mailer);
-        let on = settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "true")]), false).expect("valid");
+        let on = settings_from(&lookup(&[("KEMLOCK_EMAIL_2FA", "true")]), false).expect("valid");
         assert!(on.email_enabled && !on.email_follows_mailer);
         // Without it the offer follows the live mailer, whatever the start said.
         assert!(
@@ -227,15 +168,15 @@ mod tests {
                 .email_follows_mailer
         );
         assert!(
-            settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "true")]), false)
+            settings_from(&lookup(&[("KEMLOCK_EMAIL_2FA", "true")]), false)
                 .expect("valid")
                 .email_enabled
         );
         let tuned = settings_from(
             &lookup(&[
-                ("EMAIL_TOKEN_SIZE", "8"),
-                ("EMAIL_EXPIRATION_TIME", "120"),
-                ("EMAIL_ATTEMPTS_LIMIT", "5"),
+                ("KEMLOCK_EMAIL_TOKEN_SIZE", "8"),
+                ("KEMLOCK_EMAIL_EXPIRATION_TIME", "120"),
+                ("KEMLOCK_EMAIL_ATTEMPTS_LIMIT", "5"),
             ]),
             true,
         )
@@ -252,59 +193,18 @@ mod tests {
 
     #[test]
     fn bad_values_are_said_so() {
-        let short = settings_from(&lookup(&[("EMAIL_TOKEN_SIZE", "4")]), true).expect_err("short");
+        let short = settings_from(&lookup(&[("KEMLOCK_EMAIL_TOKEN_SIZE", "4")]), true)
+            .expect_err("short");
         assert!(short.contains("at least 6"), "{short}");
         // A short size doesn't matter while codes are off.
-        let off = settings_from(&lookup(&[("EMAIL_TOKEN_SIZE", "4")]), false).expect("fine");
+        let off =
+            settings_from(&lookup(&[("KEMLOCK_EMAIL_TOKEN_SIZE", "4")]), false).expect("fine");
         assert_eq!(off.email_token_size, 6);
         let flag =
-            settings_from(&lookup(&[("_ENABLE_EMAIL_2FA", "maybe")]), false).expect_err("flag");
-        assert!(flag.contains("_ENABLE_EMAIL_2FA"), "{flag}");
-        let count =
-            settings_from(&lookup(&[("EMAIL_ATTEMPTS_LIMIT", "many")]), false).expect_err("count");
-        assert!(count.contains("EMAIL_ATTEMPTS_LIMIT"), "{count}");
-    }
-
-    #[test]
-    fn the_environment_wins_over_config_json_which_fills_what_it_leaves() {
-        let file = match json!({
-            "email_token_size": 8,
-            "email_attempts_limit": 5,
-            "_enable_email_2fa": true,
-            "email_expiration_time": 900,
-            "smtp_host": ""
-        }) {
-            Value::Object(map) => map,
-            other => panic!("an object, got {other}"),
-        };
-        let env = lookup(&[("EMAIL_TOKEN_SIZE", "7")]);
-        let get = layered(&env, &file);
-        let settings = settings_from(&get, false).expect("valid");
-        assert_eq!(settings.email_token_size, 7);
-        assert_eq!(settings.email_attempts_limit, 5);
-        assert!(settings.email_enabled);
-        // A number is read as text; an empty string is no value at all.
-        assert_eq!(get("EMAIL_EXPIRATION_TIME").as_deref(), Some("900"));
-        assert_eq!(get("SMTP_HOST"), None);
-        assert_eq!(settings.email_expiration_secs, 900);
-    }
-
-    #[test]
-    fn config_json_is_read_from_the_data_folder_by_its_lower_case_names() {
-        let dir = tempfile::tempdir().expect("a temp folder");
-        assert!(read_config_json(dir.path()).is_empty());
-        std::fs::write(
-            dir.path().join("config.json"),
-            r#"{"EMAIL_TOKEN_SIZE": 9, "email_attempts_limit": "h", "smtp_host": null}"#,
-        )
-        .expect("writes");
-        let file = read_config_json(dir.path());
-        assert_eq!(file.get("email_token_size"), Some(&json!(9)));
-        assert_eq!(
-            layered(&lookup(&[]), &file)("EMAIL_ATTEMPTS_LIMIT").as_deref(),
-            Some("h")
-        );
-        std::fs::write(dir.path().join("config.json"), "not json").expect("writes");
-        assert!(read_config_json(dir.path()).is_empty());
+            settings_from(&lookup(&[("KEMLOCK_EMAIL_2FA", "maybe")]), false).expect_err("flag");
+        assert!(flag.contains("KEMLOCK_EMAIL_2FA"), "{flag}");
+        let count = settings_from(&lookup(&[("KEMLOCK_EMAIL_ATTEMPTS_LIMIT", "many")]), false)
+            .expect_err("count");
+        assert!(count.contains("KEMLOCK_EMAIL_ATTEMPTS_LIMIT"), "{count}");
     }
 }

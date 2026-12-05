@@ -33,8 +33,8 @@ use kemlock_domain::spaces::{
     KeyCopy, Member, MemberState, Space, SpaceRole,
 };
 use kemlock_domain::{
-    AccountMode, DedupTag, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Owner, Revision,
-    Role, ServerId, SpaceId, TagSet, User, UserId, VersionVector,
+    DedupTag, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Owner, Revision, Role,
+    ServerId, SpaceId, TagSet, User, UserId, VersionVector,
 };
 use kemlock_federation::descriptor::VALIDITY_SECS;
 use kemlock_federation::extra::Acknowledgement;
@@ -646,7 +646,6 @@ async fn three_servers_pair_replicate_fail_over_promote_and_fence() {
         id: UserId::random(),
         email: Email::parse("ada@example.org").expect("an email"),
         name: Some("Ada".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([1; 16]),
         opaque_record: Some(vec![7; 96]),
@@ -998,7 +997,6 @@ fn new_user(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("an email"),
         name: None,
-        mode: AccountMode::KemlockOnly,
         role: Role::User,
         kdf: KdfParams::new_account([1; 16]),
         opaque_record: Some(vec![7; 96]),
@@ -1391,21 +1389,13 @@ async fn a_space_planted_with_require_sso_does_not_bind_an_account_that_lives_he
         held.is_empty(),
         "a foreign home cannot enroll an un-federated local account"
     );
-    // And even via Bitwarden's OrgMembership, foreign spaces bind nothing here.
+    // And the membership facts of a sign-in: foreign spaces bind nothing here.
     assert!(
         MembershipFacts::spaces_of(b.store(), victim.id)
             .await
             .expect("facts")
             .is_empty(),
         "a foreign home's space is not a space of this server's account"
-    );
-    assert!(
-        kemlock_api_bw::OrgMembership(b.store().clone())
-            .spaces_of(victim.id)
-            .await
-            .expect("bw facts")
-            .is_empty(),
-        "Bitwarden OrgMembership ignores foreign spaces"
     );
     assert!(
         SpaceFacts {
@@ -1484,17 +1474,6 @@ async fn an_account_of_one_server_is_a_member_of_a_space_at_another_and_its_spac
             .len(),
         1
     );
-    // Even though X is legitimately a member of the foreign space at A, Bitwarden's
-    // OrgMembership still excludes foreign spaces from binding X's local sign-ins on B.
-    assert!(
-        kemlock_api_bw::OrgMembership(b.store().clone())
-            .spaces_of(x.id)
-            .await
-            .expect("bw facts")
-            .is_empty(),
-        "foreign space must not bind Bitwarden Require SSO on B"
-    );
-
     // An item written into the space at A reaches B, where X is a member.
     let item = ItemId::random();
     SpaceRepo::put_items(

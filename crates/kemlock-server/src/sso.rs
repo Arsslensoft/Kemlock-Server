@@ -2,14 +2,13 @@
 //! provider settings the `SSO_*` variables seed.
 //!
 //! The settings live in the `sso_settings` table, where the admin console edits them. The
-//! variables (Vaultwarden's names) only seed an empty table at start, so a console edit is never
+//! variables only seed an empty table at start, so a console edit is never
 //! undone by a restart. The client secret is sealed under `server.key` before it is stored.
 //!
 //! Read: `SSO_ENABLED`, `SSO_AUTHORITY`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, `SSO_SCOPES`
 //! (space separated, default `email profile`), `SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION` and
-//! `SSO_SIGNUPS_MATCH_EMAIL` (default false here, true in Vaultwarden) from Vaultwarden, and
-//! `KEMLOCK_SSO_NAME` (the sign-in button's label) and `KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN` (default
-//! true) of Kemlock's own. PKCE is always on, so `SSO_PKCE` has nothing to switch.
+//! `SSO_SIGNUPS_MATCH_EMAIL` (default false), and `KEMLOCK_SSO_NAME` (the sign-in button's
+//! label) and `KEMLOCK_SSO_REQUIRE_VERIFIED_DOMAIN` (default true). PKCE is always on, so `SSO_PKCE` has nothing to switch.
 
 use crate::adapters::ServerCrypto;
 use crate::sends::SystemClock;
@@ -27,7 +26,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 /// The spaces ports SSO calls, over the server's store. The membership facts are the store's own,
-/// the ones every other way in (password, passkey, device approval, the Bitwarden grants) reads, so
+/// the ones every other way in (password, passkey, device approval) reads, so
 /// they say the same of an account everywhere: which spaces it belongs to, in what role, and which
 /// of them require SSO. The group mapping invites the account to the spaces the admin's rules
 /// name (`ApplyGroupRules`): it never confirms, so a person already in the space still compares

@@ -9,7 +9,6 @@
 pub mod adapters;
 pub mod app;
 pub mod backups;
-pub mod bw_sends;
 pub mod client_addr;
 pub mod config;
 pub mod federation;
@@ -21,7 +20,6 @@ pub mod keys;
 pub mod listener;
 pub mod live;
 pub mod logging;
-pub mod migration;
 pub mod notify;
 pub mod passkeys;
 pub mod privacy;

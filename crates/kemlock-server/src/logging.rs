@@ -1,13 +1,13 @@
 //! Logging: text by default, JSON with `KEMLOCK_LOG_FORMAT=json`, written to stdout. `LOG_LEVEL`
 //! (or a `tracing` filter such as `info,kemlock_api_kem=debug`) sets what is logged; `RUST_LOG`
-//! is not read, so the Vaultwarden name is the one that works.
+//! is not read.
 
 use crate::config::{Config, LogFormat};
 use tracing_subscriber::EnvFilter;
 
 /// The filter for a `LOG_LEVEL` value; a value that isn't a filter falls back to `info`.
 pub fn filter(level: &str) -> EnvFilter {
-    // Vaultwarden's "off" and "warning" spellings are not tracing's.
+    // "warning" is not one of tracing's spellings.
     let level = match level.trim().to_ascii_lowercase().as_str() {
         "warning" => "warn".to_owned(),
         other => other.to_owned(),

@@ -24,7 +24,6 @@ use kemlock_app::admin::{AdminError, EnvSettings, Live, Settings, SettingsRepo};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::SecretSeal;
 use kemlock_domain::privacy::Retention;
-use kemlock_notify::bitwarden::BitwardenPushConfig;
 use kemlock_notify::mail::{LogMailer, Mail, MailError, Mailer, SmtpConfig, SmtpMailer};
 use kemlock_store_sql::SqlStore;
 use std::collections::BTreeMap;
@@ -195,8 +194,6 @@ pub struct Snapshot {
     pub signups_verify: bool,
     /// The setting is on but no SMTP server is set up, so it does nothing: no link could be sent.
     pub signups_verify_needs_mail: bool,
-    /// `bw_invites_auto_accept`: a Bitwarden invitation to an existing account counts as accepted.
-    pub bw_invites_auto_accept: bool,
     /// Lower-case; empty means no whitelist.
     pub signups_domains: Vec<String>,
     pub invitations_allowed: bool,
@@ -204,7 +201,7 @@ pub struct Snapshot {
     pub max_file_size: Option<u64>,
     /// Bytes of attachments an account may keep (`USER_ATTACHMENT_LIMIT`, set in KiB): `None` when
     /// nothing sets it, which is no limit, and `Some(0)` when something sets 0, which switches
-    /// attachments off, as in Vaultwarden.
+    /// attachments off.
     pub user_attachment_limit: Option<u64>,
     /// The same for a space (`ORG_ATTACHMENT_LIMIT`).
     pub space_attachment_limit: Option<u64>,
@@ -220,9 +217,6 @@ pub struct Snapshot {
     /// make a valid one: then `smtp_error` says why and the sender in use stays as it was.
     pub smtp: Option<SmtpConfig>,
     pub smtp_error: Option<String>,
-    /// Bitwarden's push relay (`PUSH_*`). `push_error` says why they could not be read.
-    pub push: PushValues,
-    pub push_error: Option<String>,
     /// `KEMLOCK_PUSH_RELAY`: register with Kemlock's relay when the server hasn't.
     pub kemlock_relay: bool,
     /// Kemlock's relay address; empty means the default.
@@ -239,8 +233,6 @@ pub struct Snapshot {
     /// `space_chain_external_changes`: `queue`, `refuse` or `unchained`.
     pub space_chain_external_changes: String,
     /// Post-breach resilience policy settings (`resilience-spec.md`, Pillars 2 & 4).
-    pub allow_compatible_signups: bool,
-    pub allow_bitwarden_password_grant: bool,
     pub require_2skd: bool,
     pub allow_web_vault: bool,
 }
@@ -279,7 +271,7 @@ fn count(view: &SettingView) -> u32 {
 }
 
 /// A storage quota in bytes from a setting in KiB: unset (the default) is no limit, and a 0 that
-/// something set is a limit of none, as in Vaultwarden.
+/// something set is a limit of none.
 fn quota(view: &SettingView) -> Option<u64> {
     (view.source != Source::Default)
         .then(|| u64::try_from(int(view)).unwrap_or(0).saturating_mul(1024))
@@ -334,16 +326,11 @@ impl Snapshot {
 
         let (smtp, smtp_error) = smtp_of(settings, &views, process_env).await;
         let verify_wanted = flag(view("signups_verify")?);
-        let (push, push_error) = match push_of(settings, &views).await {
-            Ok(push) => (push, None),
-            Err(why) => (PushValues::default(), Some(why)),
-        };
 
         Ok(Snapshot {
             signups_allowed: flag(view("signups_allowed")?),
             signups_verify: verify_wanted && smtp.is_some(),
             signups_verify_needs_mail: verify_wanted && smtp.is_none(),
-            bw_invites_auto_accept: flag(view("bw_invites_auto_accept")?),
             signups_domains: domains,
             invitations_allowed: flag(view("invitations_allowed")?),
             max_file_size,
@@ -365,8 +352,6 @@ impl Snapshot {
             rate_register_per_hour: count(view("rate_register_per_hour")?),
             smtp,
             smtp_error,
-            push,
-            push_error,
             kemlock_relay: flag(view("kemlock_push_relay")?),
             kemlock_relay_url: view("kemlock_push_relay_url")?
                 .value
@@ -379,8 +364,6 @@ impl Snapshot {
             backup_recipient: text("backup_recipient")?,
             federation_promotion: text("federation_promotion")?,
             space_chain_external_changes: text("space_chain_external_changes")?,
-            allow_compatible_signups: flag(view("allow_compatible_signups")?),
-            allow_bitwarden_password_grant: flag(view("allow_bitwarden_password_grant")?),
             require_2skd: flag(view("require_2skd")?),
             allow_web_vault: flag(view("allow_web_vault")?),
         })
@@ -388,7 +371,7 @@ impl Snapshot {
 }
 
 /// The SMTP server the settings describe: through `SmtpConfig::from_lookup`, with the settings'
-/// values under the names Vaultwarden gives them, and the environment for the rest.
+/// values under the variable names the lookup reads, and the environment for the rest.
 async fn smtp_of<R, S, E>(
     settings: &Settings<R, S, E>,
     views: &[SettingView],
@@ -426,84 +409,6 @@ where
         Ok(smtp) => (smtp, None),
         Err(e) => (None, Some(e.to_string())),
     }
-}
-
-/// Bitwarden's push relay settings as saved or set: what `PUSH_*` say. The key stays out of
-/// `Debug` output.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct PushValues {
-    pub enabled: bool,
-    pub installation_id: String,
-    pub installation_key: String,
-    pub relay_uri: String,
-    pub identity_uri: String,
-}
-
-impl std::fmt::Debug for PushValues {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PushValues")
-            .field("enabled", &self.enabled)
-            .field("relay_uri", &self.relay_uri)
-            .field("identity_uri", &self.identity_uri)
-            .finish_non_exhaustive()
-    }
-}
-
-impl PushValues {
-    /// The relay the values describe: `Ok(None)` when pushes are off, an error that says what is
-    /// missing or wrong when they are on without what they need.
-    pub fn config(&self) -> Result<Option<BitwardenPushConfig>, String> {
-        let get = |name: &str| -> Option<String> {
-            match name {
-                "PUSH_ENABLED" => Some(self.enabled.to_string()),
-                "PUSH_INSTALLATION_ID" => Some(self.installation_id.clone()),
-                "PUSH_INSTALLATION_KEY" => Some(self.installation_key.clone()),
-                "PUSH_RELAY_URI" => Some(self.relay_uri.clone()),
-                "PUSH_IDENTITY_URI" => Some(self.identity_uri.clone()),
-                _ => None,
-            }
-        };
-        BitwardenPushConfig::from_lookup(&get).map_err(|e| e.to_string())
-    }
-}
-
-/// The push settings in effect, secrets opened. A secret that doesn't open is an error the
-/// follower reports, leaving the relay as it was.
-async fn push_of<R, S, E>(
-    settings: &Settings<R, S, E>,
-    views: &[SettingView],
-) -> Result<PushValues, String>
-where
-    R: SettingsRepo,
-    S: SecretSeal,
-    E: EnvSettings,
-{
-    let text = |key: &str| {
-        views
-            .iter()
-            .find(|v| v.definition.key == key)
-            .and_then(|v| v.value.clone())
-            .unwrap_or_default()
-    };
-    let secret = |key: &'static str| async move {
-        match settings.secret(key).await {
-            Ok(Some(bytes)) => {
-                String::from_utf8(bytes.to_vec()).map_err(|_| format!("{key} isn't text"))
-            }
-            Ok(None) => Ok(String::new()),
-            Err(e) => Err(format!("the saved {key}: {e}")),
-        }
-    };
-    Ok(PushValues {
-        enabled: matches!(
-            text("push_enabled").trim().to_ascii_lowercase().as_str(),
-            "true" | "1" | "yes" | "on"
-        ),
-        installation_id: secret("push_installation_id").await?,
-        installation_key: secret("push_installation_key").await?,
-        relay_uri: text("push_relay_uri"),
-        identity_uri: text("push_identity_uri"),
-    })
 }
 
 /// A mail sender whose SMTP server can be replaced while the server runs: every sender the
@@ -582,7 +487,6 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
             "SIGNUPS_VERIFY is on but no SMTP server is set up (SMTP_HOST), so it does nothing: new accounts are not held back"
         );
     }
-    live.set_bw_invites_auto_accept(snapshot.bw_invites_auto_accept);
     live.set_signup_domains(&snapshot.signups_domains);
     live.set_invitations_allowed(snapshot.invitations_allowed);
     live.set_max_file_size(snapshot.max_file_size.unwrap_or(0));
@@ -601,8 +505,6 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
         .challenges
         .set_limit(snapshot.rate_second_step_challenges);
     limits.register.set_limit(snapshot.rate_register_per_hour);
-    live.set_allow_compatible_signups(snapshot.allow_compatible_signups);
-    live.set_allow_bitwarden_password_grant(snapshot.allow_bitwarden_password_grant);
     live.set_require_2skd(snapshot.require_2skd);
     live.set_allow_web_vault(snapshot.allow_web_vault);
     mailer.follow(snapshot);
@@ -934,13 +836,11 @@ mod tests {
                 ("smtp_host", "mail.example.org"),
                 ("smtp_from", "ops@example.org"),
                 ("signups_verify", "true"),
-                ("bw_invites_auto_accept", "true"),
             ],
         )
         .await;
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert!(snapshot.signups_verify);
-        assert!(snapshot.bw_invites_auto_accept);
         assert_eq!(
             snapshot.user_attachment_limit,
             Some(0),
@@ -970,7 +870,6 @@ mod tests {
         let snapshot = watching(&store, layered(&[], &[])).await.current();
         assert!(!snapshot.signups_allowed);
         assert!(!snapshot.signups_verify);
-        assert!(!snapshot.bw_invites_auto_accept);
         assert!(snapshot.invitations_allowed);
         assert!(snapshot.signups_domains.is_empty());
         assert_eq!(snapshot.max_file_size, None);

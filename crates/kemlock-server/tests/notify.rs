@@ -181,22 +181,13 @@ async fn status(router: &axum::Router, method: &str, path: &str) -> StatusCode {
 }
 
 #[tokio::test]
-async fn the_built_server_serves_the_hub_and_the_push_token_routes() {
+async fn the_built_server_serves_the_push_token_route() {
     let dir = TempDir::new("routes");
     let built = build(&config(&dir.0)).await.expect("builds");
-    // Both exist and ask for a token (a missing route would be a 404).
-    assert_eq!(
-        status(&built.router, "GET", "/notifications/hub").await,
-        StatusCode::UNAUTHORIZED
-    );
+    // It exists and asks for a token (a missing route would be a 404).
     assert_eq!(
         status(&built.router, "POST", "/kem/v1/devices/push-token").await,
         StatusCode::UNAUTHORIZED
-    );
-    // SignalR's negotiation is open: the token comes with the socket.
-    assert_eq!(
-        status(&built.router, "POST", "/notifications/hub/negotiate").await,
-        StatusCode::OK
     );
 }
 
@@ -229,93 +220,6 @@ async fn the_built_server_serves_the_custom_fields_and_untrust_routes() {
             "{method} {path}"
         );
     }
-}
-
-#[tokio::test]
-async fn bitwardens_push_relay_is_off_unless_push_is_enabled() {
-    let dir = TempDir::new("no-push");
-    let started = notify::start(&config(&dir.0), &env(&[]), &memory_store().await, &crypto())
-        .await
-        .expect("starts");
-    assert!(format!("{:?}", started.bw_live).contains("relay: false"));
-}
-
-#[tokio::test]
-async fn push_enabled_with_an_installation_turns_bitwardens_relay_on() {
-    let dir = TempDir::new("push");
-    let started = notify::start(
-        &config(&dir.0),
-        &env(&[
-            ("PUSH_ENABLED", "true"),
-            ("PUSH_INSTALLATION_ID", "installation-1"),
-            ("PUSH_INSTALLATION_KEY", "key-1"),
-        ]),
-        &memory_store().await,
-        &crypto(),
-    )
-    .await
-    .expect("starts");
-    assert!(format!("{:?}", started.bw_live).contains("relay: true"));
-}
-
-#[tokio::test]
-async fn push_enabled_without_its_installation_stops_the_start_and_names_the_setting() {
-    let dir = TempDir::new("push-missing");
-    let result = notify::start(
-        &config(&dir.0),
-        &env(&[("PUSH_ENABLED", "true")]),
-        &memory_store().await,
-        &crypto(),
-    )
-    .await;
-    match result {
-        Err(RunError::Config(message)) => {
-            assert!(message.contains("PUSH_INSTALLATION_ID"), "{message}");
-        }
-        other => panic!("expected a config error, got {:?}", other.map(|_| ())),
-    }
-}
-
-#[tokio::test]
-async fn a_relay_that_would_leak_the_installation_key_stops_the_start() {
-    let dir = TempDir::new("push-http");
-    let result = notify::start(
-        &config(&dir.0),
-        &env(&[
-            ("PUSH_ENABLED", "true"),
-            ("PUSH_INSTALLATION_ID", "installation-1"),
-            ("PUSH_INSTALLATION_KEY", "key-1"),
-            ("PUSH_RELAY_URI", "http://push.example.com"),
-        ]),
-        &memory_store().await,
-        &crypto(),
-    )
-    .await;
-    match result {
-        Err(RunError::Config(message)) => assert!(message.contains("PUSH_RELAY_URI"), "{message}"),
-        other => panic!("expected a config error, got {:?}", other.map(|_| ())),
-    }
-}
-
-#[tokio::test]
-async fn the_built_server_serves_the_bitwarden_device_token_routes() {
-    let dir = TempDir::new("device-token");
-    let built = build(&config(&dir.0)).await.expect("builds");
-    // The token route asks for a sign-in; clear-token has none, as in Vaultwarden, and with no
-    // relay set up there is nothing to forget.
-    assert_eq!(
-        status(&built.router, "PUT", "/api/devices/identifier/abc/token").await,
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        status(
-            &built.router,
-            "PUT",
-            "/api/devices/identifier/abc/clear-token"
-        )
-        .await,
-        StatusCode::OK
-    );
 }
 
 #[tokio::test]

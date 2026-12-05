@@ -8,9 +8,7 @@ use kemlock_app::passkeys::{CredentialKind, PasskeyRepo, RegistrationStart, WebA
 use kemlock_app::ports::UserRepo;
 use kemlock_crypto::opaque::OpaqueServer;
 use kemlock_crypto::seal::ServerSeal;
-use kemlock_domain::{
-    AccountMode, DeviceId, Email, KdfParams, Passkey, PasskeyId, Role, User, UserId,
-};
+use kemlock_domain::{DeviceId, Email, KdfParams, Passkey, PasskeyId, Role, User, UserId};
 use kemlock_identity::authenticator::SoftwareAuthenticator;
 use kemlock_server::adapters::ServerCrypto;
 use kemlock_server::passkeys::{relying_party, step_up};
@@ -30,7 +28,6 @@ fn account(email: &str) -> User {
         id: UserId::random(),
         email: Email::parse(email).expect("a valid email"),
         name: Some("Ada".to_owned()),
-        mode: AccountMode::KemlockOnly,
         role: Role::Admin,
         kdf: KdfParams::new_account([3; 16]),
         opaque_record: Some(vec![1; 192]),
