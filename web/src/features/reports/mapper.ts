@@ -5,9 +5,10 @@
 import { linksOf } from '@/features/vault/links';
 import { type VaultItem, isTrashed, itemName, loginOf } from '@/features/vault/vault';
 import { type WebsiteRule, matchNumber, readWebsites } from '@/features/vault/websites';
-import { effectiveHealthIgnore } from './healthIgnore';
+import { type DatedExpiry, cardExpiresAt, identityExpiry, keyExpiry } from './expiry';
+import { effectiveHealthIgnore, readHealthIgnore } from './healthIgnore';
 import { normaliseWebsite, registrable } from './sites';
-import type { HealthIgnore, ReportData, ReportInput, ReportLogin, ReportPasskey } from './types';
+import type { HealthIgnore, ReportData, ReportDated, ReportInput, ReportLogin, ReportPasskey } from './types';
 
 /** Epoch ms of a stored time: a number, or the ISO string older web saves wrote. */
 function epoch(value: unknown): number | null {
@@ -69,6 +70,46 @@ export function passkeysOf(items: readonly VaultItem[]): ReportPasskey[] {
     const rpId = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
     if (rpId === '') continue;
     out.push({ id: item.id, rpId, domains: [registrable(rpId)] });
+  }
+  return out;
+}
+
+/** When an item stops being valid, or null when it is not a card, an identity or a key with an expiry. */
+function expiryOf(item: VaultItem): DatedExpiry | null {
+  switch (item.kind) {
+    case 'card': {
+      const expiresAt = cardExpiresAt(item.data);
+      return expiresAt === null ? null : { type: 'card', expiresAt };
+    }
+    case 'identity':
+      return identityExpiry(item.data);
+    case 'pgp-key':
+    case 'ssh-key':
+    case 'certificate':
+      return keyExpiry(item.kind, item.data);
+    default:
+      return null;
+  }
+}
+
+/**
+ * The `expiring` entries (section 2, `ReportDated`): each card, identity and key with an expiry. A
+ * card, an identity or a key carries `healthIgnore` in its body like a login, and this device's
+ * dismissals of one it may not edit go in as `localIgnore`.
+ */
+export function datedOf(items: readonly VaultItem[], localDismissals?: ReadonlyMap<string, HealthIgnore>): ReportDated[] {
+  const out: ReportDated[] = [];
+  for (const item of live(items)) {
+    const expiry = expiryOf(item);
+    if (expiry === null) continue;
+    out.push({
+      id: item.id,
+      type: expiry.type,
+      expiresAt: expiry.expiresAt,
+      pinned: item.data?.['pinned'] === true,
+      healthIgnore: readHealthIgnore(item.data),
+      localIgnore: localDismissals?.get(item.id) ?? {},
+    });
   }
   return out;
 }
@@ -137,7 +178,7 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
     settings: { oldPasswordDays: options.oldPasswordDays },
     logins,
     passkeys: passkeysOf(opened),
-    expiring: [],
+    expiring: datedOf(opened, options.localDismissals),
     pwned: options.pwned ?? {},
     data: options.data,
   };
