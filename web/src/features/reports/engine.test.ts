@@ -156,6 +156,34 @@ describe('unsecured', () => {
     expect(unsecuredUris(skipped)).toEqual([]);
   });
 
+  it('reads a bracketed host as core does', () => {
+    const flagged = (uri: string) => unsecuredUris(login({ id: 'a', uris: uris([uri, null]) })).length === 1;
+    // An empty address is no host: never flagged.
+    expect(flagged('http://[]')).toBe(false);
+    expect(flagged('http://[]/path')).toBe(false);
+    expect(flagged('http://[%eth0]/')).toBe(false);
+    expect(flagged('http://[')).toBe(false);
+    expect(flagged('http://[::1')).toBe(false);
+    // A public IPv6 address is flagged, a local one is not, a zone is dropped.
+    expect(flagged('http://[2001:db8::1]:8080/')).toBe(true);
+    expect(flagged('http://[::1%lo]/')).toBe(false);
+    expect(flagged('http://[FD00::1]/')).toBe(false);
+    // Between brackets nothing else is a local name or an IPv4 address.
+    expect(flagged('http://[192.168.1.1]/')).toBe(true);
+    expect(flagged('http://[localhost]/')).toBe(true);
+  });
+
+  it('reads the host after user info, port, a final dot and a backslash', () => {
+    const flagged = (uri: string) => unsecuredUris(login({ id: 'a', uris: uris([uri, null]) })).length === 1;
+    expect(flagged('  HTTP://User:pw@Example.com.:80/x ')).toBe(true);
+    expect(flagged('http://example.com\\@localhost')).toBe(true);
+    expect(flagged('http://evil.com@localhost/')).toBe(false);
+    expect(flagged('http://localhost./')).toBe(false);
+    expect(flagged('http://')).toBe(false);
+    expect(flagged('http://:80/')).toBe(false);
+    expect(flagged('https://example.com')).toBe(false);
+  });
+
   it('flags the neighbours of the private ranges', () => {
     const flagged = login({ id: 'a', uris: uris(['http://172.32.0.1', null], ['http://11.0.0.1', null], ['http://192.169.0.1', null]) });
     expect(unsecuredUris(flagged)).toHaveLength(3);

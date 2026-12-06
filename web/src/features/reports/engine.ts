@@ -52,37 +52,40 @@ function isLocalIpv6(host: string): boolean {
 }
 
 /**
- * The host of an `http://` address: what follows `http://` up to the first `/`, `?`, `#` or `\`, after
- * any `user@`, without a `:port` or a final dot, in lower case. An IPv6 host is the text between its
- * brackets, without a `%zone`.
+ * Whether `uri` names an `http://` site that is not on this device or network, as core reads it
+ * (`_isUnsecured` in report_engine.dart). The host is what follows `http://` up to the first `/`, `?`,
+ * `#` or `\`, after any `user@`, without a `:port` or a final dot. An IPv6 host is the text between its
+ * brackets, without a `%zone`; an empty one (`[]`, `[%eth0]`) and one with no closing bracket are no
+ * host and never flagged. An IPv4 address is only read as one outside brackets.
  */
-function httpHost(uri: string): string {
-  let rest = uri.trim().slice('http://'.length);
-  rest = rest.split(/[/?#\\]/)[0] ?? '';
-  rest = rest.slice(rest.lastIndexOf('@') + 1);
-  if (rest.startsWith('[')) {
-    const end = rest.indexOf(']');
-    const inside = end > 0 ? rest.slice(1, end) : rest.slice(1);
-    return (inside.split('%')[0] ?? '').toLowerCase();
+function isUnsecured(uri: string): boolean {
+  const text = uri.trim().toLowerCase();
+  if (!text.startsWith('http://')) return false;
+  let host = text.slice('http://'.length);
+  const end = host.search(/[/?#\\]/);
+  if (end >= 0) host = host.slice(0, end);
+  const at = host.lastIndexOf('@');
+  if (at >= 0) host = host.slice(at + 1);
+  if (host.startsWith('[')) {
+    const close = host.indexOf(']');
+    if (close <= 0) return false;
+    const inner = host.slice(1, close).split('%')[0] ?? '';
+    return inner !== '' && !isLocalIpv6(inner);
   }
-  return (rest.split(':')[0] ?? '').replace(/\.$/, '').toLowerCase();
-}
-
-function isLocalHost(host: string): boolean {
-  if (host === '') return true;
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
-  if (host.includes(':')) return isLocalIpv6(host);
-  return isLocalIpv4(host);
+  const colon = host.indexOf(':');
+  if (colon >= 0) host = host.slice(0, colon);
+  if (host.endsWith('.')) host = host.slice(0, -1);
+  if (host === '') return false;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return false;
+  return !isLocalIpv4(host);
 }
 
 /** The addresses of a login that are plain `http://` to a host on the public internet. */
 export function unsecuredUris(login: ReportLogin): string[] {
   const out: string[] = [];
   for (const entry of login.uris) {
-    if (!entry.uri.trim().toLowerCase().startsWith('http://')) continue;
     if (entry.match === 4 || entry.match === 5) continue;
-    if (isLocalHost(httpHost(entry.uri))) continue;
-    out.push(entry.uri);
+    if (isUnsecured(entry.uri)) out.push(entry.uri);
   }
   return out;
 }
