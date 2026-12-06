@@ -18,6 +18,8 @@
 //!   before keys were signed.
 //! - [`PutSpaceItem`] writes an item into a space, and [`SpaceAccess`] is its authorization step;
 //!   [`PutSpaceBatch`] stores a batch of vault and space items together.
+//! - [`ChangePasswordRequests`] lets a space manager ask the editors of an item to change its
+//!   password; the server keeps only that a request exists.
 //! - [`SyncOwners`] lists the owners a device syncs: its user and every space it is confirmed in.
 //! - [`ApplyGroupRules`] invites an account to the spaces the admin's SSO group rules name, at
 //!   sign-in; it never confirms anyone.
@@ -30,6 +32,7 @@ pub mod chain;
 pub mod chain_append;
 pub mod chain_project;
 pub mod chain_read;
+pub mod change_password;
 pub mod collections;
 pub mod confirm;
 pub mod create;
@@ -61,6 +64,9 @@ pub use chain::{
 };
 pub use chain_append::{AppendChain, AppendError, AppendRequest, NameIn, SealIn, invitees};
 pub use chain_read::{ChainReadError, GetChain, GetChainSeals, PendingChanges};
+pub use change_password::{
+    ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests, Requested,
+};
 pub use collections::{
     CreateCollection, CreateCollectionInput, DeleteCollection, EditCollection, EditCollectionInput,
 };
