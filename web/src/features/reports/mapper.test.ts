@@ -216,12 +216,14 @@ describe('datedOf', () => {
     const ssh = vaultItem('ssh-key', { name: 'Deploy', expiresOn: '2027-03-04' }, { id: 'k1' });
     const cert = vaultItem('certificate', { name: 'VPN', expiresOn: '2027-04-05' }, { id: 'k2' });
     const pgp = vaultItem('pgp-key', { name: 'Mail', expiresAt: '2027-01-05' }, { id: 'k3' });
-    expect(datedOf([card, identity, ssh, cert, pgp])).toEqual([
+    const other = vaultItem('key', { name: 'Token', expiresOn: '2027-05-06' }, { id: 'k4' });
+    expect(datedOf([card, identity, ssh, cert, pgp, other])).toEqual([
       { id: 'c1', type: 'card', expiresAt: end(2027, 2, 28), pinned: true, healthIgnore: {}, localIgnore: {} },
       { id: 'i1', type: 'passport', expiresAt: end(2030, 1, 1), pinned: false, healthIgnore: {}, localIgnore: {} },
       { id: 'k1', type: 'sshKey', expiresAt: end(2027, 3, 4), pinned: false, healthIgnore: {}, localIgnore: {} },
       { id: 'k2', type: 'sshKey', expiresAt: end(2027, 4, 5), pinned: false, healthIgnore: {}, localIgnore: {} },
       { id: 'k3', type: 'pgpKey', expiresAt: end(2027, 1, 5), pinned: false, healthIgnore: {}, localIgnore: {} },
+      { id: 'k4', type: 'sshKey', expiresAt: end(2027, 5, 6), pinned: false, healthIgnore: {}, localIgnore: {} },
     ]);
   });
 

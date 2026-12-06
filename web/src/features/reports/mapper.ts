@@ -101,6 +101,7 @@ function expiryOf(item: VaultItem): DatedExpiry | null {
       return identityExpiry(item.data);
     case 'pgp-key':
     case 'ssh-key':
+    case 'key':
     case 'certificate':
       return keyExpiry(item.kind, item.data);
     default:

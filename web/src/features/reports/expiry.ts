@@ -108,8 +108,8 @@ export function identityExpiry(data: ItemData | null | undefined): DatedExpiry |
 /**
  * The expiry of a key item, or null when it has none.
  *
- * The web vault stores a key under three server kinds: `pgp-key`, `ssh-key` and `certificate` (a
- * `signing` key that holds a certificate's PEM). Core reads a PGP key's expiry from its key material;
+ * A key is stored under one of four server kinds: `pgp-key`, `ssh-key`, `certificate` (a `signing`
+ * key that holds a certificate's PEM) and `key`, where core's `km_kinds.dart` puts every other key. Core reads a PGP key's expiry from its key material;
  * the web doesn't parse that, and reads what its 60-day PGP check always has: the `expiresAt` (or
  * `expires`) date a body carries. A date-only value is valid through the end of that UTC day. Every
  * other key, a certificate included, is dated by its `expiresOn` (section 11), a UTC date; a value
@@ -123,7 +123,7 @@ export function keyExpiry(kind: string, data: ItemData | null | undefined): Date
     const at = day ?? Date.parse(raw);
     return Number.isFinite(at) ? { type: 'pgpKey', expiresAt: at } : null;
   }
-  if (kind === 'ssh-key' || kind === 'certificate') {
+  if (kind === 'ssh-key' || kind === 'key' || kind === 'certificate') {
     const at = expiresAtOfDate(data?.['expiresOn']);
     return at === null ? null : { type: 'sshKey', expiresAt: at };
   }

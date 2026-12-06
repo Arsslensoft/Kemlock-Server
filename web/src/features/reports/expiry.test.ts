@@ -103,6 +103,12 @@ describe('keyExpiry', () => {
     expect(keyExpiry('certificate', { expiresOn: '2027-03-04' })).toEqual({ type: 'sshKey', expiresAt: endOf(2027, 3, 4) });
   });
 
+  it('dates a key of the server kind `key` (any other key) the same way', () => {
+    expect(keyExpiry('key', { expiresOn: '2027-03-04' })).toEqual({ type: 'sshKey', expiresAt: endOf(2027, 3, 4) });
+    expect(keyExpiry('key', { expiresOn: 'next year' })).toBeNull();
+    expect(keyExpiry('key', {})).toBeNull();
+  });
+
   it('has no expiry for a key with none, or with a value that is not a date string', () => {
     expect(keyExpiry('ssh-key', {})).toBeNull();
     expect(keyExpiry('ssh-key', { expiresOn: 20270304 })).toBeNull();
