@@ -302,6 +302,24 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_that_starts_like_a_formula_gets_a_quote_in_front() {
+        for (value, cell) in [
+            ("=1+1", "\"'=1+1\""),
+            ("+1", "\"'+1\""),
+            ("-1", "\"'-1\""),
+            ("@sum", "\"'@sum\""),
+            ("\tx", "\"'\tx\""),
+            ("\rx", "\"'\rx\""),
+            ("a=b", "a=b"),
+            ("", ""),
+        ] {
+            let mut out = String::new();
+            csv_field(&mut out, value);
+            assert_eq!(out, cell, "{value:?}");
+        }
+    }
+
+    #[test]
     fn a_csv_row_neutralises_a_formula_and_quotes_a_comma() {
         let cutoff = NOW - Duration::days(90);
         let mut hostile = facts("=cmd|' /C calc'!A0@example.org");

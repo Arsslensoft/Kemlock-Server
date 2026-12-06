@@ -19,11 +19,11 @@ mod sso_fakes;
 
 use axum::http::StatusCode;
 use common::{Req, b64};
-use kemlock_app::ports::Clock;
+use kemlock_app::ports::{Clock, DeviceRepo};
 use kemlock_app::ports::{TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
-use kemlock_domain::{SpaceId, UserId};
+use kemlock_domain::{Email, SpaceId, UserId};
 use rig::{Rig, slug};
 use serde_json::{Value, json};
 use time::Duration;
@@ -72,6 +72,7 @@ fn writes(target: &str) -> Vec<(&'static str, String, Option<Value>)> {
             Some(json!({"newOwner": Uuid::new_v4()})),
         ),
         ("GET", "/admin/v1/events.csv".into(), None),
+        ("GET", "/admin/v1/reports/accounts.csv".into(), None),
         (
             "PUT",
             "/admin/v1/settings".into(),
@@ -139,6 +140,7 @@ const READS: &[&str] = &[
     "/admin/v1/spaces",
     "/admin/v1/custom-fields",
     "/admin/v1/events",
+    "/admin/v1/reports/accounts",
     "/admin/v1/settings",
     "/admin/v1/sso",
     "/admin/v1/sso/domains",
@@ -1425,6 +1427,338 @@ async fn addresses_in_the_log_are_cut_even_when_stored_in_full() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The account report
+
+/// Makes the account's device look as if it was last used `days` ago.
+async fn age_device(rig: &Rig, user: UserId, days: i64) {
+    let mut device = rig
+        .app
+        .store
+        .devices_of(user)
+        .pop()
+        .expect("the account has a device");
+    device.last_seen_at = rig.app.clock.now() - Duration::days(days);
+    DeviceRepo::upsert(&rig.app.store, &device)
+        .await
+        .expect("the device is aged");
+}
+
+/// Four accounts: `root` (an admin with an authenticator app, no kit), `ada` (nothing), `bob` (an
+/// authenticator app and a kit) and `cara` (a passkey and a kit, whose device is 100 days quiet).
+async fn report_world(rig: &Rig) -> (rig::Person, Vec<UserId>) {
+    let root = rig.admin(ADMIN).await;
+    let ada = rig.user("ada@kemlock.test").await;
+    let bob = rig.user("bob@kemlock.test").await;
+    rig.enrol_totp(bob.id).await;
+    rig.admin.give_recovery_kit(bob.id);
+    let cara = rig.user("cara@kemlock.test").await;
+    rig.admin.give_security_key(cara.id);
+    rig.admin.give_recovery_kit(cara.id);
+    age_device(rig, cara.id, 100).await;
+    (root, vec![ada.id, bob.id, cara.id])
+}
+
+/// The report's JSON for a query string such as `?missing=stale`.
+async fn report(root: &rig::Person, query: &str) -> Value {
+    let reply = root
+        .get(&format!("/admin/v1/reports/accounts{query}"))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{query}: {:?}", reply.json());
+    reply.json()
+}
+
+fn emails(report: &Value) -> Vec<&str> {
+    report["accounts"]
+        .as_array()
+        .expect("accounts")
+        .iter()
+        .map(|a| a["email"].as_str().expect("an email"))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_account_report_says_what_each_account_lacks() {
+    let rig = Rig::new();
+    let (root, _) = report_world(&rig).await;
+
+    let reply = root.get("/admin/v1/reports/accounts").await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    let report = reply.json();
+    assert_eq!(report["total"], 4);
+    assert_eq!(report["staleDays"], 90);
+    assert_eq!(
+        emails(&report),
+        [
+            "ada@kemlock.test",
+            "bob@kemlock.test",
+            "cara@kemlock.test",
+            ADMIN
+        ],
+        "by email"
+    );
+    assert_eq!(report["summary"]["accounts"], 4);
+    assert_eq!(report["summary"]["missingTwoStep"], 1);
+    assert_eq!(report["summary"]["missingRecoveryKit"], 2);
+    assert_eq!(report["summary"]["stale"], 1);
+
+    let rows = report["accounts"].as_array().expect("accounts");
+    let by = |email: &str| rows.iter().find(|r| r["email"] == email).expect("a row");
+    let ada = by("ada@kemlock.test");
+    assert_eq!(ada["twoStep"], false);
+    assert_eq!(ada["securityKey"], false);
+    assert_eq!(ada["recoveryKit"], false);
+    assert_eq!(ada["devices"], 1);
+    assert_eq!(ada["staleDevice"], false);
+    assert_eq!(ada["disabled"], false);
+    assert!(ada["createdAt"].is_i64());
+    assert!(ada["lastDeviceActivity"].is_i64());
+    assert!(ada["userId"].is_string());
+    let bob = by("bob@kemlock.test");
+    assert_eq!(bob["twoStep"], true);
+    assert_eq!(bob["recoveryKit"], true);
+    let cara = by("cara@kemlock.test");
+    assert_eq!(cara["twoStep"], false);
+    assert_eq!(cara["securityKey"], true);
+    assert_eq!(cara["staleDevice"], true);
+    assert_eq!(by(ADMIN)["recoveryKit"], false);
+}
+
+#[tokio::test]
+async fn the_account_report_filters_by_what_is_missing() {
+    let rig = Rig::new();
+    let (root, _) = report_world(&rig).await;
+    // No second step and no passkey: a passkey counts as a security key.
+    let no_two_step = report(&root, "?missing=twoStep").await;
+    assert_eq!(emails(&no_two_step), ["ada@kemlock.test"]);
+    assert_eq!(no_two_step["total"], 1);
+    let no_kit = report(&root, "?missing=recoveryKit").await;
+    assert_eq!(emails(&no_kit), ["ada@kemlock.test", ADMIN]);
+    let stale = report(&root, "?missing=stale").await;
+    assert_eq!(emails(&stale), ["cara@kemlock.test"]);
+    // Repeated: any of them.
+    let either = report(&root, "?missing=twoStep&missing=stale").await;
+    assert_eq!(emails(&either), ["ada@kemlock.test", "cara@kemlock.test"]);
+    let again = report(&root, "?missing=stale&missing=stale").await;
+    assert_eq!(emails(&again), ["cara@kemlock.test"]);
+    // The counts are over every account, whatever the filter.
+    assert_eq!(either["summary"]["accounts"], 4);
+    assert_eq!(either["total"], 2);
+
+    // Paging follows the filter.
+    let page = report(&root, "?missing=recoveryKit&limit=1&offset=1").await;
+    assert_eq!(emails(&page), [ADMIN]);
+    assert_eq!(page["total"], 2);
+}
+
+#[tokio::test]
+async fn the_stale_threshold_is_the_callers_and_kept_between_one_day_and_ten_years() {
+    let rig = Rig::new();
+    let (root, _) = report_world(&rig).await;
+    // Cara's device is 100 days quiet.
+    let at = |days: &str| format!("?missing=stale&staleDays={days}");
+    assert_eq!(emails(&report(&root, &at("120")).await), Vec::<&str>::new());
+    let ninety = report(&root, &at("99")).await;
+    assert_eq!(emails(&ninety), ["cara@kemlock.test"]);
+    assert_eq!(ninety["staleDays"], 99);
+    assert_eq!(report(&root, &at("100")).await["total"], 0, "exactly 100 days isn't past it");
+    // Zero is one day, and nobody but cara has been quiet for a day.
+    let zero = report(&root, &at("0")).await;
+    assert_eq!(zero["staleDays"], 1);
+    assert_eq!(emails(&zero), ["cara@kemlock.test"]);
+    assert_eq!(report(&root, &at("100000")).await["staleDays"], 3650);
+    // A device 200 days quiet is stale at 150 days and not at 250.
+    let ada = rig
+        .app
+        .store
+        .user_by_email("ada@kemlock.test")
+        .expect("ada")
+        .id;
+    age_device(&rig, ada, 200).await;
+    assert_eq!(
+        emails(&report(&root, &at("150")).await),
+        ["ada@kemlock.test", "cara@kemlock.test"]
+    );
+    assert_eq!(emails(&report(&root, &at("250")).await), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn the_account_report_refuses_a_query_it_cannot_read() {
+    let rig = Rig::new();
+    let (root, _) = report_world(&rig).await;
+    let token = root.step_up(&rig).await;
+    for query in [
+        "missing=neverVerified",
+        "missing=",
+        "missing=twostep",
+        "staleDays=abc",
+        "staleDays=-1",
+        "limit=many",
+        "offset=-2",
+    ] {
+        let reply = root
+            .get(&format!("/admin/v1/reports/accounts?{query}"))
+            .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{query}");
+        let csv = root
+            .write(
+                "GET",
+                &format!("/admin/v1/reports/accounts.csv?{query}"),
+                None,
+                &token,
+            )
+            .await;
+        assert_eq!(csv.status, StatusCode::BAD_REQUEST, "csv {query}");
+    }
+}
+
+#[tokio::test]
+async fn an_ordinary_account_gets_no_account_report() {
+    let rig = Rig::new();
+    report_world(&rig).await;
+    let ada = rig.user("eve@kemlock.test").await;
+    assert_eq!(
+        ada.get("/admin/v1/reports/accounts").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        ada.send("GET", "/admin/v1/reports/accounts.csv", None, Some("x"))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn viewing_the_account_report_is_recorded_and_mails_nobody() {
+    let rig = Rig::new();
+    let (root, _) = report_world(&rig).await;
+    let other = rig.admin("second@kemlock.test").await;
+    let before = rig.mail.sent().len();
+    assert_eq!(
+        root.get("/admin/v1/reports/accounts").await.status,
+        StatusCode::OK
+    );
+    let views: Vec<_> = rig
+        .admin
+        .events()
+        .into_iter()
+        .filter(|e| e.action == "admin.reports.accounts.view")
+        .collect();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].actor, Some(root.id));
+    assert_eq!(views[0].target, None);
+    // A read tells the other admins nothing.
+    assert_eq!(rig.mail.sent().len(), before);
+    let _ = other;
+}
+
+#[tokio::test]
+async fn the_account_csv_needs_a_step_up_is_not_cached_and_is_recorded() {
+    let rig = Rig::new();
+    let (root, _) = report_world(&rig).await;
+    let refused = root.get("/admin/v1/reports/accounts.csv").await;
+    assert_eq!(slug(&refused), "step-up-required");
+    assert!(
+        rig.admin
+            .actions()
+            .iter()
+            .all(|a| a != "admin.reports.accounts.export"),
+        "a refused export is none"
+    );
+
+    let token = root.step_up(&rig).await;
+    let csv = root
+        .write("GET", "/admin/v1/reports/accounts.csv", None, &token)
+        .await;
+    assert_eq!(csv.status, StatusCode::OK);
+    assert!(csv.content_type().starts_with("text/csv"));
+    assert_eq!(csv.header("cache-control"), Some("no-store"));
+    assert!(
+        csv.header("content-disposition")
+            .expect("a disposition")
+            .contains("attachment")
+    );
+    assert!(csv.header("x-export-truncated").is_none());
+    let text = String::from_utf8(csv.body.clone()).expect("UTF-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "user_id,email,created_at,two_step,security_key,recovery_kit,devices,\
+         last_device_activity,stale_device,disabled"
+    );
+    assert_eq!(lines.len(), 5, "a header and four accounts: {text}");
+    assert!(lines[1].contains(",ada@kemlock.test,"));
+    assert!(lines[1].contains(",false,false,false,1,"), "{}", lines[1]);
+    assert!(lines[3].contains(",cara@kemlock.test,"));
+    assert!(lines[3].contains(",false,true,true,1,"), "{}", lines[3]);
+    assert!(lines[3].ends_with(",true,false"), "stale, not disabled: {}", lines[3]);
+    assert!(
+        rig.admin
+            .actions()
+            .contains(&"admin.reports.accounts.export".to_owned())
+    );
+
+    // The filters are the page's.
+    let filtered = root
+        .write(
+            "GET",
+            "/admin/v1/reports/accounts.csv?missing=stale&missing=twoStep",
+            None,
+            &token,
+        )
+        .await;
+    let text = String::from_utf8(filtered.body).expect("UTF-8");
+    assert_eq!(text.lines().count(), 3, "{text}");
+}
+
+#[tokio::test]
+async fn the_account_csv_neutralises_formulas_and_quotes_what_needs_it() {
+    let rig = Rig::new();
+    let root = rig.admin(ADMIN).await;
+    // Accounts made straight in the fake store: sign-ins from one address are limited.
+    let seed = rig.user("seed@kemlock.test").await;
+    let template = rig.app.store.user(seed.id).expect("the account");
+    for email in [
+        "=cmd@kemlock.test",
+        "+plus@kemlock.test",
+        "-minus@kemlock.test",
+        "a,b@kemlock.test",
+        "say\"hi\"@kemlock.test",
+        "plain@kemlock.test",
+    ] {
+        let mut user = template.clone();
+        user.id = UserId::random();
+        user.email = Email::parse(email).expect("an email");
+        rig.app.store.put_user(user.clone());
+        rig.admin.track_user(user.id);
+    }
+    let token = root.step_up(&rig).await;
+    let csv = root
+        .write("GET", "/admin/v1/reports/accounts.csv", None, &token)
+        .await;
+    let text = String::from_utf8(csv.body).expect("UTF-8");
+    for expected in [
+        ",\"'=cmd@kemlock.test\",",
+        ",\"'+plus@kemlock.test\",",
+        ",\"'-minus@kemlock.test\",",
+        ",\"a,b@kemlock.test\",",
+        ",\"say\"\"hi\"\"@kemlock.test\",",
+        ",plain@kemlock.test,",
+    ] {
+        assert!(text.contains(expected), "{expected} is in {text}");
+    }
+    // No cell starts with a formula character, in or out of quotes.
+    for line in text.lines().skip(1) {
+        let email_cell = line.split(',').nth(1).unwrap_or_default();
+        assert!(
+            !email_cell.starts_with(['=', '+', '-', '@']) && !email_cell.starts_with("\"="),
+            "{line}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Settings
 
 fn setting<'a>(list: &'a Value, key: &str) -> &'a Value {
@@ -2430,7 +2764,7 @@ async fn the_openapi_document_names_routes_the_router_answers() {
             }
         }
     }
-    assert_eq!(operations, 44, "every operation is documented once");
+    assert_eq!(operations, 46, "every operation is documented once");
     assert_eq!(
         doc["components"]["securitySchemes"]["dpop"]["type"],
         "apiKey"

@@ -6,7 +6,7 @@
 use crate::common::fakes::FakeStore;
 use crate::space_fakes::FakeSpaces;
 use kemlock_app::admin::{
-    AccountErasure, AdminContact, AdminError, AdminEvent, AdminEventRepo, AdminSpaceRepo,
+    AccountErasure, AccountFacts, AdminContact, AdminError, AdminEvent, AdminEventRepo, AdminSpaceRepo,
     AdminSpaceRow, AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo,
     ComplianceRequest, CustomFieldRepo, EventCursor, EventFilter, EventPage, EventRecord, Invite,
     InviteRepo, MailError, Mailer, Notice, SettingsRepo, SpaceOwner, SpacePage, UserCounts,
@@ -16,7 +16,7 @@ use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::SpaceRepo;
 use kemlock_domain::{CustomField, CustomFieldId, SpaceId, User, UserId};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -39,6 +39,9 @@ struct Inner {
     seq: u128,
     /// Set by a test: the event log refuses every write, as a full disk does.
     events_fail: bool,
+    /// Accounts with a Recovery Kit, and accounts with a passkey, as a test says.
+    kits: BTreeSet<UserId>,
+    security_keys: BTreeSet<UserId>,
 }
 
 #[derive(Clone)]
@@ -64,6 +67,16 @@ impl FakeAdmin {
     /// From now on the event log refuses every write.
     pub(crate) fn fail_events(&self) {
         self.lock().events_fail = true;
+    }
+
+    /// The account has a Recovery Kit from now on.
+    pub(crate) fn give_recovery_kit(&self, id: UserId) {
+        self.lock().kits.insert(id);
+    }
+
+    /// The account has a passkey from now on.
+    pub(crate) fn give_security_key(&self, id: UserId) {
+        self.lock().security_keys.insert(id);
     }
 
     pub(crate) fn track_user(&self, id: UserId) {
@@ -237,6 +250,33 @@ impl AdminUserRepo for FakeAdmin {
         let before = g.pending_erasures.len();
         g.pending_erasures.retain(|u| *u != user);
         Ok(g.pending_erasures.len() < before)
+    }
+
+    async fn account_facts(&self) -> Result<Vec<AccountFacts>, StoreError> {
+        let g = self.lock();
+        Ok(g.tracked
+            .iter()
+            .filter_map(|id| self.store.user(*id))
+            .map(|user| {
+                let devices = self.store.devices_of(user.id);
+                AccountFacts {
+                    id: user.id,
+                    email: user.email.as_str().to_owned(),
+                    created_at: user.created_at,
+                    disabled: g.disabled.contains_key(&user.id),
+                    two_step: self
+                        .store
+                        .two_factor_of(user.id)
+                        .iter()
+                        .any(|t| t.enabled),
+                    security_key: g.security_keys.contains(&user.id),
+                    recovery_kit: g.kits.contains(&user.id),
+                    devices: u32::try_from(devices.len()).unwrap_or(u32::MAX),
+                    last_device_activity: devices.iter().map(|d| d.last_seen_at).max(),
+                    oldest_device_activity: devices.iter().map(|d| d.last_seen_at).min(),
+                }
+            })
+            .collect())
     }
 
     async fn user_counts(&self) -> Result<UserCounts, StoreError> {
