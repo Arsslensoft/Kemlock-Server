@@ -13,7 +13,7 @@ import { onForget } from '@/app/forget';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
-import { isHiddenKind } from './kinds';
+import { findShownItem, isHiddenKind } from './kinds';
 import { type KindCounts, countByKind } from './listFilters';
 import { vaultFilterStore } from './vaultFilter';
 import { canWriteItem } from './writeAccess';
@@ -198,7 +198,8 @@ export function useVaultItem(id: string | undefined): {
   isLoading: boolean;
 } {
   const query = useQuery(vaultQuery);
-  const item = useMemo(() => query.data?.find((candidate) => candidate.id === id), [query.data, id]);
+  // The account's settings item is not an item to open: its address finds nothing.
+  const item = useMemo(() => findShownItem(query.data, id), [query.data, id]);
   return { item, isLoading: query.isPending };
 }
 
