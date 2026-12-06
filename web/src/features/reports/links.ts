@@ -48,12 +48,16 @@ export function siteUrl(host: string): string | null {
 /**
  * The `compromisedSite` findings of `after` that `before` did not have, in the order of `after`: a
  * login that a refreshed breach list newly hits, or one a newer breach moved to a new id (a
- * finding's id carries the breach date).
+ * finding's id carries the breach date). `before` needs only the kind and the id of each finding,
+ * which is all a client keeps of the earlier report.
  */
-export function newCompromisedSites(before: Iterable<Finding>, after: Iterable<Finding>): Finding[] {
+export function newCompromisedSites<T extends Pick<Finding, 'kind' | 'id'>>(
+  before: Iterable<Pick<Finding, 'kind' | 'id'>>,
+  after: Iterable<T>,
+): T[] {
   const seen = new Set<string>();
   for (const finding of before) if (finding.kind === 'compromisedSite') seen.add(finding.id);
-  const out: Finding[] = [];
+  const out: T[] = [];
   for (const finding of after) if (finding.kind === 'compromisedSite' && !seen.has(finding.id)) out.push(finding);
   return out;
 }
