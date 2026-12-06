@@ -4,7 +4,7 @@
 use kemlock_api_kem::KindsDto;
 use kemlock_app::admin::settings::{Kind, SettingView};
 use kemlock_app::admin::{
-    AdminSpaceRow, AdminUserRow, ComplianceRequest, EventRecord, Invite, InviteIssued,
+    AccountPage, AccountRow, AccountSummary, AdminSpaceRow, AdminUserRow, ComplianceRequest, EventRecord, Invite, InviteIssued,
     OverviewCounts, RelayStatus, SsoView,
 };
 use kemlock_app::sso::{GroupRule, SpaceRole, VerifiedDomain};
@@ -123,6 +123,93 @@ impl From<OverviewCounts> for OverviewDto {
             open_requests: c.open_requests,
             overdue_requests: c.overdue_requests,
             mail_configured: c.mail_configured,
+        }
+    }
+}
+
+// ---- the account report ----
+
+/// One account of the account report.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountReportRowDto {
+    pub user_id: Uuid,
+    pub email: String,
+    pub created_at: i64,
+    /// The account is disabled.
+    pub disabled: bool,
+    /// A confirmed second-step method: an authenticator app, a security key or an emailed code.
+    pub two_step: bool,
+    /// At least one passkey is registered. `missing=twoStep` means neither this nor `twoStep`.
+    pub security_key: bool,
+    /// A Recovery Kit is set up.
+    pub recovery_kit: bool,
+    pub devices: u32,
+    /// The newest activity of any device (Unix seconds); absent for an account with no device.
+    pub last_device_activity: Option<i64>,
+    /// Some device has had no activity for `staleDays` days.
+    pub stale_device: bool,
+}
+
+impl From<&AccountRow> for AccountReportRowDto {
+    fn from(row: &AccountRow) -> Self {
+        AccountReportRowDto {
+            user_id: row.id.0,
+            email: row.email.clone(),
+            created_at: secs(row.created_at),
+            disabled: row.disabled,
+            two_step: row.two_step,
+            security_key: row.security_key,
+            recovery_kit: row.recovery_kit,
+            devices: row.devices,
+            last_device_activity: row.last_device_activity.map(secs),
+            stale_device: row.stale_device,
+        }
+    }
+}
+
+/// How many accounts lack each thing, over every account whatever the filter.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountReportSummaryDto {
+    pub accounts: u64,
+    /// No second-step method and no passkey.
+    pub missing_two_step: u64,
+    pub missing_recovery_kit: u64,
+    /// A device with no activity for `staleDays` days.
+    pub stale: u64,
+}
+
+impl From<&AccountSummary> for AccountReportSummaryDto {
+    fn from(s: &AccountSummary) -> Self {
+        AccountReportSummaryDto {
+            accounts: s.accounts,
+            missing_two_step: s.missing_two_step,
+            missing_recovery_kit: s.missing_recovery_kit,
+            stale: s.stale,
+        }
+    }
+}
+
+/// A page of the account report, by email.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountReportDto {
+    pub accounts: Vec<AccountReportRowDto>,
+    /// Every account that matches the filter, not only this page.
+    pub total: u64,
+    pub summary: AccountReportSummaryDto,
+    /// The stale threshold in force, in days, after the bounds (1 to 3650).
+    pub stale_days: u32,
+}
+
+impl From<&AccountPage> for AccountReportDto {
+    fn from(page: &AccountPage) -> Self {
+        AccountReportDto {
+            accounts: page.rows.iter().map(AccountReportRowDto::from).collect(),
+            total: page.total,
+            summary: AccountReportSummaryDto::from(&page.summary),
+            stale_days: page.stale_days,
         }
     }
 }
