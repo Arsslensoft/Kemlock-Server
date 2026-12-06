@@ -388,7 +388,12 @@ async fn an_owner_an_admin_and_a_manager_of_the_collection_may_ask() {
     ] {
         let item = w.editor.write_item(w.space, w.a).await;
         let reply = who.ask(w.space, item).await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{name}: {:?}", reply.json());
+        assert_eq!(
+            reply.status,
+            StatusCode::CREATED,
+            "{name}: {:?}",
+            reply.json()
+        );
         let body = reply.json();
         assert_eq!(body["itemId"], item.to_string());
         assert_eq!(body["requestedBy"], who.id.to_string());
@@ -402,7 +407,11 @@ async fn an_editor_a_viewer_and_an_outsider_may_not_ask() {
     let item = w.editor.write_item(w.space, w.a).await;
     // Edit alone is not enough, and nor is viewing; a manager of another collection has no say
     // over this one.
-    for (who, name) in [(&w.editor, "editor"), (&w.viewer, "viewer"), (&w.other, "other")] {
+    for (who, name) in [
+        (&w.editor, "editor"),
+        (&w.viewer, "viewer"),
+        (&w.other, "other"),
+    ] {
         let reply = who.ask(w.space, item).await;
         assert_eq!(reply.status, StatusCode::FORBIDDEN, "{name}");
     }
@@ -509,7 +518,10 @@ async fn editors_of_the_collection_get_a_nudge_and_nobody_else() {
         w.viewer.ask(w.space, item).await.status,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(w.editor.clear(w.space, item).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        w.editor.clear(w.space, item).await.status,
+        StatusCode::NO_CONTENT
+    );
     assert!(heard.try_recv().is_err());
 }
 
@@ -725,7 +737,10 @@ async fn a_space_with_no_report_data_reads_as_revision_zero() {
         assert!(body["sealed"].is_null());
         assert!(body["keyVersion"].is_null());
     }
-    assert_eq!(w.outsider.get_meta(w.space).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        w.outsider.get_meta(w.space).await.status,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         w.outsider.get_meta(SpaceId::random()).await.status,
         StatusCode::NOT_FOUND
@@ -781,7 +796,10 @@ async fn a_write_over_another_revision_is_refused_with_the_current_one() {
     assert_eq!(ahead.status, StatusCode::CONFLICT);
     assert_eq!(ahead.json()["currentRevision"], 1);
     // Nothing was replaced.
-    assert_eq!(w.admin.get_meta(w.space).await.json()["sealed"], b64(&[1; 30]));
+    assert_eq!(
+        w.admin.get_meta(w.space).await.json()["sealed"],
+        b64(&[1; 30])
+    );
 }
 
 #[tokio::test]
@@ -795,7 +813,10 @@ async fn the_data_must_be_sealed_under_the_current_space_key_and_fit() {
         w.owner.put_meta(w.space, &[], 1, 0).await.status,
         StatusCode::BAD_REQUEST
     );
-    let big = w.owner.put_meta(w.space, &vec![1; 64 * 1024 + 1], 1, 0).await;
+    let big = w
+        .owner
+        .put_meta(w.space, &vec![1; 64 * 1024 + 1], 1, 0)
+        .await;
     assert_eq!(big.status, StatusCode::BAD_REQUEST);
     let bad = w
         .owner
@@ -833,7 +854,11 @@ async fn a_space_waiting_for_new_keys_takes_no_report_data() {
         created_at: now,
         updated_at: now,
     });
-    w.rig.spaces.apply(paused).await.expect("the space is paused");
+    w.rig
+        .spaces
+        .apply(paused)
+        .await
+        .expect("the space is paused");
     let reply = w.owner.put_meta(w.space, &[1; 30], 1, 0).await;
     assert_eq!(reply.status, StatusCode::LOCKED, "{:?}", reply.json());
     // Reading still works.

@@ -43,8 +43,8 @@ use crate::tables::sso;
 use crate::tables::{
     account_bundles, admin, attachments, auth_requests, change_password_requests, changes,
     custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals, email_changes,
-    email_confirmations, emergency_access, events, federation, federation_insight,
-    federation_keys, federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
+    email_confirmations, emergency_access, events, federation, federation_insight, federation_keys,
+    federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
     pending_erasures, policies, push_tokens, recovery_kits, refresh_tokens, report_email_proofs,
     report_quotas, revoked_families, rotation_previous_keys, rotation_staged_items,
     second_step_attempts, sends, server_meta, settings, sign_in_log, signed_manifests,

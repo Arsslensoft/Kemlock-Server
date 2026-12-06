@@ -9,6 +9,7 @@ use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments;
+use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
 use crate::tables::events;
@@ -19,7 +20,6 @@ use crate::tables::federation_logs::peer_events;
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
-use crate::tables::change_password_requests;
 use crate::tables::items;
 use crate::tables::items::owner_parts;
 use crate::tables::pending_erasures;

@@ -645,28 +645,28 @@ doc!(doc_events_csv, get, path = "/admin/v1/events.csv", tag = "events", securit
     responses((status = 200, description = "At most 100,000 rows; `X-Export-Truncated: true` when cut short", content_type = "text/csv", body = String)));
 
 doc!(doc_accounts_report, get, path = "/admin/v1/reports/accounts", tag = "reports", security(("dpop" = [])),
-    params(
-        ("missing" = Option<Vec<String>>, Query, description = "`twoStep` (no second step and no passkey), `recoveryKit` or `stale`; repeat it for more. An account is listed when it lacks any of them; all accounts when none is named", style = Form, explode),
-        ("staleDays" = Option<u32>, Query, description = "Days without device activity that make a device stale; default 90, kept between 1 and 3650"),
-        ("limit" = Option<u32>, Query, description = "At most 200; default 50"),
-        ("offset" = Option<u64>, Query, description = "Accounts to skip"),
-    ),
-    responses(
-        (status = 200, description = "A page of accounts, by email, with counts over all accounts; `Cache-Control: no-store`. Viewing is recorded as `admin.reports.accounts.view`", body = AccountReportDto),
-        (status = 400, description = "A query value that isn't one of the above", body = ProblemDoc, content_type = "application/problem+json"),
-    ));
+params(
+    ("missing" = Option<Vec<String>>, Query, description = "`twoStep` (no second step and no passkey), `recoveryKit` or `stale`; repeat it for more. An account is listed when it lacks any of them; all accounts when none is named", style = Form, explode),
+    ("staleDays" = Option<u32>, Query, description = "Days without device activity that make a device stale; default 90, kept between 1 and 3650"),
+    ("limit" = Option<u32>, Query, description = "At most 200; default 50"),
+    ("offset" = Option<u64>, Query, description = "Accounts to skip"),
+),
+responses(
+    (status = 200, description = "A page of accounts, by email, with counts over all accounts; `Cache-Control: no-store`. Viewing is recorded as `admin.reports.accounts.view`", body = AccountReportDto),
+    (status = 400, description = "A query value that isn't one of the above", body = ProblemDoc, content_type = "application/problem+json"),
+));
 
 doc!(doc_accounts_csv, get, path = "/admin/v1/reports/accounts.csv", tag = "reports", security(("dpop" = [])),
-    params(
-        ("missing" = Option<Vec<String>>, Query, description = "As for the page: `twoStep`, `recoveryKit` or `stale`, repeatable", style = Form, explode),
-        ("staleDays" = Option<u32>, Query, description = "Default 90, kept between 1 and 3650"),
-        ("Step-Up-Token" = String, Header, description = "A fresh step-up token"),
-    ),
-    responses(
-        (status = 200, description = "At most 100,000 rows; `X-Export-Truncated: true` when cut short; `Cache-Control: no-store`. Columns: user_id, email, created_at, two_step, security_key, recovery_kit, devices, last_device_activity, stale_device, disabled. A cell that starts with `=`, `+`, `-`, `@`, tab or return gets a leading `'`. The export is recorded as `admin.reports.accounts.export`", content_type = "text/csv", body = String),
-        (status = 400, description = "A query value that isn't one of the above", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "`step-up-required`: no fresh step-up token", body = ProblemDoc, content_type = "application/problem+json"),
-    ));
+params(
+    ("missing" = Option<Vec<String>>, Query, description = "As for the page: `twoStep`, `recoveryKit` or `stale`, repeatable", style = Form, explode),
+    ("staleDays" = Option<u32>, Query, description = "Default 90, kept between 1 and 3650"),
+    ("Step-Up-Token" = String, Header, description = "A fresh step-up token"),
+),
+responses(
+    (status = 200, description = "At most 100,000 rows; `X-Export-Truncated: true` when cut short; `Cache-Control: no-store`. Columns: user_id, email, created_at, two_step, security_key, recovery_kit, devices, last_device_activity, stale_device, disabled. A cell that starts with `=`, `+`, `-`, `@`, tab or return gets a leading `'`. The export is recorded as `admin.reports.accounts.export`", content_type = "text/csv", body = String),
+    (status = 400, description = "A query value that isn't one of the above", body = ProblemDoc, content_type = "application/problem+json"),
+    (status = 403, description = "`step-up-required`: no fresh step-up token", body = ProblemDoc, content_type = "application/problem+json"),
+));
 
 doc!(
     doc_settings_get,

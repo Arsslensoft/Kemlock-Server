@@ -31,13 +31,13 @@ pub use routes::account::{AccountServices, router as account_router};
 pub use routes::attempts::{
     forget_second_step, forget_step_up, reserve_second_step, reserve_step_up,
 };
+pub use routes::change_password::{ChangePasswordApiDoc, router as change_password_router};
 pub use routes::custom_fields::{
     CustomFieldDto, CustomFieldsDto, KindsDto, router as custom_fields_router,
 };
 pub use routes::duplicates::{
     DedupRepo, openapi as duplicates_openapi, router as duplicates_router,
 };
-pub use routes::change_password::{ChangePasswordApiDoc, router as change_password_router};
 pub use routes::files::{
     DownloadLinkDto, FileDto, FilesApi, FilesDoc, StartFileRequest, StartFileResponse, files_router,
 };

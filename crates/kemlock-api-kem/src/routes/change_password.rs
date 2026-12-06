@@ -173,10 +173,7 @@ where
 {
     let (space, item) = (space_id(&id)?, item_id(&item)?);
     env.limit_write(&caller)?;
-    let asked = env
-        .use_case()
-        .request(&caller.actor(), space, item)
-        .await?;
+    let asked = env.use_case().request(&caller.actor(), space, item).await?;
     // Content-free: the same nudge a sync gets, to each editor's own account.
     for editor in &asked.editors {
         env.api.hub.wake(Owner::User(*editor));
@@ -222,10 +219,7 @@ where
     R: SpaceRepo + Clone + 'static,
     Q: ChangePasswordRepo + Clone + 'static,
 {
-    let requests = env
-        .use_case()
-        .list(&caller.actor(), space_id(&id)?)
-        .await?;
+    let requests = env.use_case().list(&caller.actor(), space_id(&id)?).await?;
     Ok(Json(ChangePasswordRequestsDto {
         requests: requests.iter().map(ChangePasswordRequestDto::of).collect(),
     }))

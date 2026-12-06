@@ -120,7 +120,16 @@ pub fn home_only_target(method: &Method, path: &str) -> Option<HomeTarget> {
     let id = match segments.as_slice() {
         ["", "kem", "v1", "spaces", id, section, ..] if HOME_ONLY.contains(section) => id,
         // A manager's ask that an item's password be changed is kept at the home too.
-        ["", "kem", "v1", "spaces", id, "items", _, "change-password-request"] => id,
+        [
+            "",
+            "kem",
+            "v1",
+            "spaces",
+            id,
+            "items",
+            _,
+            "change-password-request",
+        ] => id,
         ["", "admin", "v1", "spaces", id, "owner", ..] => id,
         _ => return None,
     };
@@ -287,7 +296,11 @@ mod tests {
         let path = format!("/kem/v1/spaces/{id}/items/{item}/change-password-request");
         assert_eq!(home_only_target(&Method::POST, &path), space);
         assert_eq!(home_only_target(&Method::DELETE, &path), space);
-        assert_eq!(home_only_target(&Method::GET, &path), None, "a read is made anywhere");
+        assert_eq!(
+            home_only_target(&Method::GET, &path),
+            None,
+            "a read is made anywhere"
+        );
         assert_eq!(
             home_only_target(
                 &Method::GET,
@@ -305,7 +318,10 @@ mod tests {
         );
         // Other things under an item are not fenced.
         assert_eq!(
-            home_only_target(&Method::POST, &format!("/kem/v1/spaces/{id}/items/{item}/x")),
+            home_only_target(
+                &Method::POST,
+                &format!("/kem/v1/spaces/{id}/items/{item}/x")
+            ),
             None
         );
     }

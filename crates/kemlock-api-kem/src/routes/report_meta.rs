@@ -29,7 +29,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::{
-    ReportMeta, ReportMetaError, ReportMetaRepo, SpaceReportMeta, SpaceRepo,
+    ReportMeta, ReportMetaError, ReportMetaRepo, SpaceRepo, SpaceReportMeta,
 };
 use kemlock_app::{Actor, b64url};
 use kemlock_domain::SpaceId;
@@ -187,10 +187,7 @@ where
     R: SpaceRepo + Clone + 'static,
     M: ReportMetaRepo + Clone + 'static,
 {
-    let meta = env
-        .use_case()
-        .get(&caller.actor(), space_id(&id)?)
-        .await?;
+    let meta = env.use_case().get(&caller.actor(), space_id(&id)?).await?;
     Ok(Json(ReportMetaDto::of(meta.as_ref())))
 }
 

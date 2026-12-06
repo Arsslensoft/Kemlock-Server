@@ -92,17 +92,37 @@ mod tests {
     async fn a_write_replaces_the_row_only_over_the_revision_it_names() {
         let store = store().await;
         let space = SpaceId::random();
-        assert!(store.put_report_meta(meta(space, 1, 1), 0).await.expect("a first write"));
+        assert!(
+            store
+                .put_report_meta(meta(space, 1, 1), 0)
+                .await
+                .expect("a first write")
+        );
         assert_eq!(
             store.report_meta(space).await.expect("a read"),
             Some(meta(space, 1, 1))
         );
         // A second first-write loses.
-        assert!(!store.put_report_meta(meta(space, 2, 1), 0).await.expect("a lost race"));
+        assert!(
+            !store
+                .put_report_meta(meta(space, 2, 1), 0)
+                .await
+                .expect("a lost race")
+        );
         // A write over a revision that isn't the stored one loses.
-        assert!(!store.put_report_meta(meta(space, 2, 4), 3).await.expect("a stale write"));
+        assert!(
+            !store
+                .put_report_meta(meta(space, 2, 4), 3)
+                .await
+                .expect("a stale write")
+        );
         // The right one wins.
-        assert!(store.put_report_meta(meta(space, 2, 2), 1).await.expect("a replacement"));
+        assert!(
+            store
+                .put_report_meta(meta(space, 2, 2), 1)
+                .await
+                .expect("a replacement")
+        );
         assert_eq!(
             store.report_meta(space).await.expect("a read"),
             Some(meta(space, 2, 2))
@@ -117,7 +137,12 @@ mod tests {
         let space = SpaceId::random();
         let mut big = meta(space, 7, 1);
         big.sealed = vec![7; 64 * 1024];
-        assert!(store.put_report_meta(big.clone(), 0).await.expect("a write"));
+        assert!(
+            store
+                .put_report_meta(big.clone(), 0)
+                .await
+                .expect("a write")
+        );
         assert_eq!(store.report_meta(space).await.expect("a read"), Some(big));
     }
 }

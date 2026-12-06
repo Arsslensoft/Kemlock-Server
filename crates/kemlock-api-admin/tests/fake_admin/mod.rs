@@ -264,11 +264,7 @@ impl AdminUserRepo for FakeAdmin {
                     email: user.email.as_str().to_owned(),
                     created_at: user.created_at,
                     disabled: g.disabled.contains_key(&user.id),
-                    two_step: self
-                        .store
-                        .two_factor_of(user.id)
-                        .iter()
-                        .any(|t| t.enabled),
+                    two_step: self.store.two_factor_of(user.id).iter().any(|t| t.enabled),
                     security_key: g.security_keys.contains(&user.id),
                     recovery_kit: g.kits.contains(&user.id),
                     devices: u32::try_from(devices.len()).unwrap_or(u32::MAX),
