@@ -118,8 +118,8 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// `GET /kem/v1/openapi.json`: one document for every route: the API's own and the parts that
     /// live beside their routes: trusted devices, emergency access and the app contract, files,
     /// single sign-on, spaces, your data, the profile, push tokens, custom fields, passkeys, Sends,
-    /// policies, the Recovery Kit, the security reports and the duplicate cleaner. `tests/openapi.rs` checks that every
-    /// routed path is in it.
+    /// policies, the Recovery Kit, the security reports, the change-password requests and the duplicate
+    /// cleaner. `tests/openapi.rs` checks that every routed path is in it.
     pub(crate) async fn handle_openapi() -> Json<utoipa::openapi::OpenApi> {
         let mut document = ApiDoc::openapi()
             .merge_from(super::devices::document())
@@ -141,7 +141,8 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .merge_from(super::placement::document())
             .merge_from(super::two_step::TwoStepApiDoc::openapi())
             .merge_from(super::recovery_kit::RecoveryKitApiDoc::openapi())
-            .merge_from(super::reports::ReportsApiDoc::openapi());
+            .merge_from(super::reports::ReportsApiDoc::openapi())
+            .merge_from(super::change_password::ChangePasswordApiDoc::openapi());
         // The answers every route can give, over the whole merged document.
         CommonAnswers.modify(&mut document);
         Json(document)

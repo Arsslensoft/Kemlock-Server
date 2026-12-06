@@ -37,6 +37,7 @@ pub use routes::custom_fields::{
 pub use routes::duplicates::{
     DedupRepo, openapi as duplicates_openapi, router as duplicates_router,
 };
+pub use routes::change_password::{ChangePasswordApiDoc, router as change_password_router};
 pub use routes::files::{
     DownloadLinkDto, FileDto, FilesApi, FilesDoc, StartFileRequest, StartFileResponse, files_router,
 };

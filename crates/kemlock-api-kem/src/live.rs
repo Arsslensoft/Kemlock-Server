@@ -89,6 +89,15 @@ impl LiveHub {
         let _ = self.tx.send(owner);
     }
 
+    /// Tells `owner`'s devices to sync, as a commit does: through the outbound fan-out and push
+    /// when there is one, else to this hub's own sockets. A nudge says nothing of why.
+    pub fn wake(&self, owner: Owner) {
+        match &self.outbound {
+            Some(outbound) => outbound(owner),
+            None => self.nudge(owner),
+        }
+    }
+
     /// Nudges every open socket on this replica.
     pub fn nudge_all(&self) {
         let _ = self.tx.send(EVERYONE);
@@ -101,10 +110,7 @@ impl LiveHub {
 
 impl Notifier for LiveHub {
     async fn sync_now(&self, owner: Owner, _change: ChangeId) {
-        match &self.outbound {
-            Some(outbound) => outbound(owner),
-            None => self.nudge(owner),
-        }
+        self.wake(owner);
     }
 }
 

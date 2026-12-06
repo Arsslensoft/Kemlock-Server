@@ -4,6 +4,7 @@
 pub(crate) mod account;
 pub(crate) mod attempts;
 mod auth;
+pub(crate) mod change_password;
 pub(crate) mod connector;
 pub(crate) mod contract;
 mod contract_crypto;
