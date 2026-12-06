@@ -6,7 +6,7 @@
 //
 // What stays on this device is the person's confirmation before the first Pwned Passwords request
 // (leakConfirmation.ts), never synced.
-import type { ItemData } from '@/features/vault/vault';
+import type { ItemData, VaultItem } from '@/features/vault/vault';
 
 /** The server kind of the settings item. The lists of items never show it. */
 export const SETTINGS_KIND = 'settings';
@@ -148,6 +148,11 @@ export function changeSettings(settings: ReportSettings, change: SettingsChange,
     listRefresh: next(settings.listRefresh, change.listRefresh),
     oldPasswordDays: nextDays(settings.oldPasswordDays, change.oldPasswordDays),
   };
+}
+
+/** The account's own settings item among the items of the kind: the one with its id, not the first of its kind. */
+export function settingsItemOf(items: readonly VaultItem[], id: string | undefined): VaultItem | undefined {
+  return id === undefined ? undefined : items.find((candidate) => candidate.kind === SETTINGS_KIND && candidate.id === id);
 }
 
 /**

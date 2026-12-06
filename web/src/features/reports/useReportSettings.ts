@@ -11,6 +11,7 @@ import {
   changeSettings,
   defaultSettings,
   readSettings,
+  settingsItemOf,
   settingsBody,
   settingsItemId,
 } from './settings';
@@ -22,7 +23,7 @@ import {
  * answers the settings it wrote, whose `changedAt` is the stamp of this device's confirmation.
  */
 export function useReportSettings(): { settings: ReportSettings; isLoading: boolean; change: (change: SettingsChange) => Promise<ReportSettings> } {
-  const { settings: item, isLoading } = useVault();
+  const { settingsItems, isLoading } = useVault();
   const account = useSessionState(session).userId ?? '';
   const { save } = useVaultActions();
   const refresh = useRefreshVault();
@@ -32,6 +33,8 @@ export function useReportSettings(): { settings: ReportSettings; isLoading: bool
     enabled: account !== '',
     staleTime: Number.POSITIVE_INFINITY,
   });
+  // The item the writes go to: found by its id, not as the first of its kind.
+  const item = useMemo(() => settingsItemOf(settingsItems, id.data), [settingsItems, id.data]);
   const settings = useMemo(
     () => (item ? readSettings(item.data, item.id) : defaultSettings(id.data ?? '')),
     [item, id.data],

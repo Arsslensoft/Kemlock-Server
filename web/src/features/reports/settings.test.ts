@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { vaultItem } from '@/test/tools-fixtures';
 import { migrateOldChoice, readLeakConfirmation, writeLeakConfirmation } from './leakConfirmation';
-import { changeSettings, defaultSettings, mergeSettings, readSettings, settingsBody, settingsItemId } from './settings';
+import { changeSettings, defaultSettings, mergeSettings, readSettings, settingsBody, settingsItemId, settingsItemOf } from './settings';
 
 function expectedId(userId: string): string {
   const bytes = [...createHash('sha256').update(`kemlock-settings-v1|${userId}`).digest().subarray(0, 16)];
@@ -127,5 +128,17 @@ describe('the device confirmation', () => {
     expect(migrateOldChoice('u3', storage)).toBeUndefined();
     expect(readLeakConfirmation('u1', 0, storage)).toBeUndefined();
     expect(storage.map.has('kemlock.reports.leakCheck.u1')).toBe(false);
+  });
+});
+
+describe('the settings item of the account', () => {
+  it('is the one with the account id, not the first of its kind', () => {
+    const other = vaultItem('settings', { leakCheck: { value: true, changedAt: 9 } }, { id: 'someone-elses' });
+    const mine = vaultItem('settings', { leakCheck: { value: false, changedAt: 1 } }, { id: 'mine' });
+    const login = vaultItem('login', {}, { id: 'mine-too' });
+    expect(settingsItemOf([other, mine], 'mine')).toBe(mine);
+    expect(settingsItemOf([other, mine], 'missing')).toBeUndefined();
+    expect(settingsItemOf([other, mine], undefined)).toBeUndefined();
+    expect(settingsItemOf([login], 'mine-too')).toBeUndefined();
   });
 });

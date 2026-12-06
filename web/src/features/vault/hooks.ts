@@ -142,8 +142,12 @@ export function useVault() {
     // The report settings item is the account's own data: never listed, counted or linked to.
     const items = (all ?? []).filter((item) => !isHiddenKind(item.kind));
     return {
-      /** The account's report settings item, when it has one (features/reports/settings.ts). */
-      settings: (all ?? []).find((item) => item.kind === 'settings'),
+      /**
+       * The items of the hidden kind `settings` (features/reports/settings.ts). The account's own is
+       * the one whose id is `settingsItemId(account)`: another one (a member's, an older write) is
+       * not it, so the caller picks by id.
+       */
+      settingsItems: (all ?? []).filter((item) => item.kind === 'settings'),
       /** Every item that was opened, in the Trash or not: what a link is resolved against. */
       all: items,
       active: items.filter((item) => !isTrashed(item)),
