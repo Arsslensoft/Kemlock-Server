@@ -11,6 +11,7 @@ import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { warningsForCertificatePem } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
+import { expiresOnDefault, expiresOnFields, expiresOnShape } from './keyExpiry';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
 import { type SshMaterial, fromB64, pemBlocks, readPastedSshKey } from './keyMaterial';
 import { Actions, type FormProps, isPinned } from './parts';
@@ -21,6 +22,7 @@ const base = {
   pinned: z.boolean(),
   certificate: z.string().max(100000, 'error.tooLong'),
   privateKey: z.string().max(20000, 'error.tooLong'),
+  ...expiresOnShape,
   ...extrasShape,
 };
 
@@ -38,6 +40,7 @@ export function certificateDefaults(item?: VaultItem): CertificateValues {
     pinned: isPinned(item),
     certificate: '',
     privateKey: '',
+    expiresOn: expiresOnDefault(item),
     ...extrasDefaults(item),
   };
 }
@@ -76,6 +79,7 @@ export function certificateFields(
     name: values.name,
     note: values.note === '' ? undefined : values.note,
     pinned: values.pinned ? true : undefined,
+    ...expiresOnFields(values.expiresOn, existing),
     ...extrasFields(values, existing),
   };
   if (existing) return fields;
@@ -157,6 +161,14 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
         <h2 id="h-cert-more" className="sr">
           {t('newItem.more')}
         </h2>
+        <Field
+          control={control}
+          name="expiresOn"
+          label={t('keys.expiresOn')}
+          hint={t('keys.expiresOnHint')}
+          type="date"
+          autoComplete="off"
+        />
         <Field control={control} name="note" label={t('item.notes')} multiline />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}

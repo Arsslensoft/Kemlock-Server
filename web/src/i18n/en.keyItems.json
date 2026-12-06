@@ -1,4 +1,6 @@
 {
+  "keys.expiresOn": "Expires on",
+  "keys.expiresOnHint": "Optional. The last day the key is valid; the security reports tell you before it ends.",
   "keys.halvesFixed": "The key itself cannot be changed. You can rename it and edit its notes.",
   "keys.ssh.details": "SSH key details",
   "keys.ssh.algorithm": "Algorithm",
