@@ -149,9 +149,14 @@ export async function readSpaceReportState(deps: SpaceReportStoreDeps, space: st
   try {
     return { kind: 'read', ...(await open(deps, space, stored)) };
   } catch (error) {
-    const older = stored.keyVersion !== null && stored.keyVersion < currentKeyVersion;
-    if (older && !(error instanceof SpaceReportFormatError) && !(error instanceof SpaceReportDataInconsistent)) {
-      return { kind: 'lost', revision: stored.revision, keyVersion: stored.keyVersion };
+    const version = stored.keyVersion;
+    if (
+      version !== null &&
+      version < currentKeyVersion &&
+      !(error instanceof SpaceReportFormatError) &&
+      !(error instanceof SpaceReportDataInconsistent)
+    ) {
+      return { kind: 'lost', revision: stored.revision, keyVersion: version };
     }
     throw error;
   }
