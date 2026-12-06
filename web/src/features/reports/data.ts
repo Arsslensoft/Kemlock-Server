@@ -6,7 +6,7 @@
 // A refreshed list is checked before it is used: it parses under a strict schema, has at least half
 // the entries of the bundled copy, is at most 8 MiB (api/reports.ts), and its address fields are
 // `https://` only. A list that fails a check is ignored and the bundled copy stays in use.
-import { registrableDomain } from '@/lib/psl';
+import { registrable } from './sites';
 import type { BreachRow, ReportData, SiteEntry } from './types';
 
 export interface DataSource {
@@ -104,12 +104,14 @@ export function parseSites(json: unknown): Record<string, SiteEntry> | undefined
   } else {
     return undefined;
   }
-  // The same order whatever the list's own, so two domains under one registrable domain always pick the same entry.
-  pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  // Keyed by registrable domain as core keys them (`SiteMatcher.sitesByDomain`): where two keys fall
+  // on one domain, the first stays unless it has no documentation address and the later one has.
   const out: Record<string, SiteEntry> = {};
   const add = (host: string, entry: SiteEntry): void => {
-    const domain = registrableDomain(host);
-    if (domain === '' || !domain.includes('.') || Object.hasOwn(out, domain)) return;
+    const domain = registrable(host);
+    if (domain === '') return;
+    const held = Object.hasOwn(out, domain) ? out[domain] : undefined;
+    if (held !== undefined && !(held.documentation === undefined && entry.documentation !== undefined)) return;
     Object.defineProperty(out, domain, { value: entry, enumerable: true, writable: true, configurable: true });
   };
   for (const [host, raw] of pairs) {

@@ -87,6 +87,19 @@ describe('parseSites', () => {
     });
   });
 
+  it('prefers the key with a documentation address when two fall on one domain, as core does', () => {
+    const docs = { documentation: 'https://docs.example/2fa' };
+    // Whichever order the file lists them in.
+    expect(parseSites({ sites: { 'www.example.com': {}, 'login.example.com': docs, 'mail.example.com': { documentation: 'https://other/' } } })).toEqual({
+      'example.com': docs,
+    });
+    expect(parseSites({ sites: { 'login.example.com': docs, 'www.example.com': {} } })).toEqual({ 'example.com': docs });
+    // With both documented, the first stays.
+    expect(
+      parseSites({ sites: { 'b.example.com': { documentation: 'https://b/' }, 'a.example.com': { documentation: 'https://a/' } } }),
+    ).toEqual({ 'example.com': { documentation: 'https://b/' } });
+  });
+
   it('is undefined for something that is not a list of sites', () => {
     expect(parseSites(42)).toBeUndefined();
     expect(parseSites({ sites: {} })).toBeUndefined();
