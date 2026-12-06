@@ -189,6 +189,14 @@ export interface WasmVault {
   ): void;
   openName(spaceId: string, keyVersion: number, kind: string, id: string, ciphertext: string): string;
   sealName(spaceId: string, keyVersion: number, kind: string, id: string, name: string): string;
+  /**
+   * The report settings of a space (`text`, compact JSON) as a `kem1` envelope under the space key of
+   * `keyVersion`'s `"kemlock/v1/space-report"` child, base64url: item id = the space id, revision = the
+   * key version, kind `space-report`, owner `space:<id>` (section 12.4 of the reports contract).
+   */
+  sealSpaceReport(spaceId: string, keyVersion: number, text: string): string;
+  /** Opens what `sealSpaceReport` sealed; the text. */
+  openSpaceReport(spaceId: string, keyVersion: number, sealed: string): string;
   newCollection(spaceId: string, collectionId: string, name: string): string;
   /** `{sealed, signature}` as JSON (base64url). */
   sealSpaceKeyTo(spaceId: string, recipientKx1: string, recipientId: string): string;

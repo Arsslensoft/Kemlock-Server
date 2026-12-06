@@ -107,6 +107,8 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     openCollection: vi.fn(),
     openName: vi.fn(() => 'Family'),
     sealName: vi.fn(() => 'c2VhbGVk'),
+    sealSpaceReport: vi.fn(() => 'cmVwb3J0'),
+    openSpaceReport: vi.fn(() => '{"format":"kemlock-space-report-v1"}'),
     newCollection: vi.fn(() =>
       JSON.stringify({ name: 'bmFtZQ', sealedKey: 'a2V5', sealedKeySignature: 'a2V5c2ln' }),
     ),

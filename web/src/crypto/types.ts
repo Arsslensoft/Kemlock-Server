@@ -565,6 +565,12 @@ export interface NameAddress {
   id: string;
 }
 
+/** The space and the space key version a space's report data is sealed under. */
+export interface SpaceReportAddress {
+  spaceId: string;
+  keyVersion: number;
+}
+
 /** What the server stores of the new keys of a rotation, and the fingerprint to show. */
 export interface RotationStart {
   /** The key version the rotation installs: the account's plus one. */
@@ -817,6 +823,15 @@ export interface CryptoApi {
   }): Promise<void>;
   openName(input: NameAddress & { ciphertext: string }): Promise<string>;
   sealName(input: NameAddress & { name: string }): Promise<string>;
+  /**
+   * Seals the report settings of a space (docs/security-reports.md of kemlock-core, section 12.4):
+   * `text` is the compact JSON, sealed as a `kem1` envelope under the `kemlock/v1/space-report` child
+   * of the space key of `keyVersion`, bound to the space and that version. Resolves with the sealed
+   * blob (`nonce || ciphertext || tag`, base64url). Like names, only the worker holds the key.
+   */
+  sealSpaceReport(input: SpaceReportAddress & { text: string }): Promise<string>;
+  /** Opens what `sealSpaceReport` sealed, with the space key of the version the server names; resolves with the text. */
+  openSpaceReport(input: SpaceReportAddress & { sealed: string }): Promise<string>;
   /** A new collection: its key sealed to me, and its name under the newest space key held. */
   newCollection(input: {
     spaceId: string;
@@ -1197,6 +1212,8 @@ export interface Ops {
   };
   openName: { args: [input: NameAddress & { ciphertext: string }]; result: string };
   sealName: { args: [input: NameAddress & { name: string }]; result: string };
+  sealSpaceReport: { args: [input: SpaceReportAddress & { text: string }]; result: string };
+  openSpaceReport: { args: [input: SpaceReportAddress & { sealed: string }]; result: string };
   newCollection: {
     args: [input: { spaceId: string; collectionId: string; name: string }];
     result: SealedCollection;

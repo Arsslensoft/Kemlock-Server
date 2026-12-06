@@ -30,6 +30,8 @@ function worker() {
     openCollection: vi.fn(async () => undefined),
     openName: vi.fn(async () => 'Family'),
     sealName: vi.fn(async () => encodeB64(utf8('sealed-name'))),
+    sealSpaceReport: vi.fn(async () => encodeB64(utf8('sealed-report'))),
+    openSpaceReport: vi.fn(async () => '{"format":"kemlock-space-report-v1"}'),
     newCollection: vi.fn(async () => ({
       name: encodeB64(utf8('coll')),
       sealedKey: encodeB64(utf8('coll-key')),
