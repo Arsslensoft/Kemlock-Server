@@ -162,3 +162,36 @@ f5436182314b32938942d9984053066e0d31d4f9:test-vectors/sig2.json:generic-api-key:
 f5436182314b32938942d9984053066e0d31d4f9:test-vectors/sig2.json:generic-api-key:9
 f5436182314b32938942d9984053066e0d31d4f9:test-vectors/sk2.json:generic-api-key:22
 f5436182314b32938942d9984053066e0d31d4f9:test-vectors/sk2.json:generic-api-key:29
+
+# zxcvbn's frequency lists, which the strength estimator ranks guesses against: common words, no secret.
+c97949f31158c0a1fb88f8d74646674395e0d66a:web/src/features/reports/strength/strength_data.json:generic-api-key:1
+
+# Made-up passwords in the security reports' shared test vectors and fixtures (Kemlock-core's docs/security-reports.md).
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors.test.ts:generic-api-key:76
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/missing_fields.json:generic-api-key:273
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/mixed_phase2.json:generic-api-key:109
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/history_reused.json:generic-api-key:20
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/history_reused.json:generic-api-key:151
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/history_reused.json:generic-api-key:299
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/history_reused.json:generic-api-key:399
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/history_reused.json:generic-api-key:670
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/history_reused.json:generic-api-key:694
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/dismissals_phase2.json:generic-api-key:78
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/dismissals_phase2.json:generic-api-key:250
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/dismissals_phase2.json:generic-api-key:489
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/dismissals_phase2.json:generic-api-key:802
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/dismissals_phase2.json:generic-api-key:941
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/dismissals_phase2.json:generic-api-key:970
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/old.json:generic-api-key:517
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/passkey_available.json:generic-api-key:20
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/score.json:generic-api-key:182
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/score.json:generic-api-key:885
+947a8ebf2f444295871744756c1244f7a94c9529:web/src/features/reports/vectors/phase1/weak.json:generic-api-key:526
+b947bc24b4afaa9ee2df8fb547d4be9fafe3d2e2:web/src/features/reports/data.test.ts:generic-api-key:10
+c97949f31158c0a1fb88f8d74646674395e0d66a:web/src/features/reports/fixtures/strength.json:generic-api-key:169
+479eca78e0ced209d9d1adf81faa3d5b2678cd63:web/src/features/reports/vectors/phase2/score_large.json:generic-api-key:1
+
+# Made-up HIBP API keys in the report settings' tests.
+280c77be2ccae0d65665d5b60fcbf1531df710d7:crates/kemlock-api-admin/tests/admin.rs:generic-api-key:1801
+ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:generic-api-key:167
+ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:generic-api-key:195
