@@ -375,6 +375,11 @@ const adminEvents = createRoute({
   path: '/admin/events',
   component: lazyRouteComponent(() => import('@/features/admin/Events')),
 });
+const adminAccountSecurity = createRoute({
+  getParentRoute: () => adminLayout,
+  path: '/admin/account-security',
+  component: lazyRouteComponent(() => import('@/features/admin/AccountReport')),
+});
 const adminSettings = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/settings',
@@ -451,6 +456,7 @@ const routeTree = rootRoute.addChildren([
     adminOverview,
     adminUsers,
     adminEvents,
+    adminAccountSecurity,
     adminSettings,
     adminFields,
     adminSso,
