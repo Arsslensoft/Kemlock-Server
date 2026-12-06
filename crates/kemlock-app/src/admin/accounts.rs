@@ -187,13 +187,11 @@ impl<R: AdminUserRepo, C: Clock> AccountReport<R, C> {
             "user_id,email,created_at,two_step,security_key,recovery_kit,devices,\
              last_device_activity,stale_device,disabled\r\n",
         );
-        let mut count = 0usize;
-        for row in rows.iter().filter(|r| r.matches(missing)) {
+        for (count, row) in rows.iter().filter(|r| r.matches(missing)).enumerate() {
             if count >= MAX_EXPORT_ROWS {
                 return Ok((out, true));
             }
             csv_row(&mut out, row);
-            count += 1;
         }
         Ok((out, false))
     }
@@ -201,7 +199,8 @@ impl<R: AdminUserRepo, C: Clock> AccountReport<R, C> {
 
 fn csv_row(out: &mut String, row: &AccountRow) {
     let time = |at: Option<OffsetDateTime>| {
-        at.and_then(|at| at.format(&Rfc3339).ok()).unwrap_or_default()
+        at.and_then(|at| at.format(&Rfc3339).ok())
+            .unwrap_or_default()
     };
     let flag = |on: bool| String::from(if on { "true" } else { "false" });
     let fields: [String; 10] = [
@@ -283,7 +282,10 @@ mod tests {
         old.oldest_device_activity = Some(cutoff - Duration::seconds(1));
         assert!(AccountRow::of(&old, cutoff).stale_device);
         old.oldest_device_activity = Some(cutoff);
-        assert!(!AccountRow::of(&old, cutoff).stale_device, "exactly at the cutoff");
+        assert!(
+            !AccountRow::of(&old, cutoff).stale_device,
+            "exactly at the cutoff"
+        );
         old.devices = 0;
         old.oldest_device_activity = None;
         assert!(!AccountRow::of(&old, cutoff).stale_device);
@@ -326,11 +328,17 @@ mod tests {
         hostile.last_device_activity = None;
         let mut out = String::new();
         csv_row(&mut out, &AccountRow::of(&hostile, cutoff));
-        assert!(out.contains(",\"'=cmd|' /C calc'!A0@example.org\","), "{out}");
+        assert!(
+            out.contains(",\"'=cmd|' /C calc'!A0@example.org\","),
+            "{out}"
+        );
         assert!(out.ends_with("\r\n"));
 
         let mut plain = String::new();
-        csv_row(&mut plain, &AccountRow::of(&facts("a,b@example.org"), cutoff));
+        csv_row(
+            &mut plain,
+            &AccountRow::of(&facts("a,b@example.org"), cutoff),
+        );
         assert!(plain.contains(",\"a,b@example.org\","), "{plain}");
     }
 }
