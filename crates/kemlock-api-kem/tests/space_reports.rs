@@ -149,6 +149,33 @@ impl Person {
             .collect()
     }
 
+    /// Deletes an item the person wrote at revision 1 into `collection`.
+    async fn delete_item(&self, space: SpaceId, collection: CollectionId, item: Uuid) {
+        let reply = self
+            .client
+            .send(
+                "PUT",
+                &format!("/kem/v1/items/{item}"),
+                Req {
+                    access_token: Some(self.session.access_token.as_str()),
+                    headers: vec![("if-match", "1".to_owned())],
+                    body: Some(json!({
+                        "id": item.to_string(),
+                        "owner": format!("space:{space}"),
+                        "kind": "login",
+                        "format": "kem1",
+                        "revision": 2,
+                        "keyVersion": 1,
+                        "deleted": true,
+                        "collectionId": collection.0.to_string(),
+                    })),
+                    ..Req::default()
+                },
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    }
+
     /// Writes a new item into a collection of the space, which the person must have edit on.
     async fn write_item(&self, space: SpaceId, collection: CollectionId) -> Uuid {
         let id = Uuid::new_v4();
@@ -440,9 +467,11 @@ async fn an_item_of_another_space_or_one_that_isnt_there_is_refused() {
         w.owner.ask(w.space, foreign).await.status,
         StatusCode::NOT_FOUND
     );
+    // Clearing what isn't an item of this space is fine for someone who may tidy up: there is
+    // nothing to learn from it, and nothing is removed.
     assert_eq!(
         w.owner.clear(w.space, foreign).await.status,
-        StatusCode::NOT_FOUND
+        StatusCode::NO_CONTENT
     );
     assert_eq!(
         w.owner.ask(w.space, Uuid::new_v4()).await.status,
@@ -661,6 +690,126 @@ async fn a_request_moves_with_its_item_and_goes_when_the_item_is_deleted() {
         w.manager.ask(w.space, item).await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+/// A request in the map, as one the store keeps for an item that is gone.
+fn plant(rig: &Rig, space: SpaceId, item: Uuid, by: UserId) {
+    let request = ChangePasswordRequest {
+        id: Uuid::new_v4(),
+        space,
+        item: ItemId(item),
+        requested_by: by,
+        requested_at: OffsetDateTime::UNIX_EPOCH,
+    };
+    rig.requests
+        .0
+        .lock()
+        .expect("the lock")
+        .insert((space, ItemId(item)), request);
+}
+
+#[tokio::test]
+async fn a_request_left_on_a_gone_item_is_cleared_by_those_who_may_tidy_up() {
+    let w = world().await;
+    let item = w.editor.write_item(w.space, w.a).await;
+    assert_eq!(
+        w.manager.ask(w.space, item).await.status,
+        StatusCode::CREATED
+    );
+    w.editor.delete_item(w.space, w.a, item).await;
+    // The request is still there (the fake store of requests is not the SQL one that drops it),
+    // and a viewer, who edits nothing and didn't ask, may not touch it; an outsider has no space.
+    assert_eq!(
+        w.viewer.clear(w.space, item).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        w.outsider.clear(w.space, item).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(w.rig.requests.0.lock().expect("the lock").len(), 1);
+    // Someone with edit on a collection of the space, though not the item's, may.
+    assert_eq!(
+        w.other.clear(w.space, item).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert!(w.rig.requests.0.lock().expect("the lock").is_empty());
+
+    // The requester may clear their own, even without edit on anything.
+    plant(&w.rig, w.space, item, w.viewer.id);
+    assert_eq!(
+        w.viewer.clear(w.space, item).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert!(w.rig.requests.0.lock().expect("the lock").is_empty());
+    // An Owner or Admin may, and repeating is fine.
+    plant(&w.rig, w.space, item, w.manager.id);
+    assert_eq!(
+        w.admin.clear(w.space, item).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        w.owner.clear(w.space, item).await.status,
+        StatusCode::NO_CONTENT
+    );
+    // Nobody can ask for a deleted item.
+    assert_eq!(
+        w.manager.ask(w.space, item).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // A clearing that removed a request is the one event.
+    let cleared = w
+        .rig
+        .app
+        .store
+        .events()
+        .into_iter()
+        .filter(|e| e.action == "space.change-password-clear")
+        .count();
+    assert_eq!(cleared, 3);
+}
+
+#[tokio::test]
+async fn a_space_holds_at_most_1000_open_requests() {
+    let w = world().await;
+    let (item, next) = (
+        w.editor.write_item(w.space, w.a).await,
+        w.editor.write_item(w.space, w.a).await,
+    );
+    plant(&w.rig, w.space, item, w.manager.id);
+    for _ in 0..999 {
+        plant(&w.rig, w.space, Uuid::new_v4(), w.manager.id);
+    }
+    // A repeat ask of an item that has one is no new request.
+    assert_eq!(w.owner.ask(w.space, item).await.status, StatusCode::OK);
+    let over = w.owner.ask(w.space, next).await;
+    assert_eq!(over.status, StatusCode::CONFLICT, "{:?}", over.json());
+    assert_eq!(
+        over.json()["type"],
+        "urn:kemlock:problem:too-many-change-password-requests"
+    );
+    assert_eq!(over.json()["limit"], 1000);
+    assert_eq!(w.rig.requests.0.lock().expect("the lock").len(), 1000);
+    // Another space has its own count, and clearing one makes room.
+    let c = CollectionId(Uuid::new_v4());
+    let second = w
+        .rig
+        .seed(
+            &[(w.editor.id, SpaceRole::Owner)],
+            &[c],
+            &[(c, w.editor.id, CollectionPermission::Edit)],
+        )
+        .await;
+    let theirs = w.editor.write_item(second, c).await;
+    assert_eq!(
+        w.editor.ask(second, theirs).await.status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        w.editor.clear(w.space, item).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(w.owner.ask(w.space, next).await.status, StatusCode::CREATED);
 }
 
 #[tokio::test]

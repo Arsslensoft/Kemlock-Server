@@ -13,8 +13,9 @@
 //! `GET .../change-password-requests` when they sync. Times are Unix seconds.
 //!
 //! The routes need a store of requests beside the space store, so they are a router of their own,
-//! merged beside the spaces router. The two writes are home-only for a federated space: see
-//! `kemlock_api_fed::home_gate`.
+//! merged beside the spaces router. The requests live at a federated space's home only: the two
+//! writes and the list answer `409` at a replica (see `kemlock_api_fed::home_gate`). A space holds
+//! at most 1000 open requests.
 
 use crate::extract::{Authed, DPOP_NONCE};
 use crate::openapi::ProblemDoc;
@@ -31,10 +32,12 @@ use axum::{Json, Router};
 use kemlock_app::Actor;
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::{
-    ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests, SpaceRepo,
+    ChangePasswordError, ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests,
+    SpaceRepo,
 };
 use kemlock_domain::{ItemId, Owner, SpaceId};
 use serde::Serialize;
+use serde_json::json;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -122,6 +125,19 @@ fn space_id(text: &str) -> Result<SpaceId, Problem> {
         .map_err(|_| Problem::bad_request("the space id isn't a UUID"))
 }
 
+fn problem_of(error: ChangePasswordError) -> Problem {
+    match error {
+        ChangePasswordError::Space(e) => e.into(),
+        ChangePasswordError::TooMany { limit } => Problem::new(
+            StatusCode::CONFLICT,
+            "too-many-change-password-requests",
+            "The space has too many open change-password requests",
+        )
+        .detail("clear some of them before asking for more")
+        .with("limit", json!(limit)),
+    }
+}
+
 fn item_id(text: &str) -> Result<ItemId, Problem> {
     text.parse()
         .map_err(|_| Problem::bad_request("the item id isn't a UUID"))
@@ -173,7 +189,11 @@ where
 {
     let (space, item) = (space_id(&id)?, item_id(&item)?);
     env.limit_write(&caller)?;
-    let asked = env.use_case().request(&caller.actor(), space, item).await?;
+    let asked = env
+        .use_case()
+        .request(&caller.actor(), space, item)
+        .await
+        .map_err(problem_of)?;
     // Content-free: the same nudge a sync gets, to each editor's own account.
     for editor in &asked.editors {
         env.api.hub.wake(Owner::User(*editor));
@@ -292,7 +312,7 @@ where
         (status = 400, description = "An id isn't a UUID", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "The caller is neither an Owner or Admin of the space nor a member with manage on the item's collection", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such space or the caller isn't a confirmed member, or the item isn't a live item of this space", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "`home-only`: a federated space's home takes this write; the problem names it, and `X-Kemlock-Home` carries its address", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`home-only`: a federated space's home takes this write; the problem names it, and `X-Kemlock-Home` carries its address. Or `too-many-change-password-requests`: the space already holds 1000 open requests (the problem carries `limit`)", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -306,10 +326,10 @@ fn doc_request_change() {}
         ("item" = String, Path, description = "The item's UUID: a live item of the space"),
     ),
     responses(
-        (status = 204, description = "No request stands for the item now, whether or not there was one"),
+        (status = 204, description = "No request stands for the item now, whether or not there was one, and whether or not the item still exists in the space"),
         (status = 400, description = "An id isn't a UUID", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 403, description = "The caller may neither ask for a change nor edit the item's collection", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 404, description = "No such space or the caller isn't a confirmed member, or the item isn't a live item of this space", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "The caller may neither ask for a change nor edit the item's collection (for an item that is gone: is neither the requester, an Owner or Admin, nor a member with edit or manage on a collection of the space)", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "No such space or the caller isn't a confirmed member", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`home-only`: a federated space's home takes this write", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]

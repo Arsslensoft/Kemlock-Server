@@ -68,7 +68,8 @@ pub use chain::{
 pub use chain_append::{AppendChain, AppendError, AppendRequest, NameIn, SealIn, invitees};
 pub use chain_read::{ChainReadError, GetChain, GetChainSeals, PendingChanges};
 pub use change_password::{
-    ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests, Requested,
+    ChangePasswordError, ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests,
+    MAX_OPEN_REQUESTS, Requested,
 };
 pub use collections::{
     CreateCollection, CreateCollectionInput, DeleteCollection, EditCollection, EditCollectionInput,

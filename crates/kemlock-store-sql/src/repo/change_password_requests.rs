@@ -7,7 +7,7 @@ use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{ChangePasswordRepo, ChangePasswordRequest};
 use kemlock_domain::{ItemId, SpaceId};
 use sea_orm::ActiveValue::Set;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 
 impl SqlStore {
     /// The row of an item, read from the writer: a replica's lagging copy could miss a request
@@ -77,6 +77,26 @@ impl ChangePasswordRepo for SqlStore {
             .await
             .store()?;
         Ok(removed.rows_affected > 0)
+    }
+
+    async fn request_of(
+        &self,
+        space: SpaceId,
+        item: ItemId,
+    ) -> Result<Option<ChangePasswordRequest>, StoreError> {
+        Ok(self
+            .request_row(space, item)
+            .await?
+            .map(rows::Model::into_domain))
+    }
+
+    async fn count_requests(&self, space: SpaceId) -> Result<usize, StoreError> {
+        let count = rows::Entity::find()
+            .filter(rows::Column::SpaceId.eq(space.0))
+            .count(self.writer())
+            .await
+            .store()?;
+        usize::try_from(count).map_err(|_| StoreError::Backend("too many requests".to_owned()))
     }
 }
 
@@ -163,6 +183,29 @@ mod tests {
                 .expect("a delete")
         );
         assert_eq!(store.requests_of(space).await.expect("a list").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_request_is_read_and_a_space_counts_its_own() {
+        let store = store().await;
+        let (space, item) = (SpaceId::random(), ItemId::random());
+        let by = UserId::random();
+        assert_eq!(store.request_of(space, item).await.expect("a read"), None);
+        let made = request(space, item, by, AT);
+        store.put_request(made.clone()).await.expect("a request");
+        store
+            .put_request(request(space, ItemId::random(), by, AT))
+            .await
+            .expect("a request");
+        store
+            .put_request(request(SpaceId::random(), item, by, AT))
+            .await
+            .expect("a request in another space");
+        assert_eq!(
+            store.request_of(space, item).await.expect("a read"),
+            Some(made)
+        );
+        assert_eq!(store.count_requests(space).await.expect("a count"), 2);
     }
 
     #[tokio::test]

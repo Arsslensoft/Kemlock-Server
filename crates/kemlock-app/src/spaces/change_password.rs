@@ -10,7 +10,17 @@
 //!   `put_item` reads it). A second request for an item that has one is a no-op: the first one is
 //!   kept, nobody is nudged again, no event is recorded.
 //! - **Clearing** (`clear`) takes everyone who may ask, and members with edit on the item's
-//!   collection: they are the ones who change the password.
+//!   collection: they are the ones who change the password. When the item is no longer a live
+//!   item of the space (deleted, or left without a collection) there is no collection to check
+//!   against, so the request, if one is left, is cleared by its requester, by an Owner or Admin, or
+//!   by a member with edit or manage on any collection of the space: the least that lets the people
+//!   who could have changed the password, or who asked for it, tidy up. It answers as if cleared
+//!   (the item's absence is not an error, and nothing is learned from it); a caller with none of
+//!   those rights is refused as ever.
+//! - **Cap**: a space holds at most [`MAX_OPEN_REQUESTS`] open requests; asking for one more is
+//!   refused with [`ChangePasswordError::TooMany`] until some are cleared.
+//! - The store deletes a request when its item is deleted (tombstoned) or loses its collection, in
+//!   the transaction of that write, so a request never outlives its item.
 //! - **Listing** (`list`) gives a member the requests on the items of the collections they hold.
 //!   An Owner or Admin sees every request of the space, as they may ask and clear any.
 //!
@@ -27,6 +37,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use time::OffsetDateTime;
 use uuid::Uuid;
+
+/// The most open requests one space holds.
+pub const MAX_OPEN_REQUESTS: usize = 1000;
 
 /// A live request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +72,56 @@ pub trait ChangePasswordRepo: Send + Sync {
         space: SpaceId,
         item: ItemId,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// The item's request, if it has one. The default reads them all; an adapter overrides it.
+    fn request_of(
+        &self,
+        space: SpaceId,
+        item: ItemId,
+    ) -> impl Future<Output = Result<Option<ChangePasswordRequest>, StoreError>> + Send {
+        async move {
+            Ok(self
+                .requests_of(space)
+                .await?
+                .into_iter()
+                .find(|r| r.item == item))
+        }
+    }
+
+    /// How many requests the space has. The default reads them all; an adapter overrides it.
+    fn count_requests(
+        &self,
+        space: SpaceId,
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send {
+        async move { Ok(self.requests_of(space).await?.len()) }
+    }
+}
+
+/// Why asking for a change was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangePasswordError {
+    /// A rule of the space, or the store.
+    Space(SpacesError),
+    /// The space already holds [`MAX_OPEN_REQUESTS`] open requests.
+    TooMany { limit: usize },
+}
+
+impl From<SpacesError> for ChangePasswordError {
+    fn from(e: SpacesError) -> Self {
+        ChangePasswordError::Space(e)
+    }
+}
+
+impl From<StoreError> for ChangePasswordError {
+    fn from(e: StoreError) -> Self {
+        ChangePasswordError::Space(e.into())
+    }
+}
+
+impl From<SpaceError> for ChangePasswordError {
+    fn from(e: SpaceError) -> Self {
+        ChangePasswordError::Space(e.into())
+    }
 }
 
 /// What asking for a change did.
@@ -116,6 +179,29 @@ fn authorize_clear(
     }
 }
 
+/// Whether `user`, a confirmed member, may clear a request whose item has no collection to check
+/// against: its requester, an Owner or Admin, or a member with edit or manage on any collection of
+/// the space.
+fn authorize_clear_gone(
+    state: &SpaceState,
+    user: UserId,
+    requester: Option<UserId>,
+) -> Result<(), SpaceError> {
+    let me = state.confirmed_actor(user)?;
+    let privileged = matches!(me.role, SpaceRole::Owner | SpaceRole::Admin);
+    let edits_somewhere = state
+        .collections
+        .iter()
+        .any(|c| state.access(user, c.id).is_some_and(|a| a.edit || a.manage));
+    if privileged || edits_somewhere || requester == Some(user) {
+        Ok(())
+    } else {
+        Err(SpaceError::Forbidden(
+            "you need edit or manage access to a collection of this space",
+        ))
+    }
+}
+
 /// The confirmed members, except `asker`, who have edit on `collection`.
 fn editors_of(state: &SpaceState, collection: CollectionId, asker: UserId) -> Vec<UserId> {
     state
@@ -166,11 +252,19 @@ impl<R: SpaceRepo, I: ItemStore, Q: ChangePasswordRepo, V: EventLog, C: Clock>
         actor: &Actor,
         space: SpaceId,
         item: ItemId,
-    ) -> Result<Requested, SpacesError> {
+    ) -> Result<Requested, ChangePasswordError> {
         let state = load_state(&self.spaces, space).await?;
         state.confirmed_actor(actor.user)?;
         let collection = self.collection_of(&state, space, item).await?;
         authorize_ask(&state, actor.user, collection)?;
+        // A repeat ask is a no-op, so only a request that would be new counts against the cap.
+        if self.requests.request_of(space, item).await?.is_none()
+            && self.requests.count_requests(space).await? >= MAX_OPEN_REQUESTS
+        {
+            return Err(ChangePasswordError::TooMany {
+                limit: MAX_OPEN_REQUESTS,
+            });
+        }
         let now = self.clock.now();
         let (request, created) = self
             .requests
@@ -211,8 +305,19 @@ impl<R: SpaceRepo, I: ItemStore, Q: ChangePasswordRepo, V: EventLog, C: Clock>
     ) -> Result<bool, SpacesError> {
         let state = load_state(&self.spaces, space).await?;
         state.confirmed_actor(actor.user)?;
-        let collection = self.collection_of(&state, space, item).await?;
-        authorize_clear(&state, actor.user, collection)?;
+        match self.collection_of(&state, space, item).await {
+            Ok(collection) => authorize_clear(&state, actor.user, collection)?,
+            // The item is gone from the space: see the module's rule for who may tidy up.
+            Err(SpacesError::NotFound) => {
+                let requester = self
+                    .requests
+                    .request_of(space, item)
+                    .await?
+                    .map(|r| r.requested_by);
+                authorize_clear_gone(&state, actor.user, requester)?;
+            }
+            Err(e) => return Err(e),
+        }
         let removed = self.requests.delete_request(space, item).await?;
         if removed {
             record(
