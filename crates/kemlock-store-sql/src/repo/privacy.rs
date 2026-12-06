@@ -19,6 +19,7 @@ use crate::tables::federation_logs::peer_events;
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
+use crate::tables::change_password_requests;
 use crate::tables::items;
 use crate::tables::items::owner_parts;
 use crate::tables::pending_erasures;
@@ -477,6 +478,11 @@ pub(super) async fn delete_space(
         .exec(txn)
         .await
         .store()?;
+    change_password_requests::Entity::delete_many()
+        .filter(change_password_requests::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
     space_recovery::Entity::delete_many()
         .filter(space_recovery::Column::SpaceId.eq(space))
         .exec(txn)
@@ -701,6 +707,13 @@ async fn erase_in(
         .store()?;
     report_quotas::Entity::delete_many()
         .filter(report_quotas::Column::UserId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?;
+    // The asks the account made as a space's manager go with it: nothing names who asked once
+    // the account is gone.
+    change_password_requests::Entity::delete_many()
+        .filter(change_password_requests::Column::RequestedBy.eq(uid))
         .exec(txn)
         .await
         .store()?;

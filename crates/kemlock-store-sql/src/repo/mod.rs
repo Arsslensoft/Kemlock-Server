@@ -3,6 +3,7 @@
 mod admin;
 mod approvals;
 mod attachments;
+mod change_password_requests;
 mod custom_fields;
 mod dedup;
 mod devices;

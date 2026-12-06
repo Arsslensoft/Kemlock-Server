@@ -8,6 +8,7 @@ pub(crate) mod account_bundles;
 pub(crate) mod admin;
 pub(crate) mod attachments;
 pub(crate) mod auth_requests;
+pub(crate) mod change_password_requests;
 pub(crate) mod changes;
 pub(crate) mod custom_fields;
 pub(crate) mod dedup_owners;
