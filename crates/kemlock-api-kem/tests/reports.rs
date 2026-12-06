@@ -1023,7 +1023,11 @@ async fn an_account_may_ask_for_ten_proof_mails_a_day_counted_in_the_store() {
     let over = rig.authed(&device, "POST", START, token, None).await;
     assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(over.header("retry-after").is_some());
-    assert_eq!(rig.mailbox.proofs().len(), 2, "the refused one sent nothing");
+    assert_eq!(
+        rig.mailbox.proofs().len(),
+        2,
+        "the refused one sent nothing"
+    );
 }
 
 #[tokio::test]

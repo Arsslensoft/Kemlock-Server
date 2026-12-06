@@ -940,10 +940,7 @@ async fn a_reports_email_code_is_mailed_in_its_own_notice_and_good_once() {
         fx.reports_validate(user.id, "000000").await,
         Err(ProtectedError::Invalid)
     );
-    assert_eq!(
-        fx.reports_validate(user.id, &code).await,
-        Ok(())
-    );
+    assert_eq!(fx.reports_validate(user.id, &code).await, Ok(()));
     assert_eq!(
         fx.reports_validate(user.id, &code).await,
         Err(ProtectedError::NotFound),
@@ -1000,10 +997,7 @@ async fn a_protected_action_code_and_a_reports_code_never_answer_each_other() {
             .await,
         Ok(())
     );
-    assert_eq!(
-        fx.reports_validate(user.id, &reports).await,
-        Ok(())
-    );
+    assert_eq!(fx.reports_validate(user.id, &reports).await, Ok(()));
 }
 
 #[tokio::test]

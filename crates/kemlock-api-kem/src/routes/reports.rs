@@ -319,12 +319,7 @@ async fn spend_daily<R: ReportQuotas>(
 
 /// Gives back a daily use that did nothing. A failure is logged, not raised: the answer it follows
 /// is already settled.
-async fn refund_daily<R: ReportQuotas>(
-    repo: &R,
-    user: UserId,
-    what: DailyCount,
-    now: i64,
-) {
+async fn refund_daily<R: ReportQuotas>(repo: &R, user: UserId, what: DailyCount, now: i64) {
     if let Err(error) = repo.refund_daily(user, what, now).await {
         tracing::warn!(%error, "couldn't give back an account's daily try");
     }
