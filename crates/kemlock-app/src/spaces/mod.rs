@@ -20,6 +20,8 @@
 //!   [`PutSpaceBatch`] stores a batch of vault and space items together.
 //! - [`ChangePasswordRequests`] lets a space manager ask the editors of an item to change its
 //!   password; the server keeps only that a request exists.
+//! - [`SpaceReportMeta`] keeps one sealed blob per space for the space reports (the critical-sites
+//!   list); the server never opens it.
 //! - [`SyncOwners`] lists the owners a device syncs: its user and every space it is confirmed in.
 //! - [`ApplyGroupRules`] invites an account to the spaces the admin's SSO group rules name, at
 //!   sign-in; it never confirms anyone.
@@ -49,6 +51,7 @@ pub mod put_batch;
 pub mod put_item;
 pub mod recovery;
 pub mod replace_keys;
+pub mod report_meta;
 pub mod reseal;
 pub mod sso_groups;
 pub mod support;
@@ -91,6 +94,9 @@ pub use recovery::{
     may_recover,
 };
 pub use replace_keys::{CollectionRekey, ReplaceKeys, ReplacementInput};
+pub use report_meta::{
+    MAX_REPORT_META_BYTES, ReportMeta, ReportMetaError, ReportMetaRepo, SpaceReportMeta,
+};
 pub use reseal::{ResealKeys, ResealMember};
 pub use sso_groups::ApplyGroupRules;
 pub use support::{SealedCollectionKey, SealedSpaceKey};
