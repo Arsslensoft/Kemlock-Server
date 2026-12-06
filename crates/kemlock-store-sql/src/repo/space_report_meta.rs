@@ -57,3 +57,67 @@ impl ReportMetaRepo for SqlStore {
         Ok(moved.rows_affected == 1)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::OffsetDateTime;
+    use time::macros::datetime;
+
+    const AT: OffsetDateTime = datetime!(2026-12-05 10:00:00 UTC);
+
+    async fn store() -> SqlStore {
+        SqlStore::connect("sqlite::memory:")
+            .await
+            .expect("an in-memory store")
+    }
+
+    fn meta(space: SpaceId, fill: u8, revision: u64) -> ReportMeta {
+        ReportMeta {
+            space,
+            sealed: vec![fill; 40],
+            key_version: 3,
+            revision,
+            updated_at: AT,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_space_has_none_until_it_is_written() {
+        let store = store().await;
+        assert_eq!(store.report_meta(SpaceId::random()).await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_write_replaces_the_row_only_over_the_revision_it_names() {
+        let store = store().await;
+        let space = SpaceId::random();
+        assert!(store.put_report_meta(meta(space, 1, 1), 0).await.expect("a first write"));
+        assert_eq!(
+            store.report_meta(space).await.expect("a read"),
+            Some(meta(space, 1, 1))
+        );
+        // A second first-write loses.
+        assert!(!store.put_report_meta(meta(space, 2, 1), 0).await.expect("a lost race"));
+        // A write over a revision that isn't the stored one loses.
+        assert!(!store.put_report_meta(meta(space, 2, 4), 3).await.expect("a stale write"));
+        // The right one wins.
+        assert!(store.put_report_meta(meta(space, 2, 2), 1).await.expect("a replacement"));
+        assert_eq!(
+            store.report_meta(space).await.expect("a read"),
+            Some(meta(space, 2, 2))
+        );
+        // Another space is another row.
+        assert_eq!(store.report_meta(SpaceId::random()).await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_blob_of_64_kib_is_kept_whole() {
+        let store = store().await;
+        let space = SpaceId::random();
+        let mut big = meta(space, 7, 1);
+        big.sealed = vec![7; 64 * 1024];
+        assert!(store.put_report_meta(big.clone(), 0).await.expect("a write"));
+        assert_eq!(store.report_meta(space).await.expect("a read"), Some(big));
+    }
+}
