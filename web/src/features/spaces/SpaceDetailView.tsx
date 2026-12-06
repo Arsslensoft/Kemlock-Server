@@ -12,6 +12,7 @@ import type { Fingerprint } from '@/sharing/bundle';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { canRunSpaceReport } from '@/features/reports/spaceAccess';
 import { TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
 import { CheckList, SelectInput, TextInput } from '../account/controls';
@@ -82,6 +83,8 @@ export interface SpaceDetailViewProps {
   cryptoAvailable: boolean;
   actions: SpaceActions;
   onBack: () => void;
+  /** Opens the space report; offered to the people who manage the space or one of its collections. */
+  onReport?: () => void;
 }
 
 function InviteForm({
@@ -430,6 +433,7 @@ export function SpaceDetailView({
   resealed = null,
   actions,
   onBack,
+  onReport,
 }: SpaceDetailViewProps) {
   const t = useT();
   const [inviting, setInviting] = useState(false);
@@ -489,11 +493,16 @@ export function SpaceDetailView({
             })}
           </p>
         </div>
-        {manage && !waiting ? (
-          <Button variant="primary" onPress={() => setInviting((open) => !open)}>
-            {t('space.invite.open')}
-          </Button>
-        ) : null}
+        <div className="actions">
+          {onReport && !waiting && detail.readable && canRunSpaceReport(view, view.groups) ? (
+            <Button onPress={onReport}>{t('reports.space.openReport')}</Button>
+          ) : null}
+          {manage && !waiting ? (
+            <Button variant="primary" onPress={() => setInviting((open) => !open)}>
+              {t('space.invite.open')}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {error ? (

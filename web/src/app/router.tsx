@@ -301,6 +301,11 @@ const space = createRoute({
   path: '/spaces/$spaceId',
   component: lazyRouteComponent(() => import('@/features/spaces/SpaceDetail')),
 });
+const spaceReport = createRoute({
+  getParentRoute: () => vaultLayout,
+  path: '/spaces/$spaceId/report',
+  component: lazyRouteComponent(() => import('@/features/reports/SpaceReport')),
+});
 const send = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/send',
@@ -444,6 +449,7 @@ const routeTree = rootRoute.addChildren([
     profile,
     spaces,
     space,
+    spaceReport,
     send,
     importExport,
     duplicates,
