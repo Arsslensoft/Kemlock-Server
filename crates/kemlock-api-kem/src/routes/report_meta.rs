@@ -11,7 +11,7 @@
 //! revision it replaces (`0` for the first write) and the key version it is sealed under, which
 //! must be the space key's current one. Binary values are base64url without padding.
 //!
-//! The write is home-only for a federated space: see `kemlock_api_fed::home_gate`. The routes
+//! The data is home-only for a federated space, reads and writes: see `kemlock_api_fed::home_gate`. The routes
 //! need a store beside the space store, so they are a router of their own.
 
 use crate::dto::decode;
@@ -281,6 +281,7 @@ where
         (status = 200, description = "The sealed report data; revision 0 and no data when none was written", body = ReportMetaDto),
         (status = 400, description = "The id isn't a UUID", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such space, or the caller isn't a confirmed member", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`home-only`: a federated space keeps its report data at its home; at a replica the problem names the home, and `X-Kemlock-Home` carries its address", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

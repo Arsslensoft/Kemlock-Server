@@ -14,6 +14,11 @@
 //!   what changed (members, roles, groups, collections, key copies, policies) and tells its
 //!   replicas, so they follow at once instead of at their next visit.
 //!
+//! Two reads are home-only too: `GET /kem/v1/spaces/{id}/report-meta` and `.../change-password-requests`.
+//! Nothing replicates the sealed report data or the change-password requests, so a replica has none
+//! and would answer `200` with empty data; it answers `409` with the same problem and header instead,
+//! and the device asks the home. At the home the reads pass.
+//!
 //! Reads and writes of anything else pass untouched, and so does everything for a space that is
 //! not federated here. A write whose space id can't be read is refused with `400`, and one the gate
 //! can't check (the vault's settings can't be read) with `503`, never passed on.
@@ -140,6 +145,24 @@ pub fn home_only_target(method: &Method, path: &str) -> Option<HomeTarget> {
     )
 }
 
+/// The space a read of home-only data is about: `GET` or `HEAD` of `/kem/v1/spaces/{id}/report-meta`
+/// or `.../change-password-requests`, which only the home keeps. An id that can't be read is
+/// `None`: a read is passed on, and the handler refuses it.
+pub fn home_only_read_target(method: &Method, path: &str) -> Option<SpaceId> {
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return None;
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    let ["", "kem", "v1", "spaces", id, "report-meta" | "change-password-requests"] =
+        segments.as_slice()
+    else {
+        return None;
+    };
+    decode_segment(id)
+        .and_then(|id| uuid::Uuid::parse_str(&id).ok())
+        .map(SpaceId)
+}
+
 /// The `400` of a home-only write whose space id can't be read.
 fn malformed() -> Response {
     problem_response(
@@ -173,13 +196,18 @@ fn problem_response(status: StatusCode, kind: &str, title: &str) -> Response {
         .into_response()
 }
 
-/// The `409` of a home-only write at a server that isn't the home.
-fn refusal(home: ServerId, address: Option<String>) -> Response {
+/// The `409` of a home-only write, or read of home-only data, at a server that isn't the home.
+fn refusal(home: ServerId, address: Option<String>, read: bool) -> Response {
+    let detail = if read {
+        "the sealed report data and the change-password requests of a federated vault are kept at its home server"
+    } else {
+        "members, roles, policies and keys of a federated vault are changed at its home server"
+    };
     let body = serde_json::json!({
         "type": "urn:kemlock:problem:home-only",
         "title": "This change is made at the vault's home",
         "status": 409,
-        "detail": "members, roles, policies and keys of a federated vault are changed at its home server",
+        "detail": detail,
         "home": {
             "server": home,
             "address": address,
@@ -204,10 +232,13 @@ pub async fn home_gate<S: FedStore + 'static>(
     request: Request,
     next: Next,
 ) -> Response {
-    let space = match home_only_target(request.method(), request.uri().path()) {
-        None => return next.run(request).await,
+    let (space, read) = match home_only_target(request.method(), request.uri().path()) {
         Some(HomeTarget::Malformed) => return malformed(),
-        Some(HomeTarget::Space(space)) => space,
+        Some(HomeTarget::Space(space)) => (space, false),
+        None => match home_only_read_target(request.method(), request.uri().path()) {
+            Some(space) => (space, true),
+            None => return next.run(request).await,
+        },
     };
     let vault = Owner::Space(space);
     let me = gate.replica.server_id();
@@ -225,7 +256,10 @@ pub async fn home_gate<S: FedStore + 'static>(
             Ok(peer) => peer.and_then(|p| p.addresses.first().cloned()),
             Err(_) => None,
         };
-        return refusal(settings.home, address);
+        return refusal(settings.home, address, read);
+    }
+    if read {
+        return next.run(request).await;
     }
     let response = next.run(request).await;
     if response.status().is_success() {
@@ -248,7 +282,7 @@ mod tests {
     use axum::Router;
     use axum::body::{Body, to_bytes};
     use axum::middleware::from_fn_with_state;
-    use axum::routing::post;
+    use axum::routing::{get, post};
     use kemlock_federation::memory::MemoryStore;
     use kemlock_federation::ports::VaultRepo;
     use kemlock_federation::testing::{identity, space_snapshot};
@@ -327,6 +361,31 @@ mod tests {
     }
 
     #[test]
+    fn a_read_of_the_report_data_or_the_requests_is_a_home_only_read() {
+        let id = uuid::Uuid::new_v4();
+        let space = Some(SpaceId(id));
+        for section in ["report-meta", "change-password-requests"] {
+            let path = format!("/kem/v1/spaces/{id}/{section}");
+            assert_eq!(home_only_read_target(&Method::GET, &path), space, "{section}");
+            assert_eq!(home_only_read_target(&Method::HEAD, &path), space, "{section}");
+            assert_eq!(home_only_read_target(&Method::POST, &path), None, "{section}");
+            // An id that can't be read is passed on; the handler answers `400`.
+            assert_eq!(
+                home_only_read_target(&Method::GET, &format!("/kem/v1/spaces/nope/{section}")),
+                None
+            );
+        }
+        // Other reads of a space are made anywhere.
+        for path in [
+            format!("/kem/v1/spaces/{id}/members"),
+            format!("/kem/v1/spaces/{id}/items/{id}/change-password-request"),
+            format!("/kem/v1/spaces/{id}/report-meta/x"),
+        ] {
+            assert_eq!(home_only_read_target(&Method::GET, &path), None, "{path}");
+        }
+    }
+
+    #[test]
     fn the_admin_owner_route_is_fenced_too() {
         let id = uuid::Uuid::new_v4();
         let space = Some(HomeTarget::Space(SpaceId(id)));
@@ -383,6 +442,14 @@ mod tests {
             .route(
                 "/kem/v1/spaces/{id}/items",
                 post(|| async { StatusCode::CREATED }),
+            )
+            .route(
+                "/kem/v1/spaces/{id}/report-meta",
+                get(|| async { "meta" }).put(|| async { "put" }),
+            )
+            .route(
+                "/kem/v1/spaces/{id}/change-password-requests",
+                get(|| async { "requests" }),
             )
             .layer(from_fn_with_state(gate, home_gate::<MemoryStore>))
     }
@@ -506,6 +573,82 @@ mod tests {
             "the space, two members, a group, two collections, a key set and the policies"
         );
         assert_eq!(*told_home.lock().expect("lock"), vec![replica.server_id()]);
+    }
+
+    #[tokio::test]
+    async fn a_replica_refuses_the_reads_of_data_only_the_home_keeps() {
+        let home = server(5);
+        let replica = server(6);
+        let now = unix_now();
+        home.pin_peer(&replica.identity().descriptor, now)
+            .await
+            .expect("pin");
+        replica
+            .pin_peer(&home.identity().descriptor, now)
+            .await
+            .expect("pin");
+        let space = SpaceId::random();
+        let vault = Owner::Space(space);
+        home.federate(vault, vec![replica.server_id()])
+            .await
+            .expect("federate");
+        replica
+            .accept_vault(vault, home.server_id(), vec![replica.server_id()])
+            .await
+            .expect("accept");
+        home.store().set_space_snapshot(space_snapshot(space));
+        let address = home.identity().descriptor.descriptor.addresses[0].clone();
+
+        let told_replica = Arc::new(Mutex::new(Vec::new()));
+        let at_replica = app(&replica, &told_replica);
+        for section in ["report-meta", "change-password-requests"] {
+            let (status, headers, body) = send(
+                &at_replica,
+                "GET",
+                &format!("/kem/v1/spaces/{}/{section}", space.0),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{section}: {body}");
+            let problem: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+            assert_eq!(problem["type"], "urn:kemlock:problem:home-only", "{section}");
+            assert_eq!(problem["home"]["server"], home.server_id().to_string());
+            assert_eq!(problem["home"]["address"], address);
+            assert_eq!(
+                headers.get(HOME_HEADER).and_then(|v| v.to_str().ok()),
+                Some(address.as_str()),
+                "{section}"
+            );
+        }
+        // A space that isn't federated here is read here.
+        let (status, _, _) = send(
+            &at_replica,
+            "GET",
+            &format!("/kem/v1/spaces/{}/report-meta", uuid::Uuid::new_v4()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        // At the home the reads pass, and are not writes: nothing is published or told.
+        let told_home = Arc::new(Mutex::new(Vec::new()));
+        let at_home = app(&home, &told_home);
+        for section in ["report-meta", "change-password-requests"] {
+            let (status, _, _) = send(
+                &at_home,
+                "GET",
+                &format!("/kem/v1/spaces/{}/{section}", space.0),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{section}");
+        }
+        assert!(told_home.lock().expect("lock").is_empty());
+        assert_eq!(
+            home.store()
+                .home_records(vault, 0, 100)
+                .await
+                .expect("records")
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]

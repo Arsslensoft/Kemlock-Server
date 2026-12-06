@@ -324,6 +324,7 @@ fn doc_clear_change() {}
         (status = 200, description = "The requests on items of the collections the caller holds (all of them for an Owner or Admin), oldest first", body = ChangePasswordRequestsDto),
         (status = 400, description = "The id isn't a UUID", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such space, or the caller isn't a confirmed member", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`home-only`: a federated space keeps its requests at its home; at a replica the problem names the home, and `X-Kemlock-Home` carries its address", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
