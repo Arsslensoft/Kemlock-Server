@@ -5,7 +5,7 @@ import { type Mock, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import type { AccountBreachDto, ReportsConfigDto } from '@/api/reports';
 import { renderWithIntl } from '@/test/render';
-import { BreachByEmail, waitFor } from './BreachByEmail';
+import { BreachByEmail, retryMessage } from './BreachByEmail';
 
 const breach = { name: 'Alpha', title: 'Alpha Site', domain: 'alpha.example', breachDate: '2021-03-04', dataClasses: ['Emails', 'Passwords'], isVerified: true };
 
@@ -95,10 +95,10 @@ describe('BreachByEmail', () => {
   });
 
   it('counts a long wait in minutes and hours', () => {
-    expect(waitFor({ retryAfter: 1 }).id).toBe('reports.email.error.wait');
-    expect(waitFor({ retryAfter: 600 })).toEqual({ id: 'reports.email.error.waitMinutes', values: { count: 10 } });
-    expect(waitFor({ retryAfter: 86_400 })).toEqual({ id: 'reports.email.error.waitHours', values: { count: 24 } });
-    expect(waitFor({ retryAfter: undefined }).id).toBe('reports.email.error.limit');
+    expect(retryMessage({ retryAfter: 1 }).id).toBe('reports.email.error.wait');
+    expect(retryMessage({ retryAfter: 600 })).toEqual({ id: 'reports.email.error.waitMinutes', values: { count: 10 } });
+    expect(retryMessage({ retryAfter: 86_400 })).toEqual({ id: 'reports.email.error.waitHours', values: { count: 24 } });
+    expect(retryMessage({ retryAfter: undefined }).id).toBe('reports.email.error.limit');
   });
 
   describe('the code', () => {

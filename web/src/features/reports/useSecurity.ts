@@ -326,7 +326,9 @@ export function useSecurity(): Security {
     listsFromServer,
     setLeakCheck,
     confirmHere,
-    setListRefresh: (on) => change({ listRefresh: on }),
+    setListRefresh: async (on) => {
+      await change({ listRefresh: on });
+    },
     checkNow,
     dismiss,
     restore,

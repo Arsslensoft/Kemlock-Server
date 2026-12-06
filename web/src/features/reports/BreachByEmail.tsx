@@ -28,7 +28,7 @@ interface Outcome {
 }
 
 /** The message of a 429: when to try again, in the largest unit that fits, or just "later" when the server didn't say. */
-export function waitFor(error: { retryAfter: number | undefined }): Say {
+export function retryMessage(error: { retryAfter: number | undefined }): Say {
   const seconds = error.retryAfter;
   if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return { id: 'reports.email.error.limit' };
   if (seconds < 120) return { id: 'reports.email.error.wait', values: { count: Math.ceil(seconds) } };
@@ -41,14 +41,14 @@ function errorFor(error: unknown): { say: Say; proof: boolean } {
   if (isApiError(error, 'breach-lookup-off')) return { say: { id: 'reports.email.error.off' }, proof: false };
   if (isApiError(error, 'email-not-allowed')) return { say: { id: 'reports.email.error.notAllowed' }, proof: false };
   if (isApiError(error, 'email-proof-required')) return { say: { id: 'reports.email.error.proof' }, proof: true };
-  if (isApiError(error) && error.status === 429) return { say: waitFor(error), proof: false };
+  if (isApiError(error) && error.status === 429) return { say: retryMessage(error), proof: false };
   return { say: { id: 'reports.email.error.generic' }, proof: false };
 }
 
 /** What a failed code or mail says: the wait on a 429, "no mail" without a mailer, "wrong" only for a code that is. */
 function proofErrorFor(error: unknown, finishing: boolean): Say {
   if (isApiError(error, 'no-mail')) return { id: 'reports.email.proof.noMail' };
-  if (isApiError(error) && error.status === 429) return waitFor(error);
+  if (isApiError(error) && error.status === 429) return retryMessage(error);
   if (finishing && isApiError(error) && error.status === 400) return { id: 'reports.email.proof.wrong' };
   return { id: finishing ? 'reports.email.proof.error' : 'reports.email.error.generic' };
 }
