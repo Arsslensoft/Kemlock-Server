@@ -118,7 +118,8 @@ test('the security reports run in the browser and ask Pwned Passwords only for a
 
   // The switch is the person's: off, and the page says nothing is exposed that it did not look up.
   await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  // Turning it off saves first and then shows it off, so it is clicked and the state awaited
+  await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect(page.getByRole('switch', { name: 'Keep the breach and two-step lists up to date' })).toBeDisabled();
 });
