@@ -408,6 +408,15 @@ where
         refund_daily(&runtime.repo, user.id, DailyCount::BreachLookup, now).await;
         return Err(rate_limited(wait));
     }
+    // The lookup is made from here: the event says that it was, and by whom, never for what.
+    super::profile::record(
+        &api,
+        user.id,
+        Some(authed.actor.device),
+        "reports.breach-lookup",
+        None,
+    )
+    .await;
     let key = settings.hibp_key.as_deref().unwrap_or_default();
     let found = match runtime.lookup.breached_account(key, &email).await {
         Ok(found) => found,

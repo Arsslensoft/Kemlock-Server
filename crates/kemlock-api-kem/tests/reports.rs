@@ -796,6 +796,38 @@ async fn a_lookup_that_could_not_be_made_gives_the_accounts_try_back() {
 }
 
 #[tokio::test]
+async fn a_lookup_is_in_the_event_log_without_the_address() {
+    let rig = rig(false);
+    rig.lookup_on();
+    rig.set(|s| s.vault_emails = true);
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+
+    let refused = rig.look_up(&device, token, "not an address").await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        rig.app
+            .store
+            .events()
+            .iter()
+            .all(|e| e.action != "reports.breach-lookup"),
+        "a lookup that was never made is not logged"
+    );
+
+    let found = rig.look_up(&device, token, NEEDLE).await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.json());
+    let events = rig.app.store.events();
+    let lookups: Vec<_> = events
+        .iter()
+        .filter(|e| e.action == "reports.breach-lookup")
+        .collect();
+    assert_eq!(lookups.len(), 1);
+    assert_eq!(lookups[0].actor, Some(user));
+    assert_eq!(lookups[0].target, None);
+    assert!(!format!("{events:?}").contains("needle"));
+}
+
+#[tokio::test]
 async fn the_server_wide_limit_counts_every_account_and_gives_back_the_account_try() {
     let rig = rig(false);
     rig.lookup_on();
