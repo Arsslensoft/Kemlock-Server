@@ -42,6 +42,45 @@ export const MAX_LIST_BYTES = 8 * 1024 * 1024;
 
 type Http = Pick<Api, 'request' | 'send' | 'raw'>;
 
+/**
+ * The text of `response`, read as it arrives and given up on as soon as it passes `max` bytes: the
+ * answer is cancelled, not downloaded to the end, so a list that is far too large costs no more than
+ * `max` bytes of memory and traffic. An announced `Content-Length` past the limit is refused before
+ * any of the body is read. The caller falls back to the bundled list on the error.
+ */
+export async function readLimitedText(response: Response, max: number = MAX_LIST_BYTES): Promise<string> {
+  const announced = Number(response.headers.get('content-length'));
+  if (Number.isFinite(announced) && announced > max) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('the list is too large');
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).length > max) throw new Error('the list is too large');
+    return text;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error('the list is too large');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 export function createReportsApi(http: Http) {
   const base = '/kem/v1/reports';
   return {
@@ -53,9 +92,7 @@ export function createReportsApi(http: Http) {
     /** The upstream JSON of a list as the server holds it; checked by features/reports/data.ts before it is used. */
     list: async (name: ReportListName): Promise<unknown> => {
       const response = await http.raw({ method: 'GET', path: `${base}/data/${name}` });
-      const text = await response.text();
-      if (text.length > MAX_LIST_BYTES) throw new Error('the list is too large');
-      return JSON.parse(text) as unknown;
+      return JSON.parse(await readLimitedText(response)) as unknown;
     },
   };
 }
