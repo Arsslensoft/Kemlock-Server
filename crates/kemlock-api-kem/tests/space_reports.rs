@@ -16,9 +16,14 @@ use axum::Router;
 use axum::http::StatusCode;
 use common::{App, Client, Reply, Req, Session, b64, register_and_sign_in};
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_api_kem::{ChangePasswordApiDoc, change_password_router, spaces_router};
+use kemlock_api_kem::{
+    ChangePasswordApiDoc, ReportMetaApiDoc, change_password_router, report_meta_router,
+    spaces_router,
+};
 use kemlock_app::ports::StoreError;
-use kemlock_app::spaces::{ChangePasswordRepo, ChangePasswordRequest, SpaceChanges, SpaceRepo};
+use kemlock_app::spaces::{
+    ChangePasswordRepo, ChangePasswordRequest, ReportMeta, ReportMetaRepo, SpaceChanges, SpaceRepo,
+};
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee,
     Member, MemberState, Space, SpaceRole,
@@ -71,6 +76,25 @@ impl ChangePasswordRepo for Requests {
             .expect("the lock")
             .remove(&(space, item))
             .is_some())
+    }
+}
+
+/// The sealed report data, in a map.
+#[derive(Clone, Default)]
+struct Metas(Arc<Mutex<BTreeMap<SpaceId, ReportMeta>>>);
+
+impl ReportMetaRepo for Metas {
+    async fn report_meta(&self, space: SpaceId) -> Result<Option<ReportMeta>, StoreError> {
+        Ok(self.0.lock().expect("the lock").get(&space).cloned())
+    }
+
+    async fn put_report_meta(&self, meta: ReportMeta, expected: u64) -> Result<bool, StoreError> {
+        let mut rows = self.0.lock().expect("the lock");
+        if rows.get(&meta.space).map_or(0, |m| m.revision) != expected {
+            return Ok(false);
+        }
+        rows.insert(meta.space, meta);
+        Ok(true)
     }
 }
 
@@ -166,6 +190,7 @@ struct Rig {
     router: Router,
     spaces: FakeSpaces<common::fakes::FakeStore>,
     requests: Requests,
+    metas: Metas,
     /// The last byte of the address the next person's device connects from: one address each, so
     /// that nobody's sign-in counts against another's limit.
     next_peer: AtomicU8,
@@ -176,6 +201,7 @@ impl Rig {
         let app = App::new(true);
         let spaces = FakeSpaces::new(app.store.clone());
         let requests = Requests::default();
+        let metas = Metas::default();
         let router = app
             .router_with(spaces.clone())
             .merge(spaces_router(app.api.clone(), spaces.clone()))
@@ -183,12 +209,18 @@ impl Rig {
                 app.api.clone(),
                 spaces.clone(),
                 requests.clone(),
+            ))
+            .merge(report_meta_router(
+                app.api.clone(),
+                spaces.clone(),
+                metas.clone(),
             ));
         Rig {
             app,
             router,
             spaces,
             requests,
+            metas,
             next_peer: AtomicU8::new(1),
         }
     }
@@ -646,6 +678,209 @@ fn the_document_lists_the_three_routes() {
     let list = &document["paths"]["/kem/v1/spaces/{id}/change-password-requests"];
     assert!(list["get"].is_object());
     for schema in ["ChangePasswordRequestDto", "ChangePasswordRequestsDto"] {
+        assert!(
+            document["components"]["schemas"][schema].is_object(),
+            "{schema}"
+        );
+    }
+}
+
+fn meta_uri(space: SpaceId) -> String {
+    format!("/kem/v1/spaces/{space}/report-meta")
+}
+
+impl Person {
+    async fn put_meta(
+        &self,
+        space: SpaceId,
+        sealed: &[u8],
+        key_version: u32,
+        expected: u64,
+    ) -> Reply {
+        self.call(
+            "PUT",
+            &meta_uri(space),
+            Some(json!({
+                "sealed": b64(sealed),
+                "keyVersion": key_version,
+                "expectedRevision": expected,
+            })),
+        )
+        .await
+    }
+
+    async fn get_meta(&self, space: SpaceId) -> Reply {
+        self.call("GET", &meta_uri(space), None).await
+    }
+}
+
+#[tokio::test]
+async fn a_space_with_no_report_data_reads_as_revision_zero() {
+    let w = world().await;
+    for who in [&w.owner, &w.editor, &w.viewer] {
+        let reply = who.get_meta(w.space).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+        let body = reply.json();
+        assert_eq!(body["revision"], 0);
+        assert!(body["sealed"].is_null());
+        assert!(body["keyVersion"].is_null());
+    }
+    assert_eq!(w.outsider.get_meta(w.space).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        w.outsider.get_meta(SpaceId::random()).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn an_owner_and_an_admin_write_the_data_and_every_member_reads_it() {
+    let w = world().await;
+    let first = w.owner.put_meta(w.space, &[7; 40], 1, 0).await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    assert_eq!(first.json()["revision"], 1);
+    let second = w.admin.put_meta(w.space, &[8; 50], 1, 1).await;
+    assert_eq!(second.status, StatusCode::OK, "{:?}", second.json());
+    assert_eq!(second.json()["revision"], 2);
+    for who in [&w.owner, &w.manager, &w.editor, &w.viewer, &w.other] {
+        let body = who.get_meta(w.space).await.json();
+        assert_eq!(body["revision"], 2);
+        assert_eq!(body["sealed"], b64(&[8; 50]));
+        assert_eq!(body["keyVersion"], 1);
+        assert!(body["updatedAt"].is_i64());
+    }
+}
+
+#[tokio::test]
+async fn only_an_owner_or_admin_writes_and_an_outsider_has_no_such_space() {
+    let w = world().await;
+    for (who, name) in [
+        (&w.manager, "manager"),
+        (&w.editor, "editor"),
+        (&w.viewer, "viewer"),
+    ] {
+        let reply = who.put_meta(w.space, &[1; 30], 1, 0).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{name}");
+    }
+    let outsider = w.outsider.put_meta(w.space, &[1; 30], 1, 0).await;
+    assert_eq!(outsider.status, StatusCode::NOT_FOUND);
+    assert!(w.rig.metas.0.lock().expect("the lock").is_empty());
+}
+
+#[tokio::test]
+async fn a_write_over_another_revision_is_refused_with_the_current_one() {
+    let w = world().await;
+    assert_eq!(
+        w.owner.put_meta(w.space, &[1; 30], 1, 0).await.status,
+        StatusCode::OK
+    );
+    // The same admin write twice: the second names a revision that has moved.
+    let again = w.admin.put_meta(w.space, &[2; 30], 1, 0).await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.json()["currentRevision"], 1);
+    let ahead = w.admin.put_meta(w.space, &[2; 30], 1, 5).await;
+    assert_eq!(ahead.status, StatusCode::CONFLICT);
+    assert_eq!(ahead.json()["currentRevision"], 1);
+    // Nothing was replaced.
+    assert_eq!(w.admin.get_meta(w.space).await.json()["sealed"], b64(&[1; 30]));
+}
+
+#[tokio::test]
+async fn the_data_must_be_sealed_under_the_current_space_key_and_fit() {
+    let w = world().await;
+    let old = w.owner.put_meta(w.space, &[1; 30], 2, 0).await;
+    assert_eq!(old.status, StatusCode::CONFLICT);
+    assert_eq!(old.json()["currentKeyVersion"], 1);
+
+    assert_eq!(
+        w.owner.put_meta(w.space, &[], 1, 0).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let big = w.owner.put_meta(w.space, &vec![1; 64 * 1024 + 1], 1, 0).await;
+    assert_eq!(big.status, StatusCode::BAD_REQUEST);
+    let bad = w
+        .owner
+        .call(
+            "PUT",
+            &meta_uri(w.space),
+            Some(json!({"sealed": "not base64!", "keyVersion": 1, "expectedRevision": 0})),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let unknown = w
+        .owner
+        .call(
+            "PUT",
+            &meta_uri(w.space),
+            Some(json!({"sealed": b64(&[1; 30]), "keyVersion": 1, "expectedRevision": 0, "x": 1})),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    // Exactly 64 KiB is allowed.
+    let full = w.owner.put_meta(w.space, &vec![1; 64 * 1024], 1, 0).await;
+    assert_eq!(full.status, StatusCode::OK, "{:?}", full.json());
+}
+
+#[tokio::test]
+async fn a_space_waiting_for_new_keys_takes_no_report_data() {
+    let w = world().await;
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let mut paused = SpaceChanges::new(w.space);
+    paused.space = Some(Space {
+        id: w.space,
+        name: vec![1; 32],
+        key_version: 1,
+        keys_pending_since: Some(now),
+        created_at: now,
+        updated_at: now,
+    });
+    w.rig.spaces.apply(paused).await.expect("the space is paused");
+    let reply = w.owner.put_meta(w.space, &[1; 30], 1, 0).await;
+    assert_eq!(reply.status, StatusCode::LOCKED, "{:?}", reply.json());
+    // Reading still works.
+    assert_eq!(w.viewer.get_meta(w.space).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_write_of_report_data_is_an_event_without_content() {
+    let w = world().await;
+    assert_eq!(
+        w.owner.put_meta(w.space, &[9; 30], 1, 0).await.status,
+        StatusCode::OK
+    );
+    let events: Vec<_> = w
+        .rig
+        .app
+        .store
+        .events()
+        .into_iter()
+        .filter(|e| e.action == "space.report-meta.put")
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].actor, Some(w.owner.id));
+    assert_eq!(events[0].target, Some(w.space.to_string()));
+    // A refused write is none.
+    assert_eq!(
+        w.editor.put_meta(w.space, &[9; 30], 1, 1).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let count = w
+        .rig
+        .app
+        .store
+        .events()
+        .into_iter()
+        .filter(|e| e.action == "space.report-meta.put")
+        .count();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn the_document_lists_the_report_data_routes() {
+    let document = serde_json::to_value(ReportMetaApiDoc::openapi()).expect("a document");
+    let path = &document["paths"]["/kem/v1/spaces/{id}/report-meta"];
+    assert!(path["get"].is_object());
+    assert!(path["put"].is_object());
+    for schema in ["PutReportMetaRequest", "ReportMetaDto"] {
         assert!(
             document["components"]["schemas"][schema].is_object(),
             "{schema}"
