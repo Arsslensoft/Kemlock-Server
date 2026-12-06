@@ -25,6 +25,7 @@ pub(crate) mod profile;
 pub(crate) mod push;
 pub(crate) mod reauth;
 pub(crate) mod recovery_kit;
+pub(crate) mod report_meta;
 pub(crate) mod reports;
 pub(crate) mod resilience;
 pub(crate) mod rotation;

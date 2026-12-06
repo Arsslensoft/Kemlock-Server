@@ -4920,6 +4920,34 @@
         ],
         "type": "object"
       },
+      "PutReportMetaRequest": {
+        "additionalProperties": false,
+        "description": "A replacement of the blob.",
+        "properties": {
+          "expectedRevision": {
+            "description": "The revision this replaces: `0` when the space has none, else the `revision` last read.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keyVersion": {
+            "description": "The version of the space key it is sealed under: the space's current one.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sealed": {
+            "description": "The sealed data, base64url without padding: 1 byte to 64 KiB. The server never opens it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sealed",
+          "keyVersion",
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
       "RecoveryBoxDto": {
         "description": "An enrolled box.",
         "properties": {
@@ -5331,6 +5359,45 @@
           "collection",
           "expectedRevision",
           "item"
+        ],
+        "type": "object"
+      },
+      "ReportMetaDto": {
+        "description": "A space's sealed report data. A space that has none reads as revision `0` and no data.",
+        "properties": {
+          "keyVersion": {
+            "description": "The space key version it is sealed under; absent for none.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "revision": {
+            "description": "`0` for none, `1` for the first write, then one more each time.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sealed": {
+            "description": "The sealed data, base64url; absent for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "When it was written (Unix seconds); absent for none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "revision"
         ],
         "type": "object"
       },
@@ -22986,6 +23053,260 @@
         ],
         "tags": [
           "policies"
+        ]
+      }
+    },
+    "/kem/v1/spaces/{id}/report-meta": {
+      "get": {
+        "operationId": "doc_get_meta",
+        "parameters": [
+          {
+            "description": "The space's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMetaDto"
+                }
+              }
+            },
+            "description": "The sealed report data; revision 0 and no data when none was written"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The id isn't a UUID"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "No such space, or the caller isn't a confirmed member"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "space-reports"
+        ]
+      },
+      "put": {
+        "operationId": "doc_put_meta",
+        "parameters": [
+          {
+            "description": "The space's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutReportMetaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMetaDto"
+                }
+              }
+            },
+            "description": "Stored, as a new revision"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Not unpadded base64url, empty, or over 64 KiB once decoded"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Only an Owner or Admin writes"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "No such space, or the caller isn't a confirmed member"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`stale-revision` (the problem carries `currentRevision`), `stale-key-version` (`currentKeyVersion`), or `home-only`: a federated space's home takes this write"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`space-keys-pending`: the space waits for its keys to be replaced"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "space-reports"
         ]
       }
     },
