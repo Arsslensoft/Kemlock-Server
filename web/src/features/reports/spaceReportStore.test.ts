@@ -10,7 +10,9 @@ import {
   SpaceReportDataInconsistent,
   editSpaceReportMeta,
   readSpaceReportMeta,
+  readSpaceReportState,
   resealSpaceReportMeta,
+  resetSpaceReportMeta,
 } from './spaceReportStore';
 
 const SPACE = '11111111-1111-4111-8111-111111111111';
@@ -334,6 +336,73 @@ describe('sealing again after a key replacement', () => {
     const lost: SpaceReportStoreDeps = { ...s.deps, crypto: { ...s.crypto, openSpaceReport: async () => { throw new Error('no key'); } } };
     await expect(resealSpaceReportMeta(lost, { space: SPACE, keyVersion: 2 })).rejects.toThrow('no key');
     expect(s.sealedKeyVersion()).toBe(1);
+  });
+});
+
+describe('data a lost key left unreadable', () => {
+  /** A blob under space key version 1 that the worker can no longer open, in a space whose key is at 2. */
+  async function lost() {
+    const s = server();
+    await s.write(makeMeta({ criticalSites: ['a.example'], changedAt: 5 }), 1);
+    s.setKeyVersion(2);
+    const noKey: SpaceReportStoreDeps = { ...s.deps, crypto: { ...s.crypto, openSpaceReport: async () => { throw new Error('no key'); } } };
+    return { s, noKey };
+  }
+
+  it('is read as lost when it is under an older key version that does not open', async () => {
+    const { noKey } = await lost();
+    expect(await readSpaceReportState(noKey, SPACE, 2)).toEqual({ kind: 'lost', revision: 1, keyVersion: 1 });
+  });
+
+  it('is read as it is when the key of its version is still held, or it is under the current version', async () => {
+    const { s } = await lost();
+    expect(await readSpaceReportState(s.deps, SPACE, 2)).toMatchObject({ kind: 'read', revision: 1, keyVersion: 1 });
+    const same = server();
+    await same.write(makeMeta({ criticalSites: ['a.example'] }), 1);
+    expect(await readSpaceReportState(same.deps, SPACE, 1)).toMatchObject({ kind: 'read' });
+    expect(await readSpaceReportState(server().deps, SPACE, 3)).toMatchObject({ kind: 'read', revision: 0, keyVersion: null });
+  });
+
+  it('is an error, not lost, when it fails under its own current key, is of another format or is half there', async () => {
+    const { s, noKey } = await lost();
+    await expect(readSpaceReportState(noKey, SPACE, 1)).rejects.toThrow('no key');
+    await s.writeText('{"format":"kemlock-space-report-v2","criticalSites":[]}', 1);
+    await expect(readSpaceReportState(s.deps, SPACE, 2)).rejects.toBeInstanceOf(SpaceReportFormatError);
+    const half: SpaceReportStoreDeps = {
+      ...s.deps,
+      api: { ...s.deps.api, getReportMeta: async () => ({ sealed: 'c2VhbGVk', keyVersion: null, revision: 2, updatedAt: 1 }) },
+    };
+    await expect(readSpaceReportState(half, SPACE, 2)).rejects.toBeInstanceOf(SpaceReportDataInconsistent);
+  });
+
+  it('is reset by an empty list under the current key, over the revision that was read', async () => {
+    const { s } = await lost();
+    const outcome = await resetSpaceReportMeta(s.deps, { space: SPACE, keyVersion: 2, expectedRevision: 1, now: 777 });
+    expect(outcome).toMatchObject({ kind: 'written', revision: 2 });
+    expect(s.puts).toEqual([{ expectedRevision: 1, keyVersion: 2 }]);
+    const now = await s.current();
+    expect(now?.criticalSites).toEqual([]);
+    expect(now?.changedAt).toBe(777);
+    expect(s.sealedKeyVersion()).toBe(2);
+  });
+
+  it('is not reset over a revision another admin has written since: it is read again first', async () => {
+    const { s } = await lost();
+    await s.write(makeMeta({ criticalSites: ['new.example'] }), 2);
+    expect(await resetSpaceReportMeta(s.deps, { space: SPACE, keyVersion: 2, expectedRevision: 1, now: 1 })).toEqual({ kind: 'contended' });
+    expect((await s.current())?.criticalSites).toEqual(['new.example']);
+  });
+
+  it('answers a replaced key and a space waiting for keys as results, and throws a 403', async () => {
+    const { s } = await lost();
+    s.setKeyVersion(5);
+    expect(await resetSpaceReportMeta(s.deps, { space: SPACE, keyVersion: 2, expectedRevision: 1, now: 1 })).toEqual({ kind: 'keys-moved', currentKeyVersion: 5 });
+    const pending = server();
+    pending.answer({ kind: 'keys-pending' });
+    expect(await resetSpaceReportMeta(pending.deps, { space: SPACE, keyVersion: 2, expectedRevision: 0, now: 1 })).toEqual({ kind: 'keys-pending' });
+    const refusal = new ApiError(403, { type: 'urn:kemlock:problem:forbidden', title: 'forbidden', status: 403 });
+    const denied: SpaceReportStoreDeps = { ...s.deps, api: { ...s.deps.api, putReportMeta: async () => { throw refusal; } } };
+    await expect(resetSpaceReportMeta(denied, { space: SPACE, keyVersion: 2, expectedRevision: 1, now: 1 })).rejects.toBe(refusal);
   });
 });
 

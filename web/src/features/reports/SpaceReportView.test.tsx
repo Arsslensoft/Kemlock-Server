@@ -51,6 +51,8 @@ function page(over: Partial<SpaceReportPage> = {}): SpaceReportPage {
     mark: vi.fn(async () => 'written' as const),
     ask: vi.fn(async () => 'asked' as const),
     homeOnly: false,
+    metaLost: false,
+    reset: vi.fn(async () => 'written' as const),
     ...over,
   };
 }
@@ -211,5 +213,42 @@ describe('SpaceReportView', () => {
     await render(page());
     const mailCard = screen.getByRole('region', { name: 'mail.example' });
     expect(within(mailCard).getByRole('link', { name: 'Open' })).toBeInTheDocument();
+  });
+
+  describe('critical sites a lost key left unreadable', () => {
+    it('tells an owner or admin, offers no star, and resets them only after they agree', async () => {
+      const p = page({ metaLost: true, criticalSites: [] });
+      await render(p);
+      expect(screen.getByText(/can't be read: they were sealed under an older key/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /critical site/ })).not.toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Reset critical sites' }));
+      expect(p.reset).not.toHaveBeenCalled();
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Reset the critical sites?')).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: 'Reset critical sites' }));
+      expect(p.reset).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('keeps the dialog open and says why when the reset did not go through', async () => {
+      await render(page({ metaLost: true, reset: vi.fn(async () => 'contended' as const) }));
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Reset critical sites' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Reset critical sites' }));
+      expect(await within(dialog).findByText('Other admins changed the list at the same time. Try again.')).toBeInTheDocument();
+    });
+
+    it('tells a member who only manages a collection that an owner or admin can reset them, with no button', async () => {
+      await render(page({ metaLost: true, canMark: false }));
+      expect(screen.getByText('An owner or admin of the space can reset them.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reset critical sites' })).not.toBeInTheDocument();
+    });
+
+    it('says nothing of it for a replica, whose data is the home server\'s', async () => {
+      await render(page({ metaLost: true, homeOnly: true }));
+      expect(screen.queryByRole('button', { name: 'Reset critical sites' })).not.toBeInTheDocument();
+    });
   });
 });
