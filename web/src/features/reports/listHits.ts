@@ -48,6 +48,16 @@ export function hitIdsOf(result: Pick<ReportResult, 'findings' | 'dismissed'>): 
 }
 
 /**
+ * Whether the breach list in use is the one the hits may be stored from. With the refresh not asked
+ * for, the bundled list is the list. With it asked for, only the server's list is: while it loads, or
+ * after it failed or was unusable, the bundled one is in use, and its hits stored now would be
+ * announced as new at the next visit that has the refreshed list.
+ */
+export function hitsStorable(refreshAsked: boolean, breachesFrom: 'server' | 'bundled' | undefined): boolean {
+  return !refreshAsked || breachesFrom === 'server';
+}
+
+/**
  * The findings of `result` that are new since `before` (the stored ids), and the ids to store now. With
  * nothing stored (the first run) nothing is new.
  */

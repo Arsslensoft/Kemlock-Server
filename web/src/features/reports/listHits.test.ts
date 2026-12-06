@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type HitStorage, hitIdsOf, planHits, readHitIds, writeHitIds } from './listHits';
+import { type HitStorage, hitIdsOf, hitsStorable, planHits, readHitIds, writeHitIds } from './listHits';
 import type { Finding, ReportResult } from './types';
 
 function memory(initial: Record<string, string> = {}): HitStorage & { data: Record<string, string> } {
@@ -84,5 +84,21 @@ describe('planHits', () => {
   it('does not announce a dismissed finding that is brought back', () => {
     const before = hitIdsOf(result([], ['compromisedSite:l1@2022-01-01']));
     expect(planHits(before, result([hit('l1')])).fresh).toEqual([]);
+  });
+});
+
+describe('hitsStorable', () => {
+  it('is true with the refresh off, whatever list is in use', () => {
+    expect(hitsStorable(false, 'bundled')).toBe(true);
+    expect(hitsStorable(false, undefined)).toBe(true);
+  });
+
+  it('is true with the refresh on once the server list is in use', () => {
+    expect(hitsStorable(true, 'server')).toBe(true);
+  });
+
+  it('is false with the refresh on while the bundled list is in use: loading, failed or unusable', () => {
+    expect(hitsStorable(true, 'bundled')).toBe(false);
+    expect(hitsStorable(true, undefined)).toBe(false);
   });
 });

@@ -26,7 +26,7 @@ import {
 } from './leakConfirmation';
 import { addLocalDismissal, readLocalDismissals, removeLocalDismissal } from './localDismissals';
 import { buildInput } from './mapper';
-import { planHits, readHitIds, writeHitIds } from './listHits';
+import { hitsStorable, planHits, readHitIds, writeHitIds } from './listHits';
 import { loadEstimator } from './strength';
 import type { Dismissal, Finding, FindingKind, ReportInput, ReportResult } from './types';
 import { useReportSettings } from './useReportSettings';
@@ -249,9 +249,10 @@ export function useSecurity(): Security {
 
   // ---- logins a breach list newly hits -----------------------------------------------------------
   // There is no background process here, so the compromisedSite ids of the last visit are compared on
-  // load (listHits.ts). It waits for the lists the person asked for, or the bundled ones would store
-  // fewer hits than the refreshed ones and announce the difference each time.
-  const listsSettled = !refreshLists || !fromServer.isPending;
+  // load (listHits.ts). It waits for the lists the person asked for, and stores nothing when that
+  // refresh fails: the bundled ones would store fewer hits than the refreshed ones and announce the
+  // difference at the next visit.
+  const listsSettled = hitsStorable(refreshLists, data?.breaches.from);
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (!result || resultFor !== input || !listsSettled || account === '') return;
