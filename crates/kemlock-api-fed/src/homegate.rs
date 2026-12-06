@@ -3,8 +3,9 @@
 //! Members, roles, policies, groups, collections, grants and key replacement are home-only writes
 //! (`docs/federation.md`, "Home epochs, promotion and the fence"). [`home_gate`] is a middleware for
 //! the merged router. For a write to `/kem/v1/spaces/{id}/{members, collections, groups, grants,
-//! key-replacement, reseal, policies, chain}` or to the admin console's
-//! `/admin/v1/spaces/{id}/owner`, of a space this server federates:
+//! key-replacement, reseal, policies, chain}`, to `/kem/v1/spaces/{id}/items/{item}/
+//! change-password-request`, or to the admin console's `/admin/v1/spaces/{id}/owner`, of a space
+//! this server federates:
 //!
 //! - at a server that is **not** the home (a replica, or an old home that was promoted over) the
 //!   write is refused with `409` and the home's address, in the problem body and in the
@@ -116,6 +117,8 @@ pub fn home_only_target(method: &Method, path: &str) -> Option<HomeTarget> {
     let segments: Vec<&str> = path.split('/').collect();
     let id = match segments.as_slice() {
         ["", "kem", "v1", "spaces", id, section, ..] if HOME_ONLY.contains(section) => id,
+        // A manager's ask that an item's password be changed is kept at the home too.
+        ["", "kem", "v1", "spaces", id, "items", _, "change-password-request"] => id,
         ["", "admin", "v1", "spaces", id, "owner", ..] => id,
         _ => return None,
     };
