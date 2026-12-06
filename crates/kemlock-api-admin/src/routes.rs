@@ -7,7 +7,7 @@ use crate::extract::{Caller, Writer};
 use crate::state::{AdminRuntime, Env};
 use axum::body::Body as HttpBody;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Path, Query, RawQuery, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -26,6 +26,7 @@ use kemlock_app::admin::{
     AdminError, AdminRepos, Change, FieldInput, Mailer, NewRequest, PushRelayControl, RequestKind,
     RequestStatus, RequestUpdate, SecretChange, SsoInput, UserQuery,
 };
+use kemlock_app::admin::{AdminEvent, Missing};
 use kemlock_app::b64url;
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
@@ -112,6 +113,49 @@ struct EventsQuery {
 #[derive(Debug, Deserialize)]
 struct RequestsQuery {
     open: Option<bool>,
+}
+
+/// The query of the account report: `missing` (repeatable), `staleDays`, `limit` and `offset`.
+/// Parsed by hand because a repeated key doesn't fit a struct. Other keys are ignored.
+#[derive(Debug, Default)]
+struct AccountsQuery {
+    missing: Vec<Missing>,
+    stale_days: Option<u32>,
+    limit: Option<u32>,
+    offset: Option<u64>,
+}
+
+impl AccountsQuery {
+    fn parse(raw: Option<&str>) -> Result<AccountsQuery, ApiError> {
+        let mut out = AccountsQuery::default();
+        for pair in raw.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            match key {
+                "missing" => {
+                    let what = Missing::parse(value)
+                        .ok_or_else(|| bad("missing is twoStep, recoveryKit or stale"))?;
+                    if !out.missing.contains(&what) {
+                        out.missing.push(what);
+                    }
+                }
+                "staleDays" => {
+                    out.stale_days = Some(
+                        value
+                            .parse()
+                            .map_err(|_| bad("staleDays isn't a number of days"))?,
+                    );
+                }
+                "limit" => {
+                    out.limit = Some(value.parse().map_err(|_| bad("limit isn't a number"))?);
+                }
+                "offset" => {
+                    out.offset = Some(value.parse().map_err(|_| bad("offset isn't a number"))?);
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
 }
 
 impl CustomFieldRequest {
@@ -631,6 +675,82 @@ where
             events: page.events.iter().map(EventDto::from).collect(),
             next: page.next.as_ref().map(cursor_text),
         })
+    }
+
+    /// `GET /admin/v1/reports/accounts`: which accounts lack two-step sign-in or a Recovery Kit, or
+    /// hold a stale device; a page, with counts over all accounts. Viewing is recorded in the
+    /// event log (no mail goes to the other admins for a read), and the answer is never cached.
+    async fn accounts_report(
+        State(env): State<Self>,
+        caller: Caller,
+        RawQuery(raw): RawQuery,
+    ) -> Result<Response, ApiError> {
+        let q = AccountsQuery::parse(raw.as_deref())?;
+        let page = env
+            .accounts()
+            .page(
+                &q.missing,
+                q.stale_days,
+                q.limit.unwrap_or(50),
+                q.offset.unwrap_or(0),
+            )
+            .await?;
+        let event = AdminEvent {
+            actor: Some(caller.actor.user),
+            device: Some(caller.actor.device),
+            action: "admin.reports.accounts.view".to_owned(),
+            target: None,
+            ip: Some(kemlock_domain::unlock::truncate_ip(caller.ip)),
+            at: env.api.crypto.now(),
+        };
+        if let Err(e) = env.rt.repos.record_admin_event(event).await {
+            tracing::warn!(error = %e, "couldn't record a view of the account report");
+        }
+        let mut response = Json(AccountReportDto::from(&page)).into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        Ok(response)
+    }
+
+    /// `GET /admin/v1/reports/accounts.csv`: the same accounts, as CSV (at most 100,000 rows;
+    /// the `X-Export-Truncated` header says when it was cut short). Like the event export it is
+    /// a write for the step-up check, is recorded and mailed to the other admins, and is never
+    /// cached. Cells a spreadsheet would run as formulas are neutralised.
+    async fn accounts_csv(
+        State(env): State<Self>,
+        writer: Writer,
+        RawQuery(raw): RawQuery,
+    ) -> Result<Response, ApiError> {
+        let q = AccountsQuery::parse(raw.as_deref())?;
+        let (csv, truncated) = env.accounts().export_csv(&q.missing, q.stale_days).await?;
+        env.audit()
+            .record(
+                &writer.actor,
+                Some(writer.ip),
+                "admin.reports.accounts.export",
+                None,
+                "exported the account report",
+            )
+            .await;
+        let mut response = Response::new(HttpBody::from(csv));
+        let headers = response.headers_mut();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/csv; charset=utf-8"),
+        );
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment; filename=\"kemlock-accounts.csv\""),
+        );
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if truncated {
+            headers.insert(
+                HeaderName::from_static("x-export-truncated"),
+                HeaderValue::from_static("true"),
+            );
+        }
+        Ok(response)
     }
 
     /// `GET /admin/v1/events.csv`: the same filters, as CSV (at most 100,000 rows; the
@@ -1203,6 +1323,8 @@ where
         )
         .route("/admin/v1/events", get(h!(events_list)))
         .route("/admin/v1/events.csv", get(h!(events_csv)))
+        .route("/admin/v1/reports/accounts", get(h!(accounts_report)))
+        .route("/admin/v1/reports/accounts.csv", get(h!(accounts_csv)))
         .route(
             "/admin/v1/settings",
             get(h!(settings_get)).put(h!(settings_put)),

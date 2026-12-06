@@ -12,7 +12,7 @@ import { normaliseWebsite, registrable } from './sites';
 import type { HealthIgnore, ReportData, ReportDated, ReportInput, ReportLogin, ReportPasskey } from './types';
 
 /** Epoch ms of a stored time: a number, or the ISO string older web saves wrote. */
-function epoch(value: unknown): number | null {
+export function epoch(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
     const parsed = Date.parse(value);

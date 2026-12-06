@@ -129,6 +129,42 @@ describe('SpaceDetailView', () => {
     expect(within(screen.getByRole('region', { name: 'Groups' })).getByText('Ops')).toBeInTheDocument();
   });
 
+  it('opens the space report for an owner', async () => {
+    const onReport = vi.fn();
+    view({ onReport });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Space report' }));
+    expect(onReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the space report to a member with manage on a collection', () => {
+    const base = detail();
+    const managing = detail({
+      view: spaceView({
+        me: member(ME, { role: 'member' }),
+        grants: [{ collection: base.view.collections[0]?.id ?? '', grantee: `user:${ME}`, permission: 'manage' }],
+      }),
+    });
+    view({ detail: managing, onReport: vi.fn() });
+    expect(screen.getByRole('button', { name: 'Space report' })).toBeInTheDocument();
+  });
+
+  it('offers no space report to a member who only edits or views, or without the handler', () => {
+    const base = detail();
+    const editing = detail({
+      view: spaceView({
+        me: member(ME, { role: 'member' }),
+        grants: [{ collection: base.view.collections[0]?.id ?? '', grantee: `user:${ME}`, permission: 'edit' }],
+      }),
+    });
+    view({ detail: editing, onReport: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Space report' })).not.toBeInTheDocument();
+  });
+
+  it('offers no space report where nothing opens it', () => {
+    view();
+    expect(screen.queryByRole('button', { name: 'Space report' })).not.toBeInTheDocument();
+  });
+
   it('starts a confirmation from the member row', async () => {
     const props = view();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Confirm Theo Grant' }));

@@ -1,25 +1,49 @@
-import { describe, expect, it } from 'vitest';
-import type { GrantDto, MemberDto } from '@/api/spaces';
-import { hidesPasswords, isPasswordHidden } from './hidden';
+import { describe, expect, it, vi } from 'vitest';
+import type { CollectionDto, GrantDto, MemberDto, SpaceSummaryDto, SpaceViewDto } from '@/api/spaces';
+import { isPasswordHidden, loadShownCollections, shownCollections } from './hidden';
 
-const me = (role: MemberDto['role']) => ({ user: 'u1', role }) as MemberDto;
+const me = (role: MemberDto['role']) => ({ user: 'u1', role, state: 'confirmed' }) as MemberDto;
 const grant = (grantee: string, permission: GrantDto['permission'], collection = 'c1'): GrantDto => ({ collection, grantee, permission });
+const collection = (id: string) => ({ id }) as CollectionDto;
+const groups = [{ id: 'g1', members: ['u1'] }];
 
-describe('hidesPasswords', () => {
-  it('is true when every grant of the person hides, directly or through a group', () => {
-    const groups = [{ id: 'g1', members: ['u1'] }];
-    expect(hidesPasswords({ me: me('member'), grants: [grant('user:u1', 'view-hide-passwords')] }, groups, 'c1')).toBe(true);
-    expect(hidesPasswords({ me: me('member'), grants: [grant('group:g1', 'edit-hide-passwords')] }, groups, 'c1')).toBe(true);
+/** A space of the collections c1, c2 and c3 as the person sees it. */
+const view = (role: MemberDto['role'], grants: GrantDto[]) => ({ me: me(role), grants, collections: [collection('c1'), collection('c2'), collection('c3')] });
+
+describe('shownCollections', () => {
+  it('lists the collections whose passwords the person may read, as space:collection', () => {
+    const shown = shownCollections('s1', view('member', [grant('user:u1', 'view'), grant('group:g1', 'manage', 'c2')]), groups);
+    expect([...shown].sort()).toEqual(['s1:', 's1:c1', 's1:c2']);
   });
 
-  it('is false when one grant shows them, or the person has none, or owns the space', () => {
-    const groups = [{ id: 'g1', members: ['u1'] }];
-    const both = [grant('user:u1', 'view-hide-passwords'), grant('group:g1', 'edit')];
-    expect(hidesPasswords({ me: me('member'), grants: both }, groups, 'c1')).toBe(false);
-    expect(hidesPasswords({ me: me('member'), grants: [] }, groups, 'c1')).toBe(false);
-    expect(hidesPasswords({ me: me('member'), grants: [grant('user:u2', 'view-hide-passwords')] }, groups, 'c1')).toBe(false);
-    expect(hidesPasswords({ me: me('owner'), grants: [grant('user:u1', 'view-hide-passwords')] }, groups, 'c1')).toBe(false);
-    expect(hidesPasswords({ me: me('member'), grants: [grant('user:u1', 'view-hide-passwords', 'c2')] }, groups, 'c1')).toBe(false);
+  it('leaves out a collection every grant of which hides them, and one with no grant at all', () => {
+    const shown = shownCollections(
+      's1',
+      view('member', [grant('user:u1', 'view-hide-passwords'), grant('group:g1', 'edit-hide-passwords'), grant('user:u2', 'view', 'c2'), grant('user:u1', 'view', 'c3')]),
+      groups,
+    );
+    expect([...shown].sort()).toEqual(['s1:', 's1:c3']);
+  });
+
+  it('shows the passwords of a collection when one of its grants does not hide them', () => {
+    const shown = shownCollections('s1', view('member', [grant('user:u1', 'view-hide-passwords'), grant('group:g1', 'edit')]), groups);
+    expect(shown.has('s1:c1')).toBe(true);
+  });
+
+  it('hides everything, the unknown collection too, when the person holds no grant or only hiding ones', () => {
+    expect(shownCollections('s1', view('member', []), groups).size).toBe(0);
+    expect(shownCollections('s1', view('member', [grant('user:u1', 'view-hide-passwords')]), groups).size).toBe(0);
+  });
+
+  it('lets the grants decide for an Owner or an Admin, and never exempts the role', () => {
+    for (const role of ['owner', 'admin'] as const) {
+      expect(shownCollections('s1', view(role, []), groups).size, role).toBe(0);
+      expect(shownCollections('s1', view(role, [grant('user:u1', 'view-hide-passwords')]), groups).size, role).toBe(0);
+      expect([...shownCollections('s1', view(role, [grant('user:u1', 'view-hide-passwords'), grant('user:u1', 'view', 'c2')]), groups)].sort(), role).toEqual([
+        's1:',
+        's1:c2',
+      ]);
+    }
   });
 });
 
@@ -27,7 +51,38 @@ describe('isPasswordHidden', () => {
   it('never hides the own vault, and hides a space item until the answer is known', () => {
     expect(isPasswordHidden({ owner: 'user:u1' }, undefined)).toBe(false);
     expect(isPasswordHidden({ owner: 'space:s1', collectionId: 'c1' }, undefined)).toBe(true);
-    expect(isPasswordHidden({ owner: 'space:s1', collectionId: 'c1' }, new Set(['s1:c1']))).toBe(true);
-    expect(isPasswordHidden({ owner: 'space:s1', collectionId: 'c2' }, new Set(['s1:c1']))).toBe(false);
+  });
+
+  it('shows an item only in a collection whose passwords are shown', () => {
+    const shown = new Set(['s1:c1']);
+    expect(isPasswordHidden({ owner: 'space:s1', collectionId: 'c1' }, shown)).toBe(false);
+    expect(isPasswordHidden({ owner: 'space:s1', collectionId: 'c2' }, shown)).toBe(true);
+    expect(isPasswordHidden({ owner: 'space:s2', collectionId: 'c1' }, shown)).toBe(true);
+  });
+
+  it('hides an item whose collection the space does not have', () => {
+    expect(isPasswordHidden({ owner: 'space:s1', collectionId: 'gone' }, new Set(['s1:c1', 's1:']))).toBe(true);
+  });
+
+  it('judges an item with no collection by the rule for an unknown one', () => {
+    expect(isPasswordHidden({ owner: 'space:s1' }, new Set(['s1:c1', 's1:']))).toBe(false);
+    expect(isPasswordHidden({ owner: 'space:s1' }, new Set(['s1:c1']))).toBe(true);
+  });
+});
+
+describe('loadShownCollections', () => {
+  const summary = (id: string, state: MemberDto['state']) => ({ space: { id }, member: { state } }) as unknown as SpaceSummaryDto;
+
+  it('joins the confirmed spaces, and leaves out a space the person is not a member of yet', async () => {
+    const views: Record<string, SpaceViewDto> = {
+      s1: view('member', [grant('user:u1', 'view')]) as unknown as SpaceViewDto,
+      s2: view('member', [grant('user:u1', 'view', 'c2')]) as unknown as SpaceViewDto,
+    };
+    const get = vi.fn(async (id: string) => ({ ...views[id], groups }) as SpaceViewDto);
+    const api = { list: async () => [summary('s1', 'confirmed'), summary('s2', 'confirmed'), summary('s3', 'invited')], get };
+    const shown = await loadShownCollections({ api } as never);
+    expect([...shown].sort()).toEqual(['s1:', 's1:c1', 's2:', 's2:c2']);
+    expect(get).not.toHaveBeenCalledWith('s3');
+    expect(isPasswordHidden({ owner: 'space:s3', collectionId: 'c1' }, shown)).toBe(true);
   });
 });

@@ -16,7 +16,7 @@ import { type LoadedData, loadBundled, refreshed } from './data';
 import { parseFindingId, planDismiss, planMigration, planRestore } from './dismissals';
 import { report } from './engine';
 import { httpsFields } from './https';
-import { isPasswordHidden, loadHiddenCollections } from './hidden';
+import { isPasswordHidden, loadShownCollections } from './hidden';
 import {
   type LeakConfirmation,
   forgetOldChoice,
@@ -144,15 +144,15 @@ export function useSecurity(): Security {
   );
   const leakActive = leakCheck && confirmation === 'confirmed';
 
-  // ---- hidden passwords ----------------------------------------------------------------------
+  // ---- hidden passwords: only the collections whose passwords the person may read are shown ----
   const hiddenQuery = useQuery({
     queryKey: ['reports', 'hidden', account],
-    queryFn: () => loadHiddenCollections(spaceDeps),
+    queryFn: () => loadShownCollections(spaceDeps),
     staleTime: 60_000,
     retry: false,
   });
-  const hidden = hiddenQuery.data;
-  const hidesPassword = useCallback((item: VaultItem) => isPasswordHidden(item, hidden), [hidden]);
+  const shown = hiddenQuery.data;
+  const hidesPassword = useCallback((item: VaultItem) => isPasswordHidden(item, shown), [shown]);
 
   // ---- the lists -----------------------------------------------------------------------------
   const config = useQuery({

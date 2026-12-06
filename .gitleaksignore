@@ -195,3 +195,8 @@ c97949f31158c0a1fb88f8d74646674395e0d66a:web/src/features/reports/fixtures/stren
 280c77be2ccae0d65665d5b60fcbf1531df710d7:crates/kemlock-api-admin/tests/admin.rs:generic-api-key:1801
 ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:generic-api-key:167
 ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:generic-api-key:195
+
+# Report keys derived from a test space key in the sealed space-report vector; nothing real is sealed.
+dc22665cdb27d149a6a3cac0bbff6088893ec1b1:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:10
+dc22665cdb27d149a6a3cac0bbff6088893ec1b1:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:21
+dc22665cdb27d149a6a3cac0bbff6088893ec1b1:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:32

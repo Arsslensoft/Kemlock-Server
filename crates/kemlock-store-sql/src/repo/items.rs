@@ -46,6 +46,22 @@ impl ItemStore for SqlStore {
             .transpose()
     }
 
+    /// One query per chunk of ids, so a long list stays within a statement's parameter limit.
+    async fn get_many(&self, ids: &[ItemId]) -> Result<Vec<Item>, StoreError> {
+        let mut found = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(500) {
+            let rows = items::Entity::find()
+                .filter(items::Column::Id.is_in(chunk.iter().map(|id| id.0)))
+                .all(self.reader())
+                .await
+                .store()?;
+            for row in rows {
+                found.push(row.into_domain()?);
+            }
+        }
+        Ok(found)
+    }
+
     async fn put(&self, draft: ItemDraft) -> Result<Item, StoreError> {
         self.write_drafts(vec![draft])
             .await?

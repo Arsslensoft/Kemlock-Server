@@ -4,6 +4,7 @@
 pub(crate) mod account;
 pub(crate) mod attempts;
 mod auth;
+pub(crate) mod change_password;
 pub(crate) mod connector;
 pub(crate) mod contract;
 mod contract_crypto;
@@ -24,6 +25,7 @@ pub(crate) mod profile;
 pub(crate) mod push;
 pub(crate) mod reauth;
 pub(crate) mod recovery_kit;
+pub(crate) mod report_meta;
 pub(crate) mod reports;
 pub(crate) mod resilience;
 pub(crate) mod rotation;
@@ -44,4 +46,10 @@ use crate::ratelimit::Limiter;
 /// Counts one try against `limiter`; a 429 with `Retry-After` when it's over.
 pub(crate) fn guard(limiter: &Limiter, key: &str, now: i64) -> Result<(), Problem> {
     limiter.check(key, now).map_err(rate_limited)
+}
+
+/// The limiter key of a space-report write (a change-password request, its clearing, or the
+/// space's report data). They share one budget per account, so they share one key.
+pub(crate) fn space_report_write_key(user: impl std::fmt::Display) -> String {
+    format!("space-report-write:{user}")
 }

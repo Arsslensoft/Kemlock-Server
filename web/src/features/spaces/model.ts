@@ -20,6 +20,7 @@ import type {
   SpacesApi,
 } from '@/api/spaces';
 import { isApiError } from '@/api/errors';
+import type { SpaceReportsApi } from '@/api/spaceReports';
 import type { ItemDto } from '@/api/types';
 import type { ChainBuilt, ChainChange, ChainReplacement, ChainView } from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
@@ -27,6 +28,8 @@ import { type Manifest, ciphertextHash } from '@/manifest/format';
 import { type Fingerprint, fingerprintBytes } from '@/sharing/bundle';
 import type { AnchorStore, PinStore } from '@/spaces/anchors';
 import type { SpaceCrypto } from '@/spaces/crypto';
+import { openSpaceKeys } from './keys';
+import { resealSpaceReportMeta } from '@/features/reports/spaceReportStore';
 import {
   type SpaceTrust,
   checkSpaceChain,
@@ -68,6 +71,11 @@ export interface SpaceDeps {
    * this browser pinned while it was current (src/manifest/bundleHistory.ts); null for anything else.
    */
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
+  /**
+   * The space report routes: a key replacement seals the space's report data again under the new key
+   * with them (docs/security-reports.md of kemlock-core, section 13.4). Left out, nothing is.
+   */
+  reports?: Pick<SpaceReportsApi, 'getReportMeta' | 'putReportMeta'>;
 }
 
 /** Tells the manifest keeper, when there is one, of items this browser wrote. Never throws. */
@@ -1134,6 +1142,23 @@ async function acceptedOf(
 }
 
 /**
+ * Seals the space's report data (its critical sites) again under the space key a replacement just made, while
+ * the worker still holds the old key the blob is sealed under: after a reload it holds the current key only,
+ * and the blob could not be opened again. Best effort: it never fails the replacement (an admin of the space
+ * may do it, the server refuses anyone else, and a blob nobody can open is reset from the report page).
+ */
+async function resealReportData(deps: SpaceDeps, spaceId: string): Promise<void> {
+  if (!deps.reports) return;
+  try {
+    // Opens the new key in the worker, beside the old one, from the box the replacement sealed to this account.
+    const view = await openSpaceKeys(deps, spaceId);
+    await resealSpaceReportMeta({ api: deps.reports, crypto: deps.crypto }, { space: spaceId, keyVersion: view.space.keyVersion });
+  } catch {
+    // The settings stay under the old key; the report page offers to reset them if they can't be opened.
+  }
+}
+
+/**
  * Replaces the keys that wait for it ("Removal and replacement"), all or nothing. The worker makes
  * the `keys` record and seals again every item of the replaced collections that the space's last
  * verified manifest lists as it is served; those it doesn't list are named held, which is all the
@@ -1151,6 +1176,7 @@ export async function replaceKeys(
 ): Promise<Replaced> {
   if (!isChained(detail) || !keysAwaitReplacement(detail)) return { rewritten: 0, held: 0 };
   const spaceId = detail.view.space.id;
+  const spaceKeyReplaced = detail.trust?.kind === 'verified' && detail.trust.view.space.marked;
   let counts: Replaced = { rewritten: 0, held: 0 };
   const sent = await appendBuilt(deps, detail, async () => {
     // Everything this depends on is read now, so a retry after a conflict builds on the new state.
@@ -1194,6 +1220,7 @@ export async function replaceKeys(
   });
   if (!sent.appended) return { rewritten: 0, held: 0 };
   progress({ phase: 'sending', done: counts.rewritten, total: counts.rewritten });
+  if (spaceKeyReplaced) await resealReportData(deps, spaceId);
   return counts;
 }
 

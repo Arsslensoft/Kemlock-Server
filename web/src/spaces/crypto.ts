@@ -110,6 +110,13 @@ export interface SpaceCrypto extends SharingCrypto {
     id: string;
     name: string;
   }): Promise<Uint8Array>;
+  /**
+   * Seals the report settings of a space (`text` is the JSON) under the space key of `keyVersion`
+   * (docs/security-reports.md of kemlock-core, section 13.4).
+   */
+  sealSpaceReport(input: { spaceId: string; keyVersion: number; text: string }): Promise<Uint8Array>;
+  /** Opens what `sealSpaceReport` sealed, with the key of the version the server names. */
+  openSpaceReport(input: { spaceId: string; keyVersion: number; sealed: Uint8Array }): Promise<string>;
   /** A new collection: its key sealed to me, and its name under the space key. */
   newCollection(input: {
     spaceId: string;
@@ -213,6 +220,8 @@ export const unavailableSpaceCrypto: SpaceCrypto = {
   openCollection: () => unavailable(),
   openName: () => unavailable(),
   sealName: () => unavailable(),
+  sealSpaceReport: () => unavailable(),
+  openSpaceReport: () => unavailable(),
   newCollection: () => unavailable(),
   sealSpaceKeyTo: () => unavailable(),
   sealCollectionKeyTo: () => unavailable(),
@@ -243,6 +252,8 @@ type SpaceWorker = Pick<
   | 'openCollection'
   | 'openName'
   | 'sealName'
+  | 'sealSpaceReport'
+  | 'openSpaceReport'
   | 'newCollection'
   | 'sealSpaceKeyTo'
   | 'sealCollectionKeyTo'
@@ -295,6 +306,11 @@ export function createSpaceCrypto(api: SpaceWorker): SpaceCrypto {
     async sealName(input) {
       return decodeB64(await api.sealName(input));
     },
+    async sealSpaceReport(input) {
+      return decodeB64(await api.sealSpaceReport(input));
+    },
+    openSpaceReport: ({ spaceId, keyVersion, sealed }) =>
+      api.openSpaceReport({ spaceId, keyVersion, sealed: encodeB64(sealed) }),
     async newCollection(input) {
       const made = await api.newCollection(input);
       return {

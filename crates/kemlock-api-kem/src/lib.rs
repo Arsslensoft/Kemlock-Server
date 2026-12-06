@@ -31,6 +31,7 @@ pub use routes::account::{AccountServices, router as account_router};
 pub use routes::attempts::{
     forget_second_step, forget_step_up, reserve_second_step, reserve_step_up,
 };
+pub use routes::change_password::{ChangePasswordApiDoc, router as change_password_router};
 pub use routes::custom_fields::{
     CustomFieldDto, CustomFieldsDto, KindsDto, router as custom_fields_router,
 };
@@ -48,6 +49,7 @@ pub use routes::policies::{
 pub use routes::profile::{ProfileApiDoc, profile_router};
 pub use routes::push::router as push_router;
 pub use routes::recovery_kit::{RecoveryKitApiDoc, recovery_kit_router};
+pub use routes::report_meta::{ReportMetaApiDoc, router as report_meta_router};
 pub use routes::reports::{ReportsApiDoc, ReportsRuntime, reports_router};
 pub use routes::resilience::{ResilienceApiDoc, resilience_router};
 pub use routes::rotation::{RotationApiDoc, rotation_router};

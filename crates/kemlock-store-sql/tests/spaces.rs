@@ -7,10 +7,11 @@ mod common;
 use common::{draft, memory, user};
 use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
-    AcceptInvitation, BundleFingerprints, CollectionRekey, ConfirmInput, ConfirmMember,
-    ConfirmationFacts, CreateSpace, CreateSpaceInput, GetSpace, InviteInput, InviteMember,
-    KeyReplacement, NewCollection, OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys,
-    ReplacementInput, SealedCollectionKey, SealedSpaceKey, SpaceChanges, SpaceRepo, SyncOwners,
+    AcceptInvitation, BundleFingerprints, ChangePasswordRepo, ChangePasswordRequest,
+    CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
+    GetSpace, InviteInput, InviteMember, KeyReplacement, NewCollection, OWNER_REQUIRED, Offboard,
+    PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey, SealedSpaceKey, SpaceChanges,
+    SpaceRepo, SyncOwners,
 };
 use kemlock_app::{Actor, AuthConfig};
 use kemlock_domain::spaces::{
@@ -811,6 +812,94 @@ async fn deleting_a_collection_clears_its_grants_keys_and_item_links() {
             .await
             .expect("holders")
             .is_empty()
+    );
+}
+
+async fn ask(store: &SqlStore, space: SpaceId, item: ItemId, by: UserId) {
+    let (_, created) = store
+        .put_request(ChangePasswordRequest {
+            id: uuid::Uuid::new_v4(),
+            space,
+            item,
+            requested_by: by,
+            requested_at: FixedClock.now(),
+        })
+        .await
+        .expect("a request");
+    assert!(created);
+}
+
+#[tokio::test]
+async fn deleting_an_item_takes_its_change_password_request_with_it() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    let (gone, kept) = (ItemId::random(), ItemId::random());
+    for id in [gone, kept] {
+        put_space_item(&store)
+            .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
+            .await
+            .expect("Sam writes");
+        ask(&store, space, id, sam.id).await;
+    }
+    // A replace is not a delete: the request stands.
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, write(space, gone, Some(1), 2, 1))
+        .await
+        .expect("Sam replaces");
+    assert!(store.request_of(space, gone).await.expect("read").is_some());
+
+    let mut delete = write(space, gone, Some(2), 3, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes");
+    assert_eq!(store.request_of(space, gone).await.expect("read"), None);
+    assert!(store.request_of(space, kept).await.expect("read").is_some());
+    assert_eq!(store.count_requests(space).await.expect("count"), 1);
+
+    // The same through a batch.
+    let mut delete = write(space, kept, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_batch(&store)
+        .execute(&actor(sam.id), vec![(delete, Some(everyone))])
+        .await
+        .expect("a batch with a delete");
+    assert_eq!(store.count_requests(space).await.expect("count"), 0);
+}
+
+#[tokio::test]
+async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    let id = ItemId::random();
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
+        .await
+        .expect("Sam writes");
+    ask(&store, space, id, sam.id).await;
+    // Another space's request for the same item id is not this space's to lose.
+    let elsewhere = SpaceId::random();
+    ask(&store, elsewhere, id, sam.id).await;
+
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            collections_removed: vec![everyone],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("the collection is deleted");
+    assert_eq!(store.request_of(space, id).await.expect("read"), None);
+    assert!(
+        store
+            .request_of(elsewhere, id)
+            .await
+            .expect("read")
+            .is_some()
     );
 }
 

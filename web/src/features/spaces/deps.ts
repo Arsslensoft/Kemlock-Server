@@ -1,4 +1,5 @@
 import { api, session } from '@/app/services';
+import { createSpaceReportsApi } from '@/api/spaceReports';
 import { createSpacesApi } from '@/api/spaces';
 import { defaultStores } from '@/spaces/anchors';
 import { defaultBoxStore } from '@/spaces/boxstore';
@@ -29,6 +30,8 @@ export const manifestHooks: {
 export const spaceDeps: SpaceDeps = {
   api: createSpacesApi(api),
   crypto: spaceCrypto,
+  // A key replacement seals the space's critical sites again under the new key with these.
+  reports: createSpaceReportsApi(api),
   anchors: stores.anchors,
   pins: stores.pins,
   // The key boxes it accepted, which is how a box sealed before keys were signed is flagged once.

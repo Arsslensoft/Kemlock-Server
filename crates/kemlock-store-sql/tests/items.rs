@@ -44,6 +44,33 @@ async fn put_and_get(store: &SqlStore) {
     assert_eq!(get(store, id).await, Some(second));
 }
 
+async fn get_many_reads_the_items_that_exist(store: &SqlStore) {
+    let owner = user_owner();
+    let (a, b, missing) = (ItemId::random(), ItemId::random(), ItemId::random());
+    let first = put(store, draft(a, owner, None, 1)).await;
+    let second = put(store, draft(b, owner, None, 1)).await;
+
+    let mut found = ItemStore::get_many(store, &[a, missing, b])
+        .await
+        .expect("get_many");
+    found.sort_by_key(|i| i.change.seq);
+    assert_eq!(found, vec![first, second], "the missing id is left out");
+    assert!(
+        ItemStore::get_many(store, &[])
+            .await
+            .expect("get_many")
+            .is_empty()
+    );
+    // More ids than one statement takes.
+    let many: Vec<ItemId> = (0..1200).map(|_| ItemId::random()).collect();
+    assert!(
+        ItemStore::get_many(store, &many)
+            .await
+            .expect("get_many")
+            .is_empty()
+    );
+}
+
 async fn conflicts(store: &SqlStore) {
     let owner = user_owner();
     let id = ItemId::random();
@@ -662,6 +689,7 @@ async fn owner_cursors(store: &SqlStore) {
 
 async fn run_all(store: &SqlStore) {
     put_and_get(store).await;
+    get_many_reads_the_items_that_exist(store).await;
     conflicts(store).await;
     batches(store).await;
     sequence_has_no_gaps(store).await;

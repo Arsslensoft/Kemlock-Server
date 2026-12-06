@@ -9,6 +9,7 @@
 use super::items::{release_written, write_in};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
+use crate::tables::change_password_requests as cp_requests;
 use crate::tables::items as item_rows;
 use crate::tables::space_chain::held;
 use crate::tables::space_recovery;
@@ -294,6 +295,7 @@ impl SpaceRepo for SqlStore {
                 .ok_or_else(|| StoreError::Backend("a write returned no item".to_owned()))?;
             link_item(&txn, item.id, space, collection).await?;
             release_written(&txn, &item, Some(collection)).await?;
+            drop_requests_of_deleted(&txn, std::slice::from_ref(&item)).await?;
             Ok::<Item, StoreError>(item)
         }
         .await;
@@ -323,6 +325,7 @@ impl SpaceRepo for SqlStore {
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
             let stored = write_in(&txn, self.origin(), drafts).await?;
+            drop_requests_of_deleted(&txn, &stored).await?;
             for (item, collection) in stored.iter().zip(collection_of) {
                 if let (Owner::Space(space), Some(collection)) = (item.owner, collection) {
                     link_item(&txn, item.id, space, collection).await?;
@@ -576,6 +579,25 @@ pub(super) async fn ensure_items_of<C: ConnectionTrait>(
     }
 }
 
+/// Removes the change-password requests of the space items among `items` that are tombstones: a
+/// request never outlives its item, and must not come back if an item with the id does.
+async fn drop_requests_of_deleted(
+    txn: &DatabaseTransaction,
+    items: &[Item],
+) -> Result<(), StoreError> {
+    for item in items.iter().filter(|i| i.is_tombstone()) {
+        if let Owner::Space(space) = item.owner {
+            cp_requests::Entity::delete_many()
+                .filter(cp_requests::Column::SpaceId.eq(space.0))
+                .filter(cp_requests::Column::ItemId.eq(item.id.0))
+                .exec(txn)
+                .await
+                .store()?;
+        }
+    }
+    Ok(())
+}
+
 /// Records that `item` is in `collection`, replacing an earlier record. The item must be one of
 /// `space`, and the collection, if the store has it, one of `space` too (`Duplicate` otherwise): a
 /// record from outside (a federation peer's) names both, and a collection id is global.
@@ -667,6 +689,21 @@ pub(super) async fn apply_in(
             .store()?;
         collection_keys::Entity::delete_many()
             .filter(collection_keys::Column::CollectionId.eq(collection.0))
+            .exec(txn)
+            .await
+            .store()?;
+        // The items of the collection are left without one, and their requests with them.
+        let in_collection = Query::select()
+            .expr(Expr::col((
+                item_collections::Entity,
+                item_collections::Column::ItemId,
+            )))
+            .from(item_collections::Entity)
+            .and_where(item_collections::Column::CollectionId.eq(collection.0))
+            .take();
+        cp_requests::Entity::delete_many()
+            .filter(cp_requests::Column::SpaceId.eq(space))
+            .filter(cp_requests::Column::ItemId.in_subquery(in_collection))
             .exec(txn)
             .await
             .store()?;

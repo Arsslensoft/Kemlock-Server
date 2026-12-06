@@ -1584,6 +1584,39 @@ impl Vault {
         Ok(b64::encode(&sealed))
     }
 
+    /// Encrypts the report data of a space (`text`, the compact JSON of section 13.4 of the reports
+    /// contract) under the space key of `key_version` (base64url out). An unknown key version, a
+    /// read-only key and more than 64 KiB sealed are refused.
+    #[wasm_bindgen(js_name = sealSpaceReport)]
+    pub fn seal_space_report(
+        &self,
+        space_id: &str,
+        key_version: u32,
+        text: &str,
+    ) -> Result<String, JsError> {
+        let space = ids::parse_uuid(space_id).map_err(fail)?;
+        let sealed = self
+            .session
+            .seal_space_report(&space, key_version, text)
+            .map_err(fail)?;
+        Ok(b64::encode(&sealed))
+    }
+
+    /// Decrypts what `sealSpaceReport` sealed, with the space key of `key_version`.
+    #[wasm_bindgen(js_name = openSpaceReport)]
+    pub fn open_space_report(
+        &self,
+        space_id: &str,
+        key_version: u32,
+        sealed: &str,
+    ) -> Result<String, JsError> {
+        let space = ids::parse_uuid(space_id).map_err(fail)?;
+        let sealed = b64::decode(sealed).map_err(fail)?;
+        self.session
+            .open_space_report(&space, key_version, &sealed)
+            .map_err(fail)
+    }
+
     /// A new collection: `{name, sealedKey}`, its key sealed to the unlocked account and its name
     /// under the newest space key held.
     #[wasm_bindgen(js_name = newCollection)]

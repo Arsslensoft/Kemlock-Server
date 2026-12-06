@@ -264,6 +264,9 @@ export function AdminShell() {
           <Link to="/admin/events" activeOptions={{ exact: true }}>
             <Item icon="list">{t('admin.events')}</Item>
           </Link>
+          <Link to="/admin/account-security" activeOptions={{ exact: true }}>
+            <Item icon="shield">{t('admin.accounts')}</Item>
+          </Link>
           <h2>{t('admin.nav.settings')}</h2>
           <Link to="/admin/sso" activeOptions={{ exact: true }}>
             <Item icon="signin">{t('admin.sso')}</Item>

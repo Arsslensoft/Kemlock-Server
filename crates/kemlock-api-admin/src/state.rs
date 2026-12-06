@@ -3,9 +3,9 @@
 
 use kemlock_api_kem::{Api, Crypto, Store};
 use kemlock_app::admin::{
-    AccountErasure, AdminError, AdminRepos, AdminSpaces, AdminUsers, Audit, Compliance,
-    CustomFields, EnvSettings, EventLogView, Mailer, Overview, PasskeyStepper, PushRelayControl,
-    Settings, SsoAdmin, StepUp,
+    AccountErasure, AccountReport, AdminError, AdminRepos, AdminSpaces, AdminUsers, Audit,
+    Compliance, CustomFields, EnvSettings, EventLogView, Mailer, Overview, PasskeyStepper,
+    PushRelayControl, Settings, SsoAdmin, StepUp,
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::spaces::SpaceRepo;
@@ -218,6 +218,13 @@ where
         Overview {
             repos: self.rt.repos.clone(),
             mail: self.rt.mail.clone(),
+            clock: self.api.crypto.clone(),
+        }
+    }
+
+    pub(crate) fn accounts(&self) -> AccountReport<R, P> {
+        AccountReport {
+            repos: self.rt.repos.clone(),
             clock: self.api.crypto.clone(),
         }
     }

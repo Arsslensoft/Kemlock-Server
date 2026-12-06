@@ -401,6 +401,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async sealName({ spaceId, keyVersion, kind, id, name }) {
       return (await current()).sealName(spaceId, toKeyVersion(keyVersion), kind, id, name);
     },
+    async sealSpaceReport({ spaceId, keyVersion, text }) {
+      return (await current()).sealSpaceReport(spaceId, toKeyVersion(keyVersion), text);
+    },
+    async openSpaceReport({ spaceId, keyVersion, sealed }) {
+      return (await current()).openSpaceReport(spaceId, toKeyVersion(keyVersion), sealed);
+    },
     async newCollection({ spaceId, collectionId, name }) {
       return parse<SealedCollection>((await current()).newCollection(spaceId, collectionId, name));
     },

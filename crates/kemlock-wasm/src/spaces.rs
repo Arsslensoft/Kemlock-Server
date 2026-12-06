@@ -28,6 +28,15 @@
 //!
 //! So a name opens only under the space, id, kind and key version it was sealed with, and a rename
 //! under the same key version is a fresh nonce, not a new key.
+//!
+//! **Report data.** The one blob a space keeps for its security report (the list of critical sites,
+//! section 13.4 of the reports contract) is sealed the same way, under a child key of its own:
+//!
+//! ```text
+//! report key = HKDF(ikm = space key, salt = absent, info = "kemlock/v1/space-report", L = 32)
+//! sealed     = kem1.seal_item(report key, id = the space's id, revision = the space key version,
+//!                             kind = "space-report", owner = space:<space id>, json = the text's UTF-8)
+//! ```
 
 use std::collections::{HashMap, HashSet};
 
@@ -59,6 +68,15 @@ pub(crate) const NAME_KEY_LABEL: &str = "kemlock/v1/space-name";
 const MAX_SEALED_NAME_LEN: usize = 4096;
 /// What sealing adds to a name: a 12-byte nonce and a 16-byte tag.
 const SEAL_OVERHEAD: usize = 28;
+
+/// The label of the space key's child that seals the space's report data.
+pub(crate) const REPORT_KEY_LABEL: &str = "kemlock/v1/space-report";
+
+/// The `kem1` kind the report data is sealed under.
+const REPORT_KIND: &str = "space-report";
+
+/// The server takes at most 64 KiB of sealed report data.
+const MAX_SEALED_REPORT_LEN: usize = 64 * 1024;
 
 /// What a name names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +144,18 @@ impl SpaceKeys {
     /// has one: the page can't skip the chain by calling the older operations.
     pub(crate) fn require_unchained(&self, space: &[u8; 16]) -> Result<(), Error> {
         if self.chains.contains_key(space) || self.refused.contains(space) {
+            Err(Error::Invalid)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Refuses report data of a space whose chain was refused, or whose chain is held but not
+    /// trusted yet (first contact is not done). Report data is not committed by the chain, so a
+    /// chained space is otherwise as good as any: its keys are held only through the chain.
+    pub(crate) fn require_reportable(&self, space: &[u8; 16]) -> Result<(), Error> {
+        if self.refused.contains(space) || self.chains.get(space).is_some_and(|held| !held.trusted)
+        {
             Err(Error::Invalid)
         } else {
             Ok(())
@@ -352,6 +382,48 @@ pub(crate) fn seal_name_under(
         &Owner::space(*space),
         name.as_bytes(),
     )?)
+}
+
+/// Seals the report data `text` of `space` under `space_key`, the space key of `version`. Refused
+/// when the sealed blob would pass 64 KiB, which the server would refuse.
+pub(crate) fn seal_report_under(
+    space_key: &SecretKey,
+    space: &[u8; 16],
+    version: u32,
+    text: &str,
+) -> Result<Vec<u8>, Error> {
+    if text.len() + SEAL_OVERHEAD > MAX_SEALED_REPORT_LEN {
+        return Err(Error::Invalid);
+    }
+    let key = space_key.child(REPORT_KEY_LABEL)?;
+    Ok(kem1::seal_item(
+        &key,
+        space,
+        u64::from(version),
+        REPORT_KIND,
+        &Owner::space(*space),
+        text.as_bytes(),
+    )?)
+}
+
+/// Opens report data sealed by [`seal_report_under`]. Fails for another space, another key
+/// version or key, and for any changed byte.
+pub(crate) fn open_report_under(
+    space_key: &SecretKey,
+    space: &[u8; 16],
+    version: u32,
+    sealed: &[u8],
+) -> Result<String, Error> {
+    let key = space_key.child(REPORT_KEY_LABEL)?;
+    let plain: Zeroizing<Vec<u8>> = kem1::open_item(
+        &key,
+        space,
+        u64::from(version),
+        REPORT_KIND,
+        &Owner::space(*space),
+        sealed,
+    )?;
+    String::from_utf8(plain.to_vec()).map_err(|_| Error::Invalid)
 }
 
 fn key_from(plain: &[u8]) -> Result<SecretKey, Error> {
@@ -607,6 +679,37 @@ impl Session {
         unlocked.spaces.require_settled_space(space, key_version)?;
         let key = unlocked.spaces.space(space, key_version)?;
         seal_name_under(key, space, key_version, kind, id, name)
+    }
+
+    /// Decrypts a space's report data with the space key of `key_version`, which `openSpace` or
+    /// `newSpace` must have loaded; an unknown version is refused. A space whose chain was refused,
+    /// or is not trusted yet, opens nothing.
+    pub(crate) fn open_space_report(
+        &self,
+        space: &[u8; 16],
+        key_version: u32,
+        sealed: &[u8],
+    ) -> Result<String, Error> {
+        let unlocked = self.unlocked()?;
+        unlocked.spaces.require_reportable(space)?;
+        let key = unlocked.spaces.space(space, key_version)?;
+        open_report_under(key, space, key_version, sealed)
+    }
+
+    /// Encrypts a space's report data under the space key of `key_version`. An unknown version, a
+    /// key opened from an unsigned box (read-only) and a space whose chain is not trusted are
+    /// refused, as is data whose sealed form would pass 64 KiB.
+    pub(crate) fn seal_space_report(
+        &self,
+        space: &[u8; 16],
+        key_version: u32,
+        text: &str,
+    ) -> Result<Vec<u8>, Error> {
+        let unlocked = self.unlocked()?;
+        unlocked.spaces.require_reportable(space)?;
+        unlocked.spaces.require_settled_space(space, key_version)?;
+        let key = unlocked.spaces.space(space, key_version)?;
+        seal_report_under(key, space, key_version, text)
     }
 
     /// Seals an item of a space's collection. The item key is wrapped under the

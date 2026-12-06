@@ -784,12 +784,12 @@ describe('replacing the keys of a space that has a chain', () => {
   const UNLISTED = '50000000-0000-4000-8000-000000000002';
 
   /** A space whose keys wait, with `listed` in its manifest and `others` served beside them. */
-  async function waiting(listed: ServedItemDto[], others: ServedItemDto[] = []) {
-    const run = chainedDeps(MARKED);
+  async function waiting(listed: ServedItemDto[], others: ServedItemDto[] = [], chain: ChainView = MARKED) {
+    const run = chainedDeps(chain);
     const manifest = await manifestOf(listed);
     const spaceDeps: SpaceDeps = { ...run.spaceDeps, acceptedManifest: async () => manifest };
     run.api.sync.mockResolvedValue({ cursor: 'c', more: false, items: [...listed, ...others] });
-    return { ...run, spaceDeps, loaded: detail({ trust: { kind: 'verified', view: MARKED } }) };
+    return { ...run, spaceDeps, loaded: detail({ trust: { kind: 'verified', view: chain } }) };
   }
 
   it('knows when keys wait: the chain says so, not the server’s flags', () => {
@@ -868,6 +868,59 @@ describe('replacing the keys of a space that has a chain', () => {
     expect(api.putBatch).not.toHaveBeenCalled();
     expect(result).toEqual({ rewritten: 1, held: 1 });
     expect(phases).toEqual(expect.arrayContaining(['reading', 'sealing', 'sending']));
+  });
+
+  describe('the critical sites of the space', () => {
+    const TEXT = '{"format":"kemlock-space-report-v1","criticalSites":["bank.example"],"changedAt":1}';
+
+    // The chain says it holds a seal of the space key for this account, which opening the key needs (the plain
+    // fixture lists none, so `openSpaceKeys` would refuse and the seal again would be skipped without a word).
+    const SEALED = chained({
+      ...MARKED,
+      keys: [{ key: 'space', version: 1, marked: true, sealSeq: 0, needsList: false }],
+    });
+
+    async function withReports(failing = false) {
+      const run = await waiting([served(ITEM, INFRA)], [], SEALED);
+      // The blob is sealed under space key version 0, the one the replacement leaves behind; the served space is at 1.
+      const stored = { sealed: encodeB64(await run.crypto.sealSpaceReport({ spaceId: SPACE, keyVersion: 0, text: TEXT })), keyVersion: 0, revision: 4, updatedAt: 1 };
+      const reports = {
+        getReportMeta: vi.fn(async () => {
+          if (failing) throw new Error('offline');
+          return stored;
+        }),
+        putReportMeta: vi.fn(async (_space: string, body: { sealed: string; keyVersion: number; expectedRevision: number }) => ({
+          kind: 'stored' as const,
+          meta: { ...body, revision: body.expectedRevision + 1, updatedAt: 2 },
+        })),
+      };
+      return { ...run, reports, spaceDeps: { ...run.spaceDeps, reports } };
+    }
+
+    it('are sealed again under the new key version once the keys are replaced, over the revision read', async () => {
+      const { spaceDeps, loaded, reports, crypto } = await withReports();
+      await replaceKeys(spaceDeps, loaded);
+      expect(reports.putReportMeta).toHaveBeenCalledTimes(1);
+      const [space, body] = reports.putReportMeta.mock.calls[0] ?? [];
+      expect(space).toBe(SPACE);
+      expect(body).toMatchObject({ keyVersion: 1, expectedRevision: 4 });
+      expect(await crypto.openSpaceReport({ spaceId: SPACE, keyVersion: 1, sealed: decodeB64(body?.sealed ?? '') })).toBe(TEXT);
+    });
+
+    it('never fail the replacement, when they can\'t be read or written', async () => {
+      const read = await withReports(true);
+      await expect(replaceKeys(read.spaceDeps, read.loaded)).resolves.toEqual({ rewritten: 1, held: 0 });
+      const write = await withReports();
+      write.reports.putReportMeta.mockRejectedValue(new Error('403'));
+      await expect(replaceKeys(write.spaceDeps, write.loaded)).resolves.toEqual({ rewritten: 1, held: 0 });
+    });
+
+    it('are left alone by a space whose deps have no report routes', async () => {
+      const { spaceDeps, loaded, reports } = await withReports();
+      const { reports: _routes, ...without } = spaceDeps;
+      await replaceKeys(without, loaded);
+      expect(reports.getReportMeta).not.toHaveBeenCalled();
+    });
   });
 
   it('sends each re-written item signed by its writer, the signature binding its collection', async () => {

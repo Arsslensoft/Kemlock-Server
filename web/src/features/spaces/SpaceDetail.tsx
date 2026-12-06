@@ -185,6 +185,7 @@ export default function SpaceDetail() {
       resealed={resealed}
       cryptoAvailable={spaceDeps.crypto.available}
       onBack={() => void navigate({ to: '/spaces' })}
+      onReport={() => void navigate({ to: '/spaces/$spaceId/report', params: { spaceId } })}
       actions={{
         invite: (input) => worked(() => inviteMember(spaceDeps, spaceId, input, detail)),
         acceptFirstContact: () => {

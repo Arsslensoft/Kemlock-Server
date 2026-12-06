@@ -14,7 +14,7 @@ import { Icon, type IconName } from '@/ui/Icon';
 import '@/styles/item.css';
 import { TRASH_DAYS } from './vault';
 
-export type ItemAction = 'websites' | 'move' | 'copy' | 'server' | 'trash';
+export type ItemAction = 'websites' | 'move' | 'copy' | 'ask' | 'server' | 'trash';
 
 /** What the menu offers besides What the server holds, which is always there. */
 export interface ItemMenuEntries {
@@ -23,6 +23,8 @@ export interface ItemMenuEntries {
   move: boolean;
   /** Not for a passkey or a file, which can't be copied, nor an item that can't be read or is in the Trash. */
   copy: boolean;
+  /** "Ask editors to change the password": a login of a space, for a person who manages it, with no request open. */
+  ask?: boolean;
   trash: boolean;
 }
 
@@ -79,6 +81,7 @@ export function ItemMenu({
           {entries.websites ? item('websites', 'globe', t('sites.open')) : null}
           {entries.move ? item('move', 'building', t('detail.menu.move')) : null}
           {entries.copy ? item('copy', 'copy', t('detail.menu.copy')) : null}
+          {entries.ask ? item('ask', 'key', t('reports.ask.menu')) : null}
           {item('server', 'server', t('item.server.title'))}
           {entries.trash ? <Separator className="im-sep" /> : null}
           {entries.trash ? (
