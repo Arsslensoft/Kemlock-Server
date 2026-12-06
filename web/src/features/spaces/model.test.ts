@@ -784,12 +784,12 @@ describe('replacing the keys of a space that has a chain', () => {
   const UNLISTED = '50000000-0000-4000-8000-000000000002';
 
   /** A space whose keys wait, with `listed` in its manifest and `others` served beside them. */
-  async function waiting(listed: ServedItemDto[], others: ServedItemDto[] = []) {
-    const run = chainedDeps(MARKED);
+  async function waiting(listed: ServedItemDto[], others: ServedItemDto[] = [], chain: ChainView = MARKED) {
+    const run = chainedDeps(chain);
     const manifest = await manifestOf(listed);
     const spaceDeps: SpaceDeps = { ...run.spaceDeps, acceptedManifest: async () => manifest };
     run.api.sync.mockResolvedValue({ cursor: 'c', more: false, items: [...listed, ...others] });
-    return { ...run, spaceDeps, loaded: detail({ trust: { kind: 'verified', view: MARKED } }) };
+    return { ...run, spaceDeps, loaded: detail({ trust: { kind: 'verified', view: chain } }) };
   }
 
   it('knows when keys wait: the chain says so, not the server’s flags', () => {
@@ -873,8 +873,15 @@ describe('replacing the keys of a space that has a chain', () => {
   describe('the critical sites of the space', () => {
     const TEXT = '{"format":"kemlock-space-report-v1","criticalSites":["bank.example"],"changedAt":1}';
 
+    // The chain says it holds a seal of the space key for this account, which opening the key needs (the plain
+    // fixture lists none, so `openSpaceKeys` would refuse and the seal again would be skipped without a word).
+    const SEALED = chained({
+      ...MARKED,
+      keys: [{ key: 'space', version: 1, marked: true, sealSeq: 0, needsList: false }],
+    });
+
     async function withReports(failing = false) {
-      const run = await waiting([served(ITEM, INFRA)]);
+      const run = await waiting([served(ITEM, INFRA)], [], SEALED);
       // The blob is sealed under space key version 0, the one the replacement leaves behind; the served space is at 1.
       const stored = { sealed: encodeB64(await run.crypto.sealSpaceReport({ spaceId: SPACE, keyVersion: 0, text: TEXT })), keyVersion: 0, revision: 4, updatedAt: 1 };
       const reports = {
