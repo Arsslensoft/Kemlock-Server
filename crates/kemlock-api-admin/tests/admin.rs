@@ -232,8 +232,12 @@ async fn an_admin_without_a_step_up_token_can_read_but_not_write() {
         let reply = root.send(method, &path, body, Some("not-a-token")).await;
         assert_eq!(slug(&reply), "step-up-required", "{method} {path}");
     }
+    // Viewing the account report is recorded on purpose; nothing else is
     assert!(
-        rig.admin.actions().is_empty(),
+        rig.admin
+            .actions()
+            .iter()
+            .all(|action| action == "admin.reports.accounts.view"),
         "no refused write was recorded"
     );
 }
@@ -1561,7 +1565,11 @@ async fn the_stale_threshold_is_the_callers_and_kept_between_one_day_and_ten_yea
     let ninety = report(&root, &at("99")).await;
     assert_eq!(emails(&ninety), ["cara@kemlock.test"]);
     assert_eq!(ninety["staleDays"], 99);
-    assert_eq!(report(&root, &at("100")).await["total"], 0, "exactly 100 days isn't past it");
+    assert_eq!(
+        report(&root, &at("100")).await["total"],
+        0,
+        "exactly 100 days isn't past it"
+    );
     // Zero is one day, and nobody but cara has been quiet for a day.
     let zero = report(&root, &at("0")).await;
     assert_eq!(zero["staleDays"], 1);
@@ -1575,9 +1583,10 @@ async fn the_stale_threshold_is_the_callers_and_kept_between_one_day_and_ten_yea
         .expect("ada")
         .id;
     age_device(&rig, ada, 200).await;
+    // cara's device is 100 days quiet, so at 150 only ada is stale
     assert_eq!(
         emails(&report(&root, &at("150")).await),
-        ["ada@kemlock.test", "cara@kemlock.test"]
+        ["ada@kemlock.test"]
     );
     assert_eq!(emails(&report(&root, &at("250")).await), Vec::<&str>::new());
 }
@@ -1692,7 +1701,11 @@ async fn the_account_csv_needs_a_step_up_is_not_cached_and_is_recorded() {
     assert!(lines[1].contains(",false,false,false,1,"), "{}", lines[1]);
     assert!(lines[3].contains(",cara@kemlock.test,"));
     assert!(lines[3].contains(",false,true,true,1,"), "{}", lines[3]);
-    assert!(lines[3].ends_with(",true,false"), "stale, not disabled: {}", lines[3]);
+    assert!(
+        lines[3].ends_with(",true,false"),
+        "stale, not disabled: {}",
+        lines[3]
+    );
     assert!(
         rig.admin
             .actions()
