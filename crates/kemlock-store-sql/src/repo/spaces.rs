@@ -699,13 +699,7 @@ pub(super) async fn apply_in(
                 item_collections::Column::ItemId,
             )))
             .from(item_collections::Entity)
-            .and_where(
-                Expr::col((
-                    item_collections::Entity,
-                    item_collections::Column::CollectionId,
-                ))
-                .eq(collection.0),
-            )
+            .and_where(item_collections::Column::CollectionId.eq(collection.0))
             .take();
         cp_requests::Entity::delete_many()
             .filter(cp_requests::Column::SpaceId.eq(space))
