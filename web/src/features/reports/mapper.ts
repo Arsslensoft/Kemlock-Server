@@ -2,11 +2,11 @@
 // The registrable domains come from the web vault's own site matcher (lib/psl.ts), the same one the
 // duplicate finder and the website hints use. A login whose password a space rule hides from this
 // person is passed without it (`password: null`, `hiddenPassword: true`).
-import { hostOfWebsite, isIpAddress, registrableDomain } from '@/lib/psl';
 import { linksOf } from '@/features/vault/links';
 import { type VaultItem, isTrashed, itemName, loginOf } from '@/features/vault/vault';
 import { type WebsiteRule, matchNumber, readWebsites } from '@/features/vault/websites';
 import { effectiveHealthIgnore, mergeHealthIgnore } from './healthIgnore';
+import { normaliseWebsite, registrable } from './sites';
 import type { HealthIgnore, ReportData, ReportInput, ReportLogin, ReportPasskey } from './types';
 
 /** Epoch ms of a stored time: a number, or the ISO string older web saves wrote. */
@@ -19,17 +19,19 @@ function epoch(value: unknown): number | null {
   return null;
 }
 
-/** The registrable domains of a login's sites: a regular expression or Never rule gives none; nor does an IP address. */
+/**
+ * The registrable domains of a login's sites, sorted by UTF-16 code unit and each once, as core's
+ * `SiteMatcher.domainsOf` has them: a regular expression or Never rule gives none, an IPv4 address is
+ * its own domain, and a host of one label (or an IPv6 literal) is no site.
+ */
 export function domainsOf(rules: readonly WebsiteRule[]): string[] {
   const out = new Set<string>();
   for (const rule of rules) {
     if (rule.match === 'regex' || rule.match === 'never') continue;
-    const host = hostOfWebsite(rule.uri);
-    if (host === '' || isIpAddress(host)) continue;
-    const domain = registrableDomain(host);
-    if (domain !== '' && domain.includes('.')) out.add(domain);
+    const host = normaliseWebsite(rule.uri);
+    if (host !== null) out.add(registrable(host));
   }
-  return [...out];
+  return [...out].sort();
 }
 
 export interface BuildOptions {
@@ -56,8 +58,7 @@ export function passkeysOf(items: readonly VaultItem[]): ReportPasskey[] {
     const raw = item.data?.['rpId'];
     const rpId = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
     if (rpId === '') continue;
-    const domain = isIpAddress(rpId) ? '' : registrableDomain(rpId);
-    out.push({ id: item.id, rpId, domains: domain === '' ? [] : [domain] });
+    out.push({ id: item.id, rpId, domains: [registrable(rpId)] });
   }
   return out;
 }

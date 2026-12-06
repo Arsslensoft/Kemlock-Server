@@ -17,7 +17,30 @@ describe('domainsOf', () => {
         { uri: 'http://192.168.1.5', match: 'default' },
         { uri: 'localhost', match: 'default' },
       ]),
-    ).toEqual(['example.com', 'example.co.uk']);
+    ).toEqual(['192.168.1.5', 'example.co.uk', 'example.com']);
+  });
+
+  it('sorts the domains by UTF-16 code unit whatever order the sites are in', () => {
+    const sites = ['https://zeta.org', 'https://Alpha.org', 'https://beta.org', 'https://a-b.org', 'https://a.b.org'];
+    expect(domainsOf(sites.map((uri) => ({ uri, match: 'default' as const })))).toEqual([
+      'a-b.org',
+      'alpha.org',
+      'b.org',
+      'beta.org',
+      'zeta.org',
+    ]);
+  });
+
+  it('keeps an IPv4 address as its own domain and leaves out a lone label and an IPv6 literal', () => {
+    const rules = ['http://10.0.0.7:8080/x', 'intranet', 'http://[::1]:3000', 'https://nas.local'].map((uri) => ({
+      uri,
+      match: 'default' as const,
+    }));
+    expect(domainsOf(rules)).toEqual(['10.0.0.7', 'nas.local']);
+  });
+
+  it('leaves a government host whole, as core does', () => {
+    expect(domainsOf([{ uri: 'https://login.service.gov.uk', match: 'default' }])).toEqual(['login.service.gov.uk']);
   });
 });
 
