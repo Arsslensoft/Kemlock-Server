@@ -3,7 +3,8 @@
 The security reports (weak, reused and exposed passwords, breached sites, sites that offer two-factor
 authentication or passkeys, and so on) run **on the device**, over the unlocked vault. The server never
 sees vault content, a password, a domain or a finding. It does three things for them, under
-`/kem/v1/reports`, all behind the usual sign-in and all `Cache-Control: no-store`.
+`/kem/v1/reports`, all behind the usual sign-in and all `Cache-Control: no-store`. For spaces and
+admins it also keeps a few things of its own: see "Space reports" below.
 
 The contract is kemlock-core's `docs/security-reports.md`, section 9.
 
@@ -91,6 +92,119 @@ The response carries an `ETag` (and answers `304` to `If-None-Match`) and `X-Kem
 
 Attribution, shown by clients under the reports: "Breach data: Have I Been Pwned (CC BY 4.0)" and
 "Data sourced from 2FA Directory by 2factorauth".
+
+## Space reports
+
+The space report, "the same reports for the people who manage a space", runs on clients over the
+space's items, like the personal ones. The server keeps three things for it, none of which it can
+read, and is told nothing of any item: the sealed list of the space's critical sites, the requests
+that ask the editors of an item to change its password, and (in the admin console) a report of the
+accounts that lack two-step sign-in or a Recovery Kit. The first two are in `/kem/v1`, behind the
+usual sign-in; times are Unix seconds, ids are UUIDs, binary values are unpadded base64url.
+
+Who is "a space manager": an Owner or Admin of the space, or, for the items of one collection, a
+member with `manage` on it. The server has no other manager role.
+
+### Change-password requests
+
+A manager asks the editors of one item to change its password. The server keeps one row per live
+request, `{id, space, item, requestedBy, requestedAt}`, and nothing else: not why, not the item's
+name. It is gone when someone clears it; it never expires.
+
+| Route | Who | Answer |
+|---|---|---|
+| `POST /kem/v1/spaces/{id}/items/{item}/change-password-request` | an Owner or Admin of the space, or a member with `manage` on the item's collection | `201` with the request when it is new, `200` with the one that stands when the item had one |
+| `DELETE /kem/v1/spaces/{id}/items/{item}/change-password-request` | those who may `POST`, and members with `edit` on the item's collection | `204`, whether or not there was a request |
+| `GET /kem/v1/spaces/{id}/change-password-requests` | any confirmed member | `200 {"requests": [{"itemId", "requestedAt", "requestedBy"}]}`, oldest first |
+
+Neither write takes a body. A request is `{"itemId", "requestedAt", "requestedBy"}`.
+
+- **The list** gives a member the requests on items of the collections they hold (any grant). An
+  Owner or Admin sees every request of the space, because they may make and clear any. A request
+  whose item was deleted, or isn't in the space any more, is left out.
+- **The item** must be a live item of that space, in one of its collections (the server knows an
+  item's collection, as `put_item` does). An item of another space, a deleted one and one that isn't
+  there are all `404`, the same as someone who isn't a confirmed member of the space. `403` is a
+  member who may neither ask nor clear, `400` an id that isn't a UUID.
+- **A second `POST` keeps the first**: the same `requestedAt` and `requestedBy` come back, nobody is
+  nudged again and no event is written, whoever asks. After a `DELETE` a new `POST` makes a new one.
+- **The notice** is the content-free "sync now" push and socket message a sync gets, sent once, when
+  a request is made, to each confirmed member with `edit` on the item's collection other than the
+  asker. It carries no title, no reason and no item name, and it names no request: a client that
+  gets one reads `GET .../change-password-requests` (it should do so after every sync of a space it
+  manages or edits anyway), and shows a banner on the item while the request is there.
+- **Clearing**: when an editor changes the password their client sends `DELETE`. The server does not
+  compare times: `passwordChangedAt` is the client's clock and `requestedAt` the server's. A client
+  that sees `passwordChangedAt` after `requestedAt` for an item with a request may send the `DELETE`
+  itself, as a fallback for a delete a client missed.
+- **Limits**: 120 writes (`POST` and `DELETE` together) an hour per account, then `429` with
+  `Retry-After`.
+- **Replicated spaces**: both writes are home-only, as members, grants and policies are. A replica
+  answers `409` with the home's address in the problem and in `X-Kemlock-Home`. The requests are
+  kept at the home and not copied to replicas, so a client reads them from the home too.
+- **Events**: `space.change-password-request` when one is made, `space.change-password-clear` when
+  a request is removed, each with the account and the target `<space id>/<item id>`; nothing else.
+
+The table `change_password_requests` is in backups, goes with a deleted space, and the requests an
+erased account made go with the account.
+
+### The space's sealed report data
+
+Spaces have no sealed slot for it: the only sealed field of a space is its name, and an item needs
+a collection its writer has `edit` on, which an Owner or Admin need not have. So the server keeps one
+opaque blob per space, `space_report_meta`, for the settings of the space report (the list of
+critical sites). A client seals it under the space key; the server never opens it.
+
+| Route | Who | Answer |
+|---|---|---|
+| `GET /kem/v1/spaces/{id}/report-meta` | any confirmed member | `200 {"sealed", "keyVersion", "revision", "updatedAt"}`; a space with none reads `{"revision": 0}` with the other three `null` |
+| `PUT /kem/v1/spaces/{id}/report-meta` | an Owner or Admin | `200`, the same shape, as a new revision |
+
+`PUT` takes `{"sealed", "keyVersion", "expectedRevision"}` and refuses unknown fields. `sealed` is
+unpadded base64url of 1 byte to 64 KiB; `keyVersion` is the version of the space key it is sealed
+under and must be the space's current one; `expectedRevision` is `0` for the first write and else the
+`revision` last read. The refusals: `400` (not base64url, empty, over 64 KiB, an unknown field),
+`403` (not an Owner or Admin), `404` (not a confirmed member), `409 stale-revision` with
+`currentRevision`, `409 stale-key-version` with `currentKeyVersion`, `409 home-only` in a replicated
+space (writes are the home's), `423 space-keys-pending` while the space waits for new keys. After a
+key replacement a client reads the blob, opens it with the old key, and writes it again under the new
+one. A write is the event `space.report-meta.put` with the space as target. It counts against the
+same 120 an hour as the requests. The blob is in backups and goes with a deleted space.
+
+### The admin account report
+
+For the server's admins, in the console's API (`/admin/v1`, documented in its own OpenAPI document),
+from metadata the server already holds:
+
+| Route | Step-up | Answer |
+|---|---|---|
+| `GET /admin/v1/reports/accounts` | no | `200`, a page of accounts, `Cache-Control: no-store` |
+| `GET /admin/v1/reports/accounts.csv` | yes (`Step-Up-Token`) | the same accounts as CSV, `Cache-Control: no-store` |
+
+Query: `missing` (repeat it), `staleDays`, and for the page `limit` (at most 200, default 50) and
+`offset`. `missing` is `twoStep` (no second-step method and no passkey), `recoveryKit` or `stale`
+(some device with no activity for `staleDays` days); an account is listed when it lacks **any** of
+the named things, and every account is when none is named. `staleDays` defaults to 90 and is kept
+between 1 and 3650. A value that isn't one of these is `400`; other keys are ignored.
+
+The page is `{"accounts": [...], "total", "summary", "staleDays"}`, accounts in email order. An
+account is `{"userId", "email", "createdAt", "disabled", "twoStep", "securityKey", "recoveryKit",
+"devices", "lastDeviceActivity", "staleDevice"}` (`twoStep` is a confirmed second-step method,
+`securityKey` at least one passkey, `lastDeviceActivity` is `null` with no device). `total` counts the
+accounts that match, and `summary` is `{"accounts", "missingTwoStep", "missingRecoveryKit", "stale"}`
+over all accounts, whatever the filter.
+
+The CSV has the columns `user_id, email, created_at, two_step, security_key, recovery_kit, devices,
+last_device_activity, stale_device, disabled` (times in RFC 3339, flags `true` or `false`), at most
+100,000 rows (`X-Export-Truncated: true` when cut). A cell that starts with `=`, `+`, `-`, `@`, a tab
+or a return gets a `'` in front, inside quotes, and a cell with a comma, a quote or a line break is
+quoted, so opening the file runs nothing.
+
+Viewing the page is the event `admin.reports.accounts.view`; the export is `admin.reports.accounts.
+export`, and is mailed to the other admins like the event log's export. Neither carries any account.
+
+"Accounts whose email was never verified" is not in the report: the server keeps no verification
+state for an account's email (only SSO domains have a `verified_at`), so there is nothing to report.
 
 ## Settings
 
