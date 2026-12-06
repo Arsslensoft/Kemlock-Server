@@ -79,3 +79,101 @@ impl ChangePasswordRepo for SqlStore {
         Ok(removed.rows_affected > 0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kemlock_domain::UserId;
+    use time::OffsetDateTime;
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    const AT: OffsetDateTime = datetime!(2026-12-05 10:00:00 UTC);
+
+    async fn store() -> SqlStore {
+        SqlStore::connect("sqlite::memory:")
+            .await
+            .expect("an in-memory store")
+    }
+
+    fn request(
+        space: SpaceId,
+        item: ItemId,
+        by: UserId,
+        at: OffsetDateTime,
+    ) -> ChangePasswordRequest {
+        ChangePasswordRequest {
+            id: Uuid::new_v4(),
+            space,
+            item,
+            requested_by: by,
+            requested_at: at,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_request_of_an_item_stands() {
+        let store = store().await;
+        let (space, item) = (SpaceId::random(), ItemId::random());
+        let first = request(space, item, UserId::random(), AT);
+        let (stored, created) = store.put_request(first.clone()).await.expect("a request");
+        assert!(created);
+        assert_eq!(stored, first);
+
+        let second = request(space, item, UserId::random(), AT + time::Duration::hours(1));
+        let (stored, created) = store.put_request(second).await.expect("a second ask");
+        assert!(!created);
+        assert_eq!(stored, first, "the first one is kept");
+        assert_eq!(store.requests_of(space).await.expect("a list").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn requests_are_listed_by_space_oldest_first_and_deleted_one_at_a_time() {
+        let store = store().await;
+        let space = SpaceId::random();
+        let (old, new, elsewhere) = (ItemId::random(), ItemId::random(), ItemId::random());
+        let by = UserId::random();
+        for (item, at) in [(new, AT + time::Duration::hours(1)), (old, AT)] {
+            store
+                .put_request(request(space, item, by, at))
+                .await
+                .expect("a request");
+        }
+        store
+            .put_request(request(SpaceId::random(), elsewhere, by, AT))
+            .await
+            .expect("a request in another space");
+        let items: Vec<ItemId> = store
+            .requests_of(space)
+            .await
+            .expect("a list")
+            .into_iter()
+            .map(|r| r.item)
+            .collect();
+        assert_eq!(items, vec![old, new]);
+
+        assert!(store.delete_request(space, old).await.expect("a delete"));
+        assert!(!store.delete_request(space, old).await.expect("a repeat"));
+        assert_eq!(store.requests_of(space).await.expect("a list").len(), 1);
+        // The same item in another space is another request.
+        assert!(
+            !store
+                .delete_request(SpaceId::random(), new)
+                .await
+                .expect("a delete")
+        );
+        assert_eq!(store.requests_of(space).await.expect("a list").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_request_keeps_its_time_to_the_second() {
+        let store = store().await;
+        let (space, item) = (SpaceId::random(), ItemId::random());
+        store
+            .put_request(request(space, item, UserId::random(), AT))
+            .await
+            .expect("a request");
+        let found = store.requests_of(space).await.expect("a list");
+        assert_eq!(found[0].requested_at, AT);
+    }
+}
