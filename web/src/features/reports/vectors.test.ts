@@ -50,11 +50,14 @@ function expectClose(actual: unknown, expected: unknown, path: string): void {
 const SHA256: Record<string, string> = {
   'compromised_site.json': 'b596e953af0d31f4c9c75b9c83b2089f7b403a901ded49ec5f6259513540ebe1',
   'dismissals.json': 'ea29ae19b5f1d985e7cd76e82387d0c9f4bd4c3269819c4b058931c3eabadd87',
+  'dismissals_local.json': '7ffff64a8cc2bcabfe09f838993fb9ce8e668bd6d6cc42d89c8b35e0eadb700f',
   'exposed_reused.json': '355864d3ce2f5debdc1a7280dcd0b36986c60253fff01e94d9a223002afeab19',
   'mixed.json': '6972cb429e699a7c3f846f5b45decd6910fd85b9f610729356ddb985bbe98c51',
   'no_two_step.json': '04ec243bf64e4f423239ddbbe2d4a51b3b48c1cb4e366c4449e9b3e9f82f332b',
   'unsecured.json': '0f0eb5b7df68f10f7366a4cbe4fc7e9f370cdb4933f768e8afa4d94e64e60fb7',
+  'unsecured_edge.json': 'a7e50974bd66940ca3f298077bd12382d2342ee41796d807dd4c0c1e92e2dc3f',
   'weak.json': '923ae06e6badbe8b2da65616bd643c686cd7dc2e81aaceb5894790e2f71e3c82',
+  'weak_domain_order.json': '04599d02d15d204d58a3a72e19303b8adabc96e62ec45f431ff2f6e1f0598054',
 };
 
 describe('engine vectors of kemlock-core (phase 1)', () => {

@@ -9,6 +9,7 @@ constants in `strength/estimator.test.ts` and `data.test.ts`.
 | --- | --- |
 | `strength/strength_data.json` | `data/reports/strength_data.json` |
 | `fixtures/strength.json` | `test/vectors/reports/strength.json` |
+| `fixtures/strength_case.json` | `test/vectors/reports/strength_case.json` |
 | `data/breaches.json`, `data/two_factor.json`, `data/passkeys.json` | `data/reports/breaches.json`, `two_factor.json`, `passkeys.json` |
 | `vectors/phase1/*.json` | `test/vectors/reports/phase1/*.json` |
 
