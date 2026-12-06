@@ -12,6 +12,7 @@
 use crate::error::AppError;
 use crate::notices::BoxFuture;
 use crate::ports::StoreError;
+use crate::second_step_guard::Reservation;
 use kemlock_crypto::hash;
 use kemlock_domain::{Email, UserId};
 use std::fmt;
@@ -23,8 +24,17 @@ use time::OffsetDateTime;
 pub const ACCOUNT_LOOKUPS_PER_DAY: u32 = 20;
 
 /// How many lookups the whole server sends to Have I Been Pwned in a minute: the lowest tier of its
-/// keys allows 10, so no number of accounts can drive the operator's key over it.
+/// keys allows 10, so no number of accounts can drive the operator's key over it. Counted in the
+/// memory of each replica, so a deployment of several replicas allows this many from each; the
+/// operator's key limit is theirs to keep in view then.
 pub const SERVER_LOOKUPS_PER_MINUTE: u32 = 10;
+
+/// How many mails that prove an account's email one account may ask for in a day. Each goes to a
+/// mailbox, so the cap bounds what a session can make the server send.
+pub const ACCOUNT_PROOF_MAILS_PER_DAY: u32 = 10;
+
+/// The length of the window of an account's daily counts, in seconds.
+pub const DAILY_WINDOW_SECS: i64 = 86_400;
 
 /// What an admin set for the reports (the `reports` group of the settings).
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -178,6 +188,92 @@ pub trait EmailProofRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
+/// What an account's daily count is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DailyCount {
+    /// Breached-account lookups ([`ACCOUNT_LOOKUPS_PER_DAY`]).
+    BreachLookup,
+    /// Mails that prove the account's email ([`ACCOUNT_PROOF_MAILS_PER_DAY`]).
+    ProofMail,
+}
+
+impl DailyCount {
+    /// The number a store keeps it under. Never changes.
+    pub fn code(self) -> i16 {
+        match self {
+            DailyCount::BreachLookup => 1,
+            DailyCount::ProofMail => 2,
+        }
+    }
+}
+
+/// What is kept of one daily count: when its window began, and what was used in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Quota {
+    /// When the window began (Unix seconds); it ends `window_secs` later.
+    pub window_start: i64,
+    /// How many were used in the window.
+    pub count: i64,
+}
+
+impl Quota {
+    /// Uses one at `now` under `limit` per `window_secs`: the state after it, and whether it may
+    /// go on. A window starts with the first use after the last one ended. A refused use is not
+    /// counted; it answers how many seconds until the window ends.
+    pub fn reserve(self, now: i64, limit: u32, window_secs: i64) -> (Quota, Reservation) {
+        let mut next = self;
+        if now.saturating_sub(next.window_start) >= window_secs || now < next.window_start {
+            next = Quota {
+                window_start: now,
+                count: 0,
+            };
+        }
+        if next.count >= i64::from(limit) {
+            let wait = next.window_start.saturating_add(window_secs) - now;
+            let wait = u64::try_from(wait).unwrap_or(1).max(1);
+            return (next, Reservation::Wait(wait));
+        }
+        next.count += 1;
+        (next, Reservation::Granted)
+    }
+
+    /// Gives one use back, if the window it was counted in is still the current one.
+    pub fn refund(self, now: i64, window_secs: i64) -> Quota {
+        let current = now >= self.window_start && now - self.window_start < window_secs;
+        if current && self.count > 0 {
+            Quota {
+                count: self.count - 1,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
+/// Where the accounts' daily counts are kept: in the store, so a restart or another replica
+/// doesn't give an account a fresh day.
+pub trait ReportQuotas: Send + Sync {
+    /// Uses one of the account's `what` for the day, atomically ([`Quota::reserve`] on the stored
+    /// state). A store that can't settle it under contention refuses it with a short wait, never
+    /// grants it.
+    fn reserve_daily(
+        &self,
+        user: UserId,
+        what: DailyCount,
+        now: i64,
+        limit: u32,
+    ) -> impl Future<Output = Result<Reservation, StoreError>> + Send;
+
+    /// Gives back one use that did nothing (the server refused it, or the lookup couldn't be made).
+    fn refund_daily(
+        &self,
+        user: UserId,
+        what: DailyCount,
+        now: i64,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+
 /// The keyed hash of `email` that is stored in place of it. `key` is a secret of the server; the
 /// address is compared trimmed and lower-cased, as [`clean_email`] gives it.
 pub fn email_mac(key: &[u8], email: &str) -> [u8; 32] {
@@ -266,6 +362,49 @@ mod tests {
                 .windows(15)
                 .any(|w| w == b"ada@example.org"),
             "the address isn't in the stored value"
+        );
+    }
+
+    #[test]
+    fn a_daily_count_refuses_past_its_limit_until_the_window_ends() {
+        let day = DAILY_WINDOW_SECS;
+        let mut quota = Quota::default();
+        for _ in 0..3 {
+            let (next, answer) = quota.reserve(1_000, 3, day);
+            assert_eq!(answer, Reservation::Granted);
+            quota = next;
+        }
+        let (kept, answer) = quota.reserve(1_500, 3, day);
+        assert_eq!(answer, Reservation::Wait(u64::try_from(day - 500).unwrap()));
+        assert_eq!(kept.count, 3, "a refused use is not counted");
+        let (fresh, answer) = quota.reserve(1_000 + day, 3, day);
+        assert_eq!(answer, Reservation::Granted, "the window ended");
+        assert_eq!(
+            fresh,
+            Quota {
+                window_start: 1_000 + day,
+                count: 1
+            }
+        );
+    }
+
+    #[test]
+    fn a_refund_gives_back_a_use_of_the_current_window_only() {
+        let day = DAILY_WINDOW_SECS;
+        let used = Quota {
+            window_start: 1_000,
+            count: 2,
+        };
+        assert_eq!(used.refund(1_100, day).count, 1);
+        assert_eq!(
+            used.refund(1_000 + day, day),
+            used,
+            "the use was counted in a window that has ended"
+        );
+        assert_eq!(
+            Quota::default().refund(1_100, day).count,
+            0,
+            "never below none"
         );
     }
 

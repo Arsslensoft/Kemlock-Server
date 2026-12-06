@@ -34,8 +34,8 @@ use crate::tables::sync_horizon;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
 use crate::tables::{dedup_owners, item_tags};
 use crate::tables::{
-    refresh_tokens, report_email_proofs, second_step_attempts, step_up_attempts, two_factor,
-    two_factor_recovery, users,
+    refresh_tokens, report_email_proofs, report_quotas, second_step_attempts, step_up_attempts,
+    two_factor, two_factor_recovery, users,
 };
 use kemlock_app::ports::{DeviceRepo, Event, ItemStore, StoreError, TwoFactorRepo};
 use kemlock_app::privacy::{
@@ -696,6 +696,11 @@ async fn erase_in(
         .store()?;
     report_email_proofs::Entity::delete_many()
         .filter(report_email_proofs::Column::UserId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?;
+    report_quotas::Entity::delete_many()
+        .filter(report_quotas::Column::UserId.eq(uid))
         .exec(txn)
         .await
         .store()?;

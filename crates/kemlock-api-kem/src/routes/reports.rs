@@ -36,12 +36,14 @@ use kemlock_app::notices::Notices;
 use kemlock_app::passkeys::ChallengeRepo;
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::reports::{
-    BreachLookup, EmailProofRepo, ListBody, LookupError, ReportList, ReportLists, ReportsConfig,
-    clean_email, email_mac, proof_matches, same_address,
+    ACCOUNT_LOOKUPS_PER_DAY, BreachLookup, DailyCount, EmailProofRepo, ListBody, LookupError,
+    ReportList, ReportLists, ReportQuotas, ReportsConfig, clean_email, email_mac, proof_matches,
+    same_address,
 };
+use kemlock_app::second_step_guard::Reservation;
 use kemlock_app::two_step::{ProtectedError, TwoStep, TwoStepSettings};
 use kemlock_crypto::hash;
-use kemlock_domain::User;
+use kemlock_domain::{User, UserId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -49,8 +51,8 @@ use utoipa::{OpenApi, ToSchema};
 
 /// What the report routes need beyond the rest of the API.
 pub struct ReportsRuntime<R> {
-    /// Where the proofs of an account's email are kept, and where the code that proves one waits.
-    /// `SqlStore` is both.
+    /// Where the proofs of an account's email are kept, where the code that proves one waits, and
+    /// where the account's daily counts are kept. `SqlStore` is all three.
     pub repo: R,
     /// Sends the code that proves an email, and says whether this server can mail at all, asked
     /// at each use.
@@ -296,6 +298,38 @@ where
     )
 }
 
+/// Uses one of the account's daily `what`, counted in the store so every replica and every restart
+/// sees the same day. A 429 with the seconds left in the window when it is spent.
+async fn spend_daily<R: ReportQuotas>(
+    repo: &R,
+    user: UserId,
+    what: DailyCount,
+    now: i64,
+    limit: u32,
+) -> Result<(), Problem> {
+    match repo
+        .reserve_daily(user, what, now, limit)
+        .await
+        .map_err(AppError::from)?
+    {
+        Reservation::Granted => Ok(()),
+        Reservation::Wait(wait) => Err(rate_limited(wait)),
+    }
+}
+
+/// Gives back a daily use that did nothing. A failure is logged, not raised: the answer it follows
+/// is already settled.
+async fn refund_daily<R: ReportQuotas>(
+    repo: &R,
+    user: UserId,
+    what: DailyCount,
+    now: i64,
+) {
+    if let Err(error) = repo.refund_daily(user, what, now).await {
+        tracing::warn!(%error, "couldn't give back an account's daily try");
+    }
+}
+
 // ---- handlers ----
 
 /// `GET /kem/v1/reports/config`.
@@ -308,7 +342,7 @@ where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: EmailProofRepo + ChallengeRepo + Clone + 'static,
+    R: EmailProofRepo + ReportQuotas + ChallengeRepo + Clone + 'static,
 {
     limit_read(&api, &authed, "reports-config")?;
     let settings = runtime.config.current().await?;
@@ -338,7 +372,7 @@ where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: EmailProofRepo + ChallengeRepo + Clone + 'static,
+    R: EmailProofRepo + ReportQuotas + ChallengeRepo + Clone + 'static,
 {
     let now = api.now();
     guard(&api.limits.proof, &ip_key(authed.ip), now)?;
@@ -360,14 +394,18 @@ where
     if own && mail_ready(&runtime) && !proven(&api, &runtime, &user).await? {
         return Err(proof_required());
     }
-    // The account's day, then the server's minute; a try the server refuses is given back.
-    let account_key = format!("reports-breach:{}", authed.actor.user);
-    api.limits
-        .breach_account
-        .check(&account_key, now)
-        .map_err(rate_limited)?;
+    // The account's day (in the store), then the server's minute (in this replica's memory); a try
+    // that goes nowhere is given back.
+    spend_daily(
+        &runtime.repo,
+        user.id,
+        DailyCount::BreachLookup,
+        now,
+        ACCOUNT_LOOKUPS_PER_DAY,
+    )
+    .await?;
     if let Err(wait) = api.limits.breach_server.check("reports-breach:server", now) {
-        api.limits.breach_account.refund(&account_key, now);
+        refund_daily(&runtime.repo, user.id, DailyCount::BreachLookup, now).await;
         return Err(rate_limited(wait));
     }
     let key = settings.hibp_key.as_deref().unwrap_or_default();
@@ -405,7 +443,7 @@ where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: EmailProofRepo + ChallengeRepo + Clone + 'static,
+    R: EmailProofRepo + ReportQuotas + ChallengeRepo + Clone + 'static,
 {
     let now = api.now();
     // The limits the other mailed proofs pass: per address and per account, and a code at most
@@ -439,7 +477,7 @@ where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: EmailProofRepo + ChallengeRepo + Clone + 'static,
+    R: EmailProofRepo + ReportQuotas + ChallengeRepo + Clone + 'static,
 {
     let now = api.now();
     guard(&api.limits.sign_in, &ip_key(authed.ip), now)?;
@@ -511,7 +549,7 @@ where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: EmailProofRepo + ChallengeRepo + Clone + 'static,
+    R: EmailProofRepo + ReportQuotas + ChallengeRepo + Clone + 'static,
 {
     limit_read(&api, &authed, "reports-data")?;
     let list = ReportList::from_path(&list).ok_or_else(Problem::not_found)?;
@@ -539,7 +577,7 @@ where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: EmailProofRepo + ChallengeRepo + Clone + 'static,
+    R: EmailProofRepo + ReportQuotas + ChallengeRepo + Clone + 'static,
 {
     Router::new()
         .route("/kem/v1/reports/config", get(handle_config::<S, P, K, R>))

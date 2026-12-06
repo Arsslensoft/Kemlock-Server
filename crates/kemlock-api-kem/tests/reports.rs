@@ -16,9 +16,11 @@ use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::passkeys::{ChallengeKind, ChallengeRepo};
 use kemlock_app::ports::StoreError;
 use kemlock_app::reports::{
-    Breach, BreachLookup, EmailProofRecord, EmailProofRepo, ListBody, LookupError, ReportList,
-    ReportLists, ReportsConfig, ReportsSettings,
+    ACCOUNT_LOOKUPS_PER_DAY, Breach, BreachLookup, DAILY_WINDOW_SECS, DailyCount, EmailProofRecord,
+    EmailProofRepo, ListBody, LookupError, Quota, ReportList, ReportLists, ReportQuotas,
+    ReportsConfig, ReportsSettings,
 };
+use kemlock_app::second_step_guard::Reservation;
 use kemlock_app::two_step::TwoStepSettings;
 use kemlock_domain::{Email, UserId};
 use passkey_fakes::FakePasskeys;
@@ -76,11 +78,66 @@ impl Mailbox {
     }
 }
 
-/// The challenge store of the passkey fakes, and the stored proofs in a map.
+/// The challenge store of the passkey fakes, the stored proofs and the daily counts in maps.
 #[derive(Clone, Default)]
 struct Repos {
     challenges: FakePasskeys,
     proofs: Arc<Mutex<HashMap<UserId, EmailProofRecord>>>,
+    quotas: Arc<Mutex<HashMap<(UserId, i16), Quota>>>,
+}
+
+impl Repos {
+    /// What the account has used of a daily count.
+    fn used(&self, user: UserId, what: DailyCount) -> i64 {
+        self.quotas
+            .lock()
+            .expect("the lock")
+            .get(&(user, what.code()))
+            .map_or(0, |quota| quota.count)
+    }
+
+    /// Makes the account's count `used`, as the store would hold it after that many uses.
+    fn set_used(&self, user: UserId, what: DailyCount, window_start: i64, used: i64) {
+        self.quotas.lock().expect("the lock").insert(
+            (user, what.code()),
+            Quota {
+                window_start,
+                count: used,
+            },
+        );
+    }
+}
+
+impl ReportQuotas for Repos {
+    async fn reserve_daily(
+        &self,
+        user: UserId,
+        what: DailyCount,
+        now: i64,
+        limit: u32,
+    ) -> Result<Reservation, StoreError> {
+        let mut quotas = self.quotas.lock().expect("the lock");
+        let before = quotas
+            .get(&(user, what.code()))
+            .copied()
+            .unwrap_or_default();
+        let (after, answer) = before.reserve(now, limit, DAILY_WINDOW_SECS);
+        quotas.insert((user, what.code()), after);
+        Ok(answer)
+    }
+
+    async fn refund_daily(
+        &self,
+        user: UserId,
+        what: DailyCount,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let mut quotas = self.quotas.lock().expect("the lock");
+        if let Some(before) = quotas.get(&(user, what.code())).copied() {
+            quotas.insert((user, what.code()), before.refund(now, DAILY_WINDOW_SECS));
+        }
+        Ok(())
+    }
 }
 
 impl ChallengeRepo for Repos {
@@ -684,6 +741,34 @@ async fn the_limits_are_20_a_day_for_an_account_and_10_a_minute_for_the_server()
     assert!(over.json()["retryAfter"].as_u64().is_some());
     no_store(&over);
     assert_eq!(rig.lookup.calls().len(), 20, "the 21st never went upstream");
+}
+
+#[tokio::test]
+async fn an_accounts_day_is_counted_in_the_store_and_not_in_memory() {
+    let rig = rig(false);
+    rig.lookup_on();
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+
+    let first = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    assert_eq!(rig.repos.used(user, DailyCount::BreachLookup), 1);
+
+    // Another replica, or this one after a restart, has this count in the store and nothing in its
+    // memory: 19 are used, so one more fits and the next doesn't.
+    let now = rig.app.now();
+    rig.repos.set_used(
+        user,
+        DailyCount::BreachLookup,
+        now,
+        i64::from(ACCOUNT_LOOKUPS_PER_DAY) - 1,
+    );
+    let last = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(last.status, StatusCode::OK, "{:?}", last.json());
+    let over = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(over.header("retry-after").is_some());
+    assert_eq!(rig.lookup.calls().len(), 2, "the refused one went nowhere");
 }
 
 #[tokio::test]
