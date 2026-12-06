@@ -146,5 +146,10 @@
   "reports.ask.banner.body": "The managers of this space asked the editors of this item to change its password. The request goes away when the password is changed.",
   "reports.ask.banner.since": "Asked on {date}.",
   "reports.ask.menu": "Ask editors to change the password",
-  "reports.space.homeOnly": "This space's report data is kept on its home server, so its critical sites and the requests to change a password are not available here."
+  "reports.space.homeOnly": "This space's report data is kept on its home server, so its critical sites and the requests to change a password are not available here.",
+  "reports.space.lost": "The critical sites of this space can't be read: they were sealed under an older key of the space, which this browser no longer holds.",
+  "reports.space.lost.hint": "An owner or admin of the space can reset them.",
+  "reports.space.reset": "Reset critical sites",
+  "reports.space.reset.title": "Reset the critical sites?",
+  "reports.space.reset.body": "This writes an empty list under the space's current key. The sites that were marked are lost, and an owner or admin marks them again."
 }

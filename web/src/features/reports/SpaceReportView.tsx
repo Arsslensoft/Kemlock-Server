@@ -8,6 +8,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { type MessageId, useT } from '@/i18n';
 import { Button, buttonClass } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import '@/styles/tools.css';
@@ -57,6 +58,8 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
   const t = useT();
   const [notice, setNotice] = useState<MessageId | undefined>();
   const [busy, setBusy] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetFailed, setResetFailed] = useState<MessageId | undefined>();
   const name = (id: string) => {
     const item = page.items.get(id);
     return item ? itemName(item) : id;
@@ -103,7 +106,18 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
       return outcome === 'asked' ? undefined : outcome === 'home-only' ? 'reports.space.homeOnly' : 'reports.ask.failed';
     });
   // On a replica the stars and the asks are the home server's, so they are not offered.
-  const canMark = page.canMark && !page.homeOnly;
+  const canMark = page.canMark && !page.homeOnly && !page.metaLost;
+  const reset = async () => {
+    setBusy(true);
+    setResetFailed(undefined);
+    try {
+      const outcome = await page.reset();
+      if (outcome === 'written') setResetting(false);
+      else setResetFailed(MARK_FAILED[outcome] ?? 'reports.space.mark.failed');
+    } finally {
+      setBusy(false);
+    }
+  };
   const asked = (requestedAt: number) => new Date(requestedAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
   const sites = page.report?.bySite ?? [];
@@ -125,6 +139,20 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
           <p>{t('reports.space.homeOnly')}</p>
         </Notice>
       ) : null}
+      {page.metaLost && !page.homeOnly ? (
+        <Notice tone="warn">
+          <p>{t('reports.space.lost')}</p>
+          {page.canMark ? (
+            <div className="actions">
+              <Button size="small" isDisabled={busy} onPress={() => setResetting(true)}>
+                {t('reports.space.reset')}
+              </Button>
+            </div>
+          ) : (
+            <p>{t('reports.space.lost.hint')}</p>
+          )}
+        </Notice>
+      ) : null}
       {page.metaFailed ? (
         <Notice tone="warn" live>
           <p>{t('reports.space.metaFailed')}</p>
@@ -140,7 +168,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
           <p>{t(notice)}</p>
         </Notice>
       ) : null}
-      {page.canMark || page.homeOnly ? null : (
+      {page.canMark || page.homeOnly || page.metaLost ? null : (
         <Notice>
           <p>{t('reports.space.markAdminsOnly')}</p>
         </Notice>
@@ -253,6 +281,18 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
           </section>
         ) : null}
       </div>
+
+      <ConfirmDialog
+        isOpen={resetting}
+        onOpenChange={setResetting}
+        title={t('reports.space.reset.title')}
+        confirmLabel={t('reports.space.reset')}
+        pending={busy}
+        error={resetFailed ? t(resetFailed) : undefined}
+        onConfirm={() => void reset()}
+      >
+        {t('reports.space.reset.body')}
+      </ConfirmDialog>
     </>
   );
 }

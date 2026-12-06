@@ -23,7 +23,13 @@ import { buildInput } from './mapper';
 import { canRunSpaceReport, isSpaceAdmin, spaceReportScope } from './spaceAccess';
 import { type SpaceReport, groupSpaceReport } from './spaceReport';
 import { withSite, withoutSite } from './spaceReportMeta';
-import { type SpaceReportMetaOutcome, type SpaceReportStoreDeps, editSpaceReportMeta, readSpaceReportMeta } from './spaceReportStore';
+import {
+  type SpaceReportMetaOutcome,
+  type SpaceReportStoreDeps,
+  editSpaceReportMeta,
+  readSpaceReportState,
+  resetSpaceReportMeta,
+} from './spaceReportStore';
 import { loadEstimator } from './strength';
 import type { ReportInput, ReportResult } from './types';
 import { useReportSettings } from './useReportSettings';
@@ -53,6 +59,10 @@ export interface SpaceReportPage {
   criticalSites: readonly string[];
   /** The critical sites could not be read, so the report is shown without them. */
   metaFailed: boolean;
+  /** The critical sites were sealed under an older key of the space that is no longer held: they can only be reset. */
+  metaLost: boolean;
+  /** Writes an empty list under the space's current key (an Owner or Admin), after the person agreed. */
+  reset: () => Promise<MarkOutcome>;
   /** The space is replicated and this server is a replica: its report data and requests are kept at the home server. */
   homeOnly: boolean;
   /** The open change-password requests by lower-case item id. */
@@ -86,14 +96,15 @@ export function useSpaceReport(space: string): SpaceReportPage {
 
   const allowed = view !== undefined && canRunSpaceReport(view, view.groups);
   const meta = useQuery({
-    queryKey: spaceMetaKey(space),
+    queryKey: [...spaceMetaKey(space), view?.space.keyVersion],
     enabled: allowed,
-    queryFn: () => readSpaceReportMeta(storeDeps, space),
+    queryFn: () => readSpaceReportState(storeDeps, space, view?.space.keyVersion ?? 0),
     staleTime: 30_000,
     retry: false,
   });
   const homeOnly = (meta.isError && isHomeOnly(meta.error)) || requests.homeOnly;
-  const critical = meta.data?.meta.criticalSites ?? NO_SITES;
+  const critical = meta.data?.kind === 'read' ? meta.data.meta.criticalSites : NO_SITES;
+  const lost = meta.data?.kind === 'lost' ? meta.data : undefined;
 
   // The items of this space the person manages, and those whose password their grants hide.
   const scoped = useMemo(() => {
@@ -165,6 +176,19 @@ export function useSpaceReport(space: string): SpaceReportPage {
     },
     [client, keyVersion, space],
   );
+  const reset = useCallback(async (): Promise<MarkOutcome> => {
+    if (keyVersion === undefined || lost === undefined) return 'failed';
+    try {
+      const outcome = await resetSpaceReportMeta(storeDeps, { space, keyVersion, expectedRevision: lost.revision, now: Date.now() });
+      // After a lost race or a replaced key the blob is read again, and the person is asked again if it is still lost.
+      await client.invalidateQueries({ queryKey: spaceMetaKey(space) });
+      if (outcome.kind === 'keys-moved') await client.invalidateQueries({ queryKey: ['space-access', space] });
+      return outcome.kind;
+    } catch (error) {
+      if (isHomeOnly(error)) return 'home-only';
+      return typeof error === 'object' && error !== null && 'status' in error && (error as { status: unknown }).status === 403 ? 'forbidden' : 'failed';
+    }
+  }, [client, keyVersion, lost, space]);
   const { mutateAsync: askAsync } = asking;
   const ask = useCallback(
     async (itemId: string): Promise<AskOutcome> => {
@@ -188,6 +212,8 @@ export function useSpaceReport(space: string): SpaceReportPage {
     canMark: view !== undefined && isSpaceAdmin(view),
     criticalSites: critical,
     metaFailed: meta.isError && !homeOnly,
+    metaLost: lost !== undefined,
+    reset,
     homeOnly,
     requests: requests.byItem,
     mark,

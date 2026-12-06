@@ -10,7 +10,7 @@
 import { MAX_REPORT_META_BYTES, type PutReportMetaResult, type ReportMetaDto, type SpaceReportsApi } from '@/api/spaceReports';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
-import { type SpaceReportMeta, emptyMeta, metaToText, parseMeta, sameMeta } from './spaceReportMeta';
+import { SpaceReportFormatError, type SpaceReportMeta, emptyMeta, makeMeta, metaToText, parseMeta, sameMeta } from './spaceReportMeta';
 
 export interface SpaceReportStoreDeps {
   api: Pick<SpaceReportsApi, 'getReportMeta' | 'putReportMeta'>;
@@ -128,4 +128,56 @@ export async function editSpaceReportMeta(
  */
 export function resealSpaceReportMeta(deps: SpaceReportStoreDeps, input: { space: string; keyVersion: number }): Promise<SpaceReportMetaOutcome> {
   return editSpaceReportMeta(deps, { ...input, change: (current) => current, rewrite: true });
+}
+
+/** What the space's report data is now: read, or sealed under an older space key that can't be opened any more. */
+export type SpaceReportState =
+  | ({ kind: 'read' } & SpaceReportMetaRead)
+  /** Sealed under `keyVersion`, older than the space's current key, which this browser no longer holds. `revision` is the server's. */
+  | { kind: 'lost'; revision: number; keyVersion: number };
+
+/**
+ * As `readSpaceReportMeta`, for a space whose current space key is `currentKeyVersion`: a blob under an older
+ * version that can't be opened (a key replacement nobody sealed it again for, and the worker holds the current
+ * key only after a reload) is `lost`, which an Owner or Admin may reset (`resetSpaceReportMeta`). A blob that
+ * opens but is of another format, one that is half there, and one that fails under its own current key are
+ * thrown, never reset.
+ */
+export async function readSpaceReportState(deps: SpaceReportStoreDeps, space: string, currentKeyVersion: number): Promise<SpaceReportState> {
+  await deps.ensureKeys?.(space);
+  const stored = await deps.api.getReportMeta(space);
+  try {
+    return { kind: 'read', ...(await open(deps, space, stored)) };
+  } catch (error) {
+    const older = stored.keyVersion !== null && stored.keyVersion < currentKeyVersion;
+    if (older && !(error instanceof SpaceReportFormatError) && !(error instanceof SpaceReportDataInconsistent)) {
+      return { kind: 'lost', revision: stored.revision, keyVersion: stored.keyVersion };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Writes an empty list of critical sites under the space key of `keyVersion` (the current one) over
+ * `expectedRevision`, the revision of the blob that can't be opened: what an Owner or Admin does when the data is
+ * lost. A write that lost a race (`stale-revision`) is `contended`: read again before offering it again.
+ */
+export async function resetSpaceReportMeta(
+  deps: SpaceReportStoreDeps,
+  input: { space: string; keyVersion: number; expectedRevision: number; now: number },
+): Promise<SpaceReportMetaOutcome> {
+  await deps.ensureKeys?.(input.space);
+  const meta = makeMeta({ changedAt: input.now });
+  const sealed = await deps.crypto.sealSpaceReport({ spaceId: input.space, keyVersion: input.keyVersion, text: metaToText(meta) });
+  const result = await deps.api.putReportMeta(input.space, { sealed: encodeB64(sealed), keyVersion: input.keyVersion, expectedRevision: input.expectedRevision });
+  switch (result.kind) {
+    case 'stored':
+      return { kind: 'written', meta, revision: result.meta.revision };
+    case 'stale-revision':
+      return { kind: 'contended' };
+    case 'stale-key-version':
+      return { kind: 'keys-moved', currentKeyVersion: result.currentKeyVersion };
+    case 'keys-pending':
+      return { kind: 'keys-pending' };
+  }
 }
