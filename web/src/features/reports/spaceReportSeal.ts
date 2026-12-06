@@ -1,5 +1,5 @@
 // The sealed form of a space's report settings (docs/security-reports.md of kemlock-core, section
-// 12.4), written out over WebCrypto. A space key never leaves the crypto worker, so the app seals and
+// 13.4), written out over WebCrypto. A space key never leaves the crypto worker, so the app seals and
 // opens through `SpaceCrypto.sealSpaceReport` and `openSpaceReport`, which the worker's WebAssembly
 // answers. This module is the reference of that format in TypeScript, and what the known-answer test
 // of core's fixture runs: the worker has to give the same bytes.

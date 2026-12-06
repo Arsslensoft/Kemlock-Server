@@ -1,5 +1,5 @@
 // The client's side of change-password requests (docs/security-reports.md of kemlock-core, section
-// 12.5): which open requests an edit clears, which ones a client may clear by comparing times, and
+// 13.5): which open requests an edit clears, which ones a client may clear by comparing times, and
 // which items get a banner. A request is the server's row (`ChangePasswordRequestDto`); everything here
 // is pure, and the client sends the `DELETE` itself (spaceRequests.ts).
 //

@@ -1,5 +1,5 @@
 // Reads and edits the report settings of a space (docs/security-reports.md of kemlock-core, section
-// 12.4): the sealed blob of `GET` and `PUT /spaces/{id}/report-meta`, opened by the crypto worker with
+// 13.4): the sealed blob of `GET` and `PUT /spaces/{id}/report-meta`, opened by the crypto worker with
 // the space key, changed by the caller's function, sealed again and written back under optimistic
 // concurrency.
 //

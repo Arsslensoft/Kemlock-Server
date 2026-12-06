@@ -1,5 +1,5 @@
 // Sending and clearing change-password requests (docs/security-reports.md of kemlock-core, section
-// 12.5), over the pure rules of changePasswordRequests.ts. Clearing is best effort: a client that may not
+// 13.5), over the pure rules of changePasswordRequests.ts. Clearing is best effort: a client that may not
 // clear a request (a 403) or can't reach the server leaves it, and the date rule or the next edit
 // catches it later.
 import type { ChangePasswordRequestDto, SpaceReportsApi } from '@/api/spaceReports';
