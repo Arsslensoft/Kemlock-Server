@@ -1314,3 +1314,22 @@ fn the_document_lists_the_five_routes() {
         );
     }
 }
+
+#[test]
+fn the_document_declares_the_headers_the_routes_send() {
+    let document = serde_json::to_value(ReportsApiDoc::openapi()).expect("a document");
+    let lookup = &document["paths"]["/kem/v1/reports/breached-account"]["post"]["responses"];
+    assert!(
+        lookup["429"]["headers"]["Retry-After"].is_object(),
+        "the 429 of a lookup says how long to wait"
+    );
+    let list = &document["paths"]["/kem/v1/reports/data/{list}"]["get"]["responses"];
+    for status in ["200", "304"] {
+        for header in ["ETag", "X-Kemlock-List-Source"] {
+            assert!(
+                list[status]["headers"][header].is_object(),
+                "{status} declares {header}"
+            );
+        }
+    }
+}

@@ -17599,7 +17599,15 @@
                 }
               }
             },
-            "description": "The account's 20 lookups a day or the server's 10 a minute, or Have I Been Pwned's own limit: wait `retryAfter` seconds"
+            "description": "The account's 20 lookups a day or the server's 10 a minute, or Have I Been Pwned's own limit: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -17742,10 +17750,38 @@
                 }
               }
             },
-            "description": "The list in core's processed shape (`{generated, source, licence, rows | sites}`), as JSON, with an `ETag`. `X-Kemlock-List-Source` is informational: `upstream` when the server fetched and converted it, `bundled` when it is the copy in the server's release"
+            "description": "The list in core's processed shape (`{generated, source, licence, rows | sites}`), as JSON, with an `ETag`. `X-Kemlock-List-Source` is informational: `upstream` when the server fetched and converted it, `bundled` when it is the copy in the server's release",
+            "headers": {
+              "ETag": {
+                "description": "The list's validator: send it back as `If-None-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Kemlock-List-Source": {
+                "description": "`upstream` or `bundled`: where the list came from",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "304": {
-            "description": "`If-None-Match` names the list as it is"
+            "description": "`If-None-Match` names the list as it is",
+            "headers": {
+              "ETag": {
+                "description": "The list's validator, as sent",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Kemlock-List-Source": {
+                "description": "`upstream` or `bundled`: where the list came from",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {

@@ -648,7 +648,8 @@ fn doc_reports_config() {}
         (status = 400, description = "The body isn't `{\"email\": ...}`, or the email isn't an email address", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "`email-not-allowed`: an address other than the account's own, while the admin allows only the account's", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`email-proof-required`: the account's own address isn't proven, and this server can send mail: prove it at `/kem/v1/reports/email-proof/start`", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 429, description = "The account's 20 lookups a day or the server's 10 a minute, or Have I Been Pwned's own limit: wait `retryAfter` seconds", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 429, description = "The account's 20 lookups a day or the server's 10 a minute, or Have I Been Pwned's own limit: wait `retryAfter` seconds", body = ProblemDoc, content_type = "application/problem+json",
+            headers(("Retry-After" = String, description = "The seconds to wait"))),
         (status = 502, description = "`breach-lookup-unavailable`: Have I Been Pwned couldn't be asked or gave an unusable answer", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 503, description = "`breach-lookup-off`: the lookup is off on this server, or has no key", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -685,8 +686,16 @@ fn doc_reports_email_proof_finish() {}
     security(("dpop" = [])),
     params(("list" = String, Path, description = "`breaches`, `two-factor` or `passkeys`")),
     responses(
-        (status = 200, description = "The list in core's processed shape (`{generated, source, licence, rows | sites}`), as JSON, with an `ETag`. `X-Kemlock-List-Source` is informational: `upstream` when the server fetched and converted it, `bundled` when it is the copy in the server's release", body = String, content_type = "application/json"),
-        (status = 304, description = "`If-None-Match` names the list as it is"),
+        (status = 200, description = "The list in core's processed shape (`{generated, source, licence, rows | sites}`), as JSON, with an `ETag`. `X-Kemlock-List-Source` is informational: `upstream` when the server fetched and converted it, `bundled` when it is the copy in the server's release", body = String, content_type = "application/json",
+            headers(
+                ("ETag" = String, description = "The list's validator: send it back as `If-None-Match`"),
+                ("X-Kemlock-List-Source" = String, description = "`upstream` or `bundled`: where the list came from"),
+            )),
+        (status = 304, description = "`If-None-Match` names the list as it is",
+            headers(
+                ("ETag" = String, description = "The list's validator, as sent"),
+                ("X-Kemlock-List-Source" = String, description = "`upstream` or `bundled`: where the list came from"),
+            )),
         (status = 404, description = "No such list", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
