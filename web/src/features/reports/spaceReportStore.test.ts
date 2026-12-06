@@ -10,6 +10,7 @@ import {
   SpaceReportDataInconsistent,
   editSpaceReportMeta,
   readSpaceReportMeta,
+  resealSpaceReportMeta,
 } from './spaceReportStore';
 
 const SPACE = '11111111-1111-4111-8111-111111111111';
@@ -281,3 +282,58 @@ describe('editing', () => {
     expect(s.puts).toEqual([]);
   });
 });
+
+describe('sealing again after a key replacement', () => {
+  it('opens the blob with the old key and writes it under the new one over the revision it read', async () => {
+    const s = server();
+    await s.write(makeMeta({ criticalSites: ['a.example', 'b.example'], changedAt: 5 }), 1);
+    s.setKeyVersion(2);
+    const outcome = await resealSpaceReportMeta(s.deps, { space: SPACE, keyVersion: 2 });
+    expect(outcome).toMatchObject({ kind: 'written', revision: 2 });
+    expect(s.puts).toEqual([{ expectedRevision: 1, keyVersion: 2 }]);
+    expect(s.sealedKeyVersion()).toBe(2);
+    const now = await s.current();
+    expect(now?.criticalSites).toEqual(['a.example', 'b.example']);
+    // Nothing of the settings changed, not even the time.
+    expect(now?.changedAt).toBe(5);
+  });
+
+  it('reads again when another admin wrote meanwhile, and seals what is there now', async () => {
+    const s = server();
+    await s.write(makeMeta({ criticalSites: ['a.example'] }), 1);
+    s.setKeyVersion(2);
+    s.before(async () => {
+      await s.write(makeMeta({ criticalSites: ['a.example', 'late.example'], changedAt: 9 }), 1);
+    });
+    await resealSpaceReportMeta(s.deps, { space: SPACE, keyVersion: 2 });
+    expect(s.puts.map((p) => p.expectedRevision)).toEqual([1, 2]);
+    expect((await s.current())?.criticalSites).toEqual(['a.example', 'late.example']);
+    expect(s.sealedKeyVersion()).toBe(2);
+  });
+
+  it('writes nothing for a space with no report data, or data already under the new key', async () => {
+    const none = server();
+    expect(await resealSpaceReportMeta(none.deps, { space: SPACE, keyVersion: 2 })).toMatchObject({ kind: 'unchanged' });
+    expect(none.puts).toEqual([]);
+
+    const current = server();
+    current.setKeyVersion(2);
+    await current.write(makeMeta({ criticalSites: ['a.example'] }), 2);
+    expect(await resealSpaceReportMeta(current.deps, { space: SPACE, keyVersion: 2 })).toMatchObject({ kind: 'unchanged' });
+    expect(current.puts).toEqual([]);
+  });
+
+  it('throws the 403 of a member who may not write, and a blob the worker can no longer open', async () => {
+    const s = server();
+    await s.write(makeMeta({ criticalSites: ['a.example'] }), 1);
+    s.setKeyVersion(2);
+    const refusal = new ApiError(403, { type: 'urn:kemlock:problem:forbidden', title: 'forbidden', status: 403 });
+    const denied: SpaceReportStoreDeps = { ...s.deps, api: { ...s.deps.api, putReportMeta: async () => { throw refusal; } } };
+    await expect(resealSpaceReportMeta(denied, { space: SPACE, keyVersion: 2 })).rejects.toBe(refusal);
+
+    const lost: SpaceReportStoreDeps = { ...s.deps, crypto: { ...s.crypto, openSpaceReport: async () => { throw new Error('no key'); } } };
+    await expect(resealSpaceReportMeta(lost, { space: SPACE, keyVersion: 2 })).rejects.toThrow('no key');
+    expect(s.sealedKeyVersion()).toBe(1);
+  });
+});
+
