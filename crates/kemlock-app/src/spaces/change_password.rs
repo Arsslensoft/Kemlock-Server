@@ -23,7 +23,7 @@ use crate::authenticate::Actor;
 use crate::ports::{Clock, EventLog, ItemStore, StoreError};
 use kemlock_domain::spaces::{CollectionId, SpaceError, SpaceRole, SpaceState};
 use kemlock_domain::{ItemId, Owner, SpaceId, UserId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -249,6 +249,14 @@ impl<R: SpaceRepo, I: ItemStore, Q: ChangePasswordRepo, V: EventLog, C: Clock>
             .await?
             .into_iter()
             .collect();
+        let live: BTreeSet<ItemId> = self
+            .items
+            .get_many(&ids)
+            .await?
+            .into_iter()
+            .filter(|i| !i.is_tombstone() && i.owner == Owner::Space(space))
+            .map(|i| i.id)
+            .collect();
         let mut out = Vec::new();
         for request in all {
             let Some(collection) = collections.get(&request.item) else {
@@ -260,12 +268,7 @@ impl<R: SpaceRepo, I: ItemStore, Q: ChangePasswordRepo, V: EventLog, C: Clock>
             if !privileged && state.access(actor.user, *collection).is_none() {
                 continue;
             }
-            let live = self
-                .items
-                .get(request.item)
-                .await?
-                .is_some_and(|i| !i.is_tombstone() && i.owner == Owner::Space(space));
-            if live {
+            if live.contains(&request.item) {
                 out.push(request);
             }
         }

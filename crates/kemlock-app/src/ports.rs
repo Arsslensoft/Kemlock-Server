@@ -519,6 +519,24 @@ impl EachPage {
 pub trait ItemStore: Send + Sync {
     fn get(&self, id: ItemId) -> impl Future<Output = Result<Option<Item>, StoreError>> + Send;
 
+    /// The items with these ids that exist, in any order; ids that name nothing are left out.
+    ///
+    /// The default asks one at a time; an adapter overrides it to ask once.
+    fn get_many(
+        &self,
+        ids: &[ItemId],
+    ) -> impl Future<Output = Result<Vec<Item>, StoreError>> + Send {
+        async move {
+            let mut found = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(item) = self.get(*id).await? {
+                    found.push(item);
+                }
+            }
+            Ok(found)
+        }
+    }
+
     /// In one transaction: checks the stored revision is `draft.expected` (else `Conflict`),
     /// takes this server's next sequence number and an HLC time not before the last one, writes
     /// the item and appends the change to the change log. Returns the stored item.
