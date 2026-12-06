@@ -4,10 +4,9 @@
 // combined) give `manage`. The server enforces the same rule when it takes a change-password request;
 // the client applies it to decide what to show.
 //
-// Items whose collection hides passwords from the person (`hide_passwords` in every grant they hold of
-// it) stay in the report with their password hidden: the password checks skip them and the site checks
-// still apply. This holds for an Admin too, when they hold such a grant; an Owner or Admin with no grant
-// of a collection is not hidden from.
+// Items whose password the person's grants hide stay in the report with their password hidden: the
+// password checks skip them and the site checks still apply. The rule fails closed, as the apps' `hides`
+// does, and the role never exempts (`hidesPasswordsFrom`).
 import type { CollectionPermission, GroupDto, SpaceViewDto } from '@/api/spaces';
 
 /** What a space's data gives of the person: their role and state, the grants and the groups. */
@@ -50,11 +49,28 @@ export function canRunSpaceReport(view: SpaceAccessView & Pick<SpaceViewDto, 'co
   return view.collections.some((collection) => canManageCollection(view, groups, collection.id));
 }
 
-/** Whether `collection` hides its items' passwords from the person: they hold grants of it and every one hides. */
-export function hidesPasswordsFrom(view: SpaceAccessView, groups: Groups, collection: string | undefined): boolean {
-  if (collection === undefined) return false;
-  const grants = held(view, groups, collection);
-  return grants.length > 0 && grants.every((permission) => HIDING.includes(permission));
+/**
+ * Whether the passwords of an item in `collection` are hidden from the person. It fails closed, as the apps'
+ * `HiddenPasswords.hides` and core do (section 13.1), and the role never exempts: an Owner or Admin is hidden
+ * from like anyone.
+ *
+ * - For a known `collection`: hidden when the person holds no grant of it (no access, or a collection that is
+ *   not in the space), or when every grant they hold of it hides passwords (grants combine, direct and by
+ *   group). Shown when some grant does not hide them.
+ * - For an unknown one (`undefined` or empty: its collection has not loaded, or a gap in the space's data):
+ *   hidden when the person holds no collection at all, or every collection they hold hides passwords. Shown
+ *   only when some collection they hold lets them read passwords. `view.collections` are the collections the
+ *   space has; without them the person holds none.
+ */
+export function hidesPasswordsFrom(
+  view: SpaceAccessView & { collections?: ReadonlyArray<{ id: string }> },
+  groups: Groups,
+  collection: string | undefined,
+): boolean {
+  const hides = (grants: CollectionPermission[]) => grants.length === 0 || grants.every((permission) => HIDING.includes(permission));
+  if (collection !== undefined && collection !== '') return hides(held(view, groups, collection));
+  const mine = (view.collections ?? []).map((each) => held(view, groups, each.id)).filter((grants) => grants.length > 0);
+  return mine.length === 0 || mine.every((grants) => hides(grants));
 }
 
 /** What a person's space report covers. */
@@ -66,11 +82,12 @@ export interface SpaceReportScope {
 }
 
 /**
- * The items of `items` that the person manages, and among them those whose password their grants hide.
- * An item whose collection is not known is covered for an Owner or Admin and left out for anyone else.
+ * The items of `items` that the person manages, and among them those whose password is hidden from them
+ * (`hidesPasswordsFrom`). An item whose collection is not known is covered for an Owner or Admin and left out
+ * for anyone else.
  */
 export function spaceReportScope(
-  view: SpaceAccessView,
+  view: SpaceAccessView & Pick<SpaceViewDto, 'collections'>,
   groups: Groups,
   items: ReadonlyArray<{ id: string; collectionId?: string | undefined }>,
 ): SpaceReportScope {
