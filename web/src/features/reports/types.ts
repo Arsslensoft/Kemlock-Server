@@ -101,12 +101,27 @@ export interface ReportPasskey {
   domains: string[];
 }
 
+/** The kinds of item that carry an expiry (section 2, `ReportDated`). */
+export type DatedType = 'card' | 'identity' | 'passport' | 'pgpKey' | 'sshKey';
+
+/** The lead time of each dated type, in whole days: an item is `expiring` when it has this many days left or fewer (section 4). */
+export const LEAD_DAYS: Record<DatedType, number> = { card: 61, identity: 183, passport: 274, pgpKey: 60, sshKey: 60 };
+
+/** The length of a day in ms: the report counts whole days of this length. */
+export const DAY_MS = 86_400_000;
+
+/** The largest `expiresAt` the engine accepts: 9999-12-31T23:59:59.999Z. */
+export const MAX_EXPIRES_AT = 253_402_300_799_999;
+
 export interface ReportDated {
   id: string;
-  type: 'card' | 'identity' | 'passport' | 'pgpKey' | 'sshKey';
+  type: DatedType;
+  /** Epoch ms of the last instant at which the item is still valid, inclusive. */
   expiresAt: number;
   pinned: boolean;
   healthIgnore: HealthIgnore;
+  /** This device's own dismissals of a read-only shared item, as on a login; absent is `{}`. */
+  localIgnore?: HealthIgnore;
 }
 
 /** `[name, title, domain, breachDate, addedDate, pwnCount, passwords]`, dates as `YYYY-MM-DD`, `passwords` 1 or 0. */
