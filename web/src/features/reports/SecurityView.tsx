@@ -2,7 +2,7 @@
 // with the ways to deal with them, the checks that use the network, and what the lists came from. It
 // is drawn from `Security` (useSecurity.ts); nothing here reads the vault or the network.
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { type MessageId, useT } from '@/i18n';
 import { Button, buttonClass } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -194,15 +194,23 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
     }
   };
 
-  /** Where "Change on site" and "Open site" of a password finding go: the first of its logins on a public website. */
-  const siteOf = (finding: Finding): { host: string; title: string } | undefined => {
-    if (!SITE_ACTION_KINDS.includes(finding.kind)) return undefined;
+  /**
+   * Where "Change on site" and "Open site" of a password finding go. A reuse group shares one password
+   * over several sites, so it gets a pair for each distinct public host of its logins, labelled with the
+   * host; any other finding gets the pair of the first of its logins on a public website, labelled with
+   * that login's name.
+   */
+  const sitesOf = (finding: Finding): Array<{ host: string; label: string }> => {
+    if (!SITE_ACTION_KINDS.includes(finding.kind)) return [];
+    const sites: Array<{ host: string; label: string }> = [];
     for (const id of finding.itemIds) {
       const item = security.items.get(id);
       const host = item ? publicHostOf(item.data) : null;
-      if (item && host !== null) return { host, title: itemName(item) };
+      if (!item || host === null || sites.some((site) => site.host === host)) continue;
+      sites.push({ host, label: finding.kind === 'reused' ? host : itemName(item) });
+      if (finding.kind !== 'reused') break;
     }
-    return undefined;
+    return sites;
   };
 
   return (
@@ -295,9 +303,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                   </div>
                   {findings.map((finding) => {
                     const first = finding.itemIds[0];
-                    const site = siteOf(finding);
-                    const change = site ? changePasswordUrl(site.host) : null;
-                    const open = site ? siteUrl(site.host) : null;
+                    const sites = sitesOf(finding);
                     return (
                       <div className="row" key={finding.id}>
                         <div className="grow">
@@ -309,28 +315,36 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                             {t(ACTIONS[kind] as MessageId)}
                           </Link>
                         ) : null}
-                        {site && change ? (
-                          <a
-                            className={buttonClass({ size: 'small' })}
-                            href={change}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={t('reports.action.changeOnSiteFor', { title: site.title })}
-                          >
-                            {t('reports.action.changeOnSite')}
-                          </a>
-                        ) : null}
-                        {site && open ? (
-                          <a
-                            className={buttonClass({ size: 'small' })}
-                            href={open}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={t('reports.action.openSiteFor', { title: site.title })}
-                          >
-                            {t('reports.action.openSite')}
-                          </a>
-                        ) : null}
+                        {sites.map((site) => {
+                          const change = changePasswordUrl(site.host);
+                          const open = siteUrl(site.host);
+                          return (
+                            <Fragment key={site.host}>
+                              {change ? (
+                                <a
+                                  className={buttonClass({ size: 'small' })}
+                                  href={change}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={t('reports.action.changeOnSiteFor', { title: site.label })}
+                                >
+                                  {t('reports.action.changeOnSite')}
+                                </a>
+                              ) : null}
+                              {open ? (
+                                <a
+                                  className={buttonClass({ size: 'small' })}
+                                  href={open}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={t('reports.action.openSiteFor', { title: site.label })}
+                                >
+                                  {t('reports.action.openSite')}
+                                </a>
+                              ) : null}
+                            </Fragment>
+                          );
+                        })}
                         {kind === 'unsecured' && writable(finding) ? (
                           <Button
                             size="small"

@@ -303,12 +303,26 @@ describe('SecurityView', () => {
           ]),
         }),
       );
-      expect(screen.getAllByRole('link', { name: /^Change on site/ })).toHaveLength(4);
-      expect(screen.getAllByRole('link', { name: /^Open site/ })).toHaveLength(4);
-      // The compromised site and the reuse group both lead with Stream A.
+      // One pair for each of exposed, compromisedSite and old; two for the reuse group (a.example and b.example).
+      expect(screen.getAllByRole('link', { name: /^Change on site/ })).toHaveLength(5);
+      expect(screen.getAllByRole('link', { name: /^Open site/ })).toHaveLength(5);
+      // The compromised site leads with Stream A, labelled with the login's name.
       const streamA = screen.getAllByRole('link', { name: 'Change on site: Stream A' });
-      expect(streamA).toHaveLength(2);
+      expect(streamA).toHaveLength(1);
       expect(streamA[0]).toHaveAttribute('href', 'https://a.example/.well-known/change-password');
+    });
+
+    it('give a reuse group one pair for each distinct host, labelled with the host', async () => {
+      const second = login('Stream A again', 'sam', 'x', ['https://www.a.example/login'], {}, { id: 'l5' });
+      const items = new Map([forum, a, b, router, second].map((item) => [item.id, item]));
+      await render(security({ items, result: result([finding({ kind: 'reused', itemIds: ['l4', 'l2', 'l5', 'l3'], detail: { size: 4 } })]) }));
+      // The router has no public host, and the two Stream A logins share one.
+      expect(screen.getAllByRole('link', { name: /^Change on site/ }).map((link) => link.getAttribute('aria-label'))).toEqual([
+        'Change on site: a.example',
+        'Change on site: b.example',
+      ]);
+      expect(screen.getByRole('link', { name: 'Open site: a.example' })).toHaveAttribute('href', 'https://a.example/');
+      expect(screen.getByRole('link', { name: 'Open site: b.example' })).toHaveAttribute('href', 'https://b.example/');
     });
 
     it('are left out for a host that is not public', async () => {
