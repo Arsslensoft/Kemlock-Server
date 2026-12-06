@@ -7,6 +7,8 @@
 //! the event log with the admin's name and a truncated address, and the other admins are mailed
 //! ([`audit::Audit`]).
 //!
+//! - [`accounts::AccountReport`]: which accounts have no two-step method, no Recovery Kit or a
+//!   device that went quiet, as a page or as CSV.
 //! - [`users::AdminUsers`]: list, invite, resend, revoke, sign out, disable, reset two-step, delete.
 //! - [`spaces::AdminSpaces`]: list, change a space's owner to a confirmed member.
 //! - [`events::EventLogView`]: filter, page, CSV; [`events::EventRetention`] trims old events.
@@ -24,6 +26,7 @@
 //! - [`custom_fields::CustomFields`]: the fields an admin offers for items, and whether people may
 //!   add their own; [`custom_fields::CustomFieldsView`] is what every signed-in client reads.
 
+pub mod accounts;
 pub mod audit;
 pub mod compliance;
 pub mod custom_fields;
@@ -41,6 +44,10 @@ pub mod sso_admin;
 pub mod step_up;
 pub mod users;
 
+pub use accounts::{
+    AccountPage, AccountReport, AccountRow, AccountSummary, DEFAULT_STALE_DAYS, MAX_STALE_DAYS,
+    MIN_STALE_DAYS, Missing, stale_days_of,
+};
 pub use audit::Audit;
 pub use compliance::{Compliance, NewRequest, RequestUpdate};
 pub use custom_fields::{
@@ -53,7 +60,7 @@ pub use live::Live;
 pub use overview::{Overview, OverviewCounts};
 pub use passkey_step_up::{PasskeyStepUp, PasskeyStepUpChallenge, PasskeyStepper, StepUpKeys};
 pub use ports::{
-    AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow, AdminUserRepo,
+    AccountFacts, AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow, AdminUserRepo,
     AdminUserRow, ComplianceCounts, ComplianceRepo, ComplianceRequest, CustomFieldRepo,
     EventCursor, EventFilter, EventPage, EventRecord, Invite, InviteRepo, MailError, Mailer,
     NoMail, Notice, RequestKind, RequestStatus, SettingsRepo, SpaceOwner, SpacePage, UserCounts,
