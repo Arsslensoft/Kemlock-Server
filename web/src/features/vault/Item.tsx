@@ -76,7 +76,7 @@ export default function Item() {
   const access = useSpaceAccess(item?.kind === 'login' ? space : null);
   const ask = useAskChangePassword(space);
   const request = item ? requests.byItem.get(item.id.toLowerCase()) : undefined;
-  const managed = access.data !== undefined && canManageCollection(access.data.view, access.data.view.groups, item?.collectionId);
+  const managed = space !== null && access.data !== undefined && canManageCollection(access.data.view, access.data.view.groups, item?.collectionId);
   const download = useCallback((file: AttachedFile) => downloadFile(itemFiles, itemId, file), [itemId]);
 
   if (isLoading) {
