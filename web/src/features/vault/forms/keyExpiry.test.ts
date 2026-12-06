@@ -77,9 +77,7 @@ describe('the end date of a certificate', () => {
 
   it('is null for text that is no certificate, or whose date is not real', () => {
     expect(certificateEndDate('')).toBeNull();
-    expect(certificateEndDate('-----BEGIN CERTIFICATE-----
-AAAA
------END CERTIFICATE-----')).toBeNull();
+    expect(certificateEndDate('-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----')).toBeNull();
     expect(certificateEndDate(certificateEndingAt('270230000000Z'))).toBeNull();
   });
 
