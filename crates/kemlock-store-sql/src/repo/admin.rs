@@ -15,14 +15,15 @@ use crate::tables::space_tables::{
     collection_grants, collection_keys, group_members, members, spaces,
 };
 use crate::tables::{
-    auth_requests, changes, device_key_copies, devices, emergency_access, items, pending_erasures,
-    refresh_tokens, settings, sso, sync_horizon, two_factor, users,
+    auth_requests, changes, device_key_copies, devices, emergency_access, items, passkeys,
+    pending_erasures, recovery_kits, refresh_tokens, settings, sso, sync_horizon, two_factor,
+    users,
 };
 use kemlock_app::admin::{
-    AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow, AdminUserRepo,
-    AdminUserRow, ComplianceCounts, ComplianceRepo, ComplianceRequest, EventCursor, EventFilter,
-    EventPage, EventRecord, Invite, InviteRepo, SettingsRepo, SpaceOwner, SpacePage, UserCounts,
-    UserPage, UserQuery,
+    AccountFacts, AdminContact, AdminEvent, AdminEventRepo, AdminSpaceRepo, AdminSpaceRow,
+    AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo, ComplianceRequest, EventCursor,
+    EventFilter, EventPage, EventRecord, Invite, InviteRepo, SettingsRepo, SpaceOwner, SpacePage,
+    UserCounts, UserPage, UserQuery,
 };
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{DeviceId, Email, Owner, Role, SpaceId, UserId};
@@ -323,6 +324,84 @@ impl AdminUserRepo for SqlStore {
             disabled: user_state::Entity::find().count(db).await.store()?,
             devices: devices::Entity::find().count(db).await.store()?,
         })
+    }
+
+    /// One read of each small table, put together here as the Users list does, so the report
+    /// loads no sealed key and is the same on every backend.
+    async fn account_facts(&self) -> Result<Vec<AccountFacts>, StoreError> {
+        let db = self.reader();
+        let base = self.base_rows(None).await?;
+        let device_rows: Vec<(Uuid, OffsetDateTime)> = devices::Entity::find()
+            .select_only()
+            .column(devices::Column::UserId)
+            .column(devices::Column::LastSeenAt)
+            .into_tuple()
+            .all(db)
+            .await
+            .store()?;
+        // Per account: how many devices, the newest and the oldest activity.
+        let mut devices_of: HashMap<Uuid, (u32, OffsetDateTime, OffsetDateTime)> = HashMap::new();
+        for (user, seen) in device_rows {
+            let entry = devices_of.entry(user).or_insert((0, seen, seen));
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = entry.1.max(seen);
+            entry.2 = entry.2.min(seen);
+        }
+        let two_step: BTreeSet<Uuid> = two_factor::Entity::find()
+            .select_only()
+            .column(two_factor::Column::UserId)
+            .filter(two_factor::Column::Enabled.eq(true))
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .collect();
+        let security_keys: BTreeSet<Uuid> = passkeys::Entity::find()
+            .select_only()
+            .column(passkeys::Column::UserId)
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .collect();
+        let kits: BTreeSet<Uuid> = recovery_kits::Entity::find()
+            .select_only()
+            .column(recovery_kits::Column::UserId)
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .collect();
+        let disabled: BTreeSet<Uuid> = user_state::Entity::find()
+            .select_only()
+            .column(user_state::Column::UserId)
+            .into_tuple::<Uuid>()
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .collect();
+        Ok(base
+            .into_iter()
+            .map(|(id, email, _name, _role, created_at)| {
+                let devices = devices_of.get(&id).copied();
+                AccountFacts {
+                    id: UserId(id),
+                    email,
+                    created_at,
+                    disabled: disabled.contains(&id),
+                    two_step: two_step.contains(&id),
+                    security_key: security_keys.contains(&id),
+                    recovery_kit: kits.contains(&id),
+                    devices: devices.map_or(0, |d| d.0),
+                    last_device_activity: devices.map(|d| d.1),
+                    oldest_device_activity: devices.map(|d| d.2),
+                }
+            })
+            .collect())
     }
 }
 
