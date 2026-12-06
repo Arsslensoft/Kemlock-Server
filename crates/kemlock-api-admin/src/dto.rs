@@ -4,8 +4,8 @@
 use kemlock_api_kem::KindsDto;
 use kemlock_app::admin::settings::{Kind, SettingView};
 use kemlock_app::admin::{
-    AccountPage, AccountRow, AccountSummary, AdminSpaceRow, AdminUserRow, ComplianceRequest, EventRecord, Invite, InviteIssued,
-    OverviewCounts, RelayStatus, SsoView,
+    AccountPage, AccountRow, AccountSummary, AdminSpaceRow, AdminUserRow, ComplianceRequest,
+    EventRecord, Invite, InviteIssued, OverviewCounts, RelayStatus, SsoView,
 };
 use kemlock_app::sso::{GroupRule, SpaceRole, VerifiedDomain};
 use kemlock_domain::Role;

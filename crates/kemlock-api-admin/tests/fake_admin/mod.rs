@@ -6,8 +6,8 @@
 use crate::common::fakes::FakeStore;
 use crate::space_fakes::FakeSpaces;
 use kemlock_app::admin::{
-    AccountErasure, AccountFacts, AdminContact, AdminError, AdminEvent, AdminEventRepo, AdminSpaceRepo,
-    AdminSpaceRow, AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo,
+    AccountErasure, AccountFacts, AdminContact, AdminError, AdminEvent, AdminEventRepo,
+    AdminSpaceRepo, AdminSpaceRow, AdminUserRepo, AdminUserRow, ComplianceCounts, ComplianceRepo,
     ComplianceRequest, CustomFieldRepo, EventCursor, EventFilter, EventPage, EventRecord, Invite,
     InviteRepo, MailError, Mailer, Notice, SettingsRepo, SpaceOwner, SpacePage, UserCounts,
     UserPage, UserQuery,
