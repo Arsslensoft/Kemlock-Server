@@ -3974,15 +3974,25 @@ fn space_report_data_is_sealed_and_opened_through_the_session() {
     maker
         .new_space(&space, &[0xD3; 16], "Family", "Everyone")
         .expect("new space");
-    let json = r#"{"format":"kemlock-space-report-v1","criticalSites":["bank.example"],"changedAt":1}"#;
+    let json =
+        r#"{"format":"kemlock-space-report-v1","criticalSites":["bank.example"],"changedAt":1}"#;
 
     let sealed = maker.seal_space_report(&space, 1, json).expect("seal");
     assert_eq!(sealed.len(), 12 + json.len() + 16);
-    assert_eq!(maker.open_space_report(&space, 1, &sealed).as_deref(), Ok(json));
+    assert_eq!(
+        maker.open_space_report(&space, 1, &sealed).as_deref(),
+        Ok(json)
+    );
 
     // An unknown key version opens and seals nothing, and neither does a space this unlock doesn't hold.
-    assert_eq!(maker.open_space_report(&space, 2, &sealed), Err(Error::Invalid));
-    assert_eq!(maker.seal_space_report(&space, 2, json), Err(Error::Invalid));
+    assert_eq!(
+        maker.open_space_report(&space, 2, &sealed),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        maker.seal_space_report(&space, 2, json),
+        Err(Error::Invalid)
+    );
     assert_eq!(
         maker.open_space_report(&[0xD4; 16], 1, &sealed),
         Err(Error::Invalid)
@@ -3990,7 +4000,11 @@ fn space_report_data_is_sealed_and_opened_through_the_session() {
 
     // At most 64 KiB sealed: the limit itself is fine, one byte more is refused.
     let limit = 64 * 1024 - 28;
-    assert!(maker.seal_space_report(&space, 1, &"x".repeat(limit)).is_ok());
+    assert!(
+        maker
+            .seal_space_report(&space, 1, &"x".repeat(limit))
+            .is_ok()
+    );
     assert_eq!(
         maker.seal_space_report(&space, 1, &"x".repeat(limit + 1)),
         Err(Error::Invalid)
@@ -3998,6 +4012,9 @@ fn space_report_data_is_sealed_and_opened_through_the_session() {
 
     // A locked session holds no key.
     maker.lock();
-    assert_eq!(maker.open_space_report(&space, 1, &sealed), Err(Error::Locked));
+    assert_eq!(
+        maker.open_space_report(&space, 1, &sealed),
+        Err(Error::Locked)
+    );
     assert_eq!(maker.seal_space_report(&space, 1, json), Err(Error::Locked));
 }

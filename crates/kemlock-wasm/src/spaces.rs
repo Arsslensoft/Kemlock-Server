@@ -154,8 +154,7 @@ impl SpaceKeys {
     /// trusted yet (first contact is not done). Report data is not committed by the chain, so a
     /// chained space is otherwise as good as any: its keys are held only through the chain.
     pub(crate) fn require_reportable(&self, space: &[u8; 16]) -> Result<(), Error> {
-        if self.refused.contains(space)
-            || self.chains.get(space).is_some_and(|held| !held.trusted)
+        if self.refused.contains(space) || self.chains.get(space).is_some_and(|held| !held.trusted)
         {
             Err(Error::Invalid)
         } else {
