@@ -12,14 +12,32 @@ describe('hidesPasswords', () => {
     expect(hidesPasswords({ me: me('member'), grants: [grant('group:g1', 'edit-hide-passwords')] }, groups, 'c1')).toBe(true);
   });
 
-  it('is false when one grant shows them, or the person has none, or owns the space', () => {
+  it('is false when one grant shows them, or the person has none', () => {
     const groups = [{ id: 'g1', members: ['u1'] }];
     const both = [grant('user:u1', 'view-hide-passwords'), grant('group:g1', 'edit')];
     expect(hidesPasswords({ me: me('member'), grants: both }, groups, 'c1')).toBe(false);
     expect(hidesPasswords({ me: me('member'), grants: [] }, groups, 'c1')).toBe(false);
     expect(hidesPasswords({ me: me('member'), grants: [grant('user:u2', 'view-hide-passwords')] }, groups, 'c1')).toBe(false);
-    expect(hidesPasswords({ me: me('owner'), grants: [grant('user:u1', 'view-hide-passwords')] }, groups, 'c1')).toBe(false);
     expect(hidesPasswords({ me: me('member'), grants: [grant('user:u1', 'view-hide-passwords', 'c2')] }, groups, 'c1')).toBe(false);
+  });
+});
+
+describe('hidesPasswords for an Owner or an Admin', () => {
+  it('lets the grants decide: hide-only grants hide, as for a member', () => {
+    const groups = [{ id: 'g1', members: ['u1'] }];
+    for (const role of ['owner', 'admin'] as const) {
+      expect(hidesPasswords({ me: me(role), grants: [grant('user:u1', 'view-hide-passwords')] }, groups, 'c1'), role).toBe(true);
+      expect(hidesPasswords({ me: me(role), grants: [grant('group:g1', 'edit-hide-passwords')] }, groups, 'c1'), role).toBe(true);
+    }
+  });
+
+  it('shows them when any grant shows them, or the role holds no grant of the collection', () => {
+    const groups = [{ id: 'g1', members: ['u1'] }];
+    for (const role of ['owner', 'admin'] as const) {
+      const mixed = [grant('user:u1', 'view-hide-passwords'), grant('group:g1', 'manage')];
+      expect(hidesPasswords({ me: me(role), grants: mixed }, groups, 'c1'), role).toBe(false);
+      expect(hidesPasswords({ me: me(role), grants: [] }, groups, 'c1'), role).toBe(false);
+    }
   });
 });
 

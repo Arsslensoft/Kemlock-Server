@@ -9,16 +9,16 @@ const HIDING = ['view-hide-passwords', 'edit-hide-passwords'];
 
 /**
  * Whether the person's access to `collection` hides passwords: they hold grants on it, directly or
- * through a group, and every one of them hides (docs/crypto.md, "Access"). An owner or admin of the
- * space is not restricted by a grant.
+ * through a group, and every one of them hides (docs/crypto.md, "Access"). Grants decide and the role
+ * never exempts: an Owner or Admin whose only grants of a collection hide passwords has them hidden, as
+ * in the app and core, and one with no grant of it has nothing hidden.
  */
 export function hidesPasswords(
   view: Pick<SpaceViewDto, 'me' | 'grants'>,
   groups: ReadonlyArray<Pick<GroupDto, 'id' | 'members'>>,
   collection: string,
 ): boolean {
-  const { role, user } = view.me;
-  if (role === 'owner' || role === 'admin') return false;
+  const { user } = view.me;
   const mine = view.grants.filter((grant) => {
     if (grant.collection !== collection) return false;
     const [kind, id] = grant.grantee.split(':');
