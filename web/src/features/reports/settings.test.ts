@@ -89,33 +89,43 @@ describe('the device confirmation', () => {
     };
   }
 
-  it('is per account, and clears', () => {
+  it('is per account, stamped, and clears', () => {
     const storage = fake();
-    expect(readLeakConfirmation('u1', storage)).toBeUndefined();
-    writeLeakConfirmation('u1', 'confirmed', storage);
-    writeLeakConfirmation('u2', 'declined', storage);
-    expect(readLeakConfirmation('u1', storage)).toBe('confirmed');
-    expect(readLeakConfirmation('u2', storage)).toBe('declined');
-    writeLeakConfirmation('u1', undefined, storage);
-    expect(readLeakConfirmation('u1', storage)).toBeUndefined();
+    expect(readLeakConfirmation('u1', 5, storage)).toBeUndefined();
+    writeLeakConfirmation('u1', 'confirmed', 5, storage);
+    writeLeakConfirmation('u2', 'declined', 7, storage);
+    expect(readLeakConfirmation('u1', 5, storage)).toBe('confirmed');
+    expect(readLeakConfirmation('u2', 7, storage)).toBe('declined');
+    expect(JSON.parse(storage.map.get('kemlock.reports.leakCheck.u1') ?? 'null')).toEqual({ choice: 'confirmed', stamp: 5 });
+    writeLeakConfirmation('u1', undefined, 5, storage);
+    expect(readLeakConfirmation('u1', 5, storage)).toBeUndefined();
   });
 
-  it('carries the old per-account choice over: on is a confirmation, off a decline', () => {
+  it('counts only while its stamp is the setting\'s changedAt', () => {
+    const storage = fake();
+    writeLeakConfirmation('u1', 'confirmed', 5, storage);
+    // Another device turned the check off and on again: the setting moved on, so the person is asked again.
+    expect(readLeakConfirmation('u1', 9, storage)).toBeUndefined();
+    expect(readLeakConfirmation('u1', 0, storage)).toBeUndefined();
+    expect(readLeakConfirmation('u1', 5, storage)).toBe('confirmed');
+  });
+
+  it('is no answer when the value is not the JSON of this version', () => {
+    const storage = fake();
+    for (const stored of ['confirmed', 'declined', '', 'null', '[]', '{"choice":"confirmed"}', '{"choice":"confirmed","stamp":"5"}', '{"choice":"confirmed","stamp":5.5}', '{"choice":"maybe","stamp":5}', '{']) {
+      storage.setItem('kemlock.reports.leakCheck.u1', stored);
+      expect(readLeakConfirmation('u1', 5, storage), stored).toBeUndefined();
+    }
+  });
+
+  it('reads the old per-account choice and writes nothing: the caller stamps the answer', () => {
     const storage = fake();
     storage.setItem('kemlock.health.hibp.u1', 'on');
     storage.setItem('kemlock.health.hibp.u2', 'off');
     expect(migrateOldChoice('u1', storage)).toBe('on');
-    expect(readLeakConfirmation('u1', storage)).toBe('confirmed');
     expect(migrateOldChoice('u2', storage)).toBe('off');
-    expect(readLeakConfirmation('u2', storage)).toBe('declined');
     expect(migrateOldChoice('u3', storage)).toBeUndefined();
-  });
-
-  it('keeps an answer this device already has', () => {
-    const storage = fake();
-    storage.setItem('kemlock.health.hibp.u1', 'on');
-    writeLeakConfirmation('u1', 'declined', storage);
-    expect(migrateOldChoice('u1', storage)).toBe('on');
-    expect(readLeakConfirmation('u1', storage)).toBe('declined');
+    expect(readLeakConfirmation('u1', 0, storage)).toBeUndefined();
+    expect(storage.map.has('kemlock.reports.leakCheck.u1')).toBe(false);
   });
 });

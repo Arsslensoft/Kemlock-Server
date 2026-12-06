@@ -22,33 +22,54 @@ function browserStorage(): ConfirmationStorage | undefined {
   }
 }
 
-export function readLeakConfirmation(account: string, storage: ConfirmationStorage | undefined = browserStorage()): LeakConfirmation {
+/**
+ * The answer kept for this device, or undefined (not asked) when there is none. It is stored as
+ * `{"choice": "confirmed" | "declined", "stamp": <int>}`, where `stamp` is the synced
+ * `leakCheck.changedAt` when the person answered; it counts only while `stamp` is still the current
+ * `leakCheck.changedAt` (`stamp` here), so another device that turned the check off and on again makes
+ * this one ask again. A value of any other shape (the plain word an older version stored) is no answer.
+ */
+export function readLeakConfirmation(
+  account: string,
+  stamp: number,
+  storage: ConfirmationStorage | undefined = browserStorage(),
+): LeakConfirmation {
   try {
-    const value = storage?.getItem(`${KEY}.${account}`);
-    return value === 'confirmed' || value === 'declined' ? value : undefined;
+    const text = storage?.getItem(`${KEY}.${account}`);
+    if (typeof text !== 'string') return undefined;
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const { choice, stamp: kept } = value as { choice?: unknown; stamp?: unknown };
+    if (choice !== 'confirmed' && choice !== 'declined') return undefined;
+    if (typeof kept !== 'number' || !Number.isInteger(kept) || kept !== stamp) return undefined;
+    return choice;
   } catch {
     return undefined;
   }
 }
 
-/** Keeps the person's answer for this device; `undefined` clears it (back to "not asked"). */
+/**
+ * Keeps the person's answer for this device, stamped with the synced `leakCheck.changedAt` of the
+ * moment (the new one, when the answer turns the check on); `undefined` clears it (back to "not asked").
+ */
 export function writeLeakConfirmation(
   account: string,
   value: LeakConfirmation,
+  stamp: number,
   storage: ConfirmationStorage | undefined = browserStorage(),
 ): void {
   try {
     if (value === undefined) storage?.removeItem(`${KEY}.${account}`);
-    else storage?.setItem(`${KEY}.${account}`, value);
+    else storage?.setItem(`${KEY}.${account}`, JSON.stringify({ choice: value, stamp }));
   } catch {
     // The answer holds for this page only; the next visit asks again.
   }
 }
 
 /**
- * Carries the answer the Health page kept over: `on` is a confirmation here, and the caller turns the
- * synced `leakCheck` on; `off` is a decline here. Returns what it found; `forgetOldChoice` removes the
- * old key once the caller is done, so it runs until then. A device that already has an answer keeps it.
+ * The answer the Health page kept: `on` (the person said yes there) or `off`. Nothing is written
+ * here: the caller turns the synced `leakCheck` on first and records the confirmation with the new
+ * stamp, and an `off` needs no answer (the synced setting is off). Undefined when there is none.
  */
 export function migrateOldChoice(
   account: string,
@@ -56,11 +77,7 @@ export function migrateOldChoice(
 ): 'on' | 'off' | undefined {
   try {
     const old = storage?.getItem(`${OLD_KEY}.${account}`);
-    if (old !== 'on' && old !== 'off') return undefined;
-    if (readLeakConfirmation(account, storage) === undefined) {
-      writeLeakConfirmation(account, old === 'on' ? 'confirmed' : 'declined', storage);
-    }
-    return old;
+    return old === 'on' || old === 'off' ? old : undefined;
   } catch {
     return undefined;
   }

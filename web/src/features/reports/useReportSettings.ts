@@ -18,9 +18,10 @@ import {
 /**
  * The account's synced report settings (settings.ts): read from the `settings` item, which the vault
  * lists never show, and written back when the person changes one. A write that finds the item changed
- * under it (another device wrote first) reads it again and applies the change on top, once.
+ * under it (another device wrote first) reads it again and applies the change on top, once. `change`
+ * answers the settings it wrote, whose `changedAt` is the stamp of this device's confirmation.
  */
-export function useReportSettings(): { settings: ReportSettings; isLoading: boolean; change: (change: SettingsChange) => Promise<void> } {
+export function useReportSettings(): { settings: ReportSettings; isLoading: boolean; change: (change: SettingsChange) => Promise<ReportSettings> } {
   const { settings: item, isLoading } = useVault();
   const account = useSessionState(session).userId ?? '';
   const { save } = useVaultActions();
@@ -37,7 +38,7 @@ export function useReportSettings(): { settings: ReportSettings; isLoading: bool
   );
   const { mutateAsync } = save;
   const change = useCallback(
-    async (wanted: SettingsChange): Promise<void> => {
+    async (wanted: SettingsChange): Promise<ReportSettings> => {
       const settingsId = await settingsItemId(account);
       for (let attempt = 0; ; attempt += 1) {
         const existing = vaultStore.items.get(settingsId);
@@ -50,7 +51,7 @@ export function useReportSettings(): { settings: ReportSettings; isLoading: bool
             owner: `user:${account}`,
             fields: settingsBody(next),
           });
-          return;
+          return next;
         } catch (error) {
           if (attempt >= 1) throw error;
           await refresh();

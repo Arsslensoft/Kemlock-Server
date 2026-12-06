@@ -77,9 +77,13 @@ export function useSecurity(): Security {
   const items = useMemo(() => new Map(active.map((item) => [item.id, item])), [active]);
 
   // ---- this device's confirmation, and the migration of what the Health page kept ------------
-  const [confirmation, setConfirmation] = useState<LeakConfirmation>(() => readLeakConfirmation(account));
-  const [migrated, setMigrated] = useState(false);
+  // The answer counts only while its stamp is the synced `leakCheck.changedAt` (leakConfirmation.ts).
   const leakCheck = settings.leakCheck.value;
+  const stamp = settings.leakCheck.changedAt;
+  // The answer is read at each render (a small value in local storage); `setAnswered` only asks for one.
+  const [, setAnswered] = useState(0);
+  const [migrated, setMigrated] = useState(false);
+  const confirmation: LeakConfirmation = leakCheck ? readLeakConfirmation(account, stamp) : undefined;
   const migrating = useRef(false);
   useEffect(() => {
     if (migrating.current || isLoading || settingsLoading || account === '') return;
@@ -87,38 +91,47 @@ export function useSecurity(): Security {
     void (async () => {
       const old = migrateOldChoice(account);
       try {
-        if (old === 'on' && !settings.leakCheck.value && settings.leakCheck.changedAt === 0) await change({ leakCheck: true });
+        if (old === 'on') {
+          // The synced value goes first, then the answer is recorded with its new stamp.
+          const now =
+            !settings.leakCheck.value && settings.leakCheck.changedAt === 0 ? await change({ leakCheck: true }) : settings;
+          if (now.leakCheck.value && readLeakConfirmation(account, now.leakCheck.changedAt) === undefined) {
+            writeLeakConfirmation(account, 'confirmed', now.leakCheck.changedAt);
+          }
+        }
         if (old !== undefined) forgetOldChoice(account);
       } catch {
         // The synced setting could not be written; the old answer stays and the next visit tries again.
       }
-      setConfirmation(readLeakConfirmation(account));
+      setAnswered((n) => n + 1);
       setMigrated(true);
     })();
-  }, [account, change, isLoading, settings.leakCheck.changedAt, settings.leakCheck.value, settingsLoading]);
+  }, [account, change, isLoading, settings, settingsLoading]);
 
-  // Turning the synced setting off clears this device's answer (docs/security-reports.md, section 7).
+  // With the synced setting off the stored answer is no longer needed (docs/security-reports.md, section 7).
   useEffect(() => {
-    if (!migrated || settingsLoading || leakCheck || confirmation === undefined) return;
-    writeLeakConfirmation(account, undefined);
-    setConfirmation(undefined);
-  }, [account, confirmation, leakCheck, migrated, settingsLoading]);
+    if (!migrated || settingsLoading || leakCheck) return;
+    writeLeakConfirmation(account, undefined, 0);
+  }, [account, leakCheck, migrated, settingsLoading]);
 
   const confirmHere = useCallback(
     (yes: boolean) => {
-      const next: LeakConfirmation = yes ? 'confirmed' : 'declined';
-      writeLeakConfirmation(account, next);
-      setConfirmation(next);
+      writeLeakConfirmation(account, yes ? 'confirmed' : 'declined', stamp);
+      setAnswered((n) => n + 1);
     },
-    [account],
+    [account, stamp],
   );
   const setLeakCheck = useCallback(
     async (on: boolean) => {
-      await change({ leakCheck: on });
-      // Whoever turns it on here has just said yes here; turning it off clears the answer (the effect above).
-      if (on) confirmHere(true);
+      const next = await change({ leakCheck: on });
+      // Whoever turns it on here has just said yes here, under the stamp the write gave the setting; turning
+      // it off clears the answer (the effect above).
+      if (on) {
+        writeLeakConfirmation(account, 'confirmed', next.leakCheck.changedAt);
+        setAnswered((n) => n + 1);
+      }
     },
-    [change, confirmHere],
+    [account, change],
   );
   const leakActive = leakCheck && confirmation === 'confirmed';
 
