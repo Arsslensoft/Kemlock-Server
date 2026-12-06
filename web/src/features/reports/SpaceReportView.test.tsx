@@ -123,7 +123,7 @@ describe('SpaceReportView', () => {
   it('lists a critical site with no finding apart, so it can be unmarked', async () => {
     const p = page({ criticalSites: ['archive.example', 'mail.example'] });
     await render(p);
-    const quiet = screen.getByRole('region', { name: '1 critical site with nothing to fix' });
+    const quiet = screen.getByRole('region', { name: 'Critical site with nothing to fix' });
     expect(within(quiet).getByText('archive.example')).toBeInTheDocument();
     await userEvent.setup().click(within(quiet).getByRole('button', { name: 'Stop marking archive.example as a critical site' }));
     expect(p.mark).toHaveBeenCalledWith('archive.example', false);
