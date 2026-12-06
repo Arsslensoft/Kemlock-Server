@@ -100,7 +100,8 @@ space's items, like the personal ones. The server keeps three things for it, non
 read, and is told nothing of any item: the sealed list of the space's critical sites, the requests
 that ask the editors of an item to change its password, and (in the admin console) a report of the
 accounts that lack two-step sign-in or a Recovery Kit. The first two are in `/kem/v1`, behind the
-usual sign-in; times are Unix seconds, ids are UUIDs, binary values are unpadded base64url.
+usual sign-in; times are Unix seconds, ids are UUIDs, binary values are unpadded base64url. The
+contract for the space reports is section 13 of kemlock-core's `docs/security-reports.md`.
 
 Who is "a space manager": an Owner or Admin of the space, or, for the items of one collection, a
 member with `manage` on it. The server has no other manager role.
@@ -114,7 +115,7 @@ name. It is gone when someone clears it; it never expires.
 | Route | Who | Answer |
 |---|---|---|
 | `POST /kem/v1/spaces/{id}/items/{item}/change-password-request` | an Owner or Admin of the space, or a member with `manage` on the item's collection | `201` with the request when it is new, `200` with the one that stands when the item had one |
-| `DELETE /kem/v1/spaces/{id}/items/{item}/change-password-request` | those who may `POST`, and members with `edit` on the item's collection | `204`, whether or not there was a request |
+| `DELETE /kem/v1/spaces/{id}/items/{item}/change-password-request` | those who may `POST`, and members with `edit` on the item's collection; for an item that is gone, see below | `204`, whether or not there was a request |
 | `GET /kem/v1/spaces/{id}/change-password-requests` | any confirmed member | `200 {"requests": [{"itemId", "requestedAt", "requestedBy"}]}`, oldest first |
 
 Neither write takes a body. A request is `{"itemId", "requestedAt", "requestedBy"}`.
@@ -122,10 +123,24 @@ Neither write takes a body. A request is `{"itemId", "requestedAt", "requestedBy
 - **The list** gives a member the requests on items of the collections they hold (any grant). An
   Owner or Admin sees every request of the space, because they may make and clear any. A request
   whose item was deleted, or isn't in the space any more, is left out.
-- **The item** must be a live item of that space, in one of its collections (the server knows an
-  item's collection, as `put_item` does). An item of another space, a deleted one and one that isn't
-  there are all `404`, the same as someone who isn't a confirmed member of the space. `403` is a
-  member who may neither ask nor clear, `400` an id that isn't a UUID.
+- **The item** of a `POST`, and of a `DELETE` while the item is live, must be a live item of that
+  space, in one of its collections (the server knows an item's collection, as `put_item` does). For
+  a `POST`, an item of another space, a deleted one and one that isn't there are all `404`, the same
+  as someone who isn't a confirmed member of the space. `403` is a member who may neither ask nor
+  clear, `400` an id that isn't a UUID.
+- **A request never outlives its item.** The store deletes it in the transaction that deletes the
+  item (a tombstone, by `PUT /kem/v1/items/{id}` or a batch), and in the one that deletes the item's
+  collection. A `DELETE` for an item that is no longer a live item of the space (deleted, in no
+  collection, or not of this space at all) has no collection to check the caller against, so it is
+  `204` for the least that lets the right people tidy up what a deletion or a race left: a confirmed
+  member who is the request's requester, or an Owner or Admin, or has `edit` or `manage` on any
+  collection of the space. Anyone else who is a member gets `403`, a non-member `404`. It answers
+  the same whether or not the item or a request exists, so it tells the caller nothing about them.
+- **Cap**: a space holds at most 1000 open requests. A `POST` for an item that has none, with the
+  space at the cap, is `409` with the problem `urn:kemlock:problem:too-many-change-password-requests`
+  and `limit`; clear some and ask again. A second `POST` for an item that has one is not a new
+  request and is never refused for it. The check is a read before the write, so requests made at the
+  same moment can overshoot it by a few.
 - **A second `POST` keeps the first**: the same `requestedAt` and `requestedBy` come back, nobody is
   nudged again and no event is written, whoever asks. After a `DELETE` a new `POST` makes a new one.
 - **The notice** is the content-free "sync now" push and socket message a sync gets, sent once, when
@@ -137,11 +152,14 @@ Neither write takes a body. A request is `{"itemId", "requestedAt", "requestedBy
   compare times: `passwordChangedAt` is the client's clock and `requestedAt` the server's. A client
   that sees `passwordChangedAt` after `requestedAt` for an item with a request may send the `DELETE`
   itself, as a fallback for a delete a client missed.
-- **Limits**: 120 writes (`POST` and `DELETE` together) an hour per account, then `429` with
-  `Retry-After`.
-- **Replicated spaces**: both writes are home-only, as members, grants and policies are. A replica
-  answers `409` with the home's address in the problem and in `X-Kemlock-Home`. The requests are
-  kept at the home and not copied to replicas, so a client reads them from the home too.
+- **Limits**: 120 writes an hour per account, then `429` with `Retry-After`. The `POST`s and
+  `DELETE`s here and the `PUT` of the space's report data below share that one budget, under one
+  limiter key.
+- **Replicated spaces**: the requests live at the home only. Nothing replicates them, so the two
+  writes and `GET .../change-password-requests` are all `409 home-only` at a replica, with the
+  home's address in the problem and in `X-Kemlock-Home`, as members, grants and policies are. A
+  client reads and writes them at the home. They don't survive a promotion: a server promoted to
+  home starts with none, and the managers ask again.
 - **Events**: `space.change-password-request` when one is made, `space.change-password-clear` when
   a request is removed, each with the account and the target `<space id>/<item id>`; nothing else.
 
@@ -166,10 +184,14 @@ under and must be the space's current one; `expectedRevision` is `0` for the fir
 `revision` last read. The refusals: `400` (not base64url, empty, over 64 KiB, an unknown field),
 `403` (not an Owner or Admin), `404` (not a confirmed member), `409 stale-revision` with
 `currentRevision`, `409 stale-key-version` with `currentKeyVersion`, `409 home-only` in a replicated
-space (writes are the home's), `423 space-keys-pending` while the space waits for new keys. After a
+space (at a replica, reads and writes both), `423 space-keys-pending` while the space waits for new
+keys. After a
 key replacement a client reads the blob, opens it with the old key, and writes it again under the new
 one. A write is the event `space.report-meta.put` with the space as target. It counts against the
-same 120 an hour as the requests. The blob is in backups and goes with a deleted space.
+same 120 writes an hour as the requests. The blob is in backups and goes with a deleted space. Like
+the requests, it lives at the home only and is not replicated: a replica answers `409 home-only` for
+`GET` too, and a server promoted to home starts with none, so the Owners and Admins set the critical
+sites again.
 
 ### The admin account report
 
