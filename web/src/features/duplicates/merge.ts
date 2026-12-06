@@ -7,6 +7,7 @@
 // it (mergeFill.ts), the files of a note are copied onto the kept note (attachmentCopy.ts), the
 // items that pointed at an item that goes now point at the kept one (relink.ts), and the other items
 // go to the Trash for 30 days.
+import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
@@ -241,6 +242,12 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   if (kept.kind === 'login') {
     const chosenPassword = str(pick(items, picks.passwordFrom)?.data ?? null, 'password');
     fields['password'] = chosenPassword;
+    if (chosenPassword !== str(kept.data, 'password')) {
+      // A new password is dated, and the dismissals that were about the old one go, as when the
+      // login form changes it (docs/security-reports.md, section 6).
+      if (chosenPassword !== '') fields['passwordChangedAt'] = now.getTime();
+      Object.assign(fields, clearPasswordIgnoreFields(kept.data));
+    }
     const history = Array.isArray(kept.data?.['passwordHistory'])
       ? [...(kept.data?.['passwordHistory'] as unknown[])]
       : [];
