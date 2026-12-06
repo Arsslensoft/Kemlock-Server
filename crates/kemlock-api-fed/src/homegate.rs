@@ -3,7 +3,7 @@
 //! Members, roles, policies, groups, collections, grants and key replacement are home-only writes
 //! (`docs/federation.md`, "Home epochs, promotion and the fence"). [`home_gate`] is a middleware for
 //! the merged router. For a write to `/kem/v1/spaces/{id}/{members, collections, groups, grants,
-//! key-replacement, reseal, policies, chain}`, to `/kem/v1/spaces/{id}/items/{item}/
+//! key-replacement, reseal, policies, chain, report-meta}`, to `/kem/v1/spaces/{id}/items/{item}/
 //! change-password-request`, or to the admin console's `/admin/v1/spaces/{id}/owner`, of a space
 //! this server federates:
 //!
@@ -31,8 +31,9 @@ use std::sync::Arc;
 pub const HOME_HEADER: &str = "x-kemlock-home";
 
 /// The parts of `/kem/v1/spaces/{id}/…` only the home may write. `chain` is the space's signed
-/// chain: appending to it changes members, roles and keys.
-const HOME_ONLY: [&str; 8] = [
+/// chain: appending to it changes members, roles and keys. `report-meta` is the sealed blob the
+/// space reports keep their settings in.
+const HOME_ONLY: [&str; 9] = [
     "members",
     "collections",
     "groups",
@@ -41,6 +42,7 @@ const HOME_ONLY: [&str; 8] = [
     "reseal",
     "policies",
     "chain",
+    "report-meta",
 ];
 
 /// What the gate needs: the engine, and what to call when the home changed something so the
