@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { login as makeLogin, vaultItem } from '@/test/tools-fixtures';
-import { buildInput, domainsOf, passkeysOf } from './mapper';
+import { buildInput, datedOf, domainsOf, passkeysOf, publicHostOf } from './mapper';
 import { EMPTY_DATA, NOW } from './testing';
 
 const base = { now: NOW, oldPasswordDays: 365, data: EMPTY_DATA };
@@ -200,5 +200,71 @@ describe('a login whose password a space rule hides', () => {
 describe('passkeysOf', () => {
   it('leaves out a passkey with no rpId', () => {
     expect(passkeysOf([vaultItem('passkey', { name: 'x' })])).toEqual([]);
+  });
+});
+
+describe('datedOf', () => {
+  const end = (year: number, month: number, day: number) => Date.UTC(year, month - 1, day + 1) - 1;
+
+  it('makes an entry of each card, identity and key that has an expiry', () => {
+    const card = vaultItem('card', { name: 'Visa', expMonth: 2, expYear: 2027, pinned: true }, { id: 'c1' });
+    const identity = vaultItem(
+      'identity',
+      { name: 'Me', documents: [{ id: 'd', type: 'passport', number: '1', expiresOn: '2030-01-01' }] },
+      { id: 'i1' },
+    );
+    const ssh = vaultItem('ssh-key', { name: 'Deploy', expiresOn: '2027-03-04' }, { id: 'k1' });
+    const cert = vaultItem('certificate', { name: 'VPN', expiresOn: '2027-04-05' }, { id: 'k2' });
+    const pgp = vaultItem('pgp-key', { name: 'Mail', expiresAt: '2027-01-05' }, { id: 'k3' });
+    expect(datedOf([card, identity, ssh, cert, pgp])).toEqual([
+      { id: 'c1', type: 'card', expiresAt: end(2027, 2, 28), pinned: true, healthIgnore: {}, localIgnore: {} },
+      { id: 'i1', type: 'passport', expiresAt: end(2030, 1, 1), pinned: false, healthIgnore: {}, localIgnore: {} },
+      { id: 'k1', type: 'sshKey', expiresAt: end(2027, 3, 4), pinned: false, healthIgnore: {}, localIgnore: {} },
+      { id: 'k2', type: 'sshKey', expiresAt: end(2027, 4, 5), pinned: false, healthIgnore: {}, localIgnore: {} },
+      { id: 'k3', type: 'pgpKey', expiresAt: end(2027, 1, 5), pinned: false, healthIgnore: {}, localIgnore: {} },
+    ]);
+  });
+
+  it('leaves out an item with no expiry, one in the Trash, other kinds and a key of another shape', () => {
+    const items = [
+      vaultItem('card', { name: 'No date' }),
+      vaultItem('card', { name: 'Trashed', expMonth: 2, expYear: 2027, trashedAt: '2026-01-01T00:00:00Z' }),
+      vaultItem('note', { name: 'Note', expiresOn: '2027-03-04' }),
+      vaultItem('ssh-key', { name: 'Odd', expiresOn: 7 }),
+      vaultItem('pgp-key', { name: 'Forever' }),
+    ];
+    expect(datedOf(items)).toEqual([]);
+  });
+
+  it('carries the dismissals of the item and of this device', () => {
+    const card = vaultItem(
+      'card',
+      { name: 'Visa', expMonth: 2, expYear: 2027, healthIgnore: { expiring: { at: 5, context: '2027-02-28' } } },
+      { id: 'c1' },
+    );
+    const local = new Map([['c1', { expired: { at: 9, context: '2027-02-28' } }]]);
+    expect(datedOf([card], local)).toMatchObject([
+      { id: 'c1', healthIgnore: { expiring: { at: 5, context: '2027-02-28' } }, localIgnore: { expired: { at: 9, context: '2027-02-28' } } },
+    ]);
+  });
+
+  it('is what buildInput passes as expiring', () => {
+    const card = vaultItem('card', { name: 'Visa', expMonth: 2, expYear: 2027 }, { id: 'c1' });
+    expect(buildInput([card], base).expiring).toMatchObject([{ id: 'c1', type: 'card' }]);
+  });
+});
+
+describe('publicHostOf', () => {
+  it('is the first website of a login that is a public hostname', () => {
+    const item = makeLogin('X', 'u', 'p', [], {
+      uris: [{ uri: 'http://192.168.1.5' }, { uri: 'https://nas.local' }, { uri: 'https://www.Example.com/login' }, { uri: 'https://other.example' }],
+    });
+    expect(publicHostOf(item.data)).toBe('example.com');
+  });
+
+  it('is null with none, and skips a regular expression and a Never rule', () => {
+    expect(publicHostOf(makeLogin('X', 'u', 'p', ['http://10.0.0.1', 'localhost']).data)).toBeNull();
+    expect(publicHostOf(makeLogin('X', 'u', 'p', [], { uris: [{ uri: 'https://a.example', match: 4 }, { uri: 'https://b.example', match: 5 }] }).data)).toBeNull();
+    expect(publicHostOf(null)).toBeNull();
   });
 });
