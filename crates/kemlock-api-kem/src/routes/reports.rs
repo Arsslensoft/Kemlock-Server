@@ -36,9 +36,9 @@ use kemlock_app::notices::Notices;
 use kemlock_app::passkeys::ChallengeRepo;
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::reports::{
-    ACCOUNT_LOOKUPS_PER_DAY, BreachLookup, DailyCount, EmailProofRepo, ListBody, LookupError,
-    ReportList, ReportLists, ReportQuotas, ReportsConfig, clean_email, email_mac, proof_matches,
-    same_address,
+    ACCOUNT_LOOKUPS_PER_DAY, ACCOUNT_PROOF_MAILS_PER_DAY, BreachLookup, DailyCount, EmailProofRepo,
+    ListBody, LookupError, ReportList, ReportLists, ReportQuotas, ReportsConfig, clean_email,
+    email_mac, proof_matches, same_address,
 };
 use kemlock_app::second_step_guard::Reservation;
 use kemlock_app::two_step::{ProtectedError, TwoStep, TwoStepSettings};
@@ -458,10 +458,22 @@ where
     // The code is bound to the address it is mailed to: entered after the address changed, it
     // proves nothing.
     let mac = email_mac(&mac_key(&api), user.email.as_str());
-    steps(&api, &runtime)
+    // The account's day of mails, in the store; a mail that isn't sent gives its try back.
+    spend_daily(
+        &runtime.repo,
+        user.id,
+        DailyCount::ProofMail,
+        now,
+        ACCOUNT_PROOF_MAILS_PER_DAY,
+    )
+    .await?;
+    if let Err(error) = steps(&api, &runtime)
         .reports_email_request(&user, &mac)
         .await
-        .map_err(proof_problem)?;
+    {
+        refund_daily(&runtime.repo, user.id, DailyCount::ProofMail, now).await;
+        return Err(proof_problem(error));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

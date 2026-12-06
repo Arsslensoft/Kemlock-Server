@@ -16,9 +16,9 @@ use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::passkeys::{ChallengeKind, ChallengeRepo};
 use kemlock_app::ports::StoreError;
 use kemlock_app::reports::{
-    ACCOUNT_LOOKUPS_PER_DAY, Breach, BreachLookup, DAILY_WINDOW_SECS, DailyCount, EmailProofRecord,
-    EmailProofRepo, ListBody, LookupError, Quota, ReportList, ReportLists, ReportQuotas,
-    ReportsConfig, ReportsSettings,
+    ACCOUNT_LOOKUPS_PER_DAY, ACCOUNT_PROOF_MAILS_PER_DAY, Breach, BreachLookup, DAILY_WINDOW_SECS,
+    DailyCount, EmailProofRecord, EmailProofRepo, ListBody, LookupError, Quota, ReportList,
+    ReportLists, ReportQuotas, ReportsConfig, ReportsSettings,
 };
 use kemlock_app::second_step_guard::Reservation;
 use kemlock_app::two_step::TwoStepSettings;
@@ -934,6 +934,50 @@ async fn a_code_mailed_to_an_old_address_proves_nothing_about_the_new_one() {
     );
     let config = rig.authed(&device, "GET", CONFIG, token, None).await.json();
     assert_eq!(config["breachedAccount"]["proven"], true);
+}
+
+#[tokio::test]
+async fn an_account_may_ask_for_ten_proof_mails_a_day_counted_in_the_store() {
+    let rig = rig(true);
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+
+    let start = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(start.status, StatusCode::NO_CONTENT);
+    let soon = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(soon.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        rig.repos.used(user, DailyCount::ProofMail),
+        1,
+        "the mail that wasn't sent is not counted"
+    );
+
+    // Nine used in the store (by this or another replica): one more mail, then none.
+    let now = rig.app.now();
+    rig.repos.set_used(
+        user,
+        DailyCount::ProofMail,
+        now,
+        i64::from(ACCOUNT_PROOF_MAILS_PER_DAY) - 1,
+    );
+    rig.app.clock.advance(Duration::seconds(31));
+    let last = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(last.status, StatusCode::NO_CONTENT);
+    rig.app.clock.advance(Duration::seconds(31));
+    let over = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(over.header("retry-after").is_some());
+    assert_eq!(rig.mailbox.proofs().len(), 2, "the refused one sent nothing");
+}
+
+#[tokio::test]
+async fn a_proof_that_cannot_be_mailed_costs_no_mail_of_the_day() {
+    let rig = rig(false);
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let start = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(start.problem(), "no-mail");
+    assert_eq!(rig.repos.used(user, DailyCount::ProofMail), 0);
 }
 
 #[tokio::test]
