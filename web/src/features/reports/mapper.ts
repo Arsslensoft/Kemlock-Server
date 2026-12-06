@@ -70,6 +70,17 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
     if (item.kind !== 'otp') continue;
     for (const id of linksOf(item.data)) codeLogins.add(id);
   }
+  // A passkey and a login are linked when either one names the other, as core reads them: the
+  // passkeys that name a login are listed with its own links.
+  const passkeysNaming = new Map<string, Set<string>>();
+  for (const item of opened) {
+    if (item.kind !== 'passkey') continue;
+    for (const id of linksOf(item.data)) {
+      const set = passkeysNaming.get(id) ?? new Set<string>();
+      set.add(item.id);
+      passkeysNaming.set(id, set);
+    }
+  }
   const linked = new Map(opened.map((other) => [other.id.toLowerCase(), other]));
   const logins: ReportLogin[] = [];
   for (const item of opened) {
@@ -98,7 +109,12 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
         (typeof accountId === 'string' && accountId !== '') ||
         codeLogins.has(item.id.toLowerCase()) ||
         links.some((id) => linked.get(id)?.kind === 'otp'),
-      linkedPasskeyIds: links.filter((id) => linked.get(id)?.kind === 'passkey').map((id) => linked.get(id)?.id ?? id),
+      linkedPasskeyIds: [
+        ...new Set([
+          ...links.filter((id) => linked.get(id)?.kind === 'passkey').map((id) => linked.get(id)?.id ?? id),
+          ...(passkeysNaming.get(item.id.toLowerCase()) ?? []),
+        ]),
+      ].sort(),
       previousPasswords: Array.isArray(previous)
         ? previous.flatMap((entry: unknown) =>
             typeof entry === 'object' && entry !== null && typeof (entry as { password?: unknown }).password === 'string'

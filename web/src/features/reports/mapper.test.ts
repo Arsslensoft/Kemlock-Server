@@ -161,6 +161,32 @@ describe('buildInput', () => {
   });
 });
 
+describe('the passkeys a login is linked to', () => {
+  const L = '00000000-0000-4000-8000-0000000000a1';
+  const P1 = '00000000-0000-4000-8000-0000000000b1';
+  const P2 = '00000000-0000-4000-8000-0000000000b2';
+  const P3 = '00000000-0000-4000-8000-0000000000b3';
+
+  it('count when either side names the other, each once and sorted', () => {
+    const loginItem = makeLogin('GitHub', 'u', 'p', [], { links: [{ id: P2 }, { id: P3 }] }, { id: L });
+    // P1 names the login and the login doesn't name it; P2 is named both ways; P3 only by the login.
+    const p1 = vaultItem('passkey', { name: 'one', rpId: 'github.com', links: [{ id: L }] }, { id: P1 });
+    const p2 = vaultItem('passkey', { name: 'two', rpId: 'github.com', links: [{ id: L }] }, { id: P2 });
+    const p3 = vaultItem('passkey', { name: 'three', rpId: 'github.com' }, { id: P3 });
+    const [login] = buildInput([loginItem, p3, p2, p1], base).logins;
+    expect(login?.linkedPasskeyIds).toEqual([P1, P2, P3]);
+  });
+
+  it('ignore a passkey in the Trash and a link to something else', () => {
+    const loginItem = makeLogin('GitHub', 'u', 'p', [], {}, { id: L });
+    const other = vaultItem('login', { name: 'Other' }, { id: '00000000-0000-4000-8000-0000000000c1' });
+    const away = vaultItem('passkey', { rpId: 'github.com', links: [{ id: L }], trashedAt: '2026-01-01T00:00:00Z' }, { id: P1 });
+    const elsewhere = vaultItem('passkey', { rpId: 'github.com', links: [{ id: other.id }] }, { id: P2 });
+    const [login] = buildInput([loginItem, other, away, elsewhere], base).logins;
+    expect(login?.linkedPasskeyIds).toEqual([]);
+  });
+});
+
 describe('passkeysOf', () => {
   it('leaves out a passkey with no rpId', () => {
     expect(passkeysOf([vaultItem('passkey', { name: 'x' })])).toEqual([]);
