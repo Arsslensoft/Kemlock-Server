@@ -187,6 +187,16 @@ describe('the passkeys a login is linked to', () => {
   });
 });
 
+describe('a login whose password a space rule hides', () => {
+  it('passes no previous passwords either', () => {
+    const item = makeLogin('X', 'u', 'p', [], { previousPasswords: [{ password: 'old1', until: 1 }] }, { id: 'x' });
+    const shown = buildInput([item], base).logins[0];
+    expect(shown?.previousPasswords).toEqual(['old1']);
+    const hidden = buildInput([item], { ...base, hidesPassword: () => true }).logins[0];
+    expect(hidden).toMatchObject({ password: null, hiddenPassword: true, previousPasswords: [] });
+  });
+});
+
 describe('passkeysOf', () => {
   it('leaves out a passkey with no rpId', () => {
     expect(passkeysOf([vaultItem('passkey', { name: 'x' })])).toEqual([]);

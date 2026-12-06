@@ -34,6 +34,16 @@ export function domainsOf(rules: readonly WebsiteRule[]): string[] {
   return [...out].sort();
 }
 
+/** The passwords an item replaced, from its `previousPasswords`; an entry that is no password is left out. */
+function previousPasswordsOf(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry: unknown) =>
+    typeof entry === 'object' && entry !== null && typeof (entry as { password?: unknown }).password === 'string'
+      ? [(entry as { password: string }).password]
+      : [],
+  );
+}
+
 export interface BuildOptions {
   now: number;
   oldPasswordDays: number;
@@ -115,13 +125,8 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
           ...(passkeysNaming.get(item.id.toLowerCase()) ?? []),
         ]),
       ].sort(),
-      previousPasswords: Array.isArray(previous)
-        ? previous.flatMap((entry: unknown) =>
-            typeof entry === 'object' && entry !== null && typeof (entry as { password?: unknown }).password === 'string'
-              ? [(entry as { password: string }).password]
-              : [],
-          )
-        : [],
+      // A password a space rule hides is not passed, and neither are the ones it replaced.
+      previousPasswords: hidden ? [] : previousPasswordsOf(previous),
       pinned: data['pinned'] === true,
       healthIgnore: effectiveHealthIgnore(data),
       localIgnore: options.localDismissals?.get(item.id) ?? {},
