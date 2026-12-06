@@ -250,6 +250,16 @@ describe('spaces over the worker', () => {
     });
   });
 
+  it('seals and opens a space\'s report data as bytes', async () => {
+    const api = worker();
+    const spaces = createSpaceCrypto(api);
+    const sealed = await spaces.sealSpaceReport({ spaceId: SPACE, keyVersion: 2, text: '{"a":1}' });
+    expect(fromUtf8(sealed)).toBe('sealed-report');
+    expect(api.sealSpaceReport).toHaveBeenCalledWith({ spaceId: SPACE, keyVersion: 2, text: '{"a":1}' });
+    expect(await spaces.openSpaceReport({ spaceId: SPACE, keyVersion: 2, sealed })).toBe('{"format":"kemlock-space-report-v1"}');
+    expect(api.openSpaceReport).toHaveBeenCalledWith({ spaceId: SPACE, keyVersion: 2, sealed: encodeB64(sealed) });
+  });
+
   it('seals names, collections and keys to a member as bytes', async () => {
     const api = worker();
     const spaces = createSpaceCrypto(api);
