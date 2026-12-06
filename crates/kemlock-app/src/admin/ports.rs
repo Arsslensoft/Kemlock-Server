@@ -62,6 +62,27 @@ pub struct UserCounts {
     pub devices: u64,
 }
 
+/// What the account report reads of one account, all of it metadata the server already holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountFacts {
+    pub id: UserId,
+    pub email: String,
+    pub created_at: OffsetDateTime,
+    /// The account is disabled.
+    pub disabled: bool,
+    /// A confirmed second-step method: an authenticator app, a security key or an emailed code.
+    pub two_step: bool,
+    /// At least one passkey is registered.
+    pub security_key: bool,
+    /// A Recovery Kit is set up.
+    pub recovery_kit: bool,
+    pub devices: u32,
+    /// The newest activity of any device.
+    pub last_device_activity: Option<OffsetDateTime>,
+    /// The oldest "last activity" among the devices: a device is stale when this is.
+    pub oldest_device_activity: Option<OffsetDateTime>,
+}
+
 pub trait AdminUserRepo: Send + Sync {
     fn list_users(
         &self,
@@ -113,6 +134,12 @@ pub trait AdminUserRepo: Send + Sync {
     }
 
     fn user_counts(&self) -> impl Future<Output = Result<UserCounts, StoreError>> + Send;
+
+    /// The facts of every account for the account report, in email order. A store with no
+    /// accounts to report keeps this default.
+    fn account_facts(&self) -> impl Future<Output = Result<Vec<AccountFacts>, StoreError>> + Send {
+        async { Ok(Vec::new()) }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

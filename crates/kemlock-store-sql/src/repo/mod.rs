@@ -3,6 +3,7 @@
 mod admin;
 mod approvals;
 mod attachments;
+mod change_password_requests;
 mod custom_fields;
 mod dedup;
 mod devices;
@@ -37,6 +38,7 @@ mod second_step_attempts;
 mod sends;
 mod space_chain;
 mod space_recovery;
+mod space_report_meta;
 pub(crate) use space_chain::ChainStates;
 mod spaces;
 mod sso;

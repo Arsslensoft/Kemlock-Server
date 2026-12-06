@@ -105,7 +105,9 @@ test('the security reports run in the browser and ask Pwned Passwords only for a
   const toggle = page.getByRole('switch', { name: 'Look passwords up in Pwned Passwords' });
   await expect(toggle).not.toBeChecked();
   expect(asked).toEqual([]);
-  await toggle.check();
+  // The switch stays off until the question is answered, so it is clicked, not checked
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
   await expect(page.getByText('Check your passwords against known breaches?')).toBeVisible();
   expect(asked).toEqual([]);
   await page.getByRole('button', { name: 'Check my passwords' }).click();
@@ -116,7 +118,8 @@ test('the security reports run in the browser and ask Pwned Passwords only for a
 
   // The switch is the person's: off, and the page says nothing is exposed that it did not look up.
   await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  // Turning it off saves first and then shows it off, so it is clicked and the state awaited
+  await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect(page.getByRole('switch', { name: 'Keep the breach and two-step lists up to date' })).toBeDisabled();
 });

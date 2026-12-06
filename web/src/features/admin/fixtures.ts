@@ -1,6 +1,8 @@
 // Sample admin API answers, for the screens' tests and for nothing else. The keys are short
 // stand-ins: no screen test checks cryptography, and the key words come from a fake.
 import type {
+  AccountReportPage,
+  AccountReportRow,
   AdminEvent,
   AdminInvite,
   AdminOverview,
@@ -269,3 +271,47 @@ export const fakeLabels = async (key: string): Promise<KeyLabels> => ({
   words: `words-of-${key}`,
   short: `SHORT ${key.toUpperCase()}`,
 });
+
+export function accountRow(patch: Partial<AccountReportRow> = {}): AccountReportRow {
+  return {
+    userId: 'u1',
+    email: 'jordan@example.co',
+    createdAt: NOW - 200 * 86_400,
+    disabled: false,
+    twoStep: true,
+    securityKey: false,
+    recoveryKit: true,
+    devices: 2,
+    lastDeviceActivity: NOW - 3 * 86_400,
+    staleDevice: false,
+    ...patch,
+  };
+}
+
+export const ACCOUNT_REPORT: AccountReportPage = {
+  accounts: [
+    accountRow(),
+    accountRow({
+      userId: 'u2',
+      email: 'sam@example.co',
+      twoStep: false,
+      securityKey: true,
+      recoveryKit: false,
+      devices: 1,
+      lastDeviceActivity: NOW - 120 * 86_400,
+      staleDevice: true,
+    }),
+    accountRow({
+      userId: 'u3',
+      email: 'lee@example.co',
+      disabled: true,
+      twoStep: false,
+      recoveryKit: false,
+      devices: 0,
+      lastDeviceActivity: null,
+    }),
+  ],
+  total: 3,
+  summary: { accounts: 42, missingTwoStep: 7, missingRecoveryKit: 11, stale: 5 },
+  staleDays: 90,
+};

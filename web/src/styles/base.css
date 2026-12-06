@@ -84,6 +84,10 @@ textarea {
   font-size: 12px;
   color: var(--muted);
 }
+/* A link in running hint text is underlined, so it is told apart by more than its colour (WCAG 1.4.1) */
+.hint a:not(.btn) {
+  text-decoration: underline;
+}
 
 .muted {
   color: var(--muted);

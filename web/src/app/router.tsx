@@ -301,6 +301,11 @@ const space = createRoute({
   path: '/spaces/$spaceId',
   component: lazyRouteComponent(() => import('@/features/spaces/SpaceDetail')),
 });
+const spaceReport = createRoute({
+  getParentRoute: () => vaultLayout,
+  path: '/spaces/$spaceId/report',
+  component: lazyRouteComponent(() => import('@/features/reports/SpaceReport')),
+});
 const send = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/send',
@@ -375,6 +380,11 @@ const adminEvents = createRoute({
   path: '/admin/events',
   component: lazyRouteComponent(() => import('@/features/admin/Events')),
 });
+const adminAccountSecurity = createRoute({
+  getParentRoute: () => adminLayout,
+  path: '/admin/account-security',
+  component: lazyRouteComponent(() => import('@/features/admin/AccountReport')),
+});
 const adminSettings = createRoute({
   getParentRoute: () => adminLayout,
   path: '/admin/settings',
@@ -439,6 +449,7 @@ const routeTree = rootRoute.addChildren([
     profile,
     spaces,
     space,
+    spaceReport,
     send,
     importExport,
     duplicates,
@@ -451,6 +462,7 @@ const routeTree = rootRoute.addChildren([
     adminOverview,
     adminUsers,
     adminEvents,
+    adminAccountSecurity,
     adminSettings,
     adminFields,
     adminSso,

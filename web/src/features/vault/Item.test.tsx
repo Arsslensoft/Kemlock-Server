@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
+import { ApiError } from '@/api/errors';
 import type { VaultItem } from './vault';
 
 const ME = '00000000-0000-4000-8000-0000000000aa';
@@ -21,11 +22,23 @@ const state = vi.hoisted(() => ({
   move: vi.fn(),
   navigate: vi.fn(),
   backToList: vi.fn(),
+  // The change-password requests of the item's space (features/reports/useSpaceRequests.ts).
+  requests: new Map<string, { itemId: string; requestedAt: number; requestedBy: string }>(),
+  access: undefined as unknown,
+  ask: vi.fn(),
+  askFailed: false,
+  askError: undefined as unknown,
+  homeOnly: false,
 }));
 
 vi.mock('@/app/services', () => ({
   api: { raw: vi.fn() },
   session: { getState: () => ({ userId: '00000000-0000-4000-8000-0000000000aa' }) },
+}));
+vi.mock('@/features/reports/useSpaceRequests', () => ({
+  useSpaceRequests: () => ({ requests: [...state.requests.values()], byItem: state.requests, isLoading: false, homeOnly: state.homeOnly }),
+  useSpaceAccess: () => ({ data: state.access }),
+  useAskChangePassword: () => ({ mutate: state.ask, isPending: false, isError: state.askFailed, error: state.askError }),
 }));
 vi.mock('./backNav', () => ({ useBackToList: () => state.backToList }));
 vi.mock('./hooks', () => ({
@@ -100,7 +113,12 @@ function show(item: VaultItem, all: VaultItem[] = [item]) {
 const moreButton = () => screen.getByRole('button', { name: 'More actions for GitHub' });
 
 beforeEach(() => {
-  for (const fn of [state.trash, state.restore, state.link, state.move, state.navigate, state.backToList]) fn.mockReset();
+  for (const fn of [state.trash, state.restore, state.link, state.move, state.navigate, state.backToList, state.ask]) fn.mockReset();
+  state.requests = new Map();
+  state.access = undefined;
+  state.askFailed = false;
+  state.askError = undefined;
+  state.homeOnly = false;
   state.collections = [];
   state.adminFields = [];
   state.canWrite = () => true;
@@ -441,5 +459,105 @@ describe('an item opened under an unsigned key', () => {
     show(make('login', github, { unsignedKey: true }));
     expect(screen.getByText('Opened with an unsigned key')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /End-to-end encrypted/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('a login of a space with a change-password request', () => {
+  const SPACE = '00000000-0000-4000-8000-0000000000bb';
+  const COLLECTION = '00000000-0000-4000-8000-0000000000cc';
+  const spaceLogin = (extra: Partial<VaultItem> = {}) =>
+    make('login', github, { owner: `space:${SPACE}`, collectionId: COLLECTION, ...extra });
+  const request = { itemId: LOGIN, requestedAt: 1_764_892_800, requestedBy: ME };
+  const asManager = () => {
+    state.access = {
+      view: { me: { user: ME, role: 'owner', state: 'confirmed' }, grants: [], groups: [], collections: [{ id: COLLECTION }] },
+      name: 'Family',
+    };
+  };
+
+  it('shows its editors a banner with the date, while the request stands', () => {
+    state.requests = new Map([[LOGIN, request]]);
+    show(spaceLogin());
+    expect(screen.getByText('A manager asked for a new password')).toBeInTheDocument();
+    expect(screen.getByText(/^Asked on /)).toBeInTheDocument();
+  });
+
+  it('shows no banner without a request', () => {
+    show(spaceLogin());
+    expect(screen.queryByText('A manager asked for a new password')).not.toBeInTheDocument();
+  });
+
+  it('shows no banner on an item in the Trash', () => {
+    state.requests = new Map([[LOGIN, request]]);
+    show(spaceLogin({ data: { ...github, trashedAt: '2026-11-20T00:00:00.000Z' } }));
+    expect(screen.queryByText('A manager asked for a new password')).not.toBeInTheDocument();
+  });
+
+  it('shows no banner to someone who may only read it and manages nothing', () => {
+    state.requests = new Map([[LOGIN, request]]);
+    state.canWrite = () => false;
+    show(spaceLogin());
+    expect(screen.queryByText('A manager asked for a new password')).not.toBeInTheDocument();
+  });
+
+  it('offers a manager "Ask editors to change the password" in the menu, and sends it for this item', async () => {
+    asManager();
+    show(spaceLogin());
+    await userEvent.setup().click(moreButton());
+    await userEvent.setup().click(await screen.findByRole('menuitem', { name: 'Ask editors to change the password' }));
+    await waitFor(() => expect(state.ask).toHaveBeenCalledWith(LOGIN));
+  });
+
+  it('does not offer it while a request stands', async () => {
+    asManager();
+    state.requests = new Map([[LOGIN, request]]);
+    show(spaceLogin());
+    await userEvent.setup().click(moreButton());
+    expect(await screen.findByRole('menuitem', { name: 'What the server holds' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Ask editors to change the password' })).not.toBeInTheDocument();
+  });
+
+  it('does not offer it to a member who does not manage it', async () => {
+    state.access = {
+      view: { me: { user: ME, role: 'member', state: 'confirmed' }, grants: [{ collection: COLLECTION, grantee: `user:${ME}`, permission: 'edit' }], groups: [], collections: [{ id: COLLECTION }] },
+      name: 'Family',
+    };
+    show(spaceLogin());
+    await userEvent.setup().click(moreButton());
+    expect(await screen.findByRole('menuitem', { name: 'What the server holds' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Ask editors to change the password' })).not.toBeInTheDocument();
+  });
+
+  it('does not offer it for an item of the own vault', async () => {
+    asManager();
+    show(make('login', github));
+    await userEvent.setup().click(moreButton());
+    expect(await screen.findByRole('menuitem', { name: 'What the server holds' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Ask editors to change the password' })).not.toBeInTheDocument();
+  });
+
+  it('says the requests are on the home server, and offers no ask, on a replica', async () => {
+    asManager();
+    state.homeOnly = true;
+    show(spaceLogin());
+    expect(screen.getByText(/kept on its home server/)).toBeInTheDocument();
+    await userEvent.setup().click(moreButton());
+    expect(await screen.findByRole('menuitem', { name: 'What the server holds' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Ask editors to change the password' })).not.toBeInTheDocument();
+  });
+
+  it('says the same when the ask itself is refused as home-only, and not that it failed', () => {
+    asManager();
+    state.askFailed = true;
+    state.askError = new ApiError(409, { type: 'urn:kemlock:problem:home-only', title: 'home only', status: 409 });
+    show(spaceLogin());
+    expect(screen.getByText(/kept on its home server/)).toBeInTheDocument();
+    expect(screen.queryByText('The request could not be sent. Try again.')).not.toBeInTheDocument();
+  });
+
+  it('says so when the ask failed', () => {
+    state.askFailed = true;
+    show(spaceLogin());
+    expect(screen.getByText('The request could not be sent. Try again.')).toBeInTheDocument();
   });
 });

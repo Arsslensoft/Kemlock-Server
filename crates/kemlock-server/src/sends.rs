@@ -10,7 +10,8 @@ use crate::app::RunError;
 use axum::Router;
 use axum::http::StatusCode;
 use kemlock_api_kem::{
-    Api, JwsTokenSigner, policies_router, sends_router, spaces_router, with_join_guard,
+    Api, JwsTokenSigner, change_password_router, policies_router, report_meta_router, sends_router,
+    spaces_router, with_join_guard,
 };
 use kemlock_app::policies::MemberSendRules;
 use kemlock_app::ports::{Clock, StoreError};
@@ -87,7 +88,17 @@ pub fn wire(
         store.clone(),
         store.clone(),
     )
-    .merge(policies_router(api.clone(), store.clone(), store.clone()));
+    .merge(policies_router(api.clone(), store.clone(), store.clone()))
+    .merge(change_password_router(
+        api.clone(),
+        store.clone(),
+        store.clone(),
+    ))
+    .merge(report_meta_router(
+        api.clone(),
+        store.clone(),
+        store.clone(),
+    ));
     let purge = PurgeSends {
         sends: store.clone(),
         blobs,

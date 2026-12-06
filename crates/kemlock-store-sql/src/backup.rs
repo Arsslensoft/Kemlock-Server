@@ -23,8 +23,8 @@
 //! - **Sealed to a key the server never holds** (the owner's, a device's, a contact's or a
 //!   passkey's PRF output): `users.sealed_private_keys`, `device_key_copies.wrapped_key`,
 //!   `auth_requests.sealed_key`, `emergency_access.sealed_key`, `members.sealed_space_key`,
-//!   `collection_keys.sealed`, `space_recovery_boxes.sealed`, `sends.sealed_key` and
-//!   `passkeys.prf_wrapped_key`.
+//!   `collection_keys.sealed`, `space_recovery_boxes.sealed`, `space_report_meta.sealed`,
+//!   `sends.sealed_key` and `passkeys.prf_wrapped_key`.
 //! - **Hashes**: `refresh_tokens`, `admin_invites.token_hash`, `email_changes.token_hash`,
 //!   `email_confirmations.token_hash`, `report_email_proofs.email_mac` (a keyed hash)
 //!   and `sends.password_hash`.
@@ -37,17 +37,19 @@ use crate::migration::Migrator;
 use crate::store::SqlStore;
 use crate::tables::space_chain;
 use crate::tables::space_recovery;
+use crate::tables::space_report_meta;
 use crate::tables::space_tables;
 use crate::tables::sso;
 use crate::tables::{
-    account_bundles, admin, attachments, auth_requests, changes, custom_fields, dedup_owners,
-    device_key_copies, devices, duplicate_dismissals, email_changes, email_confirmations,
-    emergency_access, events, federation, federation_insight, federation_keys, federation_logs,
-    federation_wiring, item_tags, items, opaque_epochs, passkeys, pending_erasures, policies,
-    push_tokens, recovery_kits, refresh_tokens, report_email_proofs, report_quotas,
-    revoked_families, rotation_previous_keys, rotation_staged_items, second_step_attempts, sends,
-    server_meta, settings, sign_in_log, signed_manifests, signed_writes, step_up_attempts,
-    sync_horizon, two_factor, two_factor_recovery, users, webauthn_challenges,
+    account_bundles, admin, attachments, auth_requests, change_password_requests, changes,
+    custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals, email_changes,
+    email_confirmations, emergency_access, events, federation, federation_insight, federation_keys,
+    federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
+    pending_erasures, policies, push_tokens, recovery_kits, refresh_tokens, report_email_proofs,
+    report_quotas, revoked_families, rotation_previous_keys, rotation_staged_items,
+    second_step_attempts, sends, server_meta, settings, sign_in_log, signed_manifests,
+    signed_writes, step_up_attempts, sync_horizon, two_factor, two_factor_recovery, users,
+    webauthn_challenges,
 };
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;
@@ -258,6 +260,8 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         space_chain::pending::Entity,
         space_chain::held::Entity,
         space_recovery::Entity,
+        change_password_requests::Entity,
+        space_report_meta::Entity,
     )
     .into_iter()
     .collect()

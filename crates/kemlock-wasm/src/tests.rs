@@ -43,6 +43,10 @@ const BUNDLE_V2: &str = include_str!("../../../test-vectors/bundle-v2.json");
 const SK2: &str = include_str!("../../../test-vectors/sk2.json");
 const TWO_SKD_WRAP_V3: &str = include_str!("../../../test-vectors/2skd-wrap-v3.json");
 const OPAQUE2: &str = include_str!("../../../test-vectors/opaque2.json");
+/// Core's known answers for a space's sealed report data, as the web vault holds them (its test pins
+/// the file's SHA-256). Binary values are lower-case hex.
+const SPACE_REPORT_META: &str =
+    include_str!("../../../web/src/features/reports/fixtures/phase3/space-report-meta.json");
 
 fn cases(file: &str) -> Vec<Value> {
     let doc: Value = serde_json::from_str(file).expect("a vector file is JSON");
@@ -3893,4 +3897,124 @@ fn sig2_bundle_v2_sk2_and_opaque2_match_vectors_and_run_end_to_end() {
         let rot_bundle = Bundle::from_bytes(&rot.public_bundle).expect("rot bundle");
         assert_eq!(rot_bundle.suite(), SigSuite::Sig2);
     }
+}
+
+#[wasm_bindgen_test]
+fn space_report_data_opens_core_s_known_answers() {
+    for case in cases(SPACE_REPORT_META) {
+        let name = text(&case, "name");
+        let space_key = SecretKey::from_bytes(&array(&case, "space_key"));
+        let space: [u8; 16] = array(&case, "space_id");
+        let version = small(&case, "key_version");
+        let plain = text(&case, "text");
+        let sealed = bytes(&case, "sealed");
+
+        // The report key is the space key's "kemlock/v1/space-report" child, and the aad is the item's.
+        let report_key = space_key.child(spaces::REPORT_KEY_LABEL).expect("child");
+        assert_eq!(
+            report_key.as_bytes().to_vec(),
+            bytes(&case, "report_key"),
+            "{name}"
+        );
+        assert_eq!(
+            kem1::item_aad(
+                &space,
+                u64::from(version),
+                "space-report",
+                &Owner::space(space),
+            )
+            .expect("aad"),
+            bytes(&case, "aad"),
+            "{name}"
+        );
+
+        // The fixture's bytes open to its text. AES-GCM opens only for the exact key, nonce, aad and
+        // plaintext that made the bytes, so this is the same answer as sealing with the fixture's
+        // nonce (the crypto crate's seal draws a random nonce and has no way to fix one).
+        assert_eq!(
+            spaces::open_report_under(&space_key, &space, version, &sealed).as_deref(),
+            Ok(plain),
+            "{name}"
+        );
+
+        // A fresh seal has the same shape, a fresh nonce, and opens to the same text.
+        let fresh = spaces::seal_report_under(&space_key, &space, version, plain).expect("seal");
+        assert_eq!(fresh.len(), sealed.len(), "{name}");
+        assert_ne!(fresh[..12], sealed[..12], "{name}: a fresh nonce");
+        assert_eq!(
+            spaces::open_report_under(&space_key, &space, version, &fresh).as_deref(),
+            Ok(plain),
+            "{name}"
+        );
+
+        // Bound to its space, key version and key.
+        assert!(spaces::open_report_under(&space_key, &[0x01; 16], version, &sealed).is_err());
+        assert!(spaces::open_report_under(&space_key, &space, version + 1, &sealed).is_err());
+        let other = SecretKey::from_bytes(&[0x09; 32]);
+        assert!(spaces::open_report_under(&other, &space, version, &sealed).is_err());
+
+        // Any changed byte, or a blob too short to hold a nonce and a tag.
+        let mut flipped = sealed.clone();
+        flipped[sealed.len() - 1] ^= 1;
+        assert!(spaces::open_report_under(&space_key, &space, version, &flipped).is_err());
+        assert!(spaces::open_report_under(&space_key, &space, version, &sealed[..27]).is_err());
+
+        // Not what the name key seals: the same plaintext as a name does not open as report data.
+        let as_name =
+            spaces::seal_name_under(&space_key, &space, version, NameKind::Space, &space, plain)
+                .expect("name");
+        assert!(spaces::open_report_under(&space_key, &space, version, &as_name).is_err());
+    }
+}
+
+#[wasm_bindgen_test]
+fn space_report_data_is_sealed_and_opened_through_the_session() {
+    let space = [0xD1u8; 16];
+    let (mut maker, _) = open_account([0xD2; 16]);
+    maker
+        .new_space(&space, &[0xD3; 16], "Family", "Everyone")
+        .expect("new space");
+    let json =
+        r#"{"format":"kemlock-space-report-v1","criticalSites":["bank.example"],"changedAt":1}"#;
+
+    let sealed = maker.seal_space_report(&space, 1, json).expect("seal");
+    assert_eq!(sealed.len(), 12 + json.len() + 16);
+    assert_eq!(
+        maker.open_space_report(&space, 1, &sealed).as_deref(),
+        Ok(json)
+    );
+
+    // An unknown key version opens and seals nothing, and neither does a space this unlock doesn't hold.
+    assert_eq!(
+        maker.open_space_report(&space, 2, &sealed),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        maker.seal_space_report(&space, 2, json),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        maker.open_space_report(&[0xD4; 16], 1, &sealed),
+        Err(Error::Invalid)
+    );
+
+    // At most 64 KiB sealed: the limit itself is fine, one byte more is refused.
+    let limit = 64 * 1024 - 28;
+    assert!(
+        maker
+            .seal_space_report(&space, 1, &"x".repeat(limit))
+            .is_ok()
+    );
+    assert_eq!(
+        maker.seal_space_report(&space, 1, &"x".repeat(limit + 1)),
+        Err(Error::Invalid)
+    );
+
+    // A locked session holds no key.
+    maker.lock();
+    assert_eq!(
+        maker.open_space_report(&space, 1, &sealed),
+        Err(Error::Locked)
+    );
+    assert_eq!(maker.seal_space_report(&space, 1, json), Err(Error::Locked));
 }

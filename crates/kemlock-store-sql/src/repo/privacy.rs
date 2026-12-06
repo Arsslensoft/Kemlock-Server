@@ -9,6 +9,7 @@ use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments;
+use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
 use crate::tables::events;
@@ -25,6 +26,7 @@ use crate::tables::pending_erasures;
 use crate::tables::settings;
 use crate::tables::sign_in_log;
 use crate::tables::space_recovery;
+use crate::tables::space_report_meta;
 use crate::tables::space_tables::{
     collection_grants, collection_keys, collections, group_members, groups, item_collections,
     members, spaces,
@@ -477,6 +479,15 @@ pub(super) async fn delete_space(
         .exec(txn)
         .await
         .store()?;
+    change_password_requests::Entity::delete_many()
+        .filter(change_password_requests::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_report_meta::Entity::delete_by_id(space)
+        .exec(txn)
+        .await
+        .store()?;
     space_recovery::Entity::delete_many()
         .filter(space_recovery::Column::SpaceId.eq(space))
         .exec(txn)
@@ -701,6 +712,13 @@ async fn erase_in(
         .store()?;
     report_quotas::Entity::delete_many()
         .filter(report_quotas::Column::UserId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?;
+    // The asks the account made as a space's manager go with it: nothing names who asked once
+    // the account is gone.
+    change_password_requests::Entity::delete_many()
+        .filter(change_password_requests::Column::RequestedBy.eq(uid))
         .exec(txn)
         .await
         .store()?;

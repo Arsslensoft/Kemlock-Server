@@ -283,6 +283,18 @@ export function fakeSpaceCrypto(): FakeSpaces {
     async sealName({ spaceId, keyVersion, kind, id, name }) {
       return nameBytes(spaceId, keyVersion, kind, id, name);
     },
+    // The report data opens only under the space and key version it was sealed with, as the real
+    // envelope's additional data binds it; the key itself is not modelled.
+    async sealSpaceReport({ spaceId, keyVersion, text }) {
+      return utf8(JSON.stringify(['space-report', spaceId, keyVersion, text]));
+    },
+    async openSpaceReport({ spaceId, keyVersion, sealed }) {
+      const [kind, s, v, text] = JSON.parse(fromUtf8(sealed)) as [string, string, number, string];
+      if (kind !== 'space-report' || s !== spaceId || v !== keyVersion) {
+        throw new Error('the report data does not open under these details');
+      }
+      return text;
+    },
     async newCollection({ spaceId, collectionId, name }) {
       calls.push(`newCollection:${collectionId}`);
       return {

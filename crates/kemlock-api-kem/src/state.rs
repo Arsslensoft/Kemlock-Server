@@ -198,6 +198,9 @@ pub struct Limits {
     /// minute from each. (The per-account daily counts of the reports are in the store; see
     /// `ReportQuotas`.)
     pub breach_server: Limiter,
+    /// Change-password requests made or cleared by one account: 120 an hour. Each new request
+    /// nudges the item's editors, so this bounds what one manager can make their phones do.
+    pub space_requests: Limiter,
 }
 
 impl Default for Limits {
@@ -218,6 +221,7 @@ impl Default for Limits {
             email_change: Limiter::new(3, 3600),
             lookup: Limiter::new(10, 600),
             breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),
+            space_requests: Limiter::new(120, 3600),
         }
     }
 }

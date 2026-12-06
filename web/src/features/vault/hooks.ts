@@ -8,6 +8,7 @@ import { writableCollectionsKey } from '@/features/spaces/refresh';
 import { isOpenedUnsigned } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
+import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
 import { signedApi } from '@/api/signedWrites';
@@ -108,6 +109,8 @@ export const vaultQuery = queryOptions({
     // revision: the sync after the next unlock finds nothing new and never opens them.
     if (session.getState().status !== 'unlocked') throw new Error('the vault is locked');
     const items = await syncVault(deps, vaultStore);
+    // The open change-password requests of the spaces are read again after every sync.
+    requestsAfterSync();
     // The ledger now holds all the server serves: check it against the manifests, without waiting.
     manifestKeeper.markComplete();
     void manifestKeeper.verify();
@@ -215,7 +218,11 @@ async function afterFailure(): Promise<void> {
 export function useVaultActions() {
   const save = useMutation({
     mutationFn: (input: SaveInput) => saveItem(deps, vaultStore, input),
-    onSuccess: publish,
+    onSuccess: (saved, input) => {
+      publish();
+      // A new password for a login of a space answers the request to change it.
+      requestsAfterSave(saved, input.existing);
+    },
     onError: afterFailure,
   });
   const trash = useMutation({

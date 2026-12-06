@@ -107,6 +107,8 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     openCollection: vi.fn(),
     openName: vi.fn(() => 'Family'),
     sealName: vi.fn(() => 'c2VhbGVk'),
+    sealSpaceReport: vi.fn(() => 'cmVwb3J0'),
+    openSpaceReport: vi.fn(() => '{"format":"kemlock-space-report-v1"}'),
     newCollection: vi.fn(() =>
       JSON.stringify({ name: 'bmFtZQ', sealedKey: 'a2V5', sealedKeySignature: 'a2V5c2ln' }),
     ),
@@ -534,6 +536,17 @@ describe('the dispatcher', () => {
     expect(vault.openName).toHaveBeenCalledWith(UUID, 1, 'space', UUID, 'Y3Q');
     expect(await dispatch('sealName', [{ ...address, name: 'Family' }])).toBe('c2VhbGVk');
     expect(vault.sealName).toHaveBeenCalledWith(UUID, 1, 'space', UUID, 'Family');
+
+    // A space's report data goes to the vault with the key version as a number, and comes back as it is.
+    expect(await dispatch('sealSpaceReport', [{ spaceId: UUID, keyVersion: 2, text: '{}' }])).toBe('cmVwb3J0');
+    expect(vault.sealSpaceReport).toHaveBeenCalledWith(UUID, 2, '{}');
+    expect(await dispatch('openSpaceReport', [{ spaceId: UUID, keyVersion: 2, sealed: 'cmVwb3J0' }])).toBe(
+      '{"format":"kemlock-space-report-v1"}',
+    );
+    expect(vault.openSpaceReport).toHaveBeenCalledWith(UUID, 2, 'cmVwb3J0');
+    await expect(dispatch('sealSpaceReport', [{ spaceId: UUID, keyVersion: -1, text: '{}' }])).rejects.toMatchObject({
+      code: 'invalid',
+    });
 
     // A key sealed to a member comes back with the signature of the account that sealed it.
     expect(

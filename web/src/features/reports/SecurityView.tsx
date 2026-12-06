@@ -11,11 +11,15 @@ import '@/styles/tools.css';
 import type { IssueKind } from '@/features/health/analyse';
 import { itemName } from '@/features/vault/vault';
 import { parseFindingId } from './dismissals';
+import { External, findingDetail, httpsLink } from './findingDetail';
 import { changePasswordUrl, siteUrl } from './links';
 import { publicHostOf } from './mapper';
 import { ScoreRing } from './ScoreRing';
 import type { Security } from './useSecurity';
 import { type Finding, type FindingKind, KIND_ORDER, type Severity } from './types';
+
+/** Re-exported for the tests of this page. */
+export { httpsLink };
 
 /** The reports, in the order of the contract's table (and so of the page). */
 export const SHOWN_KINDS: readonly FindingKind[] = KIND_ORDER;
@@ -53,14 +57,6 @@ const ACTIONS: Record<string, MessageId> = {
 /** The password findings (plan 1 to 4 and 7) that have "Change on site" and "Open site". */
 const SITE_ACTION_KINDS: readonly FindingKind[] = ['exposed', 'compromisedSite', 'reused', 'weak', 'old'];
 
-const DATED_LABEL: Record<string, MessageId> = {
-  card: 'reports.dated.card',
-  identity: 'reports.dated.identity',
-  passport: 'reports.dated.passport',
-  pgpKey: 'reports.dated.pgpKey',
-  sshKey: 'reports.dated.sshKey',
-};
-
 /** The choices of the "old passwords" setting, in days; 0 is off (the synced `oldPasswordDays`). */
 export const OLD_PASSWORD_CHOICES: readonly number[] = [90, 180, 365, 730, 0];
 
@@ -85,26 +81,8 @@ const KEY_TAGS: Record<IssueKind, { label: MessageId; bad: boolean; action: Mess
   notPostQuantum: { label: 'health.tag.notPostQuantum', bad: false, action: 'health.action.upgradeKey' },
 };
 
-/** An `https://` address, or undefined: the only links the page makes from data. */
-export function httpsLink(url: unknown): string | undefined {
-  return typeof url === 'string' && url.startsWith('https://') ? url : undefined;
-}
-
 function tagClass(severity: Severity): string {
   return severity === 'critical' ? 'tag bad' : severity === 'info' ? 'tag' : 'tag warn';
-}
-
-function External({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  );
-}
-
-/** The label of a dated item's type; a type this build does not know reads as a key. */
-function datedType(raw: unknown): MessageId {
-  return DATED_LABEL[String(raw)] ?? 'reports.dated.sshKey';
 }
 
 export function SecurityView({ security, emailPanel }: { security: Security; emailPanel: ReactNode }) {
@@ -134,65 +112,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
     action.catch(() => setActionFailed(failed));
   };
 
-  const detail = (finding: Finding): ReactNode => {
-    const d = finding.detail;
-    switch (finding.kind) {
-      case 'exposed':
-        return t('reports.detail.exposed', { count: Number(d['count'] ?? 0) });
-      case 'compromisedSite': {
-        const names = Array.isArray(d['breaches']) ? (d['breaches'] as unknown[]).filter((n): n is string => typeof n === 'string') : [];
-        return t('reports.detail.compromisedSite', { count: names.length, names: names.join(', '), date: String(d['breachDate'] ?? '') });
-      }
-      case 'reused':
-        return t('reports.detail.reused', { count: Number(d['size'] ?? finding.itemIds.length) });
-      case 'weak':
-        return t('reports.detail.weak', { score: Number(d['score'] ?? 0) });
-      case 'unsecured': {
-        const uris = Array.isArray(d['uris']) ? (d['uris'] as unknown[]).filter((u): u is string => typeof u === 'string') : [];
-        return t('reports.detail.unsecured', { uris: uris.join(', ') });
-      }
-      case 'noTwoStep': {
-        const docs = httpsLink(d['documentation']);
-        return (
-          <>
-            {t('reports.detail.noTwoStep', { domain: String(d['domain'] ?? '') })}
-            {docs ? (
-              <>
-                {' '}
-                <External href={docs}>{t('reports.action.docs')}</External>
-              </>
-            ) : null}
-          </>
-        );
-      }
-      case 'old':
-        return t('reports.detail.old', { days: Number(d['days'] ?? 0) });
-      case 'expired':
-      case 'expiring': {
-        const type = datedType(d['type']);
-        const values = { type: t(type), date: finding.context };
-        return finding.kind === 'expired'
-          ? t('reports.detail.expired', values)
-          : t('reports.detail.expiring', { ...values, days: Number(d['days'] ?? 0) });
-      }
-      case 'historyReused': {
-        const others = Array.isArray(d['with']) ? (d['with'] as unknown[]).filter((id): id is string => typeof id === 'string') : [];
-        return t('reports.detail.historyReused', { names: others.map(name).join(', ') });
-      }
-      case 'passkeyAvailable':
-        return t('reports.detail.passkeyAvailable', { domain: String(d['domain'] ?? '') });
-      case 'missingFields':
-        return t(
-          d['password'] === true && d['website'] === true
-            ? 'reports.detail.missing.both'
-            : d['password'] === true
-              ? 'reports.detail.missing.password'
-              : 'reports.detail.missing.website',
-        );
-      default:
-        return null;
-    }
-  };
+  const detail = (finding: Finding): ReactNode => findingDetail(t, finding, name);
 
   /**
    * Where "Change on site" and "Open site" of a password finding go. A reuse group shares one password
