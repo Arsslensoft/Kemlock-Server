@@ -1,4 +1,4 @@
-// The report settings of a space (docs/security-reports.md of kemlock-core, section 12.4): the list of
+// The report settings of a space (docs/security-reports.md of kemlock-core, section 13.4): the list of
 // its critical sites, which a manager marks. It is the plaintext of the one blob a space keeps sealed
 // under its space key (spaceReportStore.ts), never stored in the clear:
 //

@@ -112,7 +112,7 @@ export interface SpaceCrypto extends SharingCrypto {
   }): Promise<Uint8Array>;
   /**
    * Seals the report settings of a space (`text` is the JSON) under the space key of `keyVersion`
-   * (docs/security-reports.md of kemlock-core, section 12.4).
+   * (docs/security-reports.md of kemlock-core, section 13.4).
    */
   sealSpaceReport(input: { spaceId: string; keyVersion: number; text: string }): Promise<Uint8Array>;
   /** Opens what `sealSpaceReport` sealed, with the key of the version the server names. */

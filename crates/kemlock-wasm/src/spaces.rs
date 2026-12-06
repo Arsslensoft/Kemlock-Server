@@ -30,7 +30,7 @@
 //! under the same key version is a fresh nonce, not a new key.
 //!
 //! **Report data.** The one blob a space keeps for its security report (the list of critical sites,
-//! section 12.4 of the reports contract) is sealed the same way, under a child key of its own:
+//! section 13.4 of the reports contract) is sealed the same way, under a child key of its own:
 //!
 //! ```text
 //! report key = HKDF(ikm = space key, salt = absent, info = "kemlock/v1/space-report", L = 32)

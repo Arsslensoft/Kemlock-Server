@@ -192,7 +192,7 @@ export interface WasmVault {
   /**
    * The report settings of a space (`text`, compact JSON) as a `kem1` envelope under the space key of
    * `keyVersion`'s `"kemlock/v1/space-report"` child, base64url: item id = the space id, revision = the
-   * key version, kind `space-report`, owner `space:<id>` (section 12.4 of the reports contract).
+   * key version, kind `space-report`, owner `space:<id>` (section 13.4 of the reports contract).
    */
   sealSpaceReport(spaceId: string, keyVersion: number, text: string): string;
   /** Opens what `sealSpaceReport` sealed; the text. */

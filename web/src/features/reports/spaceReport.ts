@@ -1,4 +1,4 @@
-// The space report (docs/security-reports.md of kemlock-core, section 12.3): the engine of sections 1
+// The space report (docs/security-reports.md of kemlock-core, section 13.3): the engine of sections 1
 // to 6 run over the items of a space the person manages, with its findings grouped by site and the
 // sites a manager marked critical put first. `spaceReport` is a pure function of the engine's input;
 // who runs it and over which items is `spaceAccess.ts`, and the critical list is `spaceReportMeta.ts`.

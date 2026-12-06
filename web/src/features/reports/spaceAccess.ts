@@ -1,5 +1,5 @@
 // Who may run a space's report, and over which items (docs/security-reports.md of kemlock-core,
-// section 12.1). The server has no manager role: a manager is a confirmed Owner or Admin of the space,
+// section 13.1). The server has no manager role: a manager is a confirmed Owner or Admin of the space,
 // or, for the items of one collection, a confirmed member whose grants of it (direct and by group,
 // combined) give `manage`. The server enforces the same rule when it takes a change-password request;
 // the client applies it to decide what to show.

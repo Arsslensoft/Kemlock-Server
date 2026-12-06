@@ -824,7 +824,7 @@ export interface CryptoApi {
   openName(input: NameAddress & { ciphertext: string }): Promise<string>;
   sealName(input: NameAddress & { name: string }): Promise<string>;
   /**
-   * Seals the report settings of a space (docs/security-reports.md of kemlock-core, section 12.4):
+   * Seals the report settings of a space (docs/security-reports.md of kemlock-core, section 13.4):
    * `text` is the compact JSON, sealed as a `kem1` envelope under the `kemlock/v1/space-report` child
    * of the space key of `keyVersion`, bound to the space and that version. Resolves with the sealed
    * blob (`nonce || ciphertext || tag`, base64url). Like names, only the worker holds the key.

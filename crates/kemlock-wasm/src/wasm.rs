@@ -1584,7 +1584,7 @@ impl Vault {
         Ok(b64::encode(&sealed))
     }
 
-    /// Encrypts the report data of a space (`text`, the compact JSON of section 12.4 of the reports
+    /// Encrypts the report data of a space (`text`, the compact JSON of section 13.4 of the reports
     /// contract) under the space key of `key_version` (base64url out). An unknown key version, a
     /// read-only key and more than 64 KiB sealed are refused.
     #[wasm_bindgen(js_name = sealSpaceReport)]
