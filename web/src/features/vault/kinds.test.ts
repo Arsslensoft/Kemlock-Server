@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { messages } from '@/i18n';
+import { vaultItem } from '@/test/tools-fixtures';
 import {
   EDITABLE_KINDS,
   KIND_ORDER,
   SENDABLE_KIND_ORDER,
+  findShownItem,
   isEditable,
   isKnownKind,
   kindIcon,
@@ -36,7 +38,7 @@ describe('the kinds of item', () => {
       'Note',
       'File',
       'MFA code',
-      'Backup codes',
+      'Recovery codes',
       'Passkey',
       'Card',
       'Identity',
@@ -51,7 +53,7 @@ describe('the kinds of item', () => {
       'Notes',
       'Files',
       'MFA codes',
-      'Backup codes',
+      'Recovery codes',
       'Passkeys',
       'Cards',
       'Identities',
@@ -86,5 +88,18 @@ describe('the kinds of item', () => {
     expect(SENDABLE_KIND_ORDER).not.toContain('file');
     expect(SENDABLE_KIND_ORDER).not.toContain('passkey');
     expect(SENDABLE_KIND_ORDER).toHaveLength(KIND_ORDER.length - 2);
+  });
+});
+
+describe('findShownItem', () => {
+  const login = vaultItem('login', { name: 'A' }, { id: 'a' });
+  const settings = vaultItem('settings', { leakCheck: { value: true, changedAt: 1 } }, { id: 's' });
+
+  it('finds an item by id, and never the settings item', () => {
+    expect(findShownItem([login, settings], 'a')).toBe(login);
+    expect(findShownItem([login, settings], 's')).toBeUndefined();
+    expect(findShownItem([login, settings], 'missing')).toBeUndefined();
+    expect(findShownItem(undefined, 'a')).toBeUndefined();
+    expect(findShownItem([login], undefined)).toBeUndefined();
   });
 });

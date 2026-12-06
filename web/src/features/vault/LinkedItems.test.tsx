@@ -142,7 +142,7 @@ describe('sublineOf', () => {
     const [login, code, backup, passkey, old] = vault() as [VaultItem, VaultItem, VaultItem, VaultItem, VaultItem];
     expect(line(login)).toBe('Login · sam@example.org');
     expect(line(code, 'https://github.com')).toBe('MFA code · github.com · every 30 s');
-    expect(line(backup)).toBe('Backup codes · 3 codes, 2 unused');
+    expect(line(backup)).toBe('Recovery codes · 3 codes, 2 unused');
     expect(line(passkey)).toBe('Passkey · github.com');
     expect(line(old)).toBe('Login · In the Trash');
     expect(line(vaultItem('card', { name: 'Visa', brand: 'Visa', number: '4111111111111111' }))).toBe('Card · Visa · •••• 1111');
@@ -179,7 +179,7 @@ describe('the Linked items card', () => {
     expect(links.map((link) => link.textContent)).toEqual([
       'GitHub codeMFA code · github.com · every 30 s',
       'GitHub passkeyPasskey · github.com',
-      'GitHub recovery codesBackup codes · 3 codes, 2 unused',
+      'GitHub recovery codesRecovery codes · 3 codes, 2 unused',
     ]);
     expect(links.map((link) => link.getAttribute('href'))).toEqual([`/vault/${CODE}`, `/vault/${PASSKEY}`, `/vault/${BACKUP}`]);
   });

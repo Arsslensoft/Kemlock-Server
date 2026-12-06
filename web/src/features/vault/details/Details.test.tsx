@@ -134,7 +134,7 @@ describe('the Website row of an MFA code and of backup codes', () => {
         sites={{ urls: ['https://github.com'], fromLogin: 'GitHub' }}
       />,
     );
-    const card = screen.getByRole('region', { name: 'Backup codes' });
+    const card = screen.getByRole('region', { name: 'Recovery codes' });
     expect(within(card).getByRole('link', { name: 'github.com' })).toBeInTheDocument();
     expect(card).toHaveTextContent(note);
     expect(within(card).queryByRole('textbox')).not.toBeInTheDocument();

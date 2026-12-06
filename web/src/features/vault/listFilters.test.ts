@@ -100,7 +100,7 @@ describe('the search', () => {
   });
 
   it('finds a type by the name a person reads, as well as by its stored id', () => {
-    const names = (kind: string) => (kind === 'otp' ? ['MFA code', 'MFA codes'] : kind === 'backup-codes' ? ['Backup codes', 'Backup codes'] : [kind]);
+    const names = (kind: string) => (kind === 'otp' ? ['MFA code', 'MFA codes'] : kind === 'backup-codes' ? ['Recovery codes', 'Recovery codes'] : [kind]);
     expect(matches(mineOtp, 'mfa', names)).toBe(true);
     expect(matches(mineOtp, 'MFA codes', names)).toBe(true);
     expect(matches(mineOtp, 'otp', names)).toBe(true);

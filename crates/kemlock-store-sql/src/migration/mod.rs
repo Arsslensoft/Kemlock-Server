@@ -82,6 +82,8 @@ mod m20261204_060004_exact_text_columns;
 mod m20261205_010001_resilience_v2;
 mod m20261205_020001_opaque2_pq;
 mod m20261206_010001_single_account_kind;
+mod m20261206_020001_report_email_proofs;
+mod m20261206_030001_report_quotas;
 
 use sea_orm_migration::prelude::*;
 
@@ -169,6 +171,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261205_010001_resilience_v2::Migration),
             Box::new(m20261205_020001_opaque2_pq::Migration),
             Box::new(m20261206_010001_single_account_kind::Migration),
+            Box::new(m20261206_020001_report_email_proofs::Migration),
+            Box::new(m20261206_030001_report_quotas::Migration),
         ]
     }
 }

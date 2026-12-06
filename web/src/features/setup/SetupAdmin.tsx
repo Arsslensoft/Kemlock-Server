@@ -9,7 +9,7 @@ import { vaultCrypto } from '@/crypto-port';
 import { type MessageId, useRich, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { thisDevice } from '@/lib/device';
-import { passwordStrength } from '@/lib/password';
+import { useStrength } from '@/lib/useStrength';
 import { type SetupAdminValues, setupAdminSchema } from '@/lib/schemas';
 import { createSignIn } from '@/features/auth/signIn';
 import { AuthPage } from '@/ui/AuthPage';
@@ -23,7 +23,7 @@ import { registerAccount } from './registerAccount';
 
 function StrengthMeter({ password }: { password: string }) {
   const t = useT();
-  const strength = passwordStrength(password);
+  const strength = useStrength(password);
   return (
     <>
       <div className="meter" aria-hidden="true">

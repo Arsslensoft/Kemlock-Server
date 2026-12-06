@@ -23,6 +23,7 @@ pub mod logging;
 pub mod notify;
 pub mod passkeys;
 pub mod privacy;
+pub mod reports;
 pub mod restore;
 pub mod security_headers;
 pub mod security_txt;

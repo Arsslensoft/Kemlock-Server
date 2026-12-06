@@ -331,3 +331,52 @@
   grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   gap: 12px;
 }
+
+/* The score ring of the Security hub. */
+.score-ring {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  flex: none;
+}
+.score-ring svg {
+  width: 100%;
+  height: 100%;
+}
+.score-ring .track {
+  stroke: var(--switch-off);
+}
+.score-ring .bar {
+  stroke: var(--accent);
+}
+.score-ring[data-tone='fair'] .bar {
+  stroke: var(--warn);
+}
+.score-ring[data-tone='poor'] .bar {
+  stroke: var(--danger);
+}
+.score-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.score-text b {
+  color: var(--text);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.hub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}

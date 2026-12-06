@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BatchLogin, BatchMeta, ImportBatch } from './contract';
-import { batchToItems } from './toItems';
+import { batchToItems, sourceOf } from './toItems';
 
 const META: BatchMeta = {
   folder: null,
@@ -175,5 +175,32 @@ describe('batchToItems', () => {
       { code: 'skipped', count: 41 },
       { code: 'spaces', count: 1 },
     ]);
+  });
+});
+
+describe('the source of a login', () => {
+  it('is csv for a CSV file and the name of the app for another format, and is never autofill', () => {
+    expect(sourceOf('chrome-csv')).toBe('csv');
+    expect(sourceOf('last-pass-csv')).toBe('csv');
+    expect(sourceOf('dashlane-csv')).toBe('csv');
+    expect(sourceOf('bitwarden-json')).toBe('Bitwarden');
+    expect(sourceOf('kdbx')).toBe('KeePass');
+    expect(sourceOf('one-password-pux')).toBe('1Password');
+    expect(sourceOf('proton-pass-pgp')).toBe('Proton Pass');
+    for (const format of ['chrome-csv', 'bitwarden-json', 'kdbx', 'dashlane-zip', 'enpass-json'] as const) {
+      expect(sourceOf(format).toLowerCase()).not.toBe('autofill');
+    }
+  });
+
+  it('is written on every login of a batch, and not on the other kinds', () => {
+    const { items } = batchToItems(
+      batch({ format: 'chrome-csv', logins: [login({ name: 'A', totp: 'JBSWY3DP' }), login({ name: 'B' })] }),
+      ids(),
+      NOW,
+    );
+    expect(items.filter((item) => item.kind === 'login').map((item) => item.data['source'])).toEqual(['csv', 'csv']);
+    expect(items.find((item) => item.kind === 'otp')?.data).not.toHaveProperty('source');
+    const keePass = batchToItems(batch({ format: 'kdbx', logins: [login({})] }), ids(), NOW).items[0];
+    expect(keePass?.data['source']).toBe('KeePass');
   });
 });

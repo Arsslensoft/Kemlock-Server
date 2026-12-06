@@ -448,6 +448,8 @@ where
     )?;
     let (files_router, files) =
         files::wire(&api, &store, blobs, &blob_settings, federated.fetcher())?;
+    // The security reports: Have I Been Pwned, the lists and the admin's settings for them.
+    let reports = crate::reports::runtime(&store, &two_step, api.crypto.clone(), layered.clone())?;
     let router = Router::new()
         .merge(health::router(HealthState::new(
             store.clone(),
@@ -488,6 +490,7 @@ where
             api.clone(),
             store.clone(),
         ))
+        .merge(kemlock_api_kem::reports_router(api.clone(), reports))
         .merge(account_routes)
         // The profile: name, master password and sign-in address.
         .merge(kemlock_api_kem::profile_router(api.clone(), store.clone()))

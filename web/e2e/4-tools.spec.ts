@@ -91,17 +91,21 @@ test('two logins that hold the same values merge into one, and can be unmerged',
   expect(problems).toEqual([]);
 });
 
-test('vault health runs in the browser and asks Pwned Passwords only for a hash prefix', async ({ page }) => {
+test('the security reports run in the browser and ask Pwned Passwords only for a hash prefix', async ({ page }) => {
   test.setTimeout(180_000);
   const asked = await stubPwnedPasswords(page);
   await page.route('**/kem/v1/placement', (route) => route.fulfill({ status: 404, contentType: 'application/problem+json', body: JSON.stringify({ type: 'urn:kemlock:problem:not-found', title: 'Not found', status: 404 }) }));
   await signInAsAdmin(page);
 
-  await page.getByRole('link', { name: 'Vault health' }).click();
-  await expect(page.getByRole('heading', { name: 'Vault health', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Security reports' }).click();
+  await expect(page.getByRole('heading', { name: 'Security reports', level: 1 })).toBeVisible();
   await expectAccessible(page);
 
-  // Nothing is sent until the account says yes: the page asks first, and has not asked Pwned Passwords.
+  // Nothing is sent until the account says yes: the switch asks first, and has not asked Pwned Passwords.
+  const toggle = page.getByRole('switch', { name: 'Look passwords up in Pwned Passwords' });
+  await expect(toggle).not.toBeChecked();
+  expect(asked).toEqual([]);
+  await toggle.check();
   await expect(page.getByText('Check your passwords against known breaches?')).toBeVisible();
   expect(asked).toEqual([]);
   await page.getByRole('button', { name: 'Check my passwords' }).click();
@@ -111,11 +115,10 @@ test('vault health runs in the browser and asks Pwned Passwords only for a hash 
   for (const url of asked) expect(url).toMatch(/^https:\/\/api\.pwnedpasswords\.com\/range\/[0-9A-F]{5}$/);
 
   // The switch is the person's: off, and the page says nothing is exposed that it did not look up.
-  const toggle = page.getByRole('switch', { name: 'Look passwords up in Pwned Passwords' });
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
-  await expect(page.getByRole('switch', { name: 'Keep the breach list up to date' })).toBeDisabled();
+  await expect(page.getByRole('switch', { name: 'Keep the breach and two-step lists up to date' })).toBeDisabled();
 });
 
 test('a Send is encrypted here and its key stays out of what the server receives', async ({ page }) => {

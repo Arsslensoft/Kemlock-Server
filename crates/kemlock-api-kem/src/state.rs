@@ -13,6 +13,7 @@ use kemlock_app::ports::{
     Totp, TwoFactorRepo, UserRepo,
 };
 use kemlock_app::privacy::PrivacyLog;
+use kemlock_app::reports::SERVER_LOOKUPS_PER_MINUTE;
 use kemlock_app::second_step_guard::SecondStepGuard;
 use kemlock_app::spaces::{PutSpaceBatch, PutSpaceItem};
 use kemlock_app::sso::{
@@ -191,6 +192,12 @@ pub struct Limits {
     /// this slows one account harvesting which emails have accounts; inviting by email makes the
     /// answer part of the product (see `lookup_account`). An invitation takes a lookup or two.
     pub lookup: Limiter,
+    /// Breached-account lookups of the whole server, under one key: 10 a minute
+    /// (`reports::SERVER_LOOKUPS_PER_MINUTE`), so no number of accounts can drive the operator's
+    /// key over its limit. In memory, per replica: a deployment of several replicas allows 10 a
+    /// minute from each. (The per-account daily counts of the reports are in the store; see
+    /// `ReportQuotas`.)
+    pub breach_server: Limiter,
 }
 
 impl Default for Limits {
@@ -210,6 +217,7 @@ impl Default for Limits {
             device_proof: Limiter::new(240, 60),
             email_change: Limiter::new(3, 3600),
             lookup: Limiter::new(10, 600),
+            breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),
         }
     }
 }

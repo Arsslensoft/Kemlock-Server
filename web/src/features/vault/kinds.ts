@@ -1,5 +1,6 @@
 import type { MessageId } from '@/i18n';
 import type { IconName } from '@/ui/Icon';
+import type { VaultItem } from './vault';
 
 /**
  * Every kind of item, in the order the sidebar, the filters and the New menu list them. `otp` is
@@ -77,6 +78,26 @@ const KIND_ICONS: Record<KnownKind, IconName> = {
   'ssh-key': 'key',
   'pgp-key': 'pgpKey',
 };
+
+/**
+ * Kinds that hold the account's own data, not items a person keeps: the report settings
+ * (`settings`, docs/security-reports.md section 7). They are read and merged like any other item and
+ * never listed, counted, filtered or exported.
+ */
+export const HIDDEN_KINDS: readonly string[] = ['settings'];
+
+export function isHiddenKind(kind: string): boolean {
+  return HIDDEN_KINDS.includes(kind);
+}
+
+/**
+ * The item with `id` among `items`, for a page of its own: none when it is a hidden kind, so the
+ * address of the account's settings item opens nothing.
+ */
+export function findShownItem(items: readonly VaultItem[] | undefined, id: string | undefined): VaultItem | undefined {
+  const found = items?.find((candidate) => candidate.id === id);
+  return found && !isHiddenKind(found.kind) ? found : undefined;
+}
 
 export function isKnownKind(kind: string): kind is KnownKind {
   return (KIND_ORDER as readonly string[]).includes(kind);

@@ -13,6 +13,7 @@ import { onForget } from '@/app/forget';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
+import { findShownItem, isHiddenKind } from './kinds';
 import { type KindCounts, countByKind } from './listFilters';
 import { vaultFilterStore } from './vaultFilter';
 import { canWriteItem } from './writeAccess';
@@ -138,8 +139,15 @@ export function useVault() {
   const query = useQuery(vaultQuery);
   const all = query.data;
   return useMemo(() => {
-    const items = all ?? [];
+    // The report settings item is the account's own data: never listed, counted or linked to.
+    const items = (all ?? []).filter((item) => !isHiddenKind(item.kind));
     return {
+      /**
+       * The items of the hidden kind `settings` (features/reports/settings.ts). The account's own is
+       * the one whose id is `settingsItemId(account)`: another one (a member's, an older write) is
+       * not it, so the caller picks by id.
+       */
+      settingsItems: (all ?? []).filter((item) => item.kind === 'settings'),
       /** Every item that was opened, in the Trash or not: what a link is resolved against. */
       all: items,
       active: items.filter((item) => !isTrashed(item)),
@@ -194,7 +202,8 @@ export function useVaultItem(id: string | undefined): {
   isLoading: boolean;
 } {
   const query = useQuery(vaultQuery);
-  const item = useMemo(() => query.data?.find((candidate) => candidate.id === id), [query.data, id]);
+  // The account's settings item is not an item to open: its address finds nothing.
+  const item = useMemo(() => findShownItem(query.data, id), [query.data, id]);
   return { item, isLoading: query.isPending };
 }
 
@@ -253,7 +262,15 @@ export function useVaultActions() {
     onSuccess: publish,
     onError: afterFailure,
   });
-  return { save, trash, restore, remove, empty, link, move };
+  // Several items in one batch, all or none (a dismissal on every member of a reuse group).
+  const saveMany = useMutation({
+    mutationFn: async (inputs: SaveInput[]) => {
+      for (let i = 0; i < inputs.length; i += 500) await saveBatch(deps, vaultStore, inputs.slice(i, i + 500));
+    },
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { save, saveMany, trash, restore, remove, empty, link, move };
 }
 
 /** Stable text fields for a form: only strings the form owns. */

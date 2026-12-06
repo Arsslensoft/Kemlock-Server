@@ -178,8 +178,8 @@ export function VaultShell() {
           <Link to="/send" activeOptions={{ exact: true }}>
             <Item icon="send">{t('nav.send')}</Item>
           </Link>
-          <Link to="/health" activeOptions={{ exact: true }}>
-            <Item icon="pulse">{t('nav.health')}</Item>
+          <Link to="/reports" activeOptions={{ exact: true }}>
+            <Item icon="pulse">{t('nav.reports')}</Item>
           </Link>
           <Link to="/duplicates">
             <Item icon="copy">{t('nav.duplicates')}</Item>

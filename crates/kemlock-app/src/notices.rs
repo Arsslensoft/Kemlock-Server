@@ -91,6 +91,23 @@ impl fmt::Debug for ProtectedActionNotice {
     }
 }
 
+/// The one-time code that proves the account's email before a security report may look it up in a
+/// breach database. Never logged: neither the code nor the address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReportsEmailProofNotice {
+    pub to: Email,
+    pub code: String,
+}
+
+impl fmt::Debug for ReportsEmailProofNotice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReportsEmailProofNotice")
+            .field("to", &"<redacted>")
+            .field("code", &"<redacted>")
+            .finish()
+    }
+}
+
 /// The link that makes an address the account's sign-in address. The token in it is the proof that
 /// the person owns the address, so it is never logged.
 #[derive(Clone, PartialEq, Eq)]
@@ -202,6 +219,8 @@ pub enum Notice {
     Invitation(InvitationNotice),
     TwoStepCode(TwoStepCodeNotice),
     ProtectedAction(ProtectedActionNotice),
+    /// The code that proves the account's email for the security reports' breach lookup.
+    ReportsEmailProof(ReportsEmailProofNotice),
     /// The recovery code switched the account's two-step login off.
     TwoStepRecovered(TwoStepRecoveredNotice),
     /// A second step was turned on or off.
@@ -236,6 +255,7 @@ impl Notice {
             Notice::Invitation(_) => "invitation",
             Notice::TwoStepCode(_) => "two-step-code",
             Notice::ProtectedAction(_) => "protected-action",
+            Notice::ReportsEmailProof(_) => "reports-email-proof",
             Notice::TwoStepRecovered(_) => "two-step-recovered",
             Notice::TwoStepChanged(_) => "two-step-changed",
             Notice::RecoveryCodeShown(_) => "recovery-code-shown",
@@ -459,6 +479,13 @@ mod tests {
         };
         assert!(!format!("{protected:?}").contains("654321"));
         assert!(!format!("{:?}", Notice::ProtectedAction(protected)).contains("654321"));
+        let proof = ReportsEmailProofNotice {
+            to: Email::parse("ada@example.com").expect("email"),
+            code: "246813".to_owned(),
+        };
+        let shown = format!("{:?}", Notice::ReportsEmailProof(proof));
+        assert!(!shown.contains("246813"), "the code stays out of logs");
+        assert!(!shown.contains("ada@example.com"), "so does the address");
         let change = EmailChangeNotice {
             to: Email::parse("ada@example.com").expect("email"),
             token: "s3cr3t-link-token".to_owned(),

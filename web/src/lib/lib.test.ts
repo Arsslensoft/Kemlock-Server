@@ -3,6 +3,7 @@ import { decodeB64, encodeB64, wipe } from './b64url';
 import { ApiErrorFixture } from './lib.fixture';
 import { CryptoError } from '@/crypto/types';
 import { describeError } from './errors';
+import { loadEstimator } from '@/features/reports/strength';
 import { safeNext } from './safe-next';
 import {
   DEFAULT_GENERATOR,
@@ -155,13 +156,22 @@ describe('server basics', () => {
 });
 
 describe('passwords', () => {
-  it('scores length and variety', () => {
+  it('scores roughly, and never above fair, until the estimator has loaded', () => {
     expect(passwordStrength('')).toBe(0);
     expect(passwordStrength('aaaaaaaaaaaaaaaa')).toBe(0);
     expect(passwordStrength('abcdefgh')).toBe(1);
-    expect(passwordStrength('correct horse')).toBe(2);
-    expect(passwordStrength('correct horse battery staple')).toBeGreaterThanOrEqual(3);
-    expect(passwordStrength('Tr0ub4dor&3-correct-horse-battery')).toBe(4);
+    expect(passwordStrength('correct horse battery staple')).toBeLessThanOrEqual(2);
+  });
+
+  it("scores by the reports' estimator once it has loaded", async () => {
+    await loadEstimator();
+    expect(passwordStrength('')).toBe(0);
+    expect(passwordStrength('password')).toBe(0);
+    expect(passwordStrength('P@ssw0rd!')).toBe(1);
+    expect(passwordStrength('Abcdefghij1!')).toBe(3);
+    expect(passwordStrength('correcthorsebatterystaple')).toBe(4);
+    // The item's own words count against a password.
+    expect(passwordStrength('orbit', ['orbit'])).toBe(0);
   });
 
   it('generates the length asked, with each chosen kind present', () => {

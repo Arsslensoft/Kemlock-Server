@@ -79,6 +79,9 @@ pub enum ChallengeKind {
     DuoPrompt,
     /// A one-time code mailed for a protected action, waiting to be entered (`two_step`).
     ProtectedAction,
+    /// A one-time code mailed to prove the account's email before a security report may look it
+    /// up, waiting to be entered (`two_step`).
+    ReportsEmail,
     /// An assertion by a security key or passkey, waiting to be answered as a fresh proof
     /// (`passkeys::AssertionProof`).
     Proof,
@@ -93,6 +96,7 @@ impl ChallengeKind {
             ChallengeKind::EmailSetup => "email-setup",
             ChallengeKind::DuoPrompt => "duo-prompt",
             ChallengeKind::ProtectedAction => "protected-action",
+            ChallengeKind::ReportsEmail => "reports-email",
             ChallengeKind::Proof => "proof",
         }
     }

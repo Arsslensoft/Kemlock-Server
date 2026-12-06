@@ -19,7 +19,7 @@
   "newItem.otp.digits": "Digits",
   "newItem.otp.period": "Period in seconds",
   "newItem.otp.counter": "Counter",
-  "newItem.backupCodes.details": "Backup codes details",
+  "newItem.backupCodes.details": "Recovery codes details",
   "newItem.backupCodes.service": "Service",
   "newItem.backupCodes.codes": "Codes",
   "newItem.backupCodes.codesHint": "One code per line. Codes already marked as used stay marked.",

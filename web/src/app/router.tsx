@@ -326,10 +326,18 @@ const itemWebsites = createRoute({
   path: '/vault/$itemId/websites',
   component: lazyRouteComponent(() => import('@/features/vault/ItemWebsites')),
 });
+const reports = createRoute({
+  getParentRoute: () => vaultLayout,
+  path: '/reports',
+  component: lazyRouteComponent(() => import('@/features/reports/Security')),
+});
+// The reports page was called Health, at /health: old links and bookmarks still arrive.
 const health = createRoute({
   getParentRoute: () => vaultLayout,
   path: '/health',
-  component: lazyRouteComponent(() => import('@/features/health/Health')),
+  beforeLoad: () => {
+    throw redirect({ to: '/reports' });
+  },
 });
 const storage = createRoute({
   getParentRoute: () => vaultLayout,
@@ -435,6 +443,7 @@ const routeTree = rootRoute.addChildren([
     importExport,
     duplicates,
     duplicateMerge,
+    reports,
     health,
     storage,
   ]),

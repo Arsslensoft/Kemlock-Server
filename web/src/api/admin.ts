@@ -297,7 +297,7 @@ export interface EventsPage {
 
 // ---- Server settings -----------------------------------------------------------------------
 
-export type SettingGroup = 'smtp' | 'signups' | 'files' | 'trash' | 'retention' | 'rate-limits';
+export type SettingGroup = 'smtp' | 'signups' | 'files' | 'trash' | 'retention' | 'rate-limits' | 'reports';
 export type SettingKind = 'bool' | 'int' | 'text' | 'choice' | 'secret' | 'email' | 'domains';
 /** Where the value in effect comes from; `env` settings can't be changed here. */
 export type SettingSource = 'default' | 'saved' | 'env';
@@ -326,6 +326,16 @@ export interface AdminSetting {
 
 export interface SettingsResponse {
   settings: AdminSetting[];
+  /** Whether the server can send mail. */
+  smtpConfigured?: boolean;
+  /** The email breach lookup is on and the server has no mail: an open-registration server lets anyone look up addresses. */
+  breachLookupWarning?: boolean;
+}
+
+/** What `GET /admin/v1/settings` says beside the settings themselves. */
+export interface SettingsNotes {
+  smtpConfigured: boolean;
+  breachLookupWarning: boolean;
 }
 
 /** Setting name to its new value as text, or `null` to go back to the default. All or none apply. */
@@ -874,6 +884,12 @@ export function createAdminApi(api: AdminTransport) {
 
     /** `GET /admin/v1/settings` */
     settings: () => get<SettingsResponse>('/settings').then((r) => r.settings),
+    /** The same answer, read for what it says beside the settings: the warnings. */
+    settingsNotes: (): Promise<SettingsNotes> =>
+      get<SettingsResponse>('/settings').then((r) => ({
+        smtpConfigured: r.smtpConfigured === true,
+        breachLookupWarning: r.breachLookupWarning === true,
+      })),
     /** `PUT /admin/v1/settings { changes }` answers every setting as it is now. */
     saveSettings: (changes: SettingChanges, token?: string) =>
       put<SettingsResponse>('/settings', { changes }, token).then((r) => r.settings),

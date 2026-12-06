@@ -29,6 +29,8 @@ mod privacy;
 mod push;
 mod recovery;
 mod recovery_kits;
+mod report_email_proofs;
+mod report_quotas;
 mod resilience;
 mod rotation;
 mod second_step_attempts;

@@ -1,5 +1,6 @@
 // Assessing weak or quantum-vulnerable algorithms, ciphers, hashes and key derivations across SSH
 // keys, OpenPGP keys and X.509 certificates in the web vault.
+import { expiresAtOfDate } from '@/features/reports/expiry';
 import { fromB64, pemBlocks, publicLength } from './forms/keyMaterial';
 import type { WebPgpKeyType } from './forms/pqCrypto';
 import type { VaultItem } from './vault';
@@ -144,6 +145,36 @@ const CLASSICAL_CERT_KEY_NAMES: Record<string, string> = {
   '1.3.132.0.34': 'ECDSA P-384',
   '1.3.132.0.35': 'ECDSA P-521',
 };
+
+/**
+ * The UTC day (`yyyy-mm-dd`) a PEM certificate's validity ends, its `notAfter`; null when the text
+ * holds no certificate this can read. `notAfter` is a UTCTime (two-digit year, 1950 to 2049) or a
+ * GeneralizedTime, both in UTC (`Z`) as RFC 5280 requires.
+ */
+export function certificateEndDate(pem: string): string | null {
+  try {
+    const block = pemBlocks(pem).find(
+      (b) => b.label === 'CERTIFICATE' || b.label === 'TRUSTED CERTIFICATE' || b.label === 'X509 CERTIFICATE',
+    );
+    if (!block) return null;
+    const cert = readDer(fromB64(block.body), 0)?.tlv;
+    const tbs = cert ? derChildren(cert.value)[0] : undefined;
+    if (!tbs) return null;
+    let fields = derChildren(tbs.value);
+    if (fields[0]?.tag === 0xa0) fields = fields.slice(1);
+    const validity = fields[3];
+    const notAfter = validity ? derChildren(validity.value)[1] : undefined;
+    if (!notAfter || (notAfter.tag !== 0x17 && notAfter.tag !== 0x18)) return null;
+    const text = String.fromCharCode(...notAfter.value);
+    const found = (notAfter.tag === 0x17 ? /^(\d{2})(\d{2})(\d{2})\d{4}(?:\d{2})?Z$/ : /^(\d{4})(\d{2})(\d{2})\d{4}(?:\d{2})?Z$/).exec(text);
+    if (!found) return null;
+    const year = notAfter.tag === 0x17 ? (Number(found[1]) >= 50 ? 1900 : 2000) + Number(found[1]) : Number(found[1]);
+    const day = `${String(year).padStart(4, '0')}-${found[2]}-${found[3]}`;
+    return expiresAtOfDate(day) === null ? null : day;
+  } catch {
+    return null;
+  }
+}
 
 /** Warnings for an X.509 PEM certificate: weak signature hash, weak RSA/DSA key, or classical key. */
 export function warningsForCertificatePem(pem: string): CryptoWarning[] {

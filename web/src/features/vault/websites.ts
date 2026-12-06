@@ -33,6 +33,11 @@ const NUMBERS: Record<Exclude<MatchRule, 'default'>, number> = {
   never: 5,
 };
 
+/** The `WebsiteMatch` number a rule is stored as; null for the default, which is stored as no number. */
+export function matchNumber(rule: MatchRule): number | null {
+  return rule === 'default' ? null : NUMBERS[rule];
+}
+
 function ruleOfNumber(value: unknown): MatchRule {
   if (typeof value === 'number') {
     const found = (Object.keys(NUMBERS) as Array<keyof typeof NUMBERS>).find(

@@ -43,6 +43,7 @@ pub mod quota;
 pub mod recovery_kit;
 pub mod refresh;
 pub mod register;
+pub mod reports;
 pub mod reset_admin;
 pub mod rotation;
 pub mod sealed;

@@ -34,6 +34,8 @@ pub(crate) mod policies;
 pub(crate) mod push_tokens;
 pub(crate) mod recovery_kits;
 pub(crate) mod refresh_tokens;
+pub(crate) mod report_email_proofs;
+pub(crate) mod report_quotas;
 pub(crate) mod revoked_families;
 pub(crate) mod rotation_previous_keys;
 pub(crate) mod rotation_staged_items;

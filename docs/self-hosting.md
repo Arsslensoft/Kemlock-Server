@@ -214,6 +214,15 @@ checked against `KEMLOCK_DOMAIN` and the store lives in `KEMLOCK_DATA_FOLDER`, s
 environment, with a restart. Setup records the address it was given, and the console shows it
 beside `KEMLOCK_DOMAIN` with a warning when they differ.
 
+### Security reports (`KEMLOCK_BREACH_LOOKUP_*`, `KEMLOCK_HIBP_API_KEY`, `KEMLOCK_REPORT_LISTS_FETCH`)
+
+The reports run on the device. The server can also check one email address in Have I Been Pwned for a
+signed-in person, with your own API key, and serve the breach, 2FA and passkey lists. Both are off by
+default; they are settings in the admin console (Settings, Reports) and variables. Turn the lookup on
+only with mail set up (`KEMLOCK_SMTP_*`): the account's own address is then proven by a mailed code
+first, and without mail the console warns that anyone who can sign up could have addresses sent to
+Have I Been Pwned through your key. See [security-reports.md](security-reports.md).
+
 ### Several replicas
 
 Live sync between replicas needs no setting: the server picks what the database offers. On SQLite

@@ -44,6 +44,8 @@ const SETTLED = new Set([
   'password',
   'passwordHistory',
   'passkeys',
+  'passwordChangedAt',
+  'healthIgnore',
   'uris',
   'websites',
   'urls',

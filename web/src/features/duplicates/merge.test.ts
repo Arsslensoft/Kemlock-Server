@@ -74,6 +74,57 @@ describe('planMerge', () => {
     expect(plan?.fields['passkeys']).toBeUndefined();
   });
 
+  it('dates a different password and drops the dismissals that were about the old one', () => {
+    const [a, b] = pair();
+    const kept = {
+      ...a,
+      data: {
+        ...a.data,
+        passwordChangedAt: 1,
+        healthIgnore: {
+          weak: { at: 5, context: '' },
+          noTwoStep: { at: 5, context: '' },
+        },
+      },
+    };
+    const picks = defaultPicks([kept, b]);
+    picks.passwordFrom = b.id;
+    const plan = planMerge([kept, b], picks, NOW);
+    expect(plan?.fields['password']).toBe('old-pass');
+    expect(plan?.fields['passwordChangedAt']).toBe(NOW.getTime());
+    expect(plan?.fields['healthIgnore']).toEqual({ noTwoStep: { at: 5, context: '' } });
+    // Undo puts both back.
+    expect(plan?.before['passwordChangedAt']).toBe(1);
+    expect(plan?.before['healthIgnore']).toEqual(kept.data?.['healthIgnore']);
+  });
+
+  it('leaves the date and the dismissals alone when the kept password stays', () => {
+    const [a, b] = pair();
+    const kept = {
+      ...a,
+      data: { ...a.data, passwordChangedAt: 1, healthIgnore: { weak: { at: 5, context: '' } } },
+    };
+    const donor = {
+      ...b,
+      data: { ...b.data, passwordChangedAt: 9, healthIgnore: { reused: { at: 9, context: '' } } },
+    };
+    const plan = planMerge([kept, donor], defaultPicks([kept, donor]), NOW);
+    expect(plan?.fields['password']).toBe('new-pass');
+    expect('passwordChangedAt' in (plan?.fields ?? {})).toBe(false);
+    expect('healthIgnore' in (plan?.fields ?? {})).toBe(false);
+  });
+
+  it('does not copy the date or the dismissals of a login that goes into one that lacks them', () => {
+    const [a, b] = pair();
+    const donor = {
+      ...b,
+      data: { ...b.data, passwordChangedAt: 9, healthIgnore: { reused: { at: 9, context: '' } } },
+    };
+    const plan = planMerge([a, donor], defaultPicks([a, donor]), NOW);
+    expect('passwordChangedAt' in (plan?.fields ?? {})).toBe(false);
+    expect('healthIgnore' in (plan?.fields ?? {})).toBe(false);
+  });
+
   it('can keep the second item: its name and notes win, the first is trashed', () => {
     const [a, b] = pair();
     const picks = { ...defaultPicks([a, b]), keepId: b.id, nameFrom: b.id, notesFrom: b.id, folderFrom: b.id };

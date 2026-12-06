@@ -12,6 +12,7 @@ import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { type CryptoWarning, displayKeyAlgorithm, warningsForSshKey } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
+import { expiresOnDefault, expiresOnFields, expiresOnShape } from './keyExpiry';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
 import {
   type GeneratableSshAlgorithm,
@@ -33,6 +34,7 @@ const base = {
   pasted: text(50000),
   generatedPrivate: z.string(),
   generatedPublic: z.string(),
+  ...expiresOnShape,
   ...extrasShape,
 };
 
@@ -52,6 +54,7 @@ export function sshKeyDefaults(item?: VaultItem): SshKeyValues {
     pasted: '',
     generatedPrivate: '',
     generatedPublic: '',
+    expiresOn: expiresOnDefault(item),
     ...extrasDefaults(item),
   };
 }
@@ -62,6 +65,7 @@ export function sshKeyFields(values: SshKeyValues, existing: VaultItem | undefin
     name: values.name,
     note: values.note === '' ? undefined : values.note,
     pinned: values.pinned ? true : undefined,
+    ...expiresOnFields(values.expiresOn, existing),
     ...extrasFields(values, existing),
   };
   if (!material) return fields;
@@ -229,6 +233,14 @@ export function SshKeyForm({ initial, editing, onSubmit, onCancel, pending, erro
         <h2 id="h-ssh-more" className="sr">
           {t('newItem.more')}
         </h2>
+        <Field
+          control={control}
+          name="expiresOn"
+          label={t('keys.expiresOn')}
+          hint={t('keys.expiresOnHint')}
+          type="date"
+          autoComplete="off"
+        />
         <Field control={control} name="note" label={t('item.notes')} multiline />
         <CheckField control={control} name="pinned">
           {t('newItem.favorite')}
