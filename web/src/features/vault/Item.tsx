@@ -14,6 +14,8 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Icon } from '@/ui/Icon';
 import { LockBadge } from '@/ui/LockBadge';
 import { Notice } from '@/ui/Notice';
+import { canManageCollection } from '@/features/reports/spaceAccess';
+import { useAskChangePassword, useSpaceAccess, useSpaceRequests } from '@/features/reports/useSpaceRequests';
 import '@/styles/item.css';
 import { useBackToList } from './backNav';
 import { readCustomFields, resolveAdminFields } from './customFields';
@@ -30,7 +32,7 @@ import { MoveDialog } from './MoveDialog';
 import { ServerHolds } from './ServerHolds';
 import { canCopy } from './copyDraft';
 import { hostOfUrl, isEditable, isWebUrl, kindLabel, tileLetter, timeAgo } from './kinds';
-import { isTrashed, itemName, loginOf, noteOf } from './vault';
+import { isTrashed, itemName, loginOf, noteOf, spaceOf } from './vault';
 import { readWebsites } from './websites';
 
 const route = getRouteApi('/_vault/vault/$itemId');
@@ -67,6 +69,14 @@ export default function Item() {
   const { trash, restore, link } = useVaultActions();
   const [dialog, setDialog] = useState<'server' | 'move' | null>(null);
   const failure = trash.error ?? restore.error;
+  // The change-password request on a login of a space: the editors see a banner while it stands, and a
+  // manager (who may ask) can ask when there is none.
+  const space = item ? spaceOf(item.owner) : null;
+  const requests = useSpaceRequests(item?.kind === 'login' ? space : null);
+  const access = useSpaceAccess(item?.kind === 'login' ? space : null);
+  const ask = useAskChangePassword(space);
+  const request = item ? requests.byItem.get(item.id.toLowerCase()) : undefined;
+  const managed = access.data !== undefined && canManageCollection(access.data.view, access.data.view.groups, item?.collectionId);
   const download = useCallback((file: AttachedFile) => downloadFile(itemFiles, itemId, file), [itemId]);
 
   if (isLoading) {
@@ -126,6 +136,9 @@ export default function Item() {
         break;
       case 'server':
         setDialog('server');
+        break;
+      case 'ask':
+        if (!ask.isPending) ask.mutate(item.id);
         break;
       case 'trash':
         if (!trash.isPending) trash.mutate(item, { onSuccess: backToList });
@@ -190,6 +203,7 @@ export default function Item() {
               move: canChange,
               // A person who may only read an item can copy it; an item in the Trash is restored first.
               copy: !trashed && canCopy(item) && isEditable(item.kind),
+              ask: login !== undefined && managed && !trashed && request === undefined,
               trash: canChange,
             }}
             onAction={onAction}
@@ -200,6 +214,18 @@ export default function Item() {
       {trashed ? (
         <Notice tone="warn">
           <p>{t('item.inTrash')}</p>
+        </Notice>
+      ) : null}
+      {request !== undefined && login !== undefined && !trashed && (writable || managed) ? (
+        <Notice tone="warn" live>
+          <b>{t('reports.ask.banner.title')}</b>
+          <p>{t('reports.ask.banner.body')}</p>
+          <p>{t('reports.ask.banner.since', { date: new Date(request.requestedAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) })}</p>
+        </Notice>
+      ) : null}
+      {ask.isError ? (
+        <Notice tone="error" live>
+          <p>{t('reports.ask.failed')}</p>
         </Notice>
       ) : null}
       {failure ? (

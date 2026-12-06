@@ -21,11 +21,21 @@ const state = vi.hoisted(() => ({
   move: vi.fn(),
   navigate: vi.fn(),
   backToList: vi.fn(),
+  // The change-password requests of the item's space (features/reports/useSpaceRequests.ts).
+  requests: new Map<string, { itemId: string; requestedAt: number; requestedBy: string }>(),
+  access: undefined as unknown,
+  ask: vi.fn(),
+  askFailed: false,
 }));
 
 vi.mock('@/app/services', () => ({
   api: { raw: vi.fn() },
   session: { getState: () => ({ userId: '00000000-0000-4000-8000-0000000000aa' }) },
+}));
+vi.mock('@/features/reports/useSpaceRequests', () => ({
+  useSpaceRequests: () => ({ requests: [...state.requests.values()], byItem: state.requests, isLoading: false }),
+  useSpaceAccess: () => ({ data: state.access }),
+  useAskChangePassword: () => ({ mutate: state.ask, isPending: false, isError: state.askFailed }),
 }));
 vi.mock('./backNav', () => ({ useBackToList: () => state.backToList }));
 vi.mock('./hooks', () => ({
@@ -100,7 +110,10 @@ function show(item: VaultItem, all: VaultItem[] = [item]) {
 const moreButton = () => screen.getByRole('button', { name: 'More actions for GitHub' });
 
 beforeEach(() => {
-  for (const fn of [state.trash, state.restore, state.link, state.move, state.navigate, state.backToList]) fn.mockReset();
+  for (const fn of [state.trash, state.restore, state.link, state.move, state.navigate, state.backToList, state.ask]) fn.mockReset();
+  state.requests = new Map();
+  state.access = undefined;
+  state.askFailed = false;
   state.collections = [];
   state.adminFields = [];
   state.canWrite = () => true;
