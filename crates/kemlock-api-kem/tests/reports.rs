@@ -772,6 +772,30 @@ async fn an_accounts_day_is_counted_in_the_store_and_not_in_memory() {
 }
 
 #[tokio::test]
+async fn a_lookup_that_could_not_be_made_gives_the_accounts_try_back() {
+    let rig = rig(false);
+    rig.lookup_on();
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+
+    rig.lookup.answer(Err(LookupError::Unavailable));
+    let failed = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(failed.status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        rig.repos.used(user, DailyCount::BreachLookup),
+        0,
+        "an outage or a refused key is not the account's try"
+    );
+
+    // Have I Been Pwned's own pause is spent, as a try that reached it.
+    rig.lookup
+        .answer(Err(LookupError::RateLimited { retry_after: 5 }));
+    let paused = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(paused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(rig.repos.used(user, DailyCount::BreachLookup), 1);
+}
+
+#[tokio::test]
 async fn the_server_wide_limit_counts_every_account_and_gives_back_the_account_try() {
     let rig = rig(false);
     rig.lookup_on();

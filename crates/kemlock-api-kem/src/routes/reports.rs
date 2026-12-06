@@ -409,15 +409,15 @@ where
         return Err(rate_limited(wait));
     }
     let key = settings.hibp_key.as_deref().unwrap_or_default();
-    let found =
-        runtime
-            .lookup
-            .breached_account(key, &email)
-            .await
-            .map_err(|error| match error {
-                LookupError::RateLimited { retry_after } => rate_limited(retry_after),
-                LookupError::Unavailable => lookup_failed(),
-            })?;
+    let found = match runtime.lookup.breached_account(key, &email).await {
+        Ok(found) => found,
+        Err(LookupError::RateLimited { retry_after }) => return Err(rate_limited(retry_after)),
+        Err(LookupError::Unavailable) => {
+            // Our key or their outage, not the account's doing: its try is given back.
+            refund_daily(&runtime.repo, user.id, DailyCount::BreachLookup, now).await;
+            return Err(lookup_failed());
+        }
+    };
     Ok(Json(BreachedAccountResponse {
         breaches: found
             .into_iter()
