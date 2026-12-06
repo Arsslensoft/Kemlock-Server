@@ -63,6 +63,8 @@
   "reports.email.error.off": "The email check is off on this server.",
   "reports.email.error.notAllowed": "This server only checks your account email.",
   "reports.email.error.proof": "Confirm your email first.",
+  "reports.dismiss.failed": "That finding could not be dismissed. Try again.",
+  "reports.restore.failed": "That finding could not be brought back. Try again.",
   "reports.email.error.limit": "Too many checks for now. Try again later.",
   "reports.email.error.wait": "Too many checks for now. Try again in {count, plural, one {# second} other {# seconds}}.",
   "reports.email.error.waitMinutes": "Too many checks for now. Try again in {count, plural, one {# minute} other {# minutes}}.",

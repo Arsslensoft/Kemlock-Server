@@ -72,6 +72,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
   const [switchFailed, setSwitchFailed] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [actionFailed, setActionFailed] = useState<MessageId | undefined>();
   const counts = result?.counts ?? {};
   const total = result?.findings.length ?? 0;
   const name = (id: string) => {
@@ -79,6 +80,17 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
     return item ? itemName(item) : id;
   };
   const title = (finding: Finding) => finding.itemIds.map(name).join(', ');
+  /** Whether the person may rewrite every item of a finding: the web address is changed in the item itself. */
+  const writable = (finding: Finding) =>
+    finding.itemIds.every((id) => {
+      const item = security.items.get(id);
+      return item !== undefined && security.canWrite(item);
+    });
+  /** Runs a dismissal or a restore; a failure is said on the page, not dropped. */
+  const attempt = (action: Promise<void>, failed: MessageId) => {
+    setActionFailed(undefined);
+    action.catch(() => setActionFailed(failed));
+  };
 
   const detail = (finding: Finding): ReactNode => {
     const d = finding.detail;
@@ -157,6 +169,11 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
           <p>{t('reports.failed')}</p>
         </Notice>
       ) : null}
+      {actionFailed ? (
+        <Notice tone="error" live>
+          <p>{t(actionFailed)}</p>
+        </Notice>
+      ) : null}
 
       <div className="two-col">
         <div className="stack">
@@ -198,7 +215,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                             {t(ACTIONS[kind] as MessageId)}
                           </Link>
                         ) : null}
-                        {kind === 'unsecured' ? (
+                        {kind === 'unsecured' && writable(finding) ? (
                           <Button
                             size="small"
                             aria-label={t('reports.action.httpsFor', { title: title(finding) })}
@@ -213,7 +230,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                         <Button
                           size="small"
                           aria-label={t('reports.dismissFor', { title: title(finding) })}
-                          onPress={() => void security.dismiss(finding)}
+                          onPress={() => attempt(security.dismiss(finding), 'reports.dismiss.failed')}
                         >
                           {t('reports.dismiss')}
                         </Button>
@@ -235,7 +252,7 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                   <div className="row" key={id}>
                     <span className="tag">{found ? t(LABELS[found.kind] ?? 'reports.stat.exposed') : ''}</span>
                     <div className="grow">{names}</div>
-                    <Button size="small" aria-label={t('reports.restoreFor', { title: names })} onPress={() => void security.restore(id)}>
+                    <Button size="small" aria-label={t('reports.restoreFor', { title: names })} onPress={() => attempt(security.restore(id), 'reports.restore.failed')}>
                       {t('reports.restore')}
                     </Button>
                   </div>

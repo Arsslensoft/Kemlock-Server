@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { login, renderInRouter } from '@/test/tools-fixtures';
@@ -27,6 +27,7 @@ function security(over: Partial<Security> = {}): Security {
     result: result([]),
     failed: false,
     items: new Map([forum, a, b].map((item) => [item.id, item])),
+    canWrite: () => true,
     keyIssues: [],
     data: { data: { breaches: [], twoFactor: {}, passkeySites: {} }, breaches: { generated: '2026-12-05', from: 'bundled' }, twoFactor: { generated: null, from: 'bundled' }, passkeys: { generated: null, from: 'bundled' } },
     leakCheck: true,
@@ -81,6 +82,28 @@ describe('SecurityView', () => {
     await render(s);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss: Old forum' }));
     expect(s.dismiss).toHaveBeenCalledWith(f);
+  });
+
+  it('says so when a dismissal or a restore fails, and clears it when the next one works', async () => {
+    const f = finding({ kind: 'exposed', itemIds: ['l1'], detail: { count: 3 } });
+    const dismiss = vi.fn().mockRejectedValueOnce(new Error('403')).mockResolvedValue(undefined);
+    const s = security({ result: result([f], ['reused:l2,l3']), dismiss, restore: vi.fn(async () => { throw new Error('500'); }) });
+    await render(s);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Dismiss: Old forum' }));
+    expect(await screen.findByText('That finding could not be dismissed. Try again.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss: Old forum' }));
+    await waitFor(() => expect(screen.queryByText('That finding could not be dismissed. Try again.')).not.toBeInTheDocument());
+    await user.click(screen.getByText('1 dismissed finding'));
+    await user.click(screen.getByRole('button', { name: 'Bring back: Stream A, Stream B' }));
+    expect(await screen.findByText('That finding could not be brought back. Try again.')).toBeInTheDocument();
+  });
+
+  it('offers to switch to https only where the person may change the item', async () => {
+    const f = finding({ kind: 'unsecured', itemIds: ['l1'], detail: { uris: ['http://forum.example'] } });
+    await render(security({ result: result([f]), canWrite: (item) => item.id !== 'l1' }));
+    expect(screen.queryByRole('button', { name: 'Switch to https: Old forum' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss: Old forum' })).toBeInTheDocument();
   });
 
   it('lists the dismissed findings and brings one back', async () => {

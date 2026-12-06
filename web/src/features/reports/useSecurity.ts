@@ -42,6 +42,8 @@ export interface Security {
   failed: boolean;
   /** Items by id, for the names. */
   items: ReadonlyMap<string, VaultItem>;
+  /** Whether the person may change an item (a read-only shared one can only be dismissed on this device). */
+  canWrite: (item: VaultItem) => boolean;
   keyIssues: Issue[];
   data: LoadedData | undefined;
   /** The synced setting, and this device's answer. */
@@ -311,6 +313,7 @@ export function useSecurity(): Security {
     result,
     failed,
     items,
+    canWrite,
     keyIssues,
     data,
     leakCheck,
