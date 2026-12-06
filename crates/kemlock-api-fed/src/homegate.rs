@@ -153,8 +153,14 @@ pub fn home_only_read_target(method: &Method, path: &str) -> Option<SpaceId> {
         return None;
     }
     let segments: Vec<&str> = path.split('/').collect();
-    let ["", "kem", "v1", "spaces", id, "report-meta" | "change-password-requests"] =
-        segments.as_slice()
+    let [
+        "",
+        "kem",
+        "v1",
+        "spaces",
+        id,
+        "report-meta" | "change-password-requests",
+    ] = segments.as_slice()
     else {
         return None;
     };
@@ -366,9 +372,21 @@ mod tests {
         let space = Some(SpaceId(id));
         for section in ["report-meta", "change-password-requests"] {
             let path = format!("/kem/v1/spaces/{id}/{section}");
-            assert_eq!(home_only_read_target(&Method::GET, &path), space, "{section}");
-            assert_eq!(home_only_read_target(&Method::HEAD, &path), space, "{section}");
-            assert_eq!(home_only_read_target(&Method::POST, &path), None, "{section}");
+            assert_eq!(
+                home_only_read_target(&Method::GET, &path),
+                space,
+                "{section}"
+            );
+            assert_eq!(
+                home_only_read_target(&Method::HEAD, &path),
+                space,
+                "{section}"
+            );
+            assert_eq!(
+                home_only_read_target(&Method::POST, &path),
+                None,
+                "{section}"
+            );
             // An id that can't be read is passed on; the handler answers `400`.
             assert_eq!(
                 home_only_read_target(&Method::GET, &format!("/kem/v1/spaces/nope/{section}")),
@@ -610,7 +628,10 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::CONFLICT, "{section}: {body}");
             let problem: serde_json::Value = serde_json::from_str(&body).expect("JSON");
-            assert_eq!(problem["type"], "urn:kemlock:problem:home-only", "{section}");
+            assert_eq!(
+                problem["type"], "urn:kemlock:problem:home-only",
+                "{section}"
+            );
             assert_eq!(problem["home"]["server"], home.server_id().to_string());
             assert_eq!(problem["home"]["address"], address);
             assert_eq!(

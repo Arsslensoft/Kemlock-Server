@@ -7,10 +7,11 @@ mod common;
 use common::{draft, memory, user};
 use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
-    AcceptInvitation, BundleFingerprints, ChangePasswordRepo, ChangePasswordRequest, CollectionRekey, ConfirmInput, ConfirmMember,
-    ConfirmationFacts, CreateSpace, CreateSpaceInput, GetSpace, InviteInput, InviteMember,
-    KeyReplacement, NewCollection, OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys,
-    ReplacementInput, SealedCollectionKey, SealedSpaceKey, SpaceChanges, SpaceRepo, SyncOwners,
+    AcceptInvitation, BundleFingerprints, ChangePasswordRepo, ChangePasswordRequest,
+    CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
+    GetSpace, InviteInput, InviteMember, KeyReplacement, NewCollection, OWNER_REQUIRED, Offboard,
+    PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey, SealedSpaceKey, SpaceChanges,
+    SpaceRepo, SyncOwners,
 };
 use kemlock_app::{Actor, AuthConfig};
 use kemlock_domain::spaces::{
@@ -863,8 +864,8 @@ async fn deleting_an_item_takes_its_change_password_request_with_it() {
     delete.sealed = None;
     put_space_batch(&store)
         .execute(&actor(sam.id), vec![(delete, Some(everyone))])
-    .await
-    .expect("a batch with a delete");
+        .await
+        .expect("a batch with a delete");
     assert_eq!(store.count_requests(space).await.expect("count"), 0);
 }
 
@@ -893,7 +894,13 @@ async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
     .await
     .expect("the collection is deleted");
     assert_eq!(store.request_of(space, id).await.expect("read"), None);
-    assert!(store.request_of(elsewhere, id).await.expect("read").is_some());
+    assert!(
+        store
+            .request_of(elsewhere, id)
+            .await
+            .expect("read")
+            .is_some()
+    );
 }
 
 fn put_space_batch(
