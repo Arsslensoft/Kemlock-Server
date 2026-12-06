@@ -20084,6 +20084,16 @@
             },
             "description": "No such space, or the caller isn't a confirmed member"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`home-only`: a federated space keeps its requests at its home; at a replica the problem names the home, and `X-Kemlock-Home` carries its address"
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -21198,7 +21208,7 @@
         ],
         "responses": {
           "204": {
-            "description": "No request stands for the item now, whether or not there was one"
+            "description": "No request stands for the item now, whether or not there was one, and whether or not the item still exists in the space"
           },
           "400": {
             "content": {
@@ -21242,7 +21252,7 @@
                 }
               }
             },
-            "description": "The caller may neither ask for a change nor edit the item's collection"
+            "description": "The caller may neither ask for a change nor edit the item's collection (for an item that is gone: is neither the requester, an Owner or Admin, nor a member with edit or manage on a collection of the space)"
           },
           "404": {
             "content": {
@@ -21252,7 +21262,7 @@
                 }
               }
             },
-            "description": "No such space or the caller isn't a confirmed member, or the item isn't a live item of this space"
+            "description": "No such space or the caller isn't a confirmed member"
           },
           "409": {
             "content": {
@@ -21407,7 +21417,7 @@
                 }
               }
             },
-            "description": "`home-only`: a federated space's home takes this write; the problem names it, and `X-Kemlock-Home` carries its address"
+            "description": "`home-only`: a federated space's home takes this write; the problem names it, and `X-Kemlock-Home` carries its address. Or `too-many-change-password-requests`: the space already holds 1000 open requests (the problem carries `limit`)"
           },
           "429": {
             "content": {
@@ -23124,6 +23134,16 @@
               }
             },
             "description": "No such space, or the caller isn't a confirmed member"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`home-only`: a federated space keeps its report data at its home; at a replica the problem names the home, and `X-Kemlock-Home` carries its address"
           },
           "429": {
             "content": {
