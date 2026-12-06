@@ -681,6 +681,33 @@ async fn an_account_makes_at_most_120_writes_an_hour() {
     );
 }
 
+#[tokio::test]
+async fn the_requests_and_the_report_data_share_one_budget_of_120_writes_an_hour() {
+    let w = world().await;
+    let item = w.editor.write_item(w.space, w.a).await;
+    for n in 0..119 {
+        let reply = w.owner.clear(w.space, item).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "write {n}");
+    }
+    // The 120th, of the other kind, is the last.
+    let last = w.owner.put_meta(w.space, &[1; 30], 1, 0).await;
+    assert_eq!(last.status, StatusCode::OK, "{:?}", last.json());
+    assert_eq!(
+        w.owner.clear(w.space, item).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        w.owner.put_meta(w.space, &[2; 30], 1, 1).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Reads are not writes, and another account has its own count.
+    assert_eq!(w.owner.get_meta(w.space).await.status, StatusCode::OK);
+    assert_eq!(
+        w.admin.put_meta(w.space, &[3; 30], 1, 1).await.status,
+        StatusCode::OK
+    );
+}
+
 #[test]
 fn the_document_lists_the_three_routes() {
     let document = serde_json::to_value(ChangePasswordApiDoc::openapi()).expect("a document");

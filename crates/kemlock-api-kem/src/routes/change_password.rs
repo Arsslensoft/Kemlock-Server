@@ -19,7 +19,7 @@
 use crate::extract::{Authed, DPOP_NONCE};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
-use crate::routes::guard;
+use crate::routes::{guard, space_report_write_key};
 use crate::state::{Api, Crypto, Store};
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -149,7 +149,7 @@ where
     fn limit_write(&self, caller: &Caller) -> Result<(), Problem> {
         guard(
             &self.api.limits.space_requests,
-            &format!("change-password:{}", caller.actor().user),
+            &space_report_write_key(caller.actor().user),
             self.api.now(),
         )
     }

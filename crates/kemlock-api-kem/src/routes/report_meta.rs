@@ -18,7 +18,7 @@ use crate::dto::decode;
 use crate::extract::{Authed, Body, DPOP_NONCE};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
-use crate::routes::guard;
+use crate::routes::{guard, space_report_write_key};
 use crate::state::{Api, Crypto, Store};
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
@@ -208,7 +208,7 @@ where
     let space = space_id(&id)?;
     guard(
         &env.api.limits.space_requests,
-        &format!("report-meta:{}", caller.actor().user),
+        &space_report_write_key(caller.actor().user),
         env.api.now(),
     )?;
     let request: PutReportMetaRequest = body.json()?;
