@@ -77,8 +77,9 @@ export type SpaceReportMetaOutcome =
  * version) and writes it, naming the revision it read. On `stale-revision` it reads again, applies `change`
  * to what it finds and tries again, up to `attempts` times.
  *
- * When `change` returns the settings unchanged nothing is written, unless `rewrite` is set, which a client
- * uses after a key replacement to seal the blob under the new key. Only an Owner or Admin may write: a
+ * When `change` returns the settings unchanged nothing is written, unless `rewrite` is set and the blob is
+ * sealed under another key version than `keyVersion`: a client uses that after a key replacement to seal the
+ * blob again under the new key (`resealSpaceReportMeta`). Nothing stored is nothing to seal again. Only an Owner or Admin may write: a
  * member without the right gets the server's 403 as an `ApiError`.
  */
 export async function editSpaceReportMeta(
@@ -96,7 +97,8 @@ export async function editSpaceReportMeta(
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const read = await open(deps, space, await deps.api.getReportMeta(space));
     const next = change(read.meta);
-    if (!rewrite && sameMeta(next, read.meta)) return { kind: 'unchanged', meta: read.meta };
+    const resealing = rewrite && read.keyVersion !== null && read.keyVersion !== keyVersion;
+    if (!resealing && sameMeta(next, read.meta)) return { kind: 'unchanged', meta: read.meta };
     const sealed = await deps.crypto.sealSpaceReport({ spaceId: space, keyVersion, text: metaToText(next) });
     if (sealed.length > MAX_REPORT_META_BYTES) throw new RangeError('sealed report data is at most 64 KiB');
     const result: PutReportMetaResult = await deps.api.putReportMeta(space, {
@@ -116,4 +118,14 @@ export async function editSpaceReportMeta(
     }
   }
   return { kind: 'contended' };
+}
+
+/**
+ * After the space key was replaced (the blob is under the old version, which the worker still holds while the
+ * replacement runs): reads the blob, opens it with the old key, seals it again under `keyVersion` and writes it
+ * over the revision it read, four attempts in all. Nothing stored, or already under `keyVersion`, writes nothing.
+ * Only an Owner or Admin may write; for anyone else the 403 is thrown.
+ */
+export function resealSpaceReportMeta(deps: SpaceReportStoreDeps, input: { space: string; keyVersion: number }): Promise<SpaceReportMetaOutcome> {
+  return editSpaceReportMeta(deps, { ...input, change: (current) => current, rewrite: true });
 }
