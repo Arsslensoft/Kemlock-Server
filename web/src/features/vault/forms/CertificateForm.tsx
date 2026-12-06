@@ -2,13 +2,13 @@
 // vault holds it as a key entry that carries a `certificate` (the PEM text), the shape the Kemlock
 // app's sync reads as the `certificate` kind.
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
-import { warningsForCertificatePem } from '../keyWarnings';
+import { certificateEndDate, warningsForCertificatePem } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { expiresOnDefault, expiresOnFields, expiresOnShape } from './keyExpiry';
@@ -33,14 +33,36 @@ export const certificateSchema = z
 export const certificateEditSchema = z.object(base);
 export type CertificateValues = z.infer<typeof certificateSchema>;
 
+/** The stored PEM of a certificate item; '' when it holds none. */
+function storedPem(item?: VaultItem): string {
+  const pem = item?.data?.['certificate'];
+  return typeof pem === 'string' ? pem : '';
+}
+
+/**
+ * The `expiresOn` a certificate is saved with. The rule (docs/security-reports.md of kemlock-core,
+ * section 11): it is the UTC day of the certificate's own end date when it carries one, which a client
+ * that reads the certificate writes, so that date is used whenever this one can read it. Otherwise it
+ * is the typed date while the item has none; once the item has one it stays as it is, because the
+ * item records no author, so a date another client wrote can't be told from one typed here.
+ */
+export function certificateExpiresOn(values: Pick<CertificateValues, 'certificate' | 'expiresOn'>, existing?: VaultItem): string {
+  const end = certificateEndDate(existing ? storedPem(existing) : (certificatePem(values.certificate) ?? ''));
+  if (end !== null) return end;
+  const held = expiresOnDefault(existing);
+  return held !== '' ? held : values.expiresOn.trim();
+}
+
 export function certificateDefaults(item?: VaultItem): CertificateValues {
+  const pem = storedPem(item);
   return {
     name: item ? itemName(item) : '',
     note: typeof item?.data?.['note'] === 'string' ? item.data['note'] : '',
     pinned: isPinned(item),
-    certificate: '',
+    // Kept for reading its end date: an edit does not show the certificate, and its fields don't write it.
+    certificate: pem,
     privateKey: '',
-    expiresOn: expiresOnDefault(item),
+    expiresOn: certificateExpiresOn({ certificate: pem, expiresOn: '' }, item),
     ...extrasDefaults(item),
   };
 }
@@ -79,7 +101,7 @@ export function certificateFields(
     name: values.name,
     note: values.note === '' ? undefined : values.note,
     pinned: values.pinned ? true : undefined,
-    ...expiresOnFields(values.expiresOn, existing),
+    ...expiresOnFields(certificateExpiresOn(values, existing), existing),
     ...extrasFields(values, existing),
   };
   if (existing) return fields;
@@ -102,11 +124,18 @@ type Props = Omit<FormProps<CertificateValues>, 'onSubmit'> & {
 
 export function CertificateForm({ initial, editing, onSubmit, onCancel, pending, error, submitLabel }: Props) {
   const t = useT();
-  const { control, handleSubmit, setError } = useForm<CertificateValues>({
+  const { control, handleSubmit, setError, setValue } = useForm<CertificateValues>({
     resolver: zodResolver(editing ? certificateEditSchema : certificateSchema),
     defaultValues: initial,
   });
   const certPem = useWatch({ control, name: 'certificate' });
+  // The end date the certificate states (read-only), or, with none readable, the date the item holds.
+  const endDate = useMemo(() => certificateEndDate(editing ? certPem : (certificatePem(certPem) ?? '')), [certPem, editing]);
+  const expiryLocked = endDate !== null || (editing && initial.expiresOn !== '');
+  useEffect(() => {
+    if (endDate !== null) setValue('expiresOn', endDate);
+    else if (!editing) setValue('expiresOn', '');
+  }, [endDate, editing, setValue]);
   const certWarnings = useMemo(() => (certPem.trim() === '' ? [] : warningsForCertificatePem(certPem)), [certPem]);
   return (
     <form
@@ -165,8 +194,9 @@ export function CertificateForm({ initial, editing, onSubmit, onCancel, pending,
           control={control}
           name="expiresOn"
           label={t('keys.expiresOn')}
-          hint={t('keys.expiresOnHint')}
+          hint={t(endDate !== null ? 'keys.certificate.expiresOnFromCert' : expiryLocked ? 'keys.certificate.expiresOnFixed' : 'keys.expiresOnHint')}
           type="date"
+          readOnly={expiryLocked}
           autoComplete="off"
         />
         <Field control={control} name="note" label={t('item.notes')} multiline />

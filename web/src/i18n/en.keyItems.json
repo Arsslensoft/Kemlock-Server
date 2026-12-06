@@ -1,5 +1,7 @@
 {
   "keys.expiresOn": "Expires on",
+  "keys.certificate.expiresOnFromCert": "The day the certificate ends, read from the certificate. It can't be changed here.",
+  "keys.certificate.expiresOnFixed": "This date was set before and can't be changed here: the certificate itself can't be read to check it.",
   "keys.expiresOnHint": "Optional. The last day the key is valid; the security reports tell you before it ends.",
   "keys.halvesFixed": "The key itself cannot be changed. You can rename it and edit its notes.",
   "keys.ssh.details": "SSH key details",

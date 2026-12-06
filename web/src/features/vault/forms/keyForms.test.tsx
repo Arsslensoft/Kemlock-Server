@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { CertificateForm, certificateDefaults, certificateFields, certificatePem } from './CertificateForm';
+import { certificateEndingAt } from './certFixture';
+import { vaultItem } from '@/test/tools-fixtures';
 import { ContactForm, armorProblem, contactDefaults, contactFields, pastedPublicKey } from './ContactForm';
 import { PgpKeyForm, pgpKeyDefaults, pgpKeyFields } from './PgpKeyForm';
 import { SshKeyForm, sshKeyDefaults, sshKeyFields } from './SshKeyForm';
@@ -240,5 +242,46 @@ describe('key reading', () => {
     expect(await readPastedSshKey('hello')).toBeUndefined();
     expect(await readPastedSshKey(PUBLIC)).toBeUndefined();
     expect(await readPastedSshKey(`-----BEGIN PRIVATE KEY-----\n${BODY}\n-----END PRIVATE KEY-----`)).toBeUndefined();
+  });
+});
+
+describe('the expiry box of the certificate form', () => {
+  const renderEdit = (data: Record<string, unknown>) =>
+    renderWithIntl(
+      <CertificateForm
+        initial={certificateDefaults(vaultItem('certificate', { name: 'VPN', ...data }, { id: 'c1' }))}
+        editing
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        submitLabel="Save"
+      />,
+    );
+
+  it('shows the end date of a certificate it can read, read-only', () => {
+    renderEdit({ certificate: certificateEndingAt('270304235959Z'), expiresOn: '2030-01-01' });
+    const box = screen.getByLabelText('Expires on');
+    expect(box).toHaveValue('2027-03-04');
+    expect(box).toHaveAttribute('readonly');
+  });
+
+  it('is read-only for a date another client set on a certificate it can not read', () => {
+    renderEdit({ certificate: 'pem', expiresOn: '2027-03-04' });
+    expect(screen.getByLabelText('Expires on')).toHaveAttribute('readonly');
+  });
+
+  it('is editable for a certificate with none and no readable end', () => {
+    renderEdit({ certificate: 'pem' });
+    expect(screen.getByLabelText('Expires on')).not.toHaveAttribute('readonly');
+  });
+
+  it('fills in the end date of a certificate pasted into a new one', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderWithIntl(<CertificateForm initial={certificateDefaults()} onSubmit={vi.fn()} onCancel={vi.fn()} submitLabel="Save" />);
+    const box = screen.getByLabelText('Expires on');
+    expect(box).not.toHaveAttribute('readonly');
+    await user.click(screen.getByLabelText('Certificate'));
+    await user.paste(certificateEndingAt('270304235959Z'));
+    await waitFor(() => expect(box).toHaveValue('2027-03-04'));
+    expect(box).toHaveAttribute('readonly');
   });
 });
