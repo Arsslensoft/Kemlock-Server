@@ -240,10 +240,12 @@ export function useSecurity(): Security {
     };
   }, [input]);
 
-  // ---- the key checks (expiring PGP keys, weak or classical key crypto) ------------------------
+  // ---- the key checks (weak or classical key crypto) --------------------------------------------
+  // A key that expires is an `expiring` or `expired` finding of the report now (expiry.ts), so the
+  // old per-browser "expiring" check is not listed a second time.
   const [keyVersion, setKeyVersion] = useState(0);
   const keyIssues = useMemo(
-    () => analyseKeys(active, new Date()).filter((issue) => !keyDealtWith.has(issue.id)),
+    () => analyseKeys(active, new Date()).filter((issue) => issue.kind !== 'expiring' && !keyDealtWith.has(issue.id)),
     // `keyVersion` re-reads the list after a click.
     [active, keyVersion],
   );

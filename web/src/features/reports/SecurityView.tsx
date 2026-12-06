@@ -11,11 +11,14 @@ import '@/styles/tools.css';
 import type { IssueKind } from '@/features/health/analyse';
 import { itemName } from '@/features/vault/vault';
 import { parseFindingId } from './dismissals';
+import { changePasswordUrl, siteUrl } from './links';
+import { publicHostOf } from './mapper';
+import { ScoreRing } from './ScoreRing';
 import type { Security } from './useSecurity';
-import type { Finding, FindingKind, Severity } from './types';
+import { type Finding, type FindingKind, KIND_ORDER, type Severity } from './types';
 
-/** The reports of phase 1, in the order the page lists them. */
-export const SHOWN_KINDS: readonly FindingKind[] = ['exposed', 'compromisedSite', 'reused', 'weak', 'unsecured', 'noTwoStep'];
+/** The reports, in the order of the contract's table (and so of the page). */
+export const SHOWN_KINDS: readonly FindingKind[] = KIND_ORDER;
 
 const LABELS: Record<string, MessageId> = {
   exposed: 'reports.stat.exposed',
@@ -24,6 +27,12 @@ const LABELS: Record<string, MessageId> = {
   weak: 'reports.stat.weak',
   unsecured: 'reports.stat.unsecured',
   noTwoStep: 'reports.stat.noTwoStep',
+  old: 'reports.stat.old',
+  expired: 'reports.stat.expired',
+  historyReused: 'reports.stat.historyReused',
+  passkeyAvailable: 'reports.stat.passkeyAvailable',
+  expiring: 'reports.stat.expiring',
+  missingFields: 'reports.stat.missingFields',
 };
 
 const ACTIONS: Record<string, MessageId> = {
@@ -33,6 +42,23 @@ const ACTIONS: Record<string, MessageId> = {
   weak: 'health.action.generate',
   unsecured: 'reports.action.open',
   noTwoStep: 'health.action.setup',
+  old: 'health.action.change',
+  expired: 'reports.action.open',
+  historyReused: 'health.action.change',
+  passkeyAvailable: 'reports.action.open',
+  expiring: 'reports.action.open',
+  missingFields: 'reports.action.open',
+};
+
+/** The password findings (plan 1 to 4 and 7) that have "Change on site" and "Open site". */
+const SITE_ACTION_KINDS: readonly FindingKind[] = ['exposed', 'compromisedSite', 'reused', 'weak', 'old'];
+
+const DATED_LABEL: Record<string, MessageId> = {
+  card: 'reports.dated.card',
+  identity: 'reports.dated.identity',
+  passport: 'reports.dated.passport',
+  pgpKey: 'reports.dated.pgpKey',
+  sshKey: 'reports.dated.sshKey',
 };
 
 /** The choices of the "old passwords" setting, in days; 0 is off (the synced `oldPasswordDays`). */
@@ -65,7 +91,7 @@ export function httpsLink(url: unknown): string | undefined {
 }
 
 function tagClass(severity: Severity): string {
-  return severity === 'critical' ? 'tag bad' : 'tag warn';
+  return severity === 'critical' ? 'tag bad' : severity === 'info' ? 'tag' : 'tag warn';
 }
 
 function External({ href, children }: { href: string; children: ReactNode }) {
@@ -74,6 +100,11 @@ function External({ href, children }: { href: string; children: ReactNode }) {
       {children}
     </a>
   );
+}
+
+/** The label of a dated item's type; a type this build does not know reads as a key. */
+function datedType(raw: unknown): MessageId {
+  return DATED_LABEL[String(raw)] ?? 'reports.dated.sshKey';
 }
 
 export function SecurityView({ security, emailPanel }: { security: Security; emailPanel: ReactNode }) {
@@ -134,16 +165,54 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
           </>
         );
       }
+      case 'old':
+        return t('reports.detail.old', { days: Number(d['days'] ?? 0) });
+      case 'expired':
+      case 'expiring': {
+        const type = datedType(d['type']);
+        const values = { type: t(type), date: finding.context };
+        return finding.kind === 'expired'
+          ? t('reports.detail.expired', values)
+          : t('reports.detail.expiring', { ...values, days: Number(d['days'] ?? 0) });
+      }
+      case 'historyReused': {
+        const others = Array.isArray(d['with']) ? (d['with'] as unknown[]).filter((id): id is string => typeof id === 'string') : [];
+        return t('reports.detail.historyReused', { names: others.map(name).join(', ') });
+      }
+      case 'passkeyAvailable':
+        return t('reports.detail.passkeyAvailable', { domain: String(d['domain'] ?? '') });
+      case 'missingFields':
+        return t(
+          d['password'] === true && d['website'] === true
+            ? 'reports.detail.missing.both'
+            : d['password'] === true
+              ? 'reports.detail.missing.password'
+              : 'reports.detail.missing.website',
+        );
       default:
         return null;
     }
   };
 
+  /** Where "Change on site" and "Open site" of a password finding go: the first of its logins on a public website. */
+  const siteOf = (finding: Finding): { host: string; title: string } | undefined => {
+    if (!SITE_ACTION_KINDS.includes(finding.kind)) return undefined;
+    for (const id of finding.itemIds) {
+      const item = security.items.get(id);
+      const host = item ? publicHostOf(item.data) : null;
+      if (item && host !== null) return { host, title: itemName(item) };
+    }
+    return undefined;
+  };
+
   return (
     <>
-      <div>
-        <h1 className="page-title">{t('reports.title')}</h1>
-        <p className="lede">{t('reports.lede')}</p>
+      <div className="hub-head">
+        <div>
+          <h1 className="page-title">{t('reports.title')}</h1>
+          <p className="lede">{t('reports.lede')}</p>
+        </div>
+        {result ? <ScoreRing score={result.score} /> : null}
       </div>
 
       <div className="stats">
@@ -215,6 +284,9 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                   </div>
                   {findings.map((finding) => {
                     const first = finding.itemIds[0];
+                    const site = siteOf(finding);
+                    const change = site ? changePasswordUrl(site.host) : null;
+                    const open = site ? siteUrl(site.host) : null;
                     return (
                       <div className="row" key={finding.id}>
                         <div className="grow">
@@ -225,6 +297,28 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                           <Link to="/vault/$itemId" params={{ itemId: first }} className={buttonClass({ size: 'small' })}>
                             {t(ACTIONS[kind] as MessageId)}
                           </Link>
+                        ) : null}
+                        {site && change ? (
+                          <a
+                            className={buttonClass({ size: 'small' })}
+                            href={change}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={t('reports.action.changeOnSiteFor', { title: site.title })}
+                          >
+                            {t('reports.action.changeOnSite')}
+                          </a>
+                        ) : null}
+                        {site && open ? (
+                          <a
+                            className={buttonClass({ size: 'small' })}
+                            href={open}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={t('reports.action.openSiteFor', { title: site.title })}
+                          >
+                            {t('reports.action.openSite')}
+                          </a>
                         ) : null}
                         {kind === 'unsecured' && writable(finding) ? (
                           <Button

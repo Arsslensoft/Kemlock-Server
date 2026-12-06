@@ -3,10 +3,11 @@
 // duplicate finder and the website hints use. A login whose password a space rule hides from this
 // person is passed without it (`password: null`, `hiddenPassword: true`).
 import { linksOf } from '@/features/vault/links';
-import { type VaultItem, isTrashed, itemName, loginOf } from '@/features/vault/vault';
+import { type ItemData, type VaultItem, isTrashed, itemName, loginOf } from '@/features/vault/vault';
 import { type WebsiteRule, matchNumber, readWebsites } from '@/features/vault/websites';
 import { type DatedExpiry, cardExpiresAt, identityExpiry, keyExpiry } from './expiry';
 import { effectiveHealthIgnore, readHealthIgnore } from './healthIgnore';
+import { publicHostname } from './links';
 import { normaliseWebsite, registrable } from './sites';
 import type { HealthIgnore, ReportData, ReportDated, ReportInput, ReportLogin, ReportPasskey } from './types';
 
@@ -33,6 +34,21 @@ export function domainsOf(rules: readonly WebsiteRule[]): string[] {
     if (host !== null) out.add(registrable(host));
   }
   return [...out].sort();
+}
+
+/**
+ * The first public hostname among the websites of a login, where "Change on site" and "Open site" go
+ * (section 4, "Change-password links"); null when none is one. A regular expression or Never rule has
+ * no host, and a host that is an IP address, a single label or a private name is not public.
+ */
+export function publicHostOf(data: ItemData | null | undefined): string | null {
+  for (const rule of readWebsites(data)) {
+    if (rule.match === 'regex' || rule.match === 'never') continue;
+    const host = normaliseWebsite(rule.uri);
+    const valid = host === null ? null : publicHostname(host);
+    if (valid !== null) return valid;
+  }
+  return null;
 }
 
 /** The passwords an item replaced, from its `previousPasswords`; an entry that is no password is left out. */
