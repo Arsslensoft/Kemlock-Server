@@ -94,8 +94,11 @@ export function userInputsOf(login: ReportLogin): string[] {
   const inputs = [login.name.toLowerCase(), login.username.toLowerCase()];
   const at = login.username.indexOf('@');
   if (at > 0) inputs.push(login.username.slice(0, at).toLowerCase());
-  for (const domain of login.domains) {
-    inputs.push(domain, domain.split('.')[0] ?? '');
+  // Sorted by UTF-16 code unit (the default sort), as the contract says: the order ranks the inputs, so
+  // the order a list was stored in must not change a result.
+  for (const domain of [...login.domains].sort()) {
+    const dot = domain.indexOf('.');
+    inputs.push(domain, dot > 0 ? domain.slice(0, dot) : domain);
   }
   return inputs.filter((input) => input !== '');
 }

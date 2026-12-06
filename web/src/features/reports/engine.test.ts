@@ -94,6 +94,16 @@ describe('weak', () => {
     expect(result.findings[0]).toMatchObject({ kind: 'weak', severity: 'high', detail: { score: 0 } });
   });
 
+  it('hands the domains over sorted by code unit, whatever order they were stored in', () => {
+    const inputs = (domains: string[]) => userInputsOf(login({ id: 'a', domains }));
+    expect(inputs(['zeta.org', 'Beta.org', 'alpha.org'])).toEqual(['Beta.org', 'Beta', 'alpha.org', 'alpha', 'zeta.org', 'zeta']);
+    expect(inputs(['alpha.org', 'zeta.org', 'Beta.org'])).toEqual(inputs(['zeta.org', 'Beta.org', 'alpha.org']));
+  });
+
+  it('gives a domain with no dot again as its own first label', () => {
+    expect(userInputsOf(login({ id: 'a', domains: ['intranet', '.hidden'] }))).toEqual(['.hidden', '.hidden', 'intranet', 'intranet']);
+  });
+
   it('uses the login own words as inputs', () => {
     expect(userInputsOf(login({ id: 'a', name: 'Larkspur Mail', username: 'Alex@Larkspur.example', domains: ['larkspur.example'] }))).toEqual([
       'larkspur mail',
