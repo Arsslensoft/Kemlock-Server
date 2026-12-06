@@ -3,7 +3,8 @@ import { report, unsecuredUris, userInputsOf } from './engine';
 import { EMPTY_DATA, NOW, estimate, input, login } from './testing';
 import type { BreachRow, ReportData } from './types';
 
-const run = (i: ReturnType<typeof input>) => report(i, { estimate });
+// These cases are the phase 1 kinds; the phase 2 ones are in enginePhase2.test.ts.
+const run = (i: ReturnType<typeof input>) => report(i, { estimate, phase: 1 });
 const STRONG_A = 'kL9#mQ2$vR7!zx';
 const STRONG_B = '8fJ#2kLq!zP0wX';
 

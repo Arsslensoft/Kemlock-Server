@@ -4,15 +4,21 @@
 //
 // Passwords are compared for reuse by a per-run random-keyed HMAC-SHA-256, never as plaintext: the
 // digests mean nothing outside this run. Phase 1 computes exposed, compromisedSite, reused, weak,
-// unsecured and noTwoStep.
+// unsecured and noTwoStep; phase 2 (the default) adds old, expired, expiring, historyReused,
+// passkeyAvailable, missingFields and the score.
+import { utcDateOf } from './expiry';
 import type { StrengthEstimator } from './strength/estimator';
 import {
   type BreachRow,
+  DAY_MS,
   type Dismissal,
   type Finding,
   type FindingKind,
   KIND_ORDER,
+  LEAD_DAYS,
+  MAX_EXPIRES_AT,
   PASSWORD_KINDS,
+  type ReportDated,
   type ReportInput,
   type ReportLogin,
   type ReportResult,
@@ -23,6 +29,12 @@ import {
 export interface EngineDeps {
   /** The strength estimator, loaded (strength/index.ts). */
   estimate: StrengthEstimator;
+  /**
+   * 1 computes only the six phase 1 kinds and leaves the score null, as phase 1 did; 2, the default,
+   * computes every kind and the score. A client never passes it: the vector runners do, from each
+   * vector file's `phase` header.
+   */
+  phase?: 1 | 2;
 }
 
 /** A login with a password this person may see: the password checks skip every other one. */
@@ -109,51 +121,95 @@ export function userInputsOf(login: ReportLogin): string[] {
 
 // ---- reused ----------------------------------------------------------------------------------
 
-/** Groups logins by a keyed digest of their password; the key is made for this run and dropped. */
-async function groupByPassword(logins: ReportLogin[]): Promise<ReportLogin[][]> {
+/**
+ * A digest function over a key made for this run and dropped: two passwords are equal when their
+ * digests are, and the plaintext is never a map key.
+ */
+async function keyedDigest(): Promise<(text: string) => Promise<string>> {
   const subtle = globalThis.crypto.subtle;
   const key = await subtle.generateKey({ name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const encoder = new TextEncoder();
-  const groups = new Map<string, ReportLogin[]>();
   const digests = new Map<string, string>();
-  for (const login of logins) {
-    const password = checkedPassword(login);
-    if (password === null) continue;
-    let digest = digests.get(password);
+  return async (text) => {
+    let digest = digests.get(text);
     if (digest === undefined) {
-      const mac = new Uint8Array(await subtle.sign('HMAC', key, encoder.encode(password)));
+      const mac = new Uint8Array(await subtle.sign('HMAC', key, encoder.encode(text)));
       digest = Array.from(mac, (byte) => byte.toString(16).padStart(2, '0')).join('');
-      digests.set(password, digest);
+      digests.set(text, digest);
     }
-    const group = groups.get(digest);
-    if (group) group.push(login);
-    else groups.set(digest, [login]);
+    return digest;
+  };
+}
+
+// ---- old, expired and expiring ------------------------------------------------------------------
+
+/**
+ * The whole days since the password of `login` was set, or null when it has no date that counts:
+ * `passwordChangedAt`, else `addedAt` for a login made in Kemlock. A floor, so a date after `now` is negative.
+ */
+function oldDays(login: ReportLogin, now: number): number | null {
+  const date = login.passwordChangedAt ?? (login.imported ? null : login.addedAt);
+  if (date === null) return null;
+  return Math.floor((now - date) / DAY_MS);
+}
+
+/** The entries of `items` the engine reads: of a type it knows, with an `expiresAt` from 1 to the maximum, and the first of each id. */
+function acceptedDated(items: readonly ReportDated[]): ReportDated[] {
+  const seen = new Set<string>();
+  const out: ReportDated[] = [];
+  for (const item of items) {
+    if (!Object.hasOwn(LEAD_DAYS, item.type)) continue;
+    if (!(item.expiresAt >= 1 && item.expiresAt <= MAX_EXPIRES_AT)) continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
   }
-  return [...groups.values()];
+  return out;
+}
+
+// ---- passkeyAvailable and missingFields -----------------------------------------------------
+
+/** The domain a passkey is available for on `login`, or undefined (plan 12): see the contract, section 4. */
+function passkeyAvailable(login: ReportLogin, input: ReportInput, passkeyDomains: ReadonlySet<string>): string | undefined {
+  if (login.domains.some((domain) => passkeyDomains.has(domain))) return undefined;
+  return login.domains.filter((domain) => Object.hasOwn(input.data.passkeySites, domain)).sort()[0];
 }
 
 // ---- dismissals ------------------------------------------------------------------------------
 
-/** Whether `entry`, one dismissal of the finding's kind on `login`, still holds. */
-function entryHolds(login: ReportLogin, kind: FindingKind, finding: { context: string; itemIds: string[] }, entry: Dismissal | undefined): boolean {
+interface FindingRef {
+  context: string;
+  itemIds: string[];
+}
+
+/**
+ * Whether `entry`, one dismissal of the finding's kind on an item, still holds. `passwordChangedAt`
+ * is the item's password date: null for an item with none, and for every item that is not a login.
+ */
+function entryHolds(passwordChangedAt: number | null, kind: FindingKind, finding: FindingRef, entry: Dismissal | undefined): boolean {
   if (!entry) return false;
-  if (PASSWORD_KINDS.includes(kind) && login.passwordChangedAt !== null && !(entry.at >= login.passwordChangedAt)) {
+  if (PASSWORD_KINDS.includes(kind) && passwordChangedAt !== null && !(entry.at >= passwordChangedAt)) {
     return false;
   }
   if (kind === 'compromisedSite') return entry.context >= finding.context;
   if (kind === 'reused') return entry.context === finding.itemIds.join(',');
+  if (kind === 'expired' || kind === 'expiring') return entry.context === finding.context;
   return true;
 }
 
 /**
- * Whether the login dismisses the finding: its synced `healthIgnore` does, or this device's
+ * Whether an item dismisses the finding: its synced `healthIgnore` does, or this device's
  * `localIgnore` does. The two are not merged, so a newer entry that no longer holds never hides an
  * older one that does.
  */
-function dismissedBy(login: ReportLogin, kind: FindingKind, finding: { context: string; itemIds: string[] }): boolean {
+function dismissedBy(
+  item: { passwordChangedAt: number | null; healthIgnore: ReportLogin['healthIgnore']; localIgnore?: ReportLogin['healthIgnore'] },
+  kind: FindingKind,
+  finding: FindingRef,
+): boolean {
   return (
-    entryHolds(login, kind, finding, login.healthIgnore[kind]) ||
-    entryHolds(login, kind, finding, login.localIgnore?.[kind])
+    entryHolds(item.passwordChangedAt, kind, finding, item.healthIgnore[kind]) ||
+    entryHolds(item.passwordChangedAt, kind, finding, item.localIgnore?.[kind])
   );
 }
 
@@ -208,18 +264,75 @@ function compareFindings(a: Finding, b: Finding): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** What a pinned item weighs in the score, against 1 for another: a pinned item counts double. */
+const itemWeight = (pinned: boolean): number => (pinned ? 2 : 1);
+
+/** What one finding of each severity weighs in the score. */
+const SEVERITY_WEIGHT: Record<string, number> = { critical: 8, high: 4, medium: 2, info: 0 };
+
+/**
+ * The score (contract section 4, plan 18), or null when there is none yet (an input with no logins).
+ * `T` is the sum of the weights of the logins and dated items, `P` the sum over the kept findings of
+ * their severity weight times the weights of the items they name (an item that no longer exists
+ * counts 1), and the score is `floor((1005 * T + 2 * P) / (10 * T + 4 * P))`, in integers.
+ */
+export function reportScore(findings: readonly Finding[], logins: readonly ReportLogin[], dated: readonly ReportDated[]): number | null {
+  if (logins.length === 0) return null;
+  const loginWeight = new Map(logins.map((login) => [login.id, itemWeight(login.pinned)]));
+  const datedWeight = new Map(dated.map((item) => [item.id, itemWeight(item.pinned)]));
+  let total = 0;
+  for (const login of logins) total += itemWeight(login.pinned);
+  for (const item of dated) total += itemWeight(item.pinned);
+  let penalty = 0;
+  for (const finding of findings) {
+    const weight = SEVERITY_WEIGHT[finding.severity] ?? 0;
+    if (weight === 0) continue;
+    const weights = finding.kind === 'expired' || finding.kind === 'expiring' ? datedWeight : loginWeight;
+    let items = 0;
+    for (const id of finding.itemIds) items += weights.get(id) ?? 1;
+    penalty += weight * items;
+  }
+  return Math.floor((1005 * total + 2 * penalty) / (10 * total + 4 * penalty));
+}
+
 export async function report(input: ReportInput, deps: EngineDeps): Promise<ReportResult> {
+  const second = (deps.phase ?? 2) >= 2;
   const all: Finding[] = [];
   const byId = new Map(input.logins.map((login) => [login.id, login]));
+  const keyed = await keyedDigest();
+  const groups = new Map<string, string[]>();
+  const currentDigest = new Map<string, string>();
+  const historyOwners = new Map<string, Set<string>>();
+  const passkeyDomains = new Set(input.passkeys.flatMap((passkey) => passkey.domains));
 
   for (const login of input.logins) {
     const password = checkedPassword(login);
     if (password !== null) {
       const count = Object.hasOwn(input.pwned, password) ? (input.pwned[password] ?? 0) : 0;
       if (count > 0) all.push(make('exposed', [login.id], '', { count }));
+      const digest = await keyed(password);
+      const group = groups.get(digest);
+      if (group) group.push(login.id);
+      else groups.set(digest, [login.id]);
+      currentDigest.set(login.id, digest);
       const strength = deps.estimate(password, userInputsOf(login));
       if (strength.score < 3) {
         all.push(make('weak', [login.id], '', { score: strength.score, guessesLog10: strength.guessesLog10 }));
+      }
+      if (second) {
+        const days = oldDays(login, input.now);
+        if (input.settings.oldPasswordDays > 0 && days !== null && days >= input.settings.oldPasswordDays) {
+          all.push(make('old', [login.id], '', { days }));
+        }
+      }
+    }
+    if (second && !login.hiddenPassword) {
+      for (const previous of login.previousPasswords) {
+        if (previous === '') continue;
+        const digest = await keyed(previous);
+        const owners = historyOwners.get(digest);
+        if (owners) owners.add(login.id);
+        else historyOwners.set(digest, new Set([login.id]));
       }
     }
     const compromised = compromisedSites(login, input.data.breaches);
@@ -228,20 +341,55 @@ export async function report(input: ReportInput, deps: EngineDeps): Promise<Repo
     if (uris.length > 0) all.push(make('unsecured', [login.id], '', { uris }));
     const twoStep = noTwoStep(login, input);
     if (twoStep) all.push(twoStep);
+    if (second) {
+      const available = passkeyAvailable(login, input, passkeyDomains);
+      if (available !== undefined) all.push(make('passkeyAvailable', [login.id], '', { domain: available }));
+      const noPassword = !login.hiddenPassword && (login.password === null || login.password === '');
+      const noWebsite = !login.uris.some((entry) => entry.uri.trim() !== '');
+      if (noPassword || noWebsite) {
+        all.push(make('missingFields', [login.id], '', { password: noPassword, website: noWebsite }));
+      }
+    }
   }
 
-  for (const group of await groupByPassword(input.logins)) {
-    if (group.length >= 2) all.push(make('reused', group.map((login) => login.id), '', { size: group.length }));
+  for (const ids of groups.values()) {
+    if (ids.length >= 2) all.push(make('reused', ids, '', { size: ids.length }));
   }
+  if (second) {
+    for (const [id, digest] of currentDigest) {
+      const others = [...(historyOwners.get(digest) ?? [])].filter((owner) => owner !== id).sort();
+      if (others.length > 0) all.push(make('historyReused', [id], '', { with: others }));
+    }
+  }
+
+  const dated = second ? acceptedDated(input.expiring) : [];
+  for (const item of dated) {
+    const remaining = item.expiresAt - input.now;
+    const context = utcDateOf(item.expiresAt);
+    if (remaining < 0) {
+      all.push(make('expired', [item.id], context, { type: item.type }));
+    } else {
+      const days = Math.floor(remaining / DAY_MS);
+      if (days <= LEAD_DAYS[item.type]) all.push(make('expiring', [item.id], context, { type: item.type, days }));
+    }
+  }
+  const datedById = new Map(dated.map((item) => [item.id, item]));
 
   const dismissedIds: string[] = [];
   for (const finding of all) {
-    const members = finding.itemIds.map((id) => byId.get(id));
-    if (members.every((login) => login !== undefined && dismissedBy(login, finding.kind, finding))) {
-      dismissedIds.push(finding.id);
-    }
+    const isDated = finding.kind === 'expired' || finding.kind === 'expiring';
+    const dismissed = finding.itemIds.every((id) => {
+      if (isDated) {
+        const item = datedById.get(id);
+        return item !== undefined && dismissedBy({ ...item, passwordChangedAt: null }, finding.kind, finding);
+      }
+      const login = byId.get(id);
+      return login !== undefined && dismissedBy(login, finding.kind, finding);
+    });
+    if (dismissed) dismissedIds.push(finding.id);
   }
-  return finish(all, dismissedIds);
+  const result = finish(all, dismissedIds);
+  return second ? { ...result, score: reportScore(result.findings, input.logins, dated) } : result;
 }
 
 function finish(all: Finding[], dismissedIds: string[]): ReportResult {
