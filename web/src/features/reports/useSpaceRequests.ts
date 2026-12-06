@@ -8,13 +8,11 @@ import type { ChangePasswordRequestDto } from '@/api/spaceReports';
 import type { SpaceViewDto } from '@/api/spaces';
 import { decodeB64 } from '@/lib/b64url';
 import { spaceDeps } from '@/features/spaces/deps';
-import { openSpaceKeys } from '@/features/spaces/keys';
+import { canEditCollection, openSpaceKeys } from '@/features/spaces/keys';
 import { useVault } from '@/features/vault/hooks';
-import { spaceOf } from '@/features/vault/vault';
 import { spaceReportsApi } from './client';
 import { requestsByItemId } from './changePasswordRequests';
-import { epoch } from './mapper';
-import { clearByDate, spaceRequestsKey } from './spaceRequests';
+import { clearByDate, loginsForDateRule, spaceRequestsKey } from './spaceRequests';
 
 /** The requests already sent by the date rule in this browser, so a refusal is not asked again at every refresh. */
 const triedByDate = new Set<string>();
@@ -36,15 +34,16 @@ export function useSpaceRequests(space: string | null) {
   const byItem = useMemo(() => requestsByItemId(requests), [requests]);
 
   // The fallback: a request on a login of this space that this browser holds, whose password was changed
-  // after the request, is cleared (a DELETE a client missed).
+  // after the request, is cleared (a DELETE a client missed). Only logins of collections the person may
+  // edit are looked at: the server refuses a viewer's DELETE, and each refusal costs a write of the hour.
+  const access = useSpaceAccess(space);
+  const view = access.data?.view;
   const logins = useMemo(
     () =>
-      space === null
+      space === null || view === undefined
         ? []
-        : active
-            .filter((item) => item.kind === 'login' && spaceOf(item.owner) === space)
-            .map((item) => ({ id: item.id, passwordChangedAt: epoch(item.data?.['passwordChangedAt']) })),
-    [active, space],
+        : loginsForDateRule(active, space, (collection) => canEditCollection(view, view.groups, collection)),
+    [active, space, view],
   );
   useEffect(() => {
     if (space === null || query.data === undefined || query.data.length === 0 || logins.length === 0) return;
