@@ -115,6 +115,8 @@ struct Fx {
     mailbox: Mailbox,
     passkeys: FakePasskeys,
     settings: TwoStepSettings,
+    /// The server has no mailer: its notices are only logged.
+    no_mailer: bool,
 }
 
 impl Fx {
@@ -127,6 +129,7 @@ impl Fx {
                 email_enabled: true,
                 ..TwoStepSettings::default()
             },
+            no_mailer: false,
         }
     }
 
@@ -141,7 +144,11 @@ impl Fx {
             seal: self.world.seal.clone(),
             env: self.world.env.clone(),
             challenges: self.passkeys.clone(),
-            notices: Notices::with_outbox(Arc::new(self.mailbox.clone())),
+            notices: if self.no_mailer {
+                Notices::logging()
+            } else {
+                Notices::with_outbox(Arc::new(self.mailbox.clone()))
+            },
             settings: self.settings.clone(),
         }
     }
@@ -1006,11 +1013,28 @@ async fn a_reports_email_code_runs_out_is_refused_after_three_wrong_entries_and_
 #[tokio::test]
 async fn no_reports_email_code_is_sent_when_the_server_cannot_mail() {
     let mut fx = Fx::new();
-    fx.settings.email_enabled = false;
+    fx.no_mailer = true;
     let user = fx.user().await;
     assert_eq!(
         fx.steps().reports_email_request(&user).await,
         Err(ProtectedError::Disabled)
     );
     assert!(fx.mailbox.reports_codes().is_empty());
+}
+
+#[tokio::test]
+async fn a_reports_email_code_needs_a_mailer_and_not_the_emailed_code_method() {
+    let mut fx = Fx::new();
+    fx.settings.email_enabled = false;
+    let user = fx.user().await;
+    fx.steps()
+        .reports_email_request(&user)
+        .await
+        .expect("sent: the mailer works, the emailed-code method is not what it needs");
+    assert_eq!(fx.mailbox.reports_codes().len(), 1);
+    assert_eq!(
+        fx.steps().protected_request(&user).await,
+        Err(ProtectedError::Disabled),
+        "a protected action's code still follows the emailed-code method"
+    );
 }

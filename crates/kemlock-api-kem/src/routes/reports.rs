@@ -52,9 +52,11 @@ pub struct ReportsRuntime<R> {
     /// Where the proofs of an account's email are kept, and where the code that proves one waits.
     /// `SqlStore` is both.
     pub repo: R,
-    /// Sends the code that proves an email.
+    /// Sends the code that proves an email, and says whether this server can mail at all, asked
+    /// at each use.
     pub notices: Notices,
-    /// Whether this server can mail, and how long a code lives: the second steps' settings.
+    /// How long a code lives and how many wrong entries it survives: the second steps' settings.
+    /// Whether the emailed-code method is on doesn't matter here; the mailer's state does.
     pub two_step: TwoStepSettings,
     /// The admin's settings for the reports, read at each call.
     pub config: Arc<dyn ReportsConfig>,
@@ -210,6 +212,13 @@ fn proof_problem(error: ProtectedError) -> Problem {
 
 // ---- helpers ----
 
+/// Whether this server can mail at this moment, asked of the mailer itself each time. The proof of
+/// an account's email follows this and nothing else: it doesn't use the emailed-code method, so
+/// `KEMLOCK_EMAIL_2FA` doesn't switch it, and the admin console's warning asks the same mailer.
+fn mail_ready<R>(runtime: &ReportsRuntime<R>) -> bool {
+    runtime.notices.mails()
+}
+
 /// The key the stored proof's hash is made under: derived from a secret of the server.
 fn mac_key<S, P, K>(api: &Api<S, P, K>) -> [u8; 32]
 where
@@ -308,7 +317,7 @@ where
         breached_account: BreachedAccountConfig {
             enabled: settings.lookup_available(),
             vault_emails: settings.vault_emails,
-            proof_required: runtime.two_step.email_offered(),
+            proof_required: mail_ready(&runtime),
             proven: proven(&api, &runtime, &user).await?,
         },
         lists: ListsConfig {
@@ -348,7 +357,7 @@ where
     if !own && !settings.vault_emails {
         return Err(email_not_allowed());
     }
-    if own && runtime.two_step.email_offered() && !proven(&api, &runtime, &user).await? {
+    if own && mail_ready(&runtime) && !proven(&api, &runtime, &user).await? {
         return Err(proof_required());
     }
     // The account's day, then the server's minute; a try the server refuses is given back.

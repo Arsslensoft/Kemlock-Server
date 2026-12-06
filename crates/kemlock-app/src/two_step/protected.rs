@@ -32,18 +32,24 @@ pub(crate) const PURPOSE_REPORTS_EMAIL: &str = "reports-email-proof";
 struct CodeSlot {
     kind: ChallengeKind,
     purpose: &'static str,
+    /// Whether the code needs only a mailer that sends now. A protected action's code also needs
+    /// the emailed-code method to be offered (`KEMLOCK_EMAIL_2FA`); the code that proves an email
+    /// for a report doesn't use that method, so its switch doesn't apply to it.
+    mail_only: bool,
 }
 
 /// The code of a protected action (showing the recovery code, changing a second step).
 const PROTECTED_SLOT: CodeSlot = CodeSlot {
     kind: ChallengeKind::ProtectedAction,
     purpose: PURPOSE_PROTECTED,
+    mail_only: false,
 };
 
 /// The code that proves the account's email before it may be looked up in a breach database.
 const REPORTS_SLOT: CodeSlot = CodeSlot {
     kind: ChallengeKind::ReportsEmail,
     purpose: PURPOSE_REPORTS_EMAIL,
+    mail_only: true,
 };
 
 /// How long a person must wait before another code is sent.
@@ -128,7 +134,12 @@ where
     /// Makes and keeps a new code for `user` in `slot`, replacing any earlier code once 30 seconds
     /// have passed since it was sent, and returns it for the caller to mail.
     async fn code_issue(&self, slot: CodeSlot, user: UserId) -> Result<String, ProtectedError> {
-        if !self.email_on() {
+        let offered = if slot.mail_only {
+            self.notices.mails()
+        } else {
+            self.email_on()
+        };
+        if !offered {
             return Err(ProtectedError::Disabled);
         }
         let now = self.env.now();

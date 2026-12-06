@@ -25,7 +25,7 @@ use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use time::{Duration, OffsetDateTime};
 use utoipa::OpenApi;
@@ -41,11 +41,15 @@ const LOOKUP: &str = "/kem/v1/reports/breached-account";
 const START: &str = "/kem/v1/reports/email-proof/start";
 const FINISH: &str = "/kem/v1/reports/email-proof/finish";
 
-/// What was mailed.
+/// What was mailed, and whether the server's mailer is set up (it isn't until the rig says so).
 #[derive(Clone, Default)]
-struct Mailbox(Arc<Mutex<Vec<Notice>>>);
+struct Mailbox(Arc<Mutex<Vec<Notice>>>, Arc<AtomicBool>);
 
 impl Outbox for Mailbox {
+    fn sends_mail(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             self.0.lock().expect("the lock").push(notice);
@@ -206,9 +210,17 @@ struct Rig {
     calls: AtomicUsize,
 }
 
-/// The report routes beside the main router. `mail` says whether the server can send mail.
+/// The report routes beside the main router. `mail` says whether the server can send mail, and
+/// whether the emailed-code method (`KEMLOCK_EMAIL_2FA`) is on with it.
 fn rig(mail: bool) -> Rig {
+    rig_with(mail, mail)
+}
+
+/// [`rig`] with the mailer and the emailed-code method set apart: `mail` is whether the server can
+/// send mail now, `email_2fa` the `KEMLOCK_EMAIL_2FA` switch.
+fn rig_with(mail: bool, email_2fa: bool) -> Rig {
     let mailbox = Mailbox::default();
+    mailbox.1.store(mail, Ordering::Relaxed);
     let app = App::mailing(true, Arc::new(mailbox.clone()));
     let repos = Repos::default();
     let config = FakeConfig::default();
@@ -218,7 +230,7 @@ fn rig(mail: bool) -> Rig {
         repo: repos.clone(),
         notices: Notices::with_outbox(Arc::new(mailbox.clone())),
         two_step: TwoStepSettings {
-            email_enabled: mail,
+            email_enabled: email_2fa,
             ..TwoStepSettings::default()
         },
         config: Arc::new(config.clone()),
@@ -412,6 +424,38 @@ async fn without_mail_no_proof_is_asked_for() {
         .await
         .json();
     assert_eq!(config["breachedAccount"]["proofRequired"], false);
+}
+
+#[tokio::test]
+async fn the_proof_follows_the_mailer_and_not_the_emailed_code_switch() {
+    // SMTP set up, `KEMLOCK_EMAIL_2FA` off: the proof is asked for, and can be given.
+    let rig = rig_with(true, false);
+    rig.lookup_on();
+    let (device, session, _) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let config = rig.authed(&device, "GET", CONFIG, token, None).await.json();
+    assert_eq!(config["breachedAccount"]["proofRequired"], true);
+    let blocked = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(blocked.status, StatusCode::CONFLICT);
+    assert_eq!(blocked.problem(), "email-proof-required");
+    assert!(rig.lookup.calls().is_empty());
+    rig.prove(&device, token).await;
+    let own = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.json());
+
+    // No SMTP, `KEMLOCK_EMAIL_2FA` on: nothing could be mailed, so nothing is asked for.
+    let rig = rig_with(false, true);
+    rig.lookup_on();
+    let (device, session, _) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let config = rig.authed(&device, "GET", CONFIG, token, None).await.json();
+    assert_eq!(config["breachedAccount"]["proofRequired"], false);
+    let own = rig.look_up(&device, token, EMAIL).await;
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.json());
+    let start = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(start.status, StatusCode::CONFLICT);
+    assert_eq!(start.problem(), "no-mail");
+    assert!(rig.mailbox.proofs().is_empty());
 }
 
 #[tokio::test]
