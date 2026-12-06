@@ -64,6 +64,9 @@
   "reports.email.error.notAllowed": "This server only checks your account email.",
   "reports.email.error.proof": "Confirm your email first.",
   "reports.email.error.limit": "Too many checks for now. Try again later.",
+  "reports.email.error.wait": "Too many checks for now. Try again in {count, plural, one {# second} other {# seconds}}.",
+  "reports.email.error.waitMinutes": "Too many checks for now. Try again in {count, plural, one {# minute} other {# minutes}}.",
+  "reports.email.error.waitHours": "Too many checks for now. Try again in {count, plural, one {# hour} other {# hours}}.",
   "reports.email.error.generic": "The check failed. Try again later.",
   "reports.email.proof.title": "Confirm your email first",
   "reports.email.proof.body": "Before the first check, this server sends a code to {email}, so nobody can look up an address that is not theirs.",
@@ -72,5 +75,6 @@
   "reports.email.proof.code": "Code",
   "reports.email.proof.confirm": "Confirm",
   "reports.email.proof.noMail": "This server cannot send email, so it cannot confirm yours.",
-  "reports.email.proof.wrong": "That code is wrong or has expired."
+  "reports.email.proof.wrong": "That code is wrong or has expired.",
+  "reports.email.proof.error": "The code could not be checked. Try again later."
 }

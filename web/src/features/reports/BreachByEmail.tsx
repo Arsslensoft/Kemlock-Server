@@ -14,20 +14,43 @@ import { Notice } from '@/ui/Notice';
 
 type Http = Pick<ReportsApi, 'config' | 'breachedAccount' | 'startEmailProof' | 'finishEmailProof'>;
 
+/** A message and what goes into it. */
+interface Say {
+  id: MessageId;
+  values?: Record<string, number>;
+}
+
 interface Outcome {
   email: string;
   breaches?: AccountBreachDto[];
   /** The message to show instead of a list. */
-  error?: MessageId;
+  error?: Say;
 }
 
-/** The ids of the messages for a failed lookup. */
-function errorFor(error: unknown): { id: MessageId; proof: boolean } {
-  if (isApiError(error, 'breach-lookup-off')) return { id: 'reports.email.error.off', proof: false };
-  if (isApiError(error, 'email-not-allowed')) return { id: 'reports.email.error.notAllowed', proof: false };
-  if (isApiError(error, 'email-proof-required')) return { id: 'reports.email.error.proof', proof: true };
-  if (isApiError(error) && error.status === 429) return { id: 'reports.email.error.limit', proof: false };
-  return { id: 'reports.email.error.generic', proof: false };
+/** The message of a 429: when to try again, in the largest unit that fits, or just "later" when the server didn't say. */
+export function waitFor(error: { retryAfter: number | undefined }): Say {
+  const seconds = error.retryAfter;
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return { id: 'reports.email.error.limit' };
+  if (seconds < 120) return { id: 'reports.email.error.wait', values: { count: Math.ceil(seconds) } };
+  if (seconds < 7200) return { id: 'reports.email.error.waitMinutes', values: { count: Math.ceil(seconds / 60) } };
+  return { id: 'reports.email.error.waitHours', values: { count: Math.ceil(seconds / 3600) } };
+}
+
+/** The message for a failed lookup, and whether the email has to be proven first. */
+function errorFor(error: unknown): { say: Say; proof: boolean } {
+  if (isApiError(error, 'breach-lookup-off')) return { say: { id: 'reports.email.error.off' }, proof: false };
+  if (isApiError(error, 'email-not-allowed')) return { say: { id: 'reports.email.error.notAllowed' }, proof: false };
+  if (isApiError(error, 'email-proof-required')) return { say: { id: 'reports.email.error.proof' }, proof: true };
+  if (isApiError(error) && error.status === 429) return { say: waitFor(error), proof: false };
+  return { say: { id: 'reports.email.error.generic' }, proof: false };
+}
+
+/** What a failed code or mail says: the wait on a 429, "no mail" without a mailer, "wrong" only for a code that is. */
+function proofErrorFor(error: unknown, finishing: boolean): Say {
+  if (isApiError(error, 'no-mail')) return { id: 'reports.email.proof.noMail' };
+  if (isApiError(error) && error.status === 429) return waitFor(error);
+  if (finishing && isApiError(error) && error.status === 400) return { id: 'reports.email.proof.wrong' };
+  return { id: finishing ? 'reports.email.proof.error' : 'reports.email.error.generic' };
 }
 
 export function BreachByEmail({
@@ -48,7 +71,7 @@ export function BreachByEmail({
   const [needProof, setNeedProof] = useState(false);
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
-  const [proofError, setProofError] = useState<MessageId>();
+  const [proofError, setProofError] = useState<Say>();
 
   const settings = config.data?.breachedAccount;
   const mayCheckVault = settings?.vaultEmails === true;
@@ -68,7 +91,7 @@ export function BreachByEmail({
           found.push({ email, breaches: (await api.breachedAccount(email)).breaches });
         } catch (error) {
           const failed = errorFor(error);
-          found.push({ email, error: failed.id });
+          found.push({ email, error: failed.say });
           proof ||= failed.proof;
           if (isApiError(error) && (error.status === 429 || error.slug === 'breach-lookup-off')) break;
         }
@@ -87,7 +110,7 @@ export function BreachByEmail({
       setSent(true);
       setProofError(undefined);
     },
-    onError: (error) => setProofError(isApiError(error, 'no-mail') ? 'reports.email.proof.noMail' : 'reports.email.error.generic'),
+    onError: (error) => setProofError(proofErrorFor(error, false)),
   });
   const finish = useMutation({
     mutationFn: () => api.finishEmailProof(code.trim()),
@@ -98,7 +121,7 @@ export function BreachByEmail({
       setProofError(undefined);
       await client.invalidateQueries({ queryKey: ['reports', 'config'] });
     },
-    onError: () => setProofError('reports.email.proof.wrong'),
+    onError: (error) => setProofError(proofErrorFor(error, true)),
   });
 
   return (
@@ -177,7 +200,7 @@ export function BreachByEmail({
               ) : null}
               {proofError ? (
                 <p className="field-error" role="alert">
-                  {t(proofError)}
+                  {t(proofError.id, proofError.values)}
                 </p>
               ) : null}
             </Notice>
@@ -194,7 +217,7 @@ export function BreachByEmail({
               <div key={outcome.email} className="stack">
                 {outcome.error ? (
                   <p className="warn-line">
-                    {outcome.email}: {t(outcome.error)}
+                    {outcome.email}: {t(outcome.error.id, outcome.error.values)}
                   </p>
                 ) : outcome.breaches && outcome.breaches.length > 0 ? (
                   <>

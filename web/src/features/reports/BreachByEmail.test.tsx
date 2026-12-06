@@ -5,7 +5,7 @@ import { type Mock, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import type { AccountBreachDto, ReportsConfigDto } from '@/api/reports';
 import { renderWithIntl } from '@/test/render';
-import { BreachByEmail } from './BreachByEmail';
+import { BreachByEmail, waitFor } from './BreachByEmail';
 
 const breach = { name: 'Alpha', title: 'Alpha Site', domain: 'alpha.example', breachDate: '2021-03-04', dataClasses: ['Emails', 'Passwords'], isVerified: true };
 
@@ -85,5 +85,48 @@ describe('BreachByEmail', () => {
     await user.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByText(/Too many checks for now/)).toBeInTheDocument();
     expect(http.breachedAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when to try again after a 429 that gave a wait', async () => {
+    const limited = new ApiError(429, { type: 'urn:kemlock:problem:rate-limited', title: 'Slow down', status: 429, retryAfter: 90 });
+    const { user } = setup(config(), { breachedAccount: vi.fn(async () => { throw limited; }) });
+    await user.click(await screen.findByRole('button', { name: 'Check' }));
+    expect(await screen.findByText(/Try again in 90 seconds/)).toBeInTheDocument();
+  });
+
+  it('counts a long wait in minutes and hours', () => {
+    expect(waitFor({ retryAfter: 1 }).id).toBe('reports.email.error.wait');
+    expect(waitFor({ retryAfter: 600 })).toEqual({ id: 'reports.email.error.waitMinutes', values: { count: 10 } });
+    expect(waitFor({ retryAfter: 86_400 })).toEqual({ id: 'reports.email.error.waitHours', values: { count: 24 } });
+    expect(waitFor({ retryAfter: undefined }).id).toBe('reports.email.error.limit');
+  });
+
+  describe('the code', () => {
+    async function enter(finishing: Error) {
+      const { user } = setup(config({ proofRequired: true, proven: false }), {
+        finishEmailProof: vi.fn(async () => {
+          throw finishing;
+        }),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Send the code' }));
+      await user.type(await screen.findByLabelText('Code'), '123456');
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    }
+
+    it('is "wrong" only for a code the server refused as wrong', async () => {
+      await enter(new ApiError(400, { type: 'urn:kemlock:problem:invalid-request', title: 'Invalid', status: 400 }));
+      expect(await screen.findByText('That code is wrong or has expired.')).toBeInTheDocument();
+    });
+
+    it('says when to try again after a 429', async () => {
+      await enter(new ApiError(429, { type: 'urn:kemlock:problem:rate-limited', title: 'Slow down', status: 429, retryAfter: 30 }));
+      expect(await screen.findByText(/Try again in 30 seconds/)).toBeInTheDocument();
+    });
+
+    it('is a plain failure for a server error', async () => {
+      await enter(new ApiError(500, undefined, 'boom'));
+      expect(await screen.findByText('The code could not be checked. Try again later.')).toBeInTheDocument();
+      expect(screen.queryByText('That code is wrong or has expired.')).not.toBeInTheDocument();
+    });
   });
 });
