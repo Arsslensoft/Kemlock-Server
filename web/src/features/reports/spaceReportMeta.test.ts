@@ -5,7 +5,6 @@ import {
   emptyMeta,
   isCritical,
   makeMeta,
-  metaToJson,
   metaToText,
   normalizeCriticalSites,
   parseMeta,
@@ -26,12 +25,18 @@ describe('the critical sites list', () => {
   });
 
   it('is an empty meta at time 0 with no site', () => {
-    expect(emptyMeta()).toEqual({ criticalSites: [], changedAt: 0, extra: {} });
+    expect(emptyMeta()).toEqual({ criticalSites: [], changedAt: 0, extra: [] });
   });
 
   it('writes the label, the list, the time and then the unknown keys, in that order, compact', () => {
-    const meta = makeMeta({ criticalSites: ['b.example', 'a.example'], changedAt: 12, extra: { z: 1, nested: { k: [1, 2] } } });
-    expect(Object.keys(metaToJson(meta))).toEqual(['format', 'criticalSites', 'changedAt', 'z', 'nested']);
+    const meta = makeMeta({
+      criticalSites: ['b.example', 'a.example'],
+      changedAt: 12,
+      extra: [
+        ['z', '1'],
+        ['nested', '{"k":[1,2]}'],
+      ],
+    });
     expect(metaToText(meta)).toBe(
       `{"format":"${SPACE_REPORT_FORMAT}","criticalSites":["a.example","b.example"],"changedAt":12,"z":1,"nested":{"k":[1,2]}}`,
     );
@@ -42,11 +47,44 @@ describe('the critical sites list', () => {
     expect(metaToText(parseMeta(text))).toBe(text);
   });
 
-  it('does not let a key named __proto__ change a prototype', () => {
-    const meta = parseMeta(`{"format":"${SPACE_REPORT_FORMAT}","__proto__":{"polluted":true}}`);
-    expect(Object.getPrototypeOf(meta.extra)).toBe(Object.prototype);
+  it('keeps them in the order they were read, even a key that is a whole number, which an object would put first', () => {
+    const text = `{"format":"${SPACE_REPORT_FORMAT}","criticalSites":[],"changedAt":0,"b":1,"1":2,"a":3,"0":4}`;
+    const meta = parseMeta(text);
+    expect(meta.extra.map(([key]) => key)).toEqual(['b', '1', 'a', '0']);
+    expect(metaToText(meta)).toBe(text);
+  });
+
+  it('keeps a number past 2^53, and one with a fraction or an exponent, as written', () => {
+    const text = `{"format":"${SPACE_REPORT_FORMAT}","criticalSites":[],"changedAt":0,"big":12345678901234567890,"neg":-9007199254740993,"f":1.50,"e":1E+2,"nest":[18446744073709551615,{"k":0.1000000000000000055511151231257827}]}`;
+    expect(metaToText(parseMeta(text))).toBe(text);
+  });
+
+  it('writes the values it did not read as it read them, with the space between tokens left out', () => {
+    const text = `{ "format" : "${SPACE_REPORT_FORMAT}",\n "criticalSites" : [ "a.example" ], "changedAt":5,\n "later" : { "a b" : [ 1 , "x y" , null ] },"s":"a \\" } ] , { b" }`;
+    const meta = parseMeta(text);
+    expect(meta.extra).toEqual([
+      ['later', '{"a b":[1,"x y",null]}'],
+      ['s', '"a \\" } ] , { b"'],
+    ]);
+    expect(metaToText(meta)).toBe(
+      `{"format":"${SPACE_REPORT_FORMAT}","criticalSites":["a.example"],"changedAt":5,"later":{"a b":[1,"x y",null]},"s":"a \\" } ] , { b"}`,
+    );
+  });
+
+  it('keeps a key written twice in its first place with its last value', () => {
+    const meta = parseMeta(`{"format":"${SPACE_REPORT_FORMAT}","x":1,"y":2,"x":3}`);
+    expect(meta.extra).toEqual([
+      ['x', '3'],
+      ['y', '2'],
+    ]);
+  });
+
+  it('does not let a key named __proto__ change a prototype, and keeps it as a key', () => {
+    const text = `{"format":"${SPACE_REPORT_FORMAT}","criticalSites":[],"changedAt":0,"__proto__":{"polluted":true}}`;
+    const meta = parseMeta(text);
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
-    expect(Object.keys(meta.extra)).toEqual(['__proto__']);
+    expect(meta.extra).toEqual([['__proto__', '{"polluted":true}']]);
+    expect(metaToText(meta)).toBe(text);
   });
 });
 
@@ -76,13 +114,13 @@ describe('reading', () => {
 });
 
 describe('marking', () => {
-  const base = makeMeta({ criticalSites: ['bank.example'], changedAt: 100, extra: { keep: 1 } });
+  const base = makeMeta({ criticalSites: ['bank.example'], changedAt: 100, extra: [['keep', '1']] });
 
   it('adds a site and stamps the change', () => {
     const next = withSite(base, ' Mail.Example', 200);
     expect(next.criticalSites).toEqual(['bank.example', 'mail.example']);
     expect(next.changedAt).toBe(200);
-    expect(next.extra).toEqual({ keep: 1 });
+    expect(next.extra).toEqual([['keep', '1']]);
   });
 
   it('changes nothing, not even the time, for a site that is marked or empty', () => {
@@ -103,8 +141,8 @@ describe('marking', () => {
   });
 
   it('says two metas hold the same data, and a changed time is not the same', () => {
-    expect(sameMeta(base, makeMeta({ criticalSites: ['bank.example'], changedAt: 100, extra: { keep: 1 } }))).toBe(true);
-    expect(sameMeta(base, makeMeta({ criticalSites: ['bank.example'], changedAt: 101, extra: { keep: 1 } }))).toBe(false);
+    expect(sameMeta(base, makeMeta({ criticalSites: ['bank.example'], changedAt: 100, extra: [['keep', '1']] }))).toBe(true);
+    expect(sameMeta(base, makeMeta({ criticalSites: ['bank.example'], changedAt: 101, extra: [['keep', '1']] }))).toBe(false);
   });
 
   it('does not change the meta it was given', () => {
