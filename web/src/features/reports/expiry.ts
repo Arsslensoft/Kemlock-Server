@@ -105,13 +105,24 @@ export function identityExpiry(data: ItemData | null | undefined): DatedExpiry |
   return best;
 }
 
+/** An ISO 8601 date and time that says its zone: `Z` or an offset such as `+02:00`. */
+const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** The epoch ms of a zoned ISO 8601 text; null for a text with no zone (it would be read in local time) or none at all. */
+function instantOf(text: string): number | null {
+  if (!ZONED.test(text)) return null;
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? at : null;
+}
+
 /**
  * The expiry of a key item, or null when it has none.
  *
  * A key is stored under one of four server kinds: `pgp-key`, `ssh-key`, `certificate` (a `signing`
  * key that holds a certificate's PEM) and `key`, where core's `km_kinds.dart` puts every other key. Core reads a PGP key's expiry from its key material;
  * the web doesn't parse that, and reads what its 60-day PGP check always has: the `expiresAt` (or
- * `expires`) date a body carries. A date-only value is valid through the end of that UTC day. Every
+ * `expires`) date a body carries. A date-only value is valid through the end of that UTC day; a date
+ * and time must say its zone (`Z` or an offset), else it is no expiry rather than a local-time guess. Every
  * other key, a certificate included, is dated by its `expiresOn` (section 11), a UTC date; a value
  * that is not a `yyyy-mm-dd` string is no expiry.
  */
@@ -119,9 +130,8 @@ export function keyExpiry(kind: string, data: ItemData | null | undefined): Date
   if (kind === 'pgp-key') {
     const raw = data?.['expiresAt'] ?? data?.['expires'];
     if (typeof raw !== 'string') return null;
-    const day = expiresAtOfDate(raw);
-    const at = day ?? Date.parse(raw);
-    return Number.isFinite(at) ? { type: 'pgpKey', expiresAt: at } : null;
+    const at = expiresAtOfDate(raw) ?? instantOf(raw);
+    return at !== null ? { type: 'pgpKey', expiresAt: at } : null;
   }
   if (kind === 'ssh-key' || kind === 'key' || kind === 'certificate') {
     const at = expiresAtOfDate(data?.['expiresOn']);

@@ -123,6 +123,15 @@ describe('keyExpiry', () => {
     expect(keyExpiry('pgp-key', { expiresAt: '2027-01-05' })).toEqual({ type: 'pgpKey', expiresAt: endOf(2027, 1, 5) });
   });
 
+  it('reads a date and time with an offset, and refuses one that names no zone', () => {
+    expect(keyExpiry('pgp-key', { expiresAt: '2027-01-05T10:00:00+02:00' })).toEqual({ type: 'pgpKey', expiresAt: Date.UTC(2027, 0, 5, 8) });
+    expect(keyExpiry('pgp-key', { expiresAt: '2027-01-05T10:00Z' })).toEqual({ type: 'pgpKey', expiresAt: Date.UTC(2027, 0, 5, 10) });
+    expect(keyExpiry('pgp-key', { expiresAt: '2027-01-05T10:00:00' })).toBeNull();
+    expect(keyExpiry('pgp-key', { expiresAt: '2027-01-05 10:00:00' })).toBeNull();
+    expect(keyExpiry('pgp-key', { expiresAt: 'Jan 5, 2027' })).toBeNull();
+    expect(keyExpiry('pgp-key', { expiresAt: '2027-13-45T10:00:00Z' })).toBeNull();
+  });
+
   it('has no expiry for a PGP key whose date can not be read, and ignores expiresOn on it', () => {
     expect(keyExpiry('pgp-key', { expiresAt: 'never' })).toBeNull();
     expect(keyExpiry('pgp-key', { expiresAt: 1798761599 })).toBeNull();
