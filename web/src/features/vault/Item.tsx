@@ -14,6 +14,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Icon } from '@/ui/Icon';
 import { LockBadge } from '@/ui/LockBadge';
 import { Notice } from '@/ui/Notice';
+import { isHomeOnly } from '@/api/spaceReports';
 import { canManageCollection } from '@/features/reports/spaceAccess';
 import { useAskChangePassword, useSpaceAccess, useSpaceRequests } from '@/features/reports/useSpaceRequests';
 import '@/styles/item.css';
@@ -76,6 +77,8 @@ export default function Item() {
   const access = useSpaceAccess(item?.kind === 'login' ? space : null);
   const ask = useAskChangePassword(space);
   const request = item ? requests.byItem.get(item.id.toLowerCase()) : undefined;
+  // On a replica of a replicated space the requests are kept at the home server: nothing to read or ask.
+  const homeOnly = requests.homeOnly === true || (ask.isError && isHomeOnly(ask.error));
   const managed = space !== null && access.data !== undefined && canManageCollection(access.data.view, access.data.view.groups, item?.collectionId);
   const download = useCallback((file: AttachedFile) => downloadFile(itemFiles, itemId, file), [itemId]);
 
@@ -203,7 +206,7 @@ export default function Item() {
               move: canChange,
               // A person who may only read an item can copy it; an item in the Trash is restored first.
               copy: !trashed && canCopy(item) && isEditable(item.kind),
-              ask: login !== undefined && managed && !trashed && request === undefined,
+              ask: login !== undefined && managed && !trashed && request === undefined && !homeOnly,
               trash: canChange,
             }}
             onAction={onAction}
@@ -223,7 +226,12 @@ export default function Item() {
           <p>{t('reports.ask.banner.since', { date: new Date(request.requestedAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) })}</p>
         </Notice>
       ) : null}
-      {ask.isError ? (
+      {homeOnly && login !== undefined && managed && !trashed ? (
+        <Notice>
+          <p>{t('reports.space.homeOnly')}</p>
+        </Notice>
+      ) : null}
+      {ask.isError && !homeOnly ? (
         <Notice tone="error" live>
           <p>{t('reports.ask.failed')}</p>
         </Notice>

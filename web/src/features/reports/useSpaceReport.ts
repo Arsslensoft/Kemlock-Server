@@ -14,7 +14,7 @@ import { spaceDeps } from '@/features/spaces/deps';
 import { openSpaceKeys } from '@/features/spaces/keys';
 import { useVault } from '@/features/vault/hooks';
 import { type VaultItem, spaceOf } from '@/features/vault/vault';
-import type { ChangePasswordRequestDto } from '@/api/spaceReports';
+import { type ChangePasswordRequestDto, isHomeOnly } from '@/api/spaceReports';
 import { spaceReportsApi } from './client';
 import { loadBundled } from './data';
 import { report } from './engine';
@@ -30,7 +30,10 @@ import { useReportSettings } from './useReportSettings';
 import { useAskChangePassword, useSpaceAccess, useSpaceRequests } from './useSpaceRequests';
 
 /** How marking a site ended, for the page to say. */
-export type MarkOutcome = SpaceReportMetaOutcome['kind'] | 'failed' | 'forbidden';
+export type MarkOutcome = SpaceReportMetaOutcome['kind'] | 'failed' | 'forbidden' | 'home-only';
+
+/** How asking the editors of an item to change its password ended. */
+export type AskOutcome = 'asked' | 'home-only' | 'failed';
 
 export interface SpaceReportPage {
   isLoading: boolean;
@@ -50,10 +53,12 @@ export interface SpaceReportPage {
   criticalSites: readonly string[];
   /** The critical sites could not be read, so the report is shown without them. */
   metaFailed: boolean;
+  /** The space is replicated and this server is a replica: its report data and requests are kept at the home server. */
+  homeOnly: boolean;
   /** The open change-password requests by lower-case item id. */
   requests: ReadonlyMap<string, ChangePasswordRequestDto>;
   mark: (domain: string, critical: boolean) => Promise<MarkOutcome>;
-  ask: (itemId: string) => Promise<boolean>;
+  ask: (itemId: string) => Promise<AskOutcome>;
 }
 
 const storeDeps: SpaceReportStoreDeps = {
@@ -87,6 +92,7 @@ export function useSpaceReport(space: string): SpaceReportPage {
     staleTime: 30_000,
     retry: false,
   });
+  const homeOnly = (meta.isError && isHomeOnly(meta.error)) || requests.homeOnly;
   const critical = meta.data?.meta.criticalSites ?? NO_SITES;
 
   // The items of this space the person manages, and those whose password their grants hide.
@@ -153,6 +159,7 @@ export function useSpaceReport(space: string): SpaceReportPage {
         }
         return outcome.kind;
       } catch (error) {
+        if (isHomeOnly(error)) return 'home-only';
         return typeof error === 'object' && error !== null && 'status' in error && (error as { status: unknown }).status === 403 ? 'forbidden' : 'failed';
       }
     },
@@ -160,12 +167,12 @@ export function useSpaceReport(space: string): SpaceReportPage {
   );
   const { mutateAsync: askAsync } = asking;
   const ask = useCallback(
-    async (itemId: string) => {
+    async (itemId: string): Promise<AskOutcome> => {
       try {
         await askAsync(itemId);
-        return true;
-      } catch {
-        return false;
+        return 'asked';
+      } catch (error) {
+        return isHomeOnly(error) ? 'home-only' : 'failed';
       }
     },
     [askAsync],
@@ -180,7 +187,8 @@ export function useSpaceReport(space: string): SpaceReportPage {
     items,
     canMark: view !== undefined && isSpaceAdmin(view),
     criticalSites: critical,
-    metaFailed: meta.isError,
+    metaFailed: meta.isError && !homeOnly,
+    homeOnly,
     requests: requests.byItem,
     mark,
     ask,

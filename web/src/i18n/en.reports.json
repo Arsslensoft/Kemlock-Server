@@ -145,5 +145,6 @@
   "reports.ask.banner.title": "A manager asked for a new password",
   "reports.ask.banner.body": "The managers of this space asked the editors of this item to change its password. The request goes away when the password is changed.",
   "reports.ask.banner.since": "Asked on {date}.",
-  "reports.ask.menu": "Ask editors to change the password"
+  "reports.ask.menu": "Ask editors to change the password",
+  "reports.space.homeOnly": "This space's report data is kept on its home server, so its critical sites and the requests to change a password are not available here."
 }

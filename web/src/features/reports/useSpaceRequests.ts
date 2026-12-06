@@ -4,7 +4,7 @@
 // none.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
-import type { ChangePasswordRequestDto } from '@/api/spaceReports';
+import { type ChangePasswordRequestDto, isHomeOnly } from '@/api/spaceReports';
 import type { SpaceViewDto } from '@/api/spaces';
 import { decodeB64 } from '@/lib/b64url';
 import { spaceDeps } from '@/features/spaces/deps';
@@ -27,10 +27,12 @@ export function useSpaceRequests(space: string | null) {
     enabled: space !== null,
     queryFn: () => spaceReportsApi.requests(space ?? ''),
     staleTime: 15_000,
-    refetchInterval: 30_000,
+    // A replica never answers: the requests are kept at the home, so there is nothing to poll for.
+    refetchInterval: (current) => (isHomeOnly(current.state.error) ? false : 30_000),
     retry: false,
   });
   const requests = query.data ?? NO_REQUESTS;
+  const homeOnly = query.isError && isHomeOnly(query.error);
   const byItem = useMemo(() => requestsByItemId(requests), [requests]);
 
   // The fallback: a request on a login of this space that this browser holds, whose password was changed
@@ -52,7 +54,7 @@ export function useSpaceRequests(space: string | null) {
     });
   }, [client, logins, query.data, space]);
 
-  return { requests, byItem, isLoading: query.isPending && space !== null };
+  return { requests, byItem, isLoading: query.isPending && space !== null, homeOnly };
 }
 
 /** Asks the editors of an item of `space` to change its password. */

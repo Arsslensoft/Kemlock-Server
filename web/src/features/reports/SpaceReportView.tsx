@@ -41,6 +41,7 @@ const SEVERITY_LABEL: Record<Severity, MessageId> = {
 };
 
 const MARK_FAILED: Partial<Record<MarkOutcome, MessageId>> = {
+  'home-only': 'reports.space.homeOnly',
   'keys-moved': 'reports.space.mark.keysMoved',
   'keys-pending': 'reports.space.mark.keysPending',
   contended: 'reports.space.mark.contended',
@@ -96,7 +97,13 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
   };
   const mark = (domain: string, critical: boolean) =>
     run(async () => MARK_FAILED[await page.mark(domain, critical)]);
-  const ask = (itemId: string) => run(async () => ((await page.ask(itemId)) ? undefined : 'reports.ask.failed'));
+  const ask = (itemId: string) =>
+    run(async () => {
+      const outcome = await page.ask(itemId);
+      return outcome === 'asked' ? undefined : outcome === 'home-only' ? 'reports.space.homeOnly' : 'reports.ask.failed';
+    });
+  // On a replica the stars and the asks are the home server's, so they are not offered.
+  const canMark = page.canMark && !page.homeOnly;
   const asked = (requestedAt: number) => new Date(requestedAt * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
   const sites = page.report?.bySite ?? [];
@@ -113,6 +120,11 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
       </div>
       <div className="actions">{back}</div>
 
+      {page.homeOnly ? (
+        <Notice>
+          <p>{t('reports.space.homeOnly')}</p>
+        </Notice>
+      ) : null}
       {page.metaFailed ? (
         <Notice tone="warn" live>
           <p>{t('reports.space.metaFailed')}</p>
@@ -128,7 +140,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
           <p>{t(notice)}</p>
         </Notice>
       ) : null}
-      {page.canMark ? null : (
+      {page.canMark || page.homeOnly ? null : (
         <Notice>
           <p>{t('reports.space.markAdminsOnly')}</p>
         </Notice>
@@ -155,7 +167,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
                   <span className="hint">
                     {t('reports.space.counts', { findings: site.findings.length, items: site.itemIds.length })}
                   </span>
-                  {site.domain !== NO_SITE && page.canMark ? (
+                  {site.domain !== NO_SITE && canMark ? (
                     <Button
                       size="small"
                       aria-pressed={site.critical}
@@ -191,6 +203,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
                       ) : null}
                       {askable.map((id) => {
                         const request = page.requests.get(id.toLowerCase());
+                        if (page.homeOnly) return null;
                         return request ? (
                           <span className="tag" key={id}>
                             {t('reports.ask.requestedOn', { date: asked(request.requestedAt) })}
@@ -223,7 +236,7 @@ export function SpaceReportView({ page, spaceId }: { page: SpaceReportPage; spac
             {quiet.map((domain) => (
               <div className="row" key={domain}>
                 <div className="grow">{domain}</div>
-                {page.canMark ? (
+                {canMark ? (
                   <Button
                     size="small"
                     aria-pressed

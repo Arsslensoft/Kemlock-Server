@@ -43,6 +43,14 @@ export type PutReportMetaResult =
   /** The space waits for new keys (423); nothing is written until they are replaced. */
   | { kind: 'keys-pending' };
 
+/**
+ * A replica of a replicated space answers the report routes with `409 home-only`: the report data and the
+ * requests are kept at the space's home server, and the writes are the home's.
+ */
+export function isHomeOnly(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.slug === 'home-only';
+}
+
 type Http = Pick<Api, 'request' | 'send'>;
 
 const base = (space: string) => `/kem/v1/spaces/${space}`;
