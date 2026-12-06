@@ -49,6 +49,7 @@ pub(crate) mod signed_manifests;
 pub(crate) mod signed_writes;
 pub(crate) mod space_chain;
 pub(crate) mod space_recovery;
+pub(crate) mod space_report_meta;
 pub(crate) mod space_tables;
 pub(crate) mod sso;
 pub(crate) mod step_up_attempts;

@@ -38,6 +38,7 @@ mod second_step_attempts;
 mod sends;
 mod space_chain;
 mod space_recovery;
+mod space_report_meta;
 pub(crate) use space_chain::ChainStates;
 mod spaces;
 mod sso;

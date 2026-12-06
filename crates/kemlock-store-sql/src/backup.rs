@@ -23,8 +23,8 @@
 //! - **Sealed to a key the server never holds** (the owner's, a device's, a contact's or a
 //!   passkey's PRF output): `users.sealed_private_keys`, `device_key_copies.wrapped_key`,
 //!   `auth_requests.sealed_key`, `emergency_access.sealed_key`, `members.sealed_space_key`,
-//!   `collection_keys.sealed`, `space_recovery_boxes.sealed`, `sends.sealed_key` and
-//!   `passkeys.prf_wrapped_key`.
+//!   `collection_keys.sealed`, `space_recovery_boxes.sealed`, `space_report_meta.sealed`,
+//!   `sends.sealed_key` and `passkeys.prf_wrapped_key`.
 //! - **Hashes**: `refresh_tokens`, `admin_invites.token_hash`, `email_changes.token_hash`,
 //!   `email_confirmations.token_hash`, `report_email_proofs.email_mac` (a keyed hash)
 //!   and `sends.password_hash`.
@@ -37,6 +37,7 @@ use crate::migration::Migrator;
 use crate::store::SqlStore;
 use crate::tables::space_chain;
 use crate::tables::space_recovery;
+use crate::tables::space_report_meta;
 use crate::tables::space_tables;
 use crate::tables::sso;
 use crate::tables::{
@@ -260,6 +261,7 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         space_chain::held::Entity,
         space_recovery::Entity,
         change_password_requests::Entity,
+        space_report_meta::Entity,
     )
     .into_iter()
     .collect()
