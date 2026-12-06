@@ -278,6 +278,37 @@ mod tests {
     }
 
     #[test]
+    fn a_change_password_request_is_a_home_only_write() {
+        let id = uuid::Uuid::new_v4();
+        let item = uuid::Uuid::new_v4();
+        let space = Some(HomeTarget::Space(SpaceId(id)));
+        let path = format!("/kem/v1/spaces/{id}/items/{item}/change-password-request");
+        assert_eq!(home_only_target(&Method::POST, &path), space);
+        assert_eq!(home_only_target(&Method::DELETE, &path), space);
+        assert_eq!(home_only_target(&Method::GET, &path), None, "a read is made anywhere");
+        assert_eq!(
+            home_only_target(
+                &Method::GET,
+                &format!("/kem/v1/spaces/{id}/change-password-requests")
+            ),
+            None
+        );
+        // An id that can't be read is refused, not passed.
+        assert_eq!(
+            home_only_target(
+                &Method::POST,
+                &format!("/kem/v1/spaces/nope/items/{item}/change-password-request")
+            ),
+            Some(HomeTarget::Malformed)
+        );
+        // Other things under an item are not fenced.
+        assert_eq!(
+            home_only_target(&Method::POST, &format!("/kem/v1/spaces/{id}/items/{item}/x")),
+            None
+        );
+    }
+
+    #[test]
     fn the_admin_owner_route_is_fenced_too() {
         let id = uuid::Uuid::new_v4();
         let space = Some(HomeTarget::Space(SpaceId(id)));
