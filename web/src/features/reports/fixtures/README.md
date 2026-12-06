@@ -15,5 +15,9 @@ constants in `strength/estimator.test.ts`, `data.test.ts` and `vectors.test.ts`.
 | `vectors/phase2/*.json` | `test/vectors/reports/phase2/*.json` |
 
 The copies must equal core's files byte for byte at the pinned commit: `sha256sum` of a file in core
-and here gives the same line. `vectors.test.ts` runs every case of `vectors/phase1/` and `vectors/phase2/`, with the `phase` of each
-file's header, and again with the logins and dated items in reverse order, as core's runner does.
+and here gives the same line. `vectors.test.ts` reads the `format` of each file in `vectors/phase1/` and `vectors/phase2/` first (contract section 1) and runs
+the three it knows:
+- `kemlock-report-vectors` (engine): every case with the `phase` of the file's header, and again with the logins and dated items in
+  reverse order, as core's runner does, except in a file that says `"orderSensitive": true` (`phase2/dated_duplicates.json`);
+- `kemlock-report-link-vectors` (`phase2/links.json`): `publicHostname`, `changePasswordUrl` and `siteUrl` of `links.ts`;
+- `kemlock-report-builder-vectors` (`phase2/dated_builder.json`): `expiresAtOfDate`, `cardExpiresAt` and `identityExpiry` of `expiry.ts`.
