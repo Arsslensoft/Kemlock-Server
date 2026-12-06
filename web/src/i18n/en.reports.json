@@ -75,6 +75,8 @@
   "reports.old.d730": "After 2 years",
   "reports.old.off": "Off",
   "reports.old.days": "After {count, plural, one {# day} other {# days}}",
+  "reports.newHits": "{count, plural, one {# login appears} other {# logins appear}} in a new breach.",
+  "reports.newHits.dismiss": "Got it",
   "reports.sources.title": "Where the data comes from",
   "reports.sources.bundled": "The lists that came with this web vault, from {date}.",
   "reports.sources.server": "The lists this server fetched, from {date}.",

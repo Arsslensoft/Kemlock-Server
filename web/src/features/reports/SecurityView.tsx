@@ -224,6 +224,17 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
         ))}
       </div>
 
+      {security.newHits > 0 ? (
+        <Notice tone="warn" live>
+          <p>{t('reports.newHits', { count: security.newHits })}</p>
+          <div className="actions">
+            <Button size="small" onPress={security.dismissNewHits}>
+              {t('reports.newHits.dismiss')}
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+
       {security.leakCheck && security.confirmation === undefined ? (
         <Notice>
           <p>

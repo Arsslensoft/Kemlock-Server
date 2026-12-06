@@ -26,13 +26,14 @@ import {
 } from './leakConfirmation';
 import { addLocalDismissal, readLocalDismissals, removeLocalDismissal } from './localDismissals';
 import { buildInput } from './mapper';
+import { planHits, readHitIds, writeHitIds } from './listHits';
 import { loadEstimator } from './strength';
-import type { Dismissal, Finding, FindingKind, ReportResult } from './types';
+import type { Dismissal, Finding, FindingKind, ReportInput, ReportResult } from './types';
 import { useReportSettings } from './useReportSettings';
 
 /** The old per-browser "dealt with" list of the Health page. */
 const oldDealtWith = createDismissedStore(browserStorage(), 'kemlock.health.dealtWith');
-/** The key checks keep a per-browser list: a key's expiry and algorithm are not report findings. */
+/** The key checks keep a per-browser list: a key's algorithm is not a report finding. */
 const keyDealtWith = oldDealtWith;
 
 export interface Security {
@@ -45,6 +46,8 @@ export interface Security {
   /** Whether the person may change an item (a read-only shared one can only be dismissed on this device). */
   canWrite: (item: VaultItem) => boolean;
   keyIssues: Issue[];
+  /** How many logins a breach list hit since the last visit to this page; 0 on a first visit, and after `dismissNewHits`. */
+  newHits: number;
   data: LoadedData | undefined;
   /** The synced setting, and this device's answer. */
   leakCheck: boolean;
@@ -68,6 +71,7 @@ export interface Security {
   restore: (id: string) => Promise<void>;
   switchToHttps: (finding: Finding) => Promise<void>;
   dismissKeyIssue: (issue: Issue) => void;
+  dismissNewHits: () => void;
 }
 
 export function useSecurity(): Security {
@@ -219,6 +223,8 @@ export function useSecurity(): Security {
     // `dismissalsVersion` re-reads the device-local dismissals after one is added or removed.
   }, [settingsReady, data, active, leakActive, lookup.data, lookupItems, settings.oldPasswordDays.value, hidesPassword, account, dismissalsVersion]);
   const [result, setResult] = useState<ReportResult>();
+  // The input the result was worked out from: the notice below waits for the one that has the final lists.
+  const [resultFor, setResultFor] = useState<ReportInput>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!input) return undefined;
@@ -229,6 +235,7 @@ export function useSecurity(): Security {
         const next = await report(input, { estimate });
         if (live) {
           setResult(next);
+          setResultFor(input);
           setFailed(false);
         }
       } catch {
@@ -239,6 +246,24 @@ export function useSecurity(): Security {
       live = false;
     };
   }, [input]);
+
+  // ---- logins a breach list newly hits -----------------------------------------------------------
+  // There is no background process here, so the compromisedSite ids of the last visit are compared on
+  // load (listHits.ts). It waits for the lists the person asked for, or the bundled ones would store
+  // fewer hits than the refreshed ones and announce the difference each time.
+  const listsSettled = !refreshLists || !fromServer.isPending;
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!result || resultFor !== input || !listsSettled || account === '') return;
+    const plan = planHits(readHitIds(account), result);
+    writeHitIds(account, plan.store);
+    if (plan.fresh.length > 0) setFresh((held) => new Set([...held, ...plan.fresh.map((finding) => finding.id)]));
+  }, [account, input, listsSettled, result, resultFor]);
+  const newHits = useMemo(
+    () => result?.findings.filter((finding) => finding.kind === 'compromisedSite' && fresh.has(finding.id)).length ?? 0,
+    [fresh, result],
+  );
+  const dismissNewHits = useCallback(() => setFresh(new Set()), []);
 
   // ---- the key checks (weak or classical key crypto) --------------------------------------------
   // A key that expires is an `expiring` or `expired` finding of the report now (expiry.ts), so the
@@ -320,6 +345,7 @@ export function useSecurity(): Security {
     items,
     canWrite,
     keyIssues,
+    newHits,
     data,
     leakCheck,
     confirmation,
@@ -343,5 +369,6 @@ export function useSecurity(): Security {
     restore,
     switchToHttps,
     dismissKeyIssue,
+    dismissNewHits,
   };
 }
