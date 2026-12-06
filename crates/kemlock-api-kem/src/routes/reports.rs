@@ -417,8 +417,11 @@ where
         now,
     )?;
     let user = account(&api, &authed).await?;
+    // The code is bound to the address it is mailed to: entered after the address changed, it
+    // proves nothing.
+    let mac = email_mac(&mac_key(&api), user.email.as_str());
     steps(&api, &runtime)
-        .reports_email_request(&user)
+        .reports_email_request(&user, &mac)
         .await
         .map_err(proof_problem)?;
     Ok(StatusCode::NO_CONTENT)
@@ -445,12 +448,13 @@ where
     let user = account(&api, &authed).await?;
     // Reserved before the code is looked at; only a right code gives the attempt back.
     super::attempts::reserve_step_up(&api, user.id, now).await?;
+    // The hash of the address as it is now: the code must have been mailed to this one.
+    let mac = email_mac(&mac_key(&api), user.email.as_str());
     steps(&api, &runtime)
-        .reports_email_validate(user.id, request.code.trim())
+        .reports_email_validate(user.id, request.code.trim(), &mac)
         .await
         .map_err(proof_problem)?;
     super::attempts::forget_step_up(&api, user.id).await;
-    let mac = email_mac(&mac_key(&api), user.email.as_str());
     let at = OffsetDateTime::from_unix_timestamp(now).unwrap_or(OffsetDateTime::UNIX_EPOCH);
     runtime
         .repo

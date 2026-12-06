@@ -67,6 +67,11 @@ struct ProtectedData {
     token_sent: i64,
     /// The wrong entries so far.
     attempts: u64,
+    /// What the code was mailed for, when it is for something that can change before it is
+    /// entered: a keyed hash of the address it went to. A code is good only for the same value
+    /// at entry. Nothing for the codes that don't need it (and for states stored before it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bound_to: Option<Vec<u8>>,
 }
 
 /// Why a protected action's code wasn't sent or accepted. Each has a message of its own.
@@ -133,7 +138,12 @@ where
 
     /// Makes and keeps a new code for `user` in `slot`, replacing any earlier code once 30 seconds
     /// have passed since it was sent, and returns it for the caller to mail.
-    async fn code_issue(&self, slot: CodeSlot, user: UserId) -> Result<String, ProtectedError> {
+    async fn code_issue(
+        &self,
+        slot: CodeSlot,
+        user: UserId,
+        bound_to: Option<&[u8]>,
+    ) -> Result<String, ProtectedError> {
         let offered = if slot.mail_only {
             self.notices.mails()
         } else {
@@ -159,6 +169,7 @@ where
             token: code.clone(),
             token_sent: now.unix_timestamp(),
             attempts: 0,
+            bound_to: bound_to.map(<[u8]>::to_vec),
         };
         self.code_store(slot, user, &data).await?;
         Ok(code)
@@ -167,7 +178,7 @@ where
     /// Mails a one-time code to the account's address, replacing any earlier code once 30 seconds
     /// have passed since it was sent.
     pub async fn protected_request(&self, user: &User) -> Result<(), ProtectedError> {
-        let code = self.code_issue(PROTECTED_SLOT, user.id).await?;
+        let code = self.code_issue(PROTECTED_SLOT, user.id, None).await?;
         self.notices
             .send(Notice::ProtectedAction(ProtectedActionNotice {
                 to: user.email.clone(),
@@ -179,9 +190,17 @@ where
 
     /// [`TwoStep::protected_request`] for the code that proves the account's email before a
     /// security report may look it up: its own slot, so it is not the code of a protected action,
-    /// and its own mail.
-    pub async fn reports_email_request(&self, user: &User) -> Result<(), ProtectedError> {
-        let code = self.code_issue(REPORTS_SLOT, user.id).await?;
+    /// and its own mail. `address_mac` is a keyed hash of the address the code goes to: the code
+    /// works only while [`TwoStep::reports_email_validate`] is given the same one, so an address
+    /// changed between the mail and the entry can't be proven by a code sent to the old one.
+    pub async fn reports_email_request(
+        &self,
+        user: &User,
+        address_mac: &[u8],
+    ) -> Result<(), ProtectedError> {
+        let code = self
+            .code_issue(REPORTS_SLOT, user.id, Some(address_mac))
+            .await?;
         self.notices
             .send(Notice::ReportsEmailProof(ReportsEmailProofNotice {
                 to: user.email.clone(),
@@ -201,17 +220,21 @@ where
         otp: &str,
         delete_if_valid: bool,
     ) -> Result<(), ProtectedError> {
-        self.code_validate(PROTECTED_SLOT, user, otp, delete_if_valid)
+        self.code_validate(PROTECTED_SLOT, user, otp, delete_if_valid, None)
             .await
     }
 
     /// Checks the code of [`TwoStep::reports_email_request`]. A right entry uses it up.
+    /// `address_mac` is the hash of the account's address as it is now; a code mailed for another
+    /// address is refused, and used up.
     pub async fn reports_email_validate(
         &self,
         user: UserId,
         code: &str,
+        address_mac: &[u8],
     ) -> Result<(), ProtectedError> {
-        self.code_validate(REPORTS_SLOT, user, code, true).await
+        self.code_validate(REPORTS_SLOT, user, code, true, Some(address_mac))
+            .await
     }
 
     async fn code_validate(
@@ -220,6 +243,7 @@ where
         user: UserId,
         otp: &str,
         delete_if_valid: bool,
+        bound_to: Option<&[u8]>,
     ) -> Result<(), ProtectedError> {
         let now = self.env.now();
         let mut data = self
@@ -239,6 +263,10 @@ where
         if !same(&data.token, otp) {
             data.attempts = data.attempts.saturating_add(1);
             self.code_store(slot, user, &data).await?;
+            return Err(ProtectedError::Invalid);
+        }
+        if data.bound_to.as_deref() != bound_to {
+            // Right, but for what it no longer is: it was taken above and stays gone.
             return Err(ProtectedError::Invalid);
         }
         if !delete_if_valid {

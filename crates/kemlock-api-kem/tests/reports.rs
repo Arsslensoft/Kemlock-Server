@@ -816,6 +816,42 @@ async fn a_proof_is_a_mailed_code_asked_for_every_thirty_seconds_and_good_once()
 }
 
 #[tokio::test]
+async fn a_code_mailed_to_an_old_address_proves_nothing_about_the_new_one() {
+    let rig = rig(true);
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+
+    let start = rig.authed(&device, "POST", START, token, None).await;
+    assert_eq!(start.status, StatusCode::NO_CONTENT);
+    let code = rig.mailbox.last_code();
+
+    // The sign-in address changes before the code is entered.
+    let mut account = rig.app.store.user(user).expect("the account");
+    account.email = Email::parse("sam.new@example.org").expect("an address");
+    rig.app.store.put_user(account);
+
+    let late = rig
+        .authed(&device, "POST", FINISH, token, Some(json!({"code": code})))
+        .await;
+    assert_eq!(late.status, StatusCode::BAD_REQUEST, "{:?}", late.json());
+    assert!(
+        rig.repos.proofs.lock().expect("the lock").is_empty(),
+        "no proof was stored"
+    );
+    let config = rig.authed(&device, "GET", CONFIG, token, None).await.json();
+    assert_eq!(config["breachedAccount"]["proven"], false);
+
+    // A code asked for at the new address does prove it.
+    rig.prove(&device, token).await;
+    assert_eq!(
+        rig.mailbox.proofs().last().map(|p| p.0.as_str()),
+        Some("sam.new@example.org")
+    );
+    let config = rig.authed(&device, "GET", CONFIG, token, None).await.json();
+    assert_eq!(config["breachedAccount"]["proven"], true);
+}
+
+#[tokio::test]
 async fn guessing_the_proof_code_is_slowed_down_per_account() {
     let rig = rig(true);
     let (device, session, _) = rig.plain().await;

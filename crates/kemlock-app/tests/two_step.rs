@@ -32,6 +32,8 @@ type StepIn = TwoStepSignIn<
 >;
 
 const EMAIL: &str = "ada@example.org";
+/// The keyed hash of the address a reports code is bound to, as the route makes it.
+const MAC: [u8; 32] = [7; 32];
 const JKT: &str = "device-key-thumbprint";
 
 /// What the mail sender was asked to send.
@@ -151,6 +153,16 @@ impl Fx {
             },
             settings: self.settings.clone(),
         }
+    }
+
+    /// Asks for the code that proves the account's email, bound to [`MAC`].
+    async fn reports_request(&self, user: &User) -> Result<(), ProtectedError> {
+        self.steps().reports_email_request(user, &MAC).await
+    }
+
+    /// Enters a code of [`Fx::reports_request`] as the address is now: still [`MAC`].
+    async fn reports_validate(&self, user: UserId, code: &str) -> Result<(), ProtectedError> {
+        self.steps().reports_email_validate(user, code, &MAC).await
     }
 
     fn step(&self) -> StepIn {
@@ -913,7 +925,7 @@ async fn asking_for_another_setup_code_keeps_the_wrong_entries_so_far() {
 async fn a_reports_email_code_is_mailed_in_its_own_notice_and_good_once() {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.steps().reports_email_request(&user).await.expect("sent");
+    fx.reports_request(&user).await.expect("sent");
     let codes = fx.mailbox.reports_codes();
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].0, EMAIL);
@@ -925,18 +937,42 @@ async fn a_reports_email_code_is_mailed_in_its_own_notice_and_good_once() {
     assert_eq!(code.len(), 6);
 
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, "000000").await,
+        fx.reports_validate(user.id, "000000").await,
         Err(ProtectedError::Invalid)
     );
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, &code).await,
+        fx.reports_validate(user.id, &code).await,
         Ok(())
     );
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, &code).await,
+        fx.reports_validate(user.id, &code).await,
         Err(ProtectedError::NotFound),
         "the code was used up"
     );
+}
+
+#[tokio::test]
+async fn a_reports_email_code_is_good_only_for_the_address_it_was_mailed_to() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.reports_request(&user).await.expect("sent");
+    let code = fx.mailbox.last_reports_code();
+    // The account's address changed after the mail: its hash is another now.
+    assert_eq!(
+        fx.steps()
+            .reports_email_validate(user.id, &code, &[8; 32])
+            .await,
+        Err(ProtectedError::Invalid),
+        "a code for the old address proves nothing about the new one"
+    );
+    assert_eq!(
+        fx.reports_validate(user.id, &code).await,
+        Err(ProtectedError::NotFound),
+        "and it is used up: a new one must be asked for"
+    );
+    fx.reports_request(&user).await.expect("sent again");
+    let fresh = fx.mailbox.last_reports_code();
+    assert_eq!(fx.reports_validate(user.id, &fresh).await, Ok(()));
 }
 
 #[tokio::test]
@@ -944,14 +980,14 @@ async fn a_protected_action_code_and_a_reports_code_never_answer_each_other() {
     let fx = Fx::new();
     let user = fx.user().await;
     fx.steps().protected_request(&user).await.expect("sent");
-    fx.steps().reports_email_request(&user).await.expect("sent");
+    fx.reports_request(&user).await.expect("sent");
     let protected = fx.mailbox.last_protected_code();
     let reports = fx.mailbox.last_reports_code();
 
     // Each is its own slot: neither is asked for by the other, and a wrong entry of one is no
     // count against the other.
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, &protected).await,
+        fx.reports_validate(user.id, &protected).await,
         Err(ProtectedError::Invalid)
     );
     assert_eq!(
@@ -965,7 +1001,7 @@ async fn a_protected_action_code_and_a_reports_code_never_answer_each_other() {
         Ok(())
     );
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, &reports).await,
+        fx.reports_validate(user.id, &reports).await,
         Ok(())
     );
 }
@@ -975,23 +1011,23 @@ async fn a_reports_email_code_runs_out_is_refused_after_three_wrong_entries_and_
  {
     let fx = Fx::new();
     let user = fx.user().await;
-    fx.steps().reports_email_request(&user).await.expect("sent");
+    fx.reports_request(&user).await.expect("sent");
     let code = fx.mailbox.last_reports_code();
     fx.world.env.clock.advance(Duration::seconds(12));
     assert_eq!(
-        fx.steps().reports_email_request(&user).await,
+        fx.reports_request(&user).await,
         Err(ProtectedError::Wait(18))
     );
     assert_eq!(fx.mailbox.reports_codes().len(), 1, "nothing was sent");
 
     for _ in 0..3 {
         assert_eq!(
-            fx.steps().reports_email_validate(user.id, "wrong!").await,
+            fx.reports_validate(user.id, "wrong!").await,
             Err(ProtectedError::Invalid)
         );
     }
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, &code).await,
+        fx.reports_validate(user.id, &code).await,
         Err(ProtectedError::Expired),
         "even the right code is refused after the limit"
     );
@@ -1000,11 +1036,11 @@ async fn a_reports_email_code_runs_out_is_refused_after_three_wrong_entries_and_
         .env
         .clock
         .advance(Duration::seconds(PROTECTED_REQUEST_DELAY_SECS));
-    fx.steps().reports_email_request(&user).await.expect("sent");
+    fx.reports_request(&user).await.expect("sent");
     let fresh = fx.mailbox.last_reports_code();
     fx.world.env.clock.advance(Duration::seconds(601));
     assert_eq!(
-        fx.steps().reports_email_validate(user.id, &fresh).await,
+        fx.reports_validate(user.id, &fresh).await,
         Err(ProtectedError::Expired),
         "a code lives ten minutes"
     );
@@ -1016,7 +1052,7 @@ async fn no_reports_email_code_is_sent_when_the_server_cannot_mail() {
     fx.no_mailer = true;
     let user = fx.user().await;
     assert_eq!(
-        fx.steps().reports_email_request(&user).await,
+        fx.reports_request(&user).await,
         Err(ProtectedError::Disabled)
     );
     assert!(fx.mailbox.reports_codes().is_empty());
@@ -1028,7 +1064,7 @@ async fn a_reports_email_code_needs_a_mailer_and_not_the_emailed_code_method() {
     fx.settings.email_enabled = false;
     let user = fx.user().await;
     fx.steps()
-        .reports_email_request(&user)
+        .reports_email_request(&user, &MAC)
         .await
         .expect("sent: the mailer works, the emailed-code method is not what it needs");
     assert_eq!(fx.mailbox.reports_codes().len(), 1);
