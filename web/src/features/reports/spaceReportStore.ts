@@ -31,7 +31,18 @@ export interface SpaceReportMetaRead {
 /** The number of times `editSpaceReportMeta` reads, applies and writes before it gives up. */
 export const DEFAULT_ATTEMPTS = 4;
 
+/** The server's answer is not one a server gives: data with no key version, or a key version with no data. Nothing is written over it. */
+export class SpaceReportDataInconsistent extends Error {
+  constructor() {
+    super('the space report data has a sealed blob or a key version, but not both');
+    this.name = 'SpaceReportDataInconsistent';
+  }
+}
+
 async function open(deps: SpaceReportStoreDeps, space: string, stored: ReportMetaDto): Promise<SpaceReportMetaRead> {
+  // A space with none reads as neither; one of the two without the other is not that, and is not
+  // taken for it, or the next save would write over what the server holds.
+  if ((stored.sealed === null) !== (stored.keyVersion === null)) throw new SpaceReportDataInconsistent();
   if (stored.sealed === null || stored.keyVersion === null) return { meta: emptyMeta(), revision: stored.revision, keyVersion: null };
   const text = await deps.crypto.openSpaceReport({ spaceId: space, keyVersion: stored.keyVersion, sealed: decodeB64(stored.sealed) });
   return { meta: parseMeta(text), revision: stored.revision, keyVersion: stored.keyVersion };

@@ -4,7 +4,13 @@ import { ApiError } from '@/api/errors';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { fakeSpaceCrypto } from '@/test/fake-space-crypto';
 import { SPACE_REPORT_FORMAT, SpaceReportFormatError, makeMeta, metaToText, parseMeta, withSite, withoutSite } from './spaceReportMeta';
-import { type SpaceReportStoreDeps, DEFAULT_ATTEMPTS, editSpaceReportMeta, readSpaceReportMeta } from './spaceReportStore';
+import {
+  type SpaceReportStoreDeps,
+  DEFAULT_ATTEMPTS,
+  SpaceReportDataInconsistent,
+  editSpaceReportMeta,
+  readSpaceReportMeta,
+} from './spaceReportStore';
 
 const SPACE = '11111111-1111-4111-8111-111111111111';
 
@@ -96,6 +102,37 @@ describe('reading', () => {
     await expect(readSpaceReportMeta({ ...s.deps, crypto: { ...s.crypto, openSpaceReport: async () => { throw new Error('corrupted'); } } }, SPACE)).rejects.toThrow('corrupted');
     await s.writeText('{"format":"kemlock-space-report-v2","criticalSites":[]}');
     await expect(readSpaceReportMeta(s.deps, SPACE)).rejects.toBeInstanceOf(SpaceReportFormatError);
+  });
+});
+
+describe('data that is half there', () => {
+  /** The server answers `stored` as it is, and the puts it gets are counted. */
+  function halfServer(stored: ReportMetaDto) {
+    const s = server();
+    const puts: unknown[] = [];
+    const deps: SpaceReportStoreDeps = {
+      ...s.deps,
+      api: {
+        getReportMeta: async () => stored,
+        putReportMeta: async (_space, body) => {
+          puts.push(body);
+          return { kind: 'stored', meta: stored };
+        },
+      },
+    };
+    return { deps, puts };
+  }
+
+  it.each([
+    ['a blob and no key version', { sealed: 'c2VhbGVk', keyVersion: null, revision: 3, updatedAt: 1 }],
+    ['a key version and no blob', { sealed: null, keyVersion: 2, revision: 3, updatedAt: 1 }],
+  ] as const)('is an error, not an empty list: %s', async (_name, stored) => {
+    const { deps, puts } = halfServer(stored);
+    await expect(readSpaceReportMeta(deps, SPACE)).rejects.toBeInstanceOf(SpaceReportDataInconsistent);
+    await expect(editSpaceReportMeta(deps, { space: SPACE, keyVersion: 2, change: mark('a.example') })).rejects.toBeInstanceOf(
+      SpaceReportDataInconsistent,
+    );
+    expect(puts).toEqual([]);
   });
 });
 
