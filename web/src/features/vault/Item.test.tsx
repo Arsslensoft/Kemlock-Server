@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
+import { ApiError } from '@/api/errors';
 import type { VaultItem } from './vault';
 
 const ME = '00000000-0000-4000-8000-0000000000aa';
@@ -26,6 +27,8 @@ const state = vi.hoisted(() => ({
   access: undefined as unknown,
   ask: vi.fn(),
   askFailed: false,
+  askError: undefined as unknown,
+  homeOnly: false,
 }));
 
 vi.mock('@/app/services', () => ({
@@ -33,9 +36,9 @@ vi.mock('@/app/services', () => ({
   session: { getState: () => ({ userId: '00000000-0000-4000-8000-0000000000aa' }) },
 }));
 vi.mock('@/features/reports/useSpaceRequests', () => ({
-  useSpaceRequests: () => ({ requests: [...state.requests.values()], byItem: state.requests, isLoading: false }),
+  useSpaceRequests: () => ({ requests: [...state.requests.values()], byItem: state.requests, isLoading: false, homeOnly: state.homeOnly }),
   useSpaceAccess: () => ({ data: state.access }),
-  useAskChangePassword: () => ({ mutate: state.ask, isPending: false, isError: state.askFailed }),
+  useAskChangePassword: () => ({ mutate: state.ask, isPending: false, isError: state.askFailed, error: state.askError }),
 }));
 vi.mock('./backNav', () => ({ useBackToList: () => state.backToList }));
 vi.mock('./hooks', () => ({
@@ -114,6 +117,8 @@ beforeEach(() => {
   state.requests = new Map();
   state.access = undefined;
   state.askFailed = false;
+  state.askError = undefined;
+  state.homeOnly = false;
   state.collections = [];
   state.adminFields = [];
   state.canWrite = () => true;
@@ -529,6 +534,25 @@ describe('a login of a space with a change-password request', () => {
     await userEvent.setup().click(moreButton());
     expect(await screen.findByRole('menuitem', { name: 'What the server holds' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Ask editors to change the password' })).not.toBeInTheDocument();
+  });
+
+  it('says the requests are on the home server, and offers no ask, on a replica', async () => {
+    asManager();
+    state.homeOnly = true;
+    show(spaceLogin());
+    expect(screen.getByText(/kept on its home server/)).toBeInTheDocument();
+    await userEvent.setup().click(moreButton());
+    expect(await screen.findByRole('menuitem', { name: 'What the server holds' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Ask editors to change the password' })).not.toBeInTheDocument();
+  });
+
+  it('says the same when the ask itself is refused as home-only, and not that it failed', () => {
+    asManager();
+    state.askFailed = true;
+    state.askError = new ApiError(409, { type: 'urn:kemlock:problem:home-only', title: 'home only', status: 409 });
+    show(spaceLogin());
+    expect(screen.getByText(/kept on its home server/)).toBeInTheDocument();
+    expect(screen.queryByText('The request could not be sent. Try again.')).not.toBeInTheDocument();
   });
 
   it('says so when the ask failed', () => {

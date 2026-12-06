@@ -49,7 +49,8 @@ function page(over: Partial<SpaceReportPage> = {}): SpaceReportPage {
     metaFailed: false,
     requests: new Map(),
     mark: vi.fn(async () => 'written' as const),
-    ask: vi.fn(async () => true),
+    ask: vi.fn(async () => 'asked' as const),
+    homeOnly: false,
     ...over,
   };
 }
@@ -114,6 +115,29 @@ describe('SpaceReportView', () => {
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
+  it('says the report data is on the home server when marking is refused as home-only', async () => {
+    await render(page({ mark: vi.fn(async () => 'home-only' as const) }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Mark bank.example as a critical site' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("This space's report data is kept on its home server");
+  });
+
+  it('says so, and offers no star and no ask, for a replica of a replicated space', async () => {
+    await render(page({ homeOnly: true, criticalSites: [] }));
+    expect(screen.getByText(/This space's report data is kept on its home server/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /critical site/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ask editors/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Only an owner or admin of the space can mark a site as critical.')).not.toBeInTheDocument();
+    // The report itself is still the person's own, from the items they hold.
+    expect(screen.getByRole('region', { name: 'bank.example' })).toBeInTheDocument();
+  });
+
+  it('says the ask is the home server\'s when it is refused as home-only', async () => {
+    const p = page({ ask: vi.fn(async () => 'home-only' as const) });
+    await render(p);
+    await userEvent.setup().click(within(screen.getByRole('region', { name: 'bank.example' })).getAllByRole('button', { name: /Ask editors/ })[0] as HTMLElement);
+    expect(await screen.findByRole('alert')).toHaveTextContent("kept on its home server");
+  });
+
   it('says nothing when marking worked', async () => {
     await render(page());
     await userEvent.setup().click(screen.getByRole('button', { name: 'Mark bank.example as a critical site' }));
@@ -154,7 +178,7 @@ describe('SpaceReportView', () => {
 
   it('shows when a login\'s request was made instead of the button, and says when the ask failed', async () => {
     const requests = new Map([['l3', { itemId: 'l3', requestedAt: 1_764_892_800, requestedBy: 'x' }]]);
-    await render(page({ requests, ask: vi.fn(async () => false) }));
+    await render(page({ requests, ask: vi.fn(async () => 'failed' as const) }));
     const mailCard = screen.getByRole('region', { name: 'mail.example' });
     expect(within(mailCard).getByText(/^Change requested on /)).toBeInTheDocument();
     expect(within(mailCard).queryByRole('button', { name: /Ask editors/ })).not.toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FeatureCall } from './client';
 import { ApiError } from './errors';
-import { type ReportMetaDto, createSpaceReportsApi } from './spaceReports';
+import { type ReportMetaDto, createSpaceReportsApi, isHomeOnly } from './spaceReports';
 import type { ProblemBody } from './types';
 
 const SPACE = '11111111-1111-4111-8111-111111111111';
@@ -104,5 +104,18 @@ describe('the report-meta routes', () => {
       const { reports } = transport(() => refusal);
       await expect(reports.putReportMeta(SPACE, body)).rejects.toBe(refusal);
     }
+  });
+});
+
+describe('a replica of a replicated space', () => {
+  it('answers the reads with 409 home-only, which is told apart from every other refusal', async () => {
+    const refusal = problem(409, 'home-only');
+    const { reports } = transport(() => refusal);
+    await expect(reports.getReportMeta(SPACE)).rejects.toSatisfy(isHomeOnly);
+    await expect(reports.requests(SPACE)).rejects.toSatisfy(isHomeOnly);
+    expect(isHomeOnly(refusal)).toBe(true);
+    expect(isHomeOnly(problem(409, 'stale-revision'))).toBe(false);
+    expect(isHomeOnly(problem(403, 'home-only'))).toBe(false);
+    expect(isHomeOnly(new Error('offline'))).toBe(false);
   });
 });
