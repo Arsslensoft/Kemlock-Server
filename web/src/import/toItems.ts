@@ -8,6 +8,7 @@ import type {
   BatchField,
   BatchMeta,
   ImportBatch,
+  ImportFormat,
   UriMatchName,
 } from './contract';
 
@@ -31,6 +32,37 @@ const MATCH: Record<UriMatchName, WebsiteRule['match']> = {
   'regular-expression': 'regex',
   never: 'never',
 };
+
+/** The app each format comes from, as `kemlock_import::Format::source_name` names it (Chrome, not Chrome CSV). */
+const SOURCE_NAME: Record<ImportFormat, string> = {
+  'chrome-csv': 'Chrome',
+  'safari-csv': 'Safari',
+  'firefox-csv': 'Firefox',
+  'bitwarden-json': 'Bitwarden',
+  'bitwarden-csv': 'Bitwarden',
+  'last-pass-csv': 'LastPass',
+  'one-password-pux': '1Password',
+  'one-password-csv': '1Password',
+  'dashlane-zip': 'Dashlane',
+  'dashlane-csv': 'Dashlane',
+  'nord-pass-csv': 'NordPass',
+  'keeper-json': 'Keeper',
+  'proton-pass-json': 'Proton Pass',
+  'proton-pass-zip': 'Proton Pass',
+  'proton-pass-pgp': 'Proton Pass',
+  kdbx: 'KeePass',
+  'enpass-json': 'Enpass',
+  'robo-form-csv': 'RoboForm',
+};
+
+/**
+ * The `source` of a login made from a file of `format`, as the Kemlock app writes it: a login read
+ * from a CSV file is `csv`, any other is named for the app it came from. It is never `autofill`, which
+ * says a login was saved by AutoFill: the security reports count every other source as imported.
+ */
+export function sourceOf(format: ImportFormat): string {
+  return format.endsWith('-csv') ? 'csv' : SOURCE_NAME[format];
+}
 
 function iso(ms: number | null | undefined): string | undefined {
   return typeof ms === 'number' ? new Date(ms).toISOString() : undefined;
@@ -70,7 +102,7 @@ export function batchToItems(
       uri: u.uri,
       match: u.match_rule ? MATCH[u.match_rule] : 'default',
     }));
-    const data: ItemData = { ...common(batch, login.meta, now), name: login.name };
+    const data: ItemData = { ...common(batch, login.meta, now), name: login.name, source: sourceOf(batch.format) };
     put(data, 'username', login.username);
     put(data, 'password', login.password);
     put(data, 'notes', login.notes);
