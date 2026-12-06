@@ -35,6 +35,17 @@ const ACTIONS: Record<string, MessageId> = {
   noTwoStep: 'health.action.setup',
 };
 
+/** The choices of the "old passwords" setting, in days; 0 is off (the synced `oldPasswordDays`). */
+export const OLD_PASSWORD_CHOICES: readonly number[] = [90, 180, 365, 730, 0];
+
+const OLD_PASSWORD_LABEL: Record<number, MessageId> = {
+  90: 'reports.old.d90',
+  180: 'reports.old.d180',
+  365: 'reports.old.d365',
+  730: 'reports.old.d730',
+  0: 'reports.old.off',
+};
+
 const SEVERITY_LABEL: Record<Severity, MessageId> = {
   critical: 'reports.severity.critical',
   high: 'reports.severity.high',
@@ -342,6 +353,30 @@ export function SecurityView({ security, emailPanel }: { security: Security; ema
                   void security.setListRefresh(event.target.checked).finally(() => setBusy(false));
                 }}
               />
+            </div>
+            <div className="switch-row pad-x">
+              <div>
+                <label htmlFor="sel-old">{t('reports.old.label')}</label>
+                <p className="hint">{t('reports.old.hint')}</p>
+              </div>
+              <select
+                id="sel-old"
+                value={security.oldPasswordDays}
+                disabled={busy}
+                onChange={(event) => {
+                  setBusy(true);
+                  void security.setOldPasswordDays(Number.parseInt(event.target.value, 10)).finally(() => setBusy(false));
+                }}
+              >
+                {(OLD_PASSWORD_CHOICES.includes(security.oldPasswordDays)
+                  ? OLD_PASSWORD_CHOICES
+                  : [security.oldPasswordDays, ...OLD_PASSWORD_CHOICES]
+                ).map((days) => (
+                  <option key={days} value={days}>
+                    {OLD_PASSWORD_LABEL[days] ? t(OLD_PASSWORD_LABEL[days] as MessageId) : t('reports.old.days', { count: days })}
+                  </option>
+                ))}
+              </select>
             </div>
           </section>
 

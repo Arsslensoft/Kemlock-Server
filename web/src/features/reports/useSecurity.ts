@@ -54,12 +54,15 @@ export interface Security {
   checking: boolean;
   checkFailed: boolean;
   listRefresh: boolean;
+  /** The synced setting for when a password counts as old, in days; 0 is off. */
+  oldPasswordDays: number;
   /** The operator lets the server fetch the lists. */
   listsFetch: boolean;
   listsFromServer: boolean;
   setLeakCheck: (on: boolean) => Promise<void>;
   confirmHere: (yes: boolean) => void;
   setListRefresh: (on: boolean) => Promise<void>;
+  setOldPasswordDays: (days: number) => Promise<void>;
   checkNow: () => void;
   dismiss: (finding: Finding) => Promise<void>;
   restore: (id: string) => Promise<void>;
@@ -322,12 +325,16 @@ export function useSecurity(): Security {
     checking: leakActive && lookup.isFetching,
     checkFailed: leakActive && lookup.isError,
     listRefresh: settings.listRefresh.value,
+    oldPasswordDays: settings.oldPasswordDays.value,
     listsFetch,
     listsFromServer,
     setLeakCheck,
     confirmHere,
     setListRefresh: async (on) => {
       await change({ listRefresh: on });
+    },
+    setOldPasswordDays: async (days) => {
+      await change({ oldPasswordDays: days });
     },
     checkNow,
     dismiss,
