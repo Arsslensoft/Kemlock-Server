@@ -5,7 +5,7 @@
 import { linksOf } from '@/features/vault/links';
 import { type VaultItem, isTrashed, itemName, loginOf } from '@/features/vault/vault';
 import { type WebsiteRule, matchNumber, readWebsites } from '@/features/vault/websites';
-import { effectiveHealthIgnore, mergeHealthIgnore } from './healthIgnore';
+import { effectiveHealthIgnore } from './healthIgnore';
 import { normaliseWebsite, registrable } from './sites';
 import type { HealthIgnore, ReportData, ReportInput, ReportLogin, ReportPasskey } from './types';
 
@@ -107,7 +107,8 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
           )
         : [],
       pinned: data['pinned'] === true,
-      healthIgnore: mergeHealthIgnore(effectiveHealthIgnore(data), options.localDismissals?.get(item.id)),
+      healthIgnore: effectiveHealthIgnore(data),
+      localIgnore: options.localDismissals?.get(item.id) ?? {},
     });
   }
   return {

@@ -8,6 +8,7 @@
 import type { StrengthEstimator } from './strength/estimator';
 import {
   type BreachRow,
+  type Dismissal,
   type Finding,
   type FindingKind,
   KIND_ORDER,
@@ -133,8 +134,8 @@ async function groupByPassword(logins: ReportLogin[]): Promise<ReportLogin[][]> 
 
 // ---- dismissals ------------------------------------------------------------------------------
 
-function dismissedBy(login: ReportLogin, kind: FindingKind, finding: { context: string; itemIds: string[] }): boolean {
-  const entry = login.healthIgnore[kind];
+/** Whether `entry`, one dismissal of the finding's kind on `login`, still holds. */
+function entryHolds(login: ReportLogin, kind: FindingKind, finding: { context: string; itemIds: string[] }, entry: Dismissal | undefined): boolean {
   if (!entry) return false;
   if (PASSWORD_KINDS.includes(kind) && login.passwordChangedAt !== null && !(entry.at >= login.passwordChangedAt)) {
     return false;
@@ -142,6 +143,18 @@ function dismissedBy(login: ReportLogin, kind: FindingKind, finding: { context: 
   if (kind === 'compromisedSite') return entry.context >= finding.context;
   if (kind === 'reused') return entry.context === finding.itemIds.join(',');
   return true;
+}
+
+/**
+ * Whether the login dismisses the finding: its synced `healthIgnore` does, or this device's
+ * `localIgnore` does. The two are not merged, so a newer entry that no longer holds never hides an
+ * older one that does.
+ */
+function dismissedBy(login: ReportLogin, kind: FindingKind, finding: { context: string; itemIds: string[] }): boolean {
+  return (
+    entryHolds(login, kind, finding, login.healthIgnore[kind]) ||
+    entryHolds(login, kind, finding, login.localIgnore?.[kind])
+  );
 }
 
 // ---- findings --------------------------------------------------------------------------------

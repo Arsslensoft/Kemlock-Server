@@ -123,6 +123,37 @@ describe('weak', () => {
   });
 });
 
+describe('device-local dismissals', () => {
+  const entry = (at: number, context = '') => ({ at, context });
+
+  it('dismiss a finding on their own, as the union with the synced ones', async () => {
+    const result = await run(input([login({ id: 'a', password: 'password', localIgnore: { weak: entry(100) } })]));
+    expect(result.counts.weak).toBeUndefined();
+    expect(result.dismissed).toEqual(['weak:a']);
+  });
+
+  it('never let a newer local entry that no longer holds hide an older synced one that does', async () => {
+    const pair = (healthIgnore: Record<string, ReturnType<typeof entry>>, localIgnore: Record<string, ReturnType<typeof entry>>) =>
+      input([
+        login({ id: 'a', password: STRONG_A, healthIgnore, localIgnore }),
+        login({ id: 'b', password: STRONG_A, healthIgnore, localIgnore }),
+      ]);
+    // The synced entry names this group; the later local one names an older group.
+    const held = await run(pair({ reused: entry(5, 'a,b') }, { reused: entry(9, 'a') }));
+    expect(held.counts.reused).toBeUndefined();
+    // And the other way round.
+    const heldLocal = await run(pair({ reused: entry(9, 'a') }, { reused: entry(5, 'a,b') }));
+    expect(heldLocal.counts.reused).toBeUndefined();
+    const neither = await run(pair({ reused: entry(5, 'a') }, { reused: entry(9, 'b') }));
+    expect(neither.counts.reused).toBe(1);
+  });
+
+  it('are retired by a password changed after them, like the synced ones', async () => {
+    const result = await run(input([login({ id: 'a', password: 'password', passwordChangedAt: 150, localIgnore: { weak: entry(100) } })]));
+    expect(result.counts.weak).toBe(1);
+  });
+});
+
 describe('unsecured', () => {
   const uris = (...list: Array<[string, number | null]>) => list.map(([uri, match]) => ({ uri, match }));
 

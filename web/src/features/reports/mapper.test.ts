@@ -85,6 +85,7 @@ describe('buildInput', () => {
         previousPasswords: ['old1'],
         pinned: true,
         healthIgnore: {},
+        localIgnore: {},
       },
     ]);
   });
@@ -136,14 +137,12 @@ describe('buildInput', () => {
     expect(buildInput([trashed, note, closed], base).logins).toEqual([]);
   });
 
-  it('reads the older codeWarning false as a dismissal, and merges the device-local ones', () => {
+  it('reads the older codeWarning false as a dismissal, and passes the device-local ones apart', () => {
     const item = makeLogin('X', 'u', 'p', [], { codeWarning: false, healthIgnore: { weak: { at: 3, context: '' } } }, { id: 'x' });
     const local = new Map([['x', { reused: { at: 9, context: 'x,y' } }]]);
-    expect(buildInput([item], { ...base, localDismissals: local }).logins[0]?.healthIgnore).toEqual({
-      weak: { at: 3, context: '' },
-      noTwoStep: { at: 0, context: '' },
-      reused: { at: 9, context: 'x,y' },
-    });
+    const [login] = buildInput([item], { ...base, localDismissals: local }).logins;
+    expect(login?.healthIgnore).toEqual({ weak: { at: 3, context: '' }, noTwoStep: { at: 0, context: '' } });
+    expect(login?.localIgnore).toEqual({ reused: { at: 9, context: 'x,y' } });
   });
 
   it('takes ISO strings from older saves, and leaves a missing addedAt null (no updatedAt fallback)', () => {

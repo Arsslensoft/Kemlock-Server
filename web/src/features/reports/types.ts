@@ -91,6 +91,8 @@ export interface ReportLogin {
   previousPasswords: string[];
   pinned: boolean;
   healthIgnore: HealthIgnore;
+  /** This device's own dismissals of a read-only shared item, never merged into `healthIgnore`; absent is `{}`. */
+  localIgnore?: HealthIgnore;
 }
 
 export interface ReportPasskey {

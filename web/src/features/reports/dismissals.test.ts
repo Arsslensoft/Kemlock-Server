@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { VaultItem } from '@/features/vault/vault';
 import { dismissalEntry, parseFindingId, planDismiss, planMigration, planRestore } from './dismissals';
-import { clearPasswordIgnoreFields, dismissFields, effectiveHealthIgnore, mergeHealthIgnore, readHealthIgnore, restoreFields } from './healthIgnore';
+import { clearPasswordIgnoreFields, dismissFields, effectiveHealthIgnore, readHealthIgnore, restoreFields } from './healthIgnore';
 import { addLocalDismissal, readLocalDismissals, removeLocalDismissal } from './localDismissals';
 
 function item(id: string, data: Record<string, unknown> = {}): VaultItem {
@@ -58,11 +58,6 @@ describe('healthIgnore', () => {
     });
     expect(clearPasswordIgnoreFields({ healthIgnore: { weak: { at: 1, context: '' } } })).toEqual({ healthIgnore: undefined });
     expect(clearPasswordIgnoreFields({ healthIgnore: { unsecured: { at: 1, context: '' } } })).toBeUndefined();
-  });
-
-  it('takes the union of synced and local entries, the later one when both hold a kind', () => {
-    const merged = mergeHealthIgnore({ weak: { at: 1, context: '' } }, { weak: { at: 5, context: '' }, reused: { at: 2, context: 'a,b' } });
-    expect(merged).toEqual({ weak: { at: 5, context: '' }, reused: { at: 2, context: 'a,b' } });
   });
 });
 

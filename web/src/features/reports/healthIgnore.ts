@@ -88,14 +88,3 @@ export function clearPasswordIgnoreFields(data: ItemData | null | undefined): It
   }
   return { [HEALTH_IGNORE_KEY]: Object.keys(next).length > 0 ? next : undefined };
 }
-
-/** Two sets of dismissals as one: the engine takes the union, the later `at` of an entry both hold. */
-export function mergeHealthIgnore(a: HealthIgnore, b: HealthIgnore | undefined): HealthIgnore {
-  if (!b) return a;
-  const out: HealthIgnore = { ...a };
-  for (const [kind, entry] of Object.entries(b)) {
-    const held = Object.hasOwn(out, kind) ? out[kind] : undefined;
-    if (!held || entry.at > held.at) out[kind] = entry;
-  }
-  return out;
-}
