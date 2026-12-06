@@ -27,10 +27,16 @@ order, each before it costs an outbound call:
 2. `503 breach-lookup-off` the lookup is off or has no key;
 3. `403 email-not-allowed` an address other than the account's own, while `breach_lookup_vault_emails` is
    off (the comparison is trimmed and without case);
-4. `409 email-proof-required` the account's own address, while the server can send mail and the address
-   isn't proven;
+4. `409 email-proof-required` the account's own address, while the server can send mail (the mailer is
+   set up at this moment, whatever `KEMLOCK_EMAIL_2FA` says) and the address isn't proven;
 5. `429` with `Retry-After`: the account's 20 a day, or the server's 10 a minute (the lowest Have I Been
    Pwned tier), and Have I Been Pwned's own 429, passed on with its `Retry-After`.
+
+The account's 20 a day are counted in the database (`report_quotas`), so every replica and every
+restart sees them; the server's 10 a minute are counted in the memory of each replica, so a deployment
+of several replicas allows 10 a minute from each. A lookup that Have I Been Pwned couldn't answer
+(`502`) gives the account's try back. Each lookup that is made is in the event log as
+`reports.breach-lookup`, with the account and no address.
 
 An answer that can't be had is `502 breach-lookup-unavailable`. A 404 from the source is `200` with an
 empty list.
@@ -46,11 +52,16 @@ hold it print nothing of it.
 
 ### The proof of the account's email
 
-When the server can send mail, the account's own address is looked up only after the owner proved they
+When the server can send mail (the mailer is set up at this moment; the emailed-code switch
+`KEMLOCK_EMAIL_2FA` doesn't matter, as the proof doesn't use that method), the account's own address is
+looked up only after the owner proved they
 read that mailbox: a one-time code of the emailed-code kind (the same lifetime, attempts limit, and 30
 seconds between mails as a protected action's, in a slot of its own, with its own mail). What is kept
 is a **keyed hash** of the address and the time (`report_email_proofs`), never the address, so changing
-the account's email voids the proof. A wrong code counts against the account like a wrong step-up proof.
+the account's email voids the proof, and a code is good only for the address it was mailed to (a hash
+of it is in the code's sealed state), so an address changed after the mail can't be proven with it. A
+wrong code counts against the account like a wrong step-up proof. An account may ask for 10 mails a day
+(`report_quotas`, in the database).
 
 Without mail the proof can't be had, so the account's own address is allowed without one. That is the
 case the admin console warns about when the lookup is on: on a server anyone can sign up to, anyone
