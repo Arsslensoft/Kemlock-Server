@@ -110,7 +110,7 @@ describe('passkeyAvailable', () => {
   });
 
   it('is none when a passkey of the vault covers a domain of the login, linked or not', async () => {
-    const passkeys = [{ id: 'p', rpId: 'b.example', domains: ['b.example'] }];
+    const passkeys = [{ id: 'p', rpId: 'a.example', domains: ['a.example'] }];
     expect(await ofKind(input([fresh({ id: 'a', domains: ['a.example'] })], { data, passkeys }), 'passkeyAvailable')).toEqual([]);
     expect(await ofKind(input([fresh({ id: 'a', domains: ['c.example'] })], { data }), 'passkeyAvailable')).toEqual([]);
   });
