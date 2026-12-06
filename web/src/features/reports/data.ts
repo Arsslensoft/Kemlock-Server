@@ -97,7 +97,8 @@ export function parseSites(json: unknown): Record<string, SiteEntry> | undefined
   let pairs: Array<[string, unknown]> = [];
   if (Array.isArray(source)) {
     for (const pair of source) {
-      if (Array.isArray(pair) && typeof pair[0] === 'string') pairs.push([pair[0], pair[1]]);
+      // A pair with no entry object is skipped, as core's SitesFile.fromUpstream skips it
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && isRecord(pair[1])) pairs.push([pair[0], pair[1]]);
     }
   } else if (isRecord(source)) {
     pairs = Object.entries(source);
