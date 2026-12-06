@@ -295,6 +295,65 @@ export interface EventsPage {
   next?: string | null;
 }
 
+// ---- The account report -----------------------------------------------------------------------
+
+/** What an account can lack: no second step and no passkey, no Recovery Kit, or a stale device. */
+export type MissingKind = 'twoStep' | 'recoveryKit' | 'stale';
+
+export const MISSING_KINDS: readonly MissingKind[] = ['twoStep', 'recoveryKit', 'stale'];
+
+/** The stale threshold's bounds in days, and its default (the server keeps it between them). */
+export const STALE_DAYS_MIN = 1;
+export const STALE_DAYS_MAX = 3650;
+export const STALE_DAYS_DEFAULT = 90;
+
+export interface AccountReportQuery {
+  /** An account is listed when it lacks any of these; every account when empty or absent. */
+  missing?: MissingKind[];
+  /** Days without activity that make a device stale (1 to 3650; the server's default is 90). */
+  staleDays?: number;
+  /** At most 200; the server's default is 50. */
+  limit?: number;
+  offset?: number;
+}
+
+/** One account, as the report knows it. Metadata only: never a vault's contents. */
+export interface AccountReportRow {
+  userId: string;
+  email: string;
+  /** Unix seconds. */
+  createdAt: number;
+  disabled: boolean;
+  /** A confirmed second-step method. */
+  twoStep: boolean;
+  /** At least one passkey. */
+  securityKey: boolean;
+  recoveryKit: boolean;
+  devices: number;
+  /** Unix seconds; null for an account with no device. */
+  lastDeviceActivity: number | null;
+  /** Some device has had no activity for `staleDays` days. */
+  staleDevice: boolean;
+}
+
+/** How many accounts lack each thing, over every account whatever the filter. */
+export interface AccountReportSummary {
+  accounts: number;
+  missingTwoStep: number;
+  missingRecoveryKit: number;
+  stale: number;
+}
+
+export interface AccountReportPage {
+  /** By email. */
+  accounts: AccountReportRow[];
+  /** Every account that matches the filter, not only this page. */
+  total: number;
+  summary: AccountReportSummary;
+  /** The threshold the server used, after its bounds. */
+  staleDays: number;
+}
+
 // ---- Server settings -----------------------------------------------------------------------
 
 export type SettingGroup = 'smtp' | 'signups' | 'files' | 'trash' | 'retention' | 'rate-limits' | 'reports';
@@ -741,6 +800,21 @@ function pickOf(newHome: string | undefined): string {
 }
 
 /**
+ * The query string of the account report. `missing` is repeated (`missing=twoStep&missing=stale`),
+ * which the transport's one-value-per-key query can't carry, so it goes in the path as `fingerOf`
+ * does.
+ */
+export function accountReportPath(base: string, q: AccountReportQuery): string {
+  const params = new URLSearchParams();
+  for (const kind of q.missing ?? []) params.append('missing', kind);
+  if (q.staleDays !== undefined) params.set('staleDays', String(q.staleDays));
+  if (q.limit !== undefined) params.set('limit', String(q.limit));
+  if (q.offset !== undefined) params.set('offset', String(q.offset));
+  const search = params.toString();
+  return search === '' ? base : `${base}?${search}`;
+}
+
+/**
  * `token` is a step-up token. Every write takes one; without it the server answers 403
  * `step-up-required`, and `useReauth().guard` (features/admin/reauth.tsx) asks for a code and
  * runs the call again with a token.
@@ -879,6 +953,23 @@ export function createAdminApi(api: AdminTransport) {
           limit: q.limit,
           cursor: q.cursor,
         }),
+        headers: withToken(token),
+      }),
+
+    /**
+     * `GET /admin/v1/reports/accounts?missing&staleDays&limit&offset`: who lacks a second step, a
+     * Recovery Kit or a recently used device. Counts and flags only. Needs no step-up token.
+     */
+    accountReport: (q: AccountReportQuery = {}) => get<AccountReportPage>(accountReportPath('/reports/accounts', q)),
+    /**
+     * `GET /admin/v1/reports/accounts.csv`: the same accounts as CSV, at most 100,000 rows (the
+     * `X-Export-Truncated` header says when it was cut short). Like the event export it takes a
+     * step-up token and is recorded. `limit` and `offset` are the page's, so they are not sent.
+     */
+    accountReportCsv: (q: AccountReportQuery = {}, token?: string) =>
+      api.raw({
+        method: 'GET',
+        path: `${BASE}${accountReportPath('/reports/accounts.csv', { missing: q.missing, staleDays: q.staleDays })}`,
         headers: withToken(token),
       }),
 
