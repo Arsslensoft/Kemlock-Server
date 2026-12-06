@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(
             over,
             Ok(Reservation::Wait(
-                u64::try_from(DAILY_WINDOW_SECS - 500).unwrap()
+                u64::try_from(DAILY_WINDOW_SECS - 500).expect("positive")
             ))
         );
         let next_day = store

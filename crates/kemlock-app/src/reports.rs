@@ -222,7 +222,10 @@ impl Quota {
     /// counted; it answers how many seconds until the window ends.
     pub fn reserve(self, now: i64, limit: u32, window_secs: i64) -> (Quota, Reservation) {
         let mut next = self;
-        if now.saturating_sub(next.window_start) >= window_secs || now < next.window_start {
+        if next.count == 0
+            || now.saturating_sub(next.window_start) >= window_secs
+            || now < next.window_start
+        {
             next = Quota {
                 window_start: now,
                 count: 0,
@@ -375,7 +378,10 @@ mod tests {
             quota = next;
         }
         let (kept, answer) = quota.reserve(1_500, 3, day);
-        assert_eq!(answer, Reservation::Wait(u64::try_from(day - 500).unwrap()));
+        assert_eq!(
+            answer,
+            Reservation::Wait(u64::try_from(day - 500).expect("positive"))
+        );
         assert_eq!(kept.count, 3, "a refused use is not counted");
         let (fresh, answer) = quota.reserve(1_000 + day, 3, day);
         assert_eq!(answer, Reservation::Granted, "the window ended");
