@@ -1201,6 +1201,35 @@ the binary transferable public key in base64, as the Kemlock app writes it; a co
 has no `public` and `source` is `manual`. An app that expects a key reads `public` as empty for such
 a contact.
 
+### Passkey
+
+A passkey item is the body `kemlock-core` writes (`Passkey`): `id`, `credentialId`, `rpId`, `rpName`?,
+`userHandle`, `userName`, `userDisplayName`?, `privateKey` (PKCS#8 DER, base64), `algorithm`, `label`?,
+`note`?, `tags`?, `addedAt`, `updatedAt`?, `links`?, and the keys a later version adds.
+
+#### Passkeys in a space
+
+Since 2026-12-07 a `passkey` item may be in a space (owner `space:<id>`, in a collection), like every
+other kind; before, the apps kept passkeys in the account's own vault only. Nothing about the item
+changes but one member it shares with the other kinds: `spaceId`, the space the item belongs to, as
+`kemlock-core` writes it (absent for an account's own passkey). The server never reads it. An item
+with the kind `passkey` is accepted at a space like any other kind; the server has no list of kinds
+to refuse. A client from before the change keeps `spaceId` as an unknown member and never places a
+passkey in a space, so it neither shows nor deletes a space's passkeys.
+
+What a member may do with one is decided by the clients, from the verified chain
+(`kemlock-core`'s `docs/space-passkeys.md`), as the server never opens an item:
+
+- A confirmed member who is granted the item's collection, one who may only view it included, may
+  **use** the passkey (a passkey provider offers it and signs with it), unless the `policies` record
+  has `noPasskeyUse` (above). A grant that hides passwords doesn't stop that: the private key is
+  used inside the provider and never shown.
+- The private key is given out (copied to the member's own vault, exported) only to a member whose
+  grants don't hide passwords, where the space allows exports (`disableExport` is `false`) and the
+  passkeys are open. A client that can't tell, because it has no verified chain, answers no.
+- Changing or deleting the item takes edit on its collection, as for any item.
+- A passkey's sign counter stays `0`, as for a personal one, so no member's sign-in writes the item.
+
 ### Card, identity, SSH key, PGP key and certificate
 
 These keep the members `kemlock-core` writes (`PaymentCard`, `Identity`, `VaultKey`) and gain
@@ -2063,13 +2092,19 @@ new name version.
   "masterPassword": {"enforceOnLogin": bool, "minComplexity": 0..4, "minLength": 0..128,
                      "requireLower": bool, "requireNumbers": bool, "requireSpecial": bool,
                      "requireUpper": bool},
-  "noCardItems": bool, "noPinUnlock": bool, "requireSso": bool,
+  "noCardItems": bool, "noPasskeyUse"?: true, "noPinUnlock": bool, "requireSso": bool,
   "sessionTimeout": {"action": "none" | "lock" | "log-out", "minutes": 0..525600},
   "singleSpace": bool, "twoStep": bool}}
 ```
 
-- Every member is present, with these types and ranges (malformed). There are no other policy
-  names: a new one needs a new version of this section.
+- Every member is present, with these types and ranges (malformed), except `noPasskeyUse`. There
+  are no other policy names: a new one needs a new version of this section.
+- `noPasskeyUse` (added 2026-12-07) is the one member that may be missing. It is present only as
+  `true`, and a set that leaves it out has it `false`: a present `false`, or any other type, is
+  malformed, so a set has one spelling (the record is canonical bytes) and every record signed
+  before the member existed keeps its bytes and its meaning. A client from before it reads a
+  record that holds `noPasskeyUse` as malformed, like any other unknown member, so a space whose
+  Owners never turn it on stays readable by every version.
 - `sessionTimeout.action` is `none` exactly when `minutes` is `0` (invalid).
 - When `accountRecovery` is `true`, the state after has a recovery key (invalid).
 - The set differs from the current one (invalid).
@@ -2077,7 +2112,9 @@ new name version.
 State: the policy set is this one. It maps to the server's `SpacePolicies` one to one: `0` and
 `false` everywhere in `masterPassword` is `master_password: None`, a `minLength` or `minComplexity` of
 `0` is `None`, `minutes: 0` is no timeout, and `log-out` is `logOut`. `accountRecovery` and
-`duplicateMatching` are the plan's account recovery and duplicate-matching switches.
+`duplicateMatching` are the plan's account recovery and duplicate-matching switches. `noPasskeyUse`
+is "Members can use shared passkeys" turned off (see "Passkeys in a space"): it is on by default, so
+the flag that is stored is the negative one and `false` is the default like every other flag.
 
 #### `recovery-key`, `recovery-key-clear`
 

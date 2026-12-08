@@ -446,6 +446,9 @@ pub struct Policies {
     pub duplicate_matching: bool,
     pub master_password: MasterPasswordPolicy,
     pub no_card_items: bool,
+    /// Members can't sign in with the space's passkeys. Off by default; the record leaves it out
+    /// while it is off.
+    pub no_passkey_use: bool,
     pub no_pin_unlock: bool,
     pub require_sso: bool,
     pub session_timeout: SessionTimeoutPolicy,

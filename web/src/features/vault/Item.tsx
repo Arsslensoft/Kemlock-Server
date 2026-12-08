@@ -30,6 +30,7 @@ import { siteInfoOf } from './itemLinks';
 import { ItemMenu, type ItemAction } from './ItemMenu';
 import { LinkedItems } from './LinkedItems';
 import { MoveDialog } from './MoveDialog';
+import { passkeySite } from './move';
 import { ServerHolds } from './ServerHolds';
 import { canCopy } from './copyDraft';
 import { hostOfUrl, isEditable, isWebUrl, kindLabel, tileLetter, timeAgo } from './kinds';
@@ -217,6 +218,11 @@ export default function Item() {
       {trashed ? (
         <Notice tone="warn">
           <p>{t('item.inTrash')}</p>
+        </Notice>
+      ) : null}
+      {item.kind === 'passkey' && space !== null && !trashed ? (
+        <Notice>
+          <p>{t('item.passkey.shared', { site: passkeySite(item) })}</p>
         </Notice>
       ) : null}
       {request !== undefined && login !== undefined && !trashed && (writable || managed) ? (

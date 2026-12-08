@@ -4512,6 +4512,11 @@
             "default": false,
             "type": "boolean"
           },
+          "noPasskeyUse": {
+            "default": false,
+            "description": "Clients don't let members sign in with the space's passkeys. Binds everyone, owners and admins too.",
+            "type": "boolean"
+          },
           "noPinUnlock": {
             "default": false,
             "type": "boolean"
