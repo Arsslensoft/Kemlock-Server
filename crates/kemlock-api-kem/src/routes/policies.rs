@@ -118,6 +118,8 @@ pub struct PoliciesDto {
     /// Clients make new items in the space, not in the member's own vault.
     pub central_ownership: bool,
     pub no_card_items: bool,
+    /// Clients don't let members sign in with the space's passkeys. Binds everyone, owners and admins too.
+    pub no_passkey_use: bool,
 }
 
 impl PoliciesDto {
@@ -135,6 +137,7 @@ impl PoliciesDto {
             no_pin_unlock: p.no_pin_unlock,
             central_ownership: p.central_ownership,
             no_card_items: p.no_card_items,
+            no_passkey_use: p.no_passkey_use,
         }
     }
 
@@ -152,6 +155,7 @@ impl PoliciesDto {
             no_pin_unlock: p.no_pin_unlock,
             central_ownership: p.central_ownership,
             no_card_items: p.no_card_items,
+            no_passkey_use: p.no_passkey_use,
         }
     }
 
@@ -178,6 +182,7 @@ impl PoliciesDto {
             no_pin_unlock: self.no_pin_unlock,
             central_ownership: self.central_ownership,
             no_card_items: self.no_card_items,
+            no_passkey_use: self.no_passkey_use,
         })
     }
 }

@@ -43,11 +43,13 @@ pub enum PolicyType {
     RemoveUnlockWithPin,
     /// No card items ("Restricted item types").
     RestrictedItemTypes,
+    /// Members can't sign in with the space's passkeys ("Members can use shared passkeys" off).
+    RestrictedPasskeyUse,
 }
 
 impl PolicyType {
     /// Every type, in a fixed order.
-    pub const ALL: [PolicyType; 11] = [
+    pub const ALL: [PolicyType; 12] = [
         PolicyType::TwoFactorAuthentication,
         PolicyType::MasterPassword,
         PolicyType::SingleOrg,
@@ -59,6 +61,7 @@ impl PolicyType {
         PolicyType::DisablePersonalVaultExport,
         PolicyType::RemoveUnlockWithPin,
         PolicyType::RestrictedItemTypes,
+        PolicyType::RestrictedPasskeyUse,
     ];
 }
 
@@ -182,6 +185,11 @@ pub struct SpacePolicies {
     pub central_ownership: bool,
     /// Clients refuse card items. Reported only.
     pub no_card_items: bool,
+    /// Clients don't let members sign in with the space's passkeys. Reported only. The setting
+    /// people see is "Members can use shared passkeys", which is on by default, so this is the
+    /// negative of it and, like every setting, defaults to off. It binds everyone, owners and
+    /// admins too.
+    pub no_passkey_use: bool,
 }
 
 impl SpacePolicies {
@@ -233,6 +241,7 @@ impl SpacePolicies {
             PolicyType::DisablePersonalVaultExport => self.disable_export,
             PolicyType::RemoveUnlockWithPin => self.no_pin_unlock,
             PolicyType::RestrictedItemTypes => self.no_card_items,
+            PolicyType::RestrictedPasskeyUse => self.no_passkey_use,
         }
     }
 }
@@ -271,6 +280,9 @@ pub struct EffectivePolicies {
     pub no_pin_unlock: bool,
     pub central_ownership: bool,
     pub no_card_items: bool,
+    /// A space they are in closes its passkeys to sign-in. A client checks the policy of the
+    /// space an item is in, not this fold.
+    pub no_passkey_use: bool,
 }
 
 impl EffectivePolicies {
@@ -296,6 +308,7 @@ impl EffectivePolicies {
             out.no_pin_unlock |= p.no_pin_unlock;
             out.central_ownership |= p.central_ownership;
             out.no_card_items |= p.no_card_items;
+            out.no_passkey_use |= p.no_passkey_use;
             if let Some(mp) = p.master_password {
                 out.master_password = Some(match out.master_password {
                     Some(seen) => seen.merge(mp),
@@ -357,6 +370,25 @@ mod tests {
                 PolicyType::SendOptions,
             ]
         );
+    }
+
+    #[test]
+    fn shared_passkeys_are_usable_until_the_policy_closes_them() {
+        assert!(!SpacePolicies::default().no_passkey_use);
+        let closed = SpacePolicies {
+            no_passkey_use: true,
+            ..SpacePolicies::default()
+        };
+        assert!(closed.any());
+        assert_eq!(closed.enabled_types(), vec![PolicyType::RestrictedPasskeyUse]);
+        assert_eq!(closed.validate(), Ok(()));
+        // It binds everyone, owners and admins included, and from the moment they accept.
+        for role in [SpaceRole::Owner, SpaceRole::Admin, SpaceRole::Member] {
+            let e = EffectivePolicies::of(&[bound(role, MemberState::Accepted, closed.clone())]);
+            assert!(e.no_passkey_use, "{role:?}");
+        }
+        let e = EffectivePolicies::of(&[bound(SpaceRole::Member, MemberState::Invited, closed)]);
+        assert!(!e.no_passkey_use);
     }
 
     #[test]
