@@ -1245,19 +1245,19 @@ mod tests {
         assert_eq!(
             Record::parse(&swap(
                 &off,
-                ""noCardItems":false,",
-                ""noCardItems":false,"noPasskeyUse":false,"
+                r#""noCardItems":false,"#,
+                r#""noCardItems":false,"noPasskeyUse":false,"#
             )),
             Err(Reason::Malformed),
             "false spelled out"
         );
         assert_eq!(
-            Record::parse(&swap(&on, ""noPasskeyUse":true", ""noPasskeyUse":1")),
+            Record::parse(&swap(&on, r#""noPasskeyUse":true"#, r#""noPasskeyUse":1"#)),
             Err(Reason::Malformed),
             "a number"
         );
         assert_eq!(
-            Record::parse(&swap(&on, ""noPasskeyUse":true", ""noPasskeyUse":null")),
+            Record::parse(&swap(&on, r#""noPasskeyUse":true"#, r#""noPasskeyUse":null"#)),
             Err(Reason::Malformed),
             "null"
         );
