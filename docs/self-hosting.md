@@ -65,7 +65,17 @@ also makes a security key or an account passkey for the extension (`mode=create`
 beside `options`, `state` and `redirect`; `prf=0` for a security key): WebAuthn binds a new
 credential to the origin of the page that makes it, so an extension page could not make one for
 this server. The page refuses creation options that name a relying party id other than this
-server's host, and answers only the extension addresses above.
+server's host, and answers only the extension addresses above and the Kemlock app's own callback.
+
+The Kemlock app opens the same page for the same reason, in the system's auth session (an
+`ASWebAuthenticationSession` on iOS, a Custom Tab on Android), with `redirect=kemlock://sso`. That
+one address is accepted as exact text, with no setting: a different case, a path, a query or a
+fragment on it is refused. The answer goes to it in the query, `kemlock://sso?result=...&state=...`,
+not the fragment, because the app's native sheets read the callback's `state` from the query as
+they do for single sign-on; the body of `result` is the same. On iOS the callback reaches only the
+session that opened the page. On Android any app can claim the `kemlock` scheme, so the app takes
+a callback only with the `state` it made, and the PRF output a passkey returns is useless without the
+passkey and the account's session.
 
 ## Mail, push and live sync
 

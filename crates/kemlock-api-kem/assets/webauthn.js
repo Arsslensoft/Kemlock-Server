@@ -5,7 +5,9 @@
 //
 //   #options=<base64url JSON of the server's PublicKeyCredentialRequestOptions>
 //   &state=<what the caller wants echoed, up to 256 URL-safe characters>
-//   &redirect=<the extension's own redirect address, on the server's allowlist>
+//   &redirect=<the extension's own redirect address, on the server's allowlist, or the Kemlock app's
+//              own callback, exactly `kemlock://sso`: the app is not a page and opens this page in the
+//              system's auth session (ASWebAuthenticationSession on iOS, a Custom Tab on Android)>
 //   &extension=<a Chromium extension id on the allowlist, when the caller opened this page and
 //               wants window.postMessage instead of a redirect>
 //   &prf=0  (leave it out to also ask for the PRF output that opens the vault)
@@ -15,8 +17,10 @@
 //                  rp.id, when it has one, must be this page's own host; with prf left out the
 //                  page makes a passkey that can open the vault, with `prf=0` a security key)
 //
-// The answer is a base64url JSON in `#result=...&state=...` of the redirect address, or in a
-// message to the opener: { state, credential, prf? } or { state, error } where error is
+// The answer is a base64url JSON in `#result=...&state=...` of the extension's redirect address, or
+// in a message to the opener. The app's callback gets it in the query instead,
+// `kemlock://sso?result=...&state=...`: the app's native sheets read the callback's `state` from the
+// query (as they do for single sign-on), so the fragment would not reach them. The body is: { state, credential, prf? } or { state, error } where error is
 // "cancelled", "unavailable" or "invalid". In create mode `credential` is the new credential as
 // PublicKeyCredential.toJSON() writes it (attestationObject, clientDataJSON, transports), with the
 // PRF output taken out of its extension results and sent as `prf` only. A person who dismisses the prompt can try again in the
@@ -28,6 +32,8 @@
   var CHROMIUM_HOST = '.chromiumapp.org';
   var FIREFOX_HOST = '.extensions.allizom.org';
   var REDIRECT_PATHS = ['/', '/sso'];
+  // The Kemlock app's callback. It is compared as text, never parsed: only these exact characters.
+  var APP_REDIRECT = 'kemlock://sso';
   var PRF_SALT = 'kemlock/v1/prf-salt';
   var STATE_PATTERN = /^[A-Za-z0-9._~-]{0,256}$/;
   var ID_PATTERN = /^[a-z0-9]{1,64}$/;
@@ -64,12 +70,13 @@
     return out;
   }
 
-  // Whether `text` is exactly an extension's redirect address that the admin named: https, the
+  // Whether `text` is exactly the Kemlock app's callback, or an extension's redirect address that the admin named: https, the
   // Chromium or Firefox host of an id on the list, the path / or /sso, and nothing else. Anything
   // else, an unlisted id included, gets no answer, so another extension can't read it.
   // The address is rebuilt from the list's own id, host and path, never the caller's text, so
   // nothing the caller wrote reaches the redirect. `null` for anything else.
   function redirectTarget(text) {
+    if (text === APP_REDIRECT) return APP_REDIRECT;
     var url;
     try {
       url = new URL(text);
@@ -262,7 +269,9 @@
     var body = Object.assign({ state: state }, payload);
     if (delivery.redirect) {
       var text = encode(new TextEncoder().encode(JSON.stringify(body)));
-      window.location.replace(delivery.redirect + '#result=' + text + (state ? '&state=' + encodeURIComponent(state) : ''));
+      var tail = 'result=' + text + (state ? '&state=' + encodeURIComponent(state) : '');
+      // The app's callback reads a query; an extension's address a fragment
+      window.location.replace(delivery.redirect + (delivery.redirect === APP_REDIRECT ? '?' : '#') + tail);
       return;
     }
     window.opener.postMessage({ type: 'kemlock-webauthn', body: body }, delivery.origin);
