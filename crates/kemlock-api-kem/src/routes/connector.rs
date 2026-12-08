@@ -124,6 +124,24 @@ mod tests {
     }
 
     #[test]
+    fn the_script_names_both_modes_and_pins_the_relying_party() {
+        assert!(SCRIPT.contains("navigator.credentials.get"));
+        assert!(SCRIPT.contains("navigator.credentials.create"));
+        assert!(SCRIPT.contains("mode !== null && mode !== 'get' && !creating"));
+        assert!(SCRIPT.contains("rp.id !== window.location.hostname"));
+        assert!(!SCRIPT.contains("innerHTML"));
+    }
+
+    #[test]
+    fn the_apps_callback_is_one_exact_text_and_answers_in_the_query() {
+        assert!(SCRIPT.contains("var APP_REDIRECT = 'kemlock://sso';"));
+        // Compared as text before any parsing, so no variant of it passes.
+        assert!(SCRIPT.contains("if (text === APP_REDIRECT) return APP_REDIRECT;"));
+        assert_eq!(SCRIPT.matches("kemlock://").count(), 3, "the constant and two comments");
+        assert!(SCRIPT.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
+    }
+
+    #[test]
     fn the_policy_allows_no_inline_script() {
         assert!(CONNECTOR_CSP.contains("script-src 'self';"));
         assert!(!CONNECTOR_CSP.contains("unsafe-inline"));
