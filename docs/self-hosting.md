@@ -60,7 +60,12 @@ An address is accepted only when it is exactly `https://<id>.chromiumapp.org/` o
 `https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, the id is on the list, and
 the sign-in began as a `kemlock-browser` device, which `finish` then requires too. The setting is
 read at start and is not in the admin console. Sign-in with a passkey or a security key from the
-extension runs on the server's own page, `/kem/v1/webauthn`, which needs no setting.
+extension runs on the server's own page, `/kem/v1/webauthn`, which needs no setting. The same page
+also makes a security key or an account passkey for the extension (`mode=create` in the fragment
+beside `options`, `state` and `redirect`; `prf=0` for a security key): WebAuthn binds a new
+credential to the origin of the page that makes it, so an extension page could not make one for
+this server. The page refuses creation options that name a relying party id other than this
+server's host, and answers only the extension addresses above.
 
 ## Mail, push and live sync
 

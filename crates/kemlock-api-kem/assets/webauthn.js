@@ -9,10 +9,17 @@
 //   &extension=<a Chromium extension id on the allowlist, when the caller opened this page and
 //               wants window.postMessage instead of a redirect>
 //   &prf=0  (leave it out to also ask for the PRF output that opens the vault)
+//   &mode=create  (leave it out, or `get`, to ask for an assertion as above; `create` makes a
+//                  credential instead: `options` is then the server's
+//                  PublicKeyCredentialCreationOptions, every binary value base64url, and its
+//                  rp.id, when it has one, must be this page's own host; with prf left out the
+//                  page makes a passkey that can open the vault, with `prf=0` a security key)
 //
 // The answer is a base64url JSON in `#result=...&state=...` of the redirect address, or in a
 // message to the opener: { state, credential, prf? } or { state, error } where error is
-// "cancelled", "unavailable" or "invalid". A person who dismisses the prompt can try again in the
+// "cancelled", "unavailable" or "invalid". In create mode `credential` is the new credential as
+// PublicKeyCredential.toJSON() writes it (attestationObject, clientDataJSON, transports), with the
+// PRF output taken out of its extension results and sent as `prf` only. A person who dismisses the prompt can try again in the
 // page; nothing is sent until there is an answer or a failure that retrying won't fix.
 // No inline script: this file is the only script, and the page's CSP allows nothing else.
 'use strict';
@@ -128,6 +135,106 @@
     return out;
   }
 
+  // The creation options of the server, as `{ publicKey: {...} }` or bare, with every binary value
+  // base64url; credentials.create wants buffers. The relying party is this page's own host and
+  // nothing else: options that name another rp id are refused, never rewritten.
+  function creationOptions(options) {
+    var inner = options && typeof options.publicKey === 'object' && options.publicKey ? options.publicKey : options;
+    if (!inner || typeof inner !== 'object' || Array.isArray(inner)) throw new Error('invalid');
+    var rp = inner.rp;
+    if (!rp || typeof rp !== 'object' || typeof rp.name !== 'string') throw new Error('invalid');
+    if (rp.id !== undefined && rp.id !== window.location.hostname) throw new Error('invalid');
+    var user = inner.user;
+    if (!user || typeof user !== 'object' || typeof user.name !== 'string') throw new Error('invalid');
+    if (user.displayName !== undefined && typeof user.displayName !== 'string') throw new Error('invalid');
+    var result = Object.assign({}, inner);
+    result.rp = Object.assign({}, rp, { id: window.location.hostname });
+    result.challenge = decode(inner.challenge);
+    result.user = Object.assign({}, user, { id: decode(user.id) });
+    var excluded = Array.isArray(inner.excludeCredentials) ? inner.excludeCredentials : [];
+    result.excludeCredentials = excluded.map(function (entry) {
+      return Object.assign({}, entry, { id: decode(entry.id) });
+    });
+    // Whatever extensions the server asked for stay, except PRF, which only this page decides.
+    var extensions = Object.assign({}, inner.extensions);
+    delete extensions.prf;
+    result.extensions = extensions;
+    return result;
+  }
+
+  // The new credential as PublicKeyCredential.toJSON() writes it, or the same by hand for a
+  // browser that has no toJSON. The PRF output is not part of it: it goes in `prf`, once.
+  function encodeNewCredential(credential) {
+    var out;
+    if (typeof credential.toJSON === 'function') {
+      out = credential.toJSON();
+    } else {
+      var response = credential.response;
+      out = {
+        id: credential.id,
+        rawId: encode(new Uint8Array(credential.rawId)),
+        type: credential.type,
+        response: {
+          attestationObject: encode(new Uint8Array(response.attestationObject)),
+          clientDataJSON: encode(new Uint8Array(response.clientDataJSON)),
+          transports: typeof response.getTransports === 'function' ? response.getTransports() : [],
+        },
+        clientExtensionResults: {},
+      };
+      if (credential.authenticatorAttachment) out.authenticatorAttachment = credential.authenticatorAttachment;
+    }
+    var results = out.clientExtensionResults;
+    if (results && typeof results === 'object' && results.prf && typeof results.prf === 'object') {
+      results.prf = { enabled: results.prf.enabled === true };
+    }
+    return out;
+  }
+
+  async function prfSaltHash() {
+    return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(PRF_SALT)));
+  }
+
+  // Makes a credential for this page's host. An authenticator that supports PRF but doesn't
+  // evaluate it when it makes a credential is asked once more, with a challenge that goes nowhere,
+  // for the output; if that is dismissed the credential is still made, it just won't open a vault.
+  async function make(options, withPrf) {
+    var publicKey = creationOptions(options);
+    var first = null;
+    if (withPrf) {
+      first = await prfSaltHash();
+      publicKey.extensions.prf = { eval: { first: first } };
+    }
+    var credential = await navigator.credentials.create({ publicKey: publicKey });
+    if (!credential) throw new DOMException('no answer', 'NotAllowedError');
+    var answer = { credential: encodeNewCredential(credential) };
+    if (!withPrf) return answer;
+    var results = credential.getClientExtensionResults();
+    var prf = results.prf || {};
+    if (prf.results && prf.results.first) {
+      answer.prf = encode(new Uint8Array(prf.results.first));
+    } else if (prf.enabled) {
+      say('Touch your passkey once more to finish setting it up.');
+      try {
+        var again = await navigator.credentials.get({
+          publicKey: {
+            challenge: crypto.getRandomValues(new Uint8Array(32)),
+            rpId: window.location.hostname,
+            userVerification: 'required',
+            allowCredentials: [{ type: 'public-key', id: credential.rawId }],
+            extensions: { prf: { eval: { first: first } } },
+          },
+        });
+        var got = again ? again.getClientExtensionResults() : {};
+        if (got.prf && got.prf.results && got.prf.results.first) {
+          answer.prf = encode(new Uint8Array(got.prf.results.first));
+        }
+      } catch (e) {
+        // The credential is made; it just won't open the vault.
+      }
+    }
+    return answer;
+  }
+
   async function ask(options, withPrf) {
     var publicKey = requestOptions(options);
     if (withPrf) {
@@ -163,18 +270,30 @@
     window.close();
   }
 
+  // What the page says it is doing, so the person knows what the prompt is for.
+  function creatingText(withPrf) {
+    var host = window.location.hostname;
+    return withPrf
+      ? 'Creating a passkey for ' + host + ' in your Kemlock account. Follow your browser\'s prompt.'
+      : 'Adding a security key to your Kemlock account on ' + host + '. Follow your browser\'s prompt.';
+  }
+
   async function attempt(params, delivery, state) {
     retry.hidden = true;
-    say('Waiting for your passkey or security key.');
+    var mode = params.get('mode');
+    var withPrf = params.get('prf') !== '0';
+    var creating = mode === 'create';
+    say(creating ? creatingText(withPrf) : 'Waiting for your passkey or security key.');
     var payload;
     try {
+      if (mode !== null && mode !== 'get' && !creating) throw new Error('invalid');
       var options = JSON.parse(new TextDecoder().decode(decode(params.get('options') || '')));
-      payload = await ask(options, params.get('prf') !== '0');
+      payload = creating ? await make(options, withPrf) : await ask(options, withPrf);
     } catch (error) {
       payload = { error: reason(error) };
     }
     if (payload.error === 'cancelled') {
-      say('The passkey was not used.');
+      say(creating ? (withPrf ? 'The passkey was not created.' : 'The security key was not added.') : 'The passkey was not used.');
       retry.hidden = false;
       retry.onclick = function () {
         attempt(params, delivery, state);

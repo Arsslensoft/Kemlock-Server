@@ -124,6 +124,15 @@ mod tests {
     }
 
     #[test]
+    fn the_script_names_both_modes_and_pins_the_relying_party() {
+        assert!(SCRIPT.contains("navigator.credentials.get"));
+        assert!(SCRIPT.contains("navigator.credentials.create"));
+        assert!(SCRIPT.contains("mode !== null && mode !== 'get' && !creating"));
+        assert!(SCRIPT.contains("rp.id !== window.location.hostname"));
+        assert!(!SCRIPT.contains("innerHTML"));
+    }
+
+    #[test]
     fn the_policy_allows_no_inline_script() {
         assert!(CONNECTOR_CSP.contains("script-src 'self';"));
         assert!(!CONNECTOR_CSP.contains("unsafe-inline"));

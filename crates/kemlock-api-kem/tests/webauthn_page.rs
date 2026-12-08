@@ -95,6 +95,55 @@ async fn the_script_is_javascript_under_the_same_policy() {
 }
 
 #[tokio::test]
+async fn the_script_can_make_a_credential_for_this_servers_host_only() {
+    let app = App::new(false);
+    let reply = app.client().get("/kem/v1/webauthn/connector.js").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let script = String::from_utf8(reply.body).expect("UTF-8");
+    // `mode=create` makes a credential and answers it as PublicKeyCredential.toJSON() writes it,
+    // with a hand-made form for a browser that has none.
+    assert!(script.contains("navigator.credentials.create"));
+    assert!(script.contains("'create'"));
+    assert!(script.contains("credential.toJSON"));
+    assert!(script.contains("attestationObject"));
+    assert!(script.contains("clientDataJSON"));
+    assert!(script.contains("getTransports"));
+    // The relying party is the page's own host: another rp id is refused, not rewritten.
+    assert!(script.contains("rp.id !== window.location.hostname"));
+    assert!(script.contains("rpId: window.location.hostname"));
+    // The PRF output travels in `prf` only, and a security key (`prf=0`) never asks for it.
+    assert!(script.contains("results.prf = { enabled: results.prf.enabled === true }"));
+    assert!(script.contains("if (!withPrf) return answer;"));
+    // The answer still goes only to an allowlisted extension address.
+    assert!(script.contains("redirectTarget("));
+    assert!(script.contains("delete extensions.prf"));
+    // What is being made is said on the page, in both cases.
+    assert!(script.contains("Creating a passkey for"));
+    assert!(script.contains("Adding a security key to your Kemlock account"));
+    assert!(!script.contains("eval("));
+    assert!(!script.contains("innerHTML"));
+}
+
+#[tokio::test]
+async fn the_policy_stays_tight_for_both_modes() {
+    // The request, including its mode, is in the fragment, which no server sees, so there is one
+    // page; the policy allows nothing the creation needs beyond what asking did.
+    let app = App::new(false);
+    let plain = app.client().get("/kem/v1/webauthn").await;
+    let policy = plain
+        .header("content-security-policy")
+        .expect("a policy")
+        .to_owned();
+    assert_eq!(
+        policy,
+        "default-src 'none'; script-src 'self'; base-uri 'none'; form-action 'none'; \
+         frame-ancestors 'none'; connect-src 'none'; require-trusted-types-for 'script'"
+    );
+    let page = String::from_utf8(plain.body).expect("UTF-8");
+    assert!(!page.contains("mode"), "the mode is never in the served page");
+}
+
+#[tokio::test]
 async fn the_connector_has_no_other_methods_and_unknown_paths_stay_not_found() {
     let app = App::new(false);
     let reply = app
