@@ -21,7 +21,7 @@ hkdf.workspace = true
 hmac.workspace = true
 # KDBX 3.1 and 4 (MIT; sseemayer/keepass-rs). It runs its own key derivation, so `kdbx` reads the
 # file's KDF settings first and refuses a cost over the limits.
-keepass = "0.17.0"
+keepass = "0.18.5"
 miniz_oxide = "0.9.1"
 # OpenPGP, for Proton Pass's encrypted export. No bzip2: it needs a C compiler.
 pgp = { version = "0.21.1", default-features = false }
@@ -35,4 +35,4 @@ workspace = true
 
 [dev-dependencies]
 # The tests write KDBX 4 files with the same reader's writer.
-keepass = { version = "0.17.0", features = ["save_kdbx4"] }
+keepass = { version = "0.18.5", features = ["save_kdbx4"] }
