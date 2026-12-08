@@ -1123,7 +1123,11 @@ async fn an_opaque2_registration_for_a_taken_address_opens_for_the_client_like_a
     // address must not fail where a free one passes, or the client learns which it is.
     let s = scene().await;
     make_user(&s.world, TAKEN_EMAIL).await;
-    let (key, _sig, _suite) = s.world.password.opaque2_server_key(1).expect("the epoch's key");
+    let (key, _sig, _suite) = s
+        .world
+        .password
+        .opaque2_server_key(1)
+        .expect("the epoch's key");
     let key = kemlock_crypto::kx1::PublicKey::from_bytes(&key).expect("a kx1 key");
     let ask = |email: &'static str| {
         let credentials = s.credentials();
@@ -1141,8 +1145,11 @@ async fn an_opaque2_registration_for_a_taken_address_opens_for_the_client_like_a
                 .start_with_protocol(user, Some(email), &request, JKT, Some(2))
                 .await
                 .expect("answered");
-            let finished =
-                kemlock_crypto::opaque2::client_registration_finish(state, &NEW_PASSWORD, &started.response);
+            let finished = kemlock_crypto::opaque2::client_registration_finish(
+                state,
+                &NEW_PASSWORD,
+                &started.response,
+            );
             (started, finished)
         }
     };
@@ -1151,7 +1158,10 @@ async fn an_opaque2_registration_for_a_taken_address_opens_for_the_client_like_a
     let (taken, taken_finished) = ask(TAKEN_EMAIL).await;
 
     assert!(free_finished.is_ok());
-    assert!(taken_finished.is_ok(), "a taken address is not told apart by the client's own checks");
+    assert!(
+        taken_finished.is_ok(),
+        "a taken address is not told apart by the client's own checks"
+    );
     assert_eq!(free.response.len(), taken.response.len());
     assert_eq!(free.ticket.len(), taken.ticket.len());
 }

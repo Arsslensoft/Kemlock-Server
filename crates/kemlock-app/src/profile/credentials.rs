@@ -210,9 +210,10 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             (Some(decoy), _) => self
                 .auth
                 .registration_response_at(active_epoch, decoy, request)?,
-            (None, 2) => self
-                .auth
-                .opaque2_registration_response_at(active_epoch, &credential, request)?,
+            (None, 2) => {
+                self.auth
+                    .opaque2_registration_response_at(active_epoch, &credential, request)?
+            }
             (None, _) => self
                 .auth
                 .registration_response_at(active_epoch, &credential, request)?,

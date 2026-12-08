@@ -137,7 +137,11 @@ mod tests {
         assert!(SCRIPT.contains("var APP_REDIRECT = 'kemlock://sso';"));
         // Compared as text before any parsing, so no variant of it passes.
         assert!(SCRIPT.contains("if (text === APP_REDIRECT) return APP_REDIRECT;"));
-        assert_eq!(SCRIPT.matches("kemlock://").count(), 2, "the constant and one comment");
+        assert_eq!(
+            SCRIPT.matches("kemlock://").count(),
+            2,
+            "the constant and one comment"
+        );
         assert!(SCRIPT.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
     }
 
@@ -181,13 +185,22 @@ mod tests {
         assert!(SCRIPT.contains("{ name: 'ECDH', namedCurve: 'P-256' }"));
         assert!(SCRIPT.contains("{ name: 'ECDH', public: peer }"));
         assert!(SCRIPT.contains("salt: join(epk, key)"));
-        assert!(SCRIPT.contains("{ name: 'AES-GCM', iv: nonce, additionalData: new TextEncoder().encode(state) }"));
-        assert!(SCRIPT.contains("tail = 'epk=' + encode(box.epk) + '&result=' + encode(box.sealed)"));
+        assert!(SCRIPT.contains(
+            "{ name: 'AES-GCM', iv: nonce, additionalData: new TextEncoder().encode(state) }"
+        ));
+        assert!(
+            SCRIPT.contains("tail = 'epk=' + encode(box.epk) + '&result=' + encode(box.sealed)")
+        );
         // The page's one-time private key is not extractable, and a failure to seal sends nothing.
         assert!(SCRIPT.contains("crypto.subtle.generateKey(curve, false, ['deriveBits'])"));
         assert!(SCRIPT.contains("so it was not sent"));
         // The plain form is only the extension's: the one place `result=` is built from the JSON text itself.
-        assert_eq!(SCRIPT.matches("'result=' + encode(new TextEncoder().encode(text))").count(), 1);
+        assert_eq!(
+            SCRIPT
+                .matches("'result=' + encode(new TextEncoder().encode(text))")
+                .count(),
+            1
+        );
     }
 
     #[test]
