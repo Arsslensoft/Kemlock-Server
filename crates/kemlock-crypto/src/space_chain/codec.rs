@@ -1257,7 +1257,11 @@ mod tests {
             "a number"
         );
         assert_eq!(
-            Record::parse(&swap(&on, r#""noPasskeyUse":true"#, r#""noPasskeyUse":null"#)),
+            Record::parse(&swap(
+                &on,
+                r#""noPasskeyUse":true"#,
+                r#""noPasskeyUse":null"#
+            )),
             Err(Reason::Malformed),
             "null"
         );

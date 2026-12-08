@@ -137,7 +137,11 @@ mod tests {
         assert!(SCRIPT.contains("var APP_REDIRECT = 'kemlock://sso';"));
         // Compared as text before any parsing, so no variant of it passes.
         assert!(SCRIPT.contains("if (text === APP_REDIRECT) return APP_REDIRECT;"));
-        assert_eq!(SCRIPT.matches("kemlock://").count(), 3, "the constant and two comments");
+        assert_eq!(
+            SCRIPT.matches("kemlock://").count(),
+            3,
+            "the constant and two comments"
+        );
         assert!(SCRIPT.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
     }
 
@@ -145,15 +149,27 @@ mod tests {
     fn the_apps_callback_never_gets_an_assertion_or_a_prf_evaluation_of_one() {
         // Get mode for `kemlock://sso` is refused before the options are read or any prompt is
         // shown, so no assertion is made and no PRF is evaluated for it.
-        let refusal = "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
-        let at = SCRIPT.find(refusal).expect("get mode is refused for the app's callback");
-        let ceremony = SCRIPT.find("payload = creating ? await make(options, withPrf) : await ask(options, withPrf);");
-        assert!(at < ceremony.expect("the ceremony"), "refused before the ceremony");
-        let options_read = SCRIPT.find("JSON.parse(new TextDecoder()").expect("options are read");
+        let refusal =
+            "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
+        let at = SCRIPT
+            .find(refusal)
+            .expect("get mode is refused for the app's callback");
+        let ceremony = SCRIPT.find(
+            "payload = creating ? await make(options, withPrf) : await ask(options, withPrf);",
+        );
+        assert!(
+            at < ceremony.expect("the ceremony"),
+            "refused before the ceremony"
+        );
+        let options_read = SCRIPT
+            .find("JSON.parse(new TextDecoder()")
+            .expect("options are read");
         assert!(at < options_read, "refused before the options are read");
         // The last line of defence: an assertion never leaves the page for that address.
         assert!(SCRIPT.contains("if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"));
-        assert!(SCRIPT.contains("response.signature !== undefined || response.authenticatorData !== undefined"));
+        assert!(SCRIPT.contains(
+            "response.signature !== undefined || response.authenticatorData !== undefined"
+        ));
         // Its refusal reaches the app as `invalid`, like any other bad request.
         assert!(SCRIPT.contains("if (error && error.message === 'invalid') return 'invalid';"));
     }

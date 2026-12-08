@@ -159,15 +159,21 @@ async fn get_mode_for_the_apps_callback_is_refused_and_no_assertion_is_sent_ther
     let reply = app.client().get("/kem/v1/webauthn/connector.js").await;
     assert_eq!(reply.status, StatusCode::OK);
     let script = String::from_utf8(reply.body).expect("UTF-8");
-    let refusal = "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
-    let refused_at = script.find(refusal).expect("get is refused for the app's callback");
+    let refusal =
+        "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
+    let refused_at = script
+        .find(refusal)
+        .expect("get is refused for the app's callback");
     let asks_at = script
         .find("await ask(options, withPrf)")
         .expect("the page asks for an assertion for the others");
     let reads_at = script
         .find("JSON.parse(new TextDecoder()")
         .expect("the options are read");
-    assert!(refused_at < reads_at && refused_at < asks_at, "refused before anything is asked");
+    assert!(
+        refused_at < reads_at && refused_at < asks_at,
+        "refused before anything is asked"
+    );
     assert!(script.contains(
         "if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"
     ));
@@ -197,7 +203,10 @@ async fn the_policy_stays_tight_for_both_modes() {
          frame-ancestors 'none'; connect-src 'none'; require-trusted-types-for 'script'"
     );
     let page = String::from_utf8(plain.body).expect("UTF-8");
-    assert!(!page.contains("mode"), "the mode is never in the served page");
+    assert!(
+        !page.contains("mode"),
+        "the mode is never in the served page"
+    );
 }
 
 #[tokio::test]

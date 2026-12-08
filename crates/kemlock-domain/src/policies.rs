@@ -380,7 +380,10 @@ mod tests {
             ..SpacePolicies::default()
         };
         assert!(closed.any());
-        assert_eq!(closed.enabled_types(), vec![PolicyType::RestrictedPasskeyUse]);
+        assert_eq!(
+            closed.enabled_types(),
+            vec![PolicyType::RestrictedPasskeyUse]
+        );
         assert_eq!(closed.validate(), Ok(()));
         // It binds everyone, owners and admins included, and from the moment they accept.
         for role in [SpaceRole::Owner, SpaceRole::Admin, SpaceRole::Member] {
