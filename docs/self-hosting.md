@@ -70,9 +70,23 @@ server's host, and answers only the extension addresses above and the Kemlock ap
 The Kemlock app opens the same page to make a passkey or a security key, in the system's auth
 session (an `ASWebAuthenticationSession` on iOS, a Custom Tab on Android), with `redirect=kemlock://sso`
 and `mode=create`. That one address is accepted as exact text, with no setting: a different case, a
-path, a query or a fragment on it is refused. The answer goes to it in the query,
-`kemlock://sso?result=...&state=...`, not the fragment, because the app's native sheets read the
-callback's `state` from the query as they do for single sign-on; the body of `result` is the same.
+path, a query or a fragment on it is refused. The answer goes to it in the query, not the fragment,
+because the app's native sheets read the callback's `state` from the query as they do for single
+sign-on, and it is sealed (below): `kemlock://sso?epk=...&result=...&state=...`.
+
+On Android any app can claim the `kemlock` scheme, so the callback could be read by another app, and
+the answer of creating a credential holds the attestation and the PRF output that opens the vault.
+The app therefore makes a one-time ECDH P-256 key pair for each request and puts its public key in
+the fragment as `rk` (base64url of the 65-byte uncompressed point). **The page refuses
+`redirect=kemlock://sso` without a well-formed `rk`**: it does nothing and shows no prompt. With it, the page
+encrypts the whole answer body (`{state, credential, prf?}` or `{state, error}`) and sends only
+`epk` (its own one-time public key, 65 bytes, base64url), `result` (base64url of the 12-byte nonce
+followed by the AES-256-GCM ciphertext and tag) and the plain `state`. The key is ECDH P-256 of the
+page's one-time private key and `rk` (the shared x coordinate), through HKDF-SHA-256 with salt
+`epk || rk` (both 65-byte points) and info `kemlock-webauthn-result-v1`; the AES-GCM additional data
+is the UTF-8 `state`. Only the app, which holds the private half of `rk`, can open it. If sealing
+fails the page sends nothing. The extension's addresses are not sealed: they are https addresses of
+an extension on the allowlist that no other app can claim.
 
 That address only ever carries the result of creating a credential. On iOS the callback reaches only
 the session that opened the page, but on Android any app can claim the `kemlock` scheme, and an

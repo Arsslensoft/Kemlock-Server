@@ -141,7 +141,11 @@ async fn the_script_answers_the_apps_callback_and_only_that_exact_address() {
     // The app's native sheets read the callback's state from the query, so the answer goes there;
     // an extension's address still gets the fragment.
     assert!(script.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
-    assert!(script.contains("'result=' + text"));
+    assert!(script.contains("'result=' + encode(new TextEncoder().encode(text))"));
+    // What goes to the app's callback is sealed to the app's one-time key (`rk`), which it must name.
+    assert!(script.contains("var key = recipientKey(params.get('rk'));"));
+    assert!(script.contains("'&result=' + encode(box.sealed)"));
+    assert!(script.contains("kemlock-webauthn-result-v1"));
     // A browser may not open the app by script, so the page also offers a link the person taps.
     assert!(script.contains("Return to Kemlock"));
     assert!(script.contains("document.createElement('a')"));
