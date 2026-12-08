@@ -260,12 +260,15 @@ export function useVaultActions() {
       target,
       linked,
       writable,
+      keyHidden,
     }: {
       item: VaultItem;
       target: MoveTarget;
       linked: VaultItem[];
       writable: boolean;
-    }) => moveItem(deps, vaultStore, item, target, { linked, writable, files: itemFiles }),
+      /** A passkey of a space whose key this person's grants hide: it can't leave the space. */
+      keyHidden?: boolean;
+    }) => moveItem(deps, vaultStore, item, target, { linked, writable, keyHidden, files: itemFiles }),
     onSuccess: publish,
     onError: afterFailure,
   });
