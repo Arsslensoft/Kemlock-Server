@@ -1300,7 +1300,7 @@
         "description": "The device a sign-in names. A field it doesn't know is ignored, not refused: apps that are out\nin the world send fields this server no longer reads, and a sign-in must not fail on them.",
         "properties": {
           "deviceType": {
-            "description": "With `kind` `\"kemlock-browser\"`: the browser, by device type: 2 Chrome, 3 Firefox,\n5 Edge. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
+            "description": "With `kind` `\"kemlock-browser\"`: the browser, by device type: 2 Chrome, 3 Firefox,\n4 Opera, 5 Edge, 20 Safari. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
             "format": "int32",
             "type": [
               "integer",

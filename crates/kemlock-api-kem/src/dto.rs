@@ -365,7 +365,7 @@ pub struct DeviceDto {
     #[schema(value_type = Option<String>)]
     pub kind: Option<kemlock_domain::DeviceKind>,
     /// With `kind` `"kemlock-browser"`: the browser, by device type: 2 Chrome, 3 Firefox,
-    /// 5 Edge. The server adds the browser's name to the device's name
+    /// 4 Opera, 5 Edge, 20 Safari. The server adds the browser's name to the device's name
     /// when it isn't there. Refused with any other kind.
     pub device_type: Option<i32>,
 }
@@ -381,7 +381,7 @@ impl DeviceDto {
                 .flatten()
                 .ok_or_else(|| {
                     Problem::bad_request(
-                        "deviceType is 2, 3 or 5 and goes with kind \"kemlock-browser\"",
+                        "deviceType is 2, 3, 4, 5 or 20 and goes with kind \"kemlock-browser\"",
                     )
                 })?;
             if !name
