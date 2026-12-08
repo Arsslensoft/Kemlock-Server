@@ -907,7 +907,6 @@ async fn the_openapi_document_names_the_new_routes() {
 
 #[tokio::test]
 async fn the_extension_is_a_device_of_its_own_kind_named_for_its_browser() {
-    let (app, open, session) = open_device().await;
     for (device_type, browser) in [
         (2, "Chrome"),
         (3, "Firefox"),
@@ -915,6 +914,8 @@ async fn the_extension_is_a_device_of_its_own_kind_named_for_its_browser() {
         (5, "Edge"),
         (20, "Safari"),
     ] {
+        // An app per browser: one account's device requests are rate limited.
+        let (app, open, session) = open_device().await;
         let asked = app
             .client()
             .post(
