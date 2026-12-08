@@ -137,11 +137,7 @@ mod tests {
         assert!(SCRIPT.contains("var APP_REDIRECT = 'kemlock://sso';"));
         // Compared as text before any parsing, so no variant of it passes.
         assert!(SCRIPT.contains("if (text === APP_REDIRECT) return APP_REDIRECT;"));
-        assert_eq!(
-            SCRIPT.matches("kemlock://").count(),
-            3,
-            "the constant and two comments"
-        );
+        assert_eq!(SCRIPT.matches("kemlock://").count(), 2, "the constant and one comment");
         assert!(SCRIPT.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
     }
 
@@ -172,6 +168,26 @@ mod tests {
         ));
         // Its refusal reaches the app as `invalid`, like any other bad request.
         assert!(SCRIPT.contains("if (error && error.message === 'invalid') return 'invalid';"));
+    }
+
+    #[test]
+    fn the_apps_callback_gets_only_a_sealed_answer_and_needs_the_apps_key() {
+        // Without a well-formed `rk` the app's callback is no delivery at all: the page does nothing.
+        assert!(SCRIPT.contains("var key = recipientKey(params.get('rk'));"));
+        assert!(SCRIPT.contains("return key === null ? null : { redirect: target, key: key };"));
+        assert!(SCRIPT.contains("return key.length === 65 && key[0] === 4 ? key : null;"));
+        // The whole body is sealed: ECDH P-256, HKDF-SHA-256 (salt epk || rk) and AES-256-GCM bound to the state.
+        assert!(SCRIPT.contains("var SEAL_INFO = 'kemlock-webauthn-result-v1';"));
+        assert!(SCRIPT.contains("{ name: 'ECDH', namedCurve: 'P-256' }"));
+        assert!(SCRIPT.contains("{ name: 'ECDH', public: peer }"));
+        assert!(SCRIPT.contains("salt: join(epk, key)"));
+        assert!(SCRIPT.contains("{ name: 'AES-GCM', iv: nonce, additionalData: new TextEncoder().encode(state) }"));
+        assert!(SCRIPT.contains("tail = 'epk=' + encode(box.epk) + '&result=' + encode(box.sealed)"));
+        // The page's one-time private key is not extractable, and a failure to seal sends nothing.
+        assert!(SCRIPT.contains("crypto.subtle.generateKey(curve, false, ['deriveBits'])"));
+        assert!(SCRIPT.contains("so it was not sent"));
+        // The plain form is only the extension's: the one place `result=` is built from the JSON text itself.
+        assert_eq!(SCRIPT.matches("'result=' + encode(new TextEncoder().encode(text))").count(), 1);
     }
 
     #[test]
