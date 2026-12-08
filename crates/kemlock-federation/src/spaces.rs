@@ -623,7 +623,14 @@ fn decode_policies(f: &Fields<'_>) -> Result<PolicyState> {
     };
     let no_passkey_use = match f.get(17) {
         None => false,
-        Some(_) => f.flag(17)?,
+        // Written only as 1: an explicit 0 is a second spelling of "off", so a record carrying it is
+        // refused (the chain codec does the same), keeping one canonical byte form per state.
+        Some(_) => {
+            if !f.flag(17)? {
+                return Err(FedError::Malformed("a flag that is only ever written as on is off"));
+            }
+            true
+        }
     };
     Ok(PolicyState {
         policies: SpacePolicies {
@@ -950,6 +957,16 @@ mod tests {
         let value = Value::decode(&on).expect("cbor");
         let fields = value.as_fields().expect("a map");
         assert_eq!(decode_policies(&fields).expect("read"), state(true));
+        // An explicit 0 is a second spelling of off: refused.
+        let Value::Map(entries) = &value else { panic!("a map") };
+        let spelled_off = Value::map(
+            entries
+                .iter()
+                .map(|(k, v)| (*k, if *k == 17 { Value::flag(false) } else { v.clone() }))
+                .collect(),
+        );
+        let spelled_off_fields = spelled_off.as_fields().expect("a map");
+        assert!(decode_policies(&spelled_off_fields).is_err());
     }
 
     #[test]
