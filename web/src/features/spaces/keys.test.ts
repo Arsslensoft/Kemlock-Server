@@ -3,7 +3,7 @@ import type { CollectionDto, GrantDto, MemberDto, SpaceViewDto } from '@/api/spa
 import { encodeB64, utf8 } from '@/lib/b64url';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
-import { canEditCollection, createSpaceKeyLoader, loadWritableCollections, openSpaceKeys } from './keys';
+import { canEditCollection, collectionHidesPasswords, createSpaceKeyLoader, loadWritableCollections, openSpaceKeys } from './keys';
 import type { SpaceDeps } from './model';
 
 // The boxes these tests serve carry no signature; `signed` says to treat them as signed ones, so the
@@ -154,7 +154,43 @@ describe('canEditCollection', () => {
   });
 });
 
+describe('collectionHidesPasswords', () => {
+  it('hides passwords only when every grant of the collection that applies to me hides them', () => {
+    const grants: GrantDto[] = [
+      { collection: C1, grantee: `user:${ME}`, permission: 'edit-hide-passwords' },
+      { collection: C2, grantee: `user:${ME}`, permission: 'view-hide-passwords' },
+      { collection: C2, grantee: 'group:g1', permission: 'edit' },
+      { collection: C3, grantee: `user:${ME}`, permission: 'view' },
+    ];
+    const v = view('member', grants);
+    const groups = [{ id: 'g1', members: [ME] }];
+    expect(collectionHidesPasswords(v, groups, C1)).toBe(true);
+    // The more permissive grant, here through a group, wins.
+    expect(collectionHidesPasswords(v, groups, C2)).toBe(false);
+    expect(collectionHidesPasswords(v, [], C2)).toBe(true);
+    expect(collectionHidesPasswords(v, groups, C3)).toBe(false);
+  });
+
+  it('fails closed: with no grant at all the passwords count as hidden, an owner or admin included', () => {
+    const grants: GrantDto[] = [{ collection: C1, grantee: 'user:someone-else', permission: 'manage' }];
+    expect(collectionHidesPasswords(view('member', grants), [], C1)).toBe(true);
+    expect(collectionHidesPasswords(view('owner', []), [], C1)).toBe(true);
+    expect(collectionHidesPasswords(view('admin', []), [], C3)).toBe(true);
+  });
+});
+
 describe('loadWritableCollections', () => {
+  it('says for each collection whether my grants hide passwords', async () => {
+    const d = deps(
+      view('member', [
+        { collection: C1, grantee: `user:${ME}`, permission: 'edit' },
+        { collection: C2, grantee: `user:${ME}`, permission: 'edit-hide-passwords' },
+      ]),
+    );
+    const list = await loadWritableCollections(d);
+    expect(Object.fromEntries(list.map((c) => [c.collectionId, c.hidesPasswords]))).toMatchObject({ [C1]: false });
+  });
+
   it('lists the collections I hold a key for and may edit, with their names', async () => {
     const d = deps(
       view('member', [

@@ -180,6 +180,16 @@ describe('the ⋯ menu on the page', () => {
     expect(screen.getByRole('menuitem', { name: 'Move to a space' })).toBeInTheDocument();
   });
 
+  it('says a passkey in a space can be used to sign in by everyone who sees it, and says nothing of one in the vault', () => {
+    show(make('passkey', { name: 'GitHub', rpId: 'github.com' }, { owner: 'space:00000000-0000-4000-8000-0000000000b1', collectionId: '00000000-0000-4000-8000-0000000000c1' }));
+    expect(screen.getByText(/Everyone in the space who can see it can sign in as its owner on github.com/)).toBeInTheDocument();
+  });
+
+  it('shows no such note for a passkey in the account\'s own vault', () => {
+    show(make('passkey', { name: 'GitHub', rpId: 'github.com' }));
+    expect(screen.queryByText(/can sign in as its owner/)).not.toBeInTheDocument();
+  });
+
   it('opens the websites page', async () => {
     const user = userEvent.setup();
     show(make('login', github));
