@@ -47,14 +47,17 @@ and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)
 
 Single sign-on for the Kemlock browser extension ends at the extension's own address, which only
-that extension can read: Chrome and Edge give it `https://<extension id>.chromiumapp.org/`, Firefox
-`https://<hash>.extensions.allizom.org/`. The server hands a sign-in code to that address only for
+that extension can read: Chrome and Edge give it `https://<extension id>.chromiumapp.org/`, and Opera
+most likely does too (nobody has confirmed it yet; check it with `docs/opera-checklist.md` in the
+extension repo), Firefox `https://<hash>.extensions.allizom.org/`. The server hands a sign-in code to that address only for
 an extension you name, because any other installed extension could otherwise read the code. Set
 `KEMLOCK_BROWSER_EXTENSION_IDS` (or `browser_extension_ids` in `kemlock.toml`) to the
 comma-separated ids of the extensions your people use, for example
 `KEMLOCK_BROWSER_EXTENSION_IDS=abcdefghijklmnopabcdefghijklmnop,0123456789abcdef0123456789abcdef01234567`:
-a Chrome or Edge extension's id, and for Firefox the hash its redirect address starts with. It is empty by default, so no extension
-may until you set it. Letters and digits only; the server refuses to start on anything else.
+a Chrome, Edge or Opera extension's id, and for Firefox the hash its redirect address starts with. An
+install from Opera Add-ons has its own id, different from the Chrome Web Store's, so list both. An
+Opera user who installed from the Chrome Web Store has the Chrome id. It is empty by default, so no
+extension may until you set it. Letters and digits only; the server refuses to start on anything else.
 
 An address is accepted only when it is exactly `https://<id>.chromiumapp.org/` or
 `https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, the id is on the list, and
