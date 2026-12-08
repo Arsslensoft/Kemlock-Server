@@ -271,7 +271,16 @@
       var text = encode(new TextEncoder().encode(JSON.stringify(body)));
       var tail = 'result=' + text + (state ? '&state=' + encodeURIComponent(state) : '');
       // The app's callback reads a query; an extension's address a fragment
-      window.location.replace(delivery.redirect + (delivery.redirect === APP_REDIRECT ? '?' : '#') + tail);
+      var address = delivery.redirect + (delivery.redirect === APP_REDIRECT ? '?' : '#') + tail;
+      if (delivery.redirect === APP_REDIRECT) {
+        // A browser may refuse to open an app by script once the person's touch is old: a link they tap is theirs
+        var back = document.createElement('a');
+        back.href = address;
+        back.textContent = 'Return to Kemlock';
+        document.body.appendChild(back);
+        say('Done. If Kemlock does not open by itself, tap the link below.');
+      }
+      window.location.replace(address);
       return;
     }
     window.opener.postMessage({ type: 'kemlock-webauthn', body: body }, delivery.origin);

@@ -142,6 +142,9 @@ async fn the_script_answers_the_apps_callback_and_only_that_exact_address() {
     // an extension's address still gets the fragment.
     assert!(script.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
     assert!(script.contains("'result=' + text"));
+    // A browser may not open the app by script, so the page also offers a link the person taps.
+    assert!(script.contains("Return to Kemlock"));
+    assert!(script.contains("document.createElement('a')"));
     // Asking, the policy and the delivery to an opener are untouched.
     assert!(script.contains("navigator.credentials.get"));
     assert!(script.contains("window.opener.postMessage"));
