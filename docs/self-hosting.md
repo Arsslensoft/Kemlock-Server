@@ -67,15 +67,23 @@ credential to the origin of the page that makes it, so an extension page could n
 this server. The page refuses creation options that name a relying party id other than this
 server's host, and answers only the extension addresses above and the Kemlock app's own callback.
 
-The Kemlock app opens the same page for the same reason, in the system's auth session (an
-`ASWebAuthenticationSession` on iOS, a Custom Tab on Android), with `redirect=kemlock://sso`. That
-one address is accepted as exact text, with no setting: a different case, a path, a query or a
-fragment on it is refused. The answer goes to it in the query, `kemlock://sso?result=...&state=...`,
-not the fragment, because the app's native sheets read the callback's `state` from the query as
-they do for single sign-on; the body of `result` is the same. On iOS the callback reaches only the
-session that opened the page. On Android any app can claim the `kemlock` scheme, so the app takes
-a callback only with the `state` it made, and the PRF output a passkey returns is useless without the
-passkey and the account's session.
+The Kemlock app opens the same page to make a passkey or a security key, in the system's auth
+session (an `ASWebAuthenticationSession` on iOS, a Custom Tab on Android), with `redirect=kemlock://sso`
+and `mode=create`. That one address is accepted as exact text, with no setting: a different case, a
+path, a query or a fragment on it is refused. The answer goes to it in the query,
+`kemlock://sso?result=...&state=...`, not the fragment, because the app's native sheets read the
+callback's `state` from the query as they do for single sign-on; the body of `result` is the same.
+
+That address only ever carries the result of creating a credential. On iOS the callback reaches only
+the session that opened the page, but on Android any app can claim the `kemlock` scheme, and an
+assertion (a sign-in answer) plus the PRF output that opens the vault would let it sign in and
+decrypt. So the page refuses `mode=get` (and a missing `mode`) for `kemlock://sso` as `invalid`, before
+it reads the options or shows a prompt, never evaluates PRF for it, and drops any assertion from an
+answer bound for it. Signing in with a passkey through this page is for the extension's
+address only. For a new credential, the app also takes a callback only with the `state` it made. Once the page has sent the
+answer it takes the fallback link, which holds the result, out of the page after a minute or when the
+page is left. If the authenticator already holds a credential the options excluded, the answer is
+`{state, error: "exists"}` instead of `unavailable`.
 
 ## Mail, push and live sync
 

@@ -152,6 +152,36 @@ async fn the_script_answers_the_apps_callback_and_only_that_exact_address() {
 }
 
 #[tokio::test]
+async fn get_mode_for_the_apps_callback_is_refused_and_no_assertion_is_sent_there() {
+    // Any Android app can claim the `kemlock` scheme, so `kemlock://sso` carries the result of
+    // creating a credential only: never an assertion, and no PRF evaluation of one.
+    let app = App::new(false);
+    let reply = app.client().get("/kem/v1/webauthn/connector.js").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let script = String::from_utf8(reply.body).expect("UTF-8");
+    let refusal = "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
+    let refused_at = script.find(refusal).expect("get is refused for the app's callback");
+    let asks_at = script
+        .find("await ask(options, withPrf)")
+        .expect("the page asks for an assertion for the others");
+    let reads_at = script
+        .find("JSON.parse(new TextDecoder()")
+        .expect("the options are read");
+    assert!(refused_at < reads_at && refused_at < asks_at, "refused before anything is asked");
+    assert!(script.contains(
+        "if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"
+    ));
+    // Creating is still allowed there, and an extension's address still gets both modes.
+    assert!(script.contains("payload = creating ? await make(options, withPrf)"));
+    assert!(!script.contains("APP_REDIRECT && creating"));
+    // An authenticator that already holds the credential is told apart from "unavailable".
+    assert!(script.contains("error.name === 'InvalidStateError') return 'exists';"));
+    // The answer does not stay in the fallback link.
+    assert!(script.contains("back.removeAttribute('href');"));
+    assert!(script.contains("window.addEventListener('pagehide', clearBack);"));
+}
+
+#[tokio::test]
 async fn the_policy_stays_tight_for_both_modes() {
     // The request, including its mode, is in the fragment, which no server sees, so there is one
     // page; the policy allows nothing the creation needs beyond what asking did.

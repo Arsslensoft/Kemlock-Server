@@ -7,7 +7,11 @@
 //   &state=<what the caller wants echoed, up to 256 URL-safe characters>
 //   &redirect=<the extension's own redirect address, on the server's allowlist, or the Kemlock app's
 //              own callback, exactly `kemlock://sso`: the app is not a page and opens this page in the
-//              system's auth session (ASWebAuthenticationSession on iOS, a Custom Tab on Android)>
+//              system's auth session (ASWebAuthenticationSession on iOS, a Custom Tab on Android).
+//              That callback only ever carries the result of `mode=create`: on Android any app
+//              can claim the `kemlock` scheme, so an assertion (and the PRF output that opens the
+//              vault) is never sent there, and `get` for it is refused as `invalid` before any
+//              prompt>
 //   &extension=<a Chromium extension id on the allowlist, when the caller opened this page and
 //               wants window.postMessage instead of a redirect>
 //   &prf=0  (leave it out to also ask for the PRF output that opens the vault)
@@ -21,7 +25,8 @@
 // in a message to the opener. The app's callback gets it in the query instead,
 // `kemlock://sso?result=...&state=...`: the app's native sheets read the callback's `state` from the
 // query (as they do for single sign-on), so the fragment would not reach them. The body is: { state, credential, prf? } or { state, error } where error is
-// "cancelled", "unavailable" or "invalid". In create mode `credential` is the new credential as
+// "cancelled", "unavailable", "invalid" or, in create mode, "exists" (the authenticator already holds
+// a credential the options listed in excludeCredentials). In create mode `credential` is the new credential as
 // PublicKeyCredential.toJSON() writes it (attestationObject, clientDataJSON, transports), with the
 // PRF output taken out of its extension results and sent as `prf` only. A person who dismisses the prompt can try again in the
 // page; nothing is sent until there is an answer or a failure that retrying won't fix.
@@ -261,11 +266,22 @@
 
   function reason(error) {
     if (error && (error.name === 'NotAllowedError' || error.name === 'AbortError')) return 'cancelled';
+    // Creating: the authenticator already holds a credential from excludeCredentials
+    if (error && error.name === 'InvalidStateError') return 'exists';
     if (error && error.message === 'invalid') return 'invalid';
     return 'unavailable';
   }
 
+  // Whether a payload holds an assertion (a sign-in answer) rather than a new credential.
+  function carriesAssertion(payload) {
+    var response = payload && payload.credential && payload.credential.response;
+    return !!response && (response.signature !== undefined || response.authenticatorData !== undefined);
+  }
+
   function deliver(delivery, state, payload) {
+    // The app's callback is a scheme any Android app can claim: only a new credential goes there,
+    // never an assertion, whatever got this far.
+    if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };
     var body = Object.assign({ state: state }, payload);
     if (delivery.redirect) {
       var text = encode(new TextEncoder().encode(JSON.stringify(body)));
@@ -279,6 +295,14 @@
         back.textContent = 'Return to Kemlock';
         document.body.appendChild(back);
         say('Done. If Kemlock does not open by itself, tap the link below.');
+        // The result is in the link: it does not stay there once the page is left or a minute has passed
+        var clearBack = function () {
+          back.removeAttribute('href');
+          if (back.parentNode) back.parentNode.removeChild(back);
+          say('Done. You can close this window.');
+        };
+        window.setTimeout(clearBack, 60000);
+        window.addEventListener('pagehide', clearBack);
       }
       window.location.replace(address);
       return;
@@ -305,6 +329,8 @@
     var payload;
     try {
       if (mode !== null && mode !== 'get' && !creating) throw new Error('invalid');
+      // The app's callback gets a new credential and never an assertion or a PRF evaluation of one
+      if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');
       var options = JSON.parse(new TextDecoder().decode(decode(params.get('options') || '')));
       payload = creating ? await make(options, withPrf) : await ask(options, withPrf);
     } catch (error) {

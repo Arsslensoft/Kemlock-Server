@@ -142,6 +142,36 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_callback_never_gets_an_assertion_or_a_prf_evaluation_of_one() {
+        // Get mode for `kemlock://sso` is refused before the options are read or any prompt is
+        // shown, so no assertion is made and no PRF is evaluated for it.
+        let refusal = "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
+        let at = SCRIPT.find(refusal).expect("get mode is refused for the app's callback");
+        let ceremony = SCRIPT.find("payload = creating ? await make(options, withPrf) : await ask(options, withPrf);");
+        assert!(at < ceremony.expect("the ceremony"), "refused before the ceremony");
+        let options_read = SCRIPT.find("JSON.parse(new TextDecoder()").expect("options are read");
+        assert!(at < options_read, "refused before the options are read");
+        // The last line of defence: an assertion never leaves the page for that address.
+        assert!(SCRIPT.contains("if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"));
+        assert!(SCRIPT.contains("response.signature !== undefined || response.authenticatorData !== undefined"));
+        // Its refusal reaches the app as `invalid`, like any other bad request.
+        assert!(SCRIPT.contains("if (error && error.message === 'invalid') return 'invalid';"));
+    }
+
+    #[test]
+    fn an_already_registered_authenticator_is_its_own_answer() {
+        assert!(SCRIPT.contains("error.name === 'InvalidStateError') return 'exists';"));
+        assert!(SCRIPT.contains("\"exists\""));
+    }
+
+    #[test]
+    fn the_result_does_not_stay_in_the_apps_fallback_link() {
+        assert!(SCRIPT.contains("back.removeAttribute('href');"));
+        assert!(SCRIPT.contains("window.setTimeout(clearBack, 60000);"));
+        assert!(SCRIPT.contains("window.addEventListener('pagehide', clearBack);"));
+    }
+
+    #[test]
     fn the_policy_allows_no_inline_script() {
         assert!(CONNECTOR_CSP.contains("script-src 'self';"));
         assert!(!CONNECTOR_CSP.contains("unsafe-inline"));
