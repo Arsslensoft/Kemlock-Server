@@ -10,6 +10,59 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+Passkeys can go into shared spaces, the security reports arrive, and single sign-on from the
+Kemlock app is sealed to the app. **Update the Kemlock app to 2.1.0 with this release; read
+"Upgrading" first.**
+
+### Added
+
+- **Passkeys in shared spaces.** A passkey can be moved into a space, and a space has a policy,
+  "Members can use shared passkeys", that its Owners can turn off (`noPasskeyUse`). The policy is
+  carried in the space chain, served by the API and enforced in federation. The web vault moves a
+  passkey into a space after a warning.
+- **Security reports.** The web vault's Security hub (in place of Health) reports exposed, reused
+  and weak passwords, unsecured websites, missing two-step login and missing passkeys, with a port
+  of zxcvbn for strength. The server fetches the breach, two-step login and passkey lists, checks an
+  account's proven email against breaches, and records each lookup in the event log.
+- **Space reports and change-password requests.** A space's managers see a report of its items,
+  and can ask its editors to change a login's password (up to 1,000 open requests per space).
+  Admins get an account report, as a page and as CSV, behind step-up.
+- **Security keys and account passkeys from the app.** The webauthn connector page makes
+  credentials as well as using them, answers the app's callback, and offers a link back to the app
+  when the browser does not open it.
+- The browser extension's Opera and Safari device types are accepted.
+
+### Changed
+
+- The single sign-on answer for the Kemlock app is sealed to the app's one-time key, so nothing
+  else on the device can read it, and its `kemlock://sso` callback must match exactly.
+- A refused single sign-on says why in the web vault (email not verified by the provider, domain
+  not verified, linking off, no account, and the rest), instead of "Something went wrong", and the
+  server logs the reason.
+
+### Fixed
+
+- Signing in with opaque2 no longer tells a taken address from a free one.
+- Dependency updates, among them serde 1.0.230 (1.0.229 was yanked), serde_json 1.0.157
+  (RUSTSEC-2026-0649, -0650 and -0659), keepass 0.18.5 and sha2 0.11.3.
+
+### Upgrading
+
+- **Update the Kemlock app to 2.1.0 together with the server.** An app from before 2.1.0 can no
+  longer finish single sign-on or add a security key through this server: it neither sends the
+  one-time key nor reads the sealed answer. The browser extension is not affected.
+- **Federation: upgrade every replica before a space turns off "Members can use shared
+  passkeys".** A server older than 0.4.0 refuses a space-policies record that carries the setting,
+  as for the signed key boxes (`docs/federation.md`).
+- With an identity provider that always sends `email_verified: false` (authentik's default email
+  mapping does), single sign-on is refused while "Only accept emails the provider has verified" is
+  on. Give the provider a mapping that says the address is verified, when the provider's admin sets
+  the addresses.
+- A database migration adds the space passkey policy; the server applies it at start and keeps a
+  copy of the SQLite file first, as before.
+
 ## [0.3.0] - 2026-12-04
 
 Kemlock Server now works only with Kemlock's own apps (the Kemlock app, the browser extension and
@@ -530,7 +583,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.1.8...v0.2.0
