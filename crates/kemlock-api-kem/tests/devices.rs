@@ -907,8 +907,15 @@ async fn the_openapi_document_names_the_new_routes() {
 
 #[tokio::test]
 async fn the_extension_is_a_device_of_its_own_kind_named_for_its_browser() {
-    let (app, open, session) = open_device().await;
-    for (device_type, browser) in [(2, "Chrome"), (3, "Firefox"), (5, "Edge")] {
+    for (device_type, browser) in [
+        (2, "Chrome"),
+        (3, "Firefox"),
+        (4, "Opera"),
+        (5, "Edge"),
+        (20, "Safari"),
+    ] {
+        // An app per browser: one account's device requests are rate limited.
+        let (app, open, session) = open_device().await;
         let asked = app
             .client()
             .post(
@@ -968,7 +975,7 @@ async fn a_device_type_goes_only_with_the_browser_kind_and_a_browser_number() {
     for device in [
         json!({"name": "Web", "kind": "kemlock-web", "deviceType": 2}),
         json!({"name": "Anything", "deviceType": 3}),
-        json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 4}),
+        json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 6}),
         json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 0}),
         json!({"name": "Kemlock", "kind": "kemlock-browser", "deviceType": 9}),
     ] {

@@ -23,13 +23,15 @@ export function rememberDeviceId(id: string): void {
 export function browserName(userAgent: string = navigator.userAgent): string {
   const browser = /Edg\//.test(userAgent)
     ? 'Edge'
-    : /Firefox\//.test(userAgent)
-      ? 'Firefox'
-      : /Chrome\//.test(userAgent)
-        ? 'Chrome'
-        : /Safari\//.test(userAgent)
-          ? 'Safari'
-          : 'a browser';
+    : /OPR\//.test(userAgent)
+      ? 'Opera'
+      : /Firefox\//.test(userAgent)
+        ? 'Firefox'
+        : /Chrome\//.test(userAgent)
+          ? 'Chrome'
+          : /Safari\//.test(userAgent)
+            ? 'Safari'
+            : 'a browser';
   const system = /Windows/.test(userAgent)
     ? 'Windows'
     : /Android/.test(userAgent)

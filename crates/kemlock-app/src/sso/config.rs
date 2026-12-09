@@ -11,7 +11,7 @@ pub const APP_REDIRECT: &str = "kemlock://sso";
 /// address `identity.getRedirectURL()` gives, and the one it gives for `"sso"`.
 const BROWSER_REDIRECT_PATHS: [&str; 2] = ["/", "/sso"];
 
-/// What follows the extension's id in the address Chrome and Edge give it.
+/// What follows the extension's id in the address Chrome, Edge and Opera give it.
 const CHROMIUM_REDIRECT_HOST: &str = ".chromiumapp.org";
 
 /// What follows the extension's hash in the address Firefox gives it.
@@ -81,8 +81,8 @@ impl SsoConfig {
 impl SsoConfig {
     /// [`redirect_allowed`](Self::redirect_allowed) for the device that asks: a `KemlockBrowser`
     /// device may also end the trip at the redirect address of an extension on the allowlist,
-    /// `https://<id>.chromiumapp.org/` or Firefox's `https://<hash>.extensions.allizom.org/`,
-    /// with the path `/` or `/sso`. The id must be one the admin configured: any other
+    /// `https://<id>.chromiumapp.org/` (Chrome, Edge, Opera) or Firefox's
+    /// `https://<hash>.extensions.allizom.org/`, with the path `/` or `/sso`. The id must be one the admin configured: any other
     /// extension, and any other kind of device, gets nothing, so a code can't reach an extension
     /// the admin didn't name.
     pub fn redirect_allowed_for(&self, redirect: &str, kind: DeviceKind) -> bool {

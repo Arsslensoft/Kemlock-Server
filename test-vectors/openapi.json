@@ -1300,7 +1300,7 @@
         "description": "The device a sign-in names. A field it doesn't know is ignored, not refused: apps that are out\nin the world send fields this server no longer reads, and a sign-in must not fail on them.",
         "properties": {
           "deviceType": {
-            "description": "With `kind` `\"kemlock-browser\"`: the browser, by device type: 2 Chrome, 3 Firefox,\n5 Edge. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
+            "description": "With `kind` `\"kemlock-browser\"`: the browser, by device type: 2 Chrome, 3 Firefox,\n4 Opera, 5 Edge, 20 Safari. The server adds the browser's name to the device's name\nwhen it isn't there. Refused with any other kind.",
             "format": "int32",
             "type": [
               "integer",
@@ -6431,7 +6431,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "What the device is, as in the sign-in's `device.kind`. Only `\"kemlock-browser\"` changes\nanything: that device may also give its extension's redirect address,\n`https://<id>.chromiumapp.org/` or `https://<hash>.extensions.allizom.org/` with the path\n`/` or `/sso`, when the server's `KEMLOCK_BROWSER_EXTENSION_IDS` names that extension. `finish`\nthen needs that kind of device.",
+            "description": "What the device is, as in the sign-in's `device.kind`. Only `\"kemlock-browser\"` changes\nanything: that device may also give its extension's redirect address,\n`https://<id>.chromiumapp.org/` (Chrome, Edge, Opera) or Firefox's\n`https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, when the server's\n`KEMLOCK_BROWSER_EXTENSION_IDS` names that extension. `finish` then needs that kind of\ndevice.",
             "type": [
               "string",
               "null"

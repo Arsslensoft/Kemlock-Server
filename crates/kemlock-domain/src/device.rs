@@ -18,9 +18,9 @@ pub enum DeviceKind {
     Other,
 }
 
-/// The device types the Kemlock browser extension sends at sign-in: Chrome 2, Firefox 3 and
-/// Edge 5.
-pub const BROWSER_DEVICE_TYPES: [i32; 3] = [2, 3, 5];
+/// The device types the Kemlock browser extension sends at sign-in: Chrome 2, Firefox 3, Opera 4,
+/// Edge 5 and Safari 20.
+pub const BROWSER_DEVICE_TYPES: [i32; 5] = [2, 3, 4, 5, 20];
 
 /// The browser a Kemlock extension runs in, from the device type it sends; `None` for any other
 /// number.
@@ -28,7 +28,9 @@ pub fn browser_name(device_type: i32) -> Option<&'static str> {
     match device_type {
         2 => Some("Chrome"),
         3 => Some("Firefox"),
+        4 => Some("Opera"),
         5 => Some("Edge"),
+        20 => Some("Safari"),
         _ => None,
     }
 }
@@ -83,8 +85,10 @@ mod tests {
     fn browsers_are_known_by_their_device_type() {
         assert_eq!(browser_name(2), Some("Chrome"));
         assert_eq!(browser_name(3), Some("Firefox"));
+        assert_eq!(browser_name(4), Some("Opera"));
         assert_eq!(browser_name(5), Some("Edge"));
-        for other in [0, 1, 4, 6, 9, 10, 12, -2] {
+        assert_eq!(browser_name(20), Some("Safari"));
+        for other in [0, 1, 6, 9, 10, 12, 19, 21, -2] {
             assert_eq!(browser_name(other), None, "{other}");
         }
         assert!(

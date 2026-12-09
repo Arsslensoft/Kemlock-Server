@@ -80,9 +80,10 @@ pub(crate) struct StartRequest {
     pub redirect: Option<String>,
     /// What the device is, as in the sign-in's `device.kind`. Only `"kemlock-browser"` changes
     /// anything: that device may also give its extension's redirect address,
-    /// `https://<id>.chromiumapp.org/` or `https://<hash>.extensions.allizom.org/` with the path
-    /// `/` or `/sso`, when the server's `KEMLOCK_BROWSER_EXTENSION_IDS` names that extension. `finish`
-    /// then needs that kind of device.
+    /// `https://<id>.chromiumapp.org/` (Chrome, Edge, Opera) or Firefox's
+    /// `https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, when the server's
+    /// `KEMLOCK_BROWSER_EXTENSION_IDS` names that extension. `finish` then needs that kind of
+    /// device.
     #[schema(value_type = Option<String>)]
     pub kind: Option<DeviceKind>,
 }
