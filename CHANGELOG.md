@@ -23,8 +23,8 @@ Kemlock app is sealed to the app. **Update the Kemlock app to 2.1.0 with this re
   carried in the space chain, served by the API and enforced in federation. The web vault moves a
   passkey into a space after a warning.
 - **Security reports.** The web vault's Security hub (in place of Health) reports exposed, reused
-  and weak passwords, unsecured websites, missing two-step login and missing passkeys, with a port
-  of zxcvbn for strength. The server fetches the breach, two-step login and passkey lists, checks an
+  and weak passwords, unsecured websites, missing two-step login, breached sites, old passwords and
+  expiring cards, identities and keys, with a port of zxcvbn for strength. The server fetches the breach, two-step login and passkey lists, checks an
   account's proven email against breaches, and records each lookup in the event log.
 - **Space reports and change-password requests.** A space's managers see a report of its items,
   and can ask its editors to change a login's password (up to 1,000 open requests per space).
