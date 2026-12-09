@@ -47,9 +47,8 @@ and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)
 
 Single sign-on for the Kemlock browser extension ends at the extension's own address, which only
-that extension can read: Chrome and Edge give it `https://<extension id>.chromiumapp.org/`, and Opera
-most likely does too (nobody has confirmed it yet; check it with `docs/opera-checklist.md` in the
-extension repo), Firefox `https://<hash>.extensions.allizom.org/`. The server hands a sign-in code to that address only for
+that extension can read: Chrome, Edge and Opera give it `https://<extension id>.chromiumapp.org/`
+(checked on Opera 142), Firefox `https://<hash>.extensions.allizom.org/`. The server hands a sign-in code to that address only for
 an extension you name, because any other installed extension could otherwise read the code. Set
 `KEMLOCK_BROWSER_EXTENSION_IDS` (or `browser_extension_ids` in `kemlock.toml`) to the
 comma-separated ids of the extensions your people use, for example

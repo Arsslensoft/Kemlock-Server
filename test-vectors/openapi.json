@@ -6431,7 +6431,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "What the device is, as in the sign-in's `device.kind`. Only `\"kemlock-browser\"` changes\nanything: that device may also give its extension's redirect address,\n`https://<id>.chromiumapp.org/` or `https://<hash>.extensions.allizom.org/` with the path\n`/` or `/sso`, when the server's `KEMLOCK_BROWSER_EXTENSION_IDS` names that extension. `finish`\nthen needs that kind of device.",
+            "description": "What the device is, as in the sign-in's `device.kind`. Only `\"kemlock-browser\"` changes\nanything: that device may also give its extension's redirect address,\n`https://<id>.chromiumapp.org/` (Chrome, Edge, Opera) or Firefox's\n`https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, when the server's\n`KEMLOCK_BROWSER_EXTENSION_IDS` names that extension. `finish` then needs that kind of\ndevice.",
             "type": [
               "string",
               "null"
