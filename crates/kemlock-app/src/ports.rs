@@ -799,6 +799,20 @@ pub trait PasswordAuth: Send + Sync {
         Err(CryptoError::Invalid)
     }
 
+    /// [`Self::opaque2_registration_response_at`] for an address another account has: the request
+    /// is opened and the answer sealed for `credential_id` (the address the client asked for), so
+    /// the client can't tell it from a free address by its own checks, but the OPRF is evaluated
+    /// for `decoy_id`, random bytes, and never for the other account's identifier.
+    fn opaque2_registration_response_decoy_at(
+        &self,
+        _epoch: u32,
+        _credential_id: &[u8],
+        _decoy_id: &[u8],
+        _request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        Err(CryptoError::Invalid)
+    }
+
     /// Validates a 1,854-byte `opaque2_record` uploaded by a client.
     fn opaque2_registration_record(&self, _upload: &[u8]) -> Result<Vec<u8>, CryptoError> {
         Err(CryptoError::Invalid)

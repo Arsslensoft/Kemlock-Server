@@ -12,6 +12,8 @@ import {
   isHere,
   moveItem,
   moveRefusal,
+  passkeySite,
+  sharesPasskey,
   targetRefusal,
 } from './move';
 import { type VaultDeps, type VaultItem, VaultStore, saveItem } from './vault';
@@ -443,5 +445,61 @@ describe('what cannot move', () => {
     expect(targetRefusal(inSpace, { owner: USER_OWNER })).toBeUndefined();
     const home = await moveItem({ ...deps, newId: () => NEW_ID }, store, inSpace, { owner: USER_OWNER });
     expect(home.owner).toBe(USER_OWNER);
+  });
+});
+
+describe('a passkey in a space', () => {
+  const PASSKEY = { name: 'GitHub', rpId: 'github.com', credentialId: 'AA' };
+
+  it('may go into a collection of a space like any other item, with a new id', async () => {
+    const { batches, store, deps } = setup();
+    const passkey = await made(deps, store, '00000000-0000-4000-8000-0000000000f1', PASSKEY, { kind: 'passkey' });
+    expect(targetRefusal(passkey, { owner: SPACE_OWNER, collectionId: COLLECTION })).toBeUndefined();
+    const moved = await moveItem({ ...deps, newId: () => NEW_ID }, store, passkey, { owner: SPACE_OWNER, collectionId: COLLECTION });
+    expect(moved.owner).toBe(SPACE_OWNER);
+    expect(moved.kind).toBe('passkey');
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(2);
+  });
+
+  it('says that moving it into a space shares it, and moving it between two vaults of its own does not', async () => {
+    const { store, deps } = setup();
+    const own = await made(deps, store, '00000000-0000-4000-8000-0000000000f2', PASSKEY, { kind: 'passkey' });
+    const shared = await made(deps, store, '00000000-0000-4000-8000-0000000000f3', PASSKEY, { kind: 'passkey', owner: SPACE_OWNER, collectionId: COLLECTION });
+    const login = await made(deps, store, '00000000-0000-4000-8000-0000000000f4', { name: 'A' });
+    expect(sharesPasskey(own, { owner: SPACE_OWNER, collectionId: COLLECTION })).toBe(true);
+    expect(sharesPasskey(shared, { owner: `space:${OTHER_SPACE}`, collectionId: COLLECTION })).toBe(true);
+    expect(sharesPasskey(shared, { owner: SPACE_OWNER, collectionId: OTHER_COLLECTION })).toBe(true);
+    expect(sharesPasskey(shared, { owner: SPACE_OWNER, collectionId: COLLECTION })).toBe(false);
+    expect(sharesPasskey(shared, { owner: USER_OWNER })).toBe(false);
+    expect(sharesPasskey(login, { owner: SPACE_OWNER, collectionId: COLLECTION })).toBe(false);
+  });
+
+  it('names its site by the relying party, then by its name', async () => {
+    const { store, deps } = setup();
+    const a = await made(deps, store, '00000000-0000-4000-8000-0000000000f5', PASSKEY, { kind: 'passkey' });
+    const b = await made(deps, store, '00000000-0000-4000-8000-0000000000f6', { name: 'Bank' }, { kind: 'passkey' });
+    expect(passkeySite(a)).toBe('github.com');
+    expect(passkeySite(b)).toBe('Bank');
+  });
+
+  it('stays in its space for a member whose grants hide passwords: its key is not theirs to hand over', async () => {
+    const { batches, store, deps } = setup();
+    const shared = await made(deps, store, '00000000-0000-4000-8000-0000000000f7', PASSKEY, { kind: 'passkey', owner: SPACE_OWNER, collectionId: COLLECTION });
+    expect(targetRefusal(shared, { owner: USER_OWNER }, true)).toBe('passkey-key');
+    expect(targetRefusal(shared, { owner: `space:${OTHER_SPACE}`, collectionId: COLLECTION }, true)).toBe('passkey-key');
+    // Another collection of the same space keeps the key inside it.
+    expect(targetRefusal(shared, { owner: SPACE_OWNER, collectionId: OTHER_COLLECTION }, true)).toBeUndefined();
+    // Without the hiding it comes home.
+    expect(targetRefusal(shared, { owner: USER_OWNER }, false)).toBeUndefined();
+    batches.length = 0;
+    await expect(moveItem(deps, store, shared, { owner: USER_OWNER }, { keyHidden: true })).rejects.toMatchObject({ reason: 'passkey-key' });
+    expect(batches).toEqual([]);
+  });
+
+  it('does not stop other kinds from leaving a space when passwords are hidden', async () => {
+    const { store, deps } = setup();
+    const login = await made(deps, store, '00000000-0000-4000-8000-0000000000f8', { name: 'A' }, { owner: SPACE_OWNER, collectionId: COLLECTION });
+    expect(targetRefusal(login, { owner: USER_OWNER }, true)).toBeUndefined();
   });
 });

@@ -60,7 +60,44 @@ An address is accepted only when it is exactly `https://<id>.chromiumapp.org/` o
 `https://<hash>.extensions.allizom.org/` with the path `/` or `/sso`, the id is on the list, and
 the sign-in began as a `kemlock-browser` device, which `finish` then requires too. The setting is
 read at start and is not in the admin console. Sign-in with a passkey or a security key from the
-extension runs on the server's own page, `/kem/v1/webauthn`, which needs no setting.
+extension runs on the server's own page, `/kem/v1/webauthn`, which needs no setting. The same page
+also makes a security key or an account passkey for the extension (`mode=create` in the fragment
+beside `options`, `state` and `redirect`; `prf=0` for a security key): WebAuthn binds a new
+credential to the origin of the page that makes it, so an extension page could not make one for
+this server. The page refuses creation options that name a relying party id other than this
+server's host, and answers only the extension addresses above and the Kemlock app's own callback.
+
+The Kemlock app opens the same page to make a passkey or a security key, in the system's auth
+session (an `ASWebAuthenticationSession` on iOS, a Custom Tab on Android), with `redirect=kemlock://sso`
+and `mode=create`. That one address is accepted as exact text, with no setting: a different case, a
+path, a query or a fragment on it is refused. The answer goes to it in the query, not the fragment,
+because the app's native sheets read the callback's `state` from the query as they do for single
+sign-on, and it is sealed (below): `kemlock://sso?epk=...&result=...&state=...`.
+
+On Android any app can claim the `kemlock` scheme, so the callback could be read by another app, and
+the answer of creating a credential holds the attestation and the PRF output that opens the vault.
+The app therefore makes a one-time ECDH P-256 key pair for each request and puts its public key in
+the fragment as `rk` (base64url of the 65-byte uncompressed point). **The page refuses
+`redirect=kemlock://sso` without a well-formed `rk`**: it does nothing and shows no prompt. With it, the page
+encrypts the whole answer body (`{state, credential, prf?}` or `{state, error}`) and sends only
+`epk` (its own one-time public key, 65 bytes, base64url), `result` (base64url of the 12-byte nonce
+followed by the AES-256-GCM ciphertext and tag) and the plain `state`. The key is ECDH P-256 of the
+page's one-time private key and `rk` (the shared x coordinate), through HKDF-SHA-256 with salt
+`epk || rk` (both 65-byte points) and info `kemlock-webauthn-result-v1`; the AES-GCM additional data
+is the UTF-8 `state`. Only the app, which holds the private half of `rk`, can open it. If sealing
+fails the page sends nothing. The extension's addresses are not sealed: they are https addresses of
+an extension on the allowlist that no other app can claim.
+
+That address only ever carries the result of creating a credential. On iOS the callback reaches only
+the session that opened the page, but on Android any app can claim the `kemlock` scheme, and an
+assertion (a sign-in answer) plus the PRF output that opens the vault would let it sign in and
+decrypt. So the page refuses `mode=get` (and a missing `mode`) for `kemlock://sso` as `invalid`, before
+it reads the options or shows a prompt, never evaluates PRF for it, and drops any assertion from an
+answer bound for it. Signing in with a passkey through this page is for the extension's
+address only. For a new credential, the app also takes a callback only with the `state` it made. Once the page has sent the
+answer it takes the fallback link, which holds the result, out of the page after a minute or when the
+page is left. If the authenticator already holds a credential the options excluded, the answer is
+`{state, error: "exists"}` instead of `unavailable`.
 
 ## Mail, push and live sync
 

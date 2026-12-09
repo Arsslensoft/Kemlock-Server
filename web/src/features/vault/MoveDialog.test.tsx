@@ -16,7 +16,13 @@ const MOVED = '00000000-0000-4000-8000-0000000000ee';
 
 const state = vi.hoisted(() => ({
   all: [] as VaultItem[],
-  collections: [] as Array<{ spaceId: string; spaceName: string; collectionId: string; collectionName: string }>,
+  collections: [] as Array<{
+    spaceId: string;
+    spaceName: string;
+    collectionId: string;
+    collectionName: string;
+    hidesPasswords?: boolean;
+  }>,
   pending: false,
   error: null as unknown,
   canWrite: (item: VaultItem) => item.owner.startsWith('user:'),
@@ -264,5 +270,67 @@ describe('what cannot move', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
     expect(state.move).not.toHaveBeenCalled();
+  });
+
+  describe('a passkey', () => {
+    const passkey = () => make('passkey', { name: 'GitHub', rpId: 'github.com' });
+
+    it('warns that everyone who can see it in the space can sign in as the person on the site', () => {
+      open(passkey());
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Everyone who can see it there can sign in as you')).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('Everyone in this space who can see this item can sign in as you on github.com');
+    });
+
+    it('moves into a space once the warning is shown, like another item', async () => {
+      open(passkey());
+      await userEvent.setup().click(confirm());
+      await waitFor(() => expect(state.move).toHaveBeenCalled());
+      expect(state.move.mock.calls[0]?.[0]).toMatchObject({ target: { owner: `space:${SPACE_A}`, collectionId: ENGINEERING } });
+      expect(state.move.mock.calls[0]?.[0]).not.toHaveProperty('keyHidden');
+    });
+
+    it('gives no warning for another kind of item', () => {
+      open(make('login', { name: 'GitHub' }));
+      expect(screen.queryByText('Everyone who can see it there can sign in as you')).not.toBeInTheDocument();
+    });
+
+    it('may come home from a space when the person sees passwords there', async () => {
+      state.collections[0] = { ...state.collections[0]!, hidesPasswords: false };
+      state.canWrite = () => true;
+      open(make('passkey', { name: 'GitHub', rpId: 'github.com' }, { owner: `space:${SPACE_A}`, collectionId: ENGINEERING }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual([
+        expect.stringContaining('My vault'),
+        expect.stringContaining('Family: Shared logins'),
+      ]);
+      expect(screen.queryByText(/hides passwords from you/)).not.toBeInTheDocument();
+    });
+
+    it('stays in its space when the person\'s grants hide passwords: only that space\'s other collections are offered', async () => {
+      state.collections = [
+        { spaceId: SPACE_A, spaceName: 'Example Co', collectionId: ENGINEERING, collectionName: 'Engineering', hidesPasswords: true },
+        { spaceId: SPACE_A, spaceName: 'Example Co', collectionId: SHARED, collectionName: 'Wiki', hidesPasswords: true },
+        { spaceId: SPACE_B, spaceName: 'Family', collectionId: MOVED, collectionName: 'Other', hidesPasswords: false },
+      ];
+      state.canWrite = () => true;
+      open(make('passkey', { name: 'GitHub', rpId: 'github.com' }, { owner: `space:${SPACE_A}`, collectionId: ENGINEERING }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual([
+        expect.stringContaining('Example Co: Wiki'),
+      ]);
+      expect(dialog).toHaveTextContent('hides passwords from you');
+      await userEvent.setup().click(confirm());
+      await waitFor(() => expect(state.move).toHaveBeenCalled());
+      expect(state.move.mock.calls[0]?.[0]).toMatchObject({ keyHidden: true, target: { owner: `space:${SPACE_A}`, collectionId: SHARED } });
+    });
+
+    it('fails closed when it is not known whether the grants hide passwords', () => {
+      state.collections = [{ spaceId: SPACE_A, spaceName: 'Example Co', collectionId: ENGINEERING, collectionName: 'Engineering' }];
+      state.canWrite = () => true;
+      open(make('passkey', { name: 'GitHub', rpId: 'github.com' }, { owner: `space:${SPACE_A}`, collectionId: ENGINEERING }));
+      expect(screen.queryByText('My vault')).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toHaveTextContent('hides passwords from you');
+    });
   });
 });

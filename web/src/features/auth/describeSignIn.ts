@@ -31,3 +31,24 @@ export function describePasskeySignInError(error: unknown): Described {
   if (isApiError(error) && error.status === 401) return { id: 'signIn.passkeyRejected' };
   return describeSignInError(error);
 }
+
+/** What each refusal of `POST /kem/v1/auth/sso/finish` says (crates/kemlock-api-kem/src/routes/sso.rs). */
+const SSO_REFUSALS: Record<string, Described['id']> = {
+  'sso-state-invalid': 'sso.lost',
+  'sso-not-configured': 'sso.notConfigured',
+  'sso-provider-failed': 'sso.providerFailed',
+  'sso-token-refused': 'sso.tokenRefused',
+  'sso-email-not-verified': 'sso.emailNotVerified',
+  'sso-domain-not-verified': 'sso.domainNotVerified',
+  'sso-linking-off': 'sso.linkingOff',
+  'sso-no-account': 'sso.noAccount',
+};
+
+/**
+ * Like `describeSignInError`, for the end of a single sign-on: each way the server refuses it has
+ * words of its own, where everywhere else they would all be "Something went wrong".
+ */
+export function describeSsoError(error: unknown): Described {
+  const id = isApiError(error) ? SSO_REFUSALS[error.slug] : undefined;
+  return id ? { id } : describeSignInError(error);
+}

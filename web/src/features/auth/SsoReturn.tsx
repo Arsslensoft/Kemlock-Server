@@ -11,7 +11,7 @@ import { thisDevice } from '@/lib/device';
 import { AuthPage } from '@/ui/AuthPage';
 import { Notice } from '@/ui/Notice';
 import { afterSignIn } from './afterSignIn';
-import { describeSignInError } from './describeSignIn';
+import { describeSignInError, describeSsoError } from './describeSignIn';
 import { enrolNewAccountKeys } from './enrolKeys';
 import { SecondStep } from './SecondStep';
 import { type SsoDeps, type SsoOutcome, completeSso, secondSsoKeyStep, secondSsoStep } from './ssoFlow';
@@ -76,7 +76,7 @@ export default function SsoReturn() {
   }
 
   function fail(caught: unknown) {
-    setError(describeSignInError(caught));
+    setError(describeSsoError(caught));
     setOutcome({ status: 'lost' });
   }
 

@@ -752,7 +752,7 @@ master password rules and the rest), and does not count toward what the spaces o
 Require SSO means this server's identity provider only. The residual: a foreign home can list a
 local account as a member of its own space. It has no effect on the account's sign-in or on its
 policies here, and a key copy sealed to the account's real public bundle opens only for the account.
-A space's home may only change that space's own entities: a record that names a collection or group (as its own id, a parent, the group of a grant, the collection of a key copy, or one that is gone) that already exists in another space at the replica is refused and logged, and the records after it still apply. Writes to the home-only parts of a federated space
+A `space-policies` record carries `noPasskeyUse` ("Members can use shared passkeys" turned off) as field 17, written only while it is on; a record without it has it off. A peer that predates the field refuses a record that holds it as malformed, so a space whose Owners close its passkeys needs every replica upgraded first, as for the signed key boxes. A space's home may only change that space's own entities: a record that names a collection or group (as its own id, a parent, the group of a grant, the collection of a key copy, or one that is gone) that already exists in another space at the replica is refused and logged, and the records after it still apply. Writes to the home-only parts of a federated space
 (`/kem/v1/spaces/{id}/` `members`, `collections`, `groups`, `grants`, `key-replacement`, `reseal` and
 `policies`) are refused at a server that is not the home with `409`, a
 `urn:kemlock:problem:home-only` problem that names the home (`home.server`, `home.address`) and the

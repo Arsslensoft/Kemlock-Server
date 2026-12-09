@@ -13,6 +13,11 @@
 // one batch then names the new files, moves the links and deletes the old item. If anything fails
 // the files already sent are removed and the stub is deleted, so nothing is left half moved.
 //
+// A passkey may go into a space like any other item (it used to stay in the account's own vault). Moving
+// one gives its private key to the new place, so `sharesPasskey` tells the dialog to warn that everyone who
+// can see it there can sign in as the person, and a passkey whose key this person's grants hide
+// (`keyHidden`) stays in its space: moving it out would hand over the key.
+//
 // No React in here: it is tested with fakes.
 import type { ItemFiles } from '@/api/itemFiles';
 import { saveBatch } from './batch';
@@ -45,6 +50,7 @@ export type MoveRefusal =
   | 'same-place'
   | 'collection'
   | 'contact'
+  | 'passkey-key'
   | 'too-many-links';
 
 export class MoveError extends Error {
@@ -78,14 +84,40 @@ export function isHere(item: VaultItem, target: MoveTarget): boolean {
   return item.owner === target.owner && (item.collectionId ?? '') === (target.collectionId ?? '');
 }
 
-/** Why `item` can't go to `target`, or undefined. A contact stays in the account's own vault. */
-export function targetRefusal(item: VaultItem, target: MoveTarget): MoveRefusal | undefined {
+/**
+ * Why `item` can't go to `target`, or undefined. A contact stays in the account's own vault. A passkey of a
+ * space whose key this person's grants hide (`keyHidden`) can change collection inside its space, and
+ * nowhere else: another owner would be given the private key. Fails closed: callers pass `true` when they
+ * can't tell.
+ */
+export function targetRefusal(item: VaultItem, target: MoveTarget, keyHidden = false): MoveRefusal | undefined {
   if (isHere(item, target)) return 'same-place';
   if (spaceOf(target.owner) !== null) {
     if (!target.collectionId) return 'collection';
     if (item.kind === 'contact') return 'contact';
   }
+  if (keyHidden && item.kind === 'passkey' && spaceOf(item.owner) !== null && item.owner !== target.owner) return 'passkey-key';
   return undefined;
+}
+
+/**
+ * Whether moving `item` to `target` makes a passkey available to a space's members: a passkey going into a
+ * collection of a space it is not in. The dialog says so before the move: "everyone in this space who can see
+ * this item can sign in as you on the site".
+ */
+export function sharesPasskey(item: VaultItem, target: MoveTarget): boolean {
+  return item.kind === 'passkey' && spaceOf(target.owner) !== null && !isHere(item, target);
+}
+
+/** The site a passkey is for (its relying party), or its name when the body has none. */
+export function passkeySite(item: VaultItem): string {
+  const data = item.data;
+  for (const key of ['rpId', 'rp']) {
+    const value = data?.[key];
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  const name = data?.['name'];
+  return typeof name === 'string' ? name : '';
 }
 
 export interface MoveOptions {
@@ -95,6 +127,8 @@ export interface MoveOptions {
   files?: ItemFiles | undefined;
   /** Whether this person may change `item`; false refuses the move. */
   writable?: boolean | undefined;
+  /** Whether this person's grants hide the item's passwords (a passkey's private key): see `targetRefusal`. */
+  keyHidden?: boolean | undefined;
 }
 
 /**
@@ -108,7 +142,7 @@ export async function moveItem(
   target: MoveTarget,
   options: MoveOptions = {},
 ): Promise<VaultItem> {
-  const refusal = moveRefusal(item, options.writable ?? true) ?? targetRefusal(item, target);
+  const refusal = moveRefusal(item, options.writable ?? true) ?? targetRefusal(item, target, options.keyHidden ?? false);
   if (refusal) throw new MoveError(refusal);
 
   if (item.owner === target.owner) {

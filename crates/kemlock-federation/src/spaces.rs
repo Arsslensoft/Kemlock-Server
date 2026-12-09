@@ -369,6 +369,11 @@ pub fn encode_policies(space: SpaceId, state: &PolicyState) -> Vec<u8> {
     e.push((10, Value::flag(s.no_pin_unlock)));
     e.push((11, Value::flag(s.central_ownership)));
     e.push((12, Value::flag(s.no_card_items)));
+    // Added later: written only while on, so a peer from before it reads every record whose
+    // space never closed its passkeys, and an absent key reads as off.
+    if s.no_passkey_use {
+        e.push((17, Value::flag(true)));
+    }
     if let Some(mp) = &s.master_password {
         let mut m = vec![
             (2, Value::flag(mp.require_upper)),
@@ -589,7 +594,7 @@ fn decode_held(space: SpaceId, f: &Fields<'_>) -> Result<SpaceRecord> {
 }
 
 fn decode_policies(f: &Fields<'_>) -> Result<PolicyState> {
-    f.only(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16])?;
+    f.only(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17])?;
     let master_password = match f.get(13) {
         None => None,
         Some(v) => {
@@ -616,6 +621,19 @@ fn decode_policies(f: &Fields<'_>) -> Result<PolicyState> {
                 .ok_or(FedError::Malformed("an unknown timeout action"))?,
         ),
     };
+    let no_passkey_use = match f.get(17) {
+        None => false,
+        // Written only as 1: an explicit 0 is a second spelling of "off", so a record carrying it is
+        // refused (the chain codec does the same), keeping one canonical byte form per state.
+        Some(_) => {
+            if !f.flag(17)? {
+                return Err(FedError::Malformed(
+                    "a flag that is only ever written as on is off",
+                ));
+            }
+            true
+        }
+    };
     Ok(PolicyState {
         policies: SpacePolicies {
             require_sso: f.flag(4)?,
@@ -630,6 +648,7 @@ fn decode_policies(f: &Fields<'_>) -> Result<PolicyState> {
             no_pin_unlock: f.flag(10)?,
             central_ownership: f.flag(11)?,
             no_card_items: f.flag(12)?,
+            no_passkey_use,
         },
         updated_by: opt_uuid_at(f, 2)?.map(UserId),
         updated_at: opt_time_at(f, 3)?,
@@ -916,6 +935,52 @@ mod tests {
     use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_000;
+
+    #[test]
+    fn closing_the_passkeys_travels_as_a_key_only_while_it_is_on() {
+        let space = SpaceId::random();
+        let state = |no_passkey_use| PolicyState {
+            policies: SpacePolicies {
+                two_step: true,
+                no_passkey_use,
+                ..SpacePolicies::default()
+            },
+            updated_by: None,
+            updated_at: None,
+        };
+        let off = encode_policies(space, &state(false));
+        let on = encode_policies(space, &state(true));
+        assert_ne!(off, on);
+        // Off is the record every peer wrote before the key existed: it still reads, as off.
+        let value = Value::decode(&off).expect("cbor");
+        let fields = value.as_fields().expect("a map");
+        assert!(fields.get(17).is_none());
+        assert_eq!(decode_policies(&fields).expect("read"), state(false));
+        let value = Value::decode(&on).expect("cbor");
+        let fields = value.as_fields().expect("a map");
+        assert_eq!(decode_policies(&fields).expect("read"), state(true));
+        // An explicit 0 is a second spelling of off: refused.
+        let Value::Map(entries) = &value else {
+            panic!("a map")
+        };
+        let spelled_off = Value::map(
+            entries
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        *k,
+                        if *k == 17 {
+                            Value::flag(false)
+                        } else {
+                            v.clone()
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let spelled_off_fields = spelled_off.as_fields().expect("a map");
+        assert!(decode_policies(&spelled_off_fields).is_err());
+    }
 
     #[test]
     fn every_record_round_trips_through_its_payload() {

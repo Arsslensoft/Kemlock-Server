@@ -124,6 +124,99 @@ mod tests {
     }
 
     #[test]
+    fn the_script_names_both_modes_and_pins_the_relying_party() {
+        assert!(SCRIPT.contains("navigator.credentials.get"));
+        assert!(SCRIPT.contains("navigator.credentials.create"));
+        assert!(SCRIPT.contains("mode !== null && mode !== 'get' && !creating"));
+        assert!(SCRIPT.contains("rp.id !== window.location.hostname"));
+        assert!(!SCRIPT.contains("innerHTML"));
+    }
+
+    #[test]
+    fn the_apps_callback_is_one_exact_text_and_answers_in_the_query() {
+        assert!(SCRIPT.contains("var APP_REDIRECT = 'kemlock://sso';"));
+        // Compared as text before any parsing, so no variant of it passes.
+        assert!(SCRIPT.contains("if (text === APP_REDIRECT) return APP_REDIRECT;"));
+        assert_eq!(
+            SCRIPT.matches("kemlock://").count(),
+            2,
+            "the constant and one comment"
+        );
+        assert!(SCRIPT.contains("delivery.redirect === APP_REDIRECT ? '?' : '#'"));
+    }
+
+    #[test]
+    fn the_apps_callback_never_gets_an_assertion_or_a_prf_evaluation_of_one() {
+        // Get mode for `kemlock://sso` is refused before the options are read or any prompt is
+        // shown, so no assertion is made and no PRF is evaluated for it.
+        let refusal =
+            "if (delivery.redirect === APP_REDIRECT && !creating) throw new Error('invalid');";
+        let at = SCRIPT
+            .find(refusal)
+            .expect("get mode is refused for the app's callback");
+        let ceremony = SCRIPT.find(
+            "payload = creating ? await make(options, withPrf) : await ask(options, withPrf);",
+        );
+        assert!(
+            at < ceremony.expect("the ceremony"),
+            "refused before the ceremony"
+        );
+        let options_read = SCRIPT
+            .find("JSON.parse(new TextDecoder()")
+            .expect("options are read");
+        assert!(at < options_read, "refused before the options are read");
+        // The last line of defence: an assertion never leaves the page for that address.
+        assert!(SCRIPT.contains("if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"));
+        assert!(SCRIPT.contains(
+            "response.signature !== undefined || response.authenticatorData !== undefined"
+        ));
+        // Its refusal reaches the app as `invalid`, like any other bad request.
+        assert!(SCRIPT.contains("if (error && error.message === 'invalid') return 'invalid';"));
+    }
+
+    #[test]
+    fn the_apps_callback_gets_only_a_sealed_answer_and_needs_the_apps_key() {
+        // Without a well-formed `rk` the app's callback is no delivery at all: the page does nothing.
+        assert!(SCRIPT.contains("var key = recipientKey(params.get('rk'));"));
+        assert!(SCRIPT.contains("return key === null ? null : { redirect: target, key: key };"));
+        assert!(SCRIPT.contains("return key.length === 65 && key[0] === 4 ? key : null;"));
+        // The whole body is sealed: ECDH P-256, HKDF-SHA-256 (salt epk || rk) and AES-256-GCM bound to the state.
+        assert!(SCRIPT.contains("var SEAL_INFO = 'kemlock-webauthn-result-v1';"));
+        assert!(SCRIPT.contains("{ name: 'ECDH', namedCurve: 'P-256' }"));
+        assert!(SCRIPT.contains("{ name: 'ECDH', public: peer }"));
+        assert!(SCRIPT.contains("salt: join(epk, key)"));
+        assert!(SCRIPT.contains(
+            "{ name: 'AES-GCM', iv: nonce, additionalData: new TextEncoder().encode(state) }"
+        ));
+        assert!(
+            SCRIPT.contains("tail = 'epk=' + encode(box.epk) + '&result=' + encode(box.sealed)")
+        );
+        // The page's one-time private key is not extractable, and a failure to seal sends nothing.
+        assert!(SCRIPT.contains("crypto.subtle.generateKey(curve, false, ['deriveBits'])"));
+        assert!(SCRIPT.contains("so it was not sent"));
+        // The plain form is only the extension's: the one place `result=` is built from the JSON text itself.
+        assert_eq!(
+            SCRIPT
+                .matches("'result=' + encode(new TextEncoder().encode(text))")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_already_registered_authenticator_is_its_own_answer() {
+        assert!(SCRIPT.contains("error.name === 'InvalidStateError') return 'exists';"));
+        assert!(SCRIPT.contains("\"exists\""));
+    }
+
+    #[test]
+    fn the_result_does_not_stay_in_the_apps_fallback_link() {
+        assert!(SCRIPT.contains("back.removeAttribute('href');"));
+        assert!(SCRIPT.contains("window.setTimeout(clearBack, 60000);"));
+        assert!(SCRIPT.contains("window.addEventListener('pagehide', clearBack);"));
+    }
+
+    #[test]
     fn the_policy_allows_no_inline_script() {
         assert!(CONNECTOR_CSP.contains("script-src 'self';"));
         assert!(!CONNECTOR_CSP.contains("unsafe-inline"));

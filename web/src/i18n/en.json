@@ -272,6 +272,13 @@
   "sso.refused": "Your provider did not sign you in.",
   "sso.lost": "This sign-in was not started in this browser, or it took too long. Start again.",
   "sso.back": "Back to sign in",
+  "sso.notConfigured": "Single sign-on is not set up on this server. Sign in with your master password.",
+  "sso.providerFailed": "Your provider could not finish signing you in. Try again in a moment.",
+  "sso.tokenRefused": "The server could not accept your provider's answer. Ask your administrator to check the single sign-on settings.",
+  "sso.emailNotVerified": "Your provider did not say your email address is verified, and this server only accepts verified addresses. Ask your administrator to have the provider mark it verified.",
+  "sso.domainNotVerified": "Your email address's domain has not been verified on this server, so single sign-on cannot sign you in. Ask your administrator.",
+  "sso.linkingOff": "An account with your email address is already here, and this server does not link single sign-on to it. Sign in with your master password.",
+  "sso.noAccount": "There is no account for you on this server, and it does not make one from single sign-on. Ask your administrator for an invitation.",
   "signIn.footer": "Your master password unlocks your vault in this browser. The server never receives it.",
   "signIn.opening": "Opening your vault",
 

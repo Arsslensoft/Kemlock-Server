@@ -75,6 +75,7 @@ pub(super) async fn upsert_policies<C: ConnectionTrait>(
             policies::Column::NoPinUnlock,
             policies::Column::CentralOwnership,
             policies::Column::NoCardItems,
+            policies::Column::NoPasskeyUse,
             policies::Column::MpOn,
             policies::Column::MpMinLength,
             policies::Column::MpMinComplexity,

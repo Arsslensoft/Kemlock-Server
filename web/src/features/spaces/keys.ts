@@ -96,6 +96,34 @@ export interface WritableCollection {
   spaceName: string;
   collectionId: string;
   collectionName: string;
+  /**
+   * Whether this account's grants of the collection hide passwords from it (`collectionHidesPasswords`).
+   * Unknown reads as hidden, where it matters (a passkey's private key never leaves the space for it).
+   */
+  hidesPasswords?: boolean;
+}
+
+const HIDES: CollectionPermission[] = ['view-hide-passwords', 'edit-hide-passwords'];
+
+/**
+ * Whether `user`'s grants of `collection`, direct and through a group, hide passwords from them. It fails
+ * closed, as the apps' rule does: with no grant at all the passwords count as hidden, and they are shown
+ * only when some grant of the collection doesn't hide them (the more permissive grant wins).
+ */
+export function collectionHidesPasswords(
+  view: Pick<SpaceViewDto, 'me' | 'grants'>,
+  groups: Array<Pick<GroupDto, 'id' | 'members'>>,
+  collection: string,
+): boolean {
+  const { user } = view.me;
+  const mine = view.grants.filter((grant) => {
+    if (grant.collection !== collection) return false;
+    const [kind, id] = grant.grantee.split(':');
+    if (kind === 'user') return id === user;
+    if (kind === 'group') return groups.find((g) => g.id === id)?.members.includes(user) ?? false;
+    return false;
+  });
+  return mine.every((grant) => HIDES.includes(grant.permission));
 }
 
 /** Whether a grant, directly or through a group, lets `user` edit `collection`. */
@@ -146,6 +174,7 @@ export async function loadWritableCollections(deps: SpaceDeps): Promise<Writable
           spaceName,
           collectionId: collection.id,
           collectionName: await name('collection', collection.id, collection.name),
+          hidesPasswords: collectionHidesPasswords(view, view.groups, collection.id),
         });
       }
     } catch {

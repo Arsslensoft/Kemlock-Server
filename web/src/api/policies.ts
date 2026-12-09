@@ -55,6 +55,12 @@ export interface PoliciesDto {
   /** Clients make new items in the space, not in the member's own vault. */
   centralOwnership: boolean;
   noCardItems: boolean;
+  /**
+   * Clients don't let members sign in with the space's passkeys. The setting people see is "Members can
+   * use shared passkeys", which is on by default, so this is its negative and starts off. Owners and
+   * admins are bound too. Advice only for the server, as it never opens an item.
+   */
+  noPasskeyUse: boolean;
 }
 
 /** A space's policies as stored. */
@@ -79,6 +85,7 @@ export const NO_POLICIES: PoliciesDto = {
   noPinUnlock: false,
   centralOwnership: false,
   noCardItems: false,
+  noPasskeyUse: false,
 };
 
 export function createPoliciesApi(api: Pick<Api, 'request'>) {

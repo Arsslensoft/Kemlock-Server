@@ -57,6 +57,7 @@ fn busy() -> SpacePolicies {
         no_pin_unlock: true,
         central_ownership: true,
         no_card_items: true,
+        no_passkey_use: true,
     }
 }
 
@@ -186,6 +187,32 @@ async fn empty_master_password_rules_stay_on(store: &SqlStore) {
             .policies,
         on
     );
+}
+
+async fn closing_a_spaces_passkeys_is_stored_and_reopened(store: &SqlStore) {
+    let (admin, _) = account(store, "policy-admin").await;
+    let space = SpaceId::random();
+    let closed = SpacePolicies {
+        no_passkey_use: true,
+        ..SpacePolicies::default()
+    };
+    PolicyRepo::put_space_policies(store, space, &closed, admin, SET_AT)
+        .await
+        .expect("stored");
+    let stored = PolicyRepo::space_policies(store, space)
+        .await
+        .expect("read");
+    assert!(stored.policies.no_passkey_use);
+    assert_eq!(stored.policies, closed);
+
+    // Members may use shared passkeys again: the flag is off and nothing else changed.
+    PolicyRepo::put_space_policies(store, space, &SpacePolicies::default(), admin, SET_AT)
+        .await
+        .expect("replaced");
+    let stored = PolicyRepo::space_policies(store, space)
+        .await
+        .expect("read");
+    assert!(!stored.policies.no_passkey_use);
 }
 
 async fn several_spaces_at_once(store: &SqlStore) {
@@ -389,6 +416,7 @@ async fn run_all(store: &SqlStore) {
     a_space_without_policies_has_everything_off(store).await;
     typed_settings_round_trip_and_a_second_put_replaces_them(store).await;
     empty_master_password_rules_stay_on(store).await;
+    closing_a_spaces_passkeys_is_stored_and_reopened(store).await;
     several_spaces_at_once(store).await;
     membership_facts_come_from_members_and_policies(store).await;
     the_narrow_require_sso_calls_use_the_general_policies(store).await;

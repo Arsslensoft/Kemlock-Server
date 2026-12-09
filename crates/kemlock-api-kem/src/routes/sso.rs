@@ -128,7 +128,11 @@ pub(crate) struct FinishResponse {
 
 impl From<SsoError> for Problem {
     fn from(e: SsoError) -> Self {
+        // A refusal the admin's settings or the provider's claims decide: the person sees why, and
+        // the log says so too, since it is often the provider's setup that needs changing (an
+        // `email_verified` the provider always sends as false, say).
         let forbidden = |slug: &'static str, title: &'static str| {
+            tracing::info!(reason = slug, "single sign-on refused: {title}");
             Problem::new(StatusCode::FORBIDDEN, slug, title)
         };
         match e {

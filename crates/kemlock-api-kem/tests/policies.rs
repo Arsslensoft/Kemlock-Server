@@ -361,6 +361,46 @@ async fn an_owner_sets_policies_and_a_member_reads_them() {
 }
 
 #[tokio::test]
+async fn members_may_use_shared_passkeys_until_an_owner_closes_them() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org").await;
+    let ana = rig.person("ana@example.org").await;
+    let (space, _) = make_space(&sam).await;
+    invite(&sam, &ana, space).await;
+    assert_eq!(accept(&ana, space).await.status, StatusCode::OK);
+    assert_eq!(confirm(&sam, &ana, space).await.status, StatusCode::OK);
+
+    // On by default: nothing is closed, and the name is part of the answer.
+    let none = ana
+        .call("GET", &format!("/kem/v1/spaces/{space}/policies"), None)
+        .await;
+    assert_eq!(none.json()["policies"]["noPasskeyUse"], false);
+
+    let closed = set_policies(&sam, space, json!({"noPasskeyUse": true})).await;
+    assert_eq!(closed.status, StatusCode::OK, "{:?}", closed.json());
+    assert_eq!(closed.json()["policies"]["noPasskeyUse"], true);
+    let read = ana
+        .call("GET", &format!("/kem/v1/spaces/{space}/policies"), None)
+        .await;
+    assert_eq!(read.json()["policies"]["noPasskeyUse"], true);
+    // It binds everyone, the owner included, and is reported with what binds the caller.
+    for person in [&sam, &ana] {
+        let mine = person.call("GET", "/kem/v1/policies", None).await;
+        assert_eq!(mine.json()["noPasskeyUse"], true);
+    }
+    // A member may not change it.
+    let refused = set_policies(&ana, space, json!({"noPasskeyUse": false})).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    // A PUT that leaves it out opens the passkeys again.
+    let open = set_policies(&sam, space, json!({"twoStep": false})).await;
+    assert_eq!(open.status, StatusCode::OK, "{:?}", open.json());
+    assert_eq!(open.json()["policies"]["noPasskeyUse"], false);
+    let mine = ana.call("GET", "/kem/v1/policies", None).await;
+    assert_eq!(mine.json()["noPasskeyUse"], false);
+}
+
+#[tokio::test]
 async fn outsiders_learn_nothing_and_bad_settings_are_refused() {
     let rig = Rig::new();
     let sam = rig.person("sam@example.org").await;

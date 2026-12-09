@@ -115,6 +115,7 @@ pub fn policies_of(policies: &sc::Policies) -> SpacePolicies {
         no_pin_unlock: policies.no_pin_unlock,
         central_ownership: policies.central_ownership,
         no_card_items: policies.no_card_items,
+        no_passkey_use: policies.no_passkey_use,
     }
 }
 
@@ -468,6 +469,18 @@ mod tests {
         assert_eq!(mapped.session_timeout_minutes, Some(30));
         assert_eq!(mapped.session_timeout_action, Some(TimeoutAction::LogOut));
         assert!(mapped.validate().is_ok());
+    }
+
+    #[test]
+    fn closing_a_spaces_passkeys_maps_both_ways() {
+        let closed = sc::Policies {
+            no_passkey_use: true,
+            ..sc::Policies::default()
+        };
+        let mapped = policies_of(&closed);
+        assert!(mapped.no_passkey_use);
+        assert!(mapped.validate().is_ok());
+        assert!(!policies_of(&sc::Policies::default()).no_passkey_use);
     }
 
     #[test]

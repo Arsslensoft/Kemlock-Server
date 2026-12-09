@@ -22,6 +22,7 @@ pub struct Model {
     pub no_pin_unlock: bool,
     pub central_ownership: bool,
     pub no_card_items: bool,
+    pub no_passkey_use: bool,
     /// Whether there are master password rules; the `mp_*` columns are their values.
     pub mp_on: bool,
     pub mp_min_length: Option<i64>,
@@ -85,6 +86,7 @@ impl Model {
             no_pin_unlock: self.no_pin_unlock,
             central_ownership: self.central_ownership,
             no_card_items: self.no_card_items,
+            no_passkey_use: self.no_passkey_use,
         })
     }
 
@@ -126,6 +128,7 @@ pub(crate) fn active_by(
         no_pin_unlock: Set(policies.no_pin_unlock),
         central_ownership: Set(policies.central_ownership),
         no_card_items: Set(policies.no_card_items),
+        no_passkey_use: Set(policies.no_passkey_use),
         mp_on: Set(policies.master_password.is_some()),
         mp_min_length: Set(mp.min_length.map(i64::from)),
         mp_min_complexity: Set(mp.min_complexity.map(i16::from)),
@@ -171,6 +174,7 @@ mod tests {
             no_pin_unlock: true,
             central_ownership: true,
             no_card_items: true,
+            no_passkey_use: true,
         }
     }
 
@@ -197,6 +201,7 @@ mod tests {
             no_pin_unlock: set(a.no_pin_unlock),
             central_ownership: set(a.central_ownership),
             no_card_items: set(a.no_card_items),
+            no_passkey_use: set(a.no_passkey_use),
             mp_on: set(a.mp_on),
             mp_min_length: set(a.mp_min_length),
             mp_min_complexity: set(a.mp_min_complexity),

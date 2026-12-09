@@ -381,9 +381,32 @@ impl Opaque2ServerSetup {
         self.registration_response_in::<Active>(credential_id, request)
     }
 
+    /// [`Self::registration_response`] for an address that is not free (a change of sign-in
+    /// address to one another account has). The request is opened and the answer sealed under
+    /// `credential_id`, the identifier the client made them for, so the client's own checks pass as
+    /// they do for a free address; but the OPRF is evaluated for `decoy_id` (random bytes the
+    /// caller makes), never for the other account's identifier.
+    pub fn registration_response_decoy(
+        &self,
+        credential_id: &[u8],
+        decoy_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.registration_response_with::<Active>(credential_id, decoy_id, request)
+    }
+
     pub(crate) fn registration_response_in<B: Backend>(
         &self,
         credential_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.registration_response_with::<B>(credential_id, credential_id, request)
+    }
+
+    fn registration_response_with<B: Backend>(
+        &self,
+        credential_id: &[u8],
+        oprf_id: &[u8],
         request: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let req = RegistrationStartMsg::from_bytes(request)?;
@@ -397,7 +420,7 @@ impl Opaque2ServerSetup {
         if blinded_bytes.len() != OPRF_ELEM_LEN {
             return Err(Error::invalid());
         }
-        let evaluated = self.oprf_evaluate::<B>(credential_id, &blinded_bytes)?;
+        let evaluated = self.oprf_evaluate::<B>(oprf_id, &blinded_bytes)?;
         let resp_aad = reg_aad(REG_RESP_AAD_PREFIX, self.epoch, credential_id, &req.ct_s)?;
         aead::seal::<B>(&k_reg, &resp_aad, &evaluated)
     }
@@ -1254,6 +1277,44 @@ mod tests {
         assert_eq!(upload.len(), RECORD_LEN);
         let record = Opaque2ServerSetup::registration_record(&upload).expect("record");
         (record, export_key)
+    }
+
+    #[test]
+    fn a_decoy_registration_opens_for_the_client_but_is_not_the_real_evaluation() {
+        for_backends!(B => {
+            let server = Opaque2ServerSetup::generate_in::<B>(1).expect("server setup");
+            let cred = credential_id("taken@example.org");
+            let decoy = [0x99u8; 32];
+            let start = || {
+                client_registration_start_in::<B>(
+                    &AUTH_SECRET,
+                    &cred,
+                    server.epoch(),
+                    server.server_kx1_public(),
+                )
+                .expect("reg start")
+            };
+
+            let (real_state, real_req) = start();
+            let real = server.registration_response_in::<B>(&cred, &real_req).expect("real");
+            let (_, real_export) =
+                client_registration_finish_in::<B>(real_state, &AUTH_SECRET, &real).expect("real finish");
+
+            // The decoy request is opened and its answer sealed for the identifier the client used,
+            // so the client's own checks pass as they do for a free address...
+            let (state, req) = start();
+            let fake = server
+                .registration_response_with::<B>(&cred, &decoy, &req)
+                .expect("decoy");
+            assert_eq!(fake.len(), REGISTRATION_RESPONSE_LEN);
+            let (_, fake_export) =
+                client_registration_finish_in::<B>(state, &AUTH_SECRET, &fake).expect("decoy finish");
+            // ...but the OPRF was evaluated for other bytes: the identifier's own is never used
+            assert_ne!(real_export, fake_export, "{}", B::NAME);
+
+            // An identifier the request was not made for is refused, as it always was
+            assert!(server.registration_response_with::<B>(&credential_id("other@example.org"), &decoy, &req).is_err());
+        });
     }
 
     #[test]

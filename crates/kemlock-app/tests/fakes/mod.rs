@@ -1114,6 +1114,18 @@ impl PasswordAuth for FakePassword {
             .map_err(|_| CryptoError::Invalid)
     }
 
+    fn opaque2_registration_response_decoy_at(
+        &self,
+        epoch: u32,
+        credential_id: &[u8],
+        decoy_id: &[u8],
+        request: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.server2_at(epoch)?
+            .registration_response_decoy(credential_id, decoy_id, request)
+            .map_err(|_| CryptoError::Invalid)
+    }
+
     fn opaque2_registration_record(&self, upload: &[u8]) -> Result<Vec<u8>, CryptoError> {
         kemlock_crypto::opaque2::Opaque2ServerSetup::registration_record(upload)
             .map_err(|_| CryptoError::Invalid)

@@ -68,7 +68,7 @@ fn commitments_json(list: &[Commitment]) -> Json {
 
 fn policies_json(p: &Policies) -> Json {
     let mp = &p.master_password;
-    Json::obj(vec![
+    let mut pairs = vec![
         ("accountRecovery", Json::Bool(p.account_recovery)),
         ("alwaysShowEmail", Json::Bool(p.always_show_email)),
         ("centralOwnership", Json::Bool(p.central_ownership)),
@@ -99,7 +99,15 @@ fn policies_json(p: &Policies) -> Json {
         ),
         ("singleSpace", Json::Bool(p.single_space)),
         ("twoStep", Json::Bool(p.two_step)),
-    ])
+    ];
+    // `noPasskeyUse` was added after records were signed without it: it is written only while it
+    // is on, and read as off when it is left out, so every earlier record keeps its bytes and an
+    // older client reads every chain whose Owner never closed the passkeys. The one spelling of
+    // "off" is the member's absence (docs/crypto.md, "Space chain", the `policies` record).
+    if p.no_passkey_use {
+        pairs.push(("noPasskeyUse", Json::Bool(true)));
+    }
+    Json::obj(pairs)
 }
 
 fn body_json(body: &Body) -> Json {
@@ -546,6 +554,12 @@ fn policies(value: Json) -> R<Policies> {
     let require_upper = j_bool(mp.req("requireUpper")?)?;
     mp.finish()?;
     let no_card_items = j_bool(f.req("noCardItems")?)?;
+    // Present only as `true`: `false` is spelled by leaving it out, so the record has one spelling
+    let no_passkey_use = match f.take("noPasskeyUse") {
+        None => false,
+        Some(Json::Bool(true)) => true,
+        Some(_) => return Err(Reason::Malformed),
+    };
     let no_pin_unlock = j_bool(f.req("noPinUnlock")?)?;
     let require_sso = j_bool(f.req("requireSso")?)?;
     let mut st = Fields::new(f.req("sessionTimeout")?)?;
@@ -575,6 +589,7 @@ fn policies(value: Json) -> R<Policies> {
             require_upper,
         },
         no_card_items,
+        no_passkey_use,
         no_pin_unlock,
         require_sso,
         session_timeout: super::model::SessionTimeoutPolicy { action, minutes },
@@ -1174,6 +1189,82 @@ mod tests {
             assert_eq!(Record::parse(&bytes), Err(Reason::Malformed), "{what}");
         }
         assert!(Record::parse(&grant).is_ok());
+    }
+
+    fn policies_record(change: impl FnOnce(&mut Policies)) -> Vec<u8> {
+        let mut policies = Policies::default();
+        change(&mut policies);
+        sample(Body::Policies { policies }).to_bytes()
+    }
+
+    #[test]
+    fn closing_the_passkeys_is_written_only_while_it_is_on() {
+        let off = String::from_utf8(policies_record(|_| {})).expect("ascii");
+        assert!(!off.contains("noPasskeyUse"), "{off}");
+        let on = String::from_utf8(policies_record(|p| p.no_passkey_use = true)).expect("ascii");
+        // In byte order, between noCardItems and noPinUnlock
+        assert!(
+            on.contains(r#""noCardItems":false,"noPasskeyUse":true,"noPinUnlock":false,"#),
+            "{on}"
+        );
+    }
+
+    #[test]
+    fn a_policies_record_with_and_without_no_passkey_use_round_trips() {
+        for on in [false, true] {
+            let bytes = policies_record(|p| p.no_passkey_use = on);
+            let record = Record::parse(&bytes).expect("a record");
+            match &record.body {
+                Body::Policies { policies } => assert_eq!(policies.no_passkey_use, on),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(record.to_bytes(), bytes);
+        }
+    }
+
+    #[test]
+    fn a_record_signed_before_no_passkey_use_still_reads_and_keeps_its_bytes() {
+        // The record as an older writer made it: no such member at all.
+        let bytes = policies_record(|p| p.two_step = true);
+        assert!(!String::from_utf8_lossy(&bytes).contains("noPasskeyUse"));
+        let record = Record::parse(&bytes).expect("a record");
+        match &record.body {
+            Body::Policies { policies } => {
+                assert!(!policies.no_passkey_use);
+                assert!(policies.two_step);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(record.to_bytes(), bytes);
+    }
+
+    #[test]
+    fn no_passkey_use_has_one_spelling_and_is_a_boolean() {
+        let on = policies_record(|p| p.no_passkey_use = true);
+        let off = policies_record(|_| {});
+        assert_eq!(
+            Record::parse(&swap(
+                &off,
+                r#""noCardItems":false,"#,
+                r#""noCardItems":false,"noPasskeyUse":false,"#
+            )),
+            Err(Reason::Malformed),
+            "false spelled out"
+        );
+        assert_eq!(
+            Record::parse(&swap(&on, r#""noPasskeyUse":true"#, r#""noPasskeyUse":1"#)),
+            Err(Reason::Malformed),
+            "a number"
+        );
+        assert_eq!(
+            Record::parse(&swap(
+                &on,
+                r#""noPasskeyUse":true"#,
+                r#""noPasskeyUse":null"#
+            )),
+            Err(Reason::Malformed),
+            "null"
+        );
     }
 
     #[test]
