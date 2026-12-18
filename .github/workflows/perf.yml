@@ -51,7 +51,7 @@ jobs:
       - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
       - name: Install oha
         run: |
-          curl -fsSL -o oha "https://github.com/hatoo/oha/releases/download/${OHA_VERSION}/oha-linux-${{ matrix.arch }}"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 -o oha "https://github.com/hatoo/oha/releases/download/${OHA_VERSION}/oha-linux-${{ matrix.arch }}"
           chmod +x oha
           sudo mv oha /usr/local/bin/oha
       # Main's last run on this runner type. A pull request reads the default branch's cache.
