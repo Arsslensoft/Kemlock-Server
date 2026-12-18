@@ -18,7 +18,7 @@
 #   docker buildx imagetools inspect ghcr.io/arsslensoft/kemlock-server:<version> --format '{{.Manifest.Digest}}'
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.22@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696
 
-FROM ghcr.io/arsslensoft/kemlock-server:0.3.0@sha256:55c4a9f9233c125c8a95805e073e3eada64ba92715e2a0f53ff4b0f95cc4145f AS kemlock
+FROM ghcr.io/arsslensoft/kemlock-server:0.4.0@sha256:f6fcff93cb8a99a62c83b6e786bbac7a4a852a976a3c4f7edc1bb06bcd872e75 AS kemlock
 
 FROM ${BUILD_FROM}
 # The add-on's init (s6) and run.sh start as root, to read the options and fix the ownership of
