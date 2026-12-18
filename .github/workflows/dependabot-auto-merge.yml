@@ -9,11 +9,14 @@
 # and says so; nothing is approved with another token. The merge is turned on with the workflow's
 # own token.
 #
-# Nobody else's code is approved: only a run Dependabot itself started acts (a commit someone else
-# pushed to a Dependabot branch starts a run with another actor, which does nothing, and that push
-# dismisses the earlier approval), and before approving, the job checks that every commit of the pull
-# request is Dependabot's and carries GitHub's verified signature, and approves nothing otherwise. The merge is tied to the commit that was approved (--match-head-commit). The job checks
-# out nothing and runs no code from the pull request, so the token is never near a dependency's code.
+# Nobody else's code is approved. The job runs only for a pull request Dependabot opened, and before
+# approving it checks that every commit of the pull request is Dependabot's and carries GitHub's
+# verified signature, and approves nothing otherwise: a commit someone else pushed to a Dependabot
+# branch stops it, and that push dismisses an earlier approval. Who started the run (github.actor)
+# is not checked: it is the last one to act on the pull request, which zizmor's bot-conditions audit
+# shows can be Dependabot over someone else's commits. The merge is tied to the commit that was
+# approved (--match-head-commit). The job checks out nothing and runs no code from the pull request,
+# so the token is never near a dependency's code.
 name: Dependabot auto-merge
 on:
   pull_request:
@@ -27,7 +30,6 @@ jobs:
     name: Auto-merge
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
