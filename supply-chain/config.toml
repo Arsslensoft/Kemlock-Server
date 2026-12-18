@@ -337,11 +337,11 @@ version = "0.73.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.bitfields]]
-version = "1.0.3"
+version = "3.2.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.bitfields-impl]]
-version = "1.0.3"
+version = "3.2.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.bitflags]]
@@ -409,7 +409,7 @@ version = "1.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.buffer-redux]]
-version = "1.1.0"
+version = "2.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.bytes]]
@@ -886,6 +886,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.getrandom]]
 version = "0.4.4"
+criteria = "safe-to-deploy"
+
+[[exemptions.getset]]
+version = "0.1.8"
 criteria = "safe-to-deploy"
 
 [[exemptions.ghash]]
@@ -1481,7 +1485,7 @@ version = "1.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pgp]]
-version = "0.21.1"
+version = "0.22.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.pgvector]]
@@ -2049,6 +2053,10 @@ version = "0.1.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.strum]]
+version = "0.28.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.strum_macros]]
 version = "0.28.0"
 criteria = "safe-to-deploy"
 
