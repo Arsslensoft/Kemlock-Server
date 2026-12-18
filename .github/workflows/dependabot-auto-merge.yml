@@ -9,9 +9,10 @@
 # and says so; nothing is approved with another token. The merge is turned on with the workflow's
 # own token.
 #
-# Only a run Dependabot itself started is approved: a commit someone else pushed to a Dependabot
-# branch starts a run with another actor, which does nothing, and that push dismisses the earlier
-# approval. The merge is tied to the commit that was approved (--match-head-commit). The job checks
+# Nobody else's code is approved: only a run Dependabot itself started acts (a commit someone else
+# pushed to a Dependabot branch starts a run with another actor, which does nothing, and that push
+# dismisses the earlier approval), and before approving, the job checks that every commit of the pull
+# request is Dependabot's and carries GitHub's verified signature, and approves nothing otherwise. The merge is tied to the commit that was approved (--match-head-commit). The job checks
 # out nothing and runs no code from the pull request, so the token is never near a dependency's code.
 name: Dependabot auto-merge
 on:
@@ -34,6 +35,18 @@ jobs:
       contents: write # turn on auto-merge
       pull-requests: write
     steps:
+      - name: Check that every commit is Dependabot's own
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMITS_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits
+        run: |
+          set -euo pipefail
+          others="$(gh api --paginate "$COMMITS_URL" \
+            --jq '.[] | select(.author.login != "dependabot[bot]" or .committer.login != "web-flow" or .commit.verification.verified != true) | .sha')"
+          if [ -n "$others" ]; then
+            echo "::error title=Dependabot auto-merge::commits not made and signed by Dependabot, left for the code owner: $others"
+            exit 1
+          fi
       - name: Approve as the code owner
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_APPROVE_TOKEN }}
