@@ -35,6 +35,8 @@ env:
   # binary, whose default target is x86_64-unknown-linux-musl: the sanitizers refuse a static libc
   # and that target is not installed, so every build failed. Name the host triple.
   FUZZ_TARGET: x86_64-unknown-linux-gnu
+  # The nightly the sanitizers build with: rustc 09a4ad6b6 of 2026-12-16, the last one that built every target.
+  FUZZ_NIGHTLY: nightly-2026-12-17
   # Seconds per target: 20 on a pull request, 5 minutes nightly, or what a manual run asks for.
   FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '20' || github.event.inputs.seconds || '300' }}
 
@@ -57,9 +59,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      # The repository pins a stable toolchain; the sanitizers need nightly, which `cargo +nightly`
+      # The repository pins a stable toolchain; the sanitizers need nightly, which `cargo +"$FUZZ_NIGHTLY"`
       # picks below.
-      - run: rustup toolchain install nightly --profile minimal
+      # Pinned: nightly-2026-12-18 and later fail to build kemlock-api-kem's axum routes
+      # ("lifetime bound not satisfied", rust-lang/rust#100013). Move it forward when a newer
+      # nightly builds them again.
+      - run: rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-fuzz
@@ -100,15 +105,15 @@ jobs:
       # target first, so the two read differently.
       - name: Build every target
         working-directory: crates/${{ matrix.crate }}
-        run: cargo +nightly fuzz build --target "$FUZZ_TARGET"
+        run: cargo +"$FUZZ_NIGHTLY" fuzz build --target "$FUZZ_TARGET"
 
       - name: Run every target
         working-directory: crates/${{ matrix.crate }}
         run: |
           failed=0
-          for target in $(cargo +nightly fuzz list); do
+          for target in $(cargo +"$FUZZ_NIGHTLY" fuzz list); do
             echo "::group::$target ($FUZZ_SECONDS s)"
-            if ! cargo +nightly fuzz run --target "$FUZZ_TARGET" "$target" -- \
+            if ! cargo +"$FUZZ_NIGHTLY" fuzz run --target "$FUZZ_TARGET" "$target" -- \
               -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=4096 -timeout=20; then
               echo "::error title=fuzz::${{ matrix.crate }} target $target found a crash"
               failed=1
