@@ -1,62 +1,68 @@
-name: dependabot auto-merge
-
-# Approves and queues a Dependabot pull request for squash merge when it is a patch or minor
-# update of a dependency that never reaches a release. GitHub then merges it once the required
-# checks (ci-ok, DCO) pass; a major update waits for a person.
+# Every pull request Dependabot opens, whatever the update (patch, minor or major, version or
+# security), is approved here and set to squash-merge once the main ruleset's required checks pass
+# (the owner's decision of 2026-12-18).
 #
-# Everything on the release path waits for a person too: the cargo and web (npm) dependencies
-# built into the image, the GitHub Actions the release workflow runs with `packages: write` and
-# `id-token: write`, and the Docker base images. A compromised upstream there could ship a signed
-# image that auto-updating installs pull. Only the end-to-end test images (docker-compose) and the
-# API-generator tooling (npm in gen-api) merge on their own.
+# The main ruleset wants a code owner's approval, and the code owner is the maintainer, so the
+# approval is given as the maintainer, with DEPENDABOT_APPROVE_TOKEN: a fine-grained personal access
+# token of theirs with only "Pull requests: read and write" on the Arsslensoft repositories, kept as a
+# Dependabot secret (a run for a Dependabot pull request reads only those). Without it the job fails
+# and says so; nothing is approved with another token. The merge is turned on with the workflow's
+# own token.
 #
-# A plain pull_request trigger, as GitHub documents for Dependabot: a Dependabot pull request's
-# run gets the permissions below, so no pull_request_target (and its write token on untrusted
-# code) is needed. It only runs for Dependabot, never checks out the pull request's code, and
-# reads only Dependabot's own metadata, passed through the environment.
-# Needs the repository setting "Allow GitHub Actions to create and approve pull requests" and
-# "Allow auto-merge" (tools/repo-settings.sh sets both).
-
+# Nobody else's code is approved. The job runs only for a pull request Dependabot opened, and before
+# approving it checks that every commit of the pull request is Dependabot's and carries GitHub's
+# verified signature, and approves nothing otherwise: a commit someone else pushed to a Dependabot
+# branch stops it, and that push dismisses an earlier approval. Who started the run (github.actor)
+# is not checked: it is the last one to act on the pull request, which zizmor's bot-conditions audit
+# shows can be Dependabot over someone else's commits. The merge is tied to the commit that was
+# approved (--match-head-commit). The job checks out nothing and runs no code from the pull request,
+# so the token is never near a dependency's code.
+name: Dependabot auto-merge
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
-
+    types: [opened, synchronize, reopened]
 permissions: {}
-
 concurrency:
   group: dependabot-auto-merge-${{ github.event.pull_request.number }}
   cancel-in-progress: true
-
 jobs:
   auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    name: Auto-merge
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # enable auto-merge
-      pull-requests: write # approve
+      contents: write # turn on auto-merge
+      pull-requests: write
     steps:
-      - id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Approve and auto-merge a patch or minor update of test-only tooling
-        if: >-
-          (steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor')
-          && (steps.metadata.outputs.package-ecosystem == 'docker_compose'
-          || (steps.metadata.outputs.package-ecosystem == 'npm_and_yarn'
-          && steps.metadata.outputs.directory == '/web/tools/gen-api'))
+      - name: Check that every commit is Dependabot's own
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          COMMITS_URL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits
         run: |
           set -euo pipefail
+          others="$(gh api --paginate "$COMMITS_URL" \
+            --jq '.[] | select(.author.login != "dependabot[bot]" or .committer.login != "web-flow" or .commit.verification.verified != true) | .sha')"
+          if [ -n "$others" ]; then
+            echo "::error title=Dependabot auto-merge::commits not made and signed by Dependabot, left for the code owner: $others"
+            exit 1
+          fi
+      - name: Approve as the code owner
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_APPROVE_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error title=Dependabot auto-merge::DEPENDABOT_APPROVE_TOKEN is not set as a Dependabot secret; approve this pull request by hand"
+            exit 1
+          fi
           gh pr review --approve "$PR_URL"
-          gh pr merge --auto --squash "$PR_URL"
-      - name: A major update or a release-path dependency needs a person
-        if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-major'
-          || !(steps.metadata.outputs.package-ecosystem == 'docker_compose'
-          || (steps.metadata.outputs.package-ecosystem == 'npm_and_yarn'
-          && steps.metadata.outputs.directory == '/web/tools/gen-api'))
-        run: echo "::notice::Major update or release-path dependency, left for a maintainer"
+      - name: Merge when the required checks pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
