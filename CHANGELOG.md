@@ -10,6 +10,16 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+### Fixed
+
+- The Proxmox container's `update` renames the settings of releases before 0.3.0 in
+  `/opt/kemlock-server/.env` (`DOMAIN`, `ROCKET_ADDRESS`, `ROCKET_PORT`, `IP_HEADER`, `LOG_LEVEL`
+  and `SSO_*` every time; the other names only when coming from before 0.3.0, and otherwise it
+  warns). It also runs when the container is already on the latest release, and restarts the
+  service if it changed the file. Until now a container updated from such a release ran on the
+  defaults, and every password sign-in failed with "Something went wrong". It saves the old file as
+  `.env.before-<version>`.
+
 ## [0.4.0] - 2026-12-09
 
 Passkeys can go into shared spaces, the security reports arrive, and single sign-on from the

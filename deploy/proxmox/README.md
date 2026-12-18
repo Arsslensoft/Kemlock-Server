@@ -122,6 +122,24 @@ the SHA-256. Only then does it stop the service, replace the binaries, start the
 Caddy. If the check fails, nothing is touched and the running version stays. The data is not
 touched, and the server copies its SQLite file before a migration.
 
+Since 0.3.0 the server reads only `KEMLOCK_*` names, so a container installed before then has a
+`.env` with the old ones (`DOMAIN`, `ROCKET_PORT`, ...), and the server ignores them. The update
+renames them in `/opt/kemlock-server/.env`, keeping each value as it is. It does this whenever you
+type `update`, also when the container is already on the latest release (a container that was
+updated to 0.3.0 or later before this existed is fixed that way; the service is then restarted, and
+only if the file changed). `DOMAIN`, `ROCKET_ADDRESS`, `ROCKET_PORT`, `IP_HEADER`, `LOG_LEVEL` and
+the `SSO_*` names are renamed every time, and so is `DATA_FOLDER=/opt/kemlock-server/data` (the
+default now). The other names (`DATA_FOLDER` with another folder, `DATABASE_URL`, `SMTP_*`,
+`SIGNUPS_*`, `PUSH_*` and the rest) are renamed only when the container was on a release before
+0.3.0, because only then was the server still reading them; if it already ran 0.3.0 or later,
+renaming them could point it at another database or override settings saved in the admin console,
+so the update leaves them and prints a warning that names each one and its new name, for you to
+rename or delete. Names that nothing replaces (`SSO_PKCE`, `PUSH_IDENTITY_URI`,
+`PUSH_INSTALLATION_ID`, `PUSH_INSTALLATION_KEY`, `TRASH_AUTO_DELETE_DAYS`) are commented out, and
+so is an old line whose new name is already set, in `.env`, in a systemd drop-in's `Environment=` or
+in the TOML config file, so a fix you made there is not overridden. When the update changes the
+file, it first copies it to `/opt/kemlock-server/.env.before-<version>`.
+
 ## Submitting it upstream
 
 community-scripts takes new scripts in [DevScripts](https://github.com/community-scripts/DevScripts)
