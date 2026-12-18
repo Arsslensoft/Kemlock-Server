@@ -745,7 +745,7 @@ version = "0.16.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.ed25519]]
@@ -777,7 +777,7 @@ version = "0.14.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.email-encoding]]
-version = "0.4.3"
+version = "0.4.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.email_address]]
@@ -1181,7 +1181,7 @@ version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.lettre]]
-version = "0.11.24"
+version = "0.11.26"
 criteria = "safe-to-deploy"
 
 [[exemptions.lexical-core]]
@@ -1433,7 +1433,7 @@ version = "0.13.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.p521]]
-version = "0.14.0"
+version = "0.14.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.pakery-core]]
