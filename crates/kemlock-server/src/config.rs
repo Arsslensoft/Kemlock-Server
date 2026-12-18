@@ -490,6 +490,23 @@ mod tests {
         Config::from_sources(&|name| map.get(name).cloned(), file)
     }
 
+    /// The Proxmox update script renames these settings in a container's `.env`; its table is
+    /// a copy of `NO_LONGER_READ`, so a name added there and not in the script would stay broken
+    /// after an update.
+    #[test]
+    fn proxmox_update_script_renames_what_no_longer_read_lists() {
+        let script = include_str!("../../../deploy/proxmox/ct/kemlock-server.sh");
+        let pairs: Vec<(&str, &str)> = script
+            .lines()
+            .skip_while(|l| l.trim() != "# kemlock-env-renames: begin")
+            .skip(1)
+            .take_while(|l| l.trim() != "# kemlock-env-renames: end")
+            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix('"'))
+            .map(|pair| pair.split_once('=').expect("OLD=NEW"))
+            .collect();
+        assert_eq!(pairs, NO_LONGER_READ);
+    }
+
     #[test]
     fn defaults() {
         let c = config(&[], None).expect("defaults are valid");
