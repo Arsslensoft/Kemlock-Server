@@ -10,6 +10,10 @@ merged changes by their commit titles. This file keeps the summary that people r
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-19
+
+A security and fix release: update from 0.4.0 in place, with no migration.
+
 ### Fixed
 
 - The Proxmox container's `update` renames the settings of releases before 0.3.0 in
@@ -19,6 +23,15 @@ merged changes by their commit titles. This file keeps the summary that people r
   service if it changed the file. Until now a container updated from such a release ran on the
   defaults, and every password sign-in failed with "Something went wrong". It saves the old file as
   `.env.before-<version>`.
+- Security updates: lettre 0.11.26 (five RustSec advisories, among them header and SMTP command
+  injection through line breaks; the server sends its mail through lettre's SMTP transport),
+  p521 0.14.1 (a possible private-key leak through its prehash signing) and ecdsa 0.17.1
+  (RUSTSEC-2026-0675).
+- pgp 0.22.1, which verifies Ed25519 signatures strictly, requires stronger DSA keys and bounds
+  the parsing of armor headers.
+- Dependency updates: rustls 0.23.48, hyper 1.13.1, keepass 0.18.7 and getrandom 0.4.4; in the web
+  vault, Vite 8.4.1, TanStack Router 1.171.0, react-aria-components 1.23.0 and react-hook-form
+  7.93.0, among others.
 
 ## [0.4.0] - 2026-12-09
 
@@ -593,7 +606,8 @@ The first release.
   - Contributing guide, DCO, code of conduct, governance, maintainers, support page, issue forms,
     a pull request template and code owners.
 
-[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Arsslensoft/Kemlock-Server/compare/v0.2.0...v0.2.1
