@@ -180,10 +180,17 @@ pub struct Limits {
     /// Second-step challenges made per account: 10 in 5 minutes (as long as a challenge lives),
     /// so someone who holds the password can't pile up open challenges to guess codes on.
     pub challenges: Limiter,
-    /// Authenticated requests per device: 240 a minute, then doubling delays. Anyone who can
+    /// Authenticated requests per device: 240 a minute, then a refusal until the minute ends
+    /// (flat; counted once the session is found good, see `Authed`). Anyone who can
     /// register an account holds a token, and each request with one puts a proof in the replay
     /// set of authenticated proofs, so this bounds what one registration can put there.
     pub device_proof: Limiter,
+    /// Authenticated requests per account, all its devices together: 600 a minute, then a refusal
+    /// until the minute ends (flat, and counted only for requests that authenticate, so a token
+    /// that is refused can't use up the owner's share). The replay set holds each authenticated proof for two minutes, so this bounds what
+    /// one account's memory share can grow to (`dpop::MAX_ACCOUNT_JTIS`) however many devices it
+    /// has, and there is no global cap left for a group of accounts to fill.
+    pub account_proof: Limiter,
     /// Asking to change the sign-in address: 3 an hour per account, whether or not the address is
     /// free. Each ask mails someone, and trying addresses is how an account would be probed.
     pub email_change: Limiter,
@@ -218,6 +225,7 @@ impl Default for Limits {
             register: Limiter::new(10, 3600),
             challenges: Limiter::new(10, 300),
             device_proof: Limiter::new(240, 60),
+            account_proof: Limiter::new(600, 60),
             email_change: Limiter::new(3, 3600),
             lookup: Limiter::new(10, 600),
             breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),

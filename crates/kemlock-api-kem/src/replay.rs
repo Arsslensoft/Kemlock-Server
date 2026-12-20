@@ -128,6 +128,11 @@ impl TimedSet {
         Ok(true)
     }
 
+    /// The most values the set holds at once.
+    pub fn cap(&self) -> usize {
+        self.cap
+    }
+
     /// Whether `value` is remembered at `now`, without remembering it.
     pub fn contains(&self, value: &[u8], now: i64) -> bool {
         let key = digest(value);

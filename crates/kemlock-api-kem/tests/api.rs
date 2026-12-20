@@ -1506,6 +1506,167 @@ async fn one_device_may_put_only_so_many_authenticated_proofs_in_the_replay_set(
 }
 
 #[tokio::test]
+async fn one_account_may_put_only_so_many_proofs_in_the_replay_set_whatever_its_devices() {
+    let app = App::new(true);
+    let first = app.client();
+    let session = register_and_sign_in(&first, "sam@example.org").await;
+    // A second device of the same account: a key and a device of its own.
+    let second = app.client();
+    let laptop_device = json!({"name": "Laptop", "kind": "kemlock-cli"});
+    let reply = sign_in_reply(&second, "sam@example.org", laptop_device).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let laptop = Session::from_tokens(&reply.json()["tokens"]);
+    let other_client = app.client();
+    let other = register_and_sign_in(&other_client, "alex@example.org").await;
+    app.api.limits.account_proof.set_limit(5);
+
+    let before = app.api.dpop.tracked();
+    for n in 0..3 {
+        let reply = first
+            .get_authed("/kem/v1/sync", &session.access_token)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "request {n}");
+    }
+    for n in 0..2 {
+        let reply = second
+            .get_authed("/kem/v1/sync", &laptop.access_token)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "request {n}");
+    }
+    // The sixth, from either device, waits before its proof is looked at: it takes no room.
+    let limited = first
+        .get_authed("/kem/v1/sync", &session.access_token)
+        .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.problem(), "rate-limited");
+    assert_eq!(app.api.dpop.tracked(), before + 5);
+    // Another account is not held back by it.
+    let ok = other_client
+        .get_authed("/kem/v1/sync", &other.access_token)
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+}
+
+#[tokio::test]
+async fn a_revoked_token_replayed_cannot_use_up_the_owners_proof_limits() {
+    let app = App::new(true);
+    let owner_client = app.client();
+    let owner = register_and_sign_in(&owner_client, "sam@example.org").await;
+    let laptop_client = app.client();
+    let reply = sign_in_reply(
+        &laptop_client,
+        "sam@example.org",
+        json!({"name": "Laptop", "kind": "kemlock-cli"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let laptop = Session::from_tokens(&reply.json()["tokens"]);
+    let out = owner_client
+        .post_authed(
+            "/kem/v1/devices/sign-out",
+            &owner.access_token,
+            json!({"deviceId": laptop.device_id}),
+        )
+        .await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT, "{:?}", out.body);
+    app.api.limits.account_proof.set_limit(5);
+    app.api.limits.device_proof.set_limit(5);
+
+    // Far more than the limit, from the revoked device: each is refused as a token that is
+    // not good, none is counted, and none is answered with a wait.
+    for n in 0..20 {
+        let replayed = laptop_client
+            .get_authed("/kem/v1/sync", &laptop.access_token)
+            .await;
+        assert_eq!(replayed.status, StatusCode::UNAUTHORIZED, "replay {n}");
+    }
+    // The owner's own requests still have their whole share: the sign-out above was one of
+    // the five, so four are left.
+    for n in 0..4 {
+        let ok = owner_client
+            .get_authed("/kem/v1/sync", &owner.access_token)
+            .await;
+        assert_eq!(
+            ok.status,
+            StatusCode::OK,
+            "owner request {n}: {:?}",
+            ok.json()
+        );
+    }
+    // And the limit itself is flat: the next is refused with the time left in the minute, not
+    // a doubling wait that grows with every try.
+    for _ in 0..3 {
+        let limited = owner_client
+            .get_authed("/kem/v1/sync", &owner.access_token)
+            .await;
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(limited.problem(), "rate-limited");
+        let retry: u64 = limited
+            .header("retry-after")
+            .and_then(|v| v.parse().ok())
+            .expect("a Retry-After");
+        assert!((1..=60).contains(&retry), "Retry-After {retry}");
+    }
+    // The minute ends and the owner is back.
+    app.clock.advance(Duration::seconds(61));
+    let ok = owner_client
+        .get_authed("/kem/v1/sync", &owner.access_token)
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+}
+
+#[tokio::test]
+async fn a_refusal_by_the_account_limit_is_not_a_try_of_the_device() {
+    let app = App::new(true);
+    let owner_client = app.client();
+    let owner = register_and_sign_in(&owner_client, "sam@example.org").await;
+    let laptop_client = app.client();
+    let reply = sign_in_reply(
+        &laptop_client,
+        "sam@example.org",
+        json!({"name": "Laptop", "kind": "kemlock-cli"}),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let laptop = Session::from_tokens(&reply.json()["tokens"]);
+    app.api.limits.account_proof.set_limit(4);
+    app.api.limits.device_proof.set_limit(5);
+
+    // Two requests each use up the account's four.
+    for _ in 0..2 {
+        let ok = owner_client
+            .get_authed("/kem/v1/sync", &owner.access_token)
+            .await;
+        assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+        let ok = laptop_client
+            .get_authed("/kem/v1/sync", &laptop.access_token)
+            .await;
+        assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+    }
+    // More from the laptop than its own limit: the account's limit refuses each, and none is
+    // a try of the laptop.
+    for _ in 0..6 {
+        let limited = laptop_client
+            .get_authed("/kem/v1/sync", &laptop.access_token)
+            .await;
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+    // With the account's limit raised the laptop has what its own limit left: two of five used.
+    app.api.limits.account_proof.set_limit(100);
+    for n in 0..3 {
+        let ok = laptop_client
+            .get_authed("/kem/v1/sync", &laptop.access_token)
+            .await;
+        assert_eq!(
+            ok.status,
+            StatusCode::OK,
+            "laptop request {n}: {:?}",
+            ok.json()
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_proof_for_another_url_or_method_is_refused() {
     let app = App::new(false);
     let client = app.client();

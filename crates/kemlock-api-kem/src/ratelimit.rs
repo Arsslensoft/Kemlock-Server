@@ -175,6 +175,42 @@ impl Limiter {
         Ok(())
     }
 
+    /// Counts one try for `key` against a flat limit: `limit` tries per window, then a refusal
+    /// until the window ends, with no doubling and no memory of earlier windows, so an honest
+    /// burst never grows into a long wait. `Err(seconds)` is the time until the window ends. A
+    /// refused try is not counted. For limits that bound a resource (a mailbox, a share of a
+    /// set) rather than guess at a secret.
+    pub fn flat(&self, key: &str, now: i64) -> Result<(), u64> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = state.entry(digest(key), now, self.retention_secs);
+        entry.roll(now, self.window_secs);
+        if entry.count >= self.limit() {
+            return Err(self.window_end(entry.window_start, now));
+        }
+        entry.count = entry.count.saturating_add(1);
+        Ok(())
+    }
+
+    /// Whether the flat limit of `key` is used up at `now`, without counting a try.
+    /// `Err(seconds)` is the time until its window ends.
+    pub fn flat_blocked(&self, key: &str, now: i64) -> Result<(), u64> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.peek(&digest(key)) {
+            Some(entry)
+                if now - entry.window_start < self.window_secs && entry.count >= self.limit() =>
+            {
+                Err(self.window_end(entry.window_start, now))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn window_end(&self, window_start: i64, now: i64) -> u64 {
+        u64::try_from(window_start + self.window_secs - now)
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// Whether `key` is waiting out a delay at `now`, without counting a try. `Err(seconds)` says
     /// how long to wait.
     pub fn blocked(&self, key: &str, now: i64) -> Result<(), u64> {
@@ -437,6 +473,42 @@ mod tests {
         assert_eq!(l.check("a", 1000), Err(1));
         // Still inside the first delay.
         assert_eq!(l.check("a", 1000), Err(1));
+    }
+
+    #[test]
+    fn a_flat_limit_refuses_until_the_window_ends_and_never_doubles() {
+        let l = Limiter::new(3, 60);
+        for _ in 0..3 {
+            assert_eq!(l.flat("a", 1000), Ok(()));
+        }
+        // Refused with the time left in the window, whatever the number of refused tries.
+        assert_eq!(l.flat("a", 1010), Err(50));
+        for _ in 0..20 {
+            assert_eq!(l.flat("a", 1010), Err(50));
+        }
+        assert_eq!(l.flat_blocked("a", 1030), Err(30));
+        // The window ends: the full limit is back, and no earlier refusal is remembered.
+        assert_eq!(l.flat_blocked("a", 1060), Ok(()));
+        for _ in 0..3 {
+            assert_eq!(l.flat("a", 1060), Ok(()));
+        }
+        assert_eq!(l.flat("a", 1061), Err(59));
+        // Another key is its own.
+        assert_eq!(l.flat("b", 1061), Ok(()));
+    }
+
+    #[test]
+    fn a_flat_peek_counts_nothing_and_a_refund_gives_a_try_back() {
+        let l = Limiter::new(2, 60);
+        for _ in 0..10 {
+            assert_eq!(l.flat_blocked("a", 0), Ok(()));
+        }
+        assert_eq!(l.flat("a", 0), Ok(()));
+        assert_eq!(l.flat("a", 0), Ok(()));
+        assert_eq!(l.flat_blocked("a", 1), Err(59));
+        l.refund("a", 1);
+        assert_eq!(l.flat("a", 1), Ok(()));
+        assert_eq!(l.flat("a", 1), Err(59));
     }
 
     #[test]
