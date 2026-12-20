@@ -88,7 +88,8 @@ const PINS = 'pins';
 
 const anchorKey = (account: string, space: string) => `anchor/${account}/${space}`;
 const canaryKey = (account: string) => `canary/${account}`;
-const seenKey = (account: string, space: string) => `seen/${account}/${space}`;
+const SEEN_PREFIX = 'seen/';
+const seenKey = (account: string, space: string) => `${SEEN_PREFIX}${account}/${space}`;
 const pinKey = (account: string, member: string) => `pin/${account}/${member}`;
 const floorKey = (account: string, owner: string) => `floor/${account}/${owner}`;
 const bundleKey = (account: string, writer: string, version: number) =>
@@ -301,16 +302,27 @@ export function indexedDbStores(
     const sealed = await seal.sealLocal(key, text);
     await withStore(store, 'readwrite', (s) => s.put(sealed, key));
   }
-  /** Drops every value kept for the account, the canary included. */
+  /**
+   * Drops every value kept for the account, the canary included, except the marks of a space that
+   * was served a chain: those are sealed again under the keys the worker holds now. A mark holds
+   * nothing but its own presence, and dropping it would let a server that is asked for the space
+   * after a rotation on another device serve none, as a space that never had a chain.
+   */
   async function forget(account: string): Promise<void> {
+    const marks: string[] = [];
     for (const store of [ANCHORS, PINS]) {
       const keys: IDBValidKey[] = await withStore(store, 'readonly', (s) => s.getAllKeys());
       for (const key of keys) {
         if (typeof key === 'string' && accountOf(key) === account) {
+          if (store === ANCHORS && key.startsWith(SEEN_PREFIX)) {
+            marks.push(key);
+            continue;
+          }
           await withStore(store, 'readwrite', (s) => s.delete(key));
         }
       }
     }
+    for (const key of marks) await put(ANCHORS, key, '1');
   }
   /**
    * Checks the account's canary against the keys the worker holds now. Missing: it is made (a store
@@ -365,7 +377,12 @@ export function indexedDbStores(
       await write(ANCHORS, anchorKey(account, space), JSON.stringify(anchor));
     },
     async seen(account, space) {
-      return (await read(ANCHORS, seenKey(account, space))) === '1';
+      const key = seenKey(account, space);
+      let text = await read(ANCHORS, key);
+      // The read that finds the keys changed resets the store and keeps the mark, sealed again:
+      // it is read once more after that.
+      if (text === undefined) text = await read(ANCHORS, key);
+      return text === '1';
     },
     async markSeen(account, space) {
       await write(ANCHORS, seenKey(account, space), '1');

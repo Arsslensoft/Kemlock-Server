@@ -242,10 +242,14 @@ describe('what this browser keeps across a rotation of the root key', () => {
     // Another device rotated the account's keys: nothing here opens any more.
     worker.epoch = 2;
     expect(await anchors.load(A, SPACE)).toBeUndefined();
-    expect(await anchors.seen(A, SPACE)).toBe(false);
     expect(await pins.load(A, B)).toBeUndefined();
-    // What was kept for the account is gone but its new canary, and another account's is not.
-    expect([...stores.anchors.keys()].filter((key) => key.includes(`/${A}`))).toEqual([`canary/${A}`]);
+    // What was kept for the account is gone but its new canary and the mark that it was served a
+    // chain, which is sealed again and still read; another account's values are not touched.
+    expect(await anchors.seen(A, SPACE)).toBe(true);
+    expect([...stores.anchors.keys()].filter((key) => key.includes(`/${A}`)).sort()).toEqual([
+      `canary/${A}`,
+      `seen/${A}/${SPACE}`,
+    ]);
     expect(stores.anchors.has(`anchor/${B}/${SPACE}`)).toBe(true);
 
     // It works again under the new keys.
