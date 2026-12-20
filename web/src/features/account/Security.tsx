@@ -3,7 +3,9 @@ import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { createEmergencyApi, type GrantViewDto } from '@/api/emergency';
 import { createPasskeysApi } from '@/api/passkeys';
+import { createProfileApi } from '@/api/profile';
 import { createTwoStepApi, enabledMethods } from '@/api/twoStep';
+import { signOut } from '@/app/actions';
 import { api, hostOf, session, configQuery } from '@/app/services';
 import { useSessionState } from '@/app/session';
 import { useT } from '@/i18n';
@@ -28,6 +30,7 @@ import { useCanMail, useWireProof } from './useWireProof';
 const emergencyApi = createEmergencyApi(api);
 const passkeysApi = createPasskeysApi(api);
 const twoStepApi = createTwoStepApi(api);
+const profileApi = createProfileApi(api);
 
 /** How long a made passkey is kept for another try: the server's registration lasts five minutes. */
 const PREPARED_PASSKEY_MS = 4 * 60 * 1000;
@@ -45,6 +48,14 @@ export default function Security() {
   });
   const methods = twoStepList.data ? enabledMethods(twoStepList.data) : undefined;
   const passkeys = useQuery({ queryKey: ['security', 'passkeys'], queryFn: () => passkeysApi.list() });
+  // Whether the account has a master password: an SSO or passkey-only account has none to prove with.
+  const profile = useQuery({
+    queryKey: ['profile'],
+    queryFn: () => profileApi.get(),
+    staleTime: 60_000,
+    enabled: email !== '',
+  });
+  const hasPassword = profile.data?.hasPassword ?? true;
   const passkeyRun = useRun();
   // The passkey made for the proof being asked for, so a wrong code is retried without the
   // authenticator being touched again.
@@ -59,6 +70,26 @@ export default function Security() {
   // while none is. Until the list is read, one is assumed.
   const secondStepOn = methods === undefined || methods.length > 0;
   const secondSteps = useSecondSteps(twoStepList.data?.recoveryCodes, methods?.includes('totp') ?? false, secondStepOn);
+  // The server asks a fresh proof to add a passkey, a security key or a second step, always: the
+  // master password while no second step is on, else a proof of one. Only an account with nothing
+  // to prove with (no password, no second step, no key or passkey) is let through.
+  const proofNeeded =
+    secondStepOn ||
+    hasPassword ||
+    (passkeys.data?.length ?? 0) > 0 ||
+    (secondSteps.props.securityKeys?.length ?? 0) > 0;
+  const passwordProof = !secondStepOn && hasPassword;
+  // No password and no second step: a passkey or key is all there is, and its answer is the proof.
+  const keyOnly = !secondStepOn && !hasPassword;
+  // Nothing to prove it with at all: no password, no second step, no passkey or key. The server then
+  // adds a first passkey on a fresh session and no second step, so those wait, with a hint.
+  const passkeyFirst =
+    !secondStepOn &&
+    !hasPassword &&
+    passkeys.data !== undefined &&
+    passkeys.data.length === 0 &&
+    secondSteps.props.securityKeys !== undefined &&
+    secondSteps.props.securityKeys.length === 0;
   const recoveryKit = useRecoveryKit(secondStepOn);
   // Until the list is read, whether a second step is on is not known, which is not "none": what asks
   // a fresh proof beside the password (rotating keys, signed writes, deleting the account) waits.
@@ -139,7 +170,18 @@ export default function Security() {
           signedWrites.error ??
           deleteAccount.error
         }
-        secondSteps={{ ...secondSteps.props, busy: secondSteps.props.busy || !stepsKnown }}
+        proofNeeded={proofNeeded}
+        passwordProof={passwordProof}
+        keyOnly={keyOnly}
+        passkeyFirst={passkeyFirst}
+        onSignInAgain={() => void signOut().then(() => navigate({ to: '/sign-in' }))}
+        secondSteps={{
+          ...secondSteps.props,
+          proofNeeded,
+          hasPassword,
+          passkeyFirst,
+          busy: secondSteps.props.busy || !stepsKnown,
+        }}
         recoveryKit={recoveryKit.props}
         rotateKeys={{ ...rotation.props, busy: rotation.props.busy || !stepsKnown }}
         signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
@@ -176,8 +218,10 @@ export default function Security() {
             ? {
                 passkeys: passkeys.data,
                 busy: passkeyRun.pending || !stepsKnown,
-                // A passkey signs in without the second step, so with one on it is added on a fresh proof.
-                proofNeeded: (methods?.length ?? 0) > 0,
+                // A passkey signs in without the second step, so it is added (and removed) on a fresh proof.
+                proofNeeded,
+                passwordProof,
+                keyOnly,
                 keyProof: secondSteps.props.keyProof,
                 // A code is mailed only beside a second step other than the app, as for the app itself.
                 mailsCode: canMail && (methods?.some((m) => m !== 'totp') ?? false),
@@ -210,7 +254,11 @@ export default function Security() {
                       throw error;
                     }
                   }).then((added) => added !== undefined),
-                onRemove: (id) => void changePasskeys(() => passkeysApi.remove(id).then(() => true)),
+                onRemove: (id, proof) =>
+                  changePasskeys(async () => {
+                    await passkeysApi.remove(id, await wire(proof));
+                    return true;
+                  }).then((done) => done === true),
               }
             : undefined
         }

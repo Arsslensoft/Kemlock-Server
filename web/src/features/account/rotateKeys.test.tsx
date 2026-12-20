@@ -116,11 +116,45 @@ describe('RotateKeysCard', () => {
     expect(screen.getByText(/11111 22222/)).toBeTruthy();
     expect(screen.getByText(/1 passkey wrap/)).toBeTruthy();
     expect(screen.getByTestId('rotated-kit-piece-2')).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Add the unlock of Work laptop back' }));
-    expect(props.actions.readdPasskey).toHaveBeenCalledWith('p1');
+    // The account has a master password, so storing the unlock asks it again.
+    const back = screen.getByRole('button', { name: 'Add the unlock of Work laptop back' });
+    expect(back).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Your master password, to prove it is you'), 'correct horse');
+    await userEvent.click(back);
+    expect(props.actions.readdPasskey).toHaveBeenCalledWith('p1', { masterPassword: 'correct horse' });
     expect(await screen.findByText('Opens the vault')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'I have saved it' }));
     expect(props.actions.dismiss).toHaveBeenCalled();
+  });
+
+  it('asks a code of the second step, not the password, to add an unlock back where one is on', async () => {
+    const props = card({
+      twoStep: true,
+      done: {
+        fingerprint: '11111 22222',
+        kit: null,
+        removed: { passkeys: [{ id: 'p1', credentialId: 'Y3JlZA' }], emergency: 0, recovery: 0 },
+        passkeys: [{ id: 'p1', name: 'Work laptop' }],
+      },
+    });
+    expect(screen.queryByLabelText('Your master password, to prove it is you')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('The code from the email'), '731904');
+    await userEvent.click(screen.getByRole('button', { name: 'Add the unlock of Work laptop back' }));
+    expect(props.actions.readdPasskey).toHaveBeenCalledWith('p1', '731904');
+  });
+
+  it('asks for no proof to add an unlock back where the account has no password and no second step', async () => {
+    const props = card({
+      impact: { contacts: [], passkeys: 1, emergency: 0, asContact: 0, recovery: 0, hasKit: false, hasPassword: false },
+      done: {
+        fingerprint: '11111 22222',
+        kit: null,
+        removed: { passkeys: [{ id: 'p1', credentialId: 'Y3JlZA' }], emergency: 0, recovery: 0 },
+        passkeys: [{ id: 'p1', name: 'Work laptop' }],
+      },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Add the unlock of Work laptop back' }));
+    expect(props.actions.readdPasskey).toHaveBeenCalledWith('p1', undefined);
   });
 
   it('asks for the second step beside the password when one is on', async () => {

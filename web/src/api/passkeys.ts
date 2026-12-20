@@ -43,8 +43,9 @@ export function createPasskeysApi(http: Http) {
         body: { name, credential, ...(prf ? { prf } : {}), ...(proof === undefined ? {} : { proof }) },
       }),
     /**
-     * Stores the PRF wrap for a passkey made without one. Replacing a wrap the passkey has takes a
-     * fresh `proof`, since the old one would stop opening the vault; a first wrap takes none.
+     * Stores the PRF wrap of a passkey. It takes a fresh `proof` whenever the account has a master
+     * password or a second step on (and always when replacing a wrap the passkey has, since the old
+     * one would stop opening the vault); only an account with neither stores a first wrap without.
      */
     putPrf: (id: string, prf: PrfWrapDto, proof?: Proof) =>
       http.send({

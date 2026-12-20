@@ -23,11 +23,24 @@ export interface SecondStepsProps {
   totpOn?: boolean;
   /** Whether any second step is on, as the server lists them; the master password proves only while none is. */
   secondStepOn?: boolean | undefined;
+  /**
+   * Whether adding a security key or turning the email step on asks a fresh proof. The server asks
+   * one always; only an account with nothing to prove with (no password, no second step, no key)
+   * is let through. Without it, a proof is asked beside a second step that is on.
+   */
+  proofNeeded?: boolean | undefined;
+  /**
+   * The account has nothing to prove it with yet (no password, no second step, no passkey): the
+   * server adds a second step only after its first passkey, so these rows wait for it.
+   */
+  passkeyFirst?: boolean | undefined;
+  /** Whether the account has a master password to prove with; true when not told. */
+  hasPassword?: boolean | undefined;
   /** Answers a fresh proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
   busy: boolean;
   actions: {
-    /** With another second step on, `proof` is the fresh proof that adding one asks for. */
+    /** `proof` is the fresh proof that adding a security key asks for. */
     addSecurityKey: (name: string, proof?: UiProof) => Done;
     /** Mails the one-time code that proves the owner, for turning a second step off. */
     askProof: () => Done;
@@ -47,22 +60,51 @@ function ProofField({
   onAgain,
   busy,
   keyProof,
+  password = false,
+  keyOnly = false,
 }: {
   value: UiProof;
   onChange: (next: UiProof) => void;
   onAgain: () => void;
   busy: boolean;
   keyProof?: KeyProof | undefined;
+  /** No second step is on, so the master password is the proof: nothing is mailed. */
+  password?: boolean;
+  /** No password and no second step: a key is the one proof there is, and nothing is mailed. */
+  keyOnly?: boolean;
 }) {
+  const t = useT();
   return (
     <>
-      <ProofHint sent="security.proofAdd.sent" />
-      <ProofInput value={value} onChange={onChange} keyProof={keyProof} busy={busy} required={false} />
-      <div className="actions">
-        <ProofAgain busy={busy} onPress={onAgain} />
-      </div>
+      {password ? (
+        <p className="hint">{t('security.proofAdd.password')}</p>
+      ) : keyOnly ? (
+        <p className="hint">{t('security.proofAdd.key')}</p>
+      ) : (
+        <ProofHint sent="security.proofAdd.sent" />
+      )}
+      <ProofInput
+        value={value}
+        onChange={onChange}
+        keyProof={keyProof}
+        busy={busy}
+        required={false}
+        masterPassword={password}
+        passwordOnly
+        keyOnly={keyOnly}
+      />
+      {password || keyOnly ? null : (
+        <div className="actions">
+          <ProofAgain busy={busy} onPress={onAgain} />
+        </div>
+      )}
     </>
   );
+}
+
+/** What a panel that asks a proof starts with: the password where that is the proof, else a code. */
+function startProof(password: boolean): UiProof {
+  return password ? { masterPassword: '' } : '';
 }
 
 /** What is being turned off, until its proof comes. */
@@ -82,6 +124,9 @@ export function SecondStepsCard({
   hasRecoveryCode,
   totpOn = false,
   secondStepOn,
+  proofNeeded: proofAsked,
+  hasPassword = true,
+  passkeyFirst = false,
   busy,
   keyProof,
   actions,
@@ -91,6 +136,12 @@ export function SecondStepsCard({
   // Beside a second step that is on, adding one asks for the same fresh proof as turning one off.
   const anotherOn = totpOn || Boolean(setup?.email) || (securityKeys?.length ?? 0) > 0;
   const stepOn = secondStepOn ?? anotherOn;
+  // A proof is asked beside a step that is on, and (as the server does) without one too, unless told not.
+  const proofNeeded = proofAsked ?? anotherOn;
+  // With no second step on the master password proves it, and nothing is mailed.
+  const passwordProof = proofNeeded && !stepOn && hasPassword;
+  // With no password and no second step either, only a key can prove it: nothing is mailed.
+  const keyOnly = proofNeeded && !stepOn && !hasPassword && keyProof !== undefined;
   const askProof = () => void actions.askProof();
   // Turning a second step off asks for a fresh proof: a code mailed to the account's address.
   const [removing, setRemoving] = useState<Removal | null>(null);
@@ -117,11 +168,14 @@ export function SecondStepsCard({
   }
   return (
     <>
+      {passkeyFirst ? <p className="hint">{t('security.secondSteps.passkeyFirst')}</p> : null}
       <SecurityKeysRows
         keys={securityKeys}
         available={securityKeysAvailable}
-        busy={busy}
-        proofNeeded={anotherOn}
+        busy={busy || passkeyFirst}
+        proofNeeded={proofNeeded}
+        password={passwordProof}
+        keyOnly={keyOnly}
         keyProof={keyProof}
         onAskProof={askProof}
         onAdd={actions.addSecurityKey}
@@ -129,8 +183,10 @@ export function SecondStepsCard({
       />
       <EmailRows
         setup={setup}
-        busy={busy}
-        proofNeeded={anotherOn}
+        busy={busy || passkeyFirst}
+        proofNeeded={proofNeeded}
+        password={passwordProof}
+        keyOnly={keyOnly}
         keyProof={keyProof}
         onAskProof={askProof}
         onBegin={actions.emailBegin}
@@ -183,6 +239,8 @@ function SecurityKeysRows({
   available,
   busy,
   proofNeeded,
+  password,
+  keyOnly,
   keyProof,
   onAskProof,
   onAdd,
@@ -192,6 +250,8 @@ function SecurityKeysRows({
   available: boolean;
   busy: boolean;
   proofNeeded: boolean;
+  password: boolean;
+  keyOnly: boolean;
   keyProof?: KeyProof | undefined;
   onAskProof: () => void;
   onAdd: (name: string, proof?: UiProof) => Done;
@@ -215,8 +275,8 @@ function SecurityKeysRows({
             isDisabled={busy || keys === undefined}
             onPress={() => {
               setNaming(true);
-              setProof('');
-              if (proofNeeded) onAskProof();
+              setProof(startProof(password));
+              if (proofNeeded && !password && !keyOnly) onAskProof();
             }}
           >
             {t('security.webauthn.add')}
@@ -245,7 +305,17 @@ function SecurityKeysRows({
           }}
         >
           <TextInput label={t('security.webauthn.name')} value={name} onChange={setName} />
-          {proofNeeded ? <ProofField value={proof} onChange={setProof} onAgain={onAskProof} busy={busy} keyProof={keyProof} /> : null}
+          {proofNeeded ? (
+            <ProofField
+              value={proof}
+              onChange={setProof}
+              onAgain={onAskProof}
+              busy={busy}
+              keyProof={keyProof}
+              password={password}
+              keyOnly={keyOnly}
+            />
+          ) : null}
           <p className="hint">{t('security.webauthn.touch')}</p>
           <div className="actions">
             <Button type="submit" variant="primary" isDisabled={busy || (proofNeeded && proofBlank(proof))}>
@@ -283,6 +353,8 @@ function EmailRows({
   setup,
   busy,
   proofNeeded,
+  password,
+  keyOnly,
   keyProof,
   onAskProof,
   onBegin,
@@ -292,6 +364,8 @@ function EmailRows({
   setup: TwoStepSetupDto | undefined;
   busy: boolean;
   proofNeeded: boolean;
+  password: boolean;
+  keyOnly: boolean;
   keyProof?: KeyProof | undefined;
   onAskProof: () => void;
   onBegin: (address: string) => Done;
@@ -339,8 +413,10 @@ function EmailRows({
             void onBegin(address.trim()).then((done) => {
               if (!done) return;
               setStage('code');
+              setProof(startProof(proofNeeded && password));
               // The proof is asked for with the code that is entered, which turns the method on.
-              if (proofNeeded) onAskProof();
+              // The master password is typed, not mailed.
+              if (proofNeeded && !password && !keyOnly) onAskProof();
             });
           }}
         >
@@ -371,7 +447,17 @@ function EmailRows({
         >
           <p className="hint">{t('security.email.sent', { address: address.trim() })}</p>
           <TextInput label={t('security.email.code')} value={code} onChange={setCode} mono required />
-          {proofNeeded ? <ProofField value={proof} onChange={setProof} onAgain={onAskProof} busy={busy} keyProof={keyProof} /> : null}
+          {proofNeeded ? (
+            <ProofField
+              value={proof}
+              onChange={setProof}
+              onAgain={onAskProof}
+              busy={busy}
+              keyProof={keyProof}
+              password={password}
+              keyOnly={keyOnly}
+            />
+          ) : null}
           <div className="actions">
             <Button
               type="submit"

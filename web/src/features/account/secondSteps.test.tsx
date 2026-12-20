@@ -111,6 +111,79 @@ describe('adding a second step beside one that is on', () => {
   });
 });
 
+describe('adding a second step with no other on: the master password proves it', () => {
+  it('asks the password, mails nothing, and adds the security key on it', async () => {
+    const props = card({ proofNeeded: true, secondStepOn: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a key' }));
+    expect(props.actions.askProof).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Register the key' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Name for this key'), 'Desk');
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Register the key' }));
+    expect(props.actions.addSecurityKey).toHaveBeenCalledWith('Desk', { masterPassword: 'correct horse' });
+  });
+
+  it('turns the email method on with the code and the password', async () => {
+    const props = card({ proofNeeded: true, secondStepOn: false });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Set up' }));
+    await user.type(screen.getByLabelText('Address for the codes'), 'sam@example.co');
+    await user.click(screen.getByRole('button', { name: 'Send a code' }));
+    await user.type(await screen.findByLabelText('The code from the email'), '482913');
+    expect(props.actions.askProof).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Turn on' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(props.actions.emailConfirm).toHaveBeenCalledWith('sam@example.co', '482913', {
+      masterPassword: 'correct horse',
+    });
+  });
+
+  it('offers no password to an account that has none', async () => {
+    card({ proofNeeded: true, secondStepOn: false, hasPassword: false });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add a key' }));
+    expect(screen.queryByLabelText('Your master password, to prove it is you')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('The code from the email')).toBeInTheDocument();
+  });
+});
+
+describe('an account with nothing to prove it with yet', () => {
+  it('holds the security key and email rows behind "add a passkey first"', async () => {
+    card({ proofNeeded: true, secondStepOn: false, hasPassword: false, passkeyFirst: true });
+    expect(screen.getByText(/Add a passkey first/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add a key' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeDisabled();
+  });
+
+  it('shows no such hint, and the rows work, once there is a passkey', () => {
+    card({ proofNeeded: true, secondStepOn: false, hasPassword: false, passkeyFirst: false });
+    expect(screen.queryByText(/Add a passkey first/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add a key' })).toBeEnabled();
+  });
+});
+
+describe('adding a second step to an account that has only keys', () => {
+  it('asks a key, mails nothing and offers no code, to add a security key', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const keyProof = vi.fn(async () => answer);
+    const props = card({ proofNeeded: true, secondStepOn: false, hasPassword: false, keyProof });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a key' }));
+    expect(props.actions.askProof).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a code instead' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Use one of your keys/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Name for this key'), 'Desk');
+    await user.click(screen.getByRole('button', { name: 'Use your key' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Register the key' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Register the key' }));
+    expect(props.actions.addSecurityKey).toHaveBeenCalledWith('Desk', answer);
+  });
+});
+
 describe('SecondStepsCard', () => {
   it('registers a security key under a name and lists it with a way to remove it', async () => {
     const props = card({ securityKeys: [{ id: 3, name: 'Desk key' }] });

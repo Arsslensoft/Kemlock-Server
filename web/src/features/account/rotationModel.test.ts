@@ -466,7 +466,18 @@ describe('readdPasskeyUnlock', () => {
     expect(assert).toHaveBeenCalledWith(
       expect.objectContaining({ allowCredentials: [{ type: 'public-key', id: CREDENTIAL }] }),
     );
-    expect(putPrf).toHaveBeenCalledWith('p1', { wrappedKey: expect.any(String), keyVersion: 1 });
+    expect(putPrf).toHaveBeenCalledWith('p1', { wrappedKey: expect.any(String), keyVersion: 1 }, undefined);
+  });
+
+  it('sends the fresh proof it was given with the copy', async () => {
+    const putPrf = vi.fn(async () => undefined);
+    const assert = vi.fn(async () => ({ credentialId: utf8('credential'), prfOutput: utf8('prf-output') }));
+    await readdPasskeyUnlock(
+      { api: { putPrf }, crypto: fakeCrypto, assert, randomBytes: (n) => new Uint8Array(n) },
+      { id: 'p1', credentialId: CREDENTIAL },
+      '731904',
+    );
+    expect(putPrf).toHaveBeenCalledWith('p1', { wrappedKey: expect.any(String), keyVersion: 1 }, '731904');
   });
 
   it('refuses another passkey, or one that gives no PRF output', async () => {

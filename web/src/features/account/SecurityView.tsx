@@ -41,11 +41,24 @@ export interface SecurityViewProps {
   onTurnOffTotp?: ((proof: UiProof) => Promise<boolean>) | undefined;
   onStartTotp: () => void;
   onCancelTotp: () => void;
-  /** `proof` is the recovery code, given when another second step is on already. */
+  /** `proof` is the fresh proof the server asks for: the master password, or a proof of the step that is on. */
   onConfirmTotp: (code: string, proof?: UiProof) => void | Promise<boolean>;
   emergency: EmergencyCardProps;
   /** The account's passkeys; omitted where passkeys are not offered. */
   passkeys?: PasskeysCardProps | undefined;
+  /**
+   * Whether turning the app on asks a fresh proof. The server always does (an account with nothing
+   * to prove with is let through); without this it is asked beside another second step only.
+   */
+  proofNeeded?: boolean | undefined;
+  /** The account has nothing to prove it with yet: the app waits for its first passkey. */
+  passkeyFirst?: boolean | undefined;
+  /** Ends this session and goes to sign-in, for the refusal that asks a recent sign-in. */
+  onSignInAgain?: (() => void) | undefined;
+  /** No second step is on, so the master password is the proof for turning the app on. */
+  passwordProof?: boolean | undefined;
+  /** No password and no second step: a key is the one proof for turning the app on. */
+  keyOnly?: boolean | undefined;
   /** The emailed code, security keys and the recovery code; omitted, they read "Later". */
   secondSteps?: SecondStepsProps | undefined;
   /** The Recovery Kit: make, make again, remove. */
@@ -76,6 +89,11 @@ export function SecurityView({
   onConfirmTotp,
   emergency,
   passkeys,
+  proofNeeded,
+  passwordProof = false,
+  keyOnly = false,
+  passkeyFirst = false,
+  onSignInAgain,
   secondSteps,
   recoveryKit,
   rotateKeys,
@@ -86,14 +104,15 @@ export function SecurityView({
   const totpOn = methods?.includes('totp') ?? false;
   // Another second step that is on asks for the recovery code before an app is added beside it.
   const othersOn = methods?.some((m) => m !== 'totp') ?? false;
+  const totpProofNeeded = proofNeeded ?? othersOn;
   const [recovery, setRecovery] = useState<UiProof>('');
   // Turning the app off asks a fresh proof, as turning the other methods off does.
   const [turningOff, setTurningOff] = useState(false);
   const [offProof, setOffProof] = useState<UiProof>('');
   // The recovery code typed beside the app's panel is dropped when the panel closes, done or not.
   useEffect(() => {
-    if (!totp.open) setRecovery('');
-  }, [totp.open]);
+    setRecovery(totp.open && passwordProof ? { masterPassword: '' } : '');
+  }, [totp.open, passwordProof]);
   const canMail = secondSteps?.setup?.emailOffered ?? false;
   const later: readonly (typeof LATER)[number][] = secondSteps ? [] : LATER;
 
@@ -107,6 +126,13 @@ export function SecurityView({
       {error ? (
         <Notice tone="error" live>
           <p>{t(error.id, error.values)}</p>
+          {error.id === 'error.signInAgain' && onSignInAgain ? (
+            <div>
+              <Button size="small" onPress={onSignInAgain}>
+                {t('security.signInAgain')}
+              </Button>
+            </div>
+          ) : null}
         </Notice>
       ) : null}
 
@@ -163,7 +189,7 @@ export function SecurityView({
                 </span>
               )}
               {!totpOn && methods !== undefined && !totp.open ? (
-                <Button size="small" isDisabled={busy} onPress={onStartTotp}>
+                <Button size="small" isDisabled={busy || passkeyFirst} onPress={onStartTotp}>
                   {t('security.setUp')}
                 </Button>
               ) : null}
@@ -182,6 +208,9 @@ export function SecurityView({
                 </Button>
               ) : null}
             </div>
+            {passkeyFirst && !totpOn && methods !== undefined ? (
+              <p className="hint">{t('security.secondSteps.passkeyFirst')}</p>
+            ) : null}
             {totpOn && onTurnOffTotp && turningOff ? (
               <form
                 className="panel-body"
@@ -256,15 +285,24 @@ export function SecurityView({
                   </p>
                 )}
                 <p className="hint">{t('twoStep.keepApp')}</p>
-                {othersOn ? (
+                {totpProofNeeded ? (
                   <>
-                    <ProofHint sent="security.totp.proof" />
+                    {passwordProof ? (
+                      <p className="hint">{t('security.totp.proofPassword')}</p>
+                    ) : keyOnly ? (
+                      <p className="hint">{t('security.totp.proofKey')}</p>
+                    ) : (
+                      <ProofHint sent="security.totp.proof" />
+                    )}
                     <ProofInput
                       label={t('security.totp.recovery')}
                       value={recovery}
                       onChange={setRecovery}
                       keyProof={secondSteps?.keyProof}
                       required={false}
+                      masterPassword={passwordProof}
+                      passwordOnly
+                      keyOnly={keyOnly}
                     />
                   </>
                 ) : null}
@@ -278,7 +316,7 @@ export function SecurityView({
                       if (done === false) setRecovery(keepAfterFailure);
                     });
                   }}
-                  pending={busy || !totp.enrol}
+                  pending={busy || !totp.enrol || (totpProofNeeded && proofBlank(recovery))}
                 />
                 <div className="actions">
                   <Button

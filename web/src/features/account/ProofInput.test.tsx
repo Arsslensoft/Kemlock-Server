@@ -12,10 +12,12 @@ const CODE = 'The code from the email';
 /** Holds the proof as a screen does, and reports what it holds. */
 function Harness({
   masterPassword,
+  passwordOnly = false,
   keyProof,
   seen,
 }: {
   masterPassword: boolean;
+  passwordOnly?: boolean;
   keyProof?: KeyProof;
   seen: (proof: UiProof) => void;
 }) {
@@ -26,17 +28,29 @@ function Harness({
       value={proof}
       onChange={setProof}
       masterPassword={masterPassword}
+      passwordOnly={passwordOnly}
       keyProof={keyProof}
       required={false}
     />
   );
 }
 
-function render(masterPassword: boolean, mail = true, keyProof?: KeyProof) {
+function KeyOnlyHarness({ keyProof, seen }: { keyProof: KeyProof; seen: (proof: UiProof) => void }) {
+  const [proof, setProof] = useState<UiProof>('');
+  seen(proof);
+  return <ProofInput value={proof} onChange={setProof} keyProof={keyProof} keyOnly required={false} />;
+}
+
+function render(masterPassword: boolean, mail = true, keyProof?: KeyProof, passwordOnly = false) {
   const seen = vi.fn();
   renderWithIntl(
     <ProofMailProvider value={mail}>
-      <Harness masterPassword={masterPassword} seen={seen} {...(keyProof ? { keyProof } : {})} />
+      <Harness
+        masterPassword={masterPassword}
+        passwordOnly={passwordOnly}
+        seen={seen}
+        {...(keyProof ? { keyProof } : {})}
+      />
     </ProofMailProvider>,
   );
   return seen;
@@ -65,13 +79,53 @@ describe('ProofInput', () => {
     expect(seen).toHaveBeenLastCalledWith({ masterPassword: 'hunter2' });
   });
 
-  it('goes back to the code on request', async () => {
+  it('goes back to the code on request, where a code is mailed', async () => {
     render(true);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Use my master password' }));
     await user.click(screen.getByRole('button', { name: 'Use a code instead' }));
     expect(screen.getByLabelText(CODE)).toBeInTheDocument();
     expect(screen.queryByLabelText(PASSWORD)).not.toBeInTheDocument();
+  });
+
+  it('offers no code beside the password where the panel mails none', async () => {
+    render(true, true, undefined, true);
+    expect(await screen.findByLabelText(PASSWORD)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a code instead' })).not.toBeInTheDocument();
+  });
+
+  it('stays on the password where the panel mails none, even after a key answer is dropped', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const keyProof = vi.fn(async () => answer);
+    const seen = vi.fn();
+    function Dropping() {
+      const [proof, setProof] = useState<UiProof>({ masterPassword: '' });
+      seen(proof);
+      return (
+        <>
+          <ProofInput
+            value={proof}
+            onChange={setProof}
+            keyProof={keyProof}
+            masterPassword
+            passwordOnly
+            required={false}
+          />
+          <button type="button" onClick={() => setProof('')}>
+            drop
+          </button>
+        </>
+      );
+    }
+    renderWithIntl(
+      <ProofMailProvider value>
+        <Dropping />
+      </ProofMailProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'drop' }));
+    expect(await screen.findByLabelText(PASSWORD)).toBeInTheDocument();
+    expect(screen.queryByLabelText(CODE)).not.toBeInTheDocument();
+    expect(seen).toHaveBeenLastCalledWith({ masterPassword: '' });
   });
 
   it('offers no password where it is not asked for (a second step is on)', () => {
@@ -87,6 +141,23 @@ describe('ProofInput', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Use a code instead' }));
     expect(screen.getByLabelText(CODE)).toBeInTheDocument();
     expect(screen.queryByLabelText(PASSWORD)).not.toBeInTheDocument();
+  });
+
+  it('asks a key alone of an account that has no password and no second step', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const keyProof = vi.fn(async () => answer);
+    const seen = vi.fn();
+    renderWithIntl(
+      <ProofMailProvider value={false}>
+        <KeyOnlyHarness keyProof={keyProof} seen={seen} />
+      </ProofMailProvider>,
+    );
+    expect(screen.queryByLabelText(CODE)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a code instead' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Use your key' }));
+    expect(await screen.findByText(/Security key confirmed/)).toBeInTheDocument();
+    expect(seen).toHaveBeenLastCalledWith(answer);
+    expect(screen.queryByRole('button', { name: 'Use a code instead' })).not.toBeInTheDocument();
   });
 
   it('keeps the code field where the server sends no mail and no password is asked for', () => {

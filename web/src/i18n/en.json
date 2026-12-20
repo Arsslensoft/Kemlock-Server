@@ -47,6 +47,8 @@
   "error.storageFull": "Your attachment space is full. Remove a file, or ask your administrator for more.",
   "error.storageTooBig": "These files would take you over your attachment space. Remove a file, or ask your administrator for more.",
   "error.stale": "Another app changed this item first. It has been reloaded: look it over and save again.",
+  "error.addPasskeyFirst": "This account has nothing to prove it is you with yet. Add a passkey first; then you can add an authenticator app, an email code or a security key.",
+  "error.signInAgain": "Adding the first passkey needs a recent sign-in. Sign in again, then add it.",
   "error.keyVersionStale": "Your account's keys changed since this browser unlocked. Lock and unlock again, then save.",
   "error.needsFullUnlock": "This browser has not opened your signing keys. Sign in with your password or a passkey to save changes.",
   "error.signatureRefused": "The server refused this change because it was not signed by your account. Lock and unlock again, then save.",

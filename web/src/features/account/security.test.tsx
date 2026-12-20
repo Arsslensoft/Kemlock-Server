@@ -233,6 +233,59 @@ describe('SecurityView', () => {
     await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', 'ABCD EFGH'));
   });
 
+  it('asks the master password to turn the app on when no second step is on', async () => {
+    const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' }; // gitleaks:allow (a made-up test secret)
+    const props = security({ methods: [], proofNeeded: true, passwordProof: true, totp: { open: true, enrol } });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Code from your authenticator app'), '123456');
+    // Nothing goes without the proof.
+    expect(screen.getByRole('button', { name: 'Turn on two-step login' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Your master password, to prove it is you'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Turn on two-step login' }));
+    await vi.waitFor(() =>
+      expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', { masterPassword: 'correct horse' }),
+    );
+  });
+
+  it('asks a key, not a code, to turn the app on where there is no password and no second step', async () => {
+    const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' }; // gitleaks:allow (a made-up test secret)
+    const answer = { webauthn: { id: 'c' } };
+    const props = security({
+      methods: [],
+      proofNeeded: true,
+      keyOnly: true,
+      secondSteps: withKey(answer),
+      totp: { open: true, enrol },
+    });
+    const user = userEvent.setup();
+    expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
+    expect(screen.getByText(/Use one of your keys/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Code from your authenticator app'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Use your key' }));
+    await user.click(screen.getByRole('button', { name: 'Turn on two-step login' }));
+    await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', answer));
+  });
+
+  it('holds the app behind "add a passkey first" where the account has nothing to prove it with', () => {
+    const props = security({ methods: [], passkeyFirst: true });
+    expect(screen.getByText(/Add a passkey first/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeDisabled();
+    expect(props.onStartTotp).not.toHaveBeenCalled();
+  });
+
+  it('offers to sign in again when the first passkey was refused as not fresh', async () => {
+    const onSignInAgain = vi.fn();
+    security({ methods: [], error: { id: 'error.signInAgain' }, onSignInAgain });
+    expect(screen.getByText(/needs a recent sign-in/)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Sign in again' }));
+    expect(onSignInAgain).toHaveBeenCalledOnce();
+  });
+
+  it('offers no sign-in button for another error', () => {
+    security({ methods: [], error: { id: 'error.generic' }, onSignInAgain: vi.fn() });
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+  });
+
   it('offers no master password beside another second step: that step proves it', () => {
     security({
       methods: ['email'],
