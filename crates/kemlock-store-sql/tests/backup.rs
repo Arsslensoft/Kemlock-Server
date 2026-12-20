@@ -8,8 +8,9 @@ use common::{MADE_AT, device, draft, external, file, file_url, memory, put, uniq
 use kemlock_app::ports::{DeviceRepo, ItemStore, StoreError, UserRepo};
 use kemlock_app::privacy::{NewSignIn, PrivacyLog, PrivacySettings};
 use kemlock_domain::privacy::{Retention, SignInOutcome};
-use kemlock_domain::{ItemId, Owner};
-use kemlock_store_sql::{Snapshot, SqlStore};
+use kemlock_domain::{ItemId, Owner, ServerId};
+use kemlock_federation::relay::{LearnedKey, OriginKeys};
+use kemlock_store_sql::{Snapshot, SnapshotTable, SqlStore};
 use std::net::IpAddr;
 
 /// Gives a store some of everything the tests look for.
@@ -247,4 +248,53 @@ async fn a_postgresql_or_mysql_snapshot_restores_into_sqlite() {
             assert_eq!(n, Some(table.rows), "{var} {}", table.name);
         }
     }
+}
+
+#[tokio::test]
+async fn learned_keys_are_no_part_of_a_snapshot_and_an_old_snapshot_of_them_is_passed_over() {
+    let source = memory().await;
+    populate(&source).await;
+    source
+        .put_learned_key(&LearnedKey {
+            vault: Owner::User(kemlock_domain::UserId::random()),
+            server: ServerId::random(),
+            key: vec![1; 1984],
+            via: ServerId::random(),
+            learned_at: 1_800_000_000,
+        })
+        .await
+        .expect("kept");
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let mut snapshot = source.snapshot_to(dir.path()).await.expect("the snapshot");
+    assert!(
+        snapshot.tables.iter().all(|t| t.name != "learned_keys"),
+        "peers vouch for them again at the next visit"
+    );
+    assert!(!dir.path().join("learned_keys.jsonl").exists());
+
+    // A snapshot made before the table named a vault lists it, with rows this schema can't take.
+    std::fs::write(
+        dir.path().join("learned_keys.jsonl"),
+        "{\"table\":\"learned_keys\",\"columns\":[\"server\",\"identity_key\",\"via\",\"learned_at\"]}\n\
+         [\"00000000-0000-4000-8000-000000000001\",\"AQID\",\"00000000-0000-4000-8000-000000000002\",1]\n",
+    )
+    .expect("an old file");
+    snapshot.tables.push(SnapshotTable {
+        name: "learned_keys".to_owned(),
+        columns: ["server", "identity_key", "via", "learned_at"]
+            .map(str::to_owned)
+            .to_vec(),
+        rows: 1,
+    });
+
+    let target = memory().await;
+    target
+        .restore_from(dir.path(), &snapshot.tables)
+        .await
+        .expect("the restore passes over the old rows");
+    assert!(target.learned_keys().await.expect("keys").is_empty());
+    assert_eq!(
+        target.row_counts().await.expect("counts"),
+        source.row_counts().await.expect("counts")
+    );
 }

@@ -808,9 +808,10 @@ export interface CryptoApi {
   /** A new space: a space key and first collection key sealed to the maker, names under the key. */
   newSpace(input: NewSpaceInput): Promise<NewSpaceResult>;
   /**
-   * Opens the space key sealed to me and keeps it for `spaceId` at `keyVersion`. `unsigned` is for a
-   * box that carried no signature: the key then opens names and items only, and the worker seals and
-   * writes nothing under it (read-only).
+   * Opens the space key sealed to me and keeps it for `spaceId` at `keyVersion`. `unsigned` makes the
+   * key read-only: it then opens names and items only, and the worker seals and writes nothing under
+   * it. It is for a box that carried no signature, and for one whose sealer is neither this account
+   * nor a member a person compared in this browser; the page keeps which, for what it tells the person.
    */
   openSpace(input: { spaceId: string; keyVersion: number; sealed: string; unsigned?: boolean }): Promise<void>;
   /** Opens a collection key sealed to me and keeps it; `unsigned` as for `openSpace`. */

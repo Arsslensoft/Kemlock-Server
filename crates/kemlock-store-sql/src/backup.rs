@@ -72,8 +72,15 @@ use uuid::Uuid;
 /// Tables that are no part of a snapshot: the lease table is this process's, the migration table is
 /// the migrator's, and `live_nudges` is a one-minute buffer of wake-ups for replicas. Its rows are
 /// worthless after a restore, and putting back ids a sequence handed out would leave a PostgreSQL
-/// sequence behind them.
-const EXCLUDED: [&str; 3] = ["job_leases", "seaql_migrations", "live_nudges"];
+/// sequence behind them. `learned_keys` holds what peers vouched for, which a visit learns again,
+/// and a snapshot made before the table named a vault carries rows this schema can't take, so a
+/// restore passes over its file.
+const EXCLUDED: [&str; 4] = [
+    "job_leases",
+    "seaql_migrations",
+    "live_nudges",
+    "learned_keys",
+];
 
 /// Rows read or inserted at a time.
 const BATCH: u64 = 100;
@@ -247,7 +254,6 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         federation_wiring::peer_blob_cursors::Entity,
         federation_logs::peer_events::Entity,
         federation_keys::key_records::Entity,
-        federation_keys::learned_keys::Entity,
         federation_keys::peer_key_history::Entity,
         federation_keys::peer_pending_addresses::Entity,
         federation_keys::peer_held_rotations::Entity,
@@ -646,6 +652,10 @@ impl SqlStore {
     ) -> Result<(), StoreError> {
         let registry = registry()?;
         for table in tables {
+            // A table that is no part of a snapshot, in one that still carries it: passed over.
+            if EXCLUDED.contains(&table.name.as_str()) {
+                continue;
+            }
             if !registry.iter().any(|spec| spec.name == table.name) {
                 return Err(StoreError::Backend(format!(
                     "the snapshot has a table this server doesn't know: {}",

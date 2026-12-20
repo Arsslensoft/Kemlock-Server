@@ -17,7 +17,7 @@ services:
       - ./letsencrypt:/letsencrypt
 
   kemlock:
-    image: ghcr.io/arsslensoft/kemlock-server:1
+    image: ghcr.io/arsslensoft/kemlock-server:0.4
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

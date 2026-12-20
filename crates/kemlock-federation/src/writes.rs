@@ -31,6 +31,12 @@ const RETIRED_KEY_SLACK_SECS: u64 = crate::extra::WRITE_SKEW_SECS;
 /// reach (a head at the top of the range can't be written past, and outranks every real version).
 pub const MAX_REVISION: u64 = u32::MAX as u64;
 
+/// How far below [`MAX_REVISION`] a change's revision must stay. A new item has no copy to compare
+/// with, so a peer could hand one over at the very top of the range, where the next local write
+/// goes past [`MAX_REVISION`] and every other server refuses it: the item would stop replicating.
+/// An item that arrives with this much room left takes as many more edits as a person makes.
+pub const REVISION_HEADROOM: u64 = 10_000;
+
 /// How far above the highest revision this server holds of an item a change may be. A replica that
 /// missed a stretch of edits catches up in order, so the real gap is small; one that jumps far ahead
 /// takes the head from every real version, since the head is ranked by revision first.
@@ -97,7 +103,7 @@ pub async fn judge<S: ReplicaStore + MemberStore>(
             }
         }
     }
-    if record.revision.0 > MAX_REVISION {
+    if record.revision.0 > MAX_REVISION - REVISION_HEADROOM {
         return Ok(Verdict::Refuse(
             "a change with a revision no run of edits reaches",
         ));
@@ -514,13 +520,23 @@ mod tests {
         let mut record = signed_record(owner, writer, &key);
         record.write = None;
         assert_eq!(judge(&store, &record).await, Ok(Verdict::Accept));
-        for revision in [i64::MAX as u64, u64::MAX, MAX_REVISION + 1] {
+        // The top of the range is refused with room to spare, so an item can still be edited.
+        for revision in [
+            i64::MAX as u64,
+            u64::MAX,
+            MAX_REVISION + 1,
+            MAX_REVISION,
+            MAX_REVISION - REVISION_HEADROOM + 1,
+        ] {
             record.revision = Revision(revision);
             assert!(matches!(
                 judge(&store, &record).await,
                 Ok(Verdict::Refuse(_))
             ));
         }
+
+        record.revision = Revision(MAX_REVISION - REVISION_HEADROOM);
+        assert!(!verdict_is_refusal(judge(&store, &record).await));
 
         // Far above what is held is refused too, where something is held; a gap a peer that missed
         // some edits would leave is not.

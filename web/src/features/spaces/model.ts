@@ -39,7 +39,14 @@ import {
   overlayChain,
 } from './chain';
 import type { BoxStore } from '@/spaces/boxstore';
-import { KeyBoxRefused, lazyContext, openKeyBox, openUnchainedKeys, signedInAccount } from './boxes';
+import {
+  KeyBoxRefused,
+  type ReadOnlyNote,
+  lazyContext,
+  openKeyBox,
+  openUnchainedKeys,
+  signedInAccount,
+} from './boxes';
 import { MemberNotVerified, type Recipient, checkBundle, verifiedRecipient } from './verify';
 
 export interface SpaceDeps {
@@ -413,6 +420,11 @@ export interface SpaceDetail {
   compare?: string;
   /** True when the space's keys carry no signature and await explicit confirmation here. */
   unsignedPending?: boolean;
+  /**
+   * True when a key of the space was sealed by a member who has since left it: the key opens to read
+   * only, and an owner or admin re-seals it.
+   */
+  formerSealer?: boolean;
 }
 
 /**
@@ -451,6 +463,7 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
   let legacyKeys: string[] = [];
   let compare: string | undefined;
   let unsignedPending = false;
+  const readOnlyNotes: ReadOnlyNote[] = [];
   let nameVersion = (_kind: 'space' | 'collection' | 'group', _id: string) => served.space.keyVersion;
   if (trust.kind === 'verified') {
     // The space as its chain gives it; keys open at the chain's version, under its commitments.
@@ -472,12 +485,22 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
         members: async () => servedMembers,
         access: async () => ({ grants: served.grants, groups: served.groups }),
       };
-      legacyKeys = await openUnchainedKeys(ctx, {
-        me: served.me,
-        spaceKeyVersion: served.space.keyVersion,
-        collectionKeys: served.collectionKeys,
-      });
+      legacyKeys = await openUnchainedKeys(
+        ctx,
+        {
+          me: served.me,
+          spaceKeyVersion: served.space.keyVersion,
+          collectionKeys: served.collectionKeys,
+        },
+        {
+          // Keys sealed by a member nobody compared here open to read only: comparing them is what
+          // lets this browser write under the keys. Ones sealed by a member who left stay so
+          // until an owner or admin re-seals them.
+          onReadOnly: (note) => readOnlyNotes.push(note),
+        },
+      );
       readable = true;
+      compare ??= readOnlyNotes.find((note) => note.member)?.member?.user;
     } catch (error) {
       readable = false;
       // A sealer nobody here has compared: what would put it right is a person comparing their
@@ -526,6 +549,7 @@ export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise
     ...(legacyKeys.length > 0 ? { legacyKeys } : {}),
     ...(compare ? { compare } : {}),
     ...(unsignedPending ? { unsignedPending: true } : {}),
+    ...(readOnlyNotes.some((note) => note.reason === 'former') ? { formerSealer: true } : {}),
     ...(unverified.length > 0 ? { unverified } : {}),
     name: await title('space', space.id, space.name),
     collections: await Promise.all(

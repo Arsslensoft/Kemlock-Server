@@ -10,9 +10,16 @@
 //     the key of the sealer's bundle, and the sealer is me, or a confirmed member whose bundle
 //     passes `verify.ts` (it traces to me or to a pin), at the key version the signature names, who
 //     held authority to seal that key;
+//     That trace rests on what the server lists of roles and confirmations, and a confirmation is the
+//     statement a chain record carries too, so one a member who was since removed made earlier checks
+//     again. A key therefore opens for **writing** only when the sealer is me or a member whose
+//     fingerprint a person compared in this browser (a pin); a key from any other traced sealer opens
+//     read-only, as an unsigned one does, until that member is pinned;
 //  2. a box this browser already accepted (the same SHA-256 for the same space, key and version)
 //     opens again without asking who sealed it, so a sealer who left or changed keys doesn't lock a
-//     member out of a key they hold;
+//     member out of a key they hold. It stays writable only if it was accepted as writable; one
+//     accepted before keys were held to that, or as read-only, is asked again, and opens read-only
+//     when it can't be shown writable now;
 //  3. a box made before keys were signed has no signature. It is accepted and remembered once per
 //     (space, key, version), flagged "sealed before keys were signed", unless this browser already
 //     accepted a different box for it, or any signed box of the space (every box made since keys
@@ -26,7 +33,7 @@
 import type { GrantDto, GroupDto, KeyCopyDto, MemberDto, MemberViewDto, SealedByDto } from '@/api/spaces';
 import { onForget } from '@/app/forget';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
-import { parseBundle, uuidBytes } from '@/sharing/bundle';
+import { fingerprintBytes, fingerprintText, parseBundle, uuidBytes } from '@/sharing/bundle';
 import { type BoxStore, type KeyRef, memoryBoxStore } from '@/spaces/boxstore';
 import type { SpaceDeps } from './model';
 import { MemberNotVerified, verifiedRecipient } from './verify';
@@ -52,6 +59,35 @@ export type BoxRefusal =
 export interface OpenBoxOptions {
   /** Explicitly accept unseen unsigned boxes (read-only) after the person confirms them. */
   acceptUnsigned?: boolean;
+  /**
+   * Told of a signed box that opened read-only because its sealer isn't this account or a member a
+   * person compared here (`untrusted`, with the member to compare when there is one), or because
+   * the sealer is no longer a member of the space (`former`).
+   */
+  onReadOnly?: (note: ReadOnlyNote) => void;
+}
+
+/**
+ * Why a key opens to read only: `unsigned` for a box nobody signed; `untrusted` for a signed one
+ * whose sealer nobody compared here; `former` for a signed one whose sealer has left the space.
+ */
+export type ReadOnlyReason = 'unsigned' | 'untrusted' | 'former';
+
+/** A signed box that opened read-only, and what would put it right. */
+export interface ReadOnlyNote {
+  reason: 'untrusted' | 'former';
+  /** The member whose fingerprint a person could compare, when it is known. */
+  member?: MemberViewDto | undefined;
+}
+
+/** What a failed check of a box's sealer says of why its key is read-only. */
+function noteOf(error: unknown): ReadOnlyNote {
+  if (error instanceof KeyBoxRefused) {
+    return error.reason === 'sealer-unknown'
+      ? { reason: 'former' }
+      : { reason: 'untrusted', member: error.compare };
+  }
+  return { reason: 'untrusted' };
 }
 
 /** A key box this browser won't open, and why. */
@@ -196,13 +232,31 @@ async function bundleAt(
   return (await ctx.deps.pastBundle?.(sealer.user, keyVersion)) ?? undefined;
 }
 
-/** Checks a signed box's signature and the sealer behind it; throws `KeyBoxRefused`. */
+/**
+ * Whether the sealer is this account or a member whose fingerprint a person compared in this
+ * browser. `used` is the bundle that verified the box: the sealer's current one or, for a box
+ * sealed under a key version they have since replaced, one of their history, which `bundleAt` takes
+ * only when this browser saw it vouched as the sealer's own. A pin of the sealer's current bundle
+ * stands for that history, so a box signed before their keys moved on is still the pinned member's.
+ */
+async function sealerHoldsTrust(ctx: BoxContext, sealer: MemberViewDto, used: Uint8Array): Promise<boolean> {
+  if (sealer.user === ctx.me) return true;
+  const pinned = await ctx.deps.pins?.load(ctx.me, sealer.user);
+  if (pinned === undefined) return false;
+  if (pinned === fingerprintText(await fingerprintBytes(used))) return true;
+  return pinned === fingerprintText(await fingerprintBytes(decodeB64(sealer.publicBundle)));
+}
+
+/**
+ * Checks a signed box's signature and the sealer behind it; throws `KeyBoxRefused`. Resolves with
+ * whether the key may be written under: only when the sealer is this account or a pinned member.
+ */
 async function checkSigned(
   ctx: BoxContext,
   box: BoxToOpen,
   bytes: Uint8Array,
   sealedBy: SealedByDto,
-): Promise<void> {
+): Promise<{ writable: boolean; sealer: MemberViewDto }> {
   const ref = keyRef(box.key);
   const refuse = (reason: BoxRefusal) => new KeyBoxRefused(ref, reason);
   const members = await ctx.members();
@@ -243,48 +297,62 @@ async function checkSigned(
     signature,
   });
   if (!ok) throw refuse('bad-signature');
+  return { writable: await sealerHoldsTrust(ctx, sealer, bundle), sealer };
 }
 
 /**
- * Tracks which space/collection keys are currently open in the worker from unsigned boxes, so items
- * opened under them can be flagged in the UI even when the keys were opened directly from the space
- * page before a vault sync ran. Cleared on lock and sign-out.
+ * Tracks which space/collection keys are currently open in the worker to read only, and why, so
+ * items opened under them can be flagged in the UI even when the keys were opened directly from the
+ * space page before a vault sync ran. Cleared on lock and sign-out.
  */
-const openedUnsigned = new Map<string, Set<KeyRef>>();
+const openedReadOnly = new Map<string, Map<KeyRef, ReadOnlyReason>>();
 
-export function markOpenedKey(spaceId: string, ref: KeyRef, unsigned: boolean): void {
-  if (unsigned) {
-    let set = openedUnsigned.get(spaceId);
-    if (!set) {
-      set = new Set();
-      openedUnsigned.set(spaceId, set);
+/** Records how the key `ref` of a space was opened: the reason it is read-only, or null if it isn't. */
+export function markOpenedKey(spaceId: string, ref: KeyRef, readOnly: ReadOnlyReason | null): void {
+  if (readOnly !== null) {
+    let keys = openedReadOnly.get(spaceId);
+    if (!keys) {
+      keys = new Map();
+      openedReadOnly.set(spaceId, keys);
     }
-    set.add(ref);
+    keys.set(ref, readOnly);
   } else {
-    const set = openedUnsigned.get(spaceId);
-    if (set) {
-      set.delete(ref);
-      if (set.size === 0) openedUnsigned.delete(spaceId);
+    const keys = openedReadOnly.get(spaceId);
+    if (keys) {
+      keys.delete(ref);
+      if (keys.size === 0) openedReadOnly.delete(spaceId);
     }
   }
 }
 
+/** Why items of `collectionId` (or of the space) are read-only here: the space key's reason first. */
+export function openedReadOnlyReason(spaceId: string, collectionId?: string): ReadOnlyReason | undefined {
+  const keys = openedReadOnly.get(spaceId);
+  if (!keys || keys.size === 0) return undefined;
+  return keys.get('space') ?? (collectionId === undefined ? undefined : keys.get(`collection:${collectionId}`));
+}
+
 export function isOpenedUnsigned(spaceId: string, collectionId?: string): boolean {
-  const set = openedUnsigned.get(spaceId);
-  if (!set || set.size === 0) return false;
-  return set.has('space') || (collectionId !== undefined && set.has(`collection:${collectionId}`));
+  return openedReadOnlyReason(spaceId, collectionId) === 'unsigned';
 }
 
 export function clearOpenedUnsigned(): void {
-  openedUnsigned.clear();
+  openedReadOnly.clear();
 }
 onForget(clearOpenedUnsigned);
 
 /**
- * Opens a box in the worker. `unsigned` marks a box with no signature: the worker then lets the key
- * be read with but seals and writes nothing under it (read-only).
+ * Opens a box in the worker. `readOnly` marks a key whose box was signed by no one, or by no one
+ * trusted to write: the worker then lets the key be read with but seals and writes nothing under it
+ * (its `unsigned` flag, whatever the reason).
  */
-async function openIn(ctx: BoxContext, box: BoxToOpen, sealed: Uint8Array, unsigned = false): Promise<void> {
+async function openIn(
+  ctx: BoxContext,
+  box: BoxToOpen,
+  sealed: Uint8Array,
+  readOnly: ReadOnlyReason | null = null,
+): Promise<void> {
+  const unsigned = readOnly !== null;
   if (box.key === 'space') {
     await ctx.deps.crypto.openSpace({
       spaceId: ctx.spaceId,
@@ -301,7 +369,7 @@ async function openIn(ctx: BoxContext, box: BoxToOpen, sealed: Uint8Array, unsig
       ...(unsigned ? { unsigned } : {}),
     });
   }
-  markOpenedKey(ctx.spaceId, keyRef(box.key), unsigned);
+  markOpenedKey(ctx.spaceId, keyRef(box.key), readOnly);
 }
 
 /**
@@ -325,16 +393,41 @@ export async function openKeyBox(
   const hash = await sha256(bytes);
   const kept = await store.load(ctx.me, ctx.spaceId, ref, box.version);
 
-  // A box accepted before: again without asking who sealed it. An unsigned one stays read-only.
+  // A box accepted before: again without asking who sealed it. An unsigned one stays read-only, and
+  // a signed one is writable only if it was accepted as such.
   if (kept?.hash === hash) {
-    await openIn(ctx, box, bytes, !kept.signed);
-    return { legacy: !kept.signed };
+    if (!kept.signed || kept.writable === true) {
+      await openIn(ctx, box, bytes, kept.signed ? null : 'unsigned');
+      return { legacy: !kept.signed };
+    }
+    // Accepted before keys were held to a trusted sealer, or as read-only: its sealer is checked
+    // again, so a key whose sealer is this account or has been pinned since is writable now. A
+    // sealer who can't be checked any more (left the space, changed keys, the server can't be
+    // reached) leaves the key readable and read-only, and the reason is told, not swallowed.
+    let note: ReadOnlyNote | undefined = { reason: 'untrusted' };
+    if (box.sealedBy) {
+      try {
+        const checked = await checkSigned(ctx, box, bytes, box.sealedBy);
+        note = checked.writable ? undefined : { reason: 'untrusted', member: checked.sealer };
+      } catch (error) {
+        note = noteOf(error);
+      }
+    }
+    await openIn(ctx, box, bytes, note?.reason ?? null);
+    if (note) {
+      options?.onReadOnly?.(note);
+    } else {
+      await store.save(ctx.me, ctx.spaceId, ref, box.version, { hash, signed: true, writable: true });
+    }
+    return { legacy: false };
   }
 
   if (box.sealedBy) {
-    await checkSigned(ctx, box, bytes, box.sealedBy);
-    await openIn(ctx, box, bytes);
-    await store.save(ctx.me, ctx.spaceId, ref, box.version, { hash, signed: true });
+    const { writable, sealer } = await checkSigned(ctx, box, bytes, box.sealedBy);
+    // Read-only unless the sealer is this account or a pinned member.
+    await openIn(ctx, box, bytes, writable ? null : 'untrusted');
+    await store.save(ctx.me, ctx.spaceId, ref, box.version, { hash, signed: true, writable });
+    if (!writable) options?.onReadOnly?.({ reason: 'untrusted', member: sealer });
     return { legacy: false };
   }
 
@@ -345,7 +438,7 @@ export async function openKeyBox(
   if (await store.hasSigned(ctx.me, ctx.spaceId)) throw new KeyBoxRefused(ref, 'unsigned-downgrade');
   if (!options?.acceptUnsigned) throw new KeyBoxRefused(ref, 'unsigned-unconfirmed');
   // Read-only: never sealed under or written to.
-  await openIn(ctx, box, bytes, true);
+  await openIn(ctx, box, bytes, 'unsigned');
   await store.save(ctx.me, ctx.spaceId, ref, box.version, { hash, signed: false });
   return { legacy: true };
 }

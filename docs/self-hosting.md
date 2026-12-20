@@ -12,11 +12,16 @@ writes only to `/data`.
 |---|---|---|
 | `1.4.2` | never | pinning |
 | `1.4` | patches | careful updates |
-| `1` | new minor releases | auto-updaters such as Watchtower |
+| `1` | new minor releases | auto-updaters such as Watchtower, from 1.0 on |
 | `latest` | the newest stable release, across majors | trying it out |
 | `edge` | every push to `main` | trying the next release |
 | `testing` | follows `main` (same image as `edge`) | testing |
 | `1.4.2-fips`, `1-fips`, ... | as above | the FIPS image (amd64 and arm64), once published |
+
+Before 1.0 a minor release may change things (0.3.0 dropped the Bitwarden API), and there is no `1`
+tag. The deploy files here use the minor series (`0.4`), which takes patches only; moving to the
+next minor is a change you make when you have read its release notes. The `0` tag follows every
+0.x release.
 
 ## First start
 
@@ -238,7 +243,7 @@ erases the installation at the relay and here, and works even when the relay can
 | Setting | Default | Meaning |
 |---|---|---|
 | `KEMLOCK_PUSH_RELAY` | `false` | `true` registers this server with the relay at start when it hasn't yet |
-| `KEMLOCK_PUSH_RELAY_URL` | `https://push.kemlock.app` | another relay, such as your own; it must be `https`, because the installation key goes with every send |
+| `KEMLOCK_PUSH_RELAY_URL` | `https://push.kemlock.app` | another relay, such as your own; it must be `https`, because the installation key goes with every send, and its name must resolve to public addresses only (the server looks it up before each request and refuses a private or loopback answer); the relay is dialled directly, and `HTTPS_PROXY` and `ALL_PROXY` are ignored for it as for push endpoints, so a server that can only reach the internet through a proxy can't use the relay |
 
 ### Push and backups are settings too
 
@@ -353,7 +358,7 @@ the appdata folder.
 
 `deploy/truenas/kemlock-server/` is the app in the apps catalog's layout. Until it is in the
 catalog, add it to a catalog of your own or use Custom App with the image,
-`ghcr.io/arsslensoft/kemlock-server:1`, port 8080, a dataset mounted at `/data` that user 568
+`ghcr.io/arsslensoft/kemlock-server:0.4`, port 8080, a dataset mounted at `/data` that user 568
 can write, and `KEMLOCK_DOMAIN` set.
 
 ## Proxmox VE

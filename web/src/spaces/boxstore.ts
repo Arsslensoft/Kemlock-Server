@@ -23,6 +23,12 @@ export interface BoxRecord {
   hash: string;
   /** Whether the box carried a valid signature of a member this browser could trace. */
   signed: boolean;
+  /**
+   * Whether the key may be written under: it was sealed by this account or a member whose
+   * fingerprint a person compared here. Absent in a record kept before this was asked, which is
+   * asked again when the box is opened.
+   */
+  writable?: boolean;
 }
 
 /** A key of a space: its own key `space`, or a collection's `collection:<uuid>`. */
@@ -45,14 +51,18 @@ const signedKey = (account: string, space: string) => `signed/${account}/${space
 function isRecord(value: unknown): value is BoxRecord {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
-  return typeof v.hash === 'string' && typeof v.signed === 'boolean';
+  return (
+    typeof v.hash === 'string' &&
+    typeof v.signed === 'boolean' &&
+    (v.writable === undefined || typeof v.writable === 'boolean')
+  );
 }
 
 /** Reads a kept record from its text; anything that isn't one is an error. */
 export function parseBoxRecord(text: string): BoxRecord {
   const value: unknown = JSON.parse(text);
   if (!isRecord(value)) throw new Error('the kept key box is damaged');
-  return { hash: value.hash, signed: value.signed };
+  return { hash: value.hash, signed: value.signed, ...(value.writable === undefined ? {} : { writable: value.writable }) };
 }
 
 /** The accepted boxes in memory: for tests, and the fallback when IndexedDB can't be used. */

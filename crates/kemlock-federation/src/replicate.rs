@@ -30,6 +30,7 @@ use crate::ports::{
     ApplyOutcome, Exported, HomeStatus, Peer, PeerRepo, PeerState, ReplicaStore, StoredHomeRecord,
     VaultRepo,
 };
+use crate::publish;
 use crate::quota::{Admission, Meter, Quota, WorkLimits, WorkMeter};
 use crate::relay::OriginKeys;
 use crate::sendsync::SendSync;
@@ -97,6 +98,13 @@ const MAX_QUARANTINED: usize = 256;
 /// (a missed promotion): any member of the set could sign such records, so one can't fill the
 /// quarantine and push out the others'.
 const MAX_QUARANTINED_PER_SIGNER: usize = 32;
+/// The most applied home records one vault keeps. A vault holds one record of each (kind, entity),
+/// the newest, so this is a bound on its members, collections and groups, far above real use. A
+/// record past it is not dropped: the visit fails, and the admin sees the failure.
+const MAX_HOME_RECORDS_PER_VAULT: u64 = 200_000;
+/// The most applied home records of one vault that one signer may have made: the bound above, as a
+/// share of it, so a server that was once the home can't take the room of the current one.
+const MAX_HOME_RECORDS_PER_SIGNER: u64 = 100_000;
 
 /// Sends a request to a peer and returns its response.
 pub trait Channel: Send {
@@ -182,6 +190,9 @@ pub struct Replica<S> {
     meter: Meter,
     pub(crate) work: WorkMeter,
     pub(crate) work_limits: WorkLimits,
+    /// The most applied home records of a vault one signer may have made
+    /// ([`MAX_HOME_RECORDS_PER_SIGNER`]).
+    home_record_cap: u64,
 }
 
 impl<S> std::fmt::Debug for Replica<S> {
@@ -229,6 +240,7 @@ impl<S: FedStore> Replica<S> {
             meter: Meter::default(),
             work: WorkMeter::default(),
             work_limits: WorkLimits::default(),
+            home_record_cap: MAX_HOME_RECORDS_PER_SIGNER,
         }
     }
 
@@ -247,6 +259,13 @@ impl<S: FedStore> Replica<S> {
     /// Sets what one peer may make this server read or scan (docs/federation.md, "Amplification").
     pub fn with_work_limits(mut self, limits: WorkLimits) -> Replica<S> {
         self.work_limits = limits;
+        self
+    }
+
+    /// Lowers the home records one vault keeps, to test the bound.
+    #[cfg(test)]
+    fn with_home_record_cap(mut self, cap: u64) -> Replica<S> {
+        self.home_record_cap = cap;
         self
     }
 
@@ -543,7 +562,8 @@ impl<S: FedStore> Replica<S> {
                 }))
             }
             Request::Promote { record } => {
-                let keys = self.directory().await?;
+                // The key that checks the promotion is the one held for its vault.
+                let keys = self.directory(home::peek_promotion(record)?.vault).await?;
                 let promotion = home::open_promotion(record, &keys)?;
                 let current = self
                     .store
@@ -764,7 +784,7 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         envelopes: &[Vec<u8>],
     ) -> Result<Counts> {
-        let keys = self.directory().await?;
+        let keys = self.directory(vault).await?;
         let direct = self.peer_keys().await?;
         let settings = self
             .store
@@ -1006,16 +1026,11 @@ impl<S: FedStore> Replica<S> {
             refused: 0,
             behind: false,
         };
-        let mut after = self
-            .store
-            .home_records(vault, 0, u32::MAX)
-            .await?
-            .iter()
-            .filter(|r| r.record.signer == peer)
-            .map(|r| r.record.index)
-            .max()
-            .unwrap_or(0);
-        loop {
+        let mut after = self.store.last_home_index_of(vault, peer).await?;
+        // What the vault holds, with the records a newer one of the same entity replaces dropped.
+        let (_, mut plan) = self.survey_home_records(vault).await?;
+        // A visit reads a bounded number of pages, and picks up where it stopped at the next.
+        for _ in 0..MAX_PAGES_PER_VISIT {
             let response = channel
                 .call(&Request::HomeRecords {
                     vault,
@@ -1036,7 +1051,7 @@ impl<S: FedStore> Replica<S> {
                     ));
                 }
             };
-            let keys = self.directory().await?;
+            let keys = self.directory(vault).await?;
             let page_start = after;
             for envelope in envelopes {
                 let record: HomeRecord = home::open_home_record(&envelope, &keys)?;
@@ -1057,7 +1072,19 @@ impl<S: FedStore> Replica<S> {
                     .get_vault(vault)
                     .await?
                     .ok_or(FedError::UnknownVault)?;
-                let status = match home::judge(&current, &record)? {
+                let verdict = home::judge(&current, &record)?;
+                // A record an applied one of the same entity has replaced was held, and dropped, or
+                // is about to be: it is not stored again.
+                let entity =
+                    publish::entity_key(&record.payload).map(|key| (record.kind.clone(), key));
+                if entity
+                    .as_ref()
+                    .and_then(|key| plan.heads.get(key))
+                    .is_some_and(|head| *head > record.index)
+                {
+                    continue;
+                }
+                let status = match verdict {
                     Verdict::Apply => HomeStatus::Applied,
                     Verdict::Quarantine => {
                         // Only the server that was the home of that epoch could have made it.
@@ -1108,6 +1135,23 @@ impl<S: FedStore> Replica<S> {
                     }
                     continue;
                 }
+                // A record of an entity the vault holds one of replaces it, and takes no room.
+                let room = entity
+                    .as_ref()
+                    .is_none_or(|key| !plan.heads.contains_key(key));
+                let signer = record.signer;
+                let index = record.index;
+                if status == HomeStatus::Applied
+                    && room
+                    && (plan.applied >= MAX_HOME_RECORDS_PER_VAULT
+                        || plan.per_signer.get(&signer).copied().unwrap_or(0)
+                            >= self.home_record_cap)
+                {
+                    tracing::warn!(%peer, "the vault holds as many home records as it may");
+                    return Err(FedError::Refused(
+                        "the vault holds as many home records as it may",
+                    ));
+                }
                 let stored = StoredHomeRecord {
                     signed: envelope,
                     record,
@@ -1116,6 +1160,13 @@ impl<S: FedStore> Replica<S> {
                 if self.store.put_home_record(&stored).await? {
                     match status {
                         HomeStatus::Applied => {
+                            if room {
+                                plan.applied += 1;
+                                *plan.per_signer.entry(signer).or_insert(0) += 1;
+                            }
+                            if let Some(key) = entity {
+                                plan.heads.insert(key, index);
+                            }
                             self.apply_home_record(&stored.record).await;
                             sync.applied += 1;
                         }
@@ -1129,6 +1180,7 @@ impl<S: FedStore> Replica<S> {
                 return Ok(sync);
             }
         }
+        Ok(sync)
     }
 
     // ---- promotion ----
@@ -1170,7 +1222,7 @@ impl<S: FedStore> Replica<S> {
             .await?
             .ok_or(FedError::UnknownVault)?;
         let record = pick_held(&current, new_home)?;
-        let keys = self.directory().await?;
+        let keys = self.directory(vault).await?;
         let promotion = home::open_promotion(&record, &keys)?;
         let mut next = home::apply_promotion(&current, &promotion)?;
         next.promotion = Some(record);
@@ -2000,6 +2052,154 @@ mod tests {
         let held = b.store.home_records(vault, 0, 10).await.expect("held");
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].record.signer, ic.server, "the first one stays");
+    }
+
+    #[tokio::test]
+    async fn a_vault_keeps_no_more_home_records_than_its_bound() {
+        let (a, b, _, vault) = stale_world().await;
+        let b = b.with_home_record_cap(2);
+        let a_id = a.server_id();
+        for count in 1..=3 {
+            keep(
+                &a,
+                &a.identity(),
+                &stale(vault, a_id, home::home_index(2, count), 2),
+                HomeStatus::Applied,
+            )
+            .await;
+        }
+        let mut channel = Direct {
+            remote: &a,
+            caller: b.server_id(),
+        };
+        // The third is refused out loud, as a failed visit, and not dropped without a word.
+        let error = b
+            .pull_home_records(&mut channel, a_id, vault)
+            .await
+            .expect_err("the vault is full");
+        assert!(matches!(error, FedError::Refused(_)), "{error:?}");
+        assert_eq!(b.store.home_record_count(vault).await.expect("count"), 2);
+        assert_eq!(
+            b.store
+                .last_home_index_of(vault, a_id)
+                .await
+                .expect("index"),
+            home::home_index(2, 2)
+        );
+    }
+
+    fn of_entity(vault: Owner, signer: ServerId, count: u64, entity: u8, fill: u8) -> HomeRecord {
+        use crate::cbor::Value;
+        HomeRecord {
+            vault,
+            index: home::home_index(2, count),
+            epoch: 2,
+            kind: "k".to_owned(),
+            payload: Value::map(vec![
+                (0, Value::Uint(1)),
+                (1, Value::bytes(&[entity; 16])),
+                (2, Value::bytes(&[fill])),
+            ])
+            .encode(),
+            signer,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_record_of_an_entity_already_held_takes_no_room_at_the_bound() {
+        let (a, b, _, vault) = stale_world().await;
+        let b = b.with_home_record_cap(1);
+        let a_id = a.server_id();
+        for (count, fill) in [(1, 1), (2, 2)] {
+            keep(
+                &a,
+                &a.identity(),
+                &of_entity(vault, a_id, count, 7, fill),
+                HomeStatus::Applied,
+            )
+            .await;
+        }
+        let mut channel = Direct {
+            remote: &a,
+            caller: b.server_id(),
+        };
+        let sync = b
+            .pull_home_records(&mut channel, a_id, vault)
+            .await
+            .expect("sync");
+        assert_eq!(sync.applied, 2);
+        // The next visit drops what the newest record of the entity replaced.
+        let sync = b
+            .pull_home_records(&mut channel, a_id, vault)
+            .await
+            .expect("sync");
+        assert_eq!(sync.applied, 0);
+        let held: Vec<u64> = b
+            .held_home_records(vault)
+            .await
+            .expect("held")
+            .iter()
+            .map(|r| r.record.index)
+            .collect();
+        assert_eq!(held, vec![home::home_index(2, 2)]);
+    }
+
+    #[tokio::test]
+    async fn a_vault_keeps_the_newest_home_record_of_each_entity() {
+        use crate::cbor::Value;
+        let record = |entity: u8, fill: u8| {
+            Value::map(vec![
+                (0, Value::Uint(1)),
+                (1, Value::bytes(&[entity; 16])),
+                (2, Value::bytes(&[fill])),
+            ])
+            .encode()
+        };
+        let t = two().await;
+        let a_id = t.a.server_id();
+        let b_id = t.b.server_id();
+        let indexes = |records: Vec<StoredHomeRecord>| -> Vec<u64> {
+            records.iter().map(|r| r.record.index).collect()
+        };
+        for (entity, fill) in [(1, 1), (1, 2), (1, 3), (2, 1)] {
+            t.a.publish_home_record(t.vault, "k", record(entity, fill))
+                .await
+                .expect("publish");
+        }
+        // The home holds the newest record of each entity, and its own last record whatever it
+        // replaced: the cursor of what it sent.
+        assert_eq!(
+            indexes(t.a.held_home_records(t.vault).await.expect("held")),
+            vec![home::home_index(1, 3), home::home_index(1, 4)]
+        );
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: b_id,
+        };
+        let sync =
+            t.b.pull_home_records(&mut from_a, a_id, t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 2);
+
+        // The entity changes once more: the replica holds the old record until its next visit.
+        t.a.publish_home_record(t.vault, "k", record(1, 4))
+            .await
+            .expect("publish");
+        let sync =
+            t.b.pull_home_records(&mut from_a, a_id, t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 1);
+        let sync =
+            t.b.pull_home_records(&mut from_a, a_id, t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 0);
+        assert_eq!(
+            indexes(t.b.held_home_records(t.vault).await.expect("held")),
+            vec![home::home_index(1, 4), home::home_index(1, 5)]
+        );
     }
 
     #[tokio::test]

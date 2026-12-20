@@ -953,11 +953,22 @@ only when one of these holds:
        through a group), or a custom member with `manage-users` or `manage-groups` who holds a grant
        on the collection (the confirmation and the group change seal the keys of the collections
        they cover).
+
+   A key from a signed box is **writable** only when the sealer is the client's own account or a
+   member whose fingerprint a person compared in this browser (a pin). A key from any other traced
+   sealer opens read-only, as an unsigned key does ("An unsigned key is read-only"), until that member
+   is pinned. A space with no chain has no record of who held authority to confirm or seal: the roles
+   and confirmations a server lists are its word, and a confirmation is the statement a chain record
+   carries too, so one made for a member who was since removed still verifies. Only a person
+   comparing a fingerprint ties a key one may write under to someone.
 2. **A box already accepted.** The client remembers, in its sealed local store, the SHA-256 of each
-   box it accepted for (space, key, version). A box with that hash is accepted again without the
-   sealer being checked, so a sealer who has since left, or whose account has moved to another key
-   version, doesn't lock a member out of a key they already hold. A box with another hash for the
-   same (space, key, version) is checked as 1, and is refused when it fails.
+   box it accepted for (space, key, version), and whether it accepted it as writable. A box with that
+   hash is accepted again without the sealer being checked, so a sealer who has since left, or whose
+   account has moved to another key version, doesn't lock a member out of a key they already hold; it
+   stays writable only if it was accepted as writable. A box kept without that (made before it was
+   recorded) or as read-only has its sealer checked again, and opens read-only when that fails. A box
+   with another hash for the same (space, key, version) is checked as 1, and is refused when it
+   fails.
 3. **A box from before signatures.** `sealedBy` is `null`, and the rule for those is below.
 
 **Comparing first.** A signed box whose sealer the client can't trace (nobody it trusts confirmed

@@ -13,6 +13,7 @@ use kemlock_federation::ports::{
     ApplyOutcome, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
 };
+use kemlock_federation::relay::{LearnedKey, OriginKeys};
 use kemlock_federation::wire::ChangeKey;
 use kemlock_store_sql::SqlStore;
 use time::Duration;
@@ -794,4 +795,53 @@ async fn held_rotations_are_kept_once_for_each_key_up_to_a_few_and_go_with_the_p
     store.put_held_rotation(&held(1)).await.expect("held");
     assert!(store.remove_peer(p.id).await.expect("removed"));
     assert_eq!(store.held_rotations().await, Ok(Vec::new()));
+}
+
+#[tokio::test]
+async fn a_learned_key_is_kept_for_each_vault_and_replaced_only_in_its_own() {
+    let store = memory().await;
+    let (v1, v2) = (user_owner(), user_owner());
+    let server = ServerId::random();
+    let learned = |vault: Owner, key: u8, via: u8| LearnedKey {
+        vault,
+        server,
+        key: vec![key; 1984],
+        via: ServerId(uuid::Uuid::from_bytes([via; 16])),
+        learned_at: 1_800_000_000,
+    };
+    store
+        .put_learned_key(&learned(v1, 1, 7))
+        .await
+        .expect("kept");
+    store
+        .put_learned_key(&learned(v2, 2, 8))
+        .await
+        .expect("kept");
+    let held = store.learned_keys().await.expect("keys");
+    assert_eq!(held.len(), 2, "one for each vault");
+    assert_eq!(held.iter().find(|l| l.vault == v1).expect("v1").key[0], 1);
+    assert_eq!(held.iter().find(|l| l.vault == v2).expect("v2").key[0], 2);
+
+    store
+        .put_learned_key(&learned(v1, 3, 7))
+        .await
+        .expect("replaced");
+    let held = store.learned_keys().await.expect("keys");
+    assert_eq!(held.len(), 2);
+    assert_eq!(held.iter().find(|l| l.vault == v1).expect("v1").key[0], 3);
+    assert_eq!(held.iter().find(|l| l.vault == v2).expect("v2").key[0], 2);
+
+    // Removing a key takes the copies of that key and no other key of the server.
+    store
+        .remove_learned_key(server, &vec![3; 1984])
+        .await
+        .expect("removed");
+    let held = store.learned_keys().await.expect("keys");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].vault, v2);
+    store
+        .remove_learned_key(server, &vec![2; 1984])
+        .await
+        .expect("removed");
+    assert!(store.learned_keys().await.expect("keys").is_empty());
 }

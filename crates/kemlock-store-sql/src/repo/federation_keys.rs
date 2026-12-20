@@ -8,6 +8,7 @@ use crate::tables::federation::peers;
 use crate::tables::federation_keys::{
     key_records, learned_keys, peer_held_rotations, peer_key_history, peer_pending_addresses,
 };
+use crate::tables::items::{owner_from, owner_parts};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::ServerId;
 use kemlock_federation::keyrecs::{
@@ -262,7 +263,8 @@ impl KeyStore for SqlStore {
 impl OriginKeys for SqlStore {
     async fn put_learned_key(&self, key: &LearnedKey) -> Result<(), StoreError> {
         let learned_at = to_i64(key.learned_at, "learned key time")?;
-        let held = learned_keys::Entity::find_by_id(key.server.0)
+        let (owner_type, owner_id) = owner_parts(key.vault);
+        let held = learned_keys::Entity::find_by_id((owner_type, owner_id, key.server.0))
             .one(self.writer())
             .await
             .store()?
@@ -275,12 +277,16 @@ impl OriginKeys for SqlStore {
                 )
                 .col_expr(learned_keys::Column::Via, Expr::value(key.via.0))
                 .col_expr(learned_keys::Column::LearnedAt, Expr::value(learned_at))
+                .filter(learned_keys::Column::OwnerType.eq(owner_type))
+                .filter(learned_keys::Column::OwnerId.eq(owner_id))
                 .filter(learned_keys::Column::Server.eq(key.server.0))
                 .exec(self.writer())
                 .await
                 .store()?;
         } else {
             learned_keys::Entity::insert(learned_keys::ActiveModel {
+                owner_type: Set(owner_type),
+                owner_id: Set(owner_id),
                 server: Set(key.server.0),
                 identity_key: Set(key.key.clone()),
                 via: Set(key.via.0),
@@ -295,6 +301,8 @@ impl OriginKeys for SqlStore {
 
     async fn learned_keys(&self) -> Result<Vec<LearnedKey>, StoreError> {
         learned_keys::Entity::find()
+            .order_by_asc(learned_keys::Column::OwnerType)
+            .order_by_asc(learned_keys::Column::OwnerId)
             .order_by_asc(learned_keys::Column::Server)
             .all(self.reader())
             .await
@@ -302,6 +310,7 @@ impl OriginKeys for SqlStore {
             .into_iter()
             .map(|row| {
                 Ok::<LearnedKey, StoreError>(LearnedKey {
+                    vault: owner_from(row.owner_type, row.owner_id)?,
                     server: ServerId(row.server),
                     key: row.identity_key,
                     via: ServerId(row.via),
@@ -311,9 +320,10 @@ impl OriginKeys for SqlStore {
             .collect()
     }
 
-    async fn remove_learned_key(&self, server: ServerId) -> Result<(), StoreError> {
+    async fn remove_learned_key(&self, server: ServerId, key: &[u8]) -> Result<(), StoreError> {
         learned_keys::Entity::delete_many()
             .filter(learned_keys::Column::Server.eq(server.0))
+            .filter(learned_keys::Column::IdentityKey.eq(key.to_vec()))
             .exec(self.writer())
             .await
             .store()?;

@@ -162,10 +162,13 @@ impl<S: FedStore> Replica<S> {
         Ok(SecureChannel::new(session, transport))
     }
 
-    /// [`accept`](Self::accept) with the nonce cache behind a lock that is held only while the
-    /// handshake itself runs, which needs no storage: the keys of the paired peers are read before
-    /// it is taken and the peer's last-seen time is written after it is let go, so a slow database
-    /// can't make every other hello wait on the lock.
+    /// [`accept`](Self::accept) with the nonce cache behind a lock that is held only for the one
+    /// insert of the hello's nonce and the count of the server's hellos: the keys of the paired
+    /// peers are read, and the hello's signatures and key exchange are checked, before it is taken,
+    /// and the reply is made and the peer's last-seen time written after it is let go. Neither a
+    /// slow database nor the signature checks of other hellos can make a hello wait on the lock.
+    /// A hello counts against a server only once its signatures held and its nonce was fresh, so
+    /// nobody but that server, and nobody who replays its hello, uses up the server's count.
     pub async fn accept_shared(
         &self,
         cache: &tokio::sync::Mutex<NonceCache>,
@@ -173,17 +176,17 @@ impl<S: FedStore> Replica<S> {
         now: u64,
     ) -> Result<(Vec<u8>, Session)> {
         let keys = self.peer_keys().await?;
-        let accepted = {
+        let identity = self.identity();
+        let opened = handshake::respond_open(&identity, &keys, hello, now)?;
+        let (nonce, timestamp) = opened.nonce();
+        {
             let mut cache = cache.lock().await;
-            handshake::respond(
-                &self.identity(),
-                &keys,
-                &mut cache,
-                hello,
-                now,
-                self.padding,
-            )?
-        };
+            cache.insert(nonce, timestamp, now)?;
+            if !cache.admit_hello(opened.initiator(), now) {
+                return Err(FedError::Refused("too many handshakes from this server"));
+            }
+        }
+        let accepted = handshake::respond_finish(&identity, opened, hello, now, self.padding)?;
         self.store.touch_peer(accepted.session.peer, now).await?;
         Ok((accepted.reply, accepted.session))
     }

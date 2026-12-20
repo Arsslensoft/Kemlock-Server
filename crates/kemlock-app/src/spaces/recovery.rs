@@ -259,6 +259,11 @@ where
         if !matches!(caller, Role::Owner | Role::Admin) {
             return Err(RecoveryError::Forbidden);
         }
+        // Boxes stay stored when the space turns recovery off, but turning it off withdraws the
+        // admins' right to use them, as it withdraws the members' to enrol.
+        if !state.policies.account_recovery {
+            return Err(RecoveryError::NotEnabled);
+        }
         let target = confirmed_role(&state, member).ok_or(RecoveryError::NotFound)?;
         if !may_recover(caller, target) {
             return Err(RecoveryError::Forbidden);

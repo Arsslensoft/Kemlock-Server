@@ -101,10 +101,28 @@ impl<S: FedStore> Replica<S> {
         }
         if let Some(held) = self.store.get_vault(vault).await? {
             if held.policy == Policy::Federated && held.home == home && held.epoch == epoch {
-                if held.replicas != replicas {
+                // What the home took away goes at once: fewer servers hold the vault. A server
+                // this server's admin never accepted waits for the admin, as an offer does: the
+                // home can't add servers to the vault here by itself, since a server of the set
+                // is trusted with the vault's changes and keys. The vault goes on under the
+                // servers that were accepted and are still told, in the order the home gives.
+                let kept: Vec<ServerId> = replicas
+                    .iter()
+                    .copied()
+                    .filter(|r| held.replicas.contains(r))
+                    .collect();
+                if kept != held.replicas {
                     let mut next = held.clone();
-                    next.replicas = replicas.to_vec();
+                    next.replicas = kept.clone();
                     self.store.put_vault(&next).await?;
+                }
+                if replicas.iter().any(|r| !held.replicas.contains(r)) {
+                    // Raised again, in place of one that was waiting for a set the home has since
+                    // changed.
+                    self.hold_set_change(vault, home, epoch, replicas, now)
+                        .await?;
+                } else {
+                    self.settle_set_change(vault, home, &kept).await?;
                 }
                 return Ok(OfferState::Accepted);
             }
@@ -158,6 +176,61 @@ impl<S: FedStore> Replica<S> {
         }
     }
 
+    /// Keeps a home's offer of a bigger set for a vault this server already holds, for the admin
+    /// (it shows with the other offers, and accepting it adds the servers). One the admin already
+    /// declined, or that is already waiting, is not raised again.
+    async fn hold_set_change(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        epoch: u64,
+        replicas: &[ServerId],
+        now: u64,
+    ) -> Result<()> {
+        if let Some(offer) = self.store.offer(vault).await?
+            && offer.home == home
+            && offer.epoch == epoch
+            && offer.replicas == replicas
+            && offer.state != OfferState::Accepted
+        {
+            return Ok(());
+        }
+        tracing::warn!(%home, ?vault, "the home offered servers this server's admin hasn't accepted: held for the admin");
+        self.store
+            .put_offer(&StoredOffer {
+                vault,
+                home,
+                epoch,
+                replicas: replicas.to_vec(),
+                state: OfferState::Pending,
+                received_at: now,
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// The home no longer offers servers this server's admin hasn't accepted: an offer that was
+    /// waiting for them is not waiting any more, and the offer of this vault is as accepted, for
+    /// the set it holds now.
+    async fn settle_set_change(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        replicas: &[ServerId],
+    ) -> Result<()> {
+        let Some(mut offer) = self.store.offer(vault).await? else {
+            return Ok(());
+        };
+        if offer.home != home || (offer.state == OfferState::Accepted && offer.replicas == replicas)
+        {
+            return Ok(());
+        }
+        offer.state = OfferState::Accepted;
+        offer.replicas = replicas.to_vec();
+        self.store.put_offer(&offer).await?;
+        Ok(())
+    }
+
     /// The admin accepts the offered vault: this server now holds it as a replica. An account that
     /// already lives here as a copy from another server is not taken over this way: see
     /// [`accept_offer_rehoming`](Self::accept_offer_rehoming).
@@ -193,15 +266,31 @@ impl<S: FedStore> Replica<S> {
         {
             return Err(FedError::CopyFromAnotherServer);
         }
-        let federation = VaultFederation {
-            epoch: offer.epoch,
-            ..VaultFederation::federated(vault, offer.home, offer.replicas.clone())
+        let held = self.store.get_vault(vault).await?.filter(|v| {
+            v.policy == Policy::Federated && v.home == offer.home && v.epoch == offer.epoch
+        });
+        let federation = match held {
+            // A bigger set offered for a vault already held: its servers are added to the ones
+            // held now, which the home may have taken some of away from since it made the offer.
+            Some(mut held) => {
+                for server in &offer.replicas {
+                    if !held.replicas.contains(server) {
+                        held.replicas.push(*server);
+                    }
+                }
+                held
+            }
+            None => VaultFederation {
+                epoch: offer.epoch,
+                ..VaultFederation::federated(vault, offer.home, offer.replicas.clone())
+            },
         };
         if !federation.holds(self.server_id()) {
             return Err(FedError::Refused("this server is not in the vault's set"));
         }
         self.store.put_vault(&federation).await?;
         offer.state = OfferState::Accepted;
+        offer.replicas = federation.replicas.clone();
         self.store.put_offer(&offer).await?;
         Ok(federation)
     }
@@ -505,6 +594,145 @@ mod tests {
         keyless.bundle_signature = Vec::new();
         r.apply_home_record(&record(vault, home, &keyless)).await;
         assert_eq!(r.store.applied_accounts().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_home_cannot_add_servers_to_an_accepted_vault_without_the_admin() {
+        use crate::ports::VaultRepo as _;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        replica.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        let (kept, added) = (ServerId::random(), ServerId::random());
+        let vault = Owner::Space(SpaceId::random());
+        let accepted = VaultFederation::federated(vault, home, vec![me, kept]);
+        replica.store.put_vault(&accepted).await.expect("put");
+
+        // A set with a server nobody here accepted is held, and the vault goes on as it was.
+        let wider = [me, kept, added];
+        let answer = replica
+            .receive_offer(home, vault, home, accepted.epoch, &wider, NOW)
+            .await;
+        assert_eq!(answer, Ok(OfferState::Accepted));
+        let held = replica.store.get_vault(vault).await.expect("read");
+        assert_eq!(held.expect("held").replicas, accepted.replicas);
+        use crate::extra::FedAdminRepo as _;
+        let waiting = replica.store.offer(vault).await.expect("read");
+        assert_eq!(
+            waiting.expect("kept for the admin").state,
+            OfferState::Pending
+        );
+        // Asking again adds nothing; the admin accepting it adds the servers and nothing else.
+        replica
+            .receive_offer(home, vault, home, accepted.epoch, &wider, NOW + 1)
+            .await
+            .expect("again");
+        let federation = replica.accept_offer(vault).await.expect("accepted");
+        assert_eq!(federation.replicas, wider.to_vec());
+        assert_eq!((federation.home, federation.epoch), (home, accepted.epoch));
+
+        // A smaller set is taken as told.
+        replica
+            .receive_offer(home, vault, home, accepted.epoch, &[me], NOW + 2)
+            .await
+            .expect("smaller");
+        let after = replica.store.get_vault(vault).await.expect("read");
+        assert_eq!(after.expect("held").replicas, vec![me]);
+    }
+
+    /// A replica that holds a vault with these other replicas besides itself, and the home it is
+    /// paired with.
+    async fn holding(
+        others: &[ServerId],
+    ) -> (
+        Replica<MemoryStore>,
+        ServerId,
+        ServerId,
+        Owner,
+        VaultFederation,
+    ) {
+        use crate::ports::VaultRepo as _;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        replica.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        let vault = Owner::Space(SpaceId::random());
+        let mut replicas = vec![me];
+        replicas.extend_from_slice(others);
+        let accepted = VaultFederation::federated(vault, home, replicas);
+        replica.store.put_vault(&accepted).await.expect("put");
+        (replica, home, me, vault, accepted)
+    }
+
+    #[tokio::test]
+    async fn a_home_that_removes_one_server_and_adds_another_has_the_removal_at_once() {
+        use crate::extra::FedAdminRepo as _;
+        use crate::ports::VaultRepo as _;
+        let (x, y) = (ServerId::random(), ServerId::random());
+        let (replica, home, me, vault, accepted) = holding(&[x]).await;
+
+        // X is taken away and Y added in one offer: X goes now, Y waits for the admin.
+        let answer = replica
+            .receive_offer(home, vault, home, accepted.epoch, &[me, y], NOW)
+            .await;
+        assert_eq!(answer, Ok(OfferState::Accepted));
+        let held = replica.store.get_vault(vault).await.expect("read");
+        assert_eq!(held.expect("held").replicas, vec![me]);
+        let waiting = replica.store.offer(vault).await.expect("read");
+        let waiting = waiting.expect("kept for the admin");
+        assert_eq!(
+            (waiting.state, waiting.replicas),
+            (OfferState::Pending, vec![me, y])
+        );
+
+        // Accepting it adds Y to what is held.
+        let federation = replica.accept_offer(vault).await.expect("accepted");
+        assert_eq!(federation.replicas, vec![me, y]);
+    }
+
+    #[tokio::test]
+    async fn an_offer_waiting_for_servers_the_home_has_since_taken_away_is_dropped_or_refreshed() {
+        use crate::extra::FedAdminRepo as _;
+        use crate::ports::VaultRepo as _;
+        let (x, y) = (ServerId::random(), ServerId::random());
+        let (replica, home, me, vault, accepted) = holding(&[x]).await;
+        let epoch = accepted.epoch;
+
+        // A bigger set waits for the admin.
+        replica
+            .receive_offer(home, vault, home, epoch, &[me, x, y], NOW)
+            .await
+            .expect("offer");
+        // The home then takes X away and keeps Y: the waiting offer is the new one, and what is
+        // held loses X, which accepting the old offer would have put back.
+        replica
+            .receive_offer(home, vault, home, epoch, &[me, y], NOW + 1)
+            .await
+            .expect("offer");
+        let waiting = replica.store.offer(vault).await.expect("read");
+        assert_eq!(waiting.expect("waiting").replicas, vec![me, y]);
+        let held = replica.store.get_vault(vault).await.expect("read");
+        assert_eq!(held.expect("held").replicas, vec![me]);
+
+        // Then it takes Y away too: nothing waits any more, and accepting what was offered once
+        // changes nothing.
+        replica
+            .receive_offer(home, vault, home, epoch, &[me], NOW + 2)
+            .await
+            .expect("offer");
+        let settled = replica.store.offer(vault).await.expect("read");
+        let settled = settled.expect("the offer");
+        assert_eq!(
+            (settled.state, settled.replicas),
+            (OfferState::Accepted, vec![me])
+        );
+        let federation = replica
+            .accept_offer(vault)
+            .await
+            .expect("nothing to accept");
+        assert_eq!(federation.replicas, vec![me]);
     }
 
     #[tokio::test]

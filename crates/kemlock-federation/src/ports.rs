@@ -203,6 +203,23 @@ pub trait VaultRepo: Send + Sync {
         after: u64,
         limit: u32,
     ) -> impl Future<Output = std::result::Result<Vec<StoredHomeRecord>, StoreError>> + Send;
+    /// Drops the home records of a vault at these indexes; a record not held is passed over.
+    fn delete_home_records(
+        &self,
+        vault: Owner,
+        indexes: &[u64],
+    ) -> impl Future<Output = std::result::Result<(), StoreError>> + Send;
+    /// How many home records of a vault are held, of any status.
+    fn home_record_count(
+        &self,
+        vault: Owner,
+    ) -> impl Future<Output = std::result::Result<u64, StoreError>> + Send;
+    /// The highest index among the home records of `vault` that `signer` made; 0 when none.
+    fn last_home_index_of(
+        &self,
+        vault: Owner,
+        signer: ServerId,
+    ) -> impl Future<Output = std::result::Result<u64, StoreError>> + Send;
     /// The quarantined records of a vault, for its admins.
     fn quarantined(
         &self,

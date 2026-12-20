@@ -16,7 +16,7 @@
 use crate::blobs::{MAX_FETCH, ON_DEMAND_THRESHOLD};
 use crate::cbor::{Fields, Value};
 use crate::error::{FedError, Result};
-use crate::message::{Request, Response};
+use crate::message::{MAX_PAGES_PER_VISIT, Request, Response};
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::sends::{
@@ -37,6 +37,9 @@ type R<T> = std::result::Result<T, StoreError>;
 pub const SENDS_CAPABILITY: &str = "x-kemlock-sends1";
 /// The most Sends one `Sends` response carries.
 pub const MAX_SEND_ENTRIES: u32 = 50;
+/// The most Sends one vault copies from one peer. A legitimate account holds far fewer; the cap
+/// keeps a peer from filling this server's disk and database with Sends.
+pub const MAX_REPLICATED_SENDS: usize = 2_000;
 /// A response stops growing past this many bytes of Sends, so a frame stays far below its cap.
 const PAGE_BYTES: usize = 1_500_000;
 /// The longest sealed part (name and notes, payload) of a Send a replica takes.
@@ -303,8 +306,17 @@ impl<S: FedStore> Replica<S> {
         };
         let mut report = SendReport::default();
         let mut seen: HashSet<SendId> = HashSet::new();
+        // What this peer's copies already are here, to hold the vault to its share of rows.
+        let known: HashSet<SendId> = self
+            .store
+            .replicated_send_ids(vault, peer)
+            .await?
+            .into_iter()
+            .collect();
         let mut after = [0u8; 16];
-        loop {
+        // Whether the peer's list was read to its end: only then is `seen` all of it.
+        let mut listed = false;
+        for _ in 0..MAX_PAGES_PER_VISIT {
             let response = channel
                 .call(&Request::Sends {
                     vault,
@@ -321,7 +333,10 @@ impl<S: FedStore> Replica<S> {
                 Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
                 _ => return Err(FedError::Malformed("an unexpected response to a Send list")),
             };
-            let Some(last) = entries.last() else { break };
+            let Some(last) = entries.last() else {
+                listed = true;
+                break;
+            };
             if *last.id.as_bytes() <= after {
                 return Err(FedError::Malformed("the Sends are not in order"));
             }
@@ -331,33 +346,42 @@ impl<S: FedStore> Replica<S> {
                 if entry.owner != owner {
                     return Err(FedError::Malformed("a Send names another owner"));
                 }
+                // A peer can't fill the disk with Sends: past the share a vault may hold from one
+                // peer, only the copies already here are kept up to date.
+                if !known.contains(&entry.id)
+                    && known.len().saturating_add(report.rows) >= MAX_REPLICATED_SENDS
+                {
+                    report.skipped += 1;
+                    continue;
+                }
                 // Whether its file could be had has no bearing on deleting what the peer dropped:
                 // `seen` is the peer's whole list.
                 self.take_send(channel, peer, entry, &mut report).await?;
             }
             if !more {
+                listed = true;
                 break;
             }
         }
         // A copy is deleted when the server it came from no longer lists it, whichever server
-        // that is: a Send deleted at the home, and a copy made from a replica's relay of it.
-        {
-            for id in self.store.replicated_send_ids(vault, peer).await? {
-                if seen.contains(&id) {
-                    continue;
-                }
-                let dropped = self.store.drop_replicated_send(id).await?;
-                if let Some(blob) = dropped
-                    && let Some(files) = &self.files
-                    // Only a file no other row holds: a copy never deletes what it doesn't own.
-                    && self.store.send_of_blob(blob).await?.is_none()
-                    && self.store.attachment_of_blob(blob).await?.is_none()
-                    && let Err(e) = files.delete(blob).await
-                {
-                    tracing::info!(error = %e, "a deleted Send's file stayed in storage");
-                }
-                report.removed += 1;
+        // that is: a Send deleted at the home, and a copy made from a replica's relay of it. The
+        // list is in id order, so a list read in part is complete up to the last id read: a copy
+        // at or below it that wasn't listed is gone, and the rest is judged at a later visit.
+        let read_to = after;
+        let mut ids = self.store.replicated_send_ids(vault, peer).await?;
+        ids.retain(|id| !seen.contains(id) && (listed || *id.as_bytes() <= read_to));
+        for id in ids {
+            let dropped = self.store.drop_replicated_send(id).await?;
+            if let Some(blob) = dropped
+                && let Some(files) = &self.files
+                // Only a file no other row holds: a copy never deletes what it doesn't own.
+                && self.store.send_of_blob(blob).await?.is_none()
+                && self.store.attachment_of_blob(blob).await?.is_none()
+                && let Err(e) = files.delete(blob).await
+            {
+                tracing::info!(error = %e, "a deleted Send's file stayed in storage");
             }
+            report.removed += 1;
         }
         Ok(report)
     }
@@ -708,6 +732,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_peer_cannot_fill_the_replica_with_sends() {
+        let t = pair().await;
+        let mut sent = Vec::new();
+        for _ in 0..MAX_REPLICATED_SENDS + 3 {
+            let send = t.send(None);
+            t.a.store.put_send(send.clone());
+            sent.push(send);
+        }
+        let report = t.sync().await.expect("sync");
+        assert_eq!(
+            (report.rows, report.skipped),
+            (MAX_REPLICATED_SENDS, 3),
+            "the share a vault may hold from one peer"
+        );
+        let held = sent
+            .iter()
+            .filter(|s| t.b.store.send(s.id).is_some())
+            .count();
+        assert_eq!(held, MAX_REPLICATED_SENDS);
+
+        // The copies already held still follow the peer, and a visit adds nothing more.
+        let again = t.sync().await.expect("sync");
+        assert_eq!((again.rows, again.skipped), (0, 3));
+    }
+
+    #[tokio::test]
     async fn a_file_over_the_threshold_gets_its_row_and_waits_for_first_use() {
         let t = pair().await;
         let big = t.send(Some((ON_DEMAND_THRESHOLD + 1, SendFileFormat::Kma1)));
@@ -959,6 +1009,69 @@ mod tests {
         assert!(
             matches!(&listed, Response::Sends { entries, .. } if entries.len() == 1 && entries[0].id == local.id)
         );
+    }
+
+    /// A home whose list never ends: the first page names `first`, every later one a new Send.
+    struct Endless {
+        first: SendRecord,
+        calls: u128,
+        owner: UserId,
+    }
+
+    impl Channel for Endless {
+        async fn call(&mut self, request: &Request) -> Result<Response> {
+            let Request::Sends { vault, .. } = request else {
+                return Err(FedError::Malformed("not a Send list"));
+            };
+            let entry = if self.calls == 0 {
+                self.first.clone()
+            } else {
+                let mut filler = sample(None);
+                filler.id = SendId(uuid::Uuid::from_u128(1000 + self.calls));
+                filler.owner = self.owner;
+                filler
+            };
+            self.calls += 1;
+            Ok(Response::Sends {
+                vault: *vault,
+                entries: vec![entry],
+                more: true,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_read_in_part_still_deletes_the_copies_below_where_it_stopped() {
+        let t = pair().await;
+        let at = |n: u128| {
+            let mut send = t.send(None);
+            send.id = SendId(uuid::Uuid::from_u128(n));
+            send
+        };
+        // Three copies: one below what the visit will read, the one it reads, and one past it.
+        let (below, read, beyond) = (at(10), at(20), at(u128::MAX));
+        for send in [&below, &read, &beyond] {
+            t.a.store.put_send(send.clone());
+        }
+        t.sync().await.expect("sync");
+        assert_eq!(t.b.store.send_ids().len(), 3);
+
+        // The home no longer lists the first, and its list is longer than one visit reads.
+        let mut channel = Endless {
+            first: read.clone(),
+            calls: 0,
+            owner: t.user,
+        };
+        let report =
+            t.b.sync_sends(&mut channel, t.a_id, t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(channel.calls, MAX_PAGES_PER_VISIT as u128);
+        assert_eq!(report.removed, 1);
+        assert!(t.b.store.send(below.id).is_none());
+        // What the visit did not reach stays until a visit reads that far.
+        assert!(t.b.store.send(read.id).is_some());
+        assert!(t.b.store.send(beyond.id).is_some());
     }
 
     #[tokio::test]

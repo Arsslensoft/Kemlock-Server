@@ -19,8 +19,8 @@ use crate::tables::space_tables::{
 };
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{
-    ExternalChangeMode, KeyReplacement, OWNER_REQUIRED, PendingExternal, SpaceChanges,
-    SpaceItemInfo, SpaceRepo,
+    ExternalChangeMode, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED, PendingExternal,
+    SpaceChanges, SpaceItemInfo, SpaceRepo,
 };
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member,
@@ -453,6 +453,19 @@ impl SqlStore {
                     .one(&txn)
                     .await
                     .store()?;
+            }
+            // A change made from a row that was read earlier is refused when the row has moved on
+            // (a removed invitee accepting would be restored), here under the same lock.
+            for (user, expected) in &changes.members_expected {
+                let held = members::Entity::find()
+                    .filter(members::Column::SpaceId.eq(space))
+                    .filter(members::Column::UserId.eq(user.0))
+                    .one(&txn)
+                    .await
+                    .store()?;
+                if !held.is_some_and(|row| row.state == expected.as_str()) {
+                    return Err(StoreError::Backend(MEMBER_CHANGED.to_owned()));
+                }
             }
             let had_owner = touches_members && has_confirmed_owner(&txn, space).await?;
             apply_in(&txn, changes, false).await?;

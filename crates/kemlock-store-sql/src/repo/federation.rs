@@ -37,8 +37,8 @@ use kemlock_federation::wire::{ChangeKey, pack_keys, unpack_keys};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -1109,6 +1109,47 @@ impl VaultRepo for SqlStore {
             .into_iter()
             .map(home_records::Model::into_domain)
             .collect()
+    }
+
+    async fn delete_home_records(&self, vault: Owner, indexes: &[u64]) -> Result<(), StoreError> {
+        let (owner_type, owner_id) = owner_parts(vault);
+        for chunk in indexes.chunks(400) {
+            let held = chunk
+                .iter()
+                .map(|index| to_i64(*index, "home record index"))
+                .collect::<Result<Vec<i64>, StoreError>>()?;
+            home_records::Entity::delete_many()
+                .filter(home_records::Column::OwnerType.eq(owner_type))
+                .filter(home_records::Column::OwnerId.eq(owner_id))
+                .filter(home_records::Column::Idx.is_in(held))
+                .exec(self.writer())
+                .await
+                .store()?;
+        }
+        Ok(())
+    }
+
+    async fn home_record_count(&self, vault: Owner) -> Result<u64, StoreError> {
+        let (owner_type, owner_id) = owner_parts(vault);
+        home_records::Entity::find()
+            .filter(home_records::Column::OwnerType.eq(owner_type))
+            .filter(home_records::Column::OwnerId.eq(owner_id))
+            .count(self.reader())
+            .await
+            .store()
+    }
+
+    async fn last_home_index_of(&self, vault: Owner, signer: ServerId) -> Result<u64, StoreError> {
+        let (owner_type, owner_id) = owner_parts(vault);
+        let last = home_records::Entity::find()
+            .filter(home_records::Column::OwnerType.eq(owner_type))
+            .filter(home_records::Column::OwnerId.eq(owner_id))
+            .filter(home_records::Column::Signer.eq(signer.0))
+            .order_by_desc(home_records::Column::Idx)
+            .one(self.reader())
+            .await
+            .store()?;
+        last.map_or(Ok(0), |row| from_i64(row.idx, "home record index"))
     }
 
     async fn quarantined(&self, vault: Owner) -> Result<Vec<StoredHomeRecord>, StoreError> {

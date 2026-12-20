@@ -125,6 +125,9 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> AcceptInvitation<R, V, C> {
         self.spaces
             .apply(SpaceChanges {
                 members: vec![member.clone()],
+                // Still invited when this is written: an admin who removed the invitee meanwhile
+                // is not undone.
+                members_expected: vec![(actor.user, MemberState::Invited)],
                 ..SpaceChanges::new(space)
             })
             .await?;

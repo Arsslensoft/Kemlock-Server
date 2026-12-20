@@ -6,7 +6,7 @@
 -->
 <Container version="2">
   <Name>kemlock-server</Name>
-  <Repository>ghcr.io/arsslensoft/kemlock-server:1</Repository>
+  <Repository>ghcr.io/arsslensoft/kemlock-server:0.4</Repository>
   <Registry>https://github.com/arsslensoft/kemlock-server/pkgs/container/kemlock-server</Registry>
   <Network>bridge</Network>
   <MyIP/>

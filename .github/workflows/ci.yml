@@ -296,10 +296,21 @@ jobs:
         working-directory: web
       - run: tools/check-web-licenses.sh
 
+  versions:
+    # The deploy files that pin a release (the Helm chart, the Home Assistant add-on) agree with
+    # Cargo.toml (tools/check-versions.sh).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: tools/check-versions.sh
+
   ci-ok:
     # The one check branch protection requires: it passes only when every job above passed.
     if: always()
-    needs: [fmt, clippy, test, deny, notices, vectors, vet, web-licenses, wasm, web, e2e, docker]
+    needs: [fmt, clippy, test, deny, notices, vectors, vet, web-licenses, versions, wasm, web, e2e, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

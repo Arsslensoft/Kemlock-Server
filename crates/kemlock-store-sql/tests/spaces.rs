@@ -9,9 +9,9 @@ use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, ChangePasswordRepo, ChangePasswordRequest,
     CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
-    GetSpace, InviteInput, InviteMember, KeyReplacement, NewCollection, OWNER_REQUIRED, Offboard,
-    PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey, SealedSpaceKey, SpaceChanges,
-    SpaceRepo, SyncOwners,
+    GetSpace, InviteInput, InviteMember, KeyReplacement, MEMBER_CHANGED, NewCollection,
+    OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey,
+    SealedSpaceKey, SpaceChanges, SpaceRepo, SyncOwners,
 };
 use kemlock_app::{Actor, AuthConfig};
 use kemlock_domain::spaces::{
@@ -1273,6 +1273,102 @@ async fn a_change_that_leaves_a_space_with_no_confirmed_owner_is_refused() {
         .expect("loads")
         .expect("exists");
     assert!(emptied.members.is_empty());
+}
+
+#[tokio::test]
+async fn a_change_from_a_member_row_that_has_moved_on_is_refused() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let lee = person(&store, 2, "lee@example.org").await;
+    let (space, collection) = make_space(&store, sam.id).await;
+    InviteMember {
+        spaces: store.clone(),
+        users: store.clone(),
+        events: store.clone(),
+        clock: FixedClock,
+    }
+    .execute(
+        &actor(sam.id),
+        space,
+        InviteInput {
+            email: lee.email.clone(),
+            role: SpaceRole::Member,
+            custom: CustomPermissions::NONE,
+            grants: vec![(collection, CollectionPermission::Edit)],
+        },
+    )
+    .await
+    .expect("invited");
+    let invited = SpaceRepo::load(&store, space)
+        .await
+        .expect("loads")
+        .expect("exists")
+        .members
+        .into_iter()
+        .find(|m| m.user == lee.id)
+        .expect("Lee is invited");
+    let mut accepted = invited.clone();
+    accepted.state = MemberState::Accepted;
+
+    // Lee accepts from the row they read, while an admin removes them first.
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            members_removed: vec![lee.id],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("Sam removes Lee");
+    let refused = SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            members: vec![accepted.clone()],
+            members_expected: vec![(lee.id, MemberState::Invited)],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await;
+    assert_eq!(refused, Err(StoreError::Backend(MEMBER_CHANGED.to_owned())));
+    let after = SpaceRepo::load(&store, space)
+        .await
+        .expect("loads")
+        .expect("exists");
+    assert!(
+        after.members.iter().all(|m| m.user != lee.id),
+        "the removal was not undone"
+    );
+
+    // A row that is there in the state that was read takes the change; one in another state does not.
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            members: vec![invited.clone()],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("Lee is invited again");
+    let wrong = SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            members: vec![accepted.clone()],
+            members_expected: vec![(lee.id, MemberState::Accepted)],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await;
+    assert_eq!(wrong, Err(StoreError::Backend(MEMBER_CHANGED.to_owned())));
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            members: vec![accepted],
+            members_expected: vec![(lee.id, MemberState::Invited)],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("the row is as it was read");
 }
 
 #[tokio::test]

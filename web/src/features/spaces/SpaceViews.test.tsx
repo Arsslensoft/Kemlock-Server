@@ -379,6 +379,24 @@ describe('SpaceDetailView', () => {
     expect(screen.getByText('Keys not traced')).toBeInTheDocument();
   });
 
+  it('says a space already open is read only until its sealer is compared, not that it can not open', async () => {
+    const startPin = vi.fn();
+    view({
+      detail: detail({ compare: LEE }),
+      actions: { ...actions(), startPin },
+    });
+    const name = screen.getByText(/^Read only until you compare /);
+    expect(name).toBeInTheDocument();
+    expect(screen.queryByText('Compare a member to open this space')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Compare the fingerprint of Lee Wong' }));
+    expect(startPin).toHaveBeenCalledWith(expect.objectContaining({ user: LEE }));
+  });
+
+  it('says a key sealed by a former member awaits an admin to re-seal it', () => {
+    view({ detail: detail({ formerSealer: true }) });
+    expect(screen.getByText('Sealed by a former member')).toBeInTheDocument();
+  });
+
   it('shows no roster and no way to accept or invite while first contact is pending', () => {
     view({
       detail: detail({

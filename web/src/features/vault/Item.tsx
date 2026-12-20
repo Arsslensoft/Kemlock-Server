@@ -258,6 +258,12 @@ export default function Item() {
           <p>{t('item.unsignedKey.body')}</p>
         </Notice>
       ) : null}
+      {item.readOnlyKey ? (
+        <Notice tone="warn">
+          <b>{t(item.readOnlyKey === 'former' ? 'item.formerKey.title' : 'item.untrustedKey.title')}</b>
+          <p>{t(item.readOnlyKey === 'former' ? 'item.formerKey.body' : 'item.untrustedKey.body')}</p>
+        </Notice>
+      ) : null}
       {readable && !writable && !trashed ? (
         <Notice>
           <p>{t('detail.readOnly')}</p>

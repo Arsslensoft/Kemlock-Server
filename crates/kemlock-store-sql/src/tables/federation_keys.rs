@@ -21,13 +21,18 @@ pub(crate) mod key_records {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
-/// `learned_keys`: the identity key of a server we aren't paired with, vouched for by a peer.
+/// `learned_keys`: the identity key of a server we aren't paired with, as a peer vouched for it in
+/// one vault. A key is held for each vault and server, and checks that vault's changes only.
 pub(crate) mod learned_keys {
     use sea_orm::entity::prelude::*;
 
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
     #[sea_orm(table_name = "learned_keys")]
     pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub owner_type: i16,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub owner_id: Uuid,
         #[sea_orm(primary_key, auto_increment = false)]
         pub server: Uuid,
         pub identity_key: Vec<u8>,

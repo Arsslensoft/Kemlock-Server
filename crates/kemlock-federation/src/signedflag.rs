@@ -175,7 +175,11 @@ mod tests {
         a.store.set_signed_only(owner, false);
         assert!(a.publish_signed_writes(owner).await.expect("published"));
         assert!(!a.publish_signed_writes(owner).await.expect("published"));
-        assert_eq!(made(&a).await, 2);
+        // The flag is a state, not a log: a home keeps one record of each (kind, entity), and the
+        // survey that the last publish began with dropped the "set" one the "cleared" one
+        // replaced. A peer that stopped at "set" still pulls "cleared" (its index is higher, and a
+        // signer's newest record is always kept), and the replica only ever takes the last word.
+        assert_eq!(made(&a).await, 1);
         let last = a
             .store
             .home_records(owner, 0, u32::MAX)

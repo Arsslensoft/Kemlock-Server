@@ -444,19 +444,39 @@ impl<S: FedStore> Replica<S> {
         }
         let peer = self.store.get_peer(server).await?;
         // A server we aren't paired with may be one whose key a peer vouched for (see `relay`).
-        let learned = if peer.is_none() {
+        // It may be held for several vaults, as each vault's peers vouched for it.
+        let learned: Vec<LearnedKey> = if peer.is_none() {
             self.store
                 .learned_keys()
                 .await?
                 .into_iter()
-                .find(|l| l.server == server)
+                .filter(|l| l.server == server)
+                .collect()
         } else {
-            None
+            Vec::new()
         };
-        let Some(held) = peer
-            .as_ref()
-            .map(|p| p.identity_key.clone())
-            .or_else(|| learned.as_ref().map(|l| l.key.clone()))
+        // The keys held for the server: the pinned one for a peer, and for any other server each
+        // distinct key some vault's peers vouched for (the vaults need not agree).
+        let mut held_keys: Vec<Vec<u8>> = match &peer {
+            Some(p) => vec![p.identity_key.clone()],
+            None => Vec::new(),
+        };
+        for l in &learned {
+            if !held_keys.contains(&l.key) {
+                held_keys.push(l.key.clone());
+            }
+        }
+        // The one the record is about, when we hold it: a record is checked against that key, so
+        // a key another vault was told of can neither block it nor take its effect.
+        let named = match &record {
+            KeyRecord::Rotation { old_key, .. } => old_key,
+            KeyRecord::Revocation { key, .. } => key,
+        };
+        let Some(held) = held_keys
+            .iter()
+            .find(|key| *key == named)
+            .or_else(|| held_keys.first())
+            .cloned()
         else {
             return Err(FedError::Refused(
                 "a key record for a server we hold no key for",
@@ -470,8 +490,11 @@ impl<S: FedStore> Replica<S> {
             } => {
                 let new = SignedDescriptor::parse(new_descriptor)?;
                 if *old_key != held {
-                    // Already applied: the held key is the one the record introduces.
-                    return if new.descriptor.identity_key.as_bytes() == held.as_slice() {
+                    // Already applied: a held key is the one the record introduces.
+                    return if held_keys
+                        .iter()
+                        .any(|key| key.as_slice() == new.descriptor.identity_key.as_bytes())
+                    {
                         Ok(KeyRecordOutcome::Known)
                     } else {
                         Err(FedError::Refused(
@@ -537,15 +560,19 @@ impl<S: FedStore> Replica<S> {
                             .await?;
                         tracing::warn!(%server, "a rotation brought other addresses: held for the admin");
                     }
-                } else if let Some(vouched) = &learned {
-                    self.store
-                        .put_learned_key(&LearnedKey {
-                            server,
-                            key: new.descriptor.identity_key.as_bytes().to_vec(),
-                            via: vouched.via,
-                            learned_at: now,
-                        })
-                        .await?;
+                } else {
+                    // Each vault's copy of the old key moves to the new one.
+                    for vouched in learned.iter().filter(|l| l.key == held) {
+                        self.store
+                            .put_learned_key(&LearnedKey {
+                                vault: vouched.vault,
+                                server,
+                                key: new.descriptor.identity_key.as_bytes().to_vec(),
+                                via: vouched.via,
+                                learned_at: now,
+                            })
+                            .await?;
+                    }
                 }
                 tracing::info!(%server, "a server rotated its identity key");
                 KeyRecordOutcome::Applied
@@ -588,8 +615,10 @@ impl<S: FedStore> Replica<S> {
                         .await?;
                     tracing::warn!(%server, "a key this server replaced for a peer says it was stolen: the peer is contested");
                     KeyRecordOutcome::Applied
-                } else if learned.is_some() && *key == held {
-                    self.store.remove_learned_key(server).await?;
+                } else if !learned.is_empty() && *key == held {
+                    // Only the copies of the revoked key: another vault's key for the server is
+                    // not this record's to remove.
+                    self.store.remove_learned_key(server, &held).await?;
                     tracing::warn!(%server, "a server revoked its identity key: its learned key was dropped");
                     KeyRecordOutcome::Applied
                 } else {
@@ -1331,6 +1360,71 @@ mod tests {
             Ok(KeyRecordOutcome::Applied)
         );
         assert_eq!(peer_of(&p).await.state, PeerState::Contested);
+    }
+
+    #[tokio::test]
+    async fn a_learned_key_is_rotated_and_revoked_by_the_record_that_names_it() {
+        use crate::relay::OriginKeys;
+        use kemlock_domain::{Owner, UserId};
+        let p = pair().await;
+        let identity_c = identity(3, NOW, &Suite::IMPLEMENTED);
+        let c = Replica::new(
+            MemoryStore::new(identity_c.server),
+            Arc::new(identity_c.clone()),
+        );
+        // This is about what a rotation does to the learned keys once it is taken; a server that
+        // holds rotations for its admin (the default) keeps them aside and moves nothing.
+        c.store.set_promotion_mode(PromotionMode::Auto);
+        let (v1, v2) = (Owner::User(UserId::random()), Owner::User(UserId::random()));
+        let bad = identity(8, NOW, &Suite::IMPLEMENTED)
+            .public
+            .as_bytes()
+            .to_vec();
+        let real = p.old.public.as_bytes().to_vec();
+        let learn = |vault: Owner, key: &[u8]| LearnedKey {
+            vault,
+            server: p.old.server,
+            key: key.to_vec(),
+            via: p.b.server_id(),
+            learned_at: NOW,
+        };
+        // One vault's peers vouched for a key that is not the server's own, and it is held first;
+        // another vault's vouched for the real one.
+        c.store
+            .put_learned_key(&learn(v1, &bad))
+            .await
+            .expect("kept");
+        c.store
+            .put_learned_key(&learn(v2, &real))
+            .await
+            .expect("kept");
+
+        // The server's rotation is checked against its own key: the first vault's key neither
+        // blocks it nor moves with it.
+        let new = next(&p.old, 5);
+        let (_, rotation) = rotation_record(&p.old, &new, NOW).expect("a record");
+        assert_eq!(
+            c.accept_key_record(&rotation.encode(), NOW).await,
+            Ok(KeyRecordOutcome::Applied)
+        );
+        let held = c.store.learned_keys().await.expect("keys");
+        assert_eq!(held.len(), 2);
+        assert_eq!(held.iter().find(|l| l.vault == v1).expect("v1").key, bad);
+        assert_eq!(
+            held.iter().find(|l| l.vault == v2).expect("v2").key,
+            new.public.as_bytes().to_vec()
+        );
+
+        // Its revocation by the new key removes that key's copies and no other vault's key.
+        let (_, revocation) = revocation_record(&new, NOW).expect("a record");
+        assert_eq!(
+            c.accept_key_record(&revocation.encode(), NOW).await,
+            Ok(KeyRecordOutcome::Applied)
+        );
+        let held = c.store.learned_keys().await.expect("keys");
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].vault, v1);
+        assert_eq!(held[0].key, bad);
     }
 
     #[tokio::test]
