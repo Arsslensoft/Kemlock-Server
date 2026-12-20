@@ -103,9 +103,10 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
                 }
             }
             None => {
-                // No cap on devices: one never expires, so private windows and cleared storage
-                // would lock an account out of new ones. What one account's devices take of the
-                // authenticated replay set is bounded by its own share of it (`dpop.rs`).
+                // A device never expires, so private windows and cleared storage would lock an
+                // account out of new ones if the cap refused them: past it the device used
+                // longest ago goes instead.
+                self.make_room(user).await?;
                 Device {
                     id,
                     user,
@@ -122,6 +123,31 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         // only when [`Sessions::start_sso_session`] says so after.
         self.devices.forget_sso_session(id).await?;
         Ok(device)
+    }
+
+    /// With the account at its cap of devices (`AuthConfig::max_devices`), signs out and removes
+    /// the ones used longest ago, so that one more fits: their tokens, their key copies and the
+    /// devices themselves go. The account never has more devices than the cap, so what its
+    /// devices take of the server (replay entries, rows, tokens) is bounded, and a sign-in is
+    /// never refused for the cap.
+    async fn make_room(&self, user: UserId) -> Result<(), AppError> {
+        let max = self.config.max_devices;
+        if max == 0 {
+            return Ok(());
+        }
+        let mut devices = self.devices.list(user).await?;
+        if devices.len() < max {
+            return Ok(());
+        }
+        devices.sort_by_key(|device| device.last_seen_at);
+        let excess = devices.len() + 1 - max;
+        for old in devices.into_iter().take(excess) {
+            // Tokens first, so the device can't refresh while the rest is deleted.
+            self.tokens.revoke_device(old.id).await?;
+            self.devices.remove(old.id).await?;
+            self.record("device.evicted", user, Some(old.id)).await;
+        }
+        Ok(())
     }
 
     /// Records that an SSO sign-in (named by the sealed challenge a second step finishes) started
