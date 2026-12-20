@@ -6,8 +6,8 @@ use super::chain::{ExternalChangeMode, PendingExternal};
 use crate::ports::StoreError;
 use kemlock_domain::policies::{PoliciesBySpace, SpacePolicies};
 use kemlock_domain::spaces::{
-    Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member, Space,
-    SpaceState,
+    Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member,
+    MemberState, Space, SpaceState,
 };
 use kemlock_domain::{Item, ItemDraft, ItemFormat, ItemId, Revision, SpaceId, UserId};
 use std::collections::BTreeSet;
@@ -31,6 +31,11 @@ pub struct SpaceChanges {
     pub space_id: SpaceId,
     pub space: Option<Space>,
     pub members: Vec<Member>,
+    /// The state each of these members had in the row the change was made from. A store checks it
+    /// in the transaction that writes `members` (`MEMBER_CHANGED` when a row is gone or in another
+    /// state), so a change made from a stale read can't restore a member who was removed or
+    /// replace a row that has moved on. Empty: no check, as for a new member.
+    pub members_expected: Vec<(UserId, MemberState)>,
     pub members_removed: Vec<UserId>,
     pub groups: Vec<Group>,
     pub groups_removed: Vec<GroupId>,
@@ -56,6 +61,7 @@ impl SpaceChanges {
             space_id,
             space: None,
             members: Vec::new(),
+            members_expected: Vec::new(),
             members_removed: Vec::new(),
             groups: Vec::new(),
             groups_removed: Vec::new(),
@@ -76,6 +82,12 @@ impl SpaceChanges {
 /// each pass the use case's check against the state they read; the store checks the state it
 /// writes. [`SpacesError`](super::SpacesError) turns it into `SpaceError::LastOwner`.
 pub const OWNER_REQUIRED: &str = "a space needs at least one confirmed owner";
+
+/// What a store says (as `StoreError::Backend`) when it refuses `SpaceRepo::apply` because a member
+/// named in `members_expected` is gone or in another state than the change was made from: the
+/// invitee accepting while an admin removes them, say. [`SpacesError`](super::SpacesError) turns it
+/// into a rule error that asks to try again.
+pub const MEMBER_CHANGED: &str = "a member changed while the change was being made";
 
 /// What the server knows about one item of a space without opening it.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -49,6 +49,11 @@ impl From<StoreError> for SpacesError {
             StoreError::Backend(message) if message == super::ports::OWNER_REQUIRED => {
                 SpacesError::Rule(SpaceError::LastOwner)
             }
+            StoreError::Backend(message) if message == super::ports::MEMBER_CHANGED => {
+                SpacesError::Rule(SpaceError::State(
+                    "the member changed while this was being done: try again",
+                ))
+            }
             StoreError::Backend(message) => SpacesError::Store(message),
         }
     }

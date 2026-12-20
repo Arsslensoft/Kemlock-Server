@@ -85,8 +85,8 @@ pub use key_boxes::{KeyBoxFacts, KeyBoxKey, KeyBoxVerifier};
 pub use lookup::{AccountLookup, LookupAccount};
 pub use members::{ChangeRole, Exposure, Offboard, Offboarded};
 pub use ports::{
-    BundleFingerprints, ConfirmationFacts, KeyReplacement, OWNER_REQUIRED, SpaceChanges,
-    SpaceItemInfo, SpaceRepo,
+    BundleFingerprints, ConfirmationFacts, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED,
+    SpaceChanges, SpaceItemInfo, SpaceRepo,
 };
 pub use put_batch::PutSpaceBatch;
 pub use put_item::PutSpaceItem;

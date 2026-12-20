@@ -50,6 +50,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> ChangeRole<R, V, C> {
                 .await
                 .map_err(refusal_in_spaces)?;
         }
+        let read_state = member.state;
         member.role = role;
         member.custom = custom;
         let mut after = state.clone();
@@ -58,6 +59,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> ChangeRole<R, V, C> {
         self.spaces
             .apply(SpaceChanges {
                 members: vec![member.clone()],
+                members_expected: vec![(target, read_state)],
                 ..SpaceChanges::new(space)
             })
             .await?;
@@ -158,6 +160,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> Offboard<R, V, C> {
         self.spaces
             .apply(SpaceChanges {
                 members: vec![member.clone()],
+                members_expected: vec![(target, MemberState::Revoked)],
                 ..SpaceChanges::new(space)
             })
             .await?;
