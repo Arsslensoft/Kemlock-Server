@@ -110,7 +110,9 @@ jobs:
 
   vet:
     # Every dependency needs a recorded audit (supply-chain/): imported from Mozilla, Google, the
-    # Bytecode Alliance, ISRG and Zcash, or ours, or listed as an exemption to audit over time.
+    # Bytecode Alliance, ISRG and Zcash, or ours, or a trusted publisher of that crate, or listed
+    # as an exemption to audit over time. Trusting the crate's recent publishers lets Dependabot's
+    # updates pass without a new exemption each time, while a release by someone new still fails.
     # --locked fails when imports.lock is out of date: run `cargo vet regenerate imports`.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -123,6 +125,12 @@ jobs:
           # The store is formatted by this version (cargo vet fmt); a newer one may reformat it.
           tool: cargo-vet@0.10.1
       - run: cargo vet --locked
+      - name: Warn before the trusted publishers end
+        run: |
+          first=$(grep -oP '^end = "\K[0-9-]+' supply-chain/audits.toml | sort | head -1)
+          if [ -n "$first" ] && [[ "$first" < "$(date -u -d '+60 days' +%F)" ]]; then
+            echo "::warning title=cargo vet::trusted publishers start ending on $first; run scripts/vet-renew-trust.sh"
+          fi
 
   # The WebAssembly modules the web vault loads, built by the Dockerfile's `wasm` stage, which
   # pins wasm-pack, wasm-opt and the Rust toolchain, so they are what a release holds.
