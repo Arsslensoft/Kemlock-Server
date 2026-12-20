@@ -5,6 +5,7 @@
 use crate::state::{FedEvent, FedState};
 use kemlock_federation::{FedError, FedStore, SessionServer, unix_now};
 use std::future::Future;
+use std::net::IpAddr;
 use std::time::Duration;
 
 /// Frames a peer may send per minute before the session is dropped.
@@ -96,17 +97,43 @@ pub async fn serve_session_within<S: FedStore, D: Duplex>(
     clock: fn() -> u64,
     hello_timeout: Duration,
 ) -> SessionEnd {
+    serve_session_from(state, io, clock, hello_timeout, None).await
+}
+
+/// [`serve_session_within`] for a connection from `source`, when it is known: a source that has
+/// sent [`FAILED_HELLOS_PER_MINUTE`] hellos that failed their checks this minute has its next
+/// hello refused unread, before any signature is checked for it.
+pub async fn serve_session_from<S: FedStore, D: Duplex>(
+    state: &FedState<S>,
+    io: &mut D,
+    clock: fn() -> u64,
+    hello_timeout: Duration,
+    source: Option<IpAddr>,
+) -> SessionEnd {
     let Ok(Some(hello)) = tokio::time::timeout(hello_timeout, io.recv()).await else {
         // Nothing came in time, or the stream ended.
         return SessionEnd::Cut;
     };
+    if let Some(source) = source
+        && state.hello_blocked(source, clock())
+    {
+        return refuse(
+            state,
+            FedError::Refused("too many handshakes from this address that failed"),
+        );
+    }
     let accepted = state
         .replica
         .accept_shared(&state.nonces, &hello, clock())
         .await;
     let (reply, session) = match accepted {
         Ok(accepted) => accepted,
-        Err(error) => return refuse(state, error),
+        Err(error) => {
+            if let Some(source) = source {
+                state.hello_failed(source, clock());
+            }
+            return refuse(state, error);
+        }
     };
     if !io.send(reply).await {
         return SessionEnd::Cut;
@@ -145,6 +172,15 @@ pub async fn serve_session_within<S: FedStore, D: Duplex>(
 /// [`serve_session`] with the system clock.
 pub async fn serve<S: FedStore, D: Duplex>(state: &FedState<S>, io: &mut D) -> SessionEnd {
     serve_session(state, io, unix_now).await
+}
+
+/// [`serve`] for a connection from `source`, when it is known.
+pub async fn serve_from<S: FedStore, D: Duplex>(
+    state: &FedState<S>,
+    io: &mut D,
+    source: Option<IpAddr>,
+) -> SessionEnd {
+    serve_session_from(state, io, unix_now, HELLO_TIMEOUT, source).await
 }
 
 #[cfg(test)]

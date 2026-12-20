@@ -12,15 +12,17 @@
 //! The pairing routes are in [`crate::pair`] and the admin routes `/admin/v1/federation` in
 //! [`crate::admin`].
 
-use crate::session::{Duplex, serve};
+use crate::session::{Duplex, serve_from};
 use crate::state::FedState;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, State};
+use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use kemlock_app::privacy::ClientAddr;
 use kemlock_federation::keyrecs::MAX_RECORD;
 use kemlock_federation::{FedStore, unix_now};
 
@@ -76,14 +78,18 @@ async fn key_record<S: FedStore + 'static>(
 
 async fn session<S: FedStore + 'static>(
     State(state): State<FedState<S>>,
+    parts: Parts,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    // The address the server settled for the request (the peer, or the client behind a trusted
+    // proxy); none where the router is called without the server's layers.
+    let source = parts.extensions.get::<ClientAddr>().map(|addr| addr.0);
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
             let mut io = Socket(socket);
-            let end = serve(&state, &mut io).await;
+            let end = serve_from(&state, &mut io, source).await;
             tracing::debug!(?end, "a federation session ended");
         })
 }

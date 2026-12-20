@@ -397,14 +397,38 @@ impl Initiator {
 #[derive(Debug, Default)]
 pub struct NonceCache {
     seen: HashMap<[u8; 32], u64>,
+    /// Hellos per paired server in the current minute: when it started, and how many.
+    hellos: HashMap<ServerId, (u64, u32)>,
 }
 
 impl NonceCache {
     /// The most nonces held; only authenticated peers add to it.
     pub const CAPACITY: usize = 16_384;
+    /// The most hellos one paired server may send in a minute, counted once the hello's signatures
+    /// have held. A peer opens a session for a visit, and one for each file it fetches from a
+    /// peer's blob store, so an honest one may send a good many; a server that sends more than
+    /// this is not served until the minute is over.
+    pub const HELLOS_PER_MINUTE: u32 = 600;
+    /// The most servers whose hellos are counted; the ones the peers table can hold, and more.
+    const MAX_COUNTED: usize = 4096;
 
     pub fn new() -> NonceCache {
         NonceCache::default()
+    }
+
+    /// Counts a hello from `server`, one whose signatures held, so only that server can use up its
+    /// own count. False when the server has used its hellos for this minute.
+    pub fn admit_hello(&mut self, server: ServerId, now: u64) -> bool {
+        if self.hellos.len() >= Self::MAX_COUNTED && !self.hellos.contains_key(&server) {
+            self.hellos
+                .retain(|_, (started, _)| now < started.saturating_add(60));
+        }
+        let entry = self.hellos.entry(server).or_insert((now, 0));
+        if now >= entry.0.saturating_add(60) {
+            *entry = (now, 0);
+        }
+        entry.1 = entry.1.saturating_add(1);
+        entry.1 <= Self::HELLOS_PER_MINUTE
     }
 
     /// Records a nonce sent at `timestamp`, or fails if it was seen.
@@ -430,16 +454,45 @@ pub struct Accepted {
     pub session: Session,
 }
 
-/// Answers a hello. `keys` holds the identity keys pinned at pairing, so only a paired peer gets
-/// past the descriptor check, and `cache` refuses a replayed hello.
-pub fn respond(
+/// A hello whose sender is known and whose signatures hold, before its nonce is recorded: the
+/// work of [`respond`] that needs no shared state. See [`respond_open`].
+pub struct Opened {
+    hello: Hello,
+    descriptor: SignedDescriptor,
+    suite: Suite,
+    ss_responder: Zeroizing<[u8; 32]>,
+}
+
+impl std::fmt::Debug for Opened {
+    /// Leaves the shared secret out.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Opened")
+            .field("nonce", &self.nonce())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Opened {
+    /// The paired server whose signatures the hello held.
+    pub fn initiator(&self) -> ServerId {
+        self.hello.initiator
+    }
+
+    /// The hello's nonce and timestamp, for the [`NonceCache`].
+    pub fn nonce(&self) -> ([u8; 32], u64) {
+        (self.hello.nonce, self.hello.timestamp)
+    }
+}
+
+/// The first half of [`respond`]: checks the hello and decapsulates the key meant for us, and
+/// touches no shared state, so a caller that shares a [`NonceCache`] needs to hold its lock only for
+/// the one insert between this and [`respond_finish`].
+pub fn respond_open(
     local: &LocalIdentity,
     keys: &dyn KeyDirectory,
-    cache: &mut NonceCache,
     hello: &[u8],
     now: u64,
-    padding: Padding,
-) -> Result<Accepted> {
+) -> Result<Opened> {
     if hello.len() > MAX_MESSAGE {
         return Err(FedError::Malformed("the hello is too large"));
     }
@@ -488,8 +541,29 @@ pub fn respond(
         "the hello names a KEM key we do not hold",
     ))?;
     let ss_responder = crypto::kem_decapsulate(&kem.private, &h.ct_responder)?;
-    cache.insert(h.nonce, h.timestamp, now)?;
+    Ok(Opened {
+        hello: h,
+        descriptor,
+        suite: expected,
+        ss_responder,
+    })
+}
 
+/// The second half of [`respond`], once the hello's nonce has been recorded: the reply and the
+/// responder's end of the session.
+pub fn respond_finish(
+    local: &LocalIdentity,
+    opened: Opened,
+    hello: &[u8],
+    now: u64,
+    padding: Padding,
+) -> Result<Accepted> {
+    let Opened {
+        hello: h,
+        descriptor,
+        suite: expected,
+        ss_responder,
+    } = opened;
     let (ct_ephemeral, ss_ephemeral) = crypto::kem_encapsulate(&h.ephemeral)?;
     let (ct_initiator_kem, ss_initiator) = crypto::kem_encapsulate(&descriptor.descriptor.kem_key)?;
     let session_id: [u8; 16] = crypto::random();
@@ -521,6 +595,22 @@ pub fn respond(
         reply: Signed { body, signature }.encode(),
         session,
     })
+}
+
+/// Answers a hello. `keys` holds the identity keys pinned at pairing, so only a paired peer gets
+/// past the descriptor check, and `cache` refuses a replayed hello.
+pub fn respond(
+    local: &LocalIdentity,
+    keys: &dyn KeyDirectory,
+    cache: &mut NonceCache,
+    hello: &[u8],
+    now: u64,
+    padding: Padding,
+) -> Result<Accepted> {
+    let opened = respond_open(local, keys, hello, now)?;
+    let (nonce, timestamp) = opened.nonce();
+    cache.insert(nonce, timestamp, now)?;
+    respond_finish(local, opened, hello, now, padding)
 }
 
 #[cfg(test)]
@@ -615,6 +705,52 @@ mod tests {
         assert_eq!(
             Initiator::start(&a, &b.descriptor, &b.public, NOW).map(|_| ()),
             Err(FedError::NoCommonSuite)
+        );
+    }
+
+    #[test]
+    fn a_server_may_send_only_so_many_hellos_a_minute() {
+        let p = pair();
+        let mut cache = NonceCache::new();
+        for _ in 0..NonceCache::HELLOS_PER_MINUTE {
+            assert!(cache.admit_hello(p.a.server, NOW));
+        }
+        assert!(
+            !cache.admit_hello(p.a.server, NOW + 1),
+            "the minute is used"
+        );
+        assert!(
+            cache.admit_hello(ServerId::random(), NOW + 1),
+            "another server has its own"
+        );
+        assert!(cache.admit_hello(p.a.server, NOW + 60), "the next minute");
+
+        let (_, hello) = Initiator::start(&p.a, &p.b.descriptor, &p.b.public, NOW).expect("start");
+        let opened = respond_open(&p.b, &p.keys_b, &hello, NOW).expect("open");
+        assert_eq!(opened.initiator(), p.a.server);
+        // A hello that doesn't hold is not one of the server's: nothing says who sent it.
+        let mut forged = hello.clone();
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        assert!(respond_open(&p.b, &p.keys_b, &forged, NOW).is_err());
+    }
+
+    #[test]
+    fn the_halves_of_a_response_are_the_response() {
+        let p = pair();
+        let (init, hello) =
+            Initiator::start(&p.a, &p.b.descriptor, &p.b.public, NOW).expect("start");
+        let opened = respond_open(&p.b, &p.keys_b, &hello, NOW + 1).expect("open");
+        let (nonce, timestamp) = opened.nonce();
+        let mut cache = NonceCache::new();
+        cache.insert(nonce, timestamp, NOW + 1).expect("fresh");
+        let accepted = respond_finish(&p.b, opened, &hello, NOW + 1, Padding::Off).expect("finish");
+        init.finish(&accepted.reply, NOW + 1, Padding::Off)
+            .expect("the initiator takes the reply");
+        // The nonce is recorded once: the same hello is a replay.
+        assert_eq!(
+            cache.insert(nonce, timestamp, NOW + 2),
+            Err(FedError::Replay)
         );
     }
 

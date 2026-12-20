@@ -3,13 +3,14 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use kemlock_api_fed::{
-    DESCRIPTOR_MEDIA_TYPE, Duplex, FedEvent, FedState, SessionEnd, router, serve,
-    serve_session_within,
+    DESCRIPTOR_MEDIA_TYPE, Duplex, FAILED_HELLOS_PER_MINUTE, FedEvent, FedState, HELLO_TIMEOUT,
+    SessionEnd, router, serve, serve_session_from, serve_session_within,
 };
 use kemlock_domain::{ItemId, Owner, UserId};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::testing::{draft, identity};
 use kemlock_federation::{FedError, Replica, SignedDescriptor, Suite, Transport, unix_now};
+use std::net::IpAddr;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tower::ServiceExt as _;
@@ -318,4 +319,90 @@ async fn a_connection_that_never_sends_its_hello_is_let_go() {
     .expect("the session gave up on its own");
     assert_eq!(ended, SessionEnd::Cut);
     drop(client_end);
+}
+
+#[tokio::test]
+async fn an_address_that_sends_failing_hellos_is_refused_unread_and_nobody_else_is() {
+    let a = server(8);
+    let b = server(9);
+    pin_each_other(&a, &b).await;
+    let state = FedState::new(a.clone());
+    let noisy: IpAddr = "198.51.100.7".parse().expect("an address");
+    let quiet: IpAddr = "198.51.100.8".parse().expect("an address");
+
+    // A server's id on a hello says nothing: the hellos that fail are counted against where they
+    // came from, never against the server they name.
+    for _ in 0..FAILED_HELLOS_PER_MINUTE {
+        let (mut server_end, client_end) = ends();
+        client_end
+            .to_server
+            .send(b"not a hello".to_vec())
+            .await
+            .expect("send");
+        let ended = serve_session_from(
+            &state,
+            &mut server_end,
+            unix_now,
+            HELLO_TIMEOUT,
+            Some(noisy),
+        )
+        .await;
+        assert!(matches!(ended, SessionEnd::Refused(_)), "{ended:?}");
+    }
+
+    // Past its share, even a hello that would hold is refused from that address, unread.
+    let (mut server_end, client_end) = ends();
+    let refused = tokio::spawn({
+        let state = state.clone();
+        async move {
+            serve_session_from(
+                &state,
+                &mut server_end,
+                unix_now,
+                HELLO_TIMEOUT,
+                Some(noisy),
+            )
+            .await
+        }
+    });
+    b.connect(
+        a.server_id(),
+        &a.identity().descriptor,
+        client_end,
+        unix_now(),
+    )
+    .await
+    .map(|_| ())
+    .expect_err("refused");
+    assert!(matches!(
+        refused.await.expect("the session task"),
+        SessionEnd::Refused(FedError::Refused(_))
+    ));
+
+    // The paired server itself, from another address, is served.
+    let (mut server_end, client_end) = ends();
+    let served = tokio::spawn({
+        let state = state.clone();
+        async move {
+            serve_session_from(
+                &state,
+                &mut server_end,
+                unix_now,
+                HELLO_TIMEOUT,
+                Some(quiet),
+            )
+            .await
+        }
+    });
+    let channel = b
+        .connect(
+            a.server_id(),
+            &a.identity().descriptor,
+            client_end,
+            unix_now(),
+        )
+        .await
+        .expect("connect");
+    channel.close().await.expect("close");
+    assert_eq!(served.await.expect("the session task"), SessionEnd::Closed);
 }
