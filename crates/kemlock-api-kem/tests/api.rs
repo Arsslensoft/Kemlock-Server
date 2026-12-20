@@ -3098,3 +3098,72 @@ async fn a_signature_under_an_old_key_version_asks_the_device_to_unlock_again() 
     assert_eq!(json["type"], "urn:kemlock:problem:key-version-stale");
     assert_eq!(json["currentKeyVersion"], 2);
 }
+
+/// The body of `opaque/finish` for the login a `password_proof` made.
+fn proved_finish_body(email: &str, proof: &serde_json::Value) -> serde_json::Value {
+    json!({
+        "email": email,
+        "loginState": proof["password"]["loginState"],
+        "finalization": proof["password"]["finalization"],
+        "device": test_device(),
+    })
+}
+
+#[tokio::test]
+async fn a_login_state_that_signed_in_is_no_proof_of_the_password_afterwards() {
+    let (_app, client, session) = signed_in().await;
+    let email = "sam@example.org";
+    let proof = password_proof(&client, email).await;
+
+    let signed = client
+        .post(
+            "/kem/v1/auth/opaque/finish",
+            proved_finish_body(email, &proof),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
+
+    // The same login, replayed where the password is asked again, is refused.
+    let replayed = client
+        .post_authed(
+            "/kem/v1/account/two-factor/recovery-code",
+            &session.access_token,
+            json!({"proof": proof}),
+        )
+        .await;
+    assert_eq!(
+        replayed.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        replayed.json()
+    );
+}
+
+#[tokio::test]
+async fn a_login_state_that_proved_the_password_signs_nobody_in_afterwards() {
+    let (_app, client, session) = signed_in().await;
+    let email = "sam@example.org";
+    let proof = password_proof(&client, email).await;
+
+    let shown = client
+        .post_authed(
+            "/kem/v1/account/two-factor/recovery-code",
+            &session.access_token,
+            json!({"proof": proof}),
+        )
+        .await;
+    assert_eq!(shown.status, StatusCode::OK, "{:?}", shown.json());
+
+    let replayed = client
+        .post(
+            "/kem/v1/auth/opaque/finish",
+            proved_finish_body(email, &proof),
+        )
+        .await;
+    assert_eq!(
+        replayed.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        replayed.json()
+    );
+}

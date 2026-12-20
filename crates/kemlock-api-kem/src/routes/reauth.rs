@@ -51,7 +51,7 @@ where
     )
     .await?;
     // A login state finishes once, whether the password was right or not.
-    match api.used_states.insert(&login_state, api.now()) {
+    match api.spend_state(&login_state, api.now()) {
         Ok(true) => {}
         Ok(false) => {
             attempts::abandon_password_attempt(api, &attempt);

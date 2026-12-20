@@ -259,7 +259,7 @@ where
         if step_up.login_state_user(&login_state)? != caller.actor.user {
             return Err(AdminError::StepUpFailed.into());
         }
-        match env.api.used_states.insert(&login_state, now) {
+        match env.api.spend_state(&login_state, now) {
             Ok(true) => {}
             Ok(false) => return Err(bad("the login state was already used")),
             Err(Full) => return Err(ApiError(Problem::overloaded())),

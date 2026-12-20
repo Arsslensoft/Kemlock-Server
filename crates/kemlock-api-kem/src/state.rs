@@ -287,7 +287,8 @@ pub struct Inner<S, P, K> {
     pub live: Live,
     /// OPAQUE login states that were finished (rightly or wrongly) by a signed-in caller (the
     /// password check before an erase or a change, the admin console's step-up): each is good
-    /// once.
+    /// once, and not at all after a sign-in finished it (nor a sign-in after this), see
+    /// [`Api::spend_state`]. Use `spend_state`, not this set alone.
     pub used_states: TimedSet,
     /// The same for the finishes nobody is signed in for (the password sign-in, a passkey sign-in),
     /// which anyone can start: a set of their own, so a flood of them can't refuse the other.
@@ -346,12 +347,24 @@ impl<S, P, K> Api<S, P, K> {
         state: &[u8],
         now: i64,
     ) -> Result<bool, Full> {
-        self.used_states_open.insert_from(
+        let fresh = self.used_states_open.insert_from(
             crate::ratelimit::ip_key(ip).as_bytes(),
             OPEN_USED_STATES_PER_SOURCE,
             state,
             now,
-        )
+        )?;
+        // A state that a signed-in caller spent as a proof is spent for the sign-in too, and the
+        // other way round (see `spend_state`): one login state is good for one finish. Looked at
+        // after the insert, so two finishes racing across the sets both lose rather than both win.
+        Ok(fresh && !self.used_states.contains(state, now))
+    }
+
+    /// Remembers a login state finished by a signed-in caller, as the proof of the password before
+    /// a sensitive change. `Ok(false)` for a state already spent, here or at a sign-in, and
+    /// `Err(Full)` when the set is full.
+    pub fn spend_state(&self, state: &[u8], now: i64) -> Result<bool, Full> {
+        let fresh = self.used_states.insert(state, now)?;
+        Ok(fresh && !self.used_states_open.contains(state, now))
     }
 }
 
