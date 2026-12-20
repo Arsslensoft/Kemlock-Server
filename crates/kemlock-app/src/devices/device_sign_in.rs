@@ -158,8 +158,8 @@ where
         Ok(tokens)
     }
 
-    /// Whether the request's account may sign in at all: not disabled, and not closed to this way
-    /// in by a space that requires single sign-on. The caller has already shown the approved
+    /// Whether the request's account may sign in at all: not disabled, not closed to this way
+    /// in by a space that requires single sign-on, and not turned away from the web vault. The caller has already shown the approved
     /// request's key, so the answer may say which.
     async fn require_sso_allows(&self, request: &AuthRequest) -> Result<(), AppError> {
         let user = self
@@ -174,7 +174,11 @@ where
         self.sso
             .check(&user, SignInMethod::PhoneApproval)
             .await
-            .map_err(AppError::from)
+            .map_err(AppError::from)?;
+        // A browser the web vault's switch refuses gets no session from an approval either.
+        self.sessions
+            .ensure_web_vault(&self.users, user.id, request.device_kind)
+            .await
     }
 
     /// The request, if it is approved, unexpired and belongs to this key.

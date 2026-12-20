@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{
     AccessClaims, DeviceRepo, Event, EventLog, RefreshToken, StoreError, TokenRepo, TokenSigner,
-    TwoFactorRepo,
+    TwoFactorRepo, UserRepo,
 };
 use kemlock_domain::{Device, DeviceId, DeviceKind, User, UserId};
 use time::OffsetDateTime;
@@ -76,6 +76,26 @@ pub struct Sessions<D, T, K, E, V, F> {
 impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: TwoFactorRepo>
     Sessions<D, T, K, E, V, F>
 {
+    /// Refuses the sign-in of a web vault (`kind` is `KemlockWeb`) when the server or the account
+    /// has turned the web vault off. Every way of signing in asks it before it registers a
+    /// device: the password, a passkey, an approval from another device and single sign-on alike,
+    /// or the account's switch would stop only the password.
+    pub async fn ensure_web_vault<U: UserRepo>(
+        &self,
+        users: &U,
+        user: UserId,
+        kind: DeviceKind,
+    ) -> Result<(), AppError> {
+        if kind != DeviceKind::KemlockWeb {
+            return Ok(());
+        }
+        let resilience = users.resilience(user).await?;
+        if !self.config.allow_web_vault || !resilience.allow_web_vault {
+            return Err(AppError::WebVaultDisabled);
+        }
+        Ok(())
+    }
+
     /// Registers a new device or updates a known one. A device id that belongs to another
     /// account is refused. A changed DPoP key ends the device's old refresh tokens.
     pub async fn register_device(

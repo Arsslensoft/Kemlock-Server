@@ -11,10 +11,10 @@ use kemlock_app::passkeys::{
     ChallengeKind, FinishRegistration, KeyList, ManagePasskeys, PasskeySignIn, PasskeyVerifyInput,
     SecurityKeyError, SecurityKeyInfo, SecurityKeyStep, SecurityKeys,
 };
-use kemlock_app::ports::{SecretSeal, TwoFactorMethod};
+use kemlock_app::ports::{SecretSeal, TwoFactorMethod, UserRepo};
 use kemlock_app::sso::{RequireSso, SpaceMembership, SpaceRole, SsoError};
-use kemlock_app::{SignedIn, TokenPair};
-use kemlock_domain::{Passkey, PrfWrap, SpaceId, UserId};
+use kemlock_app::{DeviceInfo, SignedIn, TokenPair};
+use kemlock_domain::{DeviceKind, Passkey, PrfWrap, SpaceId, UserId, UserResilience};
 use passkey_fakes::*;
 use serde_json::json;
 use sso_fakes::FakeMembership;
@@ -204,6 +204,18 @@ impl Fx {
         credential: &[u8],
         counter: u32,
     ) -> Result<kemlock_app::passkeys::PasskeySignedIn, SsoError> {
+        self.passkey_sign_in_on(user, credential, counter, device("Pixel"))
+            .await
+    }
+
+    /// [`Fx::passkey_sign_in`] from `device`.
+    async fn passkey_sign_in_on(
+        &self,
+        user: UserId,
+        credential: &[u8],
+        counter: u32,
+        device: DeviceInfo,
+    ) -> Result<kemlock_app::passkeys::PasskeySignedIn, SsoError> {
         let started = self.sign_in().options(JKT).expect("options");
         let response = assertion_answer(
             &started.options,
@@ -216,7 +228,7 @@ impl Fx {
             .verify(PasskeyVerifyInput {
                 challenge: started.challenge,
                 response,
-                device: device("Pixel"),
+                device,
                 jkt: JKT.to_owned(),
             })
             .await
@@ -872,6 +884,50 @@ async fn a_disabled_account_is_refused_after_the_passkey_checks_out() {
     fx.passkey_sign_in(user, b"cred", 3)
         .await
         .expect("an enabled account signs in");
+}
+
+#[tokio::test]
+async fn a_passkey_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
+    let web = || DeviceInfo {
+        id: None,
+        name: "Browser".to_owned(),
+        kind: DeviceKind::KemlockWeb,
+    };
+    let fx = Fx::new();
+    let user = fx.user(EMAIL).await;
+    fx.register_passkey(user, "Laptop", b"cred").await;
+
+    // The account turned the web vault off: the browser is refused, a phone is not.
+    let off = UserResilience {
+        allow_web_vault: false,
+        ..UserResilience::default()
+    };
+    fx.world
+        .store
+        .set_resilience(user, off)
+        .await
+        .expect("the setting is stored");
+    assert_eq!(
+        fx.passkey_sign_in_on(user, b"cred", 1, web())
+            .await
+            .expect_err("refused"),
+        SsoError::App(AppError::WebVaultDisabled)
+    );
+    assert!(fx.world.store.devices_of(user).is_empty());
+    assert!(fx.world.store.refresh_tokens().is_empty());
+    fx.passkey_sign_in(user, b"cred", 2)
+        .await
+        .expect("a phone still signs in");
+
+    // The account allows it again: the browser signs in.
+    fx.world
+        .store
+        .set_resilience(user, UserResilience::default())
+        .await
+        .expect("the setting is stored");
+    fx.passkey_sign_in_on(user, b"cred", 3, web())
+        .await
+        .expect("a browser signs in where the web vault is on");
 }
 
 // ---------------------------------------------------------------------------------------------
