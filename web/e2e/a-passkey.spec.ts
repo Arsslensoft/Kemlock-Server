@@ -97,6 +97,9 @@ test('a passkey is made, confirms an admin change and signs in with no master pa
   await chooseFromAccountMenu(page, 'Security');
   await expect(page.getByTestId('passkey')).toHaveCount(1);
   await page.getByRole('button', { name: /^Remove / }).click();
+  // Removing it asks a fresh proof: a current code of the authenticator app does
+  await page.getByLabel('The code from the email').fill(await nextCode());
+  await page.getByRole('button', { name: 'Remove the passkey' }).click();
   await expect(page.getByTestId('passkey')).toHaveCount(0);
   expect(problems).toEqual([]);
 });

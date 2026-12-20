@@ -43,6 +43,8 @@ test('first-run setup, from the setup code to a ready server', async ({ page }) 
   await expectAccessible(page);
   const { code, step } = await freshCode(secret);
   await page.getByLabel('Code from the app').fill(code);
+  // Turning on a second step asks a fresh proof: the master password, typed again
+  await page.getByLabel('Your master password').fill(ADMIN.password);
   await page.getByRole('button', { name: 'Turn on and continue' }).click();
   saveState({ totpSecret: secret, totpStep: step });
 
