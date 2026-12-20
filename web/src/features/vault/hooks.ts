@@ -5,7 +5,7 @@ import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { floorStore, spaceDeps } from '@/features/spaces/deps';
 import { writableCollectionsKey } from '@/features/spaces/refresh';
-import { isOpenedUnsigned } from '@/features/spaces/boxes';
+import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
@@ -50,6 +50,10 @@ const deps: VaultDeps = {
   ensureSpaceKeys: spaceKeys.ensure,
   isUnsignedKey: (spaceId, collectionId) =>
     spaceKeys.isUnsignedKey(spaceId, collectionId) || isOpenedUnsigned(spaceId, collectionId),
+  readOnlyKey: (spaceId, collectionId) => {
+    const reason = openedReadOnlyReason(spaceId, collectionId);
+    return reason === 'untrusted' || reason === 'former' ? reason : undefined;
+  },
   writes: writeChecker,
   // What a member taken out of a space could still sign, and what opens under a marked key, is held
   // to the last manifest this browser accepted.

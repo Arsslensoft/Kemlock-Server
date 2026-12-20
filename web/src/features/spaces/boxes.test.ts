@@ -11,8 +11,11 @@ import {
   type BoxKey,
   type BoxRefusal,
   KeyBoxRefused,
+  type ReadOnlyNote,
   WrongAccount,
+  clearOpenedUnsigned,
   openKeyBox,
+  openedReadOnlyReason,
   openUnchainedKeys,
   signedInAccount,
 } from './boxes';
@@ -42,6 +45,8 @@ interface Options {
   /** Whether I confirmed Lee; a roster the server lists with nobody vouching for Lee when false. */
   confirmed?: boolean;
   grants?: GrantDto[];
+  /** Whether a person compared Lee's fingerprint in this browser (a pin). */
+  pinned?: boolean;
 }
 
 /** I am the owner; Lee is a member I confirmed, who sealed the keys served to me. */
@@ -60,6 +65,7 @@ async function setup(options: Options = {}) {
   const api = fakeSpacesApi();
   api.members.mockResolvedValue(roster);
   const deps: SpaceDeps = { api, crypto, pins: memoryPinStore(), boxes };
+  if (options.pinned) await deps.pins?.save(ME, LEE, await fingerprintTextOf(lee));
   const ctx: BoxContext = {
     deps,
     spaceId: SPACE,
@@ -75,11 +81,11 @@ function signedBy(
   sealer: MemberViewDto,
   key: BoxKey,
   version: number,
-  over: { box?: Uint8Array; signedVersion?: number } = {},
+  over: { box?: Uint8Array; signedVersion?: number; bundle?: Uint8Array } = {},
 ): { sealed: string; sealedBy: SealedByDto } {
   const box = over.box ?? BOX;
   const signature = fakeBoxSignature({
-    sealerBundle: decodeB64(sealer.publicBundle),
+    sealerBundle: over.bundle ?? decodeB64(sealer.publicBundle),
     spaceId: SPACE,
     ...(key === 'space' ? {} : { collectionId: key.collection }),
     keyVersion: version,
@@ -108,14 +114,16 @@ async function refusal(promise: Promise<unknown>): Promise<BoxRefusal> {
 const finance: BoxKey = { collection: FINANCE };
 
 describe('a signed key box', () => {
-  it('opens when a member I confirmed signed it, and was allowed to seal it', async () => {
+  it('opens when a member I confirmed signed it, and was allowed to seal it, to read only', async () => {
     const { ctx, crypto, lee } = await setup();
     const box = signedBy(lee, finance, 1);
     await expect(openKeyBox(ctx, { key: finance, version: 1, ...box })).resolves.toEqual({
       legacy: false,
     });
     expect(crypto.calls).toContain(`verifyKeyBox:${FINANCE}`);
-    expect(crypto.calls).toContain(`openCollection:${FINANCE}`);
+    // Nobody compared Lee's fingerprint here: nothing is written under the key.
+    expect(crypto.calls).toContain(`openCollection:${FINANCE}:unsigned`);
+    expect(crypto.calls).not.toContain(`openCollection:${FINANCE}`);
   });
 
   it('opens a key I sealed myself, against the keys this browser holds', async () => {
@@ -302,8 +310,8 @@ describe('keys opened from an unsigned box', () => {
     expect(crypto.calls).toContain(`openCollection:${FINANCE}:unsigned`);
   });
 
-  it('are not marked read-only when a signed box carried them', async () => {
-    const { ctx, crypto, lee } = await setup();
+  it('are not marked read-only when a signed box of a member pinned here carried them', async () => {
+    const { ctx, crypto, lee } = await setup({ pinned: true });
     await openKeyBox(ctx, { key: finance, version: 1, ...signedBy(lee, finance, 1) });
     expect(crypto.calls).toContain(`openCollection:${FINANCE}`);
     expect(crypto.calls).not.toContain(`openCollection:${FINANCE}:unsigned`);
@@ -312,7 +320,7 @@ describe('keys opened from an unsigned box', () => {
 
 describe('the keys of a space with no chain', () => {
   it('processes signed boxes before unsigned boxes and refuses unseen unsigned boxes alongside signed ones', async () => {
-    const { ctx, lee, crypto, boxes } = await setup();
+    const { ctx, lee, crypto, boxes } = await setup({ pinned: true });
     const signed = signedBy(lee, { collection: INFRA }, 1);
     const spaceKey = encodeB64(utf8('space-box'));
     // A fresh browser receiving both a signed box and an attacker-injected unsigned box refuses the
@@ -367,7 +375,7 @@ describe('the keys of a space with no chain', () => {
   });
 
   it('is not opened when the server forges a collection key box and seals it to me', async () => {
-    const { deps, api, crypto, lee } = await setup();
+    const { deps, api, crypto, lee } = await setup({ pinned: true });
     const signedSpace = signedBy(lee, 'space', 1);
     const real = signedBy(lee, { collection: INFRA }, 1);
     // The server made this key itself; it can't sign as Lee, so it signs with whatever it has.
@@ -491,5 +499,118 @@ describe('a sealer nobody here has compared', () => {
 
     await deps.pins?.save(ME, THEO, await fingerprintTextOf(theo));
     await expect(openKeyBox(traced, box)).resolves.toEqual({ legacy: false });
+  });
+});
+
+describe('who may write under the keys of a space with no chain', () => {
+  const kind = (reason: string) => `openCollection:${FINANCE}${reason}`;
+  const sha256 = async (bytes: Uint8Array) =>
+    encodeB64(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes as BufferSource)));
+
+  it('is a key I sealed, or one a member pinned here sealed, and nobody else', async () => {
+    const mine = await setup();
+    await openKeyBox(mine.ctx, { key: finance, version: 1, ...signedBy(mine.me, finance, 1) });
+    expect(mine.crypto.calls).toContain(kind(''));
+    expect((await mine.boxes.load(ME, SPACE, `collection:${FINANCE}`, 1))?.writable).toBe(true);
+
+    const pinned = await setup({ pinned: true });
+    await openKeyBox(pinned.ctx, { key: finance, version: 1, ...signedBy(pinned.lee, finance, 1) });
+    expect(pinned.crypto.calls).toContain(kind(''));
+    expect((await pinned.boxes.load(ME, SPACE, `collection:${FINANCE}`, 1))?.writable).toBe(true);
+  });
+
+  it('is not a key an admin the server lists sealed, though my confirmation of them verifies', async () => {
+    const { ctx, crypto, boxes, lee } = await setup({ role: 'admin' });
+    clearOpenedUnsigned();
+    const told: string[] = [];
+    await expect(
+      openKeyBox(
+        ctx,
+        { key: finance, version: 1, ...signedBy(lee, finance, 1) },
+        { onReadOnly: (note) => told.push(`${note.reason}:${note.member?.user}`) },
+      ),
+    ).resolves.toEqual({ legacy: false });
+    // It opens, to read, and nothing is sealed or written under it; the page is told whom to compare,
+    // and the key is read-only for that reason, not as one nobody signed.
+    expect(crypto.calls).toContain(kind(':unsigned'));
+    expect(crypto.calls).not.toContain(kind(''));
+    expect(told).toEqual([`untrusted:${LEE}`]);
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('untrusted');
+    expect(await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1)).toEqual({
+      hash: await sha256(BOX),
+      signed: true,
+      writable: false,
+    });
+  });
+
+  it('becomes a key to write under once the sealer is pinned, the same box opened again', async () => {
+    const { ctx, deps, crypto, boxes, lee } = await setup();
+    const box = { key: finance, version: 1, ...signedBy(lee, finance, 1) };
+    await openKeyBox(ctx, box);
+    expect(crypto.calls).toContain(kind(':unsigned'));
+
+    await deps.pins?.save(ME, LEE, await fingerprintTextOf(lee));
+    crypto.calls.length = 0;
+    await openKeyBox(ctx, box);
+    expect(crypto.calls).toContain(kind(''));
+    expect((await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1))?.writable).toBe(true);
+  });
+
+  it('is asked again for a box kept before this was asked, and read only when it can not be shown', async () => {
+    const { ctx, deps, crypto, boxes, lee, roster } = await setup();
+    const box = { key: finance, version: 1, ...signedBy(lee, finance, 1) };
+    await boxes.save(ME, SPACE, `collection:${FINANCE}`, 1, { hash: await sha256(BOX), signed: true });
+
+    // The sealer is not pinned: the kept box still opens, to read only, and the record is as it was.
+    await openKeyBox(ctx, box);
+    expect(crypto.calls).toContain(kind(':unsigned'));
+    expect(await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1)).toEqual({
+      hash: await sha256(BOX),
+      signed: true,
+    });
+
+    // A sealer who is gone can't be shown either way: read only, never refused, and the reason is
+    // told: the key was sealed by a former member.
+    clearOpenedUnsigned();
+    roster.splice(roster.indexOf(lee), 1);
+    crypto.calls.length = 0;
+    const notes: ReadOnlyNote[] = [];
+    await expect(
+      openKeyBox(ctx, box, { onReadOnly: (note) => notes.push(note) }),
+    ).resolves.toEqual({ legacy: false });
+    expect(crypto.calls).toContain(kind(':unsigned'));
+    expect(notes).toEqual([{ reason: 'former' }]);
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('former');
+
+    // Pinned and listed, the same kept box is one to write under.
+    roster.push(lee);
+    await deps.pins?.save(ME, LEE, await fingerprintTextOf(lee));
+    crypto.calls.length = 0;
+    await openKeyBox(ctx, box);
+    expect(crypto.calls).toContain(kind(''));
+    expect((await boxes.load(ME, SPACE, `collection:${FINANCE}`, 1))?.writable).toBe(true);
+  });
+});
+
+describe('a box sealed under a key version its sealer has since replaced', () => {
+  const kind = (reason: string) => `openCollection:${FINANCE}${reason}`;
+
+  it('is writable once the sealer is pinned: the pin of their current bundle stands for their history', async () => {
+    const { ctx, deps, crypto, lee } = await setup();
+    // The bundle this browser saw vouched for Lee at version 0, which the history serves.
+    const earlier = utf8('lee-bundle-at-version-0');
+    deps.pastBundle = async () => earlier;
+    const box = {
+      key: finance,
+      version: 1,
+      ...signedBy(lee, finance, 1, { signedVersion: 0, bundle: earlier }),
+    };
+    await openKeyBox(ctx, box);
+    expect(crypto.calls).toContain(kind(':unsigned'));
+
+    await deps.pins?.save(ME, LEE, await fingerprintTextOf(lee));
+    crypto.calls.length = 0;
+    await openKeyBox(ctx, box);
+    expect(crypto.calls).toContain(kind(''));
   });
 });

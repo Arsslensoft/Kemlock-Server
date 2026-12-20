@@ -204,4 +204,20 @@ describe('items of a space', () => {
     );
     expect(items[0]).toMatchObject({ id: made.id, unsignedKey: true });
   });
+
+  it('flags items under a signed key held read-only apart from the ones under an unsigned key', async () => {
+    const { store, deps } = setup();
+    const made = await saveItem(deps, store, {
+      kind: 'login',
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      fields: { name: 'Shared Secret' },
+    });
+    const items = await syncVault(
+      { ...deps, readOnlyKey: (space, col) => (space === SPACE && col === COLLECTION ? 'former' : undefined) },
+      new VaultStore(),
+    );
+    expect(items[0]).toMatchObject({ id: made.id, readOnlyKey: 'former' });
+    expect(items[0]?.unsignedKey).toBeUndefined();
+  });
 });

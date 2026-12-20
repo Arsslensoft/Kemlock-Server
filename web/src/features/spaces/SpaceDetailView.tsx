@@ -380,8 +380,17 @@ function CompareNotice({
   const name = memberLabel(detail.members, target.user);
   return (
     <Notice tone="warn">
-      <b>{t('space.keys.compare.title')}</b>
-      <p>{t('space.keys.compare.body', { name })}</p>
+      {detail.readable ? (
+        <>
+          <b>{t('space.keys.compare.readOnly.title', { name })}</b>
+          <p>{t('space.keys.compare.readOnly.body', { name })}</p>
+        </>
+      ) : (
+        <>
+          <b>{t('space.keys.compare.title')}</b>
+          <p>{t('space.keys.compare.body', { name })}</p>
+        </>
+      )}
       {onCompare ? (
         <div className="actions">
           <Button
@@ -525,6 +534,12 @@ export function SpaceDetailView({
         <Notice tone="warn">
           <b>{t('space.keys.legacy.title')}</b>
           <p>{t('space.keys.legacy.body')}</p>
+        </Notice>
+      ) : null}
+      {detail.formerSealer ? (
+        <Notice tone="warn">
+          <b>{t('space.keys.former.title')}</b>
+          <p>{t('space.keys.former.body')}</p>
         </Notice>
       ) : null}
       {detail.unsignedPending ? (

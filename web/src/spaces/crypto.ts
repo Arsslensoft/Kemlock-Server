@@ -84,8 +84,10 @@ export interface SpaceCrypto extends SharingCrypto {
     collectionName: string;
   }): Promise<NewSpaceKeys>;
   /**
-   * Opens the space key sealed to me and keeps it in the worker for `spaceId`. `unsigned` is for a
-   * box that carried no signature: the key is then read-only (nothing is sealed or written under it).
+   * Opens the space key sealed to me and keeps it in the worker for `spaceId`. `unsigned` makes the key
+   * read-only (nothing is sealed or written under it): for a box that carried no signature, and for
+   * one whose sealer is neither this account nor a member a person compared here. The page keeps which
+   * of those it was (`ReadOnlyReason`, features/spaces/boxes.ts), for what it tells the person.
    */
   openSpace(input: { spaceId: string; keyVersion: number; sealed: Uint8Array; unsigned?: boolean }): Promise<void>;
   /** Opens a collection key sealed to me and keeps it for sealing to others. */

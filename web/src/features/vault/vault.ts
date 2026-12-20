@@ -47,6 +47,13 @@ export interface VaultItem {
    * verified against a member's signature or chain): the UI warns the person not to trust it.
    */
   unsignedKey?: boolean;
+  /**
+   * Set when the item opened under a key whose box a member signed, but that this browser holds
+   * read-only: `untrusted` until a person compares the member who sealed it, `former` when that
+   * member has left the space. Different from `unsignedKey`: the key is signed, only not trusted
+   * for writing.
+   */
+  readOnlyKey?: 'untrusted' | 'former';
   /** Sizes of what the server holds, for the "What the server holds" card. */
   sizes: { ciphertext: number; itemKey: number };
 }
@@ -127,6 +134,8 @@ export interface VaultDeps {
    * the item can be flagged in the UI as opened under an unverified key.
    */
   isUnsignedKey?: (spaceId: string, collectionId?: string) => boolean;
+  /** Why a signed key of the space is read-only here, when it is (`untrusted` or `former`). */
+  readOnlyKey?: (spaceId: string, collectionId?: string) => 'untrusted' | 'former' | undefined;
   /**
    * Told of every item the server serves in a sync, as the vault takes it in: `opened` says
    * whether its envelope opened. The manifest keeper (src/manifest) is what listens. It must
@@ -411,6 +420,9 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   if (item && space !== null && item.opened && deps.isUnsignedKey?.(space, dto.collectionId ?? undefined)) {
     item.unsignedKey = true;
   }
+  const readOnlyKey =
+    space !== null && item?.opened ? deps.readOnlyKey?.(space, dto.collectionId ?? undefined) : undefined;
+  if (item && readOnlyKey) item.readOnlyKey = readOnlyKey;
   deps.served?.(dto, item?.opened === true, verdict);
   if (item) {
     store.items.set(item.id, item);

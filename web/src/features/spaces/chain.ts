@@ -198,7 +198,7 @@ export async function openChainedKey(
     sealed: decodeB64(sealed),
     ...(list ? { list } : {}),
   });
-  markOpenedKey(spaceId, key, false);
+  markOpenedKey(spaceId, key, null);
 }
 
 /**

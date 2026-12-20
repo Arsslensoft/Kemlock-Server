@@ -194,6 +194,14 @@ export function ItemListView({
                               <span className="tag warn">{t('item.unsignedKey.tag')}</span>
                             </>
                           ) : null}
+                          {item.readOnlyKey ? (
+                            <>
+                              {' '}
+                              <span className="tag">
+                                {t(item.readOnlyKey === 'former' ? 'item.formerKey.tag' : 'item.untrustedKey.tag')}
+                              </span>
+                            </>
+                          ) : null}
                         </td>
                         <td className="details">
                           <DetailsCell item={item} facts={facts} />

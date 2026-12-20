@@ -472,6 +472,19 @@ describe('an item opened under an unsigned key', () => {
   });
 });
 
+describe('an item opened under a signed key held read-only', () => {
+  it('says what puts it right, not that the key is unsigned', () => {
+    show(make('login', github, { readOnlyKey: 'untrusted' }));
+    expect(screen.getByText('Read only until you compare the member who sealed its key')).toBeInTheDocument();
+    expect(screen.queryByText('Opened with an unsigned key')).not.toBeInTheDocument();
+  });
+
+  it('says a former member sealed the key, and an admin re-seals it', () => {
+    show(make('login', github, { readOnlyKey: 'former' }));
+    expect(screen.getByText('Its key was sealed by a former member')).toBeInTheDocument();
+  });
+});
+
 describe('a login of a space with a change-password request', () => {
   const SPACE = '00000000-0000-4000-8000-0000000000bb';
   const COLLECTION = '00000000-0000-4000-8000-0000000000cc';
