@@ -94,6 +94,50 @@ describe('registerSecurityKey', () => {
     expect(create).toHaveBeenCalledWith({ challenge: 'AAAA' });
     expect(keys.confirm).toHaveBeenCalledWith('Key', { id: 'k' });
   });
+
+  it('sends the fresh proof, made after the key was touched when it is given as a maker', async () => {
+    const order: string[] = [];
+    const keys = {
+      creationOptions: vi.fn(async () => ({ challenge: 'AAAA' })),
+      confirm: vi.fn(async () => ({ enabled: true, keys: [] })),
+    };
+    const create = vi.fn(async () => {
+      order.push('touch');
+      return { id: 'k' };
+    });
+    const proof = vi.fn(async () => {
+      order.push('proof');
+      return { password: { loginState: 'ls', finalization: 'fin' } };
+    });
+    await registerSecurityKey({ keys, create }, 'Key', proof);
+    expect(order).toEqual(['touch', 'proof']);
+    expect(keys.confirm).toHaveBeenCalledWith('Key', { id: 'k' }, { password: { loginState: 'ls', finalization: 'fin' } });
+    await registerSecurityKey({ keys, create }, 'Key', '731904');
+    expect(keys.confirm).toHaveBeenLastCalledWith('Key', { id: 'k' }, '731904');
+  });
+});
+
+describe('a passkey stored on a proof made when it is stored', () => {
+  it('makes the proof after the authenticator was touched', async () => {
+    const order: string[] = [];
+    const d = deps();
+    d.create.mockImplementationOnce(async () => {
+      order.push('touch');
+      return { credential: { id: 'c' }, credentialId: new Uint8Array([9]) };
+    });
+    const proof = vi.fn(async () => {
+      order.push('proof');
+      return { password: { loginState: 'ls', finalization: 'fin' } };
+    });
+    await registerPasskey(d, 'Key', proof);
+    expect(order).toEqual(['touch', 'proof']);
+    expect(d.passkeys.register).toHaveBeenCalledWith(
+      'Key',
+      { id: 'c' },
+      undefined,
+      { password: { loginState: 'ls', finalization: 'fin' } },
+    );
+  });
 });
 
 describe('proveWithKey', () => {

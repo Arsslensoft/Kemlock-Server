@@ -35,17 +35,25 @@ export function createPasskeysApi(http: Http) {
       http
         .request<{ options: Record<string, unknown> }>({ method: 'POST', path: `${base}/options` })
         .then((r) => r.options),
-    /** With a second step on, `proof` is the fresh proof that adding a passkey takes. */
+    /** `proof` is the fresh proof that adding a passkey takes: the server refuses it without one. */
     register: (name: string, credential: Record<string, unknown>, prf?: PrfWrapDto, proof?: Proof) =>
       http.request<PasskeyDto>({
         method: 'POST',
         path: base,
         body: { name, credential, ...(prf ? { prf } : {}), ...(proof === undefined ? {} : { proof }) },
       }),
-    /** Stores the PRF wrap for a passkey made without one. */
-    putPrf: (id: string, prf: PrfWrapDto) =>
-      http.send({ method: 'PUT', path: `${base}/${id}/prf`, body: prf }),
-    remove: (id: string) => http.send({ method: 'DELETE', path: `${base}/${id}` }),
+    /**
+     * Stores the PRF wrap for a passkey made without one. Replacing a wrap the passkey has takes a
+     * fresh `proof`, since the old one would stop opening the vault; a first wrap takes none.
+     */
+    putPrf: (id: string, prf: PrfWrapDto, proof?: Proof) =>
+      http.send({
+        method: 'PUT',
+        path: `${base}/${id}/prf`,
+        body: proof === undefined ? prf : { ...prf, proof },
+      }),
+    /** Removing a passkey always takes a fresh proof: the server refuses a request without one. */
+    remove: (id: string, proof: Proof) => http.send({ method: 'DELETE', path: `${base}/${id}`, body: { proof } }),
   };
 }
 
@@ -120,8 +128,13 @@ export function createSecurityKeyApi(http: Pick<Api, 'request'>) {
   return {
     creationOptions: () =>
       http.request<{ options: Record<string, unknown> }>({ method: 'POST', path }).then((r) => r.options),
-    confirm: (name: string, credential: Record<string, unknown>) =>
-      http.request<SecurityKeysDto>({ method: 'POST', path: `${path}/confirm`, body: { name, credential } }),
+    /** `proof` is the fresh proof adding a security key takes (the server refuses it without one). */
+    confirm: (name: string, credential: Record<string, unknown>, proof?: Proof) =>
+      http.request<SecurityKeysDto>({
+        method: 'POST',
+        path: `${path}/confirm`,
+        body: proof === undefined ? { name, credential } : { name, credential, proof },
+      }),
   };
 }
 
