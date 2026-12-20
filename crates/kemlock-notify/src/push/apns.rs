@@ -388,7 +388,7 @@ impl ApnsSender {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                tracing::warn!(%error, "couldn't reach Apple's push service");
+                tracing::warn!(error = %super::failure_text(error), "couldn't reach Apple's push service");
                 return Delivery::Failed;
             }
         };

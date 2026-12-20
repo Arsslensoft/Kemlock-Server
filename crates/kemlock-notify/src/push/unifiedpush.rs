@@ -337,7 +337,7 @@ impl UnifiedPushSender {
         let http = match tweak(http).no_proxy().build() {
             Ok(http) => http,
             Err(error) => {
-                tracing::warn!(%error, "couldn't set up a UnifiedPush send");
+                tracing::warn!(error = %super::failure_text(error), "couldn't set up a UnifiedPush send");
                 return Delivery::Failed;
             }
         };
@@ -356,7 +356,7 @@ impl UnifiedPushSender {
                 Delivery::Failed
             }
             Err(error) => {
-                tracing::warn!(%error, "couldn't reach a UnifiedPush endpoint");
+                tracing::warn!(error = %super::failure_text(error), "couldn't reach a UnifiedPush endpoint");
                 Delivery::Failed
             }
         }

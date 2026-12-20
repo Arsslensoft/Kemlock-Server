@@ -196,6 +196,35 @@ async fn an_unreachable_relay_is_a_transport_error() {
     ));
 }
 
+#[tokio::test]
+async fn a_transport_error_leaves_the_url_out() {
+    let address = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds");
+        listener.local_addr().expect("address")
+    };
+    // The installation id is part of the URL of this request, and so is a secret topic below.
+    let client = RelayClient::new(&format!("http://{address}")).expect("client");
+    let Err(RelayError::Transport(text)) = client.delete_installation(&good()).await else {
+        panic!("an unreachable relay is a transport error");
+    };
+    assert!(!text.contains("inst-1"), "{text}");
+    assert!(!text.contains(&address.to_string()), "{text}");
+
+    let error = reqwest::Client::new()
+        .post(format!("http://{address}/topic-secret"))
+        .send()
+        .await
+        .expect_err("nothing listens");
+    assert!(error.to_string().contains("topic-secret"));
+    let text = failure_text(error);
+    assert!(!text.contains("topic-secret"), "{text}");
+    // It says why the request failed, not only that sending did.
+    assert!(text.starts_with("error sending request"), "{text}");
+    assert!(text.contains(": "), "{text}");
+}
+
 #[test]
 fn the_key_only_travels_over_https_or_loopback() {
     assert!(RelayClient::new("https://push.example.com").is_ok());

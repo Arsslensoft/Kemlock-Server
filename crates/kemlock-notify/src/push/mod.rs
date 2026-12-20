@@ -31,6 +31,25 @@ use kemlock_app::push::{PURPOSE_PUSH_INSTALLATION_KEY, PushInstallation, PushKin
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+/// What a failed request says, for an error or a log line, without its URL. The URL of a push
+/// request carries a credential: a UnifiedPush endpoint's secret topic, an APNs device token, the
+/// relay installation's id. `reqwest` puts it in the text of its errors, so the text is taken from
+/// the error with the URL removed. The text is the whole chain of causes, which says why a request
+/// failed (a refused connection, a name that doesn't resolve, a certificate that doesn't match):
+/// the top error alone only says that sending failed. No cause of a failed request carries the URL,
+/// only what the connection itself reports.
+pub(crate) fn failure_text(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(next) = cause {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        cause = next.source();
+    }
+    text
+}
+
 /// Where Kemlock runs the relay unless `KEMLOCK_PUSH_RELAY_URL` says otherwise.
 pub const DEFAULT_RELAY_URL: &str = "https://push.kemlock.app";
 
@@ -149,7 +168,7 @@ impl RelayClient {
             // A redirect would carry the credentials somewhere the operator never chose.
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|e| RelayError::Transport(e.to_string()))?;
+            .map_err(|e| RelayError::Transport(failure_text(e)))?;
         Ok(RelayClient {
             http,
             base: std::sync::Arc::new(std::sync::RwLock::new(base)),
@@ -208,14 +227,14 @@ impl RelayClient {
             .json(&serde_json::json!({}))
             .send()
             .await
-            .map_err(|e| RelayError::Transport(e.to_string()))?;
+            .map_err(|e| RelayError::Transport(failure_text(e)))?;
         if !response.status().is_success() {
             return Err(Self::failure(&response));
         }
         let registered: Registered = response
             .json()
             .await
-            .map_err(|e| RelayError::Transport(e.to_string()))?;
+            .map_err(|e| RelayError::Transport(failure_text(e)))?;
         Ok(Installation {
             id: registered.installation_id,
             key: Zeroizing::new(registered.installation_key),
@@ -248,14 +267,14 @@ impl RelayClient {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| RelayError::Transport(e.to_string()))?;
+                .map_err(|e| RelayError::Transport(failure_text(e)))?;
             if !response.status().is_success() {
                 return Err(Self::failure(&response));
             }
             let sent: SendResponse = response
                 .json()
                 .await
-                .map_err(|e| RelayError::Transport(e.to_string()))?;
+                .map_err(|e| RelayError::Transport(failure_text(e)))?;
             outcome.accepted += sent.accepted;
             outcome.rejected.extend(sent.rejected);
         }
@@ -271,7 +290,7 @@ impl RelayClient {
             .basic_auth(&installation.id, Some(installation.key.as_str()))
             .send()
             .await
-            .map_err(|e| RelayError::Transport(e.to_string()))?;
+            .map_err(|e| RelayError::Transport(failure_text(e)))?;
         match response.status().as_u16() {
             200..=299 | 404 => Ok(()),
             _ => Err(Self::failure(&response)),
