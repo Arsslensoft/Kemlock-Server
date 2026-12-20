@@ -573,6 +573,33 @@ impl VaultRepo for MemoryStore {
         Ok(out)
     }
 
+    async fn delete_home_records(&self, vault: Owner, indexes: &[u64]) -> Result<(), StoreError> {
+        let mut st = self.lock();
+        st.home_records
+            .retain(|r| r.record.vault != vault || !indexes.contains(&r.record.index));
+        Ok(())
+    }
+
+    async fn home_record_count(&self, vault: Owner) -> Result<u64, StoreError> {
+        let st = self.lock();
+        Ok(st
+            .home_records
+            .iter()
+            .filter(|r| r.record.vault == vault)
+            .count() as u64)
+    }
+
+    async fn last_home_index_of(&self, vault: Owner, signer: ServerId) -> Result<u64, StoreError> {
+        let st = self.lock();
+        Ok(st
+            .home_records
+            .iter()
+            .filter(|r| r.record.vault == vault && r.record.signer == signer)
+            .map(|r| r.record.index)
+            .max()
+            .unwrap_or(0))
+    }
+
     async fn quarantined(&self, vault: Owner) -> Result<Vec<StoredHomeRecord>, StoreError> {
         let st = self.lock();
         let mut out: Vec<StoredHomeRecord> = st

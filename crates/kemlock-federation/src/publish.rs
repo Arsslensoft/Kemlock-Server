@@ -12,8 +12,11 @@ use crate::error::Result;
 use crate::home::{HomeRecord, MAX_PAYLOAD, Policy, VaultFederation, home_index, index_seq};
 use crate::ports::{HomeStatus, StoredHomeRecord};
 use crate::replicate::{FedStore, Replica};
-use kemlock_domain::Owner;
-use std::collections::HashMap;
+use kemlock_domain::{Owner, ServerId};
+use std::collections::{HashMap, HashSet};
+
+/// How many home records one read of a vault's records asks for.
+const SURVEY_PAGE: u32 = 500;
 
 /// The map key that marks a payload as "this entity is gone".
 pub(crate) const GONE_KEY: u64 = 15;
@@ -31,6 +34,62 @@ pub(crate) fn is_gone(payload: &[u8]) -> bool {
         .ok()
         .and_then(|v| v.as_fields().ok().map(|f| f.get(GONE_KEY).is_some()))
         .unwrap_or(false)
+}
+
+/// What a vault's held home records say of themselves.
+pub(crate) struct HomePlan {
+    /// The index of the newest applied record of each (kind, entity).
+    pub(crate) heads: HashMap<(String, Vec<u8>), u64>,
+    /// How many applied records each signer made that stay.
+    pub(crate) per_signer: HashMap<ServerId, u64>,
+    /// How many applied records stay.
+    pub(crate) applied: u64,
+    /// The applied records a newer one of the same entity replaces. A signer's newest record is
+    /// never among them: the cursor of what a server sent us is the index of its newest record.
+    pub(crate) superseded: Vec<u64>,
+}
+
+/// Works out which of `records` (in index order) stay. Quarantined records are left out of all of
+/// it: the vault's admins redo or drop them, and they have their own bound.
+pub(crate) fn plan_home_records(records: &[StoredHomeRecord]) -> HomePlan {
+    let mut heads: HashMap<(String, Vec<u8>), u64> = HashMap::new();
+    let mut newest: HashMap<ServerId, u64> = HashMap::new();
+    for stored in records {
+        let record = &stored.record;
+        let last = newest.entry(record.signer).or_insert(0);
+        *last = (*last).max(record.index);
+        if stored.status == HomeStatus::Applied
+            && let Some(key) = entity_key(&record.payload)
+        {
+            let head = heads.entry((record.kind.clone(), key)).or_insert(0);
+            *head = (*head).max(record.index);
+        }
+    }
+    let mut plan = HomePlan {
+        heads: HashMap::new(),
+        per_signer: HashMap::new(),
+        applied: 0,
+        superseded: Vec::new(),
+    };
+    for stored in records {
+        let record = &stored.record;
+        if stored.status != HomeStatus::Applied {
+            continue;
+        }
+        let replaced = entity_key(&record.payload).is_some_and(|key| {
+            heads
+                .get(&(record.kind.clone(), key))
+                .is_some_and(|head| *head > record.index)
+        }) && newest.get(&record.signer) != Some(&record.index);
+        if replaced {
+            plan.superseded.push(record.index);
+        } else {
+            *plan.per_signer.entry(record.signer).or_insert(0) += 1;
+            plan.applied += 1;
+        }
+    }
+    plan.heads = heads;
+    plan
 }
 
 /// Publishing for one vault, in one pass.
@@ -74,6 +133,40 @@ impl Publisher {
 }
 
 impl<S: FedStore> Replica<S> {
+    /// Every home record held for `vault`, in index order, read a page at a time.
+    pub(crate) async fn held_home_records(&self, vault: Owner) -> Result<Vec<StoredHomeRecord>> {
+        let mut out: Vec<StoredHomeRecord> = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = self.store.home_records(vault, after, SURVEY_PAGE).await?;
+            let more = page.len() == SURVEY_PAGE as usize;
+            after = page.last().map_or(after, |last| last.record.index);
+            out.extend(page);
+            if !more {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// Reads the home records held for `vault` and drops the ones a newer record of the same
+    /// entity replaces, so a vault holds one record of each (kind, entity) however often it changed.
+    /// Resolves with the records that stay and what is known of them.
+    pub(crate) async fn survey_home_records(
+        &self,
+        vault: Owner,
+    ) -> Result<(Vec<StoredHomeRecord>, HomePlan)> {
+        let mut held = self.held_home_records(vault).await?;
+        let plan = plan_home_records(&held);
+        if !plan.superseded.is_empty() {
+            self.store
+                .delete_home_records(vault, &plan.superseded)
+                .await?;
+            let gone: HashSet<u64> = plan.superseded.iter().copied().collect();
+            held.retain(|stored| !gone.contains(&stored.record.index));
+        }
+        Ok((held, plan))
+    }
+
     /// Starts publishing for `vault`, or `None` unless this server is the home of a federated
     /// vault: a replica makes no home records.
     pub(crate) async fn publisher(&self, vault: Owner) -> Result<Option<Publisher>> {
@@ -83,7 +176,7 @@ impl<S: FedStore> Replica<S> {
         if settings.policy != Policy::Federated || settings.home != self.server_id() {
             return Ok(None);
         }
-        let existing = self.store.home_records(vault, 0, u32::MAX).await?;
+        let (existing, _) = self.survey_home_records(vault).await?;
         let mut next_seq = 1;
         let mut latest = HashMap::new();
         for stored in &existing {
