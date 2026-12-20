@@ -83,7 +83,6 @@ updates:
   - package-ecosystem: docker
     directories:
       - /docker
-      - /deploy/home-assistant/kemlock-server
     schedule:
       interval: weekly
       day: monday
@@ -97,6 +96,26 @@ updates:
       docker-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
+
+  # The add-on's Dockerfile pins the server image it ships, and `tools/check-versions.sh` (the
+  # `versions` CI job) holds it to the add-on's version in config.yaml, which a bump of the image
+  # alone does not move. Its own group keeps that pull request, which needs a hand edit, from
+  # holding back the updates of the images above.
+  - package-ecosystem: docker
+    directory: /deploy/home-assistant/kemlock-server
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "chore(docker)"
+    cooldown:
+      default-days: 7
+    groups:
+      home-assistant-addon:
+        applies-to: version-updates
+        patterns: ["*"]
 
   # The end-to-end Keycloak (deploy/e2e) and the single sign-on gate: images the tests run against,
   # not shipped. Their realm exports are made for one Keycloak major, so only minor and patch.

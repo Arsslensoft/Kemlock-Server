@@ -13,7 +13,8 @@
 # The Kemlock Server image the binaries come from is pinned by digest too, at a released version:
 # the tag says which release, the digest is what is built. Home Assistant passes no version of its
 # own for it, and a release only pushes a major tag from 1.0 on. Dependabot reads this FROM line and
-# proposes the next release with its digest; move config.yaml's version in the same pull request. By
+# proposes the next release with its digest; move config.yaml's version in the same pull request
+# (tools/check-versions.sh, run by CI, fails when the two differ). By
 # hand, the digest is
 #   docker buildx imagetools inspect ghcr.io/arsslensoft/kemlock-server:<version> --format '{{.Manifest.Digest}}'
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.22@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696
