@@ -208,6 +208,10 @@ pub struct Limits {
     /// Change-password requests made or cleared by one account: 120 an hour. Each new request
     /// nudges the item's editors, so this bounds what one manager can make their phones do.
     pub space_requests: Limiter,
+    /// Inviting people to spaces by email, per caller: 30 in 10 minutes (an onboarding burst), then
+    /// a refusal until the window ends (flat), counted apart from `lookup` (a client looks an account up, then invites it).
+    /// The invitation says whether the address has an account, as the lookup does.
+    pub invite: Limiter,
     /// Emergency-access contacts named by one account: 10 a day, counting each one that was
     /// mailed (the use case refuses more than ten at once, but a grant that is revoked frees its
     /// slot, so invite, revoke and invite again would mail without end). Counted by the
@@ -242,6 +246,7 @@ impl Default for Limits {
             lookup: Limiter::new(10, 600),
             breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),
             space_requests: Limiter::new(120, 3600),
+            invite: Limiter::new(30, 600),
             emergency_invite: Limiter::new(10, 86_400),
             emergency_target: Limiter::new(5, 86_400),
             emergency_initiate: Limiter::new(3, 86_400),
@@ -292,6 +297,9 @@ pub struct Inner<S, P, K> {
     pub(crate) recorded_use: TimedSet,
     /// Members whose invitation was mailed again in the last 10 minutes: one resend each.
     pub(crate) resent_invitations: TimedSet,
+    /// (Space, invitee) pairs whose invitation was mailed in the last 10 minutes, whichever way
+    /// it was made: inviting, removing and inviting again mails once, as a resend does.
+    pub(crate) invited_mails: TimedSet,
     /// How the routes that live beside the main router's (the authenticator app's, the recovery
     /// code's) check a mailed proof: set by `two_step_router`, which holds the store of codes.
     /// Unset, only what needs no store proves it.
@@ -381,6 +389,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             used_states_open: TimedSet::new(states_ttl, MAX_OPEN_USED_STATES),
             recorded_use: TimedSet::new(USE_GRANULARITY.whole_seconds(), MAX_USED_STATES),
             resent_invitations: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),
+            invited_mails: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),
             proofs: std::sync::OnceLock::new(),
             assertions: std::sync::OnceLock::new(),
             two_step_settings: std::sync::OnceLock::new(),
