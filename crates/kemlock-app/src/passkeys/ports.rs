@@ -61,6 +61,16 @@ pub trait PasskeyRepo: Send + Sync {
         id: PasskeyId,
         wrap: Option<&PrfWrap>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Stores the PRF copy of the root key only while the passkey has none, in one write (so
+    /// "has none" and "store" can't be separated by another request). `false`: it has one
+    /// already, and nothing was written. `NotFound` when the account has no such passkey.
+    fn set_passkey_wrap_if_unset(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: &PrfWrap,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// What a stored ceremony state is for. An account has one of each at a time.

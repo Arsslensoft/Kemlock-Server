@@ -788,11 +788,12 @@ async fn two_step_account(app: &App, client: &Client, email: &str) -> String {
         .await;
     assert_eq!(enrol.status, StatusCode::OK, "{:?}", enrol.json());
     let secret = enrol.json()["secret"].as_str().expect("secret").to_owned();
+    let proof = password_proof(client, email).await;
     let confirmed = client
         .post_authed(
             "/kem/v1/account/two-factor/totp/confirm",
             &session.access_token,
-            json!({"code": totp_now(app, &secret)}),
+            json!({"code": totp_now(app, &secret), "proof": proof}),
         )
         .await;
     assert_eq!(confirmed.status, StatusCode::NO_CONTENT);

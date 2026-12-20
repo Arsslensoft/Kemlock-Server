@@ -203,4 +203,29 @@ where
         self.record("passkey.wrap", user, id).await;
         Ok(())
     }
+
+    /// [`set_wrap`](Self::set_wrap) for a copy given without a fresh proof: stored only while the
+    /// passkey has none, checked and written as one step, so two requests can't both pass a
+    /// check that there is none. A passkey that has one by now is refused as a replacement
+    /// without a proof is.
+    pub async fn set_first_wrap(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: PrfWrap,
+    ) -> Result<(), AppError> {
+        let account = self.account(user).await?;
+        let wrap = checked_wrap(&account, wrap)?;
+        if !self
+            .passkeys
+            .set_passkey_wrap_if_unset(user, id, &wrap)
+            .await?
+        {
+            return Err(AppError::Invalid(
+                "a fresh proof is needed to replace the PRF copy of a passkey",
+            ));
+        }
+        self.record("passkey.wrap", user, id).await;
+        Ok(())
+    }
 }

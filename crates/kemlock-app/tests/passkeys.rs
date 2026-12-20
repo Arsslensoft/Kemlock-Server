@@ -514,6 +514,38 @@ async fn a_passkey_made_without_prf_gets_its_copy_later() {
 }
 
 #[tokio::test]
+async fn a_first_copy_is_stored_only_where_the_passkey_has_none() {
+    let fx = Fx::new();
+    let sam = fx.user(EMAIL).await;
+    let ada = fx.user("ada@example.org").await;
+    let passkey = fx.register_passkey(sam, "Laptop", b"cred").await;
+    let wrap = fx.wrap(sam);
+
+    assert_eq!(
+        fx.manage()
+            .set_first_wrap(ada, passkey.id, wrap.clone())
+            .await,
+        Err(AppError::NotFound)
+    );
+    fx.manage()
+        .set_first_wrap(sam, passkey.id, wrap.clone())
+        .await
+        .expect("a first copy");
+    // A copy is there now: a second one is a replacement, which a proof is for.
+    let other = PrfWrap {
+        wrapped_key: vec![0x42; wrap.wrapped_key.len()],
+        ..wrap.clone()
+    };
+    assert_eq!(
+        fx.manage().set_first_wrap(sam, passkey.id, other).await,
+        Err(AppError::Invalid(
+            "a fresh proof is needed to replace the PRF copy of a passkey"
+        ))
+    );
+    assert_eq!(fx.passkeys.of(sam)[0].prf_wrap, Some(wrap));
+}
+
+#[tokio::test]
 async fn passkeys_are_renamed_and_deleted_by_their_owner_only() {
     let fx = Fx::new();
     let sam = fx.user(EMAIL).await;

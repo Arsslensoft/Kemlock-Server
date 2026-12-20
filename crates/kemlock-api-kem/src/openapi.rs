@@ -409,8 +409,8 @@ fn doc_totp_enrol() {}
     security(("dpop" = [])),
     request_body = TotpConfirmRequest,
     responses(
-        (status = 204, description = "The method is enabled. With another second step on, the request carries the recovery code as `proof`"),
-        (status = 400, description = "Another second step is on and the proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 204, description = "The method is enabled. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, a security key's answer or the recovery code"),
+        (status = 400, description = "The proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong code", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]

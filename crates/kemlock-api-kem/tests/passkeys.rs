@@ -16,6 +16,7 @@ use common::{
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{PasskeyRuntime, PasskeysApiDoc, passkeys_router};
+use kemlock_app::ports::TwoFactorRepo;
 use kemlock_app::register::FIRST_KEY_VERSION;
 use kemlock_app::sso::{SpaceMembership, SpaceRole};
 use kemlock_app::two_step::RecoveryCodeRepo;
@@ -131,6 +132,35 @@ impl Pk {
         .await
     }
 
+    /// The master password as a fresh proof for the account of `session`: both OPAQUE login
+    /// messages, made with `client`'s DPoP key. It is good once, and only while no second step is
+    /// on.
+    async fn password_proof(&self, client: &Client, session: &Session) -> Value {
+        let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+        let email = self.app.store.user(user).expect("the account").email;
+        let (state, request) = kemlock_crypto::opaque::client_login_start(&common::PASSWORD)
+            .expect("client login start");
+        let started = self
+            .call(
+                client,
+                "POST",
+                "/kem/v1/auth/opaque/start",
+                None,
+                Some(json!({"email": email.as_str(), "request": b64(&request)})),
+            )
+            .await;
+        assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+        let started = started.json();
+        let response = common::unb64(started["response"].as_str().expect("response"));
+        let (finalization, _session_key, _export_key) =
+            kemlock_crypto::opaque::client_login_finish(state, &common::PASSWORD, &response)
+                .expect("client login finish");
+        json!({"password": {
+            "loginState": started["loginState"],
+            "finalization": b64(&finalization),
+        }})
+    }
+
     async fn passkeys(&self, client: &Client, session: &Session) -> Value {
         let reply = self
             .call(
@@ -158,7 +188,8 @@ impl Pk {
             .await
     }
 
-    /// [`Pk::new_passkey`] with a fresh proof, which an account with a second step on needs.
+    /// [`Pk::new_passkey`] with a fresh proof, which an account with a second step on needs. With
+    /// none given, the master password is the proof.
     async fn new_passkey_with(
         &self,
         client: &Client,
@@ -167,6 +198,28 @@ impl Pk {
         prf: Option<Value>,
         proof: Option<Value>,
     ) -> (String, SoftwareAuthenticator) {
+        let proof = match proof {
+            Some(proof) => proof,
+            None => self.password_proof(client, session).await,
+        };
+        let (reply, authenticator) = self
+            .register_passkey(client, session, name, prf, Some(proof))
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+        let id = reply.json()["id"].as_str().expect("an id").to_owned();
+        (id, authenticator)
+    }
+
+    /// Asks for creation options and answers them as `register passkey` does, with the proof given
+    /// (or none): the reply, and the authenticator that made the credential.
+    async fn register_passkey(
+        &self,
+        client: &Client,
+        session: &Session,
+        name: &str,
+        prf: Option<Value>,
+        proof: Option<Value>,
+    ) -> (Reply, SoftwareAuthenticator) {
         let started = self
             .call(
                 client,
@@ -196,9 +249,7 @@ impl Pk {
                 Some(body),
             )
             .await;
-        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-        let id = reply.json()["id"].as_str().expect("an id").to_owned();
-        (id, authenticator)
+        (reply, authenticator)
     }
 
     /// The body of `passkey/verify` for a fresh challenge: options asked for, and answered.
@@ -306,19 +357,69 @@ async fn a_passkey_without_prf_signs_in_but_opens_nothing_until_it_is_given_a_co
                 .await
         }
     };
+    // The account has a master password, so even a first copy takes a fresh proof: a session
+    // alone stores nothing.
+    let bare_first = put(json!({"wrappedKey": b64(&WRAP), "keyVersion": FIRST_KEY_VERSION})).await;
+    assert_eq!(
+        bare_first.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        bare_first.json()
+    );
+    assert_eq!(pk.passkeys(&d1, &s1).await[0]["prf"], false);
     // The wrong length, and a key version the account isn't at.
-    let short = put(json!({"wrappedKey": b64(&WRAP[..91]), "keyVersion": FIRST_KEY_VERSION})).await;
+    let proof = pk.password_proof(&d1, &s1).await;
+    let short = put(json!({
+        "wrappedKey": b64(&WRAP[..91]),
+        "keyVersion": FIRST_KEY_VERSION,
+        "proof": proof,
+    }))
+    .await;
     assert_eq!(short.status, StatusCode::BAD_REQUEST, "{:?}", short.json());
-    let stale = put(json!({"wrappedKey": b64(&WRAP), "keyVersion": FIRST_KEY_VERSION + 1})).await;
+    let proof = pk.password_proof(&d1, &s1).await;
+    let stale = put(json!({
+        "wrappedKey": b64(&WRAP),
+        "keyVersion": FIRST_KEY_VERSION + 1,
+        "proof": proof,
+    }))
+    .await;
     assert_eq!(stale.status, StatusCode::CONFLICT, "{:?}", stale.json());
     assert_eq!(stale.problem(), "key-version-stale");
     assert_eq!(stale.json()["currentKeyVersion"], FIRST_KEY_VERSION);
-    let stored = put(json!({"wrappedKey": b64(&WRAP), "keyVersion": FIRST_KEY_VERSION})).await;
+    let proof = pk.password_proof(&d1, &s1).await;
+    let stored = put(json!({
+        "wrappedKey": b64(&WRAP),
+        "keyVersion": FIRST_KEY_VERSION,
+        "proof": proof,
+    }))
+    .await;
     assert_eq!(stored.status, StatusCode::NO_CONTENT, "{:?}", stored.json());
 
     let again = pk.passkey_sign_in(&d2, &mut authenticator).await;
     assert_eq!(again.status, StatusCode::OK, "{:?}", again.json());
     assert_eq!(again.json()["prf"]["wrappedKey"], b64(&WRAP));
+
+    // Replacing the copy it has now takes a fresh proof: a stolen session could lock its owner out
+    // of unlocking with the passkey.
+    let other = [0x6b; 92];
+    let bare = put(json!({"wrappedKey": b64(&other), "keyVersion": FIRST_KEY_VERSION})).await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+    let proof = pk.password_proof(&d1, &s1).await;
+    let replaced = put(json!({
+        "wrappedKey": b64(&other),
+        "keyVersion": FIRST_KEY_VERSION,
+        "proof": proof,
+    }))
+    .await;
+    assert_eq!(
+        replaced.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        replaced.json()
+    );
+    assert_eq!(pk.passkeys(&d1, &s1).await[0]["prf"], true);
+    let signed = pk.passkey_sign_in(&d2, &mut authenticator).await;
+    assert_eq!(signed.json()["prf"]["wrappedKey"], b64(&other));
 }
 
 #[tokio::test]
@@ -468,26 +569,56 @@ async fn passkeys_are_renamed_and_deleted_by_their_owner() {
         .call(&d2, "PATCH", &uri, other, Some(json!({"name": "Mine"})))
         .await;
     assert_eq!(foreign.status, StatusCode::NOT_FOUND);
-    assert_eq!(
-        pk.call(&d2, "DELETE", &uri, other, None).await.status,
-        StatusCode::NOT_FOUND
-    );
+    let their_proof = pk.password_proof(&d2, &s2).await;
+    let theirs = pk
+        .call(
+            &d2,
+            "DELETE",
+            &uri,
+            other,
+            Some(json!({"proof": their_proof})),
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
     let bad_id = pk
         .call(
             &d1,
             "DELETE",
             "/kem/v1/account/passkeys/not-a-uuid",
             token,
-            None,
+            Some(json!({"proof": "000000"})),
         )
         .await;
     assert_eq!(bad_id.status, StatusCode::BAD_REQUEST);
 
-    // Deleted, it signs nobody in.
-    let deleted = pk.call(&d1, "DELETE", &uri, token, None).await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    // A session alone can't delete it: a fresh proof is asked for, and nothing goes without it.
+    let bare = pk.call(&d1, "DELETE", &uri, token, None).await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+    let blank = pk
+        .call(&d1, "DELETE", &uri, token, Some(json!({"proof": "  "})))
+        .await;
+    assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{:?}", blank.json());
     assert_eq!(
-        pk.call(&d1, "DELETE", &uri, token, None).await.status,
+        pk.passkeys(&d1, &s1).await.as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Deleted, it signs nobody in.
+    let proof = pk.password_proof(&d1, &s1).await;
+    let deleted = pk
+        .call(&d1, "DELETE", &uri, token, Some(json!({"proof": proof})))
+        .await;
+    assert_eq!(
+        deleted.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        deleted.json()
+    );
+    let proof = pk.password_proof(&d1, &s1).await;
+    assert_eq!(
+        pk.call(&d1, "DELETE", &uri, token, Some(json!({"proof": proof})))
+            .await
+            .status,
         StatusCode::NOT_FOUND
     );
     assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
@@ -535,29 +666,301 @@ async fn registering_a_passkey_needs_a_session_a_name_and_a_right_answer() {
     let options = started.json()["options"].clone();
     assert_eq!(options["authenticatorSelection"]["residentKey"], "required");
     let mut elsewhere = SoftwareAuthenticator::new("kemlock.test", "https://evil.test");
+    let proof = pk.password_proof(&d1, &s1).await;
     let wrong = pk
         .call(
             &d1,
             "POST",
             "/kem/v1/account/passkeys",
             token,
-            Some(json!({"name": "Phish", "credential": elsewhere.create(&options)})),
+            Some(json!({
+                "name": "Phish",
+                "credential": elsewhere.create(&options),
+                "proof": proof,
+            })),
         )
         .await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
     // The wrong answer used the challenge up.
     let mut honest = authenticator();
+    let proof = pk.password_proof(&d1, &s1).await;
     let late = pk
         .call(
             &d1,
             "POST",
             "/kem/v1/account/passkeys",
             token,
-            Some(json!({"name": "Laptop", "credential": honest.create(&options)})),
+            Some(json!({
+                "name": "Laptop",
+                "credential": honest.create(&options),
+                "proof": proof,
+            })),
         )
         .await;
     assert_eq!(late.status, StatusCode::BAD_REQUEST, "{:?}", late.json());
     assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_passkey_is_added_only_on_a_fresh_proof_even_with_no_second_step_on() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+
+    // A stolen session alone can't add a way in that survives a password change.
+    let (bare, _) = pk.register_passkey(&d1, &s1, "Mine", None, None).await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+    assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
+    let (blank, _) = pk
+        .register_passkey(&d1, &s1, "Mine", None, Some(json!("  ")))
+        .await;
+    assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{:?}", blank.json());
+    assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
+
+    // The master password, proved again, adds it.
+    let proof = pk.password_proof(&d1, &s1).await;
+    let (added, _) = pk
+        .register_passkey(&d1, &s1, "Mine", None, Some(proof.clone()))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+
+    // The same proof is spent: a second passkey on it is refused.
+    let (replayed, _) = pk
+        .register_passkey(&d1, &s1, "Again", None, Some(proof))
+        .await;
+    assert_eq!(
+        replayed.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        replayed.json()
+    );
+    assert_eq!(
+        pk.passkeys(&d1, &s1).await.as_array().map(Vec::len),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn a_first_security_key_is_added_only_on_a_fresh_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    let options = started.json()["options"].clone();
+    let credential = authenticator().create(&options);
+    let bare = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({"name": "Yubi", "credential": credential})),
+        )
+        .await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+    // Nothing is on: a password sign-in gives tokens.
+    let signed = sign_in_reply(&pk.device(), "sam@example.org", test_device())
+        .await
+        .json();
+    assert_eq!(signed["status"], "signed_in");
+
+    // The refusal left the registration in progress: the password proves it.
+    let proof = pk.password_proof(&d1, &s1).await;
+    let added = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({"name": "Yubi", "credential": credential, "proof": proof})),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+}
+
+#[tokio::test]
+async fn an_account_with_nothing_to_prove_with_registers_its_first_passkey_on_its_session() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sso@example.org").await;
+    // An account single sign-on made: no master password, no second step, no passkey yet.
+    let user = UserId(uuid::Uuid::parse_str(&s1.user_id).expect("a UUID"));
+    let mut account = pk.app.store.user(user).expect("the account");
+    account.opaque_record = None;
+    account.wrapped_root_key = Vec::new();
+    pk.app.store.put_user(account);
+
+    let (first, _) = pk.register_passkey(&d1, &s1, "Laptop", None, None).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    // With a passkey that can prove it, the next one needs that proof.
+    let (second, _) = pk.register_passkey(&d1, &s1, "Phone", None, None).await;
+    assert_eq!(
+        second.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        second.json()
+    );
+    assert_eq!(
+        pk.passkeys(&d1, &s1).await.as_array().map(Vec::len),
+        Some(1)
+    );
+}
+
+/// An account single sign-on made: no master password, no second step, no passkey yet.
+fn make_unprovable(pk: &Pk, session: &Session) {
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    let mut account = pk.app.store.user(user).expect("the account");
+    account.opaque_record = None;
+    account.wrapped_root_key = Vec::new();
+    pk.app.store.put_user(account);
+}
+
+#[tokio::test]
+async fn an_account_with_nothing_to_prove_with_gets_no_second_step_from_a_session_alone() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sso@example.org").await;
+    make_unprovable(&pk, &s1);
+    let token = Some(s1.access_token.as_str());
+
+    // A security key: the credential is good, and there is still no proof to ask for.
+    let started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = started.json()["options"].clone();
+    let mut key = authenticator();
+    let refused = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({"name": "Yubi", "credential": key.create(&options)})),
+        )
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+    assert_eq!(
+        refused.problem(),
+        "add-passkey-first",
+        "{:?}",
+        refused.json()
+    );
+    assert!(
+        refused.json()["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("add a passkey first")),
+        "{:?}",
+        refused.json()
+    );
+
+    // The authenticator app, with a right code.
+    let enrol = pk
+        .call(&d1, "POST", "/kem/v1/account/two-factor/totp", token, None)
+        .await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+    let totp = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/totp/confirm",
+            token,
+            Some(json!({"code": totp_now(&pk.app, &secret)})),
+        )
+        .await;
+    assert_eq!(totp.status, StatusCode::BAD_REQUEST, "{:?}", totp.json());
+    assert_eq!(totp.problem(), "add-passkey-first", "{:?}", totp.json());
+    assert!(
+        totp.json()["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("add a passkey first")),
+        "{:?}",
+        totp.json()
+    );
+    // No second step is on (this app doesn't mount the two-step routes: the store is read)
+    let user = UserId(uuid::Uuid::parse_str(&s1.user_id).expect("a UUID"));
+    let on = TwoFactorRepo::list(&pk.app.store, user)
+        .await
+        .expect("the read")
+        .into_iter()
+        .filter(|row| row.enabled)
+        .count();
+    assert_eq!(on, 0);
+
+    // The passkey comes first; after it the account can prove itself, so a step takes a proof.
+    let (first, _) = pk.register_passkey(&d1, &s1, "Laptop", None, None).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+}
+
+#[tokio::test]
+async fn an_account_with_only_passkeys_stores_a_first_prf_copy_without_a_proof_but_never_a_second()
+{
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sso@example.org").await;
+    make_unprovable(&pk, &s1);
+    let (first, _) = pk.register_passkey(&d1, &s1, "Laptop", None, None).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    let id = first.json()["id"].as_str().expect("an id").to_owned();
+    let uri = format!("/kem/v1/account/passkeys/{id}/prf");
+    let token = Some(s1.access_token.as_str());
+    let copy = |bytes: &[u8]| json!({"wrappedKey": b64(bytes), "keyVersion": FIRST_KEY_VERSION});
+
+    // No master password and no second step: nothing the session could prove it with that the
+    // passkey does not already open, and the first copy goes in.
+    let stored = pk.call(&d1, "PUT", &uri, token, Some(copy(&WRAP))).await;
+    assert_eq!(stored.status, StatusCode::NO_CONTENT, "{:?}", stored.json());
+    // A second one would replace it: that needs a proof, and a bare try is refused.
+    let replaced = pk
+        .call(&d1, "PUT", &uri, token, Some(copy(&[0x6b; 92])))
+        .await;
+    assert_eq!(
+        replaced.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        replaced.json()
+    );
+}
+
+#[tokio::test]
+async fn the_first_passkey_of_an_account_with_nothing_to_prove_with_needs_a_fresh_session() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sso@example.org").await;
+    make_unprovable(&pk, &s1);
+    // The sign-in is six minutes old, still inside the token's life but not fresh.
+    pk.app.clock.advance(Duration::minutes(6));
+    let (late, _) = pk.register_passkey(&d1, &s1, "Laptop", None, None).await;
+    assert_eq!(late.status, StatusCode::BAD_REQUEST, "{:?}", late.json());
+    assert_eq!(late.problem(), "sign-in-again", "{:?}", late.json());
+    assert!(
+        late.json()["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("not fresh")),
+        "{:?}",
+        late.json()
+    );
+    assert_eq!(
+        pk.passkeys(&d1, &s1).await.as_array().map(Vec::len),
+        Some(0)
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -587,13 +990,18 @@ async fn enrol_key(
         "discouraged"
     );
     let mut authenticator = authenticator();
+    let proof = pk.password_proof(client, session).await;
     let confirmed = pk
         .call(
             client,
             "POST",
             "/kem/v1/account/two-factor/webauthn/confirm",
             token,
-            Some(json!({"name": name, "credential": authenticator.create(&options)})),
+            Some(json!({
+                "name": name,
+                "credential": authenticator.create(&options),
+                "proof": proof,
+            })),
         )
         .await;
     assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());
@@ -769,13 +1177,14 @@ async fn a_security_key_beside_an_authenticator_app_needs_a_proof() {
         .as_str()
         .expect("a secret")
         .to_owned();
+    let proof = pk.password_proof(&d1, &s1).await;
     let confirmed = pk
         .call(
             &d1,
             "POST",
             "/kem/v1/account/two-factor/totp/confirm",
             token,
-            Some(json!({"code": totp_now(&pk.app, &secret)})),
+            Some(json!({"code": totp_now(&pk.app, &secret), "proof": proof})),
         )
         .await;
     assert_eq!(
@@ -825,13 +1234,14 @@ async fn a_passkey_beside_an_authenticator_app_needs_a_proof() {
         .as_str()
         .expect("a secret")
         .to_owned();
+    let proof = pk.password_proof(&d1, &s1).await;
     let confirmed = pk
         .call(
             &d1,
             "POST",
             "/kem/v1/account/two-factor/totp/confirm",
             token,
-            Some(json!({"code": totp_now(&pk.app, &secret)})),
+            Some(json!({"code": totp_now(&pk.app, &secret), "proof": proof})),
         )
         .await;
     assert_eq!(
@@ -903,13 +1313,18 @@ async fn a_security_key_that_isnt_ours_is_not_registered() {
         .await;
     let options = started.json()["options"].clone();
     let mut elsewhere = SoftwareAuthenticator::new("evil.test", common::DOMAIN);
+    let proof = pk.password_proof(&d1, &s1).await;
     let refused = pk
         .call(
             &d1,
             "POST",
             "/kem/v1/account/two-factor/webauthn/confirm",
             token,
-            Some(json!({"name": "Phish", "credential": elsewhere.create(&options)})),
+            Some(json!({
+                "name": "Phish",
+                "credential": elsewhere.create(&options),
+                "proof": proof,
+            })),
         )
         .await;
     assert_eq!(
@@ -1208,13 +1623,14 @@ async fn an_answer_with_another_users_handle_is_refused() {
     };
     target["user"]["id"] = json!(b64(&[7; 16]));
     let mut key = authenticator();
+    let proof = pk.password_proof(&d1, &s1).await;
     let confirmed = pk
         .call(
             &d1,
             "POST",
             "/kem/v1/account/two-factor/webauthn/confirm",
             token,
-            Some(json!({"name": "Odd", "credential": key.create(&options)})),
+            Some(json!({"name": "Odd", "credential": key.create(&options), "proof": proof})),
         )
         .await;
     assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());

@@ -154,6 +154,25 @@ impl PasskeyRepo for FakePasskeys {
         found.prf_wrap = wrap.cloned();
         Ok(())
     }
+
+    async fn set_passkey_wrap_if_unset(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: &PrfWrap,
+    ) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        let found = g
+            .passkeys
+            .iter_mut()
+            .find(|p| p.user == user && p.id == id)
+            .ok_or(StoreError::NotFound)?;
+        if found.prf_wrap.is_some() {
+            return Ok(false);
+        }
+        found.prf_wrap = Some(wrap.clone());
+        Ok(true)
+    }
 }
 
 impl ChallengeRepo for FakePasskeys {

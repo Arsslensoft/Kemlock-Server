@@ -154,6 +154,16 @@ impl PasskeyRepo for ResilienceRepos {
     ) -> Result<(), StoreError> {
         self.passkeys.set_passkey_wrap(user, id, wrap).await
     }
+    async fn set_passkey_wrap_if_unset(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: &PrfWrap,
+    ) -> Result<bool, StoreError> {
+        self.passkeys
+            .set_passkey_wrap_if_unset(user, id, wrap)
+            .await
+    }
 }
 
 impl RecoveryKitRepo for ResilienceRepos {
