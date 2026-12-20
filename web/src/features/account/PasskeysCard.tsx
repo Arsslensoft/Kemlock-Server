@@ -59,6 +59,8 @@ export function PasskeysCard({
   const [removing, setRemoving] = useState<PasskeyDto | null>(null);
   const [removeProof, setRemoveProof] = useState<UiProof>('');
   const start = (): UiProof => (passwordProof ? { masterPassword: '' } : '');
+  // Where no code is mailed for this account, its code field says which codes work.
+  const codeLabel = mailsCode ? {} : { label: t('security.proof.appCode') };
   function askToRemove(passkey: PasskeyDto) {
     setRemoving(passkey);
     setRemoveProof(start());
@@ -130,6 +132,7 @@ export function PasskeysCard({
             masterPassword={passwordProof}
             passwordOnly
             keyOnly={keyOnly}
+            {...codeLabel}
           />
           <div className="actions">
             <Button type="submit" variant="primary" isDisabled={busy || proofBlank(proof)}>
@@ -187,6 +190,7 @@ export function PasskeysCard({
             masterPassword={passwordProof}
             passwordOnly
             keyOnly={keyOnly}
+            {...codeLabel}
           />
           <div className="actions">
             <Button type="submit" variant="danger" isDisabled={busy || proofBlank(removeProof)}>

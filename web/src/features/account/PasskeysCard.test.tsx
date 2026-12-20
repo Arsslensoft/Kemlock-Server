@@ -48,7 +48,9 @@ describe('the proof for a passkey beside an authenticator app only', () => {
     expect(props.onAskProof).not.toHaveBeenCalled();
     expect(screen.getByText(/current code from your authenticator app/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send another code' })).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText('The code from the email'), '731904');
+    // Nothing is mailed, so the field doesn't ask for the code from an email
+    expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Code from your authenticator app, or your recovery code'), '731904');
     await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
     expect(props.onAdd).toHaveBeenCalledWith('731904');
   });

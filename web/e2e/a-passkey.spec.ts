@@ -58,7 +58,7 @@ test('a passkey is made, confirms an admin change and signs in with no master pa
   expect(await credentials(cdp, authenticatorId)).toHaveLength(0);
   await page.getByRole('button', { name: 'Add a passkey' }).click();
   // The admin has a second step on, so adding a passkey asks a current code too.
-  await page.getByLabel('The code from the email').fill(await nextCode());
+  await page.getByLabel('Code from your authenticator app, or your recovery code', { exact: true }).fill(await nextCode());
   await page.getByRole('button', { name: 'Add a passkey' }).last().click();
   await expect(page.getByTestId('passkey')).toHaveCount(1);
   const [made] = await credentials(cdp, authenticatorId);
@@ -98,7 +98,7 @@ test('a passkey is made, confirms an admin change and signs in with no master pa
   await expect(page.getByTestId('passkey')).toHaveCount(1);
   await page.getByRole('button', { name: /^Remove / }).click();
   // Removing it asks a fresh proof: a current code of the authenticator app does
-  await page.getByLabel('The code from the email').fill(await nextCode());
+  await page.getByLabel('Code from your authenticator app, or your recovery code', { exact: true }).fill(await nextCode());
   await page.getByRole('button', { name: 'Remove the passkey' }).click();
   await expect(page.getByTestId('passkey')).toHaveCount(0);
   expect(problems).toEqual([]);

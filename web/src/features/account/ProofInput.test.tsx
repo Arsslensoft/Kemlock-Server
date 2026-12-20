@@ -8,6 +8,8 @@ import { ProofAgain, ProofHint, ProofMailProvider } from './proofMail';
 
 const PASSWORD = 'Your master password, to prove it is you';
 const CODE = 'The code from the email';
+// Where the server sends no mail the code field says which codes work.
+const APP_CODE = 'Code from your authenticator app, or your recovery code';
 
 /** Holds the proof as a screen does, and reports what it holds. */
 function Harness({
@@ -139,7 +141,8 @@ describe('ProofInput', () => {
     expect(await screen.findByLabelText(PASSWORD)).toBeInTheDocument();
     expect(seen).toHaveBeenLastCalledWith({ masterPassword: '' });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Use a code instead' }));
-    expect(screen.getByLabelText(CODE)).toBeInTheDocument();
+    expect(screen.getByLabelText(APP_CODE)).toBeInTheDocument();
+    expect(screen.queryByLabelText(CODE)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(PASSWORD)).not.toBeInTheDocument();
   });
 
@@ -162,7 +165,8 @@ describe('ProofInput', () => {
 
   it('keeps the code field where the server sends no mail and no password is asked for', () => {
     render(false, false);
-    expect(screen.getByLabelText(CODE)).toBeInTheDocument();
+    expect(screen.getByLabelText(APP_CODE)).toBeInTheDocument();
+    expect(screen.queryByLabelText(CODE)).not.toBeInTheDocument();
   });
 
   it('offers a security key beside the password and the code', async () => {

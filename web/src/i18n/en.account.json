@@ -280,6 +280,7 @@
   "security.method.webauthn.hint": "A hardware key you touch: up to five",
   "security.proof.sent": "To turn this off we mailed a code to your address. Enter it here; it works once. If no mail came, a current code from your authenticator app or your recovery code works too.",
   "security.proof.code": "The code from the email",
+  "security.proof.appCode": "Code from your authenticator app, or your recovery code",
   "security.proof.confirm": "Turn it off",
   "security.proof.again": "Send another code",
   "security.proof.useKey": "Use a security key",

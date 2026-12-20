@@ -162,7 +162,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
   return (
     <>
       <TextInput
-        label={label ?? t('security.proof.code')}
+        label={label ?? t(mail ? 'security.proof.code' : 'security.proof.appCode')}
         value={value}
         onChange={(next) => onChange(next)}
         mono
