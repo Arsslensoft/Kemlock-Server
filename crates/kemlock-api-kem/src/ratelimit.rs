@@ -446,18 +446,39 @@ pub fn client_ip(peer: IpAddr, header: Option<&str>, trusted: &[Proxy]) -> IpAdd
     if !is_trusted(peer) {
         return peer;
     }
-    let addresses: Vec<IpAddr> = header
-        .split(',')
-        .filter_map(|part| part.trim().parse::<IpAddr>().ok())
+    // From the right, where the proxies write: the first address that is no proxy of ours is the
+    // client. An entry that can't be read is not skipped (what lies left of it was written by
+    // whoever sent the request, or by a proxy whose hop can't be told), so the peer is the answer.
+    let mut leftmost = None;
+    for part in header.rsplit(',') {
+        if part.trim().is_empty() {
+            continue;
+        }
+        let Some(ip) = forwarded_address(part) else {
+            return peer;
+        };
+        if !is_trusted(ip) {
+            return ip;
+        }
+        leftmost = Some(ip);
+    }
+    leftmost.unwrap_or(peer)
+}
+
+/// One address of a forwarded header, canonical. Proxies write it bare, in brackets (IPv6), or
+/// with the port of the connection (`203.0.113.7:51234`, `[2001:db8::1]:443`): all of them name
+/// the client, and none is an entry to skip.
+fn forwarded_address(part: &str) -> Option<IpAddr> {
+    let part = part.trim();
+    part.parse::<IpAddr>()
+        .ok()
+        .or_else(|| part.parse::<std::net::SocketAddr>().ok().map(|a| a.ip()))
+        .or_else(|| {
+            part.strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .and_then(|inner| inner.parse::<IpAddr>().ok())
+        })
         .map(|ip| ip.to_canonical())
-        .collect();
-    addresses
-        .iter()
-        .rev()
-        .find(|ip| !is_trusted(**ip))
-        .or(addresses.first())
-        .copied()
-        .unwrap_or(peer)
 }
 
 #[cfg(test)]
@@ -844,6 +865,44 @@ mod tests {
         assert_eq!(client_ip(outsider, Some(header), &[proxy.into()]), outsider);
         assert_eq!(client_ip(proxy, None, &[proxy.into()]), proxy);
         assert_eq!(client_ip(proxy, Some("garbage"), &[proxy.into()]), proxy);
+    }
+
+    #[test]
+    fn an_address_with_a_port_or_brackets_is_still_the_client() {
+        let proxy: IpAddr = "10.0.0.1".parse().expect("ip");
+        let trusted = [Proxy::from(proxy)];
+        let client: IpAddr = "198.51.100.4".parse().expect("ip");
+        let spoofed = "203.0.113.66";
+        // The proxy writes the client as `address:port`: it is not dropped for the one the
+        // sender wrote left of it.
+        let header = format!("{spoofed}, 198.51.100.4:51234");
+        assert_eq!(client_ip(proxy, Some(header.as_str()), &trusted), client);
+        let v6: IpAddr = "2001:db8::7".parse().expect("ip");
+        let header = format!("{spoofed}, [2001:db8::7]:443");
+        assert_eq!(client_ip(proxy, Some(header.as_str()), &trusted), v6);
+        let header = format!("{spoofed}, [2001:db8::7]");
+        assert_eq!(client_ip(proxy, Some(header.as_str()), &trusted), v6);
+        // A trusted proxy with a port after the client is skipped like one without.
+        assert_eq!(
+            client_ip(proxy, Some("198.51.100.4, 10.0.0.1:8080"), &trusted),
+            client
+        );
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_ends_the_search_at_the_peer() {
+        let proxy: IpAddr = "10.0.0.1".parse().expect("ip");
+        let trusted = [Proxy::from(proxy)];
+        // Whatever stands left of an entry nobody can read was not written by a proxy of ours.
+        assert_eq!(
+            client_ip(proxy, Some("203.0.113.66, unknown, 10.0.0.1"), &trusted),
+            proxy
+        );
+        // An empty entry (a trailing comma) is not an entry.
+        assert_eq!(
+            client_ip(proxy, Some("198.51.100.4, "), &trusted),
+            "198.51.100.4".parse::<IpAddr>().expect("ip")
+        );
     }
 
     #[test]
