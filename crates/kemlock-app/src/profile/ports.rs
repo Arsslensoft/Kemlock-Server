@@ -4,7 +4,7 @@
 //! in-memory fake.
 
 use crate::ports::StoreError;
-use kemlock_domain::{EmailChange, User, UserId};
+use kemlock_domain::{EmailChange, User, UserId, UserResilience};
 use std::future::Future;
 
 pub trait ProfileRepo: Send + Sync {
@@ -61,6 +61,23 @@ pub trait ProfileRepo: Send + Sync {
         &self,
         before: &User,
         after: &User,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Re-keys the account's sign-in record under a new OPRF epoch: the same write as
+    /// [`replace_credentials`] (conditional on `before`, the record, the wrap, the stamp), and
+    /// the epoch and protocol version of `resilience` stored with it, **in one transaction**, so
+    /// a failure can't leave the record under the new epoch with the old epoch stored. Its
+    /// web-vault switch and key version are not written: they were read before the transaction
+    /// and may have changed since. The password did not change, so the account's pending change
+    /// of address is kept. `false`: the account was not as `before` read it, and nothing was
+    /// written.
+    ///
+    /// [`replace_credentials`]: Self::replace_credentials
+    fn rekey_credentials(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     /// Applies the pending `change` of address, the way [`replace_credentials`] replaces the

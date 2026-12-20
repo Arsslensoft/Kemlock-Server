@@ -103,6 +103,11 @@ impl From<ProfileError> for Problem {
                 "passwordless-not-ready",
                 "Removing the master password requires at least 2 PRF passkeys and a current Recovery Kit",
             ),
+            ProfileError::EpochCurrent => Problem::new(
+                StatusCode::CONFLICT,
+                "opaque-epoch-current",
+                "The account's record is under the active OPRF epoch already",
+            ),
             ProfileError::App(e) => Problem::from(e),
         }
     }
