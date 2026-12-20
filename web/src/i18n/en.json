@@ -142,6 +142,8 @@
   "setup.twoStep.passkeyFailed": "Your authenticator app is on, but the passkey was not made. Add it later in Account security.",
   "setup.twoStep.passkeyFailedKey": "Your security key is on, but the passkey was not made. Add it later in Account security.",
   "setup.twoStep.keyAdd": "Add a security key",
+  "setup.twoStep.password": "Your master password",
+  "setup.twoStep.passwordHint": "Turning on a second step asks you to prove it is you once more. It stays in this page and is not stored.",
   "setup.twoStep.scanTitle": "Add this server to your authenticator app",
   "setup.twoStep.qr": "QR code that adds {host}, {email}, to an authenticator app",
   "setup.twoStep.scan": "Scan the code with Kemlock or any authenticator app. It shows up as <b>{host}</b>, {email}.",

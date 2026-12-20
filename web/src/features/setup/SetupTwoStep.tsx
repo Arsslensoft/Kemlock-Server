@@ -3,8 +3,12 @@ import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Radio, RadioGroup } from 'react-aria-components';
 import { createPasskeysApi, createSecurityKeyApi } from '@/api/passkeys';
+import type { Proof } from '@/api/twoStep';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
+import { TextInput } from '@/features/account/controls';
+import { WrongPasswordError } from '@/features/account/profileModel';
+import { wireProof } from '@/features/account/proofWire';
 import { useRich, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { PasskeyError, passkeysAvailable } from '@/lib/webauthn';
@@ -24,6 +28,7 @@ const keysApi = createSecurityKeyApi(api);
 
 /** The words for a passkey that was not made; anything else is described as everywhere else. */
 function describePasskeyError(error: unknown): ReturnType<typeof describeError> {
+  if (error instanceof WrongPasswordError) return { id: 'profile.error.wrong' };
   if (error instanceof PasskeyError) {
     return { id: error.reason === 'cancelled' ? 'security.passkeys.cancelled' : 'security.passkeys.unavailable' };
   }
@@ -89,6 +94,9 @@ export default function SetupTwoStep() {
     // A security key is the second step instead: an enrolled secret nobody scans would only get in the way.
     enabled: way === 'totp',
   });
+  // The server asks a fresh proof to turn a second step on: the master password, typed again here
+  // (it is not kept from the step before) and made into a fresh sign-in right before each request.
+  const [password, setPassword] = useState('');
   const [pending, setPending] = useState(false);
   const [warned, setWarned] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeError>>();
@@ -96,7 +104,8 @@ export default function SetupTwoStep() {
   const deps = {
     passkeys: { passkeys: passkeysApi, crypto: vaultCrypto },
     keys: { keys: keysApi },
-    totpConfirm: (code: string) => api.totpConfirm(code),
+    totpConfirm: (code: string, proof: Proof) => api.totpConfirm(code, proof),
+    proof: () => wireProof({ api, crypto: vaultCrypto }, email, { masterPassword: password }),
     name: t('security.passkeys.defaultName'),
     keyName: t('security.webauthn.defaultName'),
   };
@@ -180,6 +189,19 @@ export default function SetupTwoStep() {
         </p>
       )}
 
+      {warned ? null : (
+        <div className="stack">
+          <TextInput
+            label={t('setup.twoStep.password')}
+            type="password"
+            value={password}
+            onChange={setPassword}
+            hint={t('setup.twoStep.passwordHint')}
+            required
+          />
+        </div>
+      )}
+
       {warned ? (
         <>
           <Notice tone="error" live>
@@ -196,7 +218,7 @@ export default function SetupTwoStep() {
             label={t('setup.twoStep.codeLabel')}
             submitLabel={t('setup.twoStep.submit')}
             onSubmit={(code) => void confirm(code)}
-            pending={pending || !enrol.data}
+            pending={pending || !enrol.data || password === ''}
             error={error}
           />
         </>
@@ -220,7 +242,7 @@ export default function SetupTwoStep() {
             variant="primary"
             size="large"
             block
-            isDisabled={pending || !passkeysAvailable()}
+            isDisabled={pending || !passkeysAvailable() || password === ''}
             onPress={() => void addKey()}
           >
             {t('setup.twoStep.keyAdd')}
