@@ -49,9 +49,10 @@ pub const MAX_ACCOUNT_JTIS: usize = 2_000;
 /// The most proof ids remembered at once from requests with no access token (sign-in and
 /// refresh). Anyone may make these, so they have a set and a cap of their own: filling it
 /// refuses new sign-ins, and nothing else. Honest devices make a few per sign-in.
-pub const MAX_OPEN_JTIS: usize = 25_000;
-/// One source may take 1/this of the open set, so it takes 100 sources to fill it.
-pub const OPEN_SOURCE_SHARE: usize = 100;
+pub const MAX_OPEN_JTIS: usize = 100_000;
+/// One source may take 1/this of the open set, so it takes 400 sources to fill it (a source is an
+/// IPv4 address or an IPv6 /48). Each may take 250, about two minutes of the proof limit's rate.
+pub const OPEN_SOURCE_SHARE: usize = 400;
 /// For a verifier built with an explicit cap (tests): one account may take 1/this of the
 /// authenticated set, however many devices it has.
 pub const ACCOUNT_SHARE: usize = 20;
@@ -671,10 +672,10 @@ mod tests {
 
     #[test]
     fn one_source_takes_only_its_share_of_the_open_set() {
-        let v = DpopVerifier::with_capacities("https://vault.example.org", [3u8; 32], 5, 200)
+        let v = DpopVerifier::with_capacities("https://vault.example.org", [3u8; 32], 5, 800)
             .expect("a valid domain");
         let signer = DpopSigner::es256();
-        // A share of 200 / OPEN_SOURCE_SHARE = 2 proofs.
+        // A share of 800 / OPEN_SOURCE_SHARE = 2 proofs.
         for jti in ["a", "b"] {
             assert!(
                 v.verify_from(
@@ -710,6 +711,15 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn it_takes_hundreds_of_sources_to_fill_the_open_set() {
+        let v = DpopVerifier::new("https://vault.example.org", [3u8; 32]).expect("a valid domain");
+        assert_eq!(v.open_source_cap, MAX_OPEN_JTIS / OPEN_SOURCE_SHARE);
+        assert!(MAX_OPEN_JTIS / v.open_source_cap >= 400);
+        // A source may still make as many as the proof limit lets it in the time one is kept.
+        assert!(v.open_source_cap >= 240);
     }
 
     #[test]

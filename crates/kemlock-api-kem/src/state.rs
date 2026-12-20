@@ -89,9 +89,10 @@ const MAX_USED_STATES: usize = 100_000;
 /// The most spent login states remembered at once from unauthenticated finishes, which anyone can
 /// fill through opaque/start and passkey options: they have a set of their own, so filling it
 /// refuses new sign-ins and nothing else (see [`crate::dpop::MAX_OPEN_JTIS`]).
-const MAX_OPEN_USED_STATES: usize = 25_000;
-/// How many of them one client address may take, so a few addresses can't fill the set.
-const OPEN_USED_STATES_PER_SOURCE: usize = MAX_OPEN_USED_STATES / 100;
+const MAX_OPEN_USED_STATES: usize = 100_000;
+/// How many of them one client (an IPv4 address or an IPv6 /48) may take, so that it takes 400 of
+/// them to fill the set.
+const OPEN_USED_STATES_PER_SOURCE: usize = MAX_OPEN_USED_STATES / 400;
 /// How long after a resend of an invitation the same member's invitation can't be resent.
 pub(crate) const RESEND_WINDOW_SECS: i64 = 600;
 
@@ -348,7 +349,7 @@ impl<S, P, K> Api<S, P, K> {
         now: i64,
     ) -> Result<bool, Full> {
         let fresh = self.used_states_open.insert_from(
-            crate::ratelimit::ip_key(ip).as_bytes(),
+            crate::ratelimit::ip_key_48(ip).as_bytes(),
             OPEN_USED_STATES_PER_SOURCE,
             state,
             now,
@@ -687,5 +688,37 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// Seconds since the Unix epoch, from the platform clock.
     pub(crate) fn now(&self) -> i64 {
         self.crypto.now().unix_timestamp()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_takes_hundreds_of_sources_to_fill_the_set_of_open_login_states() {
+        const { assert!(MAX_OPEN_USED_STATES / OPEN_USED_STATES_PER_SOURCE >= 400) };
+        // A client may finish as many as the sign-in limit lets one address start in the time a
+        // state is kept.
+        const { assert!(OPEN_USED_STATES_PER_SOURCE >= 240) };
+    }
+
+    #[test]
+    fn the_open_login_states_are_counted_per_ipv6_48_so_a_host_has_one_share() {
+        let set = TimedSet::new(300, MAX_OPEN_USED_STATES);
+        let take = |ip: &str, n: usize| {
+            let ip: IpAddr = ip.parse().expect("an address");
+            set.insert_from(
+                crate::ratelimit::ip_key_48(ip).as_bytes(),
+                2,
+                format!("state-{n}").as_bytes(),
+                1_000,
+            )
+        };
+        // Two /56s of one /48 share two places; another /48 has its own.
+        assert_eq!(take("2001:db8:1:100::1", 1), Ok(true));
+        assert_eq!(take("2001:db8:1:200::1", 2), Ok(true));
+        assert_eq!(take("2001:db8:1:300::1", 3), Err(Full));
+        assert_eq!(take("2001:db8:2::1", 4), Ok(true));
     }
 }
