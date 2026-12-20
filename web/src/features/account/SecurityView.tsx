@@ -16,7 +16,7 @@ import { RecoveryKitCard, type RecoveryKitProps } from './RecoveryKitCard';
 import { RotateKeysCard, type RotateKeysProps } from './RotateKeysCard';
 import { SecondStepsCard, type SecondStepsProps } from './SecondStepsCard';
 import { ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
-import { ProofHint } from './proofMail';
+import { ProofHint, useProofMail } from './proofMail';
 import type { Described } from './errors';
 
 export interface TotpState {
@@ -114,6 +114,8 @@ export function SecurityView({
     setRecovery(totp.open && passwordProof ? { masterPassword: '' } : '');
   }, [totp.open, passwordProof]);
   const canMail = secondSteps?.setup?.emailOffered ?? false;
+  // Whether a proof code can come by mail: the switch ProofHint and ProofInput read too.
+  const mailsProof = useProofMail();
   const later: readonly (typeof LATER)[number][] = secondSteps ? [] : LATER;
 
   return (
@@ -291,11 +293,14 @@ export function SecurityView({
                       <p className="hint">{t('security.totp.proofPassword')}</p>
                     ) : keyOnly ? (
                       <p className="hint">{t('security.totp.proofKey')}</p>
-                    ) : (
+                    ) : mailsProof ? (
                       <ProofHint sent="security.totp.proof" />
+                    ) : (
+                      // Nothing is mailed, and the app is the step being added: its code doesn't count yet.
+                      <p className="hint">{t('security.totp.proofNoMail')}</p>
                     )}
                     <ProofInput
-                      label={t('security.totp.recovery')}
+                      label={t(mailsProof ? 'security.totp.recovery' : 'security.totp.recoveryNoMail')}
                       value={recovery}
                       onChange={setRecovery}
                       keyProof={secondSteps?.keyProof}

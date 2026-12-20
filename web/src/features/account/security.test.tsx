@@ -233,6 +233,18 @@ describe('SecurityView', () => {
     await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', 'ABCD EFGH'));
   });
 
+  it('asks the recovery code or a key, not an emailed code, to add the app beside a key on a server without mail', async () => {
+    const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' }; // gitleaks:allow (a made-up test secret)
+    const props = security({ methods: ['webauthn'], totp: { open: true, enrol } }, {}, false);
+    expect(screen.getByText(/enter your recovery code, or use a security key/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('The code from the email')).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Your recovery code'), 'ABCD EFGH');
+    await user.type(screen.getByLabelText('Code from your authenticator app'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Turn on two-step login' }));
+    await vi.waitFor(() => expect(props.onConfirmTotp).toHaveBeenCalledWith('123456', 'ABCD EFGH'));
+  });
+
   it('asks the master password to turn the app on when no second step is on', async () => {
     const enrol = { secret: 'KQ7M4XZPABCD', uri: 'otpauth://totp/Kemlock:sam?secret=KQ7M4XZPABCD' }; // gitleaks:allow (a made-up test secret)
     const props = security({ methods: [], proofNeeded: true, passwordProof: true, totp: { open: true, enrol } });

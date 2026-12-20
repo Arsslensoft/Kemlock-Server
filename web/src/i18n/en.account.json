@@ -301,6 +301,8 @@
   "security.totp.proofKey": "Turning on an authenticator app asks you to prove it is you. Use one of your keys; each proof works once.",
   "security.totp.proofPassword": "Turning on an authenticator app asks you to prove it is you. Enter your master password. Each proof works once.",
   "security.totp.recovery": "The code from the email",
+  "security.totp.recoveryNoMail": "Your recovery code",
+  "security.totp.proofNoMail": "Adding the authenticator app beside your other second step asks you to prove it is you. This server doesn't send mail: enter your recovery code, or use a security key. It works once.",
   "security.totp.offProof": "To turn the authenticator app off we mailed a code to your address. Enter it here; it works once. If no mail came, a current code from your app or your recovery code works too.",
   "security.loadFailed": "We could not read which second steps are on, so some rows below may be missing their status or their buttons. Nothing was changed.",
   "security.recovery.proof": "The recovery code can undo your second steps, so showing it asks for a code too. We mailed one to your address; enter it here, it works once. If no mail came, a current code from your authenticator app works.",
