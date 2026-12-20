@@ -243,7 +243,7 @@ erases the installation at the relay and here, and works even when the relay can
 | Setting | Default | Meaning |
 |---|---|---|
 | `KEMLOCK_PUSH_RELAY` | `false` | `true` registers this server with the relay at start when it hasn't yet |
-| `KEMLOCK_PUSH_RELAY_URL` | `https://push.kemlock.app` | another relay, such as your own; it must be `https`, because the installation key goes with every send |
+| `KEMLOCK_PUSH_RELAY_URL` | `https://push.kemlock.app` | another relay, such as your own; it must be `https`, because the installation key goes with every send, and its name must resolve to public addresses only (the server looks it up before each request and refuses a private or loopback answer); the relay is dialled directly, and `HTTPS_PROXY` and `ALL_PROXY` are ignored for it as for push endpoints, so a server that can only reach the internet through a proxy can't use the relay |
 
 ### Push and backups are settings too
 

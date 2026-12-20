@@ -33,7 +33,9 @@ calls `DELETE /v1/installations/{id}` and forgets both. The server forgets them 
 relay can't be reached, so an operator is never stuck opted in. `KEMLOCK_PUSH_RELAY_URL` points the
 server at another relay; the default is `https://push.kemlock.app`. The URL must be https (plain
 http is accepted only for a loopback address), because the key travels with every send, and the
-server never follows a redirect.
+server never follows a redirect. The relay's name must resolve to public addresses only: the server
+looks it up before each request, refuses a private or loopback answer, and connects to the addresses it
+checked.
 
 Restoring a database without `server.key` loses the key: the server then logs that the installation
 key can't be opened, sends no push, and the operator turns the relay off and on again.

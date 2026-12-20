@@ -29,7 +29,11 @@ pub use unifiedpush::{UnifiedPushSender, is_public_ip};
 use kemlock_app::ports::{SecretSeal, StoreError, Zeroizing};
 use kemlock_app::push::{PURPOSE_PUSH_INSTALLATION_KEY, PushInstallation, PushKind, PushRepo};
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
+
+/// How long a name lookup may take.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// What a failed request says, for an error or a log line, without its URL. The URL of a push
 /// request carries a credential: a UnifiedPush endpoint's secret topic, an APNs device token, the
@@ -64,6 +68,9 @@ pub enum RelayError {
     /// The relay couldn't be reached or answered nonsense.
     #[error("couldn't reach the push relay: {0}")]
     Transport(String),
+    /// The relay's name resolves to, or is, an address that isn't on the public internet.
+    #[error("the push relay's address is not a public one")]
+    NotPublic,
     /// The installation id or key was refused: register again.
     #[error("the push relay refused this installation")]
     Unauthorized,
@@ -162,17 +169,72 @@ impl RelayClient {
         if !allowed_url(&base) {
             return Err(RelayError::BadUrl);
         }
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .user_agent(concat!("kemlock-server/", env!("CARGO_PKG_VERSION")))
-            // A redirect would carry the credentials somewhere the operator never chose.
-            .redirect(reqwest::redirect::Policy::none())
+        let http = Self::builder()
             .build()
             .map_err(|e| RelayError::Transport(failure_text(e)))?;
         Ok(RelayClient {
             http,
             base: std::sync::Arc::new(std::sync::RwLock::new(base)),
         })
+    }
+
+    fn builder() -> reqwest::ClientBuilder {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .user_agent(concat!("kemlock-server/", env!("CARGO_PKG_VERSION")))
+            // A redirect would carry the credentials somewhere the operator never chose.
+            .redirect(reqwest::redirect::Policy::none())
+            // A proxy from the environment would resolve the name itself, past the check in
+            // `client`.
+            .no_proxy()
+    }
+
+    /// The client to send one request to the relay with. The relay's name is looked up here and
+    /// every address must be a public one, as for a UnifiedPush endpoint; the connection then goes
+    /// to the addresses that were checked, not to a fresh lookup. The setting that holds the URL is
+    /// checked as text only (and a saved name can resolve to anything), so this is the check that
+    /// keeps a changed setting from pointing the server, and the installation key, at its own
+    /// network. The loopback relay (plain `http`, for tests and a relay behind a local proxy) is
+    /// the operator's own and is not held to it.
+    async fn client(&self) -> Result<reqwest::Client, RelayError> {
+        let url = url::Url::parse(&self.base()).map_err(|_| RelayError::BadUrl)?;
+        if url.scheme() != "https" {
+            return Ok(self.http.clone());
+        }
+        let port = url.port_or_known_default().unwrap_or(443);
+        match url.host() {
+            None => Err(RelayError::BadUrl),
+            Some(url::Host::Ipv4(ip)) => Self::public_literal(IpAddr::V4(ip)),
+            Some(url::Host::Ipv6(ip)) => Self::public_literal(IpAddr::V6(ip)),
+            Some(url::Host::Domain(name)) => {
+                let found =
+                    tokio::time::timeout(LOOKUP_TIMEOUT, tokio::net::lookup_host((name, port)))
+                        .await;
+                let addresses: Vec<SocketAddr> = match found {
+                    Ok(Ok(found)) => found.collect(),
+                    _ => return Err(RelayError::Transport("the name didn't resolve".to_owned())),
+                };
+                if addresses.is_empty() {
+                    return Err(RelayError::Transport("the name didn't resolve".to_owned()));
+                }
+                if addresses.iter().any(|a| !is_public_ip(a.ip())) {
+                    return Err(RelayError::NotPublic);
+                }
+                Self::builder()
+                    .resolve_to_addrs(name, &addresses)
+                    .build()
+                    .map_err(|e| RelayError::Transport(failure_text(e)))
+            }
+        }
+    }
+
+    fn public_literal(ip: IpAddr) -> Result<reqwest::Client, RelayError> {
+        if !is_public_ip(ip) {
+            return Err(RelayError::NotPublic);
+        }
+        Self::builder()
+            .build()
+            .map_err(|e| RelayError::Transport(failure_text(e)))
     }
 
     /// The relay's address now.
@@ -221,8 +283,8 @@ impl RelayClient {
     /// request itself, so the relay learns the server's address and the time, as any web service
     /// does.
     pub async fn register_installation(&self) -> Result<Installation, RelayError> {
-        let response = self
-            .http
+        let http = self.client().await?;
+        let response = http
             .post(self.url("/v1/installations"))
             .json(&serde_json::json!({}))
             .send()
@@ -249,6 +311,10 @@ impl RelayClient {
         targets: &[PushTarget],
     ) -> Result<SendOutcome, RelayError> {
         let mut outcome = SendOutcome::default();
+        if targets.is_empty() {
+            return Ok(outcome);
+        }
+        let http = self.client().await?;
         for chunk in targets.chunks(MAX_TOKENS_PER_SEND) {
             let body = SendBody {
                 kind: "sync",
@@ -260,8 +326,7 @@ impl RelayClient {
                     })
                     .collect(),
             };
-            let response = self
-                .http
+            let response = http
                 .post(self.url("/v1/push"))
                 .basic_auth(&installation.id, Some(installation.key.as_str()))
                 .json(&body)
@@ -284,8 +349,8 @@ impl RelayClient {
     /// Erases this installation at the relay: `DELETE /v1/installations/{id}`. Already gone
     /// counts as done.
     pub async fn delete_installation(&self, installation: &Installation) -> Result<(), RelayError> {
-        let response = self
-            .http
+        let http = self.client().await?;
+        let response = http
             .delete(self.url(&format!("/v1/installations/{}", installation.id)))
             .basic_auth(&installation.id, Some(installation.key.as_str()))
             .send()
