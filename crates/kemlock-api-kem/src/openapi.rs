@@ -563,7 +563,10 @@ fn doc_sync_post() {}
 #[utoipa::path(
     get, path = "/kem/v1/live", tag = "sync",
     security(("dpop" = [])),
-    responses((status = 101, description = "A WebSocket that sends {\"type\":\"sync\"} when the account's items change"))
+    responses(
+        (status = 101, description = "A WebSocket that sends {\"type\":\"sync\"} when the account's items change"),
+        (status = 429, description = "The account holds 16 sockets open already", body = ProblemDoc, content_type = "application/problem+json"),
+    )
 )]
 #[allow(dead_code)]
 fn doc_live() {}

@@ -292,6 +292,8 @@ pub struct Inner<S, P, K> {
     /// The same for the finishes nobody is signed in for (the password sign-in, a passkey sign-in),
     /// which anyone can start: a set of their own, so a flood of them can't refuse the other.
     pub used_states_open: TimedSet,
+    /// The `/live` sockets each account holds open, which are capped per account.
+    pub(crate) live_sockets: crate::live::LiveSockets,
     /// Devices whose use of this API was recorded in the last minute, so an authenticated request
     /// costs the store a write at most once a minute per device.
     pub(crate) recorded_use: TimedSet,
@@ -387,6 +389,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             live,
             used_states: TimedSet::new(states_ttl, MAX_USED_STATES),
             used_states_open: TimedSet::new(states_ttl, MAX_OPEN_USED_STATES),
+            live_sockets: crate::live::LiveSockets::default(),
             recorded_use: TimedSet::new(USE_GRANULARITY.whole_seconds(), MAX_USED_STATES),
             resent_invitations: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),
             invited_mails: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),

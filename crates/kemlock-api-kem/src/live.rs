@@ -11,8 +11,9 @@ use axum::extract::ws::{Message, WebSocket};
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::Notifier;
 use kemlock_domain::{ChangeId, Owner, UserId};
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::time::Instant;
@@ -24,6 +25,59 @@ pub const SYNC_FRAME: &str = r#"{"type":"sync"}"#;
 /// The owner a nudge names when every socket should sync (a replica lost its link to the others
 /// and can't know what it missed). It is the nil account, which no one has.
 const EVERYONE: Owner = Owner::User(UserId(Uuid::nil()));
+
+/// The most sockets one account may hold open at once on a replica. A person has a web vault or
+/// two, the desktop app and a phone; this is several times that. Without a cap, one account could
+/// open sockets until the server's connection limit is spent and nobody else could connect.
+pub const MAX_SOCKETS_PER_ACCOUNT: usize = 16;
+
+/// How many sockets each account holds open on this replica.
+#[derive(Debug, Default)]
+pub struct LiveSockets {
+    open: Arc<Mutex<HashMap<UserId, usize>>>,
+}
+
+impl LiveSockets {
+    /// A place for one more socket of `user`, or `None` when it holds `cap` already. The place is
+    /// given back when the returned [`SocketSlot`] is dropped, which is when the socket ends.
+    pub fn admit(&self, user: UserId, cap: usize) -> Option<SocketSlot> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = open.entry(user).or_insert(0);
+        if *held >= cap {
+            return None;
+        }
+        *held += 1;
+        Some(SocketSlot {
+            open: Arc::clone(&self.open),
+            user,
+        })
+    }
+
+    /// How many sockets `user` holds open.
+    pub fn held(&self, user: UserId) -> usize {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.get(&user).copied().unwrap_or(0)
+    }
+}
+
+/// One open socket's place in [`LiveSockets`]. Dropping it frees the place.
+#[derive(Debug)]
+pub struct SocketSlot {
+    open: Arc<Mutex<HashMap<UserId, usize>>>,
+    user: UserId,
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = open.get_mut(&self.user) {
+            *held = held.saturating_sub(1);
+            if *held == 0 {
+                open.remove(&self.user);
+            }
+        }
+    }
+}
 
 /// Where a commit's nudge goes when it isn't delivered locally.
 type Outbound = Arc<dyn Fn(Owner) + Send + Sync>;
@@ -279,6 +333,27 @@ mod tests {
         let mut failing = || async { None };
         refresh_owners(&mut owners, &mut failing).await;
         assert_eq!(owners, vec![user]);
+    }
+
+    #[test]
+    fn an_account_holds_only_so_many_sockets_and_a_closed_one_frees_its_place() {
+        let sockets = LiveSockets::default();
+        let ana = UserId::random();
+        let bob = UserId::random();
+        let slots: Vec<_> = (0..3)
+            .map(|_| sockets.admit(ana, 3).expect("a place"))
+            .collect();
+        assert!(sockets.admit(ana, 3).is_none(), "the fourth is refused");
+        assert_eq!(sockets.held(ana), 3);
+        // Another account has places of its own.
+        let _bobs = sockets.admit(bob, 3).expect("a place for another account");
+        drop(slots);
+        assert_eq!(sockets.held(ana), 0);
+        assert!(
+            sockets.admit(ana, 3).is_some(),
+            "closed sockets free their places"
+        );
+        assert_eq!(sockets.held(bob), 1);
     }
 
     #[tokio::test]
