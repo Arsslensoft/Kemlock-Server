@@ -101,6 +101,38 @@ impl Rig {
         }
     }
 
+    /// The Owner turns `accountRecovery` off again: the next record of the chain.
+    async fn turn_recovery_off(&self) {
+        let sam = Person::new(*self.owner.0.as_bytes(), 1);
+        let records = self
+            .w
+            .spaces
+            .chain_records(self.space, 0)
+            .await
+            .expect("the records read");
+        let mut chain = Chain::new(*self.space.0.as_bytes(), 0);
+        chain.head = records.last().map(|r| (r.seq, r.link));
+        let step = chain.record(
+            &sam,
+            Body::Policies {
+                policies: Policies::default(),
+            },
+        );
+        let mut append = append_of(self.space, &sam, &[&step]);
+        append.expected = self
+            .w
+            .spaces
+            .chain_head(self.space)
+            .await
+            .expect("the head reads");
+        append.records[0].seq = u64::try_from(records.len()).expect("a few records");
+        self.w
+            .spaces
+            .chain_append(self.space, append)
+            .await
+            .expect("the policy is stored");
+    }
+
     /// The Owner changes the recovery key: record 7, which makes earlier boxes stale.
     async fn rotate_recovery_key(&self) {
         let sam = Person::new(*self.owner.0.as_bytes(), 1);
@@ -384,4 +416,25 @@ async fn boxes_stay_after_the_recovery_key_changes_and_are_served_stale() {
             current: Some(KEY_SEQ + 2)
         })
     );
+}
+
+#[tokio::test]
+async fn an_admin_cannot_fetch_a_box_after_the_space_turned_recovery_off() {
+    let r = Rig::new(true).await;
+    r.recovery()
+        .enrol(&actor(r.member), r.space, KEY_SEQ, Rig::boxed())
+        .await
+        .expect("they enrol");
+    r.recovery()
+        .fetch(&actor(r.admin), r.space, r.member)
+        .await
+        .expect("an admin recovers while the policy is on");
+    r.turn_recovery_off().await;
+    // The box is still stored, and nobody may read it.
+    for caller in [r.admin, r.owner] {
+        assert_eq!(
+            r.recovery().fetch(&actor(caller), r.space, r.member).await,
+            Err(RecoveryError::NotEnabled)
+        );
+    }
 }
