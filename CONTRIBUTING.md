@@ -72,6 +72,11 @@ npm run e2e                               # Playwright journeys and axe checks
   `.github/workflows/ci.yml` and commit the result; CI fails on a difference.
 - Dependencies are checked by `cargo deny` and `cargo vet`. A new crate needs a reason in the commit
   message, and may need a `cargo vet` entry.
+- `cargo vet` trusts the people who published each crate's releases in the two years before
+  2026-12-20, so updates they publish pass without a new exemption. A crate new to the tree, or a
+  release by someone else, still fails: read it, then add an exemption, an audit or
+  `cargo vet trust <crate> <publisher> --criteria safe-to-deploy`. Trust lasts a year; renew it with
+  `scripts/vet-renew-trust.sh` when CI warns.
 
 ## Write good changes
 
