@@ -543,7 +543,10 @@ impl<S: FedStore> Replica<S> {
                 }))
             }
             Request::Promote { record } => {
-                let keys = self.directory().await?;
+                // The key that checks the promotion is the one held for its vault.
+                let keys = self
+                    .directory(home::peek_promotion(record)?.vault)
+                    .await?;
                 let promotion = home::open_promotion(record, &keys)?;
                 let current = self
                     .store
@@ -764,7 +767,7 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         envelopes: &[Vec<u8>],
     ) -> Result<Counts> {
-        let keys = self.directory().await?;
+        let keys = self.directory(vault).await?;
         let direct = self.peer_keys().await?;
         let settings = self
             .store
@@ -1036,7 +1039,7 @@ impl<S: FedStore> Replica<S> {
                     ));
                 }
             };
-            let keys = self.directory().await?;
+            let keys = self.directory(vault).await?;
             let page_start = after;
             for envelope in envelopes {
                 let record: HomeRecord = home::open_home_record(&envelope, &keys)?;
@@ -1170,7 +1173,7 @@ impl<S: FedStore> Replica<S> {
             .await?
             .ok_or(FedError::UnknownVault)?;
         let record = pick_held(&current, new_home)?;
-        let keys = self.directory().await?;
+        let keys = self.directory(vault).await?;
         let promotion = home::open_promotion(&record, &keys)?;
         let mut next = home::apply_promotion(&current, &promotion)?;
         next.promotion = Some(record);

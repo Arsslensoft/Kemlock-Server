@@ -16,6 +16,7 @@ use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
 };
+use crate::tables::federation_keys::learned_keys;
 use crate::tables::federation_logs::peer_events;
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
@@ -409,6 +410,13 @@ async fn delete_owner_data(
     peer_cursors::Entity::delete_many()
         .filter(peer_cursors::Column::OwnerType.eq(owner_type))
         .filter(peer_cursors::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    // What peers vouched for in this vault: keys that check only its changes.
+    learned_keys::Entity::delete_many()
+        .filter(learned_keys::Column::OwnerType.eq(owner_type))
+        .filter(learned_keys::Column::OwnerId.eq(owner_id))
         .exec(txn)
         .await
         .store()?;

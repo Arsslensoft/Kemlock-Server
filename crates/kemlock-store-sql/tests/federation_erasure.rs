@@ -20,6 +20,7 @@ use kemlock_federation::home::VaultFederation;
 use kemlock_federation::members::{MemberAccount, MemberDevice};
 use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::{PeerRepo, VaultRepo};
+use kemlock_federation::relay::{LearnedKey, OriginKeys};
 use kemlock_store_sql::SqlStore;
 use time::macros::datetime;
 
@@ -224,6 +225,19 @@ async fn a_replica_deletes_its_copy_of_an_erased_vault_and_the_copied_account() 
         .expect("offer");
     // Another account's vault on this server must survive.
     let (other, other_items) = account_with_items(&store, "bob", 1).await;
+    // What peers vouched for in the vault goes with it; another vault's keys stay.
+    let vouched = |vault: Owner| LearnedKey {
+        vault,
+        server: ServerId::random(),
+        key: vec![1; 1984],
+        via: home,
+        learned_at: 1_800_000_000,
+    };
+    store.put_learned_key(&vouched(vault)).await.expect("a key");
+    store
+        .put_learned_key(&vouched(Owner::User(other.id)))
+        .await
+        .expect("a key");
 
     let erased = VaultErasure::erase_vault(&store, vault)
         .await
@@ -251,6 +265,9 @@ async fn a_replica_deletes_its_copy_of_an_erased_vault_and_the_copied_account() 
             .is_some()
     );
     assert_eq!(events_named(&store, "federation.vault_erased").await, 1);
+    let kept = store.learned_keys().await.expect("keys");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].vault, Owner::User(other.id));
 }
 
 #[tokio::test]

@@ -22,10 +22,11 @@
 //! The receiver trusts the attester as it trusts the chain's pairings: it checks the signature
 //! under the key it pinned for the attester, that the attester is the peer that answered, that the
 //! record is for this vault and names a server in the vault's set, and that it isn't about this
-//! server. A key learned this way is kept (`learned_keys`) and used only to verify records of
-//! servers it isn't directly paired with: a key from pairing always wins, a different key from
-//! another attester than the first is refused, and a revocation or rotation of the server's key
-//! (see [`crate::keyrecs`]) updates or drops it. A change from an origin that is neither paired nor
+//! server. A key learned this way is kept (`learned_keys`, one for each vault and server) and used
+//! only to verify records of that vault from servers it isn't directly paired with: a key from
+//! pairing always wins, a key learned for a vault is never replaced by a later attestation (from
+//! the attester or any other), and only a revocation or rotation of the server's own key (see
+//! [`crate::keyrecs`]) updates or drops it. A change from an origin that is neither paired nor
 //! in the vault's set is refused whatever key signed it.
 
 use crate::cbor::Value;
@@ -54,6 +55,8 @@ pub const CONTEXT: &str = "federation-key-attestation";
 /// The identity key of a server this server isn't paired with, as a peer vouched for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LearnedKey {
+    /// The vault whose peer vouched for it: the key is used for this vault's changes only.
+    pub vault: Owner,
     pub server: ServerId,
     /// A `sig1` public key.
     pub key: Vec<u8>,
@@ -65,7 +68,7 @@ pub struct LearnedKey {
 
 /// What federation needs from storage to keep learned keys. The defaults keep nothing.
 pub trait OriginKeys: Send + Sync {
-    /// Keeps the key, replacing one held for the same server.
+    /// Keeps the key, replacing one held for the same vault and server.
     fn put_learned_key(&self, _key: &LearnedKey) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }
@@ -74,7 +77,12 @@ pub trait OriginKeys: Send + Sync {
         ready(Ok(Vec::new()))
     }
 
-    fn remove_learned_key(&self, _server: ServerId) -> impl Future<Output = R<()>> + Send {
+    /// Drops the copies of `key` held for `server`, in every vault; its other keys stay.
+    fn remove_learned_key(
+        &self,
+        _server: ServerId,
+        _key: &[u8],
+    ) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }
 }
@@ -128,8 +136,13 @@ impl Attestation {
 }
 
 impl<S: FedStore> Replica<S> {
-    /// The identity key this server holds for `server`: pinned at pairing, or else learned.
-    pub(crate) async fn known_key(&self, server: ServerId) -> Result<Option<Vec<u8>>> {
+    /// The identity key this server holds for `server`: pinned at pairing, or else learned for
+    /// `vault`.
+    pub(crate) async fn known_key(
+        &self,
+        vault: Owner,
+        server: ServerId,
+    ) -> Result<Option<Vec<u8>>> {
         if let Some(peer) = self.store.get_peer(server).await? {
             return Ok(Some(peer.identity_key));
         }
@@ -138,7 +151,7 @@ impl<S: FedStore> Replica<S> {
             .learned_keys()
             .await?
             .into_iter()
-            .find(|l| l.server == server)
+            .find(|l| l.vault == vault && l.server == server)
             .map(|l| l.key))
     }
 
@@ -159,7 +172,7 @@ impl<S: FedStore> Replica<S> {
             {
                 continue;
             }
-            let Some(key) = self.known_key(server).await? else {
+            let Some(key) = self.known_key(vault, server).await? else {
                 continue;
             };
             let attestation = Attestation {
@@ -224,19 +237,25 @@ impl<S: FedStore> Replica<S> {
             if SigPublicKey::from_any_bytes(&a.key).is_err() {
                 return Err(FedError::Malformed("an attested key is not valid"));
             }
-            match learned.iter().find(|l| l.server == a.server) {
-                Some(held) if held.key == a.key => continue,
-                Some(held) if held.via != peer => {
+            // A key learned for this vault stays: a peer, the one that vouched for it or another,
+            // can't replace it by vouching again. A rotation or revocation signed by the server's
+            // own key does (see `keyrecs`).
+            if let Some(held) = learned
+                .iter()
+                .find(|l| l.vault == vault && l.server == a.server)
+            {
+                if held.key != a.key {
                     tracing::warn!(
                         server = %a.server,
-                        "two peers vouched for different keys of one server: the first is kept"
+                        via = %peer,
+                        "a peer vouched for another key than the one learned for this vault: the first is kept"
                     );
-                    continue;
                 }
-                _ => {}
+                continue;
             }
             self.store
                 .put_learned_key(&LearnedKey {
+                    vault,
                     server: a.server,
                     key: a.key,
                     via: peer,
@@ -248,15 +267,16 @@ impl<S: FedStore> Replica<S> {
         Ok(new)
     }
 
-    /// The keys that may sign the changes this server accepts: those of the peers it is paired
-    /// with, those it learned for servers it isn't paired with, and its own, since its own changes
-    /// come back through relays. A peer that was revoked, or that is known at all, is not replaced by
-    /// a learned key.
-    pub(crate) async fn directory(&self) -> Result<HashMap<ServerId, SigPublicKey>> {
+    /// The keys that may sign the changes this server accepts for `vault`: those of the peers it is
+    /// paired with, those it learned for this vault for servers it isn't paired with, and its own,
+    /// since its own changes come back through relays. A peer that was revoked, or that is known at
+    /// all, is not replaced by a learned key.
+    pub(crate) async fn directory(&self, vault: Owner) -> Result<HashMap<ServerId, SigPublicKey>> {
         let mut keys = HashMap::new();
         let peers = self.store.list_peers().await?;
         for learned in self.store.learned_keys().await? {
-            if peers.iter().all(|p| p.id != learned.server)
+            if learned.vault == vault
+                && peers.iter().all(|p| p.id != learned.server)
                 && let Ok(key) = SigPublicKey::from_any_bytes(&learned.key)
             {
                 keys.insert(learned.server, key);
@@ -442,7 +462,9 @@ mod tests {
         let mut record = crate::change::ChangeRecord::from_item(&stored.entries[0].item, vec![]);
         record.change.origin = t.a.server_id();
         let forged = record.sign(&t.b.identity().signing).expect("sign").encode();
-        assert!(crate::change::open(&forged, &t.c.directory().await.expect("keys")).is_err());
+        assert!(
+            crate::change::open(&forged, &t.c.directory(t.vault).await.expect("keys")).is_err()
+        );
     }
 
     #[tokio::test]
@@ -467,6 +489,7 @@ mod tests {
         let envelope = record.sign(&outsider.signing).expect("sign").encode();
         t.c.store
             .put_learned_key(&LearnedKey {
+                vault: t.vault,
                 server: outsider.server,
                 key: outsider.public.as_bytes().to_vec(),
                 via: t.b.server_id(),
@@ -481,5 +504,61 @@ mod tests {
             "an origin outside the set"
         );
         assert!(t.c.store.get(item).is_none());
+    }
+
+    /// Answers every call with the one response it holds.
+    struct Canned(Option<Response>);
+
+    impl Channel for Canned {
+        async fn call(&mut self, _request: &Request) -> Result<Response> {
+            Ok(self.0.take().expect("one call"))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_learned_key_is_kept_for_its_vault_and_its_voucher_cannot_replace_it() {
+        let t = chain().await;
+        let mut from_b = Direct {
+            remote: &t.b,
+            caller: t.c.server_id(),
+        };
+        assert_eq!(
+            t.c.learn_origin_keys(&mut from_b, t.b.server_id(), t.vault)
+                .await,
+            Ok(1)
+        );
+        let learned = t.c.store.learned_keys().await.expect("keys");
+        assert_eq!(learned.len(), 1);
+        assert_eq!(learned[0].vault, t.vault);
+
+        // The key checks the changes of the vault it was vouched for in, and no other vault's.
+        let other = Owner::User(UserId::random());
+        let a = t.a.server_id();
+        assert!(t.c.directory(t.vault).await.expect("keys").contains_key(&a));
+        assert!(!t.c.directory(other).await.expect("keys").contains_key(&a));
+        assert_eq!(t.c.known_key(other, a).await, Ok(None));
+
+        // The peer that vouched for it says later that A has another key: the first is kept.
+        let other_key = identity(9, NOW, &Suite::IMPLEMENTED)
+            .public
+            .as_bytes()
+            .to_vec();
+        let again = Attestation {
+            vault: t.vault,
+            server: a,
+            key: other_key,
+            attester: t.b.server_id(),
+            issued_at: NOW,
+        };
+        let mut canned = Canned(Some(Response::OriginKeys {
+            vault: t.vault,
+            records: vec![again.sign(&t.b.identity().signing).expect("sign").encode()],
+        }));
+        assert_eq!(
+            t.c.learn_origin_keys(&mut canned, t.b.server_id(), t.vault)
+                .await,
+            Ok(0)
+        );
+        assert_eq!(t.c.store.learned_keys().await.expect("keys"), learned);
     }
 }

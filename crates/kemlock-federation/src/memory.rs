@@ -1447,7 +1447,9 @@ impl KeyStore for MemoryStore {
 impl OriginKeys for MemoryStore {
     async fn put_learned_key(&self, key: &LearnedKey) -> Result<(), StoreError> {
         let mut extras = self.extras();
-        extras.learned.retain(|l| l.server != key.server);
+        extras
+            .learned
+            .retain(|l| !(l.vault == key.vault && l.server == key.server));
         extras.learned.push(key.clone());
         Ok(())
     }
@@ -1456,8 +1458,10 @@ impl OriginKeys for MemoryStore {
         Ok(self.extras().learned.clone())
     }
 
-    async fn remove_learned_key(&self, server: ServerId) -> Result<(), StoreError> {
-        self.extras().learned.retain(|l| l.server != server);
+    async fn remove_learned_key(&self, server: ServerId, key: &[u8]) -> Result<(), StoreError> {
+        self.extras()
+            .learned
+            .retain(|l| l.server != server || l.key != key);
         Ok(())
     }
 }

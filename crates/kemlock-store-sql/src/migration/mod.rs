@@ -87,6 +87,7 @@ mod m20261206_030001_report_quotas;
 mod m20261206_040001_change_password_requests;
 mod m20261206_050001_space_report_meta;
 mod m20261207_010001_policy_no_passkey_use;
+mod m20261219_010001_learned_keys_per_vault;
 
 use sea_orm_migration::prelude::*;
 
@@ -179,6 +180,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_040001_change_password_requests::Migration),
             Box::new(m20261206_050001_space_report_meta::Migration),
             Box::new(m20261207_010001_policy_no_passkey_use::Migration),
+            Box::new(m20261219_010001_learned_keys_per_vault::Migration),
         ]
     }
 }
