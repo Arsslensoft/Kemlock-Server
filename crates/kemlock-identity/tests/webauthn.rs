@@ -79,7 +79,15 @@ fn a_passkey_registration_asks_for_a_discoverable_credential_with_user_verificat
         options["authenticatorSelection"]["userVerification"],
         "required"
     );
-    assert_eq!(options["pubKeyCredParams"][0]["alg"], -7);
+    // webauthn-rs's secure algorithms, most preferred first: ES384, RS256, then ES256, which
+    // stays for authenticators that only support it. Listed in full so a change shows up here.
+    let algs: Vec<_> = options["pubKeyCredParams"]
+        .as_array()
+        .expect("pubKeyCredParams is a list")
+        .iter()
+        .map(|param| param["alg"].as_i64())
+        .collect();
+    assert_eq!(algs, [Some(-35), Some(-257), Some(-7)]);
     assert_eq!(options["challenge"].as_str().map(str::len), Some(43));
     assert_eq!(options["timeout"], 60_000);
 }
