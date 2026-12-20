@@ -482,3 +482,180 @@ async fn emergency_routes_need_a_signed_in_device() {
     let reply = s.sam.get("/kem/v1/emergency").await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
 }
+
+const GRANTS: &str = "/kem/v1/emergency/grants";
+
+impl Scene {
+    /// Names `email` and returns the reply, whatever it is.
+    async fn invite_to(&self, email: &str) -> Reply {
+        self.sam(
+            "POST",
+            GRANTS,
+            Some(json!({"email": email, "kind": "view", "waitDays": 7})),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn inviting_and_revoking_in_turn_does_not_mail_one_address_without_end() {
+    let mut s = scene().await;
+    // Each invitation is mailed; revoking it frees the slot of the ten live grants, but not the
+    // address's budget of the day.
+    for round in 0..5 {
+        let invited = s.invite_to("pat@example.org").await;
+        assert_eq!(
+            invited.status,
+            StatusCode::CREATED,
+            "round {round}: {:?}",
+            invited.json()
+        );
+        let id = invited.json()["id"].as_str().expect("id").to_owned();
+        let revoked = s.sam("DELETE", &format!("{GRANTS}/{id}"), None).await;
+        assert_eq!(revoked.status, StatusCode::NO_CONTENT);
+    }
+    let sixth = s.invite_to("pat@example.org").await;
+    assert_eq!(
+        sixth.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        sixth.json()
+    );
+    assert_eq!(sixth.problem(), "rate-limited");
+
+    // Another account can't mail that address either, and the address spelled another way is the
+    // same address; other addresses are fine.
+    let lee_client = s.app.client();
+    let lee = register_and_sign_in(&lee_client, "lee@example.org").await;
+    let elsewhere = s
+        .call(
+            &lee_client,
+            &lee,
+            "POST",
+            GRANTS,
+            Some(json!({"email": " Pat@Example.org ", "kind": "view", "waitDays": 7})),
+        )
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        s.invite_to("quinn@example.org").await.status,
+        StatusCode::CREATED
+    );
+
+    // A day later the address can be named again.
+    s.app.clock.advance(Duration::hours(25));
+    s.relogin().await;
+    assert_eq!(
+        s.invite_to("pat@example.org").await.status,
+        StatusCode::CREATED
+    );
+}
+
+#[tokio::test]
+async fn one_account_may_name_only_so_many_contacts_in_a_day_whatever_it_revokes() {
+    let s = scene().await;
+    for n in 0..10 {
+        let invited = s.invite_to(&format!("contact{n}@example.org")).await;
+        assert_eq!(
+            invited.status,
+            StatusCode::CREATED,
+            "{n}: {:?}",
+            invited.json()
+        );
+        let id = invited.json()["id"].as_str().expect("id").to_owned();
+        s.sam("DELETE", &format!("{GRANTS}/{id}"), None).await;
+    }
+    // No live grant is left, and the eleventh is still refused.
+    let overview = s.sam("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(overview["trustedContacts"], json!([]));
+    let eleventh = s.invite_to("contact10@example.org").await;
+    assert_eq!(
+        eleventh.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        eleventh.json()
+    );
+}
+
+#[tokio::test]
+async fn an_invitation_that_is_refused_uses_none_of_the_budget() {
+    let s = scene().await;
+    s.invite("view", 7).await;
+    // Eight duplicates (409) and eight malformed invitations (400) are never 429: nothing was
+    // mailed, so nothing was counted. The malformed one is to another address, as one to the
+    // invited contact is a duplicate before it is read.
+    for _ in 0..8 {
+        assert_eq!(s.invite_to(CONTACT).await.status, StatusCode::CONFLICT);
+        let bad = s
+            .sam(
+                "POST",
+                GRANTS,
+                Some(json!({"email": "other@example.org", "kind": "view", "waitDays": 0})),
+            )
+            .await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        s.invite_to("pat@example.org").await.status,
+        StatusCode::CREATED
+    );
+}
+
+#[tokio::test]
+async fn a_contact_whose_request_is_refused_may_ask_again_only_so_often_in_a_day() {
+    let mut s = scene().await;
+    let id = s.confirmed("view", 7).await;
+    let path = |step: &str| format!("{GRANTS}/{id}/{step}");
+    for round in 0..3 {
+        let asked = s.kim("POST", &path("initiate"), None).await;
+        assert_eq!(
+            asked.status,
+            StatusCode::OK,
+            "round {round}: {:?}",
+            asked.json()
+        );
+        let refused = s.sam("POST", &path("reject"), None).await;
+        assert_eq!(refused.status, StatusCode::OK, "{:?}", refused.json());
+    }
+    let fourth = s.kim("POST", &path("initiate"), None).await;
+    assert_eq!(
+        fourth.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        fourth.json()
+    );
+    assert_eq!(fourth.problem(), "rate-limited");
+    // The wait is the time until the day's window ends, not a short backoff.
+    let wait: u64 = fourth
+        .header("retry-after")
+        .and_then(|v| v.parse().ok())
+        .expect("a Retry-After");
+    assert!(wait > 80_000 && wait <= 86_400, "Retry-After {wait}");
+
+    s.app.clock.advance(Duration::hours(25));
+    s.relogin().await;
+    let later = s.kim("POST", &path("initiate"), None).await;
+    assert_eq!(later.status, StatusCode::OK, "{:?}", later.json());
+}
+
+#[tokio::test]
+async fn a_request_that_is_refused_for_its_state_uses_none_of_the_budget() {
+    let s = scene().await;
+    let id = s.invite("view", 7).await;
+    let path = |step: &str| format!("{GRANTS}/{id}/{step}");
+    // Not accepted, not confirmed, by the wrong party: all refused before any mail.
+    for _ in 0..6 {
+        let early = s.kim("POST", &path("initiate"), None).await;
+        assert_ne!(early.status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(early.status.is_client_error());
+    }
+    s.kim("POST", &path("accept"), None).await;
+    s.sam(
+        "POST",
+        &path("confirm"),
+        Some(json!({"sealedKey": sealed_box()})),
+    )
+    .await;
+    let asked = s.kim("POST", &path("initiate"), None).await;
+    assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
+}

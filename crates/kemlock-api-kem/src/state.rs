@@ -208,6 +208,18 @@ pub struct Limits {
     /// Change-password requests made or cleared by one account: 120 an hour. Each new request
     /// nudges the item's editors, so this bounds what one manager can make their phones do.
     pub space_requests: Limiter,
+    /// Emergency-access contacts named by one account: 10 a day, counting each one that was
+    /// mailed (the use case refuses more than ten at once, but a grant that is revoked frees its
+    /// slot, so invite, revoke and invite again would mail without end). Counted by the
+    /// account, so a revoked grant's slot stays used for the day.
+    pub emergency_invite: Limiter,
+    /// Emergency-access invitations mailed to one address, from whichever account: 5 a day. A
+    /// stranger's address is mailed on a grantor's word alone, so this is what stops many
+    /// accounts, or many invitations in turn, from filling one inbox.
+    pub emergency_target: Limiter,
+    /// Requests for access on one emergency grant: 3 a day. Each one mails the grantor; a
+    /// contact whose request is refused and asks again would otherwise do it as often as it likes.
+    pub emergency_initiate: Limiter,
 }
 
 impl Default for Limits {
@@ -230,6 +242,9 @@ impl Default for Limits {
             lookup: Limiter::new(10, 600),
             breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),
             space_requests: Limiter::new(120, 3600),
+            emergency_invite: Limiter::new(10, 86_400),
+            emergency_target: Limiter::new(5, 86_400),
+            emergency_initiate: Limiter::new(3, 86_400),
         }
     }
 }
