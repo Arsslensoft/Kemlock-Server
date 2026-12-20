@@ -6,7 +6,7 @@ use crate::dto::{
     SignedWritesDto, SyncBody, SyncQuery, SyncResponse,
 };
 use crate::extract::{Authed, BatchBody, Body};
-use crate::problem::Problem;
+use crate::problem::{Problem, rate_limited};
 use crate::routes::duplicates::{batch_with_tags, item_with_tags};
 use crate::routes::spaces::{Caller, Env, nonce_header};
 use crate::state::{Crypto, Store};
@@ -552,6 +552,9 @@ where
     Ok(Json(ResolveResponse { resolved }))
 }
 
+/// What a client refused for holding too many sockets is told to wait, in seconds.
+const LIVE_RETRY_SECS: u64 = 30;
+
 /// `GET /kem/v1/live`: a WebSocket of "sync now" nudges for the account's vault and the spaces
 /// it is in when the socket opens. The upgrade is authenticated like any other request; a
 /// membership that ends later stops that space's nudges at the socket's next session check (a
@@ -570,6 +573,12 @@ where
     let api = env.api.clone();
     let hub = api.hub.clone();
     let spaces = env.spaces.clone();
+    // One account may not take every connection the server has: past its cap a socket is refused,
+    // and a place is held until the socket ends.
+    let slot = api
+        .live_sockets
+        .admit(caller.0.actor.user, crate::live::MAX_SOCKETS_PER_ACCOUNT)
+        .ok_or_else(|| rate_limited(LIVE_RETRY_SECS))?;
     let owners = owners_of(&env.spaces, caller.0.actor.user).await?;
     // The socket ends with the access token that opened it, and sooner if the session ends.
     let lifetime = crate::live::until_expiry(caller.0.expires_at, api.now());
@@ -585,7 +594,8 @@ where
     let upgrade = upgrade
         .max_message_size(crate::live::MAX_CLIENT_MESSAGE_BYTES)
         .max_frame_size(crate::live::MAX_CLIENT_MESSAGE_BYTES);
-    Ok(upgrade.on_upgrade(move |socket| {
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let _slot = slot;
         crate::live::serve_socket(
             socket,
             hub,
@@ -604,6 +614,7 @@ where
                 async move { owners_of(&spaces, user).await.ok() }
             },
         )
+        .await;
     }))
 }
 

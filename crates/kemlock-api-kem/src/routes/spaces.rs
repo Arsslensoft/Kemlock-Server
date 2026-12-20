@@ -14,7 +14,7 @@
 use crate::dto::{BatchResponse, ItemDto, decode};
 use crate::extract::{Authed, BatchBody, Body, DPOP_NONCE};
 use crate::problem::{Problem, rate_limited};
-use crate::routes::guard;
+use crate::routes::{guard, guard_flat};
 use crate::state::{Api, Crypto, RESEND_WINDOW_SECS, Store};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
@@ -1254,8 +1254,15 @@ where
     };
     let space = space_id(&id)?;
     let actor = caller.actor();
+    // The address is looked up for the invitation, so it is limited per caller: a burst of an
+    // onboarding is let through, and what is over it waits for the window to end.
+    guard_flat(
+        &env.api.limits.invite,
+        &format!("invite:{}", actor.user),
+        env.api.now(),
+    )?;
     let member = env.invite().execute(&actor, space, input).await?;
-    mail_invitations(&env, actor.user, &[member.user], space).await;
+    mail_new_invitations(&env, actor.user, &[member.user], space).await;
     Ok((StatusCode::CREATED, Json(MemberDto::of(&member))))
 }
 
@@ -1301,6 +1308,34 @@ pub(crate) async fn mail_invitations<S, P, K, R>(
             notices.send(Notice::Invitation(notice)).await;
         });
     }
+}
+
+/// [`mail_invitations`] for invitations just made, at most once in [`RESEND_WINDOW_SECS`] for a
+/// (space, invitee) pair however the invitation came to be. Without it, inviting, removing and
+/// inviting again mails the same address without end, round the resend limit. The invitation is
+/// made either way: a pair already mailed is only not mailed again until the window ends (the
+/// invitee sees it when they sign in, and a resend follows once it has).
+pub(crate) async fn mail_new_invitations<S, P, K, R>(
+    env: &Env<S, P, K, R>,
+    inviter: UserId,
+    invitees: &[UserId],
+    space: SpaceId,
+) where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
+{
+    let now = env.api.now();
+    let fresh: Vec<UserId> = invitees
+        .iter()
+        .copied()
+        .filter(|invitee| {
+            let turn = format!("{space}/{invitee}");
+            matches!(env.api.invited_mails.insert(turn.as_bytes(), now), Ok(true))
+        })
+        .collect();
+    mail_invitations(env, inviter, &fresh, space).await;
 }
 
 /// `POST /kem/v1/spaces/{id}/members/{user}/resend`: mails an invitee their invitation again.

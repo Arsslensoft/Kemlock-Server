@@ -89,9 +89,10 @@ const MAX_USED_STATES: usize = 100_000;
 /// The most spent login states remembered at once from unauthenticated finishes, which anyone can
 /// fill through opaque/start and passkey options: they have a set of their own, so filling it
 /// refuses new sign-ins and nothing else (see [`crate::dpop::MAX_OPEN_JTIS`]).
-const MAX_OPEN_USED_STATES: usize = 25_000;
-/// How many of them one client address may take, so a few addresses can't fill the set.
-const OPEN_USED_STATES_PER_SOURCE: usize = MAX_OPEN_USED_STATES / 100;
+const MAX_OPEN_USED_STATES: usize = 100_000;
+/// How many of them one client (an IPv4 address or an IPv6 /48) may take, so that it takes 400 of
+/// them to fill the set.
+const OPEN_USED_STATES_PER_SOURCE: usize = MAX_OPEN_USED_STATES / 400;
 /// How long after a resend of an invitation the same member's invitation can't be resent.
 pub(crate) const RESEND_WINDOW_SECS: i64 = 600;
 
@@ -180,10 +181,17 @@ pub struct Limits {
     /// Second-step challenges made per account: 10 in 5 minutes (as long as a challenge lives),
     /// so someone who holds the password can't pile up open challenges to guess codes on.
     pub challenges: Limiter,
-    /// Authenticated requests per device: 240 a minute, then doubling delays. Anyone who can
+    /// Authenticated requests per device: 240 a minute, then a refusal until the minute ends
+    /// (flat; counted once the session is found good, see `Authed`). Anyone who can
     /// register an account holds a token, and each request with one puts a proof in the replay
     /// set of authenticated proofs, so this bounds what one registration can put there.
     pub device_proof: Limiter,
+    /// Authenticated requests per account, all its devices together: 600 a minute, then a refusal
+    /// until the minute ends (flat, and counted only for requests that authenticate, so a token
+    /// that is refused can't use up the owner's share). The replay set holds each authenticated proof for two minutes, so this bounds what
+    /// one account's memory share can grow to (`dpop::MAX_ACCOUNT_JTIS`) however many devices it
+    /// has, and there is no global cap left for a group of accounts to fill.
+    pub account_proof: Limiter,
     /// Asking to change the sign-in address: 3 an hour per account, whether or not the address is
     /// free. Each ask mails someone, and trying addresses is how an account would be probed.
     pub email_change: Limiter,
@@ -201,6 +209,22 @@ pub struct Limits {
     /// Change-password requests made or cleared by one account: 120 an hour. Each new request
     /// nudges the item's editors, so this bounds what one manager can make their phones do.
     pub space_requests: Limiter,
+    /// Inviting people to spaces by email, per caller: 30 in 10 minutes (an onboarding burst), then
+    /// a refusal until the window ends (flat), counted apart from `lookup` (a client looks an account up, then invites it).
+    /// The invitation says whether the address has an account, as the lookup does.
+    pub invite: Limiter,
+    /// Emergency-access contacts named by one account: 10 a day, counting each one that was
+    /// mailed (the use case refuses more than ten at once, but a grant that is revoked frees its
+    /// slot, so invite, revoke and invite again would mail without end). Counted by the
+    /// account, so a revoked grant's slot stays used for the day.
+    pub emergency_invite: Limiter,
+    /// Emergency-access invitations mailed to one address, from whichever account: 5 a day. A
+    /// stranger's address is mailed on a grantor's word alone, so this is what stops many
+    /// accounts, or many invitations in turn, from filling one inbox.
+    pub emergency_target: Limiter,
+    /// Requests for access on one emergency grant: 3 a day. Each one mails the grantor; a
+    /// contact whose request is refused and asks again would otherwise do it as often as it likes.
+    pub emergency_initiate: Limiter,
 }
 
 impl Default for Limits {
@@ -218,10 +242,15 @@ impl Default for Limits {
             register: Limiter::new(10, 3600),
             challenges: Limiter::new(10, 300),
             device_proof: Limiter::new(240, 60),
+            account_proof: Limiter::new(600, 60),
             email_change: Limiter::new(3, 3600),
             lookup: Limiter::new(10, 600),
             breach_server: Limiter::new(SERVER_LOOKUPS_PER_MINUTE, 60),
             space_requests: Limiter::new(120, 3600),
+            invite: Limiter::new(30, 600),
+            emergency_invite: Limiter::new(10, 86_400),
+            emergency_target: Limiter::new(5, 86_400),
+            emergency_initiate: Limiter::new(3, 86_400),
         }
     }
 }
@@ -259,16 +288,22 @@ pub struct Inner<S, P, K> {
     pub live: Live,
     /// OPAQUE login states that were finished (rightly or wrongly) by a signed-in caller (the
     /// password check before an erase or a change, the admin console's step-up): each is good
-    /// once.
+    /// once, and not at all after a sign-in finished it (nor a sign-in after this), see
+    /// [`Api::spend_state`]. Use `spend_state`, not this set alone.
     pub used_states: TimedSet,
     /// The same for the finishes nobody is signed in for (the password sign-in, a passkey sign-in),
     /// which anyone can start: a set of their own, so a flood of them can't refuse the other.
     pub used_states_open: TimedSet,
+    /// The `/live` sockets each account holds open, which are capped per account.
+    pub(crate) live_sockets: crate::live::LiveSockets,
     /// Devices whose use of this API was recorded in the last minute, so an authenticated request
     /// costs the store a write at most once a minute per device.
     pub(crate) recorded_use: TimedSet,
     /// Members whose invitation was mailed again in the last 10 minutes: one resend each.
     pub(crate) resent_invitations: TimedSet,
+    /// (Space, invitee) pairs whose invitation was mailed in the last 10 minutes, whichever way
+    /// it was made: inviting, removing and inviting again mails once, as a resend does.
+    pub(crate) invited_mails: TimedSet,
     /// How the routes that live beside the main router's (the authenticator app's, the recovery
     /// code's) check a mailed proof: set by `two_step_router`, which holds the store of codes.
     /// Unset, only what needs no store proves it.
@@ -313,12 +348,24 @@ impl<S, P, K> Api<S, P, K> {
         state: &[u8],
         now: i64,
     ) -> Result<bool, Full> {
-        self.used_states_open.insert_from(
-            crate::ratelimit::ip_key(ip).as_bytes(),
+        let fresh = self.used_states_open.insert_from(
+            crate::ratelimit::ip_key_48(ip).as_bytes(),
             OPEN_USED_STATES_PER_SOURCE,
             state,
             now,
-        )
+        )?;
+        // A state that a signed-in caller spent as a proof is spent for the sign-in too, and the
+        // other way round (see `spend_state`): one login state is good for one finish. Looked at
+        // after the insert, so two finishes racing across the sets both lose rather than both win.
+        Ok(fresh && !self.used_states.contains(state, now))
+    }
+
+    /// Remembers a login state finished by a signed-in caller, as the proof of the password before
+    /// a sensitive change. `Ok(false)` for a state already spent, here or at a sign-in, and
+    /// `Err(Full)` when the set is full.
+    pub fn spend_state(&self, state: &[u8], now: i64) -> Result<bool, Full> {
+        let fresh = self.used_states.insert(state, now)?;
+        Ok(fresh && !self.used_states_open.contains(state, now))
     }
 }
 
@@ -356,8 +403,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             live,
             used_states: TimedSet::new(states_ttl, MAX_USED_STATES),
             used_states_open: TimedSet::new(states_ttl, MAX_OPEN_USED_STATES),
+            live_sockets: crate::live::LiveSockets::default(),
             recorded_use: TimedSet::new(USE_GRANULARITY.whole_seconds(), MAX_USED_STATES),
             resent_invitations: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),
+            invited_mails: TimedSet::new(RESEND_WINDOW_SECS, MAX_USED_STATES),
             proofs: std::sync::OnceLock::new(),
             assertions: std::sync::OnceLock::new(),
             two_step_settings: std::sync::OnceLock::new(),
@@ -639,5 +688,37 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// Seconds since the Unix epoch, from the platform clock.
     pub(crate) fn now(&self) -> i64 {
         self.crypto.now().unix_timestamp()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_takes_hundreds_of_sources_to_fill_the_set_of_open_login_states() {
+        const { assert!(MAX_OPEN_USED_STATES / OPEN_USED_STATES_PER_SOURCE >= 400) };
+        // A client may finish as many as the sign-in limit lets one address start in the time a
+        // state is kept.
+        const { assert!(OPEN_USED_STATES_PER_SOURCE >= 240) };
+    }
+
+    #[test]
+    fn the_open_login_states_are_counted_per_ipv6_48_so_a_host_has_one_share() {
+        let set = TimedSet::new(300, MAX_OPEN_USED_STATES);
+        let take = |ip: &str, n: usize| {
+            let ip: IpAddr = ip.parse().expect("an address");
+            set.insert_from(
+                crate::ratelimit::ip_key_48(ip).as_bytes(),
+                2,
+                format!("state-{n}").as_bytes(),
+                1_000,
+            )
+        };
+        // Two /56s of one /48 share two places; another /48 has its own.
+        assert_eq!(take("2001:db8:1:100::1", 1), Ok(true));
+        assert_eq!(take("2001:db8:1:200::1", 2), Ok(true));
+        assert_eq!(take("2001:db8:1:300::1", 3), Err(Full));
+        assert_eq!(take("2001:db8:2::1", 4), Ok(true));
     }
 }

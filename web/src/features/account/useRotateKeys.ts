@@ -13,6 +13,7 @@ import { assertWithPasskeyAndPrf } from '@/lib/passkey';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { manifestKeeper } from '@/manifest/instance';
 import { describeProfileError } from './profileErrors';
+import { useWireProof } from './useWireProof';
 import type { RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
 import {
   type RotationDeps,
@@ -79,6 +80,7 @@ export function useRotateKeys(email: string, twoStep: boolean) {
   });
   const { run, pending, error } = useRun(describeRotation);
   const keyProof = useKeyProof(run);
+  const wire = useWireProof();
   const [progress, setProgress] = useState<RotationProgress | null>(null);
   const [done, setDone] = useState<RotateDone | null>(null);
   /** The passkeys whose unlock the last rotation removed, with the credential to touch for each. */
@@ -118,14 +120,19 @@ export function useRotateKeys(email: string, twoStep: boolean) {
           .then(() => true)
           .catch(() => false),
       dismiss: () => setDone(null),
-      readdPasskey: async (id) => {
+      readdPasskey: async (id, proof) => {
         const target = removed.find((passkey) => passkey.id === id);
         if (!target) return false;
-        const kept = await run(() =>
-          readdPasskeyUnlock({ api: passkeysApi, crypto: vaultCrypto, assert: assertWithPasskeyAndPrf }, target).then(
-            () => true,
-          ),
-        );
+        const kept = await run(async () => {
+          // The proof is made right before the call, since a login state works once.
+          const wired = proof === undefined ? undefined : await wire(proof);
+          await readdPasskeyUnlock(
+            { api: passkeysApi, crypto: vaultCrypto, assert: assertWithPasskeyAndPrf },
+            target,
+            wired,
+          );
+          return true;
+        });
         if (kept) await queryClient.invalidateQueries({ queryKey: ['security', 'passkeys'] });
         return kept === true;
       },

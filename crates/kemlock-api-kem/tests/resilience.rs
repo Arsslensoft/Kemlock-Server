@@ -25,14 +25,19 @@ use common::{
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{profile_router, resilience_router};
+use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_app::passkeys::PasskeyRepo;
 use kemlock_app::ports::{Clock, PasswordAuth, StoreError};
+use kemlock_app::profile::ProfileRepo;
 use kemlock_app::recovery_kit::RecoveryKitRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_crypto::keys::RootKey;
 use kemlock_crypto::password_wrap::{auth_secret_v2, open_v2, seal_v2};
 use kemlock_crypto::sk1::ClientSecretKey;
-use kemlock_domain::{KdfParams, Passkey, PasskeyId, PrfWrap, RecoveryKit, UserId};
+use kemlock_domain::{
+    Email, EmailChange, KdfParams, Passkey, PasskeyId, PrfWrap, RecoveryKit, User, UserId,
+    UserResilience,
+};
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -47,10 +52,66 @@ fn next_peer() -> SocketAddr {
     SocketAddr::from(([10, 9, (n >> 8) as u8, (n & 0xff) as u8], 6000))
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct ResilienceRepos {
     passkeys: FakePasskeys,
     kits: Arc<Mutex<HashMap<UserId, RecoveryKit>>>,
+    profile: FakeProfile,
+}
+
+impl ResilienceRepos {
+    fn over(store: &common::fakes::FakeStore) -> Self {
+        ResilienceRepos {
+            passkeys: FakePasskeys::default(),
+            kits: Arc::default(),
+            profile: FakeProfile::over(store),
+        }
+    }
+}
+
+impl ProfileRepo for ResilienceRepos {
+    async fn has_sso_identity(&self, user: UserId) -> Result<bool, StoreError> {
+        self.profile.has_sso_identity(user).await
+    }
+    async fn put_email_change(&self, change: &EmailChange) -> Result<(), StoreError> {
+        self.profile.put_email_change(change).await
+    }
+    async fn email_change_of(&self, user: UserId) -> Result<Option<EmailChange>, StoreError> {
+        self.profile.email_change_of(user).await
+    }
+    async fn email_change_by_token(
+        &self,
+        token_hash: [u8; 32],
+    ) -> Result<Option<EmailChange>, StoreError> {
+        self.profile.email_change_by_token(token_hash).await
+    }
+    async fn set_name(&self, user: UserId, name: Option<&str>) -> Result<bool, StoreError> {
+        self.profile.set_name(user, name).await
+    }
+    async fn remove_email_change(&self, user: UserId) -> Result<(), StoreError> {
+        self.profile.remove_email_change(user).await
+    }
+    async fn replace_credentials(&self, before: &User, after: &User) -> Result<bool, StoreError> {
+        self.profile.replace_credentials(before, after).await
+    }
+    async fn rekey_credentials(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        self.profile
+            .rekey_credentials(before, after, resilience)
+            .await
+    }
+    async fn apply_email_change(
+        &self,
+        change: &EmailChange,
+        before: &User,
+        after: &User,
+    ) -> Result<bool, StoreError> {
+        self.profile.apply_email_change(change, before, after).await
+    }
 }
 
 impl PasskeyRepo for ResilienceRepos {
@@ -93,6 +154,16 @@ impl PasskeyRepo for ResilienceRepos {
     ) -> Result<(), StoreError> {
         self.passkeys.set_passkey_wrap(user, id, wrap).await
     }
+    async fn set_passkey_wrap_if_unset(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: &PrfWrap,
+    ) -> Result<bool, StoreError> {
+        self.passkeys
+            .set_passkey_wrap_if_unset(user, id, wrap)
+            .await
+    }
 }
 
 impl RecoveryKitRepo for ResilienceRepos {
@@ -134,14 +205,39 @@ struct Rig {
     repos: ResilienceRepos,
 }
 
+/// The mail the server sent.
+#[derive(Clone, Default)]
+struct Mailbox(Arc<Mutex<Vec<Notice>>>);
+
+impl Outbox for Mailbox {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.0.lock().expect("the lock").push(notice);
+        })
+    }
+}
+
+impl Mailbox {
+    /// Whether `to` was told that the sign-in record of the account changed, with the other
+    /// devices signed out.
+    fn told_password_changed(&self, to: &str) -> bool {
+        self.0.lock().expect("the lock").iter().any(|notice| {
+            matches!(notice, Notice::PasswordChanged(n)
+                if n.to.as_str() == to && n.others_signed_out)
+        })
+    }
+}
+
 fn rig() -> Rig {
-    let app = App::new(true);
-    let profile_repo = FakeProfile::over(&app.store);
-    let repos = ResilienceRepos::default();
+    rig_over(App::new(true))
+}
+
+fn rig_over(app: App) -> Rig {
+    let repos = ResilienceRepos::over(&app.store);
     let router = app
         .router
         .clone()
-        .merge(profile_router(app.api.clone(), profile_repo))
+        .merge(profile_router(app.api.clone(), repos.profile.clone()))
         .merge(resilience_router(app.api.clone(), repos.clone()));
     Rig { app, router, repos }
 }
@@ -574,6 +670,7 @@ async fn oprf_epoch_rotation_signals_rekey_and_migrates_account_online() {
         &unb64(rkj["response"].as_str().unwrap()),
     )
     .unwrap();
+    let (rk_ls, rk_fin) = rig.reauth(&client, "epoch@example.org", &PASSWORD).await;
     let rk_finished = rig
         .authed(
             &client,
@@ -581,6 +678,8 @@ async fn oprf_epoch_rotation_signals_rekey_and_migrates_account_online() {
             "PUT",
             "/kem/v1/account/opaque-epoch/finish",
             Some(json!({
+                "loginState": rk_ls,
+                "finalization": rk_fin,
                 "upload": b64(&rk_upload),
                 "wrappedRootKey": b64(&[0x77; WRAPPED_ROOT_KEY_LEN]),
                 "ticket": rkj["ticket"],
@@ -602,6 +701,308 @@ async fn oprf_epoch_rotation_signals_rekey_and_migrates_account_online() {
         .expect("epoch 2 login succeeds");
     assert_eq!(login2.status, StatusCode::OK);
     assert!(login2.json().get("rekeyOpaqueEpoch").is_none());
+}
+
+/// Rotates the server to epoch 2, signs the account in under epoch 1 and asks for the first
+/// message of the re-keying: the session, the answer (with the ticket) and the client's upload.
+async fn start_rekey(rig: &Rig, client: &Client, email: &str) -> (Session, Value, Vec<u8>) {
+    assert_eq!(rig.app.crypto.password.rotate_epoch(), 2);
+    let (login, _) = rig
+        .sign_in_with_secret(client, email, &PASSWORD, test_device())
+        .await
+        .expect("the login under epoch 1 succeeds");
+    assert_eq!(login.status, StatusCode::OK);
+    let session = Session::from_tokens(&login.json()["tokens"]);
+    let (started, upload) = start_rekey_on(rig, client, &session).await;
+    (session, started, upload)
+}
+
+/// The first message of the re-keying, for a session that exists already.
+async fn start_rekey_on(rig: &Rig, client: &Client, session: &Session) -> (Value, Vec<u8>) {
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("registration start");
+    let started = rig
+        .authed(
+            client,
+            session,
+            "POST",
+            "/kem/v1/account/opaque-epoch/start",
+            Some(json!({"request": b64(&request)})),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let started = started.json();
+    let (upload, _) = kemlock_crypto::opaque::client_registration_finish(
+        state,
+        &PASSWORD,
+        &unb64(started["response"].as_str().expect("response")),
+    )
+    .expect("registration finish");
+    (started, upload)
+}
+
+#[tokio::test]
+async fn rekeying_the_opaque_record_needs_the_password_proved_again() {
+    let mailbox = Mailbox::default();
+    let rig = rig_over(App::mailing(true, Arc::new(mailbox.clone())));
+    let client = rig.client();
+    let email = "rekey-proof@example.org";
+    let _first = register_and_sign_in(&client, email).await;
+    let (session, started, upload) = start_rekey(&rig, &client, email).await;
+    let before = rig.app.store.user_by_email(email).expect("the account");
+
+    // A stolen session alone (no login state, no finalization) changes nothing.
+    let stolen = rig
+        .authed(
+            &client,
+            &session,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(json!({
+                "upload": b64(&upload),
+                "wrappedRootKey": b64(&[0x66; WRAPPED_ROOT_KEY_LEN]),
+                "ticket": started["ticket"],
+            })),
+        )
+        .await;
+    assert_eq!(stolen.status, StatusCode::BAD_REQUEST);
+    let untouched = rig.app.store.user_by_email(email).expect("the account");
+    assert_eq!(untouched.opaque_record, before.opaque_record);
+    assert_eq!(untouched.wrapped_root_key, before.wrapped_root_key);
+    assert_eq!(untouched.security_stamp, before.security_stamp);
+
+    // A change of address asked for before is pending, and the re-key is not a change of password.
+    let user = rig.app.store.user_by_email(email).expect("the account").id;
+    let pending = EmailChange {
+        user,
+        email: Email::parse("new-rekey-proof@example.org").expect("an address"),
+        token_hash: [7; 32],
+        opaque_record: vec![1],
+        kdf: before.kdf.clone(),
+        wrapped_root_key: vec![2],
+        key_version: 1,
+        requested_at: OffsetDateTime::now_utc(),
+        expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
+    };
+    rig.repos
+        .profile
+        .put_email_change(&pending)
+        .await
+        .expect("a pending change");
+
+    // With the password proved again it goes through and ends the other sessions.
+    let (login_state, finalization) = rig.reauth(&client, email, &PASSWORD).await;
+    let body = json!({
+        "loginState": login_state,
+        "finalization": finalization,
+        "upload": b64(&upload),
+        "wrappedRootKey": b64(&[0x66; WRAPPED_ROOT_KEY_LEN]),
+        "ticket": started["ticket"],
+    });
+    let done = rig
+        .authed(
+            &client,
+            &session,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.json());
+    assert_eq!(done.json()["epoch"], 2);
+    let after = rig.app.store.user_by_email(email).expect("the account");
+    assert_ne!(after.security_stamp, before.security_stamp);
+    assert_eq!(after.wrapped_root_key, vec![0x66; WRAPPED_ROOT_KEY_LEN]);
+    // Nothing says the password changed: it did not. And the pending change of address stays.
+    assert!(!mailbox.told_password_changed(email));
+    assert!(rig.repos.profile.pending(user).is_some());
+    assert!(
+        rig.app
+            .store
+            .events()
+            .iter()
+            .any(|event| event.action == "account.opaque_epoch_rekeyed")
+    );
+    let old = rig
+        .authed(&client, &session, "GET", "/kem/v1/account/profile", None)
+        .await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let fresh = Session::from_tokens(&done.json()["tokens"]);
+    let new = rig
+        .authed(&client, &fresh, "GET", "/kem/v1/account/profile", None)
+        .await;
+    assert_eq!(new.status, StatusCode::OK);
+
+    // The login state was spent: the same request again changes nothing more.
+    let again = rig
+        .authed(
+            &client,
+            &fresh,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(body),
+        )
+        .await;
+    assert_ne!(again.status, StatusCode::OK);
+    assert_eq!(
+        rig.app
+            .store
+            .user_by_email(email)
+            .expect("the account")
+            .security_stamp,
+        after.security_stamp
+    );
+}
+
+#[tokio::test]
+async fn rekeying_the_opaque_record_with_a_second_step_on_asks_its_proof_too() {
+    use kemlock_app::ports::{SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
+    const TOTP_SECRET: &[u8] = b"12345678901234567890";
+    const TOTP_SECRET_BASE32: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+    let rig = rig();
+    let client = rig.client();
+    let email = "rekey-step@example.org";
+    let session = register_and_sign_in(&client, email).await;
+    assert_eq!(rig.app.crypto.password.rotate_epoch(), 2);
+    let (started, upload) = start_rekey_on(&rig, &client, &session).await;
+    let before = rig.app.store.user_by_email(email).expect("the account");
+    rig.app
+        .store
+        .put(&TwoFactor {
+            user: before.id,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: rig
+                .app
+                .crypto
+                .seal(kemlock_app::sealed::PURPOSE_TOTP, TOTP_SECRET),
+            enabled: true,
+            created_at: rig.app.clock.now(),
+        })
+        .await
+        .expect("the second step is stored");
+
+    let (login_state, finalization) = rig.reauth(&client, email, &PASSWORD).await;
+    let mut body = json!({
+        "loginState": login_state,
+        "finalization": finalization,
+        "upload": b64(&upload),
+        "wrappedRootKey": b64(&[0x66; WRAPPED_ROOT_KEY_LEN]),
+        "ticket": started["ticket"],
+    });
+    // The password alone is not enough: refused before the password is spent, nothing written.
+    let bare = rig
+        .authed(
+            &client,
+            &session,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+    let untouched = rig.app.store.user_by_email(email).expect("the account");
+    assert_eq!(untouched.opaque_record, before.opaque_record);
+    assert_eq!(untouched.security_stamp, before.security_stamp);
+
+    // With the code of the authenticator app beside the password it goes through.
+    body["proof"] = json!(common::totp_now(&rig.app, TOTP_SECRET_BASE32));
+    let done = rig
+        .authed(
+            &client,
+            &session,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(body),
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.json());
+    assert_ne!(
+        rig.app
+            .store
+            .user_by_email(email)
+            .expect("the account")
+            .security_stamp,
+        before.security_stamp
+    );
+}
+
+#[tokio::test]
+async fn rekeying_a_record_that_is_under_the_active_epoch_is_refused() {
+    let rig = rig();
+    let client = rig.client();
+    let email = "rekey-current@example.org";
+    let session = register_and_sign_in(&client, email).await;
+    let before = rig.app.store.user_by_email(email).expect("the account");
+
+    let (_state, request) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("registration start");
+    let started = rig
+        .authed(
+            &client,
+            &session,
+            "POST",
+            "/kem/v1/account/opaque-epoch/start",
+            Some(json!({"request": b64(&request)})),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CONFLICT);
+    assert_eq!(started.problem(), "opaque-epoch-current");
+
+    let finished = rig
+        .authed(
+            &client,
+            &session,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(json!({
+                "loginState": b64(&[1u8; 8]),
+                "finalization": b64(&[2u8; 8]),
+                "upload": b64(&[3u8; 8]),
+                "wrappedRootKey": b64(&[0x55; WRAPPED_ROOT_KEY_LEN]),
+                "ticket": b64(&[4u8; 8]),
+            })),
+        )
+        .await;
+    assert_eq!(finished.status, StatusCode::CONFLICT);
+    assert_eq!(finished.problem(), "opaque-epoch-current");
+    let after = rig.app.store.user_by_email(email).expect("the account");
+    assert_eq!(after.security_stamp, before.security_stamp);
+    assert_eq!(after.wrapped_root_key, before.wrapped_root_key);
+}
+
+#[tokio::test]
+async fn rekeying_the_opaque_record_loses_to_a_write_made_meanwhile() {
+    let rig = rig();
+    let client = rig.client();
+    let email = "rekey-race@example.org";
+    let _first = register_and_sign_in(&client, email).await;
+    let (session, started, upload) = start_rekey(&rig, &client, email).await;
+    let before = rig.app.store.user_by_email(email).expect("the account");
+
+    // Another request writes the account between the read and the write.
+    rig.repos.profile.interfere_once();
+    let (login_state, finalization) = rig.reauth(&client, email, &PASSWORD).await;
+    let lost = rig
+        .authed(
+            &client,
+            &session,
+            "PUT",
+            "/kem/v1/account/opaque-epoch/finish",
+            Some(json!({
+                "loginState": login_state,
+                "finalization": finalization,
+                "upload": b64(&upload),
+                "wrappedRootKey": b64(&[0x66; WRAPPED_ROOT_KEY_LEN]),
+                "ticket": started["ticket"],
+            })),
+        )
+        .await;
+    assert_eq!(lost.status, StatusCode::CONFLICT);
+    assert_eq!(lost.problem(), "account-changed");
+    let after = rig.app.store.user_by_email(email).expect("the account");
+    assert_eq!(after.opaque_record, before.opaque_record);
+    assert_eq!(after.wrapped_root_key, before.wrapped_root_key);
 }
 
 #[tokio::test]
@@ -1137,6 +1538,27 @@ async fn opaque2_sk2_sig2_registration_login_upgrade_downgrade_and_epoch_rotatio
         1,
     )
     .unwrap();
+    // The proof of the password is a second login under the epoch the record still has.
+    let (re_state, re_req) =
+        opaque2::client_login_start(&auth_sec, email.as_bytes(), 1, &srv_kx1_pk).unwrap();
+    let re_started = client
+        .send(
+            "POST",
+            "/kem/v2/auth/login/start",
+            Req {
+                body: Some(json!({"email": email, "request": b64(&re_req)})),
+                peer: Some(next_peer()),
+                ..Req::default()
+            },
+        )
+        .await
+        .json();
+    let (re_mac, _, _) = opaque2::client_login_finish(
+        re_state,
+        &auth_sec,
+        &unb64(re_started["response"].as_str().unwrap()),
+    )
+    .unwrap();
     let rk_fin = rig
         .authed(
             &client,
@@ -1144,6 +1566,8 @@ async fn opaque2_sk2_sig2_registration_login_upgrade_downgrade_and_epoch_rotatio
             "PUT",
             "/kem/v1/account/opaque-epoch/finish",
             Some(json!({
+                "loginState": re_started["loginStateToken"],
+                "finalization": b64(&re_mac),
                 "upload": b64(&rk_rec),
                 "wrappedRootKey": b64(&rk_wrapped),
                 "ticket": rk_start["ticket"],

@@ -2,17 +2,25 @@ import { useState } from 'react';
 import type { PasskeyDto } from '@/api/passkeys';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
-import { type KeyProof, ProofInput, type UiProof, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 
 export interface PasskeysCardProps {
   /** undefined while loading */
   passkeys: PasskeyDto[] | undefined;
   busy: boolean;
   /**
-   * Whether a second step is on: a passkey signs in without the password or the second step, so
-   * adding one then takes a fresh proof, as adding a security key does.
+   * Whether adding a passkey takes a fresh proof: a passkey signs in without the password or the
+   * second step, so the server always asks one (an account with nothing to prove with is let
+   * through). Removing a passkey always asks one.
    */
   proofNeeded?: boolean;
+  /** No second step is on, so the master password is the proof, typed here and never mailed. */
+  passwordProof?: boolean;
+  /**
+   * The account has no password and no second step, only keys: the proof is a key's answer, and
+   * nothing about a code is said.
+   */
+  keyOnly?: boolean;
   /** Answers the proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
   /**
@@ -26,7 +34,8 @@ export interface PasskeysCardProps {
   onCancel?: () => void;
   /** Answers true when the passkey was added, so the proof panel can close. */
   onAdd: (proof?: UiProof) => Promise<boolean> | void;
-  onRemove: (id: string) => void;
+  /** Answers true when the passkey was removed, so the proof panel can close. */
+  onRemove: (id: string, proof: UiProof) => Promise<boolean> | void;
 }
 
 /** The passkeys of the account, as rows of the two-step card: what is there, add one, remove one. */
@@ -34,6 +43,8 @@ export function PasskeysCard({
   passkeys,
   busy,
   proofNeeded = false,
+  passwordProof = false,
+  keyOnly = false,
   keyProof,
   mailsCode = true,
   onAskProof,
@@ -44,6 +55,18 @@ export function PasskeysCard({
   const t = useT();
   const [asking, setAsking] = useState(false);
   const [proof, setProof] = useState<UiProof>('');
+  // The passkey being removed, until its proof comes.
+  const [removing, setRemoving] = useState<PasskeyDto | null>(null);
+  const [removeProof, setRemoveProof] = useState<UiProof>('');
+  const start = (): UiProof => (passwordProof ? { masterPassword: '' } : '');
+  // Where no code is mailed for this account, its code field says which codes work.
+  const codeLabel = mailsCode ? {} : { label: t('security.proof.appCode') };
+  function askToRemove(passkey: PasskeyDto) {
+    setRemoving(passkey);
+    setRemoveProof(start());
+    setAsking(false);
+    if (mailsCode && !passwordProof) onAskProof?.();
+  }
   return (
     <>
       <div className="row">
@@ -65,9 +88,10 @@ export function PasskeysCard({
                 void onAdd();
                 return;
               }
-              setProof('');
+              setProof(start());
               setAsking(true);
-              if (mailsCode) onAskProof?.();
+              setRemoving(null);
+              if (mailsCode && !passwordProof) onAskProof?.();
             }}
           >
             {t('security.passkeys.add')}
@@ -89,14 +113,32 @@ export function PasskeysCard({
           }}
         >
           <p className="hint">
-            {t(mailsCode ? 'security.proofAdd.sent' : 'security.passkeys.proofApp')}
+            {t(
+              passwordProof
+                ? 'security.proofAdd.password'
+                : keyOnly
+                  ? 'security.passkeys.proofKey'
+                  : mailsCode
+                    ? 'security.proofAdd.sent'
+                    : 'security.passkeys.proofApp',
+            )}
           </p>
-          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} required={false} />
+          <ProofInput
+            value={proof}
+            onChange={setProof}
+            keyProof={keyProof}
+            busy={busy}
+            required={false}
+            masterPassword={passwordProof}
+            passwordOnly
+            keyOnly={keyOnly}
+            {...codeLabel}
+          />
           <div className="actions">
             <Button type="submit" variant="primary" isDisabled={busy || proofBlank(proof)}>
               {t('security.passkeys.add')}
             </Button>
-            {mailsCode ? (
+            {mailsCode && !passwordProof ? (
               <Button isDisabled={busy} onPress={() => onAskProof?.()}>
                 {t('security.proof.again')}
               </Button>
@@ -112,6 +154,64 @@ export function PasskeysCard({
           </div>
         </form>
       ) : null}
+      {removing ? (
+        <form
+          className="panel-body"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void Promise.resolve(onRemove(removing.id, proofValue(removeProof))).then((done) => {
+              if (done) {
+                setRemoving(null);
+                setRemoveProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setRemoveProof(keepAfterFailure);
+              }
+            });
+          }}
+        >
+          <p className="hint">
+            {t(
+              passwordProof
+                ? 'security.passkeys.removeProofPassword'
+                : keyOnly
+                  ? 'security.passkeys.removeProofKey'
+                  : mailsCode
+                  ? 'security.passkeys.removeProof'
+                  : 'security.passkeys.removeProofApp',
+              { name: removing.name },
+            )}
+          </p>
+          <ProofInput
+            value={removeProof}
+            onChange={setRemoveProof}
+            keyProof={keyProof}
+            busy={busy}
+            masterPassword={passwordProof}
+            passwordOnly
+            keyOnly={keyOnly}
+            {...codeLabel}
+          />
+          <div className="actions">
+            <Button type="submit" variant="danger" isDisabled={busy || proofBlank(removeProof)}>
+              {t('security.passkeys.removeConfirm')}
+            </Button>
+            {mailsCode && !passwordProof ? (
+              <Button isDisabled={busy} onPress={() => onAskProof?.()}>
+                {t('security.proof.again')}
+              </Button>
+            ) : null}
+            <Button
+              onPress={() => {
+                setRemoving(null);
+                setRemoveProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
+          </div>
+        </form>
+      ) : null}
       {passkeys?.map((passkey) => (
         <div className="row" key={passkey.id} data-testid="passkey">
           <div className="grow">{passkey.name}</div>
@@ -120,7 +220,7 @@ export function PasskeysCard({
             size="small"
             isDisabled={busy}
             aria-label={t('security.passkeys.remove', { name: passkey.name })}
-            onPress={() => onRemove(passkey.id)}
+            onPress={() => askToRemove(passkey)}
           >
             {t('security.passkeys.removeLabel')}
           </Button>

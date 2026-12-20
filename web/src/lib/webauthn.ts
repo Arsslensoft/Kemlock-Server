@@ -34,10 +34,20 @@ export interface RegisterPasskeyDeps {
   create?: typeof createPasskey;
 }
 
+/**
+ * A fresh proof, or the way to make one. The master password's proof works once and is made from
+ * what was typed, so a flow that waits on the authenticator makes it after the touch, not before.
+ */
+export type ProofSource = Proof | (() => Promise<Proof>);
+
+async function resolveProof(source: ProofSource | undefined): Promise<Proof | undefined> {
+  return typeof source === 'function' ? source() : source;
+}
+
 /** A passkey made in this browser and not yet stored: it can be stored again if the server refuses the proof. */
 export interface PreparedPasskey {
-  /** Stores it. With a second step on, `proof` is the fresh proof the server asks for. */
-  register: (name: string, proof?: Proof) => Promise<PasskeyDto>;
+  /** Stores it. `proof` is the fresh proof the server asks for (or how to make it, right now). */
+  register: (name: string, proof?: ProofSource) => Promise<PasskeyDto>;
 }
 
 /**
@@ -60,10 +70,12 @@ export async function preparePasskey(deps: RegisterPasskeyDeps): Promise<Prepare
     wipe(made.prfOutput);
   }
   return {
-    register: (name, proof) =>
-      proof === undefined
+    register: async (name, source) => {
+      const proof = await resolveProof(source);
+      return proof === undefined
         ? deps.passkeys.register(name, made.credential, prf)
-        : deps.passkeys.register(name, made.credential, prf, proof),
+        : deps.passkeys.register(name, made.credential, prf, proof);
+    },
   };
 }
 
@@ -75,8 +87,8 @@ export async function preparePasskey(deps: RegisterPasskeyDeps): Promise<Prepare
 export async function registerPasskey(
   deps: RegisterPasskeyDeps,
   name: string,
-  /** The fresh proof an account with a second step on has to give. */
-  proof?: Proof,
+  /** The fresh proof the server asks for when a passkey is added. */
+  proof?: ProofSource,
 ): Promise<PasskeyDto> {
   return (await preparePasskey(deps)).register(name, proof);
 }
@@ -105,11 +117,17 @@ export interface RegisterSecurityKeyDeps {
   create?: typeof createSecurityKey;
 }
 
-/** Makes a security key and turns it on as a second step. */
-export async function registerSecurityKey(deps: RegisterSecurityKeyDeps, name: string): Promise<void> {
+/** Makes a security key and turns it on as a second step, on the fresh proof the server asks for. */
+export async function registerSecurityKey(
+  deps: RegisterSecurityKeyDeps,
+  name: string,
+  proof?: ProofSource,
+): Promise<void> {
   const options = await deps.keys.creationOptions();
   const credential = await (deps.create ?? createSecurityKey)(options);
-  await deps.keys.confirm(name, credential);
+  const fresh = await resolveProof(proof);
+  if (fresh === undefined) await deps.keys.confirm(name, credential);
+  else await deps.keys.confirm(name, credential, fresh);
 }
 
 export interface ProveWithKeyDeps {

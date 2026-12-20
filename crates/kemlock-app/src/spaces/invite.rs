@@ -48,12 +48,15 @@ impl<R: SpaceRepo, U: UserRepo, V: EventLog, C: Clock> InviteMember<R, U, V, C> 
     ) -> Result<Member, SpacesError> {
         let email = Email::parse(&input.email)
             .map_err(|_| SpacesError::Rule(SpaceError::Invalid("not an email address")))?;
+        let state = load_open(&self.spaces, space).await?;
+        // Who may invite is settled before the address is looked at, so that only someone who may
+        // invite learns whether it has an account (see `LookupAccount`).
+        state.authorize_manage_users(actor.user)?;
         let invitee = self
             .users
             .by_email(&email)
             .await?
             .ok_or(SpacesError::NotFound)?;
-        let state = load_open(&self.spaces, space).await?;
         state.authorize_invite(actor.user, invitee.id, input.role, input.custom)?;
 
         let mut seen = BTreeSet::new();

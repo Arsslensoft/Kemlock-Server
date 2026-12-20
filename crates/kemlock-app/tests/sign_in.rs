@@ -430,6 +430,56 @@ async fn a_device_id_of_another_account_is_refused() {
     assert_eq!(result.map(|_| ()), Err(AppError::Duplicate));
 }
 
+#[tokio::test]
+async fn past_the_cap_of_devices_a_new_one_signs_out_the_one_used_longest_ago() {
+    let (mut world, user) = signed_in_world().await;
+    world.config.max_devices = 3;
+    let mut first = Vec::new();
+    for (n, name) in ["One", "Two", "Three"].into_iter().enumerate() {
+        let jkt = format!("jkt-{n}");
+        let signed = sign_in_with(&world, EMAIL, &PASSWORD, device(name), &jkt).await;
+        let Ok(SignedIn::Tokens(tokens)) = signed else {
+            panic!("tokens expected: {signed:?}");
+        };
+        first.push(tokens.device);
+        world.env.clock.advance(Duration::minutes(1));
+    }
+    assert_eq!(world.store.devices_of(user).len(), 3);
+
+    // The fourth does not fit: the first (the one seen longest ago) goes, with its tokens.
+    let signed = sign_in_with(&world, EMAIL, &PASSWORD, device("Four"), "jkt-3").await;
+    let Ok(SignedIn::Tokens(fourth)) = signed else {
+        panic!("the cap must not refuse a sign-in: {signed:?}");
+    };
+    let devices = world.store.devices_of(user);
+    assert_eq!(devices.len(), 3);
+    assert!(devices.iter().all(|d| d.id != first[0]));
+    assert!(devices.iter().any(|d| d.id == fourth.device));
+    let tokens = world.store.refresh_tokens();
+    assert!(tokens.iter().all(|t| t.device != first[0]));
+    let events = world.store.events();
+    assert!(events.iter().any(|e| e.action == "device.evicted"));
+
+    // A device the account has already is not a new one: nothing else goes.
+    let again = sign_in_with(&world, EMAIL, &PASSWORD, known_device(first[1]), "jkt-1").await;
+    assert!(matches!(again, Ok(SignedIn::Tokens(_))), "{again:?}");
+    let devices = world.store.devices_of(user);
+    assert_eq!(devices.len(), 3);
+    assert!(devices.iter().any(|d| d.id == first[1]));
+}
+
+#[tokio::test]
+async fn with_no_cap_an_account_keeps_every_device() {
+    let (mut world, user) = signed_in_world().await;
+    world.config.max_devices = 0;
+    for n in 0..5 {
+        let jkt = format!("jkt-{n}");
+        let signed = sign_in_with(&world, EMAIL, &PASSWORD, device("Pixel"), &jkt).await;
+        assert!(matches!(signed, Ok(SignedIn::Tokens(_))), "{signed:?}");
+    }
+    assert_eq!(world.store.devices_of(user).len(), 5);
+}
+
 async fn second_step_with(
     world: &World,
     challenge: Vec<u8>,

@@ -4,10 +4,10 @@
 //! same condition the real store's UPDATE has. Included by the app's and the API's tests.
 
 use super::FakeStore;
-use kemlock_app::ports::StoreError;
+use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_domain::unlock::EmergencyGrant;
-use kemlock_domain::{EmailChange, User, UserId};
+use kemlock_domain::{EmailChange, User, UserId, UserResilience};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -126,6 +126,24 @@ impl ProfileRepo for FakeProfile {
             .expect("the lock")
             .changes
             .remove(&before.id);
+        Ok(true)
+    }
+
+    async fn rekey_credentials(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        self.race(before.id);
+        if !self.store.update_credentials_if(before, after, false)? {
+            return Ok(false);
+        }
+        // Only the epoch and the protocol version, as the SQL store writes them.
+        let mut held = self.store.resilience(before.id).await?;
+        held.opaque_epoch = resilience.opaque_epoch;
+        held.auth_protocol_version = resilience.auth_protocol_version;
+        self.store.set_resilience(before.id, held).await?;
         Ok(true)
     }
 

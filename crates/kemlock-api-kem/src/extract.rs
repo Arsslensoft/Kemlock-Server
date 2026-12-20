@@ -362,10 +362,21 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> FromRequestParts<Api
             return Err(invalid_token(Problem::from(AppError::Unauthorized)));
         };
         // A token anyone who registered holds is enough to get a proof into the set of
-        // authenticated ones, so each device may make only so many a minute.
+        // authenticated ones, so each device may make only so many a minute, and all of an
+        // account's devices together only so many, so many devices don't multiply it. The
+        // limits are only looked at here: a try is counted below, once the session behind the
+        // token is found good, so a leaked or revoked token replayed without its key (or at
+        // all) can't use up the owner's share. They are flat, a refusal for the rest of the
+        // window with no growing wait, so an honest burst never becomes a lock-out.
+        let device_key = format!("device:{}", claims.device.0);
+        let account_key = format!("account:{}", claims.user);
         api.limits
             .device_proof
-            .check(&format!("device:{}", claims.device.0), api.now())
+            .flat_blocked(&device_key, api.now())
+            .map_err(rate_limited)?;
+        api.limits
+            .account_proof
+            .flat_blocked(&account_key, api.now())
             .map_err(rate_limited)?;
         // The proof is checked now but remembered only once the session behind the token is
         // found good, in the account's own share of the set: a token that is signed but refused
@@ -387,6 +398,15 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> FromRequestParts<Api
             .execute(token, &jkt)
             .await
             .map_err(|e| invalid_token(Problem::from(e)))?;
+        api.limits
+            .device_proof
+            .flat(&device_key, api.now())
+            .map_err(rate_limited)?;
+        // A refusal by the account's limit is not a try of this device: it is given back.
+        if let Err(wait) = api.limits.account_proof.flat(&account_key, api.now()) {
+            api.limits.device_proof.refund(&device_key, api.now());
+            return Err(rate_limited(wait));
+        }
         api.dpop
             .record_for_account(
                 &pending,

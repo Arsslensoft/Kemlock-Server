@@ -175,6 +175,42 @@ impl Limiter {
         Ok(())
     }
 
+    /// Counts one try for `key` against a flat limit: `limit` tries per window, then a refusal
+    /// until the window ends, with no doubling and no memory of earlier windows, so an honest
+    /// burst never grows into a long wait. `Err(seconds)` is the time until the window ends. A
+    /// refused try is not counted. For limits that bound a resource (a mailbox, a share of a
+    /// set) rather than guess at a secret.
+    pub fn flat(&self, key: &str, now: i64) -> Result<(), u64> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = state.entry(digest(key), now, self.retention_secs);
+        entry.roll(now, self.window_secs);
+        if entry.count >= self.limit() {
+            return Err(self.window_end(entry.window_start, now));
+        }
+        entry.count = entry.count.saturating_add(1);
+        Ok(())
+    }
+
+    /// Whether the flat limit of `key` is used up at `now`, without counting a try.
+    /// `Err(seconds)` is the time until its window ends.
+    pub fn flat_blocked(&self, key: &str, now: i64) -> Result<(), u64> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match state.peek(&digest(key)) {
+            Some(entry)
+                if now - entry.window_start < self.window_secs && entry.count >= self.limit() =>
+            {
+                Err(self.window_end(entry.window_start, now))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn window_end(&self, window_start: i64, now: i64) -> u64 {
+        u64::try_from(window_start + self.window_secs - now)
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// Whether `key` is waiting out a delay at `now`, without counting a try. `Err(seconds)` says
     /// how long to wait.
     pub fn blocked(&self, key: &str, now: i64) -> Result<(), u64> {
@@ -410,18 +446,39 @@ pub fn client_ip(peer: IpAddr, header: Option<&str>, trusted: &[Proxy]) -> IpAdd
     if !is_trusted(peer) {
         return peer;
     }
-    let addresses: Vec<IpAddr> = header
-        .split(',')
-        .filter_map(|part| part.trim().parse::<IpAddr>().ok())
+    // From the right, where the proxies write: the first address that is no proxy of ours is the
+    // client. An entry that can't be read is not skipped (what lies left of it was written by
+    // whoever sent the request, or by a proxy whose hop can't be told), so the peer is the answer.
+    let mut leftmost = None;
+    for part in header.rsplit(',') {
+        if part.trim().is_empty() {
+            continue;
+        }
+        let Some(ip) = forwarded_address(part) else {
+            return peer;
+        };
+        if !is_trusted(ip) {
+            return ip;
+        }
+        leftmost = Some(ip);
+    }
+    leftmost.unwrap_or(peer)
+}
+
+/// One address of a forwarded header, canonical. Proxies write it bare, in brackets (IPv6), or
+/// with the port of the connection (`203.0.113.7:51234`, `[2001:db8::1]:443`): all of them name
+/// the client, and none is an entry to skip.
+fn forwarded_address(part: &str) -> Option<IpAddr> {
+    let part = part.trim();
+    part.parse::<IpAddr>()
+        .ok()
+        .or_else(|| part.parse::<std::net::SocketAddr>().ok().map(|a| a.ip()))
+        .or_else(|| {
+            part.strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .and_then(|inner| inner.parse::<IpAddr>().ok())
+        })
         .map(|ip| ip.to_canonical())
-        .collect();
-    addresses
-        .iter()
-        .rev()
-        .find(|ip| !is_trusted(**ip))
-        .or(addresses.first())
-        .copied()
-        .unwrap_or(peer)
 }
 
 #[cfg(test)]
@@ -437,6 +494,42 @@ mod tests {
         assert_eq!(l.check("a", 1000), Err(1));
         // Still inside the first delay.
         assert_eq!(l.check("a", 1000), Err(1));
+    }
+
+    #[test]
+    fn a_flat_limit_refuses_until_the_window_ends_and_never_doubles() {
+        let l = Limiter::new(3, 60);
+        for _ in 0..3 {
+            assert_eq!(l.flat("a", 1000), Ok(()));
+        }
+        // Refused with the time left in the window, whatever the number of refused tries.
+        assert_eq!(l.flat("a", 1010), Err(50));
+        for _ in 0..20 {
+            assert_eq!(l.flat("a", 1010), Err(50));
+        }
+        assert_eq!(l.flat_blocked("a", 1030), Err(30));
+        // The window ends: the full limit is back, and no earlier refusal is remembered.
+        assert_eq!(l.flat_blocked("a", 1060), Ok(()));
+        for _ in 0..3 {
+            assert_eq!(l.flat("a", 1060), Ok(()));
+        }
+        assert_eq!(l.flat("a", 1061), Err(59));
+        // Another key is its own.
+        assert_eq!(l.flat("b", 1061), Ok(()));
+    }
+
+    #[test]
+    fn a_flat_peek_counts_nothing_and_a_refund_gives_a_try_back() {
+        let l = Limiter::new(2, 60);
+        for _ in 0..10 {
+            assert_eq!(l.flat_blocked("a", 0), Ok(()));
+        }
+        assert_eq!(l.flat("a", 0), Ok(()));
+        assert_eq!(l.flat("a", 0), Ok(()));
+        assert_eq!(l.flat_blocked("a", 1), Err(59));
+        l.refund("a", 1);
+        assert_eq!(l.flat("a", 1), Ok(()));
+        assert_eq!(l.flat("a", 1), Err(59));
     }
 
     #[test]
@@ -772,6 +865,44 @@ mod tests {
         assert_eq!(client_ip(outsider, Some(header), &[proxy.into()]), outsider);
         assert_eq!(client_ip(proxy, None, &[proxy.into()]), proxy);
         assert_eq!(client_ip(proxy, Some("garbage"), &[proxy.into()]), proxy);
+    }
+
+    #[test]
+    fn an_address_with_a_port_or_brackets_is_still_the_client() {
+        let proxy: IpAddr = "10.0.0.1".parse().expect("ip");
+        let trusted = [Proxy::from(proxy)];
+        let client: IpAddr = "198.51.100.4".parse().expect("ip");
+        let spoofed = "203.0.113.66";
+        // The proxy writes the client as `address:port`: it is not dropped for the one the
+        // sender wrote left of it.
+        let header = format!("{spoofed}, 198.51.100.4:51234");
+        assert_eq!(client_ip(proxy, Some(header.as_str()), &trusted), client);
+        let v6: IpAddr = "2001:db8::7".parse().expect("ip");
+        let header = format!("{spoofed}, [2001:db8::7]:443");
+        assert_eq!(client_ip(proxy, Some(header.as_str()), &trusted), v6);
+        let header = format!("{spoofed}, [2001:db8::7]");
+        assert_eq!(client_ip(proxy, Some(header.as_str()), &trusted), v6);
+        // A trusted proxy with a port after the client is skipped like one without.
+        assert_eq!(
+            client_ip(proxy, Some("198.51.100.4, 10.0.0.1:8080"), &trusted),
+            client
+        );
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_ends_the_search_at_the_peer() {
+        let proxy: IpAddr = "10.0.0.1".parse().expect("ip");
+        let trusted = [Proxy::from(proxy)];
+        // Whatever stands left of an entry nobody can read was not written by a proxy of ours.
+        assert_eq!(
+            client_ip(proxy, Some("203.0.113.66, unknown, 10.0.0.1"), &trusted),
+            proxy
+        );
+        // An empty entry (a trailing comma) is not an entry.
+        assert_eq!(
+            client_ip(proxy, Some("198.51.100.4, "), &trusted),
+            "198.51.100.4".parse::<IpAddr>().expect("ip")
+        );
     }
 
     #[test]

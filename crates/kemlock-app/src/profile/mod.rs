@@ -30,7 +30,7 @@ pub use devices::OtherDevices;
 pub use email::{ConfirmEmailChange, EmailChangeAsked, EmailChangeDone, EmailChanges};
 pub use error::ProfileError;
 pub use ports::ProfileRepo;
-pub use resilience::{RekeyOpaqueEpoch, RemovePassword};
+pub use resilience::{RekeyOpaqueEpoch, RekeyedEpoch, RemovePassword};
 pub use ticket::PURPOSE_REGISTRATION;
 pub use view::{Profile, ProfileView};
 

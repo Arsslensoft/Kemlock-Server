@@ -43,12 +43,14 @@ test('security on a server without mail', async ({ page }) => {
   await recoveryForm.getByRole('button', { name: 'Show the code' }).click();
   await expect(page.getByTestId('recovery-code').locator('code')).toHaveText(/^[a-z0-9 ]{20,}$/i, { timeout: 60_000 });
 
-  // The authenticator app goes on again, as the first second step, with no proof asked.
+  // The authenticator app goes on again, as the first second step: with no second step on, the
+  // master password is the fresh proof.
   await app.getByRole('button', { name: 'Set up' }).click();
   const typedKey = await page.locator('.scan .cmd code').innerText({ timeout: 60_000 });
   const totpSecret = typedKey.replace(/\s+/g, '');
   const { code, step } = await freshCode(totpSecret);
   await page.getByLabel('Code from your authenticator app').fill(code);
+  await page.getByRole('textbox', { name: 'Your master password, to prove it is you' }).fill(ADMIN.password);
   await page.getByRole('button', { name: 'Turn on two-step login' }).click();
   saveState({ totpSecret, totpStep: step });
   await expect(app.locator('.tag')).toHaveText('On', { timeout: 30_000 });

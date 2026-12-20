@@ -22,17 +22,19 @@ function deps() {
     creationOptions: vi.fn(async () => ({ challenge: 'AAAA' })),
     confirm: vi.fn(async () => ({ enabled: true, keys: [] })),
   };
-  const totpConfirm = vi.fn(async () => {
+  const totpConfirm = vi.fn(async (_code: string, _proof: unknown) => {
     order.push('totp');
   });
+  const proof = vi.fn(async () => ({ password: { loginState: 'ls', finalization: 'fin' } }));
   const create = vi.fn(async () => ({ credential: { id: 'c' }, credentialId: new Uint8Array([1]) }));
   const value: TwoStepSetupDeps = {
     passkeys: { passkeys, crypto: { prfWrapRoot: vi.fn() }, create },
     keys: { keys, create: vi.fn(async () => ({ id: 'k' })) },
     totpConfirm,
+    proof,
     name: 'Passkey',
   };
-  return { value, order, passkeys, keys, totpConfirm, create };
+  return { value, order, passkeys, keys, totpConfirm, create, proof };
 }
 
 beforeEach(() => setupMemory.clear());
@@ -52,7 +54,27 @@ describe('confirmAuthenticatorApp', () => {
     const d = deps();
     await confirmAuthenticatorApp(d.value, '123456');
     expect(d.passkeys.creationOptions).not.toHaveBeenCalled();
-    expect(d.totpConfirm).toHaveBeenCalledWith('123456');
+    expect(d.totpConfirm).toHaveBeenCalledWith('123456', { password: { loginState: 'ls', finalization: 'fin' } });
+  });
+
+  it('sends the password proof with the passkey and again with the code, each made when it is needed', async () => {
+    setupMemory.set({ wantPasskey: true });
+    const d = deps();
+    await confirmAuthenticatorApp(d.value, '123456');
+    const proof = { password: { loginState: 'ls', finalization: 'fin' } };
+    expect(d.passkeys.register).toHaveBeenCalledWith('Passkey', { id: 'c' }, undefined, proof);
+    expect(d.totpConfirm).toHaveBeenCalledWith('123456', proof);
+    // A check before anything is touched, one for the passkey, one for the code.
+    expect(d.proof).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops on a wrong password before the authenticator is touched', async () => {
+    setupMemory.set({ wantPasskey: true });
+    const d = deps();
+    d.proof.mockRejectedValueOnce(new Error('wrong password'));
+    await expect(confirmAuthenticatorApp(d.value, '123456')).rejects.toThrow('wrong password');
+    expect(d.passkeys.creationOptions).not.toHaveBeenCalled();
+    expect(d.totpConfirm).not.toHaveBeenCalled();
   });
 
   it('still confirms the code when the passkey fails, and says so', async () => {
@@ -77,18 +99,26 @@ describe('confirmSecurityKey', () => {
     const d = deps();
     await confirmSecurityKey(d.value);
     expect(d.keys.creationOptions).toHaveBeenCalledOnce();
-    expect(d.keys.confirm).toHaveBeenCalledWith('Passkey', { id: 'k' });
+    expect(d.keys.confirm).toHaveBeenCalledWith('Passkey', { id: 'k' }, { password: { loginState: 'ls', finalization: 'fin' } });
     expect(d.passkeys.register).not.toHaveBeenCalled();
     expect(setupMemory.get().twoStep).toBe('key');
+  });
+
+  it('stops on a wrong password before the key is touched', async () => {
+    const d = deps();
+    d.proof.mockRejectedValueOnce(new Error('wrong password'));
+    await expect(confirmSecurityKey(d.value)).rejects.toThrow('wrong password');
+    expect(d.keys.creationOptions).not.toHaveBeenCalled();
+    expect(setupMemory.get().twoStep).toBeUndefined();
   });
 });
 
 describe('confirmSecurityKey with a passkey ticked', () => {
-  it('makes the key, then the passkey, once each', async () => {
+  it('makes the passkey, then the key, once each, both on the password', async () => {
     setupMemory.set({ wantPasskey: true });
     const d = deps();
     expect(await confirmSecurityKey({ ...d.value, keyName: 'Security key' })).toEqual({ passkeyFailed: false });
-    expect(d.keys.confirm).toHaveBeenCalledWith('Security key', { id: 'k' });
+    expect(d.keys.confirm).toHaveBeenCalledWith('Security key', { id: 'k' }, { password: { loginState: 'ls', finalization: 'fin' } });
     expect(d.passkeys.register).toHaveBeenCalledOnce();
     expect(setupMemory.get()).toMatchObject({ passkeyMade: true, twoStep: 'key' });
     await confirmSecurityKey(d.value);
@@ -96,13 +126,15 @@ describe('confirmSecurityKey with a passkey ticked', () => {
     expect(d.passkeys.register).toHaveBeenCalledOnce();
   });
 
-  it('keeps the key when the passkey fails, says so, and asks only for the passkey again', async () => {
+  it('keeps the key when the passkey fails, says so, and leaves the passkey for Account security', async () => {
     setupMemory.set({ wantPasskey: true });
     const d = deps();
     d.create.mockRejectedValueOnce(new Error('cancelled'));
     expect(await confirmSecurityKey(d.value)).toEqual({ passkeyFailed: true });
     expect(setupMemory.get().twoStep).toBe('key');
-    expect(await confirmSecurityKey(d.value)).toEqual({ passkeyFailed: false });
+    // The key is on, so the master password no longer proves anything: no second try here.
+    expect(await confirmSecurityKey(d.value)).toEqual({ passkeyFailed: true });
     expect(d.keys.confirm).toHaveBeenCalledOnce();
+    expect(d.passkeys.register).not.toHaveBeenCalled();
   });
 });

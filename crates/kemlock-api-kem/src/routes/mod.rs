@@ -48,6 +48,12 @@ pub(crate) fn guard(limiter: &Limiter, key: &str, now: i64) -> Result<(), Proble
     limiter.check(key, now).map_err(rate_limited)
 }
 
+/// [`guard`] for a flat limit ([`Limiter::flat`]): a refusal lasts until the window ends and
+/// says how long that is, with no growing wait.
+pub(crate) fn guard_flat(limiter: &Limiter, key: &str, now: i64) -> Result<(), Problem> {
+    limiter.flat(key, now).map_err(rate_limited)
+}
+
 /// The limiter key of a space-report write (a change-password request, its clearing, or the
 /// space's report data). They share one budget per account, so they share one key.
 pub(crate) fn space_report_write_key(user: impl std::fmt::Display) -> String {

@@ -6,7 +6,8 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import { TextInput } from './controls';
-import { type KeyProof, ProofInput, type StepProof, proofBlank, proofValue } from './ProofInput';
+import { type KeyProof, ProofInput, type StepProof, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain } from './proofMail';
 import type { RotationProgress } from './rotationModel';
 
 /** What the page knows of the account before it rotates: what the rotation removes. */
@@ -62,8 +63,11 @@ export interface RotateKeysProps {
     }) => Promise<boolean>;
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
-    /** Touches the passkey and keeps its unlock again; true when it was kept. */
-    readdPasskey: (id: string) => Promise<boolean>;
+    /**
+     * Touches the passkey and keeps its unlock again; true when it was kept. `proof` is a fresh
+     * proof of the account, which the server asks beside a master password or a second step.
+     */
+    readdPasskey: (id: string, proof?: UiProof) => Promise<boolean>;
     dismiss: () => void;
   };
 }
@@ -79,6 +83,11 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
   // With no password, the way in is a passkey or security key: its fresh answer is required.
   const needsKey = impact !== undefined && !impact.hasPassword;
   const [readded, setReadded] = useState<Set<string>>(new Set());
+  // Storing a passkey's unlock is asked a fresh proof where the account has a master password or a
+  // second step: the password while no second step is on, else a code of that step or a key.
+  const readdNeedsProof = impact?.hasPassword === true || twoStep;
+  const readdPassword = impact?.hasPassword === true && !twoStep;
+  const [readdProof, setReaddProof] = useState<UiProof>(readdPassword ? { masterPassword: '' } : '');
 
   async function submit() {
     const emergencyKeep: Record<string, string> = {};
@@ -222,6 +231,21 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
               })}
             </Notice>
           ) : null}
+          {done.passkeys.length > 0 && readdNeedsProof ? (
+            <div className="stack">
+              <p className="hint">{t(readdPassword ? 'security.rotate.readd.proofPassword' : 'security.rotate.readd.proofStep')}</p>
+              <ProofInput
+                value={readdProof}
+                onChange={setReaddProof}
+                keyProof={keyProof}
+                busy={busy}
+                required={false}
+                masterPassword={readdPassword}
+                passwordOnly
+              />
+              {readdPassword ? null : <ProofAgain busy={busy} onPress={() => void actions.askProof()} />}
+            </div>
+          ) : null}
           {done.passkeys.map((passkey) => (
             <div className="row" key={passkey.id} data-testid="readd-passkey">
               <div className="grow">
@@ -233,12 +257,16 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
               ) : (
                 <Button
                   size="small"
-                  isDisabled={busy}
+                  isDisabled={busy || (readdNeedsProof && proofBlank(readdProof))}
                   aria-label={t('security.rotate.readd', { name: passkey.name })}
                   onPress={() =>
-                    void actions.readdPasskey(passkey.id).then((kept) => {
-                      if (kept) setReadded((held) => new Set(held).add(passkey.id));
-                    })
+                    void actions
+                      .readdPasskey(passkey.id, readdNeedsProof ? proofValue(readdProof) : undefined)
+                      .then((kept) => {
+                        // A code or a key's answer works once; the password typed stays for the next one.
+                        setReaddProof((held) => (kept && !readdPassword ? '' : keepAfterFailure(held)));
+                        if (kept) setReadded((held) => new Set(held).add(passkey.id));
+                      })
                   }
                 >
                   {t('security.rotate.readd.button')}

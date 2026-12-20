@@ -486,6 +486,7 @@ export interface PasskeyUnlockDeps {
 export async function readdPasskeyUnlock(
   deps: PasskeyUnlockDeps,
   passkey: { id: string; credentialId: string },
+  proof?: Proof,
 ): Promise<void> {
   const random = deps.randomBytes ?? ((n: number) => globalThis.crypto.getRandomValues(new Uint8Array(n)));
   const answer = await deps.assert({
@@ -499,7 +500,7 @@ export async function readdPasskeyUnlock(
   if (!answer.prfOutput || !same) throw new PasskeyError('unavailable');
   try {
     const wrap = await deps.crypto.prfWrapRoot(answer.prfOutput, answer.credentialId);
-    await deps.api.putPrf(passkey.id, { wrappedKey: encodeB64(wrap.wrappedKey), keyVersion: wrap.keyVersion });
+    await deps.api.putPrf(passkey.id, { wrappedKey: encodeB64(wrap.wrappedKey), keyVersion: wrap.keyVersion }, proof);
   } finally {
     answer.prfOutput.fill(0);
   }

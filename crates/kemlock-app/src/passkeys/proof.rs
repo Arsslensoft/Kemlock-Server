@@ -75,6 +75,12 @@ where
         Ok(held)
     }
 
+    /// Whether the account holds any security key or passkey, so that an assertion can prove
+    /// anything for it.
+    pub async fn has_credentials(&self, user: UserId) -> Result<bool, AppError> {
+        Ok(!self.held(user).await?.is_empty())
+    }
+
     /// The request options for `navigator.credentials.get`, listing the account's security keys
     /// and passkeys. `NotFound` when it has none. A new challenge replaces the older one.
     pub async fn options(&self, user: UserId) -> Result<Value, AppError> {

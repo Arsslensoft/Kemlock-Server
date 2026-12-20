@@ -98,11 +98,13 @@ async fn setup_code_to_first_admin_to_synced_item() {
             .as_str()
             .is_some_and(|u| u.starts_with("otpauth://totp/Kemlock:admin%40example.org"))
     );
+    // A wrong code with a good proof is refused for the code, not the proof
+    let wrong_proof = password_proof(&client, "admin@example.org").await;
     let wrong = client
         .post_authed(
             "/kem/v1/account/two-factor/totp/confirm",
             &session.access_token,
-            json!({"code": "000000"}),
+            json!({"code": "000000", "proof": wrong_proof}),
         )
         .await;
     // (An unlucky 1 in a million: the right code is 000000.)
@@ -111,11 +113,12 @@ async fn setup_code_to_first_admin_to_synced_item() {
         "{:?}",
         wrong.status
     );
+    let proof = password_proof(&client, "admin@example.org").await;
     let confirmed = client
         .post_authed(
             "/kem/v1/account/two-factor/totp/confirm",
             &session.access_token,
-            json!({"code": totp_now(&app, &secret)}),
+            json!({"code": totp_now(&app, &secret), "proof": proof}),
         )
         .await;
     assert_eq!(confirmed.status, StatusCode::NO_CONTENT);
