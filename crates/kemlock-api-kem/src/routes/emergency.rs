@@ -7,7 +7,7 @@
 use crate::dto::decode;
 use crate::extract::{Authed, Body};
 use crate::openapi::ProblemDoc;
-use crate::problem::Problem;
+use crate::problem::{Problem, rate_limited};
 use crate::state::{Api, Crypto, Store};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -19,6 +19,7 @@ use kemlock_app::emergency::{
 };
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::TokenSigner;
+use kemlock_domain::Email;
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, EmergencyState, GrantId};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -215,7 +216,25 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
         body: Body,
     ) -> Result<(StatusCode, Json<EmergencyGrantDto>), Problem> {
         let request: EmergencyInviteRequest = body.json()?;
-        let grant = api
+        // The invitation is mailed to an address the grantor chose, so it is counted per grantor
+        // and per address. A try is counted before the mail goes and given back when the
+        // invitation is refused (a duplicate, a bad wait), so only mailed ones use the budget.
+        let now = api.now();
+        let by_grantor = format!("emergency-invite:{}", authed.actor.user);
+        let by_address = Email::parse(&request.email)
+            .ok()
+            .map(|email| format!("emergency-target:{}", email.as_str()));
+        api.limits
+            .emergency_invite
+            .flat(&by_grantor, now)
+            .map_err(rate_limited)?;
+        if let Some(key) = &by_address
+            && let Err(wait) = api.limits.emergency_target.flat(key, now)
+        {
+            api.limits.emergency_invite.refund(&by_grantor, now);
+            return Err(rate_limited(wait));
+        }
+        let invited = api
             .emergency_access()
             .invite(
                 &authed.actor,
@@ -223,7 +242,17 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
                 request.kind,
                 request.wait_days,
             )
-            .await?;
+            .await;
+        let grant = match invited {
+            Ok(grant) => grant,
+            Err(error) => {
+                api.limits.emergency_invite.refund(&by_grantor, now);
+                if let Some(key) = &by_address {
+                    api.limits.emergency_target.refund(key, now);
+                }
+                return Err(error.into());
+            }
+        };
         Ok((
             StatusCode::CREATED,
             Json(EmergencyGrantDto::from_grant(&grant)),
@@ -270,10 +299,23 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
         authed: Authed,
         Path(id): Path<String>,
     ) -> Result<Json<EmergencyGrantDto>, Problem> {
-        let grant = api
-            .emergency_access()
-            .initiate(&authed.actor, grant_id(&id)?)
-            .await?;
+        let id = grant_id(&id)?;
+        // Each request mails the grantor: three a day per grant, counted when it is made and
+        // given back when it is refused (the wrong party, the wrong state).
+        let now = api.now();
+        let key = format!("emergency-initiate:{id}");
+        api.limits
+            .emergency_initiate
+            .flat(&key, now)
+            .map_err(rate_limited)?;
+        let asked = api.emergency_access().initiate(&authed.actor, id).await;
+        let grant = match asked {
+            Ok(grant) => grant,
+            Err(error) => {
+                api.limits.emergency_initiate.refund(&key, now);
+                return Err(error.into());
+            }
+        };
         Ok(Json(EmergencyGrantDto::from_grant(&grant)))
     }
 

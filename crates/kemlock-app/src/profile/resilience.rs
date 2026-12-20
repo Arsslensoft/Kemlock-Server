@@ -7,7 +7,7 @@
 use super::credentials::RegistrationStarted;
 use super::ticket::Ticket;
 use super::view::has_password;
-use super::{ProfileError, account};
+use super::{ProfileError, ProfileRepo, account};
 use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::passkeys::PasskeyRepo;
@@ -68,17 +68,56 @@ impl<U: UserRepo, P: PasskeyRepo, K: RecoveryKitRepo, E: Platform> RemovePasswor
     }
 }
 
+/// What re-keying the OPAQUE record did.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RekeyedEpoch {
+    /// The epoch the record is registered under now.
+    pub epoch: u32,
+    /// The account as it is now: its security stamp is new, so every session of the account ended
+    /// with the write, and the caller gives the device that asked new ones.
+    pub account: User,
+}
+
+impl std::fmt::Debug for RekeyedEpoch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The account holds the record and the wrap.
+        f.debug_struct("RekeyedEpoch")
+            .field("epoch", &self.epoch)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Zero-downtime lazy migration of `opaque_record` and `wrapped_root_key` to `auth.active_epoch()`.
+///
+/// It replaces the account's sign-in record, so it is as much a change of the password's records as
+/// [`super::Credentials::change_password`] is: the caller proves the password and the second step
+/// first, the write is conditional on nobody having written the account since it was read, and the
+/// security stamp is replaced, so every session ends (the caller's device gets new tokens). The
+/// owner is not mailed "your password changed": it did not, the record is only made again under a
+/// new OPRF key, and the audit log says it happened. A pending change of address is kept for the
+/// same reason.
 #[derive(Debug)]
-pub struct RekeyOpaqueEpoch<U, P, S, E> {
+pub struct RekeyOpaqueEpoch<U, R, P, S, E> {
     pub users: U,
+    pub repo: R,
     pub auth: P,
     pub seal: S,
     pub env: E,
     pub config: AuthConfig,
 }
 
-impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<U, P, S, E> {
+impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
+    RekeyOpaqueEpoch<U, R, P, S, E>
+{
+    /// Whether the account has a password to re-key, its record is not under the active epoch
+    /// already, and `ticket` is a good one. Asked before the password is spent, so a refusal that
+    /// can be known costs the person nothing.
+    pub async fn check(&self, user: UserId, ticket: &[u8], jkt: &str) -> Result<(), ProfileError> {
+        let current = account(&self.users, user).await?;
+        self.refuse_unless_stale(&current).await?;
+        self.open_ticket(&current, ticket, jkt)
+    }
+
     pub async fn start(
         &self,
         user: UserId,
@@ -86,10 +125,7 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<
         jkt: &str,
     ) -> Result<(u32, RegistrationStarted), ProfileError> {
         let current = account(&self.users, user).await?;
-        if !has_password(&current) {
-            return Err(ProfileError::NoPassword);
-        }
-        let resilience = self.users.resilience(user).await?;
+        let resilience = self.refuse_unless_stale(&current).await?;
         let active = self.auth.active_epoch();
         let credential = current.email.as_str().as_bytes();
         let response = if resilience.auth_protocol_version == 2 {
@@ -110,6 +146,11 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<
         Ok((active, RegistrationStarted { response, ticket }))
     }
 
+    /// Replaces the account's OPAQUE record and root-key wrap, and stores the new epoch with them,
+    /// in one transaction, conditional on nobody having written the account since it was read here
+    /// ([`ProfileError::AccountChanged`] otherwise, with nothing written). The security stamp is
+    /// replaced in the same write, which ends every session of the account at once. Nothing is
+    /// mailed and the pending change of address stays.
     pub async fn finish(
         &self,
         user: UserId,
@@ -117,21 +158,13 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<
         wrapped_root_key: Vec<u8>,
         ticket: &[u8],
         jkt: &str,
-    ) -> Result<u32, ProfileError> {
+    ) -> Result<RekeyedEpoch, ProfileError> {
         let before = account(&self.users, user).await?;
-        if !has_password(&before) {
-            return Err(ProfileError::NoPassword);
-        }
+        let mut resilience = self.refuse_unless_stale(&before).await?;
         if wrapped_root_key.len() != WRAPPED_ROOT_KEY_LEN {
             return Err(AppError::Invalid("the wrapped root key is malformed").into());
         }
-        let ticket = Ticket::open(&self.seal, ticket, self.env.now(), before.id, jkt)?;
-        if ticket.address.is_some()
-            || ticket.credential != self.env.sha256(before.email.as_str().as_bytes())
-        {
-            return Err(AppError::Invalid("the registration ticket is not valid").into());
-        }
-        let mut resilience = self.users.resilience(user).await?;
+        self.open_ticket(&before, ticket, jkt)?;
         let opaque_record = if resilience.auth_protocol_version == 2 {
             self.auth.opaque2_registration_record(&upload)?
         } else {
@@ -139,14 +172,51 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, E: Platform> RekeyOpaqueEpoch<
         };
         let active = self.auth.active_epoch();
         resilience.opaque_epoch = active;
+        let now = self.env.now();
         let after = User {
             opaque_record: Some(opaque_record),
             wrapped_root_key,
-            updated_at: self.env.now(),
+            security_stamp: random_uuid(&self.env),
+            updated_at: now,
             ..before.clone()
         };
-        self.users.update(&after).await?;
-        self.users.set_resilience(user, resilience).await?;
-        Ok(active)
+        if !self
+            .repo
+            .rekey_credentials(&before, &after, resilience)
+            .await?
+        {
+            return Err(ProfileError::AccountChanged);
+        }
+        Ok(RekeyedEpoch {
+            epoch: active,
+            account: after,
+        })
+    }
+
+    /// The account's resilience record, when it has a password and that record is under an older
+    /// epoch than the active one. Re-keying under the epoch the record has is a refusal: nothing is
+    /// to be migrated, and the write would only end the account's sessions.
+    async fn refuse_unless_stale(
+        &self,
+        account: &User,
+    ) -> Result<kemlock_domain::UserResilience, ProfileError> {
+        if !has_password(account) {
+            return Err(ProfileError::NoPassword);
+        }
+        let resilience = self.users.resilience(account.id).await?;
+        if resilience.opaque_epoch >= self.auth.active_epoch() {
+            return Err(ProfileError::EpochCurrent);
+        }
+        Ok(resilience)
+    }
+
+    fn open_ticket(&self, account: &User, ticket: &[u8], jkt: &str) -> Result<(), ProfileError> {
+        let ticket = Ticket::open(&self.seal, ticket, self.env.now(), account.id, jkt)?;
+        if ticket.address.is_some()
+            || ticket.credential != self.env.sha256(account.email.as_str().as_bytes())
+        {
+            return Err(AppError::Invalid("the registration ticket is not valid").into());
+        }
+        Ok(())
     }
 }

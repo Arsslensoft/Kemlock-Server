@@ -24,7 +24,7 @@ use kemlock_app::b64url;
 use kemlock_app::devices::KeyCopyRepo;
 use kemlock_app::passkeys::PasskeyRepo;
 use kemlock_app::ports::TokenSigner;
-use kemlock_app::profile::{RekeyOpaqueEpoch, RemovePassword};
+use kemlock_app::profile::{ProfileRepo, RekeyOpaqueEpoch, RemovePassword};
 use kemlock_app::recovery_kit::RecoveryKitRepo;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -63,6 +63,12 @@ pub(crate) struct OpaqueEpochStartResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct OpaqueEpochFinishRequest {
+    /// The last two messages of a fresh OPAQUE login (`POST /kem/v1/auth/opaque/start` first), as
+    /// changing the password asks them.
+    pub(crate) login_state: String,
+    pub(crate) finalization: String,
+    /// The fresh proof of the second step, when one is on.
+    pub(crate) proof: Option<FreshProof>,
     pub(crate) upload: String,
     pub(crate) wrapped_root_key: String,
     pub(crate) ticket: String,
@@ -72,6 +78,8 @@ pub(crate) struct OpaqueEpochFinishRequest {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OpaqueEpochFinishResponse {
     pub(crate) epoch: u32,
+    /// New tokens for this device: the write ended every session of the account, this one included.
+    pub(crate) tokens: Option<TokenResponse>,
 }
 
 async fn handle_remove_password<S, P, K, R>(
@@ -116,8 +124,28 @@ where
     Ok(Json(RemovePasswordResponse { tokens }))
 }
 
-async fn handle_opaque_epoch_start<S, P, K>(
+/// What re-keys the OPAQUE record: the account's store, the profile store of its pending changes,
+/// and the server's crypto.
+fn rekey_of<S, P, K, R>(api: &Api<S, P, K>, repos: &Repos<R>) -> RekeyOpaqueEpoch<S, R, P, P, P>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    R: ProfileRepo + Clone + 'static,
+{
+    RekeyOpaqueEpoch {
+        users: api.store.clone(),
+        repo: repos.0.clone(),
+        auth: api.crypto.clone(),
+        seal: api.crypto.clone(),
+        env: api.crypto.clone(),
+        config: api.auth_config(),
+    }
+}
+
+async fn handle_opaque_epoch_start<S, P, K, R>(
     State(api): State<Api<S, P, K>>,
+    Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
     body: Body,
 ) -> Result<Json<OpaqueEpochStartResponse>, Problem>
@@ -125,16 +153,11 @@ where
     S: Store + KeyCopyRepo,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
+    R: ProfileRepo + Clone + 'static,
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let req: OpaqueEpochStartRequest = body.json()?;
-    let rekey = RekeyOpaqueEpoch {
-        users: api.store.clone(),
-        auth: api.crypto.clone(),
-        seal: api.crypto.clone(),
-        env: api.crypto.clone(),
-        config: api.auth_config(),
-    };
+    let rekey = rekey_of(&api, &repos);
     let (epoch, started) = rekey
         .start(
             authed.actor.user,
@@ -149,8 +172,9 @@ where
     }))
 }
 
-async fn handle_opaque_epoch_finish<S, P, K>(
+async fn handle_opaque_epoch_finish<S, P, K, R>(
     State(api): State<Api<S, P, K>>,
+    Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
     body: Body,
 ) -> Result<Json<OpaqueEpochFinishResponse>, Problem>
@@ -158,34 +182,46 @@ where
     S: Store + KeyCopyRepo,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
+    R: ProfileRepo + Clone + 'static,
 {
-    guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let req: OpaqueEpochFinishRequest = body.json()?;
-    let rekey = RekeyOpaqueEpoch {
-        users: api.store.clone(),
-        auth: api.crypto.clone(),
-        seal: api.crypto.clone(),
-        env: api.crypto.clone(),
-        config: api.auth_config(),
-    };
-    let epoch = rekey
-        .finish(
-            authed.actor.user,
-            decode("upload", &req.upload)?,
-            decode("wrappedRootKey", &req.wrapped_root_key)?,
-            &decode("ticket", &req.ticket)?,
-            &authed.jkt,
-        )
+    let upload = decode("upload", &req.upload)?;
+    let wrapped_root_key = decode("wrappedRootKey", &req.wrapped_root_key)?;
+    let ticket = decode("ticket", &req.ticket)?;
+    let user = authed.actor.user;
+    let rekey = rekey_of(&api, &repos);
+    // What can be known to be wrong is said before the password is spent.
+    rekey.check(user, &ticket, &authed.jkt).await?;
+    let proof = proof_needed(&api, user, req.proof.as_ref()).await?;
+    let account = account_of(&api, &authed).await?;
+    // Replacing the sign-in record is a change of the password's records like changing the
+    // password: a stolen session alone must not do it, so the password is proved again, and the
+    // second step too when one is on.
+    reauthenticate(&api, &authed, &account, &req.login_state, &req.finalization).await?;
+    if let Some(proof) = proof {
+        require_proof_via_api(&api, &authed, user, proof, true).await?;
+    }
+    let rekeyed = rekey
+        .finish(user, upload, wrapped_root_key, &ticket, &authed.jkt)
         .await?;
+    // The write ended every session of the account, this device's too: it gets new tokens, or signs
+    // in again with the password.
+    let tokens = other_devices(&api)
+        .renew(&authed.actor, &rekeyed.account, &authed.jkt)
+        .await
+        .map(|t| token_response(&t, api.now()));
     record(
         &api,
-        authed.actor.user,
+        user,
         Some(authed.actor.device),
         "account.opaque_epoch_rekeyed",
-        Some(epoch.to_string()),
+        Some(rekeyed.epoch.to_string()),
     )
     .await;
-    Ok(Json(OpaqueEpochFinishResponse { epoch }))
+    Ok(Json(OpaqueEpochFinishResponse {
+        epoch: rekeyed.epoch,
+        tokens,
+    }))
 }
 
 /// Router for post-breach resilience routes (`DELETE /account/password`, `opaque-epoch`).
@@ -194,7 +230,7 @@ where
     S: Store + KeyCopyRepo,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
-    R: PasskeyRepo + RecoveryKitRepo + Clone + 'static,
+    R: PasskeyRepo + RecoveryKitRepo + ProfileRepo + Clone + 'static,
 {
     Router::new()
         .route(
@@ -203,11 +239,11 @@ where
         )
         .route(
             "/kem/v1/account/opaque-epoch/start",
-            post(handle_opaque_epoch_start::<S, P, K>),
+            post(handle_opaque_epoch_start::<S, P, K, R>),
         )
         .route(
             "/kem/v1/account/opaque-epoch/finish",
-            put(handle_opaque_epoch_finish::<S, P, K>),
+            put(handle_opaque_epoch_finish::<S, P, K, R>),
         )
         .layer(Extension(Arc::new(Repos(repos))))
         .layer(middleware::from_fn_with_state(
@@ -246,7 +282,8 @@ fn doc_opaque_epoch_start() {}
     security(("dpop" = [])),
     request_body = OpaqueEpochFinishRequest,
     responses(
-        (status = 200, description = "Account OPAQUE record and wrappedRootKey re-keyed to the active OPRF epoch", body = OpaqueEpochFinishResponse),
+        (status = 200, description = "Account OPAQUE record and wrappedRootKey re-keyed to the active OPRF epoch; every session of the account ended and this device gets new tokens", body = OpaqueEpochFinishResponse),
+        (status = 409, description = "`opaque-epoch-current`: the record is under the active epoch already; or `account-changed`", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

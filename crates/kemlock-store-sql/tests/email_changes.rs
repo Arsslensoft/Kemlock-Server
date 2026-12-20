@@ -15,7 +15,7 @@ use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo};
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, GrantId};
-use kemlock_domain::{Email, EmailChange, KdfParams, User, UserId};
+use kemlock_domain::{Email, EmailChange, KdfParams, User, UserId, UserResilience};
 use kemlock_store_sql::SqlStore;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -228,6 +228,53 @@ async fn replacing_credentials(store: &SqlStore) {
             .replace_credentials(&ghost, &with_new_records(&ghost, 1, true))
             .await,
         Ok(false)
+    );
+
+    // A re-key writes the records and the epoch together, keeps the pending change of address, and
+    // leaves the web-vault switch and the key version alone when its copy of them is out of date.
+    let held = read(store, sam).await;
+    store
+        .put_email_change(&change(sam, &unique_email("rekey-new"), hash()))
+        .await
+        .expect("keeps");
+    assert!(
+        UserRepo::set_allow_web_vault(store, sam, false)
+            .await
+            .expect("switch")
+    );
+    let before_rekey = UserRepo::resilience(store, sam).await.expect("reads");
+    let stale_copy = UserResilience {
+        secret_key_version: before_rekey.secret_key_version + 1,
+        opaque_epoch: before_rekey.opaque_epoch + 1,
+        allow_web_vault: true,
+        auth_protocol_version: before_rekey.auth_protocol_version,
+    };
+    let rekeyed = with_new_records(&held, 7, true);
+    assert_eq!(
+        store.rekey_credentials(&held, &rekeyed, stale_copy).await,
+        Ok(true)
+    );
+    let now = read(store, sam).await;
+    assert_eq!(now.opaque_record, rekeyed.opaque_record);
+    assert_eq!(now.security_stamp, rekeyed.security_stamp);
+    let after = UserRepo::resilience(store, sam).await.expect("reads");
+    assert_eq!(after.opaque_epoch, stale_copy.opaque_epoch);
+    assert!(!after.allow_web_vault);
+    assert_eq!(after.secret_key_version, before_rekey.secret_key_version);
+    assert!(store.email_change_of(sam).await.expect("reads").is_some());
+    // From a copy that is out of date nothing at all is written.
+    let late = with_new_records(&held, 6, true);
+    assert_eq!(
+        store.rekey_credentials(&held, &late, before_rekey).await,
+        Ok(false)
+    );
+    assert_eq!(read(store, sam).await, now);
+    assert_eq!(
+        UserRepo::resilience(store, sam)
+            .await
+            .expect("reads")
+            .opaque_epoch,
+        stale_copy.opaque_epoch
     );
 }
 

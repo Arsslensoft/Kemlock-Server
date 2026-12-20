@@ -37,6 +37,10 @@ pub enum ProfileError {
         "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
     )]
     PasswordlessNotReady,
+    /// The account's OPAQUE record is under the active epoch already, so there is nothing to
+    /// re-key.
+    #[error("the account's record is under the active OPRF epoch already")]
+    EpochCurrent,
     #[error(transparent)]
     App(#[from] AppError),
 }

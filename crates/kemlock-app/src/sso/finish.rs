@@ -157,6 +157,9 @@ where
             return Err(AppError::AccountDisabled.into());
         }
         ensure_not_pending(&self.users, user.id).await?;
+        self.sessions
+            .ensure_web_vault(&self.users, user.id, input.device.kind)
+            .await?;
         // An account with a second step is signed in by email each time and has no stored link to
         // touch.
         match self

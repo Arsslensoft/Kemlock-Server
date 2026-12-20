@@ -26,7 +26,15 @@ pub struct AuthConfig {
     pub require_2skd: bool,
     /// Whether browser web-vault sessions (`DeviceKind::KemlockWeb`) are permitted server-wide.
     pub allow_web_vault: bool,
+    /// `KEMLOCK_MAX_DEVICES_PER_ACCOUNT`: how many devices one account may have. A device never
+    /// expires, so past the cap a new sign-in signs out the device used longest ago instead of
+    /// being refused (private windows and cleared storage would otherwise lock an account out of
+    /// new devices). 0 is no limit.
+    pub max_devices: usize,
 }
+
+/// How many devices one account may have unless `KEMLOCK_MAX_DEVICES_PER_ACCOUNT` says otherwise.
+pub const DEFAULT_MAX_DEVICES_PER_ACCOUNT: usize = 64;
 
 impl Default for AuthConfig {
     fn default() -> Self {
@@ -40,6 +48,7 @@ impl Default for AuthConfig {
             item_limits: ItemLimits::default(),
             require_2skd: false,
             allow_web_vault: true,
+            max_devices: DEFAULT_MAX_DEVICES_PER_ACCOUNT,
         }
     }
 }

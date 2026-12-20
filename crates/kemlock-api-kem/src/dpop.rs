@@ -4,14 +4,15 @@
 //! A proof is a compact JWS in the `DPoP` header. It must have `typ: dpop+jwt`, `alg` ES256 (the
 //! phones' hardware keys) or EdDSA, and the public key as `jwk`. Its claims must carry `htm` (the
 //! request method), `htu` (scheme, host and path, no query, compared with the configured
-//! `KEMLOCK_DOMAIN`), `iat` within 60 s of now, a `jti` not seen in the last 5 minutes, `ath` (the hash
+//! `KEMLOCK_DOMAIN`), `iat` within 60 s of now, a `jti` not seen in the last 2 minutes (as long as an
+//! `iat` can be accepted: past it the proof is refused for its `iat` anyway), `ath` (the hash
 //! of the access token) on authenticated calls, and the server's current `nonce`.
 //!
 //! Server nonces are stateless: an HMAC of the 5-minute window under a server key. A proof with
 //! no nonce or an old one gets `401 use_dpop_nonce` and the current nonce in `DPoP-Nonce`.
 //!
 //! Proof ids are remembered in a [`TimedSet`]: time buckets that expire whole, hashed entries and
-//! a hard cap. At the cap a new proof is refused with [`DpopError::Overloaded`] (a 503), because
+//! a hard cap. At a cap a new proof is refused with [`DpopError::Overloaded`] (a 503), because
 //! forgetting ids to make room would let any proof be replayed.
 //!
 //! Two sets, so the ones anybody can fill can't starve the ones only an account's own devices
@@ -19,11 +20,14 @@
 //! anyone may make a key and get the nonce) goes in the open set, with a smaller cap and a share
 //! per client address; a proof that carries a valid access token goes in the authenticated set.
 //! Anyone who can register an account can get such a token, so the authenticated set is not
-//! closed to strangers: each device is limited in how many authenticated requests it may make
-//! (`Limits::device_proof`), and one account may take only `1/ACCOUNT_SHARE` of the set whatever
-//! its number of devices, which bounds what one registration can put in. The proof is remembered
-//! only once the token it carries is shown to belong to a live session. A full open set
-//! refuses only sign-ins, never a call that already holds a token or a refresh.
+//! closed to strangers, and it has no global cap that could be filled for everybody: each device is
+//! limited in how many authenticated requests it may make (`Limits::device_proof`), each account
+//! in how many all its devices together may (`Limits::account_proof`), and one account may hold at
+//! most [`MAX_ACCOUNT_JTIS`] ids whatever its number of devices. Memory is bounded per account,
+//! so one registration (or twenty) can put only so much in, and a flood by some accounts can never
+//! make another account's request fail. The proof is remembered only once the token it carries is
+//! shown to belong to a live session. A full open set refuses only sign-ins, never a call that
+//! already holds a token or a refresh.
 
 use crate::replay::{Full, TimedSet};
 use kemlock_app::b64url;
@@ -32,22 +36,25 @@ use serde_json::{Map, Value};
 
 /// How far a proof's `iat` may be from the server's clock.
 pub const IAT_LEEWAY_SECS: i64 = 60;
-/// How long a `jti` is remembered.
-pub const JTI_TTL_SECS: i64 = 300;
+/// How long a `jti` is remembered: as long as a proof with that `jti` can still pass the `iat`
+/// check. A proof's `iat` may be up to the leeway before or after the time it is used, so one that
+/// was first used at the earliest can be replayed for twice the leeway and no longer.
+pub const JTI_TTL_SECS: i64 = 2 * IAT_LEEWAY_SECS;
 /// How long one nonce is the current one.
 pub const NONCE_WINDOW_SECS: i64 = 300;
-/// The most proof ids remembered at once. A client making a proof needs a valid signature and the
-/// current nonce, so this is far above what honest devices produce in five minutes.
-pub const MAX_TRACKED_JTIS: usize = 100_000;
+/// The most proof ids one account may have remembered at once, however many devices it has. The
+/// account's rate limit (`Limits::account_proof`, 600 a minute) puts at most about 1,500 in the
+/// time one is kept, so honest accounts stay under it.
+pub const MAX_ACCOUNT_JTIS: usize = 2_000;
 /// The most proof ids remembered at once from requests with no access token (sign-in and
 /// refresh). Anyone may make these, so they have a set and a cap of their own: filling it
 /// refuses new sign-ins, and nothing else. Honest devices make a few per sign-in.
-pub const MAX_OPEN_JTIS: usize = 25_000;
-/// One source may take 1/this of the open set, so it takes 100 sources to fill it.
-pub const OPEN_SOURCE_SHARE: usize = 100;
-/// One account may take 1/this of the authenticated set, however many devices it has, so it
-/// takes 20 accounts to fill it. An honest account's devices put in a few hundred proofs in the
-/// five minutes a proof id is kept.
+pub const MAX_OPEN_JTIS: usize = 100_000;
+/// One source may take 1/this of the open set, so it takes 400 sources to fill it (a source is an
+/// IPv4 address or an IPv6 /48). Each may take 250, about two minutes of the proof limit's rate.
+pub const OPEN_SOURCE_SHARE: usize = 400;
+/// For a verifier built with an explicit cap (tests): one account may take 1/this of the
+/// authenticated set, however many devices it has.
 pub const ACCOUNT_SHARE: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +63,8 @@ pub enum DpopError {
     Invalid(&'static str),
     /// The proof lacks the server's current nonce: retry with the one in `DPoP-Nonce`.
     UseNonce,
-    /// The server remembers as many proof ids as it will: try again shortly.
+    /// The server remembers as many proof ids as it will (of the open set, or of this account):
+    /// try again shortly.
     Overloaded,
 }
 
@@ -160,8 +168,18 @@ fn parse_part(part: &str) -> Result<Value, DpopError> {
 
 impl DpopVerifier {
     /// `domain` is the configured `KEMLOCK_DOMAIN`, such as `https://vault.example.org`.
+    ///
+    /// The set of proofs that carry an access token has no cap of its own: what it holds is
+    /// bounded per account ([`MAX_ACCOUNT_JTIS`]), so no group of accounts can fill it for
+    /// everybody else.
     pub fn new(domain: &str, nonce_key: [u8; 32]) -> Result<Self, String> {
-        DpopVerifier::with_capacities(domain, nonce_key, MAX_TRACKED_JTIS, MAX_OPEN_JTIS)
+        DpopVerifier::build(
+            domain,
+            nonce_key,
+            usize::MAX,
+            MAX_ACCOUNT_JTIS,
+            MAX_OPEN_JTIS,
+        )
     }
 
     /// [`DpopVerifier::new`] with one cap on the remembered proof ids of each set.
@@ -177,6 +195,22 @@ impl DpopVerifier {
         cap: usize,
         open_cap: usize,
     ) -> Result<Self, String> {
+        DpopVerifier::build(
+            domain,
+            nonce_key,
+            cap,
+            (cap / ACCOUNT_SHARE).max(1),
+            open_cap,
+        )
+    }
+
+    fn build(
+        domain: &str,
+        nonce_key: [u8; 32],
+        cap: usize,
+        account_cap: usize,
+        open_cap: usize,
+    ) -> Result<Self, String> {
         let base = domain.trim().trim_end_matches('/').to_owned();
         let normal = normalise_htu(&format!("{base}/"))
             .ok_or_else(|| format!("KEMLOCK_DOMAIN {domain:?} isn't an http(s) URL"))?;
@@ -186,7 +220,7 @@ impl DpopVerifier {
             seen: TimedSet::new(JTI_TTL_SECS, cap),
             seen_open: TimedSet::new(JTI_TTL_SECS, open_cap),
             open_source_cap: (open_cap / OPEN_SOURCE_SHARE).max(1),
-            account_cap: (cap / ACCOUNT_SHARE).max(1),
+            account_cap,
         })
     }
 
@@ -306,8 +340,8 @@ impl DpopVerifier {
 
     /// Remembers a proof [`DpopVerifier::verify_unrecorded_with`] let through, in the set of
     /// proofs that belong to sessions, on behalf of `account` (a stable text for the signed-in
-    /// account): one account may take only `1/ACCOUNT_SHARE` of the set, so no number of devices
-    /// can fill it for everybody else.
+    /// account): one account may hold only so many (`MAX_ACCOUNT_JTIS`), so no number of devices
+    /// can fill the set for everybody else.
     pub fn record_for_account(
         &self,
         pending: &Pending,
@@ -638,10 +672,10 @@ mod tests {
 
     #[test]
     fn one_source_takes_only_its_share_of_the_open_set() {
-        let v = DpopVerifier::with_capacities("https://vault.example.org", [3u8; 32], 5, 200)
+        let v = DpopVerifier::with_capacities("https://vault.example.org", [3u8; 32], 5, 800)
             .expect("a valid domain");
         let signer = DpopSigner::es256();
-        // A share of 200 / OPEN_SOURCE_SHARE = 2 proofs.
+        // A share of 800 / OPEN_SOURCE_SHARE = 2 proofs.
         for jti in ["a", "b"] {
             assert!(
                 v.verify_from(
@@ -680,6 +714,15 @@ mod tests {
     }
 
     #[test]
+    fn it_takes_hundreds_of_sources_to_fill_the_open_set() {
+        let v = DpopVerifier::new("https://vault.example.org", [3u8; 32]).expect("a valid domain");
+        assert_eq!(v.open_source_cap, MAX_OPEN_JTIS / OPEN_SOURCE_SHARE);
+        assert!(MAX_OPEN_JTIS / v.open_source_cap >= 400);
+        // A source may still make as many as the proof limit lets it in the time one is kept.
+        assert!(v.open_source_cap >= 240);
+    }
+
+    #[test]
     fn one_account_takes_only_its_share_of_the_authenticated_set() {
         // A share of 40 / ACCOUNT_SHARE = 2 proofs, however many devices the account has.
         let v = DpopVerifier::with_capacities("https://vault.example.org", [3u8; 32], 40, 5)
@@ -707,6 +750,67 @@ mod tests {
             record(b"user:b", &first, "4"),
             Ok(()),
             "another account is not held back"
+        );
+    }
+
+    #[test]
+    fn the_authenticated_set_has_no_global_cap_and_each_account_is_bounded() {
+        // What the server builds: nothing for a group of accounts to fill for everybody.
+        let v = verifier();
+        assert_eq!(v.seen.cap(), usize::MAX);
+        assert_eq!(v.account_cap, MAX_ACCOUNT_JTIS);
+
+        // Many accounts at their own bound are all served: one account's share does not depend on
+        // how full the others are.
+        let v = DpopVerifier::build("https://vault.example.org", [3u8; 32], usize::MAX, 2, 5)
+            .expect("a valid domain");
+        let nonce = v.current_nonce(NOW);
+        let signer = DpopSigner::es256();
+        let mut n = 0;
+        let mut record = |account: &str| {
+            n += 1;
+            let proof = signer.proof(&ProofClaims {
+                access_token: Some("tok"),
+                ..claims(&format!("j{n}"), &nonce)
+            });
+            let pending = v
+                .verify_unrecorded_with(&proof, "POST", PATH, NOW, Some("tok"))
+                .expect("valid");
+            v.record_for_account(&pending, account.as_bytes(), NOW)
+        };
+        for i in 0..30 {
+            let account = format!("user:{i}");
+            assert_eq!(record(&account), Ok(()));
+            assert_eq!(record(&account), Ok(()));
+            assert_eq!(
+                record(&account),
+                Err(DpopError::Overloaded),
+                "the account numbered {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_proof_stays_a_replay_for_as_long_as_its_iat_can_be_accepted() {
+        assert_eq!(JTI_TTL_SECS, 2 * IAT_LEEWAY_SECS);
+        let v = verifier();
+        let signer = DpopSigner::es256();
+        // The proof is made for NOW; the earliest it can be used is a leeway before, the latest a
+        // leeway after. Its nonce is of the window before the first use's window ended.
+        let nonce = v.nonce_for_window(NOW.div_euclid(NONCE_WINDOW_SECS) - 1);
+        let proof = signer.proof(&claims("edge", &nonce));
+        assert!(
+            v.verify(&proof, "POST", PATH, NOW - IAT_LEEWAY_SECS, None)
+                .is_ok()
+        );
+        assert_eq!(
+            v.verify(&proof, "POST", PATH, NOW + IAT_LEEWAY_SECS, None),
+            Err(DpopError::Invalid("the proof was already used"))
+        );
+        // A moment later its iat is too old for the proof to pass at all.
+        assert_eq!(
+            v.verify(&proof, "POST", PATH, NOW + IAT_LEEWAY_SECS + 1, None),
+            Err(DpopError::Invalid("iat is too far from the server's clock"))
         );
     }
 

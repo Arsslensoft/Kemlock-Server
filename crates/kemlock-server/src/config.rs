@@ -14,13 +14,15 @@
 //!
 //! The TOML file uses the lower-case names without the `KEMLOCK_` prefix: `domain`,
 //! `database_url`, `data_folder`, `address`, `port`,
-//! `signups_allowed`, `log_level`, `log_format`, `trusted_proxies`, `ip_header`, `browser_extension_ids`, `source_url` and `federation_probe_seconds`.
+//! `signups_allowed`, `log_level`, `log_format`, `trusted_proxies`, `ip_header`, `browser_extension_ids`, `source_url`, `federation_probe_seconds`, `max_connections`,
+//! `max_connections_per_ip` and `max_devices_per_account`.
 //!
 //! [`no_longer_read_set`] names the variables of earlier releases that are no longer read, so
 //! the start can say which new name to use.
 
 use kemlock_api_kem::ratelimit::Proxy;
 use kemlock_app::admin::settings::DEFINITIONS;
+use kemlock_app::config::DEFAULT_MAX_DEVICES_PER_ACCOUNT;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -104,6 +106,9 @@ pub struct Config {
     /// its /56) may hold at once; the addresses in `KEMLOCK_TRUSTED_PROXIES` are exempt. 0 is no
     /// limit. Default 64.
     pub max_connections_per_ip: usize,
+    /// `KEMLOCK_MAX_DEVICES_PER_ACCOUNT`: how many devices one account may have. Past it a new
+    /// sign-in signs out the device the account used longest ago. 0 is no limit. Default 64.
+    pub max_devices_per_account: usize,
     /// The TOML file that was read, if any.
     pub config_file: Option<PathBuf>,
     /// The `KEMLOCK_` variables the admin console's settings can be set by (`KEMLOCK_SIGNUPS_ALLOWED`,
@@ -132,6 +137,7 @@ struct FileConfig {
     federation_probe_seconds: Option<u64>,
     max_connections: Option<usize>,
     max_connections_per_ip: Option<usize>,
+    max_devices_per_account: Option<usize>,
 }
 
 fn parse_bool(name: &'static str, value: &str) -> Result<bool, ConfigError> {
@@ -449,6 +455,16 @@ impl Config {
                 .max_connections_per_ip
                 .unwrap_or(DEFAULT_MAX_CONNECTIONS_PER_IP),
         };
+        let max_devices_per_account = match lookup(env, "KEMLOCK_MAX_DEVICES_PER_ACCOUNT") {
+            Some(value) => value.trim().parse().map_err(|_| ConfigError::Bad {
+                name: "KEMLOCK_MAX_DEVICES_PER_ACCOUNT",
+                expected: "a number of devices, 0 for no limit",
+                value: value.clone(),
+            })?,
+            None => file
+                .max_devices_per_account
+                .unwrap_or(DEFAULT_MAX_DEVICES_PER_ACCOUNT),
+        };
         let settings_env = settings_env(env);
 
         Ok(Config {
@@ -471,6 +487,7 @@ impl Config {
             federation_probe_seconds,
             max_connections,
             max_connections_per_ip,
+            max_devices_per_account,
             config_file: None,
             settings_env,
         })
@@ -871,6 +888,29 @@ mod tests {
             config(&[("KEMLOCK_MAX_CONNECTIONS_PER_IP", "lots")], None),
             Err(ConfigError::Bad {
                 name: "KEMLOCK_MAX_CONNECTIONS_PER_IP",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn an_account_may_have_so_many_devices_unless_the_operator_says_otherwise() {
+        let c = config(&[], None).expect("valid");
+        assert_eq!(c.max_devices_per_account, 64);
+        let c = config(&[("KEMLOCK_MAX_DEVICES_PER_ACCOUNT", " 8 ")], None).expect("valid");
+        assert_eq!(c.max_devices_per_account, 8);
+        let c = config(&[], Some("max_devices_per_account = 16\n")).expect("valid");
+        assert_eq!(c.max_devices_per_account, 16);
+        let c = config(
+            &[("KEMLOCK_MAX_DEVICES_PER_ACCOUNT", "0")],
+            Some("max_devices_per_account = 16\n"),
+        )
+        .expect("valid");
+        assert_eq!(c.max_devices_per_account, 0);
+        assert!(matches!(
+            config(&[("KEMLOCK_MAX_DEVICES_PER_ACCOUNT", "some")], None),
+            Err(ConfigError::Bad {
+                name: "KEMLOCK_MAX_DEVICES_PER_ACCOUNT",
                 ..
             })
         ));

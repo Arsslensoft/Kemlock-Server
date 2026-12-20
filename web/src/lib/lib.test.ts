@@ -213,6 +213,8 @@ describe('error messages and links', () => {
     expect(describeError(ApiErrorFixture(403, 'storage-disabled')).id).toBe('error.storageDisabled');
     expect(describeError(ApiErrorFixture(413, 'storage-limit-reached')).id).toBe('error.storageFull');
     expect(describeError(ApiErrorFixture(413, 'storage-limit-exceeded')).id).toBe('error.storageTooBig');
+    expect(describeError(ApiErrorFixture(400, 'add-passkey-first')).id).toBe('error.addPasskeyFirst');
+    expect(describeError(ApiErrorFixture(400, 'sign-in-again')).id).toBe('error.signInAgain');
     expect(describeError(ApiErrorFixture(422, 'key-version-stale')).id).toBe('error.keyVersionStale');
     expect(describeError(ApiErrorFixture(422, 'signature-required')).id).toBe('error.signatureRefused');
     expect(describeError(ApiErrorFixture(422, 'invalid-signature')).id).toBe('error.signatureRefused');

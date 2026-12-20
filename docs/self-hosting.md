@@ -36,6 +36,10 @@ are checked against it. The settings read from the environment are `KEMLOCK_DOMA
 `KEMLOCK_TRUSTED_PROXIES` (addresses or blocks such as `10.0.0.0/8`), `KEMLOCK_LOG_FORMAT`, `KEMLOCK_BROWSER_EXTENSION_IDS` (see below) and
 `KEMLOCK_SERVER_KEY`, and the settings of the admin console, which all start with `KEMLOCK_`.
 
+`KEMLOCK_MAX_DEVICES_PER_ACCOUNT` (default 64, `max_devices_per_account` in `kemlock.toml`, 0 for no
+limit) is how many devices one account may have. A device never expires, so at the limit a new
+sign-in signs out the device the account used longest ago instead of being refused.
+
 The web vault and `/kem/v1/config` offer every user the source of the version running, and anyone
 running a modified server must set `KEMLOCK_SOURCE_URL` (or `source_url` in `kemlock.toml`) to where
 their own source is, per AGPL-3.0 section 13.

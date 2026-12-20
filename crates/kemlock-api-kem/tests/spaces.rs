@@ -2087,3 +2087,112 @@ async fn an_owner_seals_the_keys_again_and_the_copies_come_back_signed() {
     assert_eq!(view["me"]["state"], "confirmed");
     assert_eq!(view["me"]["confirmation"]["by"], json!(sam.id.to_string()));
 }
+
+#[tokio::test]
+async fn inviting_removing_and_inviting_again_mails_once_in_ten_minutes() {
+    let mailbox = std::sync::Arc::new(Invitations::default());
+    let rig = Rig::mailing(mailbox.clone());
+    let sam = rig.person("sam@example.org").await;
+    let ana = rig.person("ana@example.org").await;
+    let (space, _collection) = make_space(&sam).await;
+
+    // Invite, decline and invite again, three times over: each invitation is made, one mail goes.
+    for _ in 0..3 {
+        invite_plain(&sam, space, "ana@example.org").await;
+        let declined = ana
+            .delete(&format!("/kem/v1/spaces/{space}/members/me"))
+            .await;
+        assert_eq!(declined.status, StatusCode::OK, "{:?}", declined.json());
+    }
+    for _ in 0..200 {
+        if !mailbox.0.lock().expect("the lock").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    let sent = mailbox.0.lock().expect("the lock").clone();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].to.as_str(), "ana@example.org");
+}
+
+#[tokio::test]
+async fn who_may_not_invite_learns_nothing_about_an_address_from_the_answer() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org").await;
+    let bob = rig.person("bob@example.org").await;
+    let zed = rig.person("zed@example.org").await;
+    let (space, collection) = make_space(&sam).await;
+    join(&sam, &bob, space, collection).await;
+
+    let uri = format!("/kem/v1/spaces/{space}/members");
+    // A plain member, and someone outside the space, get one answer for an address with an
+    // account and one for an address with none.
+    for (who, status) in [(&bob, StatusCode::FORBIDDEN), (&zed, StatusCode::NOT_FOUND)] {
+        let known = who
+            .post(&uri, json!({"email": "sam@example.org", "role": "member"}))
+            .await;
+        let unknown = who
+            .post(
+                &uri,
+                json!({"email": "nobody@example.org", "role": "member"}),
+            )
+            .await;
+        assert_eq!(known.status, status, "{:?}", known.json());
+        assert_eq!(unknown.status, status, "{:?}", unknown.json());
+        assert_eq!(known.problem(), unknown.problem());
+    }
+}
+
+#[tokio::test]
+async fn inviting_by_email_is_limited_per_caller_apart_from_lookups() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org").await;
+    let (space, _collection) = make_space(&sam).await;
+    let uri = format!("/kem/v1/spaces/{space}/members");
+
+    // A burst of an onboarding is let through: thirty in ten minutes.
+    for n in 0..30 {
+        let tried = sam
+            .post(
+                &uri,
+                json!({"email": format!("nobody{n}@example.org"), "role": "member"}),
+            )
+            .await;
+        assert_eq!(
+            tried.status,
+            StatusCode::NOT_FOUND,
+            "{n}: {:?}",
+            tried.json()
+        );
+    }
+    let over = sam
+        .post(
+            &uri,
+            json!({"email": "nobody30@example.org", "role": "member"}),
+        )
+        .await;
+    assert_eq!(
+        over.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{:?}",
+        over.json()
+    );
+    assert_eq!(over.problem(), "rate-limited");
+    // The wait is what is left of the ten minutes, and it does not grow with more tries.
+    assert_eq!(over.header("retry-after"), Some("600"));
+    rig.app.clock.advance(time::Duration::seconds(120));
+    let still = sam
+        .post(
+            &uri,
+            json!({"email": "nobody31@example.org", "role": "member"}),
+        )
+        .await;
+    assert_eq!(still.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(still.header("retry-after"), Some("480"));
+
+    // The lookups have a budget of their own.
+    let looked = sam.get(&lookup_uri(space, "nobody@example.org")).await;
+    assert_eq!(looked.status, StatusCode::NOT_FOUND);
+    assert_eq!(looked.problem(), "no-account");
+}

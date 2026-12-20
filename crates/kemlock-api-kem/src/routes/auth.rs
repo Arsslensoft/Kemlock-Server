@@ -688,6 +688,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             &authed,
             authed.actor.user,
             Some(kemlock_app::ports::TwoFactorMethod::Totp),
+            super::two_step::Adding::SecondStep,
             request.proof.as_ref(),
         )
         .await?;

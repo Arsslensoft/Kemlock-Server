@@ -23,7 +23,8 @@ use super::attempts;
 use super::guard;
 use super::new_device::announce;
 use super::two_step::{
-    ProofRequest, announce_change, proof_steps, require_proof, require_proof_to_add,
+    Adding, ProofRequest, announce_change, has_password_or_step, methods_on, proof_steps,
+    require_proof, require_proof_to_add,
 };
 use crate::dto::{
     DeviceDto, FreshProof, KeyAssertion, PasswordAnswer, PasswordProof, TokenResponse, decode,
@@ -187,6 +188,20 @@ pub(crate) struct PrfBody {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SetPrfRequest {
+    /// The root key wrapped under the PRF output, base64url, 92 bytes.
+    pub(crate) wrapped_key: String,
+    /// Must be the account's current key version.
+    pub(crate) key_version: u32,
+    /// A fresh proof: needed when the passkey has a PRF copy already (replacing it would lock the
+    /// owner out of unlocking with it), and for a first copy whenever the account has a master
+    /// password or a second step on. The master password while no second step is on, else that
+    /// step or a mailed code. An account with neither stores a first copy without one.
+    pub(crate) proof: Option<FreshProof>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RegisterPasskeyRequest {
     /// What the person calls it.
     pub(crate) name: String,
@@ -195,8 +210,10 @@ pub(crate) struct RegisterPasskeyRequest {
     pub(crate) credential: Value,
     /// The PRF copy of the root key, when the client already has the PRF output.
     pub(crate) prf: Option<PrfBody>,
-    /// A fresh proof, as adding a second step takes: needed when the account has one on already,
-    /// since a passkey signs in without the password or the second step.
+    /// A fresh proof, as adding a second step takes: always needed (the master password while no
+    /// second step is on), since a passkey signs in without the password or the second step and
+    /// outlives a password change. An account with nothing that can prove it (made by single
+    /// sign-on, no passkey yet) needs none.
     pub(crate) proof: Option<FreshProof>,
 }
 
@@ -210,7 +227,8 @@ pub(crate) struct RenameRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SecurityKeyConfirmRequest {
     pub(crate) name: String,
-    /// A fresh proof, as a removal takes: needed when a second step is on already.
+    /// A fresh proof, as a removal takes: always needed (the master password while no second step
+    /// is on). An account with nothing that can prove it needs none.
     pub(crate) proof: Option<FreshProof>,
     /// The browser's `PublicKeyCredential.toJSON()` from `navigator.credentials.create`.
     #[schema(value_type = Object)]
@@ -560,15 +578,17 @@ where
         }),
         None => None,
     };
-    // A passkey signs in without the password or the second step and outlives a password change,
-    // so with a second step on it is added on a fresh proof, as a security key or an
-    // authenticator is. The proof is spent here, last before the change.
+    // A passkey signs in without the password or the second step and outlives a password change
+    // and "sign out everywhere", so it is added on a fresh proof (the password, or with a second
+    // step on that step), as a security key or an authenticator is. The proof is spent here, last
+    // before the change.
     require_proof_to_add(
         &api,
         &authed,
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         None,
+        Adding::Passkey,
         request.proof.as_ref(),
     )
     .await?;
@@ -616,6 +636,7 @@ async fn handle_passkey_delete<S, P, K, R, W, M>(
     Extension(runtime): Extension<Arc<PasskeyRuntime<R, W, M>>>,
     authed: Authed,
     Path(id): Path<String>,
+    body: Body,
 ) -> Result<StatusCode, Problem>
 where
     S: Store,
@@ -625,15 +646,27 @@ where
     W: WebAuthn + Clone + 'static,
     M: Send + Sync + 'static,
 {
-    manage(&api, &runtime)
-        .delete(authed.actor.user, passkey_id(&id)?)
-        .await?;
+    guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    let request: ProofRequest = body.json()?;
+    let id = passkey_id(&id)?;
+    // A passkey is a way in that a stolen session could take away from the owner, so it goes only
+    // on a fresh proof, as a security key does.
+    require_proof(
+        &api,
+        &authed,
+        &proof_steps(&api, runtime.repos.clone()),
+        authed.actor.user,
+        &request.proof,
+    )
+    .await?;
+    manage(&api, &runtime).delete(authed.actor.user, id).await?;
     announce_change(&api, &authed, "passkey", false).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `PUT /kem/v1/account/passkeys/{id}/prf`: the PRF copy of the root key of a passkey that was made
-/// without one.
+/// `PUT /kem/v1/account/passkeys/{id}/prf`: the PRF copy of the root key of a passkey: its first
+/// (one that was made without one) or a replacement. Both take a fresh proof, except a first copy
+/// of an account that has neither a master password nor a second step.
 async fn handle_passkey_prf<S, P, K, R, W, M>(
     State(api): State<Api<S, P, K>>,
     Extension(runtime): Extension<Arc<PasskeyRuntime<R, W, M>>>,
@@ -649,16 +682,48 @@ where
     W: WebAuthn + Clone + 'static,
     M: Send + Sync + 'static,
 {
-    let request: PrfBody = body.json()?;
+    let request: SetPrfRequest = body.json()?;
+    let id = passkey_id(&id)?;
+    // Replacing a copy the passkey has would lock the owner out of unlocking with it, so that takes
+    // a fresh proof. So does a first copy, whenever the account has a master password or a second
+    // step on, since a session alone shouldn't give a passkey a way to open the vault. Only an
+    // account with neither (its passkeys are all it has) stores a first copy without one, and that
+    // is written only where there is none (one step with the check, see `set_first_wrap`).
+    let replaces = manage(&api, &runtime)
+        .list(authed.actor.user)
+        .await?
+        .iter()
+        .any(|passkey| passkey.id == id && passkey.prf_wrap.is_some());
+    let on = methods_on(&api, authed.actor.user).await?;
+    let proof_needed = replaces || has_password_or_step(&api, authed.actor.user, &on).await?;
+    let wrap = PrfWrap {
+        wrapped_key: decode("wrappedKey", &request.wrapped_key)?,
+        key_version: request.key_version,
+    };
+    if !proof_needed {
+        manage(&api, &runtime)
+            .set_first_wrap(authed.actor.user, id, wrap)
+            .await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    let proof = request
+        .proof
+        .as_ref()
+        .filter(|proof| !proof.is_blank())
+        .ok_or(AppError::Invalid(
+            "a fresh proof is needed to store or replace the PRF copy of a passkey",
+        ))?;
+    require_proof(
+        &api,
+        &authed,
+        &proof_steps(&api, runtime.repos.clone()),
+        authed.actor.user,
+        proof,
+    )
+    .await?;
     manage(&api, &runtime)
-        .set_wrap(
-            authed.actor.user,
-            passkey_id(&id)?,
-            PrfWrap {
-                wrapped_key: decode("wrappedKey", &request.wrapped_key)?,
-                key_version: request.key_version,
-            },
-        )
+        .set_wrap(authed.actor.user, id, wrap)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -719,6 +784,7 @@ where
         &proof_steps(&api, runtime.repos.clone()),
         authed.actor.user,
         None,
+        Adding::SecondStep,
         request.proof.as_ref(),
     )
     .await?;
@@ -952,6 +1018,18 @@ where
             self.proving(&api).verify(user, &response).await
         })
     }
+
+    fn has_credentials(
+        &self,
+        user: kemlock_domain::UserId,
+    ) -> kemlock_app::notices::BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(async move {
+            let Some(api) = Api::upgrade(&self.api) else {
+                return Err(AppError::Unauthorized.into());
+            };
+            Ok(self.proving(&api).has_credentials(user).await?)
+        })
+    }
 }
 
 /// `POST /kem/v1/account/two-factor/proof/webauthn/options`: the request options for answering a
@@ -1132,7 +1210,7 @@ fn doc_passkey_registration_options() {}
     request_body = RegisterPasskeyRequest,
     responses(
         (status = 201, description = "The passkey is registered", body = PasskeyDto),
-        (status = 400, description = "The answer wasn't accepted, no registration is in progress, the PRF copy doesn't fit, or a second step is on and the fresh `proof` (a mailed code, a current code of the authenticator app, the recovery code, or `{\"webauthn\": ...}`) is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "The answer wasn't accepted, no registration is in progress, the PRF copy doesn't fit, or the fresh `proof` (the master password while no second step is on, else a mailed code, a current code of the authenticator app, the recovery code, or `{\"webauthn\": ...}`) is missing or wrong. An account with nothing to prove with needs none for its first passkey, on a session signed in within 5 minutes: else `sign-in-again`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "The credential is registered already, or `key-version-stale`: the PRF copy is for another key version than the account's (`currentKeyVersion`)", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1156,8 +1234,10 @@ fn doc_passkey_rename() {}
     delete, path = "/kem/v1/account/passkeys/{id}", tag = "passkeys",
     security(("dpop" = [])),
     params(("id" = String, Path, description = "The passkey's id")),
+    request_body = ProofRequest,
     responses(
         (status = 204, description = "Deleted, with its PRF copy of the root key"),
+        (status = 400, description = "No fresh proof, or a wrong one", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such passkey on this account", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1168,10 +1248,10 @@ fn doc_passkey_delete() {}
     put, path = "/kem/v1/account/passkeys/{id}/prf", tag = "passkeys",
     security(("dpop" = [])),
     params(("id" = String, Path, description = "The passkey's id")),
-    request_body = PrfBody,
+    request_body = SetPrfRequest,
     responses(
         (status = 204, description = "Stored"),
-        (status = 400, description = "Not 92 bytes", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "Not 92 bytes, or there is no fresh proof (or a wrong one) where one is needed: always, when the passkey has a PRF copy already or the account has a master password or a second step on", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`key-version-stale`: the wrap is for another key version than the account's (`currentKeyVersion`)", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such passkey on this account", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -1194,8 +1274,8 @@ fn doc_key_enrol() {}
     security(("dpop" = [])),
     request_body = SecurityKeyConfirmRequest,
     responses(
-        (status = 200, description = "The key is registered and the method is on. With a second step on already, the request carries a fresh `proof` (a mailed code, a current code of the authenticator app, or the recovery code), or the answer of a security key or passkey as `{\"webauthn\": ...}`", body = SecurityKeysResponse),
-        (status = 400, description = "The answer wasn't accepted, no registration is in progress, or a second step is on and the fresh proof is missing or wrong", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 200, description = "The key is registered and the method is on. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, the recovery code, or the answer of a security key or passkey as `{\"webauthn\": ...}`", body = SecurityKeysResponse),
+        (status = 400, description = "The answer wasn't accepted, no registration is in progress, or the fresh proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -1287,6 +1367,7 @@ fn doc_key_step() {}
         PasskeySignInResponse,
         PrfDto,
         PrfBody,
+        SetPrfRequest,
         CreationOptionsResponse,
         PasskeyDto,
         PasskeyListResponse,

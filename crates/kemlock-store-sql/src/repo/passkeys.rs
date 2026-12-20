@@ -165,6 +165,44 @@ impl PasskeyRepo for SqlStore {
         txn.commit().await.store()?;
         Ok(())
     }
+
+    async fn set_passkey_wrap_if_unset(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+        wrap: &PrfWrap,
+    ) -> Result<bool, StoreError> {
+        let txn = begin_locked_at(self, user, Some(wrap.key_version)).await?;
+        let result = passkeys::Entity::update_many()
+            .col_expr(
+                passkeys::Column::PrfWrappedKey,
+                Expr::value(Some(wrap.wrapped_key.clone())),
+            )
+            .col_expr(
+                passkeys::Column::PrfKeyVersion,
+                Expr::value(Some(i64::from(wrap.key_version))),
+            )
+            .filter(passkeys::Column::UserId.eq(user.0))
+            .filter(passkeys::Column::Id.eq(id.0))
+            .filter(passkeys::Column::PrfWrappedKey.is_null())
+            .exec(&txn)
+            .await
+            .store()?;
+        if result.rows_affected == 0 {
+            let held = passkeys::Entity::find()
+                .filter(passkeys::Column::UserId.eq(user.0))
+                .filter(passkeys::Column::Id.eq(id.0))
+                .count(&txn)
+                .await
+                .store()?;
+            if held == 0 {
+                return Err(StoreError::NotFound);
+            }
+            return Ok(false);
+        }
+        txn.commit().await.store()?;
+        Ok(true)
+    }
 }
 
 impl ChallengeRepo for SqlStore {

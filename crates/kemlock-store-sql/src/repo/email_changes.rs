@@ -8,7 +8,7 @@ use crate::tables::sso::identities;
 use crate::tables::{email_changes, emergency_access, users};
 use kemlock_app::ports::StoreError;
 use kemlock_app::profile::ProfileRepo;
-use kemlock_domain::{Email, EmailChange, User, UserId};
+use kemlock_domain::{Email, EmailChange, User, UserId, UserResilience};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
@@ -238,6 +238,39 @@ impl ProfileRepo for SqlStore {
         }
         .await;
         finish(txn, outcome, "replacing an account's credentials").await
+    }
+
+    /// One transaction: the conditional update of the account's row and the OPRF epoch and
+    /// protocol version of `resilience`. The pending change of address stays: the password did not change.
+    async fn rekey_credentials(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            if !update_account(&txn, before, after, false).await? {
+                return Ok(false);
+            }
+            // Only the two columns the re-key is about: the web-vault switch and the key version
+            // are read before this transaction and can have been changed since (the switch does not
+            // move `updated_at`), so they are not written back.
+            let row = users::ActiveModel {
+                opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
+                auth_protocol_version: Set(i64::from(resilience.auth_protocol_version.max(1))),
+                ..Default::default()
+            };
+            users::Entity::update_many()
+                .set(row)
+                .filter(users::Column::Id.eq(before.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            Ok::<bool, StoreError>(true)
+        }
+        .await;
+        finish(txn, outcome, "re-keying an account's credentials").await
     }
 
     /// One transaction: the conditional update of the account's row, the deletion of this very

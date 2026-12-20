@@ -71,6 +71,12 @@ export function describeError(error: unknown): Described {
         return { id: 'error.webVaultDisabled' };
       // Signed item writes: the account's keys changed since this browser unlocked, or the vault
       // takes signed writes only.
+      // A session that has nothing to prove it with yet (single sign-on, no passkey) may add a first
+      // passkey, on a fresh sign-in, and nothing else.
+      case 'add-passkey-first':
+        return { id: 'error.addPasskeyFirst' };
+      case 'sign-in-again':
+        return { id: 'error.signInAgain' };
       case 'key-version-stale':
         return { id: 'error.keyVersionStale' };
       case 'signature-required':

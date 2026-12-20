@@ -89,11 +89,12 @@ impl Rig {
             .as_str()
             .expect("a secret")
             .to_owned();
+        let proof = password_proof(&first, &PASSWORD, true).await;
         let confirmed = first
             .post_authed(
                 "/kem/v1/account/two-factor/totp/confirm",
                 &session.access_token,
-                json!({"code": totp_now(&self.app, &secret)}),
+                json!({"code": totp_now(&self.app, &secret), "proof": proof}),
             )
             .await;
         assert_eq!(confirmed.status, StatusCode::NO_CONTENT);
@@ -176,11 +177,12 @@ async fn confirming_the_authenticator_makes_a_recovery_code_a_signed_in_device_c
         .as_str()
         .expect("a secret")
         .to_owned();
+    let proof = password_proof(&first, &PASSWORD, true).await;
     first
         .post_authed(
             "/kem/v1/account/two-factor/totp/confirm",
             &session.access_token,
-            json!({"code": totp_now(&rig.app, &secret)}),
+            json!({"code": totp_now(&rig.app, &secret), "proof": proof}),
         )
         .await;
 
@@ -307,11 +309,12 @@ async fn a_code_made_before_any_step_is_replaced_when_the_first_step_turns_on() 
         .as_str()
         .expect("a secret")
         .to_owned();
+    let proof = password_proof(&device, &PASSWORD, true).await;
     let confirmed = device
         .post_authed(
             "/kem/v1/account/two-factor/totp/confirm",
             &session.access_token,
-            json!({"code": totp_now(&rig.app, &secret)}),
+            json!({"code": totp_now(&rig.app, &secret), "proof": proof}),
         )
         .await;
     assert_eq!(confirmed.status, StatusCode::NO_CONTENT);

@@ -602,6 +602,30 @@ pub(crate) async fn register_with(
     )
 }
 
+/// The master password as a fresh proof for `email`: both OPAQUE login messages, the second kept
+/// back as the body of a `proof` field (`{"password": {"loginState", "finalization"}}`). It is good
+/// once, for the DPoP key of `client`, and only while the account has no second step on.
+pub(crate) async fn password_proof(client: &Client, email: &str) -> Value {
+    let (state, request) =
+        kemlock_crypto::opaque::client_login_start(&PASSWORD).expect("client login start");
+    let started = client
+        .post(
+            "/kem/v1/auth/opaque/start",
+            json!({"email": email, "request": b64(&request)}),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let started = started.json();
+    let response = unb64(started["response"].as_str().expect("response"));
+    let (finalization, _session_key, _export_key) =
+        kemlock_crypto::opaque::client_login_finish(state, &PASSWORD, &response)
+            .expect("client login finish");
+    json!({"password": {
+        "loginState": started["loginState"],
+        "finalization": b64(&finalization),
+    }})
+}
+
 /// Both OPAQUE login messages over HTTP; returns the reply to the last.
 pub(crate) async fn sign_in_reply(client: &Client, email: &str, device: Value) -> Reply {
     let (state, request) =

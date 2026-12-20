@@ -163,6 +163,30 @@ async fn passkeys(store: &SqlStore) {
     PasskeyRepo::set_passkey_wrap(store, sam, second.id, None)
         .await
         .expect("removed");
+    // Setting a copy only where there is none: once, and never over one that is there.
+    let other = PrfWrap {
+        wrapped_key: vec![9; 92],
+        key_version: 1,
+    };
+    assert_eq!(
+        PasskeyRepo::set_passkey_wrap_if_unset(store, sam, first.id, &other).await,
+        Ok(false)
+    );
+    assert_eq!(
+        PasskeyRepo::set_passkey_wrap_if_unset(store, ada, second.id, &other).await,
+        Err(StoreError::NotFound)
+    );
+    assert_eq!(
+        PasskeyRepo::set_passkey_wrap_if_unset(store, sam, second.id, &other).await,
+        Ok(true)
+    );
+    assert_eq!(
+        PasskeyRepo::set_passkey_wrap_if_unset(store, sam, second.id, &wrap).await,
+        Ok(false)
+    );
+    PasskeyRepo::set_passkey_wrap(store, sam, second.id, None)
+        .await
+        .expect("removed again");
 
     let listed = PasskeyRepo::passkeys_of(store, sam).await.expect("list");
     assert_eq!(listed.len(), 2);

@@ -327,7 +327,8 @@ pub(crate) struct EmailConfirmRequest {
     pub(crate) address: String,
     /// The code that was mailed.
     pub(crate) code: String,
-    /// A fresh proof, as a removal takes: needed when another second step is on already.
+    /// A fresh proof, as a removal takes: the master password while no second step is on, else a
+    /// proof of one that is on.
     pub(crate) proof: Option<FreshProof>,
 }
 
@@ -375,7 +376,7 @@ where
 }
 
 /// The methods that are on, and whether `own` is one of them.
-async fn methods_on<S, P, K>(
+pub(crate) async fn methods_on<S, P, K>(
     api: &Api<S, P, K>,
     user: kemlock_domain::UserId,
 ) -> Result<Vec<TwoFactorMethod>, Problem>
@@ -393,13 +394,97 @@ where
         .collect())
 }
 
-const PROOF_NEEDED: &str = "a fresh proof is needed to add a second step beside one that is on";
+const PROOF_NEEDED: &str = "a fresh proof is needed to add a sign-in method or a second step";
 
-/// What lets a method be turned on. With no method on, a session alone may add the first step.
-/// With one or more on, the request must carry a fresh proof, the one a removal takes (a mailed
-/// code, a current code of the authenticator app, the recovery code, a security key's answer or the
-/// master password), so a stolen session
-/// can't add a step it controls beside the owner's. `own`, when it is on, is refused first (409).
+/// How recently the person must have signed in to add the first passkey of an account that has
+/// nothing to prove with (a refresh keeps the time of the sign-in).
+const FIRST_PASSKEY_FRESH_SECS: i64 = 300;
+
+/// What is being added to an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Adding {
+    /// A passkey: a way in.
+    Passkey,
+    /// A second step (an authenticator app, the email step, a security key): a thing sign-in
+    /// asks for.
+    SecondStep,
+}
+
+/// What an account that can prove nothing may add without a proof, since there is none to give:
+/// only its first passkey, and only on a session that is fresh. A second step is refused until
+/// there is a passkey: with nothing the owner can prove it with, a step a stolen session added
+/// would lock the owner out (single sign-on would ask for it), and the passkey comes first.
+fn add_without_proof(api_now: i64, authed: &Authed, adding: Adding) -> Result<(), Problem> {
+    match adding {
+        Adding::SecondStep => Err(Problem::new(
+            StatusCode::BAD_REQUEST,
+            "add-passkey-first",
+            "Add a passkey first",
+        )
+        .detail("this account has nothing to prove it with yet: add a passkey first")),
+        Adding::Passkey if api_now - authed.auth_time <= FIRST_PASSKEY_FRESH_SECS => Ok(()),
+        Adding::Passkey => {
+            Err(
+                Problem::new(StatusCode::BAD_REQUEST, "sign-in-again", "Sign in again")
+                    .detail("sign in again to add the first passkey: this session is not fresh"),
+            )
+        }
+    }
+}
+
+/// Whether the account has a second step that is on (`on`) or a master password: what a fresh
+/// proof of its own is made with before any key or passkey comes into it.
+pub(crate) async fn has_password_or_step<S, P, K>(
+    api: &Api<S, P, K>,
+    user: kemlock_domain::UserId,
+    on: &[TwoFactorMethod],
+) -> Result<bool, Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    if !on.is_empty() {
+        return Ok(true);
+    }
+    let account = api
+        .store
+        .by_id(user)
+        .await
+        .map_err(AppError::from)?
+        .ok_or(AppError::Unauthorized)?;
+    Ok(account.opaque_record.is_some() && !account.wrapped_root_key.is_empty())
+}
+
+/// Whether the account has a password or a second step ([`has_password_or_step`]) or a security
+/// key or passkey. One that single sign-on made has none until it registers its first passkey,
+/// and asking a proof of it would make that impossible.
+async fn can_prove<S, P, K>(
+    api: &Api<S, P, K>,
+    user: kemlock_domain::UserId,
+    on: &[TwoFactorMethod],
+) -> Result<bool, Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    if has_password_or_step(api, user, on).await? {
+        return Ok(true);
+    }
+    match api.assertions.get() {
+        Some(checker) => checker.has_credentials(user).await,
+        None => Ok(false),
+    }
+}
+
+/// What lets a sign-in method or a second step be added: always a fresh proof, the one a removal
+/// takes (the master password while no second step is on; with one on, a mailed code, a current
+/// code of the authenticator app, the recovery code or a security key's answer), so a stolen
+/// session can't add a way in that outlives it, or a step it controls beside (or in place of) the
+/// owner's. The exception is an account that has nothing to prove it with (see [`can_prove`]):
+/// its first passkey goes in on a fresh session without one, and a second step is refused
+/// ([`add_without_proof`]). `own`, when it is on, is refused first (409).
 ///
 /// Call it after the request is checked and last before the change: a proof is spent here.
 pub(crate) async fn require_proof_to_add<S, P, K, R>(
@@ -408,6 +493,7 @@ pub(crate) async fn require_proof_to_add<S, P, K, R>(
     steps: &TwoStep<S, P, P, R>,
     user: kemlock_domain::UserId,
     own: Option<TwoFactorMethod>,
+    adding: Adding,
     proof: Option<&FreshProof>,
 ) -> Result<(), Problem>
 where
@@ -417,16 +503,14 @@ where
     R: ChallengeRepo + Clone + 'static,
 {
     let on = methods_on(api, user).await?;
-    if on.is_empty() {
-        return Ok(());
-    }
     if own.is_some_and(|method| on.contains(&method)) {
         return Err(AppError::Duplicate.into());
     }
-    let proof = proof
-        .filter(|p| !p.is_blank())
-        .ok_or(AppError::Invalid(PROOF_NEEDED))?;
-    require_proof(api, authed, steps, user, proof).await
+    match proof.filter(|p| !p.is_blank()) {
+        Some(proof) => require_proof(api, authed, steps, user, proof).await,
+        None if !can_prove(api, user, &on).await? => add_without_proof(api.now(), authed, adding),
+        None => Err(AppError::Invalid(PROOF_NEEDED).into()),
+    }
 }
 
 /// How a route on the main router checks a mailed proof: [`two_step_router`] registers the store of
@@ -459,6 +543,13 @@ pub(crate) trait AssertionChecker: std::fmt::Debug + Send + Sync {
         user: kemlock_domain::UserId,
         response: Vec<u8>,
     ) -> kemlock_app::notices::BoxFuture<'_, Result<(), kemlock_app::passkeys::SecurityKeyError>>;
+
+    /// Whether the account has a security key or passkey an answer could come from. Makes no
+    /// challenge, so it can't replace one a client is answering.
+    fn has_credentials(
+        &self,
+        user: kemlock_domain::UserId,
+    ) -> kemlock_app::notices::BoxFuture<'_, Result<bool, Problem>>;
 }
 
 /// Checks the answer of a security key or passkey as a proof. A refused answer counts against the
@@ -621,6 +712,7 @@ pub(crate) async fn require_proof_to_add_via_api<S, P, K>(
     authed: &Authed,
     user: kemlock_domain::UserId,
     own: Option<TwoFactorMethod>,
+    adding: Adding,
     proof: Option<&FreshProof>,
 ) -> Result<(), Problem>
 where
@@ -629,16 +721,14 @@ where
     K: TokenSigner + Clone + 'static,
 {
     let on = methods_on(api, user).await?;
-    if on.is_empty() {
-        return Ok(());
-    }
     if own.is_some_and(|method| on.contains(&method)) {
         return Err(AppError::Duplicate.into());
     }
-    let proof = proof
-        .filter(|p| !p.is_blank())
-        .ok_or(AppError::Invalid(PROOF_NEEDED))?;
-    require_proof_via_api(api, authed, user, proof, true).await
+    match proof.filter(|p| !p.is_blank()) {
+        Some(proof) => require_proof_via_api(api, authed, user, proof, true).await,
+        None if !can_prove(api, user, &on).await? => add_without_proof(api.now(), authed, adding),
+        None => Err(AppError::Invalid(PROOF_NEEDED).into()),
+    }
 }
 
 /// Showing the recovery code takes a proof that is not the recovery code: a code of the
@@ -978,6 +1068,7 @@ where
         &steps,
         authed.actor.user,
         Some(TwoFactorMethod::Email),
+        Adding::SecondStep,
         request.proof.as_ref(),
     )
     .await
@@ -1183,8 +1274,8 @@ fn doc_email_begin() {}
     security(("dpop" = [])),
     request_body = EmailConfirmRequest,
     responses(
-        (status = 204, description = "The method is on. With another second step on, the request carries a fresh `proof` (a mailed code, a current code of the authenticator app, or the recovery code)"),
-        (status = 400, description = "A second step is on and no proof came, or the proof is wrong or has run out", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 204, description = "The method is on. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, or the recovery code"),
+        (status = 400, description = "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "The email method is on already", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong address or code", body = ProblemDoc, content_type = "application/problem+json"),
     )

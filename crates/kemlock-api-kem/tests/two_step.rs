@@ -578,13 +578,26 @@ async fn an_emailed_code_is_set_up_with_the_code_and_turned_off_only_with_a_proo
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
 
     let (_, code) = rig.mailbox.last();
-    let confirmed = rig
+    // Turning on the first step takes a fresh proof too: the master password, with none on yet.
+    let bare = rig
         .authed(
             &device,
             "POST",
             &confirm,
             token,
             Some(json!({"address": "mfa@example.org", "code": code})),
+        )
+        .await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+    assert!(rig.mailbox.changes().is_empty());
+    let proof = common::password_proof(&device, EMAIL).await;
+    let confirmed = rig
+        .authed(
+            &device,
+            "POST",
+            &confirm,
+            token,
+            Some(json!({"address": "mfa@example.org", "code": code, "proof": proof})),
         )
         .await;
     assert_eq!(
@@ -1144,13 +1157,14 @@ async fn the_authenticator_app_is_turned_off_with_a_proof() {
         .as_str()
         .expect("a secret")
         .to_owned();
+    let proof = common::password_proof(&device, EMAIL).await;
     let on = rig
         .authed(
             &device,
             "POST",
             &format!("{totp}/confirm"),
             token,
-            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+            Some(json!({"code": common::totp_now(&rig.app, &secret), "proof": proof})),
         )
         .await;
     assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
@@ -1300,13 +1314,14 @@ async fn the_recovery_code_is_the_way_in_when_only_a_leftover_row_is_on() {
         .as_str()
         .expect("a secret")
         .to_owned();
+    let proof = common::password_proof(&device, EMAIL).await;
     let on = rig
         .authed(
             &device,
             "POST",
             &format!("{FACTOR}/totp/confirm"),
             token,
-            Some(json!({"code": common::totp_now(&rig.app, &secret)})),
+            Some(json!({"code": common::totp_now(&rig.app, &secret), "proof": proof})),
         )
         .await;
     assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());

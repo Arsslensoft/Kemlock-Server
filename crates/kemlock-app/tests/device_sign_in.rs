@@ -5,9 +5,10 @@ mod fakes;
 use fakes::unlock::*;
 use fakes::*;
 use kemlock_app::devices::{Answer, ApprovalRequestInput, Poll, Requested};
+use kemlock_app::ports::UserRepo;
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn, TokenPair};
 use kemlock_domain::unlock::{ApprovalState, KX1_PUBLIC_KEY_LEN, SEALED_BOX_OVERHEAD};
-use kemlock_domain::{DeviceKind, UserId};
+use kemlock_domain::{DeviceKind, UserId, UserResilience};
 use std::net::{IpAddr, Ipv6Addr};
 use time::Duration;
 
@@ -320,4 +321,56 @@ async fn a_disabled_account_is_refused_after_the_approval_and_the_key_check_out(
         .verify(&challenge, NEW_JKT)
         .await
         .expect("an enabled account signs in");
+}
+
+#[tokio::test]
+async fn an_approval_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
+    let s = scene().await;
+    let requested = s.approved().await;
+    let sign_in = device_sign_in(&s.world);
+    let challenge = sign_in
+        .challenge(requested.id, NEW_JKT)
+        .await
+        .expect("a challenge for the approved request");
+
+    // The account turns the web vault off after the approval (the request was for a browser).
+    let off = UserResilience {
+        allow_web_vault: false,
+        ..UserResilience::default()
+    };
+    s.world
+        .store
+        .set_resilience(s.user, off)
+        .await
+        .expect("the setting is stored");
+    assert_eq!(
+        sign_in
+            .verify(&challenge, NEW_JKT)
+            .await
+            .expect_err("refused"),
+        AppError::WebVaultDisabled
+    );
+    assert_eq!(
+        sign_in
+            .challenge(requested.id, NEW_JKT)
+            .await
+            .expect_err("no new challenge either"),
+        AppError::WebVaultDisabled
+    );
+    assert_eq!(
+        s.world.store.devices_of(s.user).len(),
+        1,
+        "no device was added"
+    );
+
+    // The approval was not used up: with the switch back on, it signs the browser in.
+    s.world
+        .store
+        .set_resilience(s.user, UserResilience::default())
+        .await
+        .expect("the setting is stored");
+    sign_in
+        .verify(&challenge, NEW_JKT)
+        .await
+        .expect("the browser signs in where the web vault is on");
 }

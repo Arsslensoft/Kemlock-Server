@@ -1658,7 +1658,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, as a removal takes: needed when another second step is on already."
+                "description": "A fresh proof, as a removal takes: the master password while no second step is on, else a\nproof of one that is on."
               },
               {
                 "type": "null"
@@ -3681,6 +3681,24 @@
       "OpaqueEpochFinishRequest": {
         "additionalProperties": false,
         "properties": {
+          "finalization": {
+            "type": "string"
+          },
+          "loginState": {
+            "description": "The last two messages of a fresh OPAQUE login (`POST /kem/v1/auth/opaque/start` first), as\nchanging the password asks them.",
+            "type": "string"
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FreshProof",
+                "description": "The fresh proof of the second step, when one is on."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ticket": {
             "type": "string"
           },
@@ -3692,6 +3710,8 @@
           }
         },
         "required": [
+          "loginState",
+          "finalization",
           "upload",
           "wrappedRootKey",
           "ticket"
@@ -3704,6 +3724,17 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "tokens": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenResponse",
+                "description": "New tokens for this device: the write ended every session of the account, this one included."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5160,7 +5191,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, as adding a second step takes: needed when the account has one on already,\nsince a passkey signs in without the password or the second step."
+                "description": "A fresh proof, as adding a second step takes: always needed (the master password while no\nsecond step is on), since a passkey signs in without the password or the second step and\noutlives a password change. An account with nothing that can prove it (made by single\nsign-on, no passkey yet) needs none."
               },
               {
                 "type": "null"
@@ -5697,7 +5728,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, as a removal takes: needed when a second step is on already."
+                "description": "A fresh proof, as a removal takes: always needed (the master password while no second step\nis on). An account with nothing that can prove it needs none."
               },
               {
                 "type": "null"
@@ -5986,6 +6017,37 @@
           "address",
           "identityKey",
           "role"
+        ],
+        "type": "object"
+      },
+      "SetPrfRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "keyVersion": {
+            "description": "Must be the account's current key version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FreshProof",
+                "description": "A fresh proof: needed when the passkey has a PRF copy already (replacing it would lock the\nowner out of unlocking with it), and for a first copy whenever the account has a master\npassword or a second step on. The master password while no second step is on, else that\nstep or a mailed code. An account with neither stores a first copy without one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wrappedKey": {
+            "description": "The root key wrapped under the PRF output, base64url, 92 bytes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wrappedKey",
+          "keyVersion"
         ],
         "type": "object"
       },
@@ -6724,7 +6786,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "The recovery code, when another second step is on already: a session alone may add the\nfirst step, and a fresh proof is needed beside one that is on."
+                "description": "A fresh proof: the master password while no second step is on, else a proof of one that is\non, as a removal takes. A session alone can't add a step, since it would sign in without\nthe password. An account with nothing to prove with needs none."
               },
               {
                 "type": "null"
@@ -7717,7 +7779,7 @@
                 }
               }
             },
-            "description": "Account OPAQUE record and wrappedRootKey re-keyed to the active OPRF epoch"
+            "description": "Account OPAQUE record and wrappedRootKey re-keyed to the active OPRF epoch; every session of the account ended and this device gets new tokens"
           },
           "401": {
             "content": {
@@ -7742,6 +7804,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`opaque-epoch-current`: the record is under the active epoch already; or `account-changed`"
           },
           "429": {
             "content": {
@@ -7976,7 +8048,7 @@
                 }
               }
             },
-            "description": "The answer wasn't accepted, no registration is in progress, the PRF copy doesn't fit, or a second step is on and the fresh `proof` (a mailed code, a current code of the authenticator app, the recovery code, or `{\"webauthn\": ...}`) is missing or wrong"
+            "description": "The answer wasn't accepted, no registration is in progress, the PRF copy doesn't fit, or the fresh `proof` (the master password while no second step is on, else a mailed code, a current code of the authenticator app, the recovery code, or `{\"webauthn\": ...}`) is missing or wrong. An account with nothing to prove with needs none for its first passkey, on a session signed in within 5 minutes: else `sign-in-again`"
           },
           "401": {
             "content": {
@@ -8152,9 +8224,29 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProofRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "Deleted, with its PRF copy of the root key"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "No fresh proof, or a wrong one"
           },
           "401": {
             "content": {
@@ -8346,7 +8438,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PrfBody"
+                "$ref": "#/components/schemas/SetPrfRequest"
               }
             }
           },
@@ -8364,7 +8456,7 @@
                 }
               }
             },
-            "description": "Not 92 bytes"
+            "description": "Not 92 bytes, or there is no fresh proof (or a wrong one) where one is needed: always, when the passkey has a PRF copy already or the account has a master password or a second step on"
           },
           "401": {
             "content": {
@@ -9866,7 +9958,7 @@
         },
         "responses": {
           "204": {
-            "description": "The method is on. With another second step on, the request carries a fresh `proof` (a mailed code, a current code of the authenticator app, or the recovery code)"
+            "description": "The method is on. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, or the recovery code"
           },
           "400": {
             "content": {
@@ -9876,7 +9968,7 @@
                 }
               }
             },
-            "description": "A second step is on and no proof came, or the proof is wrong or has run out"
+            "description": "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
           },
           "401": {
             "content": {
@@ -10381,7 +10473,7 @@
         },
         "responses": {
           "204": {
-            "description": "The method is enabled. With another second step on, the request carries the recovery code as `proof`"
+            "description": "The method is enabled. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, a security key's answer or the recovery code"
           },
           "400": {
             "content": {
@@ -10391,7 +10483,7 @@
                 }
               }
             },
-            "description": "Another second step is on and the proof is missing or wrong"
+            "description": "The proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
           },
           "401": {
             "content": {
@@ -10616,7 +10708,7 @@
                 }
               }
             },
-            "description": "The key is registered and the method is on. With a second step on already, the request carries a fresh `proof` (a mailed code, a current code of the authenticator app, or the recovery code), or the answer of a security key or passkey as `{\"webauthn\": ...}`"
+            "description": "The key is registered and the method is on. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, the recovery code, or the answer of a security key or passkey as `{\"webauthn\": ...}`"
           },
           "400": {
             "content": {
@@ -10626,7 +10718,7 @@
                 }
               }
             },
-            "description": "The answer wasn't accepted, no registration is in progress, or a second step is on and the fresh proof is missing or wrong"
+            "description": "The answer wasn't accepted, no registration is in progress, or the fresh proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
           },
           "401": {
             "content": {
@@ -16636,15 +16728,7 @@
                 }
               }
             },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
+            "description": "The account holds 16 sockets open already"
           },
           "500": {
             "content": {

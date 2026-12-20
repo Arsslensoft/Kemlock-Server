@@ -59,6 +59,17 @@ interface ProofInputProps<V extends UiProof> {
    * a `UiProof`.
    */
   masterPassword?: boolean;
+  /**
+   * With `masterPassword`: this panel mails no code (no second step is on), so the master password
+   * is its own state: it is never left for a code field, whatever the screen resets the value to
+   * (a key's answer that was refused, say), and "Use a code instead" is not offered.
+   */
+  passwordOnly?: boolean;
+  /**
+   * The account has no password and no second step, only security keys or passkeys: the key's
+   * answer is the one proof there is, so no code is asked or offered. Needs `keyProof`.
+   */
+  keyOnly?: boolean;
 }
 
 /**
@@ -70,12 +81,12 @@ interface ProofInputProps<V extends UiProof> {
 export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
   const t = useT();
   const mail = useProofMail();
-  const { keyProof, busy = false, required = true, label } = props;
+  const { keyProof, busy = false, required = true, label, keyOnly = false, passwordOnly = false } = props;
   const password = props.masterPassword === true;
   const value: UiProof = props.value;
   // Any reset to an empty code lands on the password again, unless a code was chosen on purpose.
   const wantsCode = useRef(false);
-  const preferPassword = password && !mail;
+  const preferPassword = password && (!mail || passwordOnly);
   const onChange = props.onChange as (next: UiProof) => void;
   useEffect(() => {
     if (preferPassword && value === '' && !wantsCode.current) onChange({ masterPassword: '' });
@@ -89,6 +100,14 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
     wantsCode.current = false;
     onChange({ masterPassword: '' });
   };
+  // Where this panel mails no code (`passwordOnly`, or a key is all there is) "use a code" is not
+  // offered: the password or a key is. Elsewhere a code field has its "send again" beside it.
+  const useCodeButton =
+    (password && passwordOnly) || keyOnly ? null : (
+      <Button isDisabled={busy} onPress={useCode}>
+        {t('security.proof.useCode')}
+      </Button>
+    );
   const useKey = keyProof ? (
     <Button
       isDisabled={busy}
@@ -98,7 +117,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
         });
       }}
     >
-      {t('security.proof.useKey')}
+      {t(keyOnly ? 'security.proof.useYourKey' : 'security.proof.useKey')}
     </Button>
   ) : null;
   const usePasswordButton = password ? (
@@ -118,9 +137,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
           required={required}
         />
         <div className="actions">
-          <Button isDisabled={busy} onPress={useCode}>
-            {t('security.proof.useCode')}
-          </Button>
+          {useCodeButton}
           {useKey}
         </div>
       </>
@@ -133,18 +150,19 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
           {t('security.proof.keyReady')}
         </p>
         <div className="actions">
-          <Button isDisabled={busy} onPress={useCode}>
-            {t('security.proof.useCode')}
-          </Button>
+          {useCodeButton}
           {usePasswordButton}
         </div>
       </div>
     );
   }
+  if (keyOnly) {
+    return <div className="actions">{useKey}</div>;
+  }
   return (
     <>
       <TextInput
-        label={label ?? t('security.proof.code')}
+        label={label ?? t(mail ? 'security.proof.code' : 'security.proof.appCode')}
         value={value}
         onChange={(next) => onChange(next)}
         mono

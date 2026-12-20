@@ -672,8 +672,9 @@ pub struct TotpEnrolResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TotpConfirmRequest {
     pub code: String,
-    /// The recovery code, when another second step is on already: a session alone may add the
-    /// first step, and a fresh proof is needed beside one that is on.
+    /// A fresh proof: the master password while no second step is on, else a proof of one that is
+    /// on, as a removal takes. A session alone can't add a step, since it would sign in without
+    /// the password. An account with nothing to prove with needs none.
     pub proof: Option<FreshProof>,
 }
 

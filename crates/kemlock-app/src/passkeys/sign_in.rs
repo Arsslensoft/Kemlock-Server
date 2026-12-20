@@ -212,6 +212,9 @@ where
         }
         ensure_not_pending(&self.users, user.id).await?;
         self.sso.check(&user, SignInMethod::Passkey).await?;
+        self.sessions
+            .ensure_web_vault(&self.users, user.id, input.device.kind)
+            .await?;
 
         let device = self
             .sessions

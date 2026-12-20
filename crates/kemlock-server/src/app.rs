@@ -356,6 +356,7 @@ where
         commit,
         auth: AuthConfig {
             signups_allowed: config.signups_allowed,
+            max_devices: config.max_devices_per_account,
             ..AuthConfig::default()
         },
         trusted_proxies: config.trusted_proxies.clone(),

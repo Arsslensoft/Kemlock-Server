@@ -25,7 +25,7 @@
 use super::large_bodies::{LargeBodies, LargeBody};
 use crate::dto::decode;
 use crate::problem::Problem;
-use crate::routes::spaces::{Caller, Env, mail_invitations, nonce_header};
+use crate::routes::spaces::{Caller, Env, mail_new_invitations, nonce_header};
 use crate::state::{Api, Crypto, Store};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -709,7 +709,7 @@ where
         Some(pending) => append.answer(actor, space, pending, request).await?,
     };
     *replaced = rotates;
-    mail_invitations(env, actor.user, &invited, space).await;
+    mail_new_invitations(env, actor.user, &invited, space).await;
     Ok((StatusCode::CREATED, Json(HeadDto::of(&head))))
 }
 
