@@ -4,7 +4,7 @@
 # cargo vet trusts a crate's releases by a publisher only up to the entry's end date, at most a
 # year ahead. Once it passes, new releases need an audit or an exemption again, so Dependabot's
 # updates stop passing the vet job. Run this before the earliest end date (CI warns 60 days
-# ahead) and commit what it changes. Needs GNU date and sed, and cargo-vet 0.10.1, as in
+# ahead) and commit what it changes. Needs GNU date and sed, and cargo-vet 0.10.5, as in
 # .github/workflows/ci.yml.
 set -euo pipefail
 cd "$(dirname "$0")/.."

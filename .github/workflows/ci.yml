@@ -123,8 +123,14 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           # The store is formatted by this version (cargo vet fmt); a newer one may reformat it.
-          tool: cargo-vet@0.10.1
-      - run: cargo vet --locked
+          tool: cargo-vet@0.10.5
+      # Locked, cargo vet knows only the releases imports.lock records, so a new release by a
+      # trusted publisher fails here; the script asks crates.io about just those and passes them.
+      - name: cargo vet
+        run: |
+          if cargo vet --locked; then exit 0; fi
+          cargo vet --locked --output-format=json > "$RUNNER_TEMP/vet.json" || true
+          python3 scripts/vet-check-trusted.py "$RUNNER_TEMP/vet.json"
       - name: Warn before the trusted publishers end
         run: |
           first=$(grep -oP '^end = "\K[0-9-]+' supply-chain/audits.toml | sort | head -1)
