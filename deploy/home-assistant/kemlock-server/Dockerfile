@@ -17,7 +17,7 @@
 # (tools/check-versions.sh, run by CI, fails when the two differ). By
 # hand, the digest is
 #   docker buildx imagetools inspect ghcr.io/arsslensoft/kemlock-server:<version> --format '{{.Manifest.Digest}}'
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.22@sha256:1967b25b597a43fa46ce3eef5267b525e946d559d0b397c60af717dde15a2696
+ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.22@sha256:ee289c805b9fdcae335f79723f9f8b85e3a3cd77ad4fc9e1efe74cf9f47c1e58
 
 FROM ghcr.io/arsslensoft/kemlock-server:0.4.1@sha256:71d689e71883461fa4339dcc6c9b973b2fa1ed7c8adb40b4810756c05c8962c8 AS kemlock
 
