@@ -1,0 +1,84 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  // Dependabot updates the crates, the npm packages, the actions, and the images in the Dockerfile
+  // FROM lines and compose files (.github/dependabot.yml). Renovate updates only the versions it
+  // cannot read, below, so the two never propose the same update (the owner's decision of
+  // 2026-12-21).
+  extends: ['config:best-practices'],
+  enabledManagers: ['custom.regex'],
+  // Commits through GitHub's API, so they carry its verified signature, which the auto-merge
+  // workflow checks for
+  platformCommit: 'enabled',
+  semanticCommits: 'enabled',
+  semanticCommitType: 'chore',
+  semanticCommitScope: 'deps',
+  // Renovate stops touching a branch someone pushed to; keep its own branches current instead
+  rebaseWhen: 'behind-base-branch',
+  // Every update here is whole: nothing beside it needs a checksum or another file changed by
+  // hand, and CI builds with it. .github/workflows/dependabot-auto-merge.yml approves and merges
+  // the pull requests that carry this label once the checks pass.
+  labels: ['dependencies', 'automerge'],
+  customManagers: [
+    // The Rust toolchain rustup installs, and the Docker builds' Rust image
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^rust-toolchain\\.toml$/'],
+      matchStrings: ['channel = "(?<currentValue>\\d+\\.\\d+\\.\\d+)"'],
+      depNameTemplate: 'rust',
+      datasourceTemplate: 'docker',
+    },
+    // The images the Dockerfiles take as build arguments (ARG X_IMAGE=name:tag@digest), which
+    // Dependabot cannot follow into the FROM lines that use them
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^docker/Dockerfile(\\.fips)?$/'],
+      matchStrings: [
+        'ARG [A-Z_]+_IMAGE=(?<depName>[^:@\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})',
+      ],
+      datasourceTemplate: 'docker',
+    },
+    // The Node major the workflows set up, which follows the web build's Node image
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/[^/]+\\.ya?ml$/'],
+      matchStrings: ['node-version: (?<currentValue>\\d+)\\s'],
+      depNameTemplate: 'node',
+      datasourceTemplate: 'node-version',
+      versioningTemplate: 'node',
+    },
+    // cargo-vet, which the vet job installs by version (the store's format follows it)
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/ci\\.yml$/'],
+      matchStrings: ['tool: cargo-vet@(?<currentValue>\\d+\\.\\d+\\.\\d+)'],
+      depNameTemplate: 'cargo-vet',
+      datasourceTemplate: 'crate',
+    },
+    // cargo-about, which writes THIRD-PARTY-NOTICES.txt
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^tools/third-party-notices\\.sh$/'],
+      matchStrings: [
+        'CARGO_ABOUT_VERSION="(?<currentValue>\\d+\\.\\d+\\.\\d+)"',
+        '--version (?<currentValue>\\d+\\.\\d+\\.\\d+) --features cli cargo-about',
+      ],
+      depNameTemplate: 'cargo-about',
+      datasourceTemplate: 'crate',
+    },
+    // Not here, on purpose: zig, cargo-zigbuild, wasm-pack and binaryen in docker/Dockerfile are
+    // pinned with the SHA-256 of their download, which Renovate cannot work out. Update those by
+    // hand.
+  ],
+  packageRules: [
+    {
+      // The toolchain and the image ship together
+      matchDepNames: ['rust'],
+      groupName: 'Rust',
+    },
+    {
+      // The workflows' Node and the web build's Node image
+      matchDepNames: ['node'],
+      groupName: 'Node.js',
+    },
+  ],
+}
