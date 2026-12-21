@@ -36,7 +36,7 @@ A security and fix release: update from 0.4.0 in place, with no migration.
 ## [0.4.0] - 2026-12-09
 
 Passkeys can go into shared spaces, the security reports arrive, and single sign-on from the
-Kemlock app is sealed to the app. **Update the Kemlock app to 2.1.0 with this release; read
+Kemlock app is sealed to the app. **Update the Kemlock app to 0.1.0 with this release; read
 "Upgrading" first.**
 
 ### Added
@@ -73,7 +73,7 @@ Kemlock app is sealed to the app. **Update the Kemlock app to 2.1.0 with this re
 
 ### Upgrading
 
-- **Update the Kemlock app to 2.1.0 together with the server.** An app from before 2.1.0 can no
+- **Update the Kemlock app to 0.1.0 together with the server.** An app from before 0.1.0 can no
   longer finish single sign-on or add a security key through this server: it neither sends the
   one-time key nor reads the sealed answer. The browser extension is not affected.
 - **Federation: upgrade every replica before a space turns off "Members can use shared
