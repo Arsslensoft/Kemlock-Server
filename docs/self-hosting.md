@@ -210,7 +210,7 @@ sends no push to iPhones unless you turn on the relay below.
 | `KEMLOCK_APNS_KEY_FILE` | unset | path to the `.p8` file |
 | `KEMLOCK_APNS_KEY_ID` | unset | the key's id (10 letters and digits) |
 | `KEMLOCK_APNS_TEAM_ID` | unset | your Apple developer team id |
-| `KEMLOCK_APNS_TOPIC` | `com.kemlock.app` | the app's bundle id |
+| `KEMLOCK_APNS_TOPIC` | `com.arsslensoft.kemlock` | the app's bundle id |
 | `KEMLOCK_APNS_SANDBOX` | `false` | `true` pushes through Apple's sandbox, for development builds of the app |
 
 Apple answers `BadDeviceToken` to a token from the wrong environment, so a wrong

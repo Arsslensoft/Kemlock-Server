@@ -7,7 +7,7 @@
 //! app, which then syncs.
 //!
 //! Settings: `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three
-//! or none), `KEMLOCK_APNS_TOPIC` (the app's bundle id, `com.kemlock.app`) and
+//! or none), `KEMLOCK_APNS_TOPIC` (the app's bundle id, `com.arsslensoft.kemlock`) and
 //! `KEMLOCK_APNS_SANDBOX` (for development builds of the app).
 
 use super::{SendOutcome, b64};
@@ -26,7 +26,7 @@ pub const PRODUCTION_HOST: &str = "https://api.push.apple.com";
 pub const SANDBOX_HOST: &str = "https://api.sandbox.push.apple.com";
 /// The Kemlock app's bundle id, which is the `apns-topic` unless `KEMLOCK_APNS_TOPIC` says
 /// otherwise.
-pub const DEFAULT_TOPIC: &str = "com.kemlock.app";
+pub const DEFAULT_TOPIC: &str = "com.arsslensoft.kemlock";
 
 /// How long a signed token is reused. Apple refuses tokens older than an hour and asks that one
 /// is not renewed more often than every 20 minutes.
@@ -138,7 +138,7 @@ impl ApnsConfig {
         if topic.len() > 255 || topic.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(ApnsConfigError::Invalid(
                 "KEMLOCK_APNS_TOPIC",
-                "expected the app's bundle id, as in 'com.kemlock.app'".to_owned(),
+                "expected the app's bundle id, as in 'com.arsslensoft.kemlock'".to_owned(),
             ));
         }
         let sandbox = match non_empty("KEMLOCK_APNS_SANDBOX")
@@ -471,7 +471,7 @@ mod tests {
             key: ApnsKey::from_pem(pem).expect("key"),
             key_id: "KEY1234567".to_owned(),
             team_id: "TEAM123456".to_owned(),
-            topic: "com.kemlock.app".to_owned(),
+            topic: "com.arsslensoft.kemlock".to_owned(),
             sandbox: false,
         }
     }
@@ -621,7 +621,7 @@ mod tests {
         let (token, headers, body) = &requests[0];
         assert_eq!(token, "c0ffee01");
         assert_eq!(body, &json!({"aps": {"content-available": 1}}));
-        assert_eq!(headers["apns-topic"], "com.kemlock.app");
+        assert_eq!(headers["apns-topic"], "com.arsslensoft.kemlock");
         assert_eq!(headers["apns-push-type"], "background");
         assert_eq!(headers["apns-priority"], "5");
         let expiration: i64 = headers["apns-expiration"].parse().expect("a time");
@@ -803,7 +803,7 @@ mod tests {
         .expect("on");
         assert_eq!(config.key_id, "KEY1234567");
         assert_eq!(config.team_id, "TEAM123456");
-        assert_eq!(config.topic, "com.kemlock.app");
+        assert_eq!(config.topic, "com.arsslensoft.kemlock");
         assert!(!config.sandbox);
 
         let config = ApnsConfig::from_lookup(&lookup(&[
