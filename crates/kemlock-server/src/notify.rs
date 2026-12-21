@@ -7,7 +7,7 @@
 //!
 //! The server pushes to iPhones itself with an Apple key,
 //! `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three or none),
-//! `KEMLOCK_APNS_TOPIC` (default `com.kemlock.app`) and `KEMLOCK_APNS_SANDBOX` (default false); to
+//! `KEMLOCK_APNS_TOPIC` (default `com.arsslensoft.kemlock`) and `KEMLOCK_APNS_SANDBOX` (default false); to
 //! Android phones through UnifiedPush with no setting. The hosted relay is an optional fallback for
 //! iPhones, off unless turned on: `KEMLOCK_PUSH_RELAY` (`true` registers this server with the relay
 //! at start when it hasn't yet) and `KEMLOCK_PUSH_RELAY_URL` (another relay than Kemlock's).
