@@ -99,7 +99,7 @@ jobs:
       # No build caches in a release job: a cache another run wrote must not reach release artifacts.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
       - name: Install cargo-about
         run: cargo install --locked --version 0.9.3 --features cli cargo-about
