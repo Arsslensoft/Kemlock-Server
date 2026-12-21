@@ -123,7 +123,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           # The store is formatted by this version (cargo vet fmt); a newer one may reformat it.
-          tool: cargo-vet@0.10.1
+          tool: cargo-vet@0.10.5
       - run: cargo vet --locked
       - name: Warn before the trusted publishers end
         run: |
