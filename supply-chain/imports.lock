@@ -1,12 +1,472 @@
 
 # cargo-vet imports lock
 
+[[publisher.aead]]
+version = "0.5.2"
+when = "2023-04-02"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.aes]]
+version = "0.8.2"
+when = "2022-10-27"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.aes-gcm]]
+version = "0.10.3"
+when = "2023-09-21"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.aes-kw]]
+version = "0.2.1"
+when = "2022-04-20"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.age]]
+version = "0.11.5"
+when = "2026-07-14"
+user-id = 6289
+user-login = "str4d"
+user-name = "Jack Grigg"
+
+[[publisher.age-core]]
+version = "0.11.0"
+when = "2024-11-03"
+user-id = 6289
+user-login = "str4d"
+user-name = "Jack Grigg"
+
+[[publisher.ahash]]
+version = "0.8.12"
+when = "2025-05-08"
+user-id = 25353
+user-login = "tkaitchuck"
+user-name = "Tom Kaitchuck"
+
+[[publisher.aho-corasick]]
+version = "1.1.5"
+when = "2026-08-03"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.alloc-no-stdlib]]
+version = "3.0.0"
+when = "2026-06-14"
+user-id = 4185
+user-login = "danielrh"
+user-name = "Daniel"
+
+[[publisher.alloc-stdlib]]
+version = "0.3.0"
+when = "2026-06-14"
+user-id = 4185
+user-login = "danielrh"
+user-name = "Daniel"
+
+[[publisher.android_system_properties]]
+version = "0.1.6"
+when = "2026-08-05"
+user-id = 1281
+user-login = "nical"
+user-name = "Nicolas Silva"
+
+[[publisher.anstream]]
+version = "1.0.0"
+when = "2026-02-11"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle]]
+version = "1.0.14"
+when = "2026-03-13"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle-parse]]
+version = "1.0.0"
+when = "2026-02-11"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle-query]]
+version = "1.1.5"
+when = "2025-11-13"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.anstyle-wincon]]
+version = "3.0.11"
+when = "2025-11-13"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.arc-swap]]
+version = "1.9.5"
+when = "2026-11-09"
+user-id = 5906
+user-login = "vorner"
+user-name = "Michal 'vorner' Vaner"
+
+[[publisher.argon2]]
+version = "0.5.3"
+when = "2024-01-20"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.arrayvec]]
+version = "0.7.8"
+when = "2026-07-02"
+user-id = 356
+user-login = "bluss"
+user-name = "bluss"
+
+[[publisher.arrow]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-arith]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-array]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-buffer]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-cast]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-cmp]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-data]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-ord]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-row]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-schema]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-select]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.arrow-string]]
+version = "60.2.0"
+when = "2026-11-21"
+user-id = 262873
+user-login = "Jefffrey"
+user-name = "Jeffrey Vo"
+
+[[publisher.asn1-rs]]
+version = "0.7.2"
+when = "2026-05-18"
+user-id = 4791
+user-login = "chifflier"
+user-name = "Pierre Chifflier"
+
+[[publisher.asn1-rs-derive]]
+version = "0.6.0"
+when = "2025-01-16"
+user-id = 4791
+user-login = "chifflier"
+user-name = "Pierre Chifflier"
+
+[[publisher.asn1-rs-impl]]
+version = "0.2.0"
+when = "2024-02-23"
+user-id = 4791
+user-login = "chifflier"
+user-name = "Pierre Chifflier"
+
+[[publisher.async-trait]]
+version = "0.1.92"
+when = "2026-08-08"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.atoi]]
+version = "2.0.0"
+when = "2022-10-11"
+user-id = 2527
+user-login = "pacman82"
+user-name = "Markus Klein"
+
+[[publisher.atoi]]
+version = "3.1.1"
+when = "2026-10-16"
+user-id = 2527
+user-login = "pacman82"
+user-name = "Markus Klein"
+
+[[publisher.autocfg]]
+version = "1.5.1"
+when = "2026-05-22"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.aws-lc-fips-sys]]
+version = "0.14.6"
+when = "2026-12-17"
+user-id = 156764
+user-login = "justsmth"
+user-name = "Justin W Smith"
+
+[[publisher.aws-lc-rs]]
+version = "1.20.0"
+when = "2026-12-12"
+user-id = 156764
+user-login = "justsmth"
+user-name = "Justin W Smith"
+
+[[publisher.aws-lc-sys]]
+version = "0.48.0"
+when = "2026-12-12"
+user-id = 156764
+user-login = "justsmth"
+user-name = "Justin W Smith"
+
+[[publisher.axum]]
+version = "0.8.9"
+when = "2026-04-14"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.axum-core]]
+version = "0.5.6"
+when = "2025-12-27"
+user-id = 6913
+user-login = "jplatte"
+user-name = "Jonas Platte"
+
+[[publisher.axum-macros]]
+version = "0.5.1"
+when = "2026-04-14"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.base16ct]]
+version = "0.2.0"
+when = "2023-02-26"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.base16ct]]
+version = "1.0.0"
+when = "2026-01-03"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.base64ct]]
+version = "1.8.3"
+when = "2026-01-12"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.bech32]]
+version = "0.9.1"
+when = "2022-08-12"
+user-id = 1588
+user-login = "apoelstra"
+user-name = "Andrew Poelstra"
+
+[[publisher.bigdecimal]]
+version = "0.4.11"
+when = "2026-09-28"
+user-id = 2489
+user-login = "akubera"
+user-name = "Andrew Kubera"
+
+[[publisher.bindgen]]
+version = "0.73.2"
+when = "2026-09-08"
+user-id = 3788
+user-login = "emilio"
+user-name = "Emilio Cobos Álvarez"
+
+[[publisher.bitfields]]
+version = "3.2.4"
+when = "2026-11-10"
+user-id = 303826
+user-login = "gregorygaines"
+user-name = "Gregory Gaines"
+
+[[publisher.bitfields-impl]]
+version = "3.2.4"
+when = "2026-11-10"
+user-id = 303826
+user-login = "gregorygaines"
+user-name = "Gregory Gaines"
+
+[[publisher.bitflags]]
+version = "2.13.2"
+when = "2026-09-10"
+user-id = 3204
+user-login = "KodrAus"
+user-name = "Ashley Mannix"
+
+[[publisher.bitvec]]
+version = "1.1.1"
+when = "2026-06-18"
+user-id = 2945
+user-login = "myrrlyn"
+user-name = "Alexander Payne"
+
+[[publisher.blake2]]
+version = "0.10.6"
+when = "2022-12-16"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.blake2b_simd]]
+version = "1.0.5"
+when = "2026-08-20"
+user-id = 3589
+user-login = "oconnor663"
+user-name = "Jack O'Connor"
+
+[[publisher.block-padding]]
+version = "0.3.3"
+when = "2023-04-02"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.block-padding]]
+version = "0.4.2"
+when = "2025-11-26"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.blowfish]]
+version = "0.9.1"
+when = "2022-02-17"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.borsh]]
+version = "1.8.1"
+when = "2026-08-26"
+user-id = 134703
+user-login = "nearprotocol-ci"
+
+[[publisher.borsh-derive]]
+version = "1.8.1"
+when = "2026-08-26"
+user-id = 134703
+user-login = "nearprotocol-ci"
+
+[[publisher.brotli]]
+version = "9.1.3"
+when = "2026-11-15"
+user-id = 4185
+user-login = "danielrh"
+user-name = "Daniel"
+
+[[publisher.brotli-decompressor]]
+version = "6.3.2"
+when = "2026-11-15"
+user-id = 4185
+user-login = "danielrh"
+user-name = "Daniel"
+
+[[publisher.bstr]]
+version = "1.14.0"
+when = "2026-11-18"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.buffer-redux]]
+version = "2.0.0"
+when = "2026-11-30"
+user-id = 3079
+user-login = "dignifiedquire"
+user-name = "Friedel Ziegelmayer"
+
 [[publisher.bumpalo]]
 version = "3.20.4"
 when = "2026-11-13"
 user-id = 696
 user-login = "fitzgen"
 user-name = "Nick Fitzgerald"
+
+[[publisher.bytes]]
+version = "1.12.2"
+when = "2026-11-17"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
 
 [[publisher.cexpr]]
 version = "0.6.0"
@@ -15,9 +475,2312 @@ user-id = 3788
 user-login = "emilio"
 user-name = "Emilio Cobos Álvarez"
 
+[[publisher.cfg-if]]
+version = "1.0.5"
+when = "2026-09-16"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.cfg_aliases]]
+version = "0.2.2"
+when = "2026-07-16"
+user-id = 47500
+user-login = "zicklag"
+user-name = "Zicklag"
+
+[[publisher.chacha20]]
+version = "0.9.1"
+when = "2023-04-01"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.chacha20poly1305]]
+version = "0.10.1"
+when = "2022-08-10"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.chrono]]
+version = "0.4.45"
+when = "2026-06-04"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.clang-sys]]
+version = "1.9.1"
+when = "2026-07-29"
+user-id = 36629
+user-login = "madsmtm"
+user-name = "Mads Marquart"
+
+[[publisher.clap]]
+version = "4.6.10"
+when = "2026-11-24"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.clap_builder]]
+version = "4.6.10"
+when = "2026-11-24"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.clap_derive]]
+version = "4.6.9"
+when = "2026-11-20"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.clap_lex]]
+version = "1.1.2"
+when = "2026-11-16"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.cmake]]
+version = "0.1.58"
+when = "2026-03-26"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.colorchoice]]
+version = "1.0.5"
+when = "2026-03-13"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.combine]]
+version = "4.6.9"
+when = "2026-10-15"
+user-id = 987
+user-login = "Marwes"
+user-name = "Markus Westerlind"
+
+[[publisher.const-random]]
+version = "0.1.18"
+when = "2024-03-03"
+user-id = 25353
+user-login = "tkaitchuck"
+user-name = "Tom Kaitchuck"
+
+[[publisher.const-random-macro]]
+version = "0.1.16"
+when = "2023-10-23"
+user-id = 25353
+user-login = "tkaitchuck"
+user-name = "Tom Kaitchuck"
+
+[[publisher.constant_time_eq]]
+version = "0.4.2"
+when = "2025-03-15"
+user-id = 1830
+user-login = "cesarb"
+user-name = "Cesar Eduardo Barros"
+
+[[publisher.convert_case]]
+version = "0.10.0"
+when = "2025-11-23"
+user-id = 85906
+user-login = "rutrum"
+user-name = "rutrum"
+
+[[publisher.core-foundation]]
+version = "0.10.1"
+when = "2025-05-26"
+user-id = 2396
+user-login = "jdm"
+user-name = "Josh Bowman-Matthews"
+
+[[publisher.cpufeatures]]
+version = "0.2.17"
+when = "2025-01-25"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.crc]]
+version = "3.4.0"
+when = "2025-11-26"
+user-id = 64482
+user-login = "akhilles"
+user-name = "Akhil Velagapudi"
+
+[[publisher.crc-catalog]]
+version = "2.5.0"
+when = "2026-04-24"
+user-id = 64482
+user-login = "akhilles"
+user-name = "Akhil Velagapudi"
+
+[[publisher.crc-fast]]
+version = "1.10.0"
+when = "2025-12-31"
+user-id = 288910
+user-login = "onethumb"
+user-name = "Don MacAskill"
+
+[[publisher.critical-section]]
+version = "1.2.0"
+when = "2024-10-16"
+user-id = 92139
+user-login = "Dirbaio"
+user-name = "Dario Nieuwenhuis"
+
+[[publisher.crossbeam-channel]]
+version = "0.5.17"
+when = "2026-09-05"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.crossbeam-epoch]]
+version = "0.9.21"
+when = "2026-09-05"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.crossbeam-queue]]
+version = "0.3.14"
+when = "2026-09-05"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.crossbeam-utils]]
+version = "0.8.23"
+when = "2026-09-05"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.crypto-bigint]]
+version = "0.5.5"
+when = "2023-11-18"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.crypto-common]]
+version = "0.1.7"
+when = "2025-11-12"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.crypto-glue]]
+version = "0.2.3"
+when = "2026-11-26"
+user-id = 31100
+user-login = "Firstyear"
+user-name = "Firstyear"
+
+[[publisher.crypto-primes]]
+version = "0.7.2"
+when = "2026-06-10"
+user-id = 105941
+user-login = "fjarri"
+user-name = "Bogdan Opanchuk"
+
+[[publisher.curve25519-dalek]]
+version = "4.1.3"
+when = "2024-06-18"
+user-id = 6979
+user-login = "rozbb"
+user-name = "Michael Rosenberg"
+
+[[publisher.curve25519-dalek]]
+version = "5.1.0"
+when = "2026-11-29"
+user-id = 6979
+user-login = "rozbb"
+user-name = "Michael Rosenberg"
+
+[[publisher.cx448]]
+version = "0.1.1"
+when = "2025-04-10"
+user-id = 3079
+user-login = "dignifiedquire"
+user-name = "Friedel Ziegelmayer"
+
+[[publisher.darling]]
+version = "0.20.11"
+when = "2025-03-28"
+user-id = 6324
+user-login = "TedDriggs"
+user-name = "Ted Driggs"
+
+[[publisher.darling]]
+version = "0.24.1"
+when = "2026-08-20"
+user-id = 6324
+user-login = "TedDriggs"
+user-name = "Ted Driggs"
+
+[[publisher.darling_core]]
+version = "0.20.11"
+when = "2025-03-28"
+user-id = 6324
+user-login = "TedDriggs"
+user-name = "Ted Driggs"
+
+[[publisher.darling_core]]
+version = "0.24.1"
+when = "2026-08-20"
+user-id = 6324
+user-login = "TedDriggs"
+user-name = "Ted Driggs"
+
+[[publisher.darling_macro]]
+version = "0.20.11"
+when = "2025-03-28"
+user-id = 6324
+user-login = "TedDriggs"
+user-name = "Ted Driggs"
+
+[[publisher.darling_macro]]
+version = "0.24.1"
+when = "2026-08-20"
+user-id = 6324
+user-login = "TedDriggs"
+user-name = "Ted Driggs"
+
+[[publisher.data-encoding]]
+version = "2.11.1"
+when = "2026-08-03"
+user-id = 3036
+user-login = "ia0"
+user-name = "Julien Cretin"
+
+[[publisher.der-parser]]
+version = "10.0.0"
+when = "2025-01-21"
+user-id = 4791
+user-login = "chifflier"
+user-name = "Pierre Chifflier"
+
+[[publisher.der_derive]]
+version = "0.8.0"
+when = "2026-02-11"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.derive-where]]
+version = "1.7.0"
+when = "2026-09-15"
+user-id = 118394
+user-login = "ModProg"
+user-name = "Roland Fredenhagen"
+
+[[publisher.derive_more]]
+version = "2.1.1"
+when = "2025-12-22"
+user-id = 3797
+user-login = "JelteF"
+user-name = "Jelte Fennema-Nio"
+
+[[publisher.derive_more-impl]]
+version = "2.1.1"
+when = "2025-12-22"
+user-id = 3797
+user-login = "JelteF"
+user-name = "Jelte Fennema-Nio"
+
+[[publisher.des]]
+version = "0.8.1"
+when = "2022-02-17"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.digest]]
+version = "0.10.6"
+when = "2022-11-17"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.displaydoc]]
+version = "0.2.7"
+when = "2026-07-28"
+user-id = 1139
+user-login = "Manishearth"
+user-name = "Manish Goregaokar"
+
+[[publisher.dsa]]
+version = "0.6.3"
+when = "2024-01-28"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.dyn-clone]]
+version = "1.0.20"
+when = "2025-07-27"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.eax]]
+version = "0.5.0"
+when = "2022-07-30"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.ecdsa]]
+version = "0.16.9"
+when = "2023-11-16"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.ed25519]]
+version = "2.2.3"
+when = "2023-10-15"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.ed25519-dalek]]
+version = "2.2.0"
+when = "2025-07-09"
+user-id = 6979
+user-login = "rozbb"
+user-name = "Michael Rosenberg"
+
+[[publisher.ed25519-dalek]]
+version = "3.0.0"
+when = "2026-07-06"
+user-id = 6979
+user-login = "rozbb"
+user-name = "Michael Rosenberg"
+
+[[publisher.either]]
+version = "1.19.0"
+when = "2026-10-06"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.elliptic-curve]]
+version = "0.13.8"
+when = "2023-11-19"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.email-encoding]]
+version = "0.4.4"
+when = "2026-12-09"
+user-id = 55015
+user-login = "paolobarbolini"
+user-name = "Paolo Barbolini"
+
+[[publisher.email_address]]
+version = "0.2.10"
+when = "2026-11-16"
+user-id = 54721
+user-login = "johnstonskj"
+user-name = "Simon Johnston"
+
+[[publisher.equivalent]]
+version = "1.0.3"
+when = "2026-10-13"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.etcetera]]
+version = "0.11.0"
+when = "2025-10-28"
+user-id = 209006
+user-login = "utkarshgupta137"
+user-name = "Utkarsh Gupta"
+
+[[publisher.event-listener]]
+version = "5.4.2"
+when = "2026-07-27"
+user-id = 6423
+user-login = "zeenix"
+user-name = "Zeeshan Ali Khan"
+
+[[publisher.fastrand]]
+version = "2.5.0"
+when = "2026-07-19"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.ff]]
+version = "0.13.1"
+when = "2025-03-09"
+user-id = 6289
+user-login = "str4d"
+user-name = "Jack Grigg"
+
+[[publisher.ff]]
+version = "0.14.0"
+when = "2026-05-30"
+user-id = 1244
+user-login = "ebfull"
+user-name = "Sean Bowe"
+
+[[publisher.filetime]]
+version = "0.2.30"
+when = "2026-11-16"
+user-id = 1
+user-login = "alexcrichton"
+user-name = "Alex Crichton"
+
+[[publisher.find-msvc-tools]]
+version = "0.1.0"
+when = "2025-08-29"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.flagset]]
+version = "0.4.7"
+when = "2025-04-04"
+user-id = 155667
+user-login = "rjzak"
+user-name = "Richard Zak"
+
+[[publisher.flume]]
+version = "0.12.0"
+when = "2025-12-08"
+user-id = 21853
+user-login = "zesterer"
+user-name = "Joshua Barretto"
+
+[[publisher.form_urlencoded]]
+version = "1.2.3"
+when = "2026-11-20"
+user-id = 1139
+user-login = "Manishearth"
+user-name = "Manish Goregaokar"
+
+[[publisher.futures-task]]
+version = "0.3.34"
+when = "2026-08-11"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.futures-util]]
+version = "0.3.34"
+when = "2026-08-11"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.generic-array]]
+version = "0.14.7"
+when = "2023-03-28"
+user-id = 5704
+user-login = "novacrazy"
+user-name = "Nova"
+
+[[publisher.getrandom]]
+version = "0.2.11"
+when = "2023-11-08"
+user-id = 39279
+user-login = "josephlr"
+user-name = "Joe Richey"
+
+[[publisher.getrandom]]
+version = "0.3.4"
+when = "2025-10-14"
+user-id = 39279
+user-login = "josephlr"
+user-name = "Joe Richey"
+
+[[publisher.getset]]
+version = "0.1.8"
+when = "2026-12-14"
+user-id = 12942
+user-login = "jbaublitz"
+user-name = "John Baublitz"
+
+[[publisher.ghash]]
+version = "0.5.1"
+when = "2024-03-03"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.glob]]
+version = "0.3.4"
+when = "2026-07-21"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.group]]
+version = "0.12.0"
+when = "2022-05-04"
+user-id = 1244
+user-login = "ebfull"
+user-name = "Sean Bowe"
+
+[[publisher.group]]
+version = "0.14.0"
+when = "2026-06-01"
+user-id = 1244
+user-login = "ebfull"
+user-name = "Sean Bowe"
+
+[[publisher.h2]]
+version = "0.4.20"
+when = "2026-10-06"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.half]]
+version = "2.7.1"
+when = "2025-10-14"
+user-id = 3416
+user-login = "VoidStarKat"
+user-name = "Kathryn Long"
+
+[[publisher.hashbrown]]
+version = "0.16.1"
+when = "2025-11-20"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.hashlink]]
+version = "0.11.1"
+when = "2026-06-05"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.hex-literal]]
+version = "1.1.0"
+when = "2025-10-29"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.hickory-net]]
+version = "0.26.4"
+when = "2026-11-24"
+user-id = 1300
+user-login = "bluejekyll"
+user-name = "Benjamin Fry"
+
+[[publisher.hickory-proto]]
+version = "0.26.4"
+when = "2026-11-24"
+user-id = 1300
+user-login = "bluejekyll"
+user-name = "Benjamin Fry"
+
+[[publisher.hickory-resolver]]
+version = "0.26.4"
+when = "2026-11-24"
+user-id = 1300
+user-login = "bluejekyll"
+user-name = "Benjamin Fry"
+
+[[publisher.hkdf]]
+version = "0.12.4"
+when = "2023-12-13"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.http]]
+version = "1.5.0"
+when = "2026-07-29"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.http-body]]
+version = "1.1.0"
+when = "2026-07-13"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.http-body-util]]
+version = "0.1.5"
+when = "2026-08-12"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.httparse]]
+version = "1.10.1"
+when = "2025-03-03"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.hyper]]
+version = "1.13.1"
+when = "2026-12-07"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.hyper-rustls]]
+version = "0.27.10"
+when = "2026-09-20"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
+
+[[publisher.hyper-util]]
+version = "0.1.22"
+when = "2026-12-09"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.i18n-config]]
+version = "0.4.8"
+when = "2025-07-09"
+user-id = 67302
+user-login = "kellpossible"
+user-name = "Luke Frisken"
+
+[[publisher.i18n-embed]]
+version = "0.15.4"
+when = "2025-04-14"
+user-id = 67302
+user-login = "kellpossible"
+user-name = "Luke Frisken"
+
+[[publisher.i18n-embed-fl]]
+version = "0.9.4"
+when = "2025-04-14"
+user-id = 67302
+user-login = "kellpossible"
+user-name = "Luke Frisken"
+
+[[publisher.icu_collections]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.icu_locale_core]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.icu_normalizer]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.icu_normalizer_data]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.icu_properties]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.icu_properties_data]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.icu_provider]]
+version = "2.4.0"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.idna]]
+version = "1.1.0"
+when = "2025-08-21"
+user-id = 72883
+user-login = "valenting"
+user-name = "Valentin Gosu"
+
+[[publisher.idna_adapter]]
+version = "1.2.2"
+when = "2026-04-27"
+user-id = 4484
+user-login = "hsivonen"
+user-name = "Henri Sivonen"
+
+[[publisher.indexmap]]
+version = "1.9.3"
+when = "2023-03-24"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.indexmap]]
+version = "2.14.2"
+when = "2026-09-05"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.indoc]]
+version = "2.0.8"
+when = "2026-10-09"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.ipconfig]]
+version = "0.3.4"
+when = "2026-03-24"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.ipnet]]
+version = "2.12.2"
+when = "2026-09-06"
+user-id = 8197
+user-login = "krisprice"
+
+[[publisher.is_terminal_polyfill]]
+version = "1.70.2"
+when = "2025-10-21"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.itertools]]
+version = "0.14.0"
+when = "2024-12-31"
+user-id = 1442
+user-login = "jswrenn"
+user-name = "Jack Wrenn"
+
+[[publisher.itertools]]
+version = "0.15.0"
+when = "2026-06-16"
+user-id = 1442
+user-login = "jswrenn"
+user-name = "Jack Wrenn"
+
+[[publisher.itoa]]
+version = "1.0.19"
+when = "2026-11-09"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.jiff-tzdb-platform]]
+version = "0.1.3"
+when = "2025-03-23"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.jni]]
+version = "0.22.4"
+when = "2026-03-16"
+user-id = 68864
+user-login = "rib"
+user-name = "Robert Bragg"
+
+[[publisher.jni-macros]]
+version = "0.22.4"
+when = "2026-03-16"
+user-id = 68864
+user-login = "rib"
+user-name = "Robert Bragg"
+
+[[publisher.jni-sys]]
+version = "0.4.1"
+when = "2026-01-09"
+user-id = 68864
+user-login = "rib"
+user-name = "Robert Bragg"
+
+[[publisher.jni-sys-macros]]
+version = "0.4.1"
+when = "2026-01-09"
+user-id = 68864
+user-login = "rib"
+user-name = "Robert Bragg"
+
+[[publisher.jobserver]]
+version = "0.1.35"
+when = "2026-07-06"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.k256]]
+version = "0.13.4"
+when = "2024-09-20"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.kbkdf]]
+version = "0.1.0-rc.1"
+when = "2026-02-02"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.lazy_static]]
+version = "1.5.1"
+when = "2026-10-01"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.lettre]]
+version = "0.11.26"
+when = "2026-12-09"
+user-id = 55015
+user-login = "paolobarbolini"
+user-name = "Paolo Barbolini"
+
+[[publisher.lexical-core]]
+version = "1.0.6"
+when = "2025-09-21"
+user-id = 31684
+user-login = "Alexhuszagh"
+user-name = "Alexander Huszagh"
+
+[[publisher.lexical-parse-float]]
+version = "1.0.6"
+when = "2025-09-21"
+user-id = 31684
+user-login = "Alexhuszagh"
+user-name = "Alexander Huszagh"
+
+[[publisher.lexical-parse-integer]]
+version = "1.0.6"
+when = "2025-09-21"
+user-id = 31684
+user-login = "Alexhuszagh"
+user-name = "Alexander Huszagh"
+
+[[publisher.lexical-util]]
+version = "1.0.7"
+when = "2025-09-21"
+user-id = 31684
+user-login = "Alexhuszagh"
+user-name = "Alexander Huszagh"
+
+[[publisher.lexical-write-float]]
+version = "1.0.6"
+when = "2025-09-21"
+user-id = 31684
+user-login = "Alexhuszagh"
+user-name = "Alexander Huszagh"
+
+[[publisher.lexical-write-integer]]
+version = "1.0.6"
+when = "2025-09-21"
+user-id = 31684
+user-login = "Alexhuszagh"
+user-name = "Alexander Huszagh"
+
+[[publisher.libloading]]
+version = "0.8.9"
+when = "2025-09-21"
+user-id = 726
+user-login = "nagisa"
+user-name = "Simonas Kazlauskas"
+
+[[publisher.libm]]
+version = "0.2.16"
+when = "2026-01-24"
+user-id = 55123
+user-login = "rust-lang-owner"
+
+[[publisher.libredox]]
+version = "0.1.25"
+when = "2026-09-21"
+user-id = 42742
+user-login = "4lDO2"
+user-name = "4lDO2"
+
+[[publisher.libsqlite3-sys]]
+version = "0.40.0"
+when = "2026-11-11"
+user-id = 5062
+user-login = "gwenn"
+user-name = "gwenn"
+
+[[publisher.linux-raw-sys]]
+version = "0.12.1"
+when = "2025-12-23"
+user-id = 6825
+user-login = "sunfishcode"
+user-name = "Dan Gohman"
+
+[[publisher.litemap]]
+version = "0.8.3"
+when = "2026-08-13"
+user-id = 128408
+user-login = "sffc"
+user-name = "Shane F. Carr"
+
+[[publisher.lock_api]]
+version = "0.4.14"
+when = "2025-10-03"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.lock_api]]
+version = "0.5.0"
+when = "2026-10-21"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.mac_address]]
+version = "1.2.1"
+when = "2026-10-11"
+user-id = 19382
+user-login = "repnop"
+user-name = "Wesley Norris"
+
+[[publisher.matchit]]
+version = "0.8.4"
+when = "2024-07-11"
+user-id = 103448
+user-login = "ibraheemdev"
+user-name = "Ibraheem Ahmed"
+
+[[publisher.md-5]]
+version = "0.10.6"
+when = "2023-09-22"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.md5]]
+version = "0.8.1"
+when = "2026-07-09"
+user-id = 62
+user-login = "IvanUkhov"
+user-name = "Ivan Ukhov"
+
+[[publisher.memchr]]
+version = "2.8.3"
+when = "2026-07-08"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.mime]]
+version = "0.3.18"
+when = "2026-11-05"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.minicov]]
+version = "0.3.8"
+when = "2025-12-05"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.miniz_oxide]]
+version = "0.9.1"
+when = "2026-03-13"
+user-id = 4968
+user-login = "oyvindln"
+
+[[publisher.mio]]
+version = "1.2.5"
+when = "2026-11-13"
+user-id = 6025
+user-login = "Thomasdezeeuw"
+user-name = "Thomas de Zeeuw"
+
+[[publisher.moka]]
+version = "0.12.16"
+when = "2026-08-09"
+user-id = 3397
+user-login = "tatsuya6502"
+user-name = "Tatsuya Kawano"
+
+[[publisher.nix]]
+version = "0.31.4"
+when = "2026-11-17"
+user-id = 6094
+user-login = "asomers"
+user-name = "Alan Somers"
+
+[[publisher.nix]]
+version = "0.32.0"
+when = "2026-11-14"
+user-id = 6094
+user-login = "asomers"
+user-name = "Alan Somers"
+
+[[publisher.nom]]
+version = "8.0.0"
+when = "2025-01-26"
+user-id = 959
+user-login = "Geal"
+user-name = "Geoffroy Couprie"
+
+[[publisher.num-bigint]]
+version = "0.4.8"
+when = "2026-07-05"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.num-bigint]]
+version = "0.5.1"
+when = "2026-07-05"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.num-bigint-dig]]
+version = "0.8.6"
+when = "2025-11-12"
+user-id = 3079
+user-login = "dignifiedquire"
+user-name = "Friedel Ziegelmayer"
+
+[[publisher.num-complex]]
+version = "0.4.6"
+when = "2024-05-07"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.num-integer]]
+version = "0.1.47"
+when = "2026-08-12"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.num-iter]]
+version = "0.1.46"
+when = "2026-07-07"
+user-id = 539
+user-login = "cuviper"
+user-name = "Josh Stone"
+
+[[publisher.num_enum]]
+version = "0.7.6"
+when = "2026-03-15"
+user-id = 14455
+user-login = "illicitonion"
+user-name = "Daniel Wagner-Hall"
+
+[[publisher.num_enum_derive]]
+version = "0.7.6"
+when = "2026-03-15"
+user-id = 14455
+user-login = "illicitonion"
+user-name = "Daniel Wagner-Hall"
+
+[[publisher.oauth2]]
+version = "5.0.0"
+when = "2025-01-21"
+user-id = 17743
+user-login = "ramosbugs"
+user-name = "David Ramos"
+
+[[publisher.objc2-system-configuration]]
+version = "0.3.2"
+when = "2025-10-04"
+user-id = 36629
+user-login = "madsmtm"
+user-name = "Mads Marquart"
+
+[[publisher.object_store]]
+version = "0.14.3"
+when = "2026-12-13"
+user-id = 122415
+user-login = "alamb"
+user-name = "Andrew Lamb"
+
+[[publisher.ocb3]]
+version = "0.1.0"
+when = "2024-03-27"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.once_cell]]
+version = "1.21.4"
+when = "2026-03-12"
+user-id = 2699
+user-login = "matklad"
+user-name = "Alex Kladov"
+
+[[publisher.once_cell_polyfill]]
+version = "1.70.2"
+when = "2025-10-21"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.opaque-ke]]
+version = "4.0.1"
+when = "2025-11-03"
+user-id = 90913
+user-login = "kevinlewi"
+user-name = "Kevin Lewi"
+
+[[publisher.openidconnect]]
+version = "4.1.0"
+when = "2026-10-31"
+user-id = 17743
+user-login = "ramosbugs"
+user-name = "David Ramos"
+
+[[publisher.openssl-probe]]
+version = "0.2.2"
+when = "2026-10-26"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.ordered-float]]
+version = "2.10.1"
+when = "2023-10-10"
+user-id = 2017
+user-login = "mbrubeck"
+user-name = "Matt Brubeck"
+
+[[publisher.ordered-float]]
+version = "4.6.0"
+when = "2024-12-19"
+user-id = 2017
+user-login = "mbrubeck"
+user-name = "Matt Brubeck"
+
+[[publisher.ouroboros]]
+version = "0.18.5"
+when = "2025-01-11"
+user-id = 100959
+user-login = "someguynamedjosh"
+
+[[publisher.ouroboros_macro]]
+version = "0.18.5"
+when = "2025-01-11"
+user-id = 100959
+user-login = "someguynamedjosh"
+
+[[publisher.p256]]
+version = "0.13.2"
+when = "2023-04-15"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.p384]]
+version = "0.13.1"
+when = "2025-02-07"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.p521]]
+version = "0.13.3"
+when = "2023-11-11"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.pakery-core]]
+version = "0.6.2"
+when = "2026-10-26"
+user-id = 396335
+user-login = "djx-y-z"
+
+[[publisher.pakery-cpace]]
+version = "0.6.2"
+when = "2026-10-26"
+user-id = 396335
+user-login = "djx-y-z"
+
+[[publisher.pakery-crypto]]
+version = "0.6.2"
+when = "2026-10-26"
+user-id = 396335
+user-login = "djx-y-z"
+
+[[publisher.parking_lot]]
+version = "0.12.5"
+when = "2025-10-03"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.parking_lot]]
+version = "0.13.0"
+when = "2026-10-21"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.parking_lot_core]]
+version = "0.9.12"
+when = "2025-10-03"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.parking_lot_core]]
+version = "0.10.0"
+when = "2026-10-21"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.password-hash]]
+version = "0.5.0"
+when = "2023-03-04"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.pbkdf2]]
+version = "0.12.2"
+when = "2023-07-08"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.pem-rfc7468]]
+version = "1.0.0"
+when = "2025-11-08"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.pgp]]
+version = "0.22.1"
+when = "2026-12-11"
+user-id = 3079
+user-login = "dignifiedquire"
+user-name = "Friedel Ziegelmayer"
+
+[[publisher.pgvector]]
+version = "0.4.2"
+when = "2026-05-22"
+user-id = 124022
+user-login = "ankane"
+user-name = "Andrew Kane"
+
+[[publisher.pkcs1]]
+version = "0.7.5"
+when = "2023-04-24"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.pkcs8]]
+version = "0.10.2"
+when = "2023-04-05"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.pluralizer]]
+version = "0.5.0"
+when = "2025-01-17"
+user-id = 150654
+user-login = "KennethGomez"
+user-name = "Kenneth Gómez"
+
+[[publisher.poly1305]]
+version = "0.8.0"
+when = "2022-07-31"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.polyval]]
+version = "0.6.2"
+when = "2024-03-03"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.potential_utf]]
+version = "0.1.6"
+when = "2026-08-13"
+user-id = 128408
+user-login = "sffc"
+user-name = "Shane F. Carr"
+
+[[publisher.powerfmt]]
+version = "0.2.1"
+when = "2026-10-05"
+user-id = 15682
+user-login = "jhpratt"
+user-name = "Jacob Pratt"
+
+[[publisher.ppv-lite86]]
+version = "0.2.21"
+when = "2025-03-09"
+user-id = 12840
+user-login = "kazcw"
+user-name = "Keziah Wesley"
+
+[[publisher.prefix-trie]]
+version = "0.10.2"
+when = "2026-11-04"
+user-id = 91982
+user-login = "tiborschneider"
+user-name = "Tibor Schneider"
+
+[[publisher.prettyplease]]
+version = "0.3.0"
+when = "2026-07-18"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.primeorder]]
+version = "0.13.6"
+when = "2023-11-16"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.proc-macro-crate]]
+version = "3.5.0"
+when = "2026-03-04"
+user-id = 6134
+user-login = "bkchr"
+user-name = "Bastian Köcher"
+
+[[publisher.proc-macro2]]
+version = "1.0.107"
+when = "2026-07-19"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.proc-macro2-diagnostics]]
+version = "0.10.1"
+when = "2023-07-10"
+user-id = 3864
+user-login = "SergioBenitez"
+user-name = "Sergio Benitez"
+
+[[publisher.quick-xml]]
+version = "0.42.0"
+when = "2026-08-22"
+user-id = 129150
+user-login = "dralley"
+user-name = "Daniel Alley"
+
+[[publisher.quinn]]
+version = "0.11.12"
+when = "2026-09-14"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.quinn-proto]]
+version = "0.11.19"
+when = "2026-09-30"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.quoted_printable]]
+version = "0.5.2"
+when = "2026-03-22"
+user-id = 4217
+user-login = "staktrace"
+user-name = "Kartikaya Gupta (kats)"
+
+[[publisher.r-efi]]
+version = "5.3.0"
+when = "2025-06-17"
+user-id = 12177
+user-login = "dvdhrm"
+user-name = "David Rheinsberg"
+
+[[publisher.r-efi]]
+version = "7.2.0"
+when = "2026-11-13"
+user-id = 12177
+user-login = "dvdhrm"
+user-name = "David Rheinsberg"
+
+[[publisher.radium]]
+version = "0.7.0"
+when = "2021-11-10"
+user-id = 2945
+user-login = "myrrlyn"
+user-name = "Alexander Payne"
+
+[[publisher.rand_chacha]]
+version = "0.10.0"
+when = "2026-02-02"
+user-id = 1234
+user-login = "dhardy"
+user-name = "Diggory Hardy"
+
+[[publisher.redox_syscall]]
+version = "0.5.18"
+when = "2025-10-04"
+user-id = 42742
+user-login = "4lDO2"
+user-name = "4lDO2"
+
+[[publisher.redox_syscall]]
+version = "0.9.5"
+when = "2026-10-17"
+user-id = 42742
+user-login = "4lDO2"
+user-name = "4lDO2"
+
+[[publisher.ref-cast]]
+version = "1.0.27"
+when = "2026-08-19"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.ref-cast-impl]]
+version = "1.0.27"
+when = "2026-08-19"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.regex]]
+version = "1.13.2"
+when = "2026-11-18"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.regex-automata]]
+version = "0.4.19"
+when = "2026-11-18"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.regex-syntax]]
+version = "0.8.12"
+when = "2026-11-18"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.replace_with]]
+version = "0.1.8"
+when = "2025-05-20"
+user-id = 3893
+user-login = "alecmocatta"
+user-name = "Alec Mocatta"
+
+[[publisher.reqwest]]
+version = "0.12.28"
+when = "2025-12-22"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.reqwest]]
+version = "0.13.5"
+when = "2026-09-08"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.resolv-conf]]
+version = "0.7.6"
+when = "2025-11-18"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.rfc6979]]
+version = "0.4.0"
+when = "2023-02-28"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.ring]]
+version = "0.17.14"
+when = "2025-03-11"
+user-id = 2342
+user-login = "briansmith"
+user-name = "Brian Smith"
+
+[[publisher.ripemd]]
+version = "0.1.3"
+when = "2022-09-23"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.rsa]]
+version = "0.9.10"
+when = "2026-01-06"
+user-id = 3079
+user-login = "dignifiedquire"
+user-name = "Friedel Ziegelmayer"
+
+[[publisher.rust-argon2]]
+version = "3.0.0"
+when = "2025-07-17"
+user-id = 5777
+user-login = "mrijkeboer"
+user-name = "Martijn Rijkeboer"
+
+[[publisher.rust-embed]]
+version = "8.14.0"
+when = "2026-11-11"
+user-id = 5546
+user-login = "ghost_5546"
+user-name = "Peter John"
+
+[[publisher.rust-embed-impl]]
+version = "8.14.0"
+when = "2026-11-11"
+user-id = 5546
+user-login = "ghost_5546"
+user-name = "Peter John"
+
+[[publisher.rust-embed-utils]]
+version = "8.14.0"
+when = "2026-11-11"
+user-id = 5546
+user-login = "ghost_5546"
+user-name = "Peter John"
+
+[[publisher.rust_decimal]]
+version = "1.43.0"
+when = "2026-09-02"
+user-id = 5326
+user-login = "paupino"
+user-name = "Paul Mason"
+
+[[publisher.rustc-hash]]
+version = "2.1.3"
+when = "2026-07-02"
+user-id = 130181
+user-login = "Noratrieb"
+user-name = "nora"
+
+[[publisher.rusticata-macros]]
+version = "4.1.0"
+when = "2022-02-07"
+user-id = 4791
+user-login = "chifflier"
+user-name = "Pierre Chifflier"
+
+[[publisher.rustix]]
+version = "1.1.6"
+when = "2026-10-27"
+user-id = 6825
+user-login = "sunfishcode"
+user-name = "Dan Gohman"
+
+[[publisher.rustls]]
+version = "0.23.49"
+when = "2026-12-11"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
+
+[[publisher.rustls-native-certs]]
+version = "0.8.5"
+when = "2026-10-13"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.rustls-pki-types]]
+version = "1.16.0"
+when = "2026-11-10"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
+
+[[publisher.rustls-platform-verifier]]
+version = "0.7.1"
+when = "2026-09-24"
+user-id = 146896
+user-login = "complexspaces"
+user-name = "ComplexSpaces"
+
+[[publisher.rustls-platform-verifier-android]]
+version = "0.2.0"
+when = "2026-09-24"
+user-id = 146896
+user-login = "complexspaces"
+user-name = "ComplexSpaces"
+
+[[publisher.rustls-webpki]]
+version = "0.103.17"
+when = "2026-11-12"
+user-id = 209038
+user-login = "cpu"
+user-name = "Daniel McCarney"
+
+[[publisher.rustversion]]
+version = "1.0.23"
+when = "2026-07-07"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.ryu]]
+version = "1.0.23"
+when = "2026-02-08"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.schannel]]
+version = "0.1.30"
+when = "2026-10-16"
+user-id = 2728
+user-login = "steffengy"
+user-name = "Steffen Butzer"
+
+[[publisher.schemars]]
+version = "0.9.0"
+when = "2025-05-26"
+user-id = 55662
+user-login = "GREsau"
+user-name = "Graham Esau"
+
+[[publisher.schemars]]
+version = "1.2.3"
+when = "2026-10-12"
+user-id = 55662
+user-login = "GREsau"
+user-name = "Graham Esau"
+
+[[publisher.scrypt]]
+version = "0.11.0"
+when = "2023-03-05"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.sea-bae]]
+version = "0.2.2"
+when = "2026-07-18"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-orm]]
+version = "2.0.4"
+when = "2026-09-27"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-orm-arrow]]
+version = "2.0.0-rc.5"
+when = "2026-09-27"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-orm-cli]]
+version = "2.0.4"
+when = "2026-09-27"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-orm-macros]]
+version = "2.0.4"
+when = "2026-09-27"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-orm-migration]]
+version = "2.0.4"
+when = "2026-09-27"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-query]]
+version = "1.0.2"
+when = "2026-08-12"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-query-derive]]
+version = "1.0.0"
+when = "2026-05-28"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-query-sqlx]]
+version = "0.9.1"
+when = "2026-05-30"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sea-schema]]
+version = "0.18.1"
+when = "2026-07-01"
+user-id = 103782
+user-login = "tyt2y3"
+user-name = "Chris Tsang"
+
+[[publisher.sec1]]
+version = "0.7.3"
+when = "2023-07-16"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.security-framework]]
+version = "3.7.0"
+when = "2026-02-20"
+user-id = 988
+user-login = "kornelski"
+user-name = "Kornel"
+
+[[publisher.security-framework-sys]]
+version = "2.17.0"
+when = "2026-02-20"
+user-id = 988
+user-login = "kornelski"
+user-name = "Kornel"
+
+[[publisher.self_cell]]
+version = "0.10.3"
+when = "2023-11-11"
+user-id = 18325
+user-login = "Voultapher"
+user-name = "Lukas Bergdoll"
+
+[[publisher.self_cell]]
+version = "1.3.0"
+when = "2026-07-16"
+user-id = 18325
+user-login = "Voultapher"
+user-name = "Lukas Bergdoll"
+
+[[publisher.serde]]
+version = "1.0.230"
+when = "2026-12-08"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.serde_core]]
+version = "1.0.230"
+when = "2026-12-08"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.serde_derive]]
+version = "1.0.230"
+when = "2026-12-08"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.serde_json]]
+version = "1.0.157"
+when = "2026-12-07"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.serde_path_to_error]]
+version = "0.1.20"
+when = "2025-09-15"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.serde_spanned]]
+version = "1.1.3"
+when = "2026-11-06"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.serdect]]
+version = "0.2.0"
+when = "2023-02-26"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.serdect]]
+version = "0.3.0"
+when = "2025-01-06"
+user-id = 267
+user-login = "tarcieri"
+user-name = "Tony Arcieri"
+
+[[publisher.sha3]]
+version = "0.10.9"
+when = "2026-04-19"
+user-id = 5059
+user-login = "newpavlov"
+user-name = "Artyom Pavlov"
+
+[[publisher.signal-hook-registry]]
+version = "1.4.8"
+when = "2025-12-25"
+user-id = 5906
+user-login = "vorner"
+user-name = "Michal 'vorner' Vaner"
+
+[[publisher.simd-adler32]]
+version = "0.3.10"
+when = "2026-07-14"
+user-id = 100904
+user-login = "mcountryman"
+user-name = "Marvin Countryman"
+
+[[publisher.simd_cesu8]]
+version = "1.2.0"
+when = "2026-07-13"
+user-id = 117705
+user-login = "seancroach"
+user-name = "Sean C. Roach"
+
+[[publisher.slab]]
+version = "0.4.12"
+when = "2026-01-31"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.snafu]]
+version = "0.9.2"
+when = "2026-07-21"
+user-id = 1060
+user-login = "shepmaster"
+user-name = "Jake Goulding"
+
+[[publisher.snafu-derive]]
+version = "0.9.2"
+when = "2026-07-21"
+user-id = 1060
+user-login = "shepmaster"
+user-name = "Jake Goulding"
+
+[[publisher.socket2]]
+version = "0.6.5"
+when = "2026-07-13"
+user-id = 6025
+user-login = "Thomasdezeeuw"
+user-name = "Thomas de Zeeuw"
+
+[[publisher.spin]]
+version = "0.9.9"
+when = "2026-07-13"
+user-id = 21853
+user-login = "zesterer"
+user-name = "Joshua Barretto"
+
+[[publisher.spin]]
+version = "0.10.1"
+when = "2026-07-13"
+user-id = 21853
+user-login = "zesterer"
+user-name = "Joshua Barretto"
+
+[[publisher.spki]]
+version = "0.7.3"
+when = "2023-11-28"
+user-id = 11235
+user-login = "baloo"
+user-name = "Arthur Gautier"
+
+[[publisher.sqlx]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.sqlx-core]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.sqlx-macros]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.sqlx-macros-core]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.sqlx-mysql]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.sqlx-postgres]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.sqlx-sqlite]]
+version = "0.9.1"
+when = "2026-11-18"
+user-id = 127
+user-login = "abonander"
+user-name = "Austin Bonander"
+
+[[publisher.stable_deref_trait]]
+version = "1.2.1"
+when = "2025-10-09"
+user-id = 4492
+user-login = "Storyyeller"
+user-name = "Robert Grosse"
+
+[[publisher.strum]]
+version = "0.28.0"
+when = "2026-02-22"
+user-id = 3173
+user-login = "Peternator7"
+user-name = "Peter Glotfelty"
+
+[[publisher.strum_macros]]
+version = "0.28.0"
+when = "2026-02-22"
+user-id = 3173
+user-login = "Peternator7"
+user-name = "Peter Glotfelty"
+
+[[publisher.syn]]
+version = "2.0.119"
+when = "2026-07-15"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.syn]]
+version = "3.0.10"
+when = "2026-11-09"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.synstructure]]
+version = "0.14.0"
+when = "2026-07-30"
+user-id = 1947
+user-login = "mystor"
+user-name = "Nika Layzell"
+
+[[publisher.system-configuration]]
+version = "0.8.0"
+when = "2026-08-11"
+user-id = 118863
+user-login = "hulthe"
+user-name = "Joakim Hulthe"
+
+[[publisher.tar]]
+version = "0.4.45"
+when = "2026-03-19"
+user-id = 1
+user-login = "alexcrichton"
+user-name = "Alex Crichton"
+
+[[publisher.tempfile]]
+version = "3.27.0"
+when = "2026-03-11"
+user-id = 280
+user-login = "Stebalien"
+user-name = "Steven Allen"
+
+[[publisher.thiserror]]
+version = "1.0.69"
+when = "2024-11-10"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.thiserror]]
+version = "2.0.21"
+when = "2026-09-23"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.thiserror-impl]]
+version = "1.0.69"
+when = "2024-11-10"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.thiserror-impl]]
+version = "2.0.21"
+when = "2026-09-23"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.thread_local]]
+version = "1.1.10"
+when = "2026-07-10"
+user-id = 2915
+user-login = "Amanieu"
+user-name = "Amanieu d'Antras"
+
+[[publisher.tinystr]]
+version = "0.8.5"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.tls_codec]]
+version = "0.4.2"
+when = "2025-02-10"
+user-id = 9765
+user-login = "franziskuskiefer"
+user-name = "Franziskus Kiefer"
+
+[[publisher.tls_codec_derive]]
+version = "0.4.2"
+when = "2025-02-10"
+user-id = 9765
+user-login = "franziskuskiefer"
+user-name = "Franziskus Kiefer"
+
+[[publisher.tokio]]
+version = "1.54.2"
+when = "2026-12-11"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.tokio-macros]]
+version = "2.7.2"
+when = "2026-07-29"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.tokio-rustls]]
+version = "0.26.6"
+when = "2026-09-28"
+user-id = 4556
+user-login = "djc"
+user-name = "Dirkjan Ochtman"
+
+[[publisher.tokio-stream]]
+version = "0.1.19"
+when = "2026-07-22"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.tokio-tungstenite]]
+version = "0.29.0"
+when = "2026-03-17"
+user-id = 96974
+user-login = "daniel-abramov"
+user-name = "Daniel Abramov"
+
+[[publisher.tokio-util]]
+version = "0.7.20"
+when = "2026-10-09"
+user-id = 6741
+user-login = "Darksonn"
+user-name = "Alice Ryhl"
+
+[[publisher.toml]]
+version = "0.5.11"
+when = "2023-01-20"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.toml]]
+version = "1.2.3+spec-1.1.0"
+when = "2026-11-25"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.toml_datetime]]
+version = "1.1.3+spec-1.1.0"
+when = "2026-11-06"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.toml_edit]]
+version = "0.25.20+spec-1.1.0"
+when = "2026-11-21"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.toml_parser]]
+version = "1.1.7+spec-1.1.0"
+when = "2026-11-25"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.toml_writer]]
+version = "1.2.0+spec-1.1.0"
+when = "2026-11-04"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.tower]]
+version = "0.5.3"
+when = "2026-01-12"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.tower-http]]
+version = "0.6.11"
+when = "2026-05-18"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.tower-http]]
+version = "0.7.1"
+when = "2026-08-31"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.tracing]]
+version = "0.1.44"
+when = "2025-12-18"
+user-id = 172786
+user-login = "hds"
+user-name = "Hayden Stainsby"
+
+[[publisher.tracing-attributes]]
+version = "0.1.31"
+when = "2025-11-26"
+user-id = 172786
+user-login = "hds"
+user-name = "Hayden Stainsby"
+
+[[publisher.tracing-serde]]
+version = "0.2.0"
+when = "2024-11-27"
+user-id = 172786
+user-login = "hds"
+user-name = "Hayden Stainsby"
+
+[[publisher.tracing-subscriber]]
+version = "0.3.23"
+when = "2026-03-13"
+user-id = 172786
+user-login = "hds"
+user-name = "Hayden Stainsby"
+
+[[publisher.tungstenite]]
+version = "0.29.0"
+when = "2026-03-17"
+user-id = 96974
+user-login = "daniel-abramov"
+user-name = "Daniel Abramov"
+
+[[publisher.type-map]]
+version = "0.5.1"
+when = "2025-05-22"
+user-id = 3953
+user-login = "kardeiz"
+user-name = "Jacob Brown"
+
+[[publisher.typenum]]
+version = "1.20.1"
+when = "2026-05-29"
+user-id = 243
+user-login = "paholg"
+user-name = "Paho Lurie-Gregg"
+
+[[publisher.unicase]]
+version = "2.10.0"
+when = "2026-10-05"
+user-id = 359
+user-login = "seanmonstar"
+user-name = "Sean McArthur"
+
+[[publisher.unicode-ident]]
+version = "1.0.27"
+when = "2026-10-12"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
 [[publisher.unicode-normalization]]
 version = "0.1.26"
 when = "2026-10-16"
+user-id = 1139
+user-login = "Manishearth"
+user-name = "Manish Goregaokar"
+
+[[publisher.unicode-properties]]
+version = "0.1.5"
+when = "2026-10-31"
 user-id = 1139
 user-login = "Manishearth"
 user-name = "Manish Goregaokar"
@@ -36,6 +2799,13 @@ user-id = 1139
 user-login = "Manishearth"
 user-name = "Manish Goregaokar"
 
+[[publisher.url]]
+version = "2.5.9"
+when = "2026-11-20"
+user-id = 1139
+user-login = "Manishearth"
+user-name = "Manish Goregaokar"
+
 [[publisher.utf8_iter]]
 version = "1.1.0"
 when = "2026-10-29"
@@ -50,12 +2820,369 @@ user-id = 4484
 user-login = "hsivonen"
 user-name = "Henri Sivonen"
 
+[[publisher.utoipa]]
+version = "6.0.0"
+when = "2026-09-22"
+user-id = 147226
+user-login = "juhaku"
+user-name = "Juha Kukkonen"
+
+[[publisher.utoipa-gen]]
+version = "6.0.1"
+when = "2026-09-23"
+user-id = 147226
+user-login = "juhaku"
+user-name = "Juha Kukkonen"
+
+[[publisher.uuid]]
+version = "1.29.3"
+when = "2026-11-17"
+user-id = 3204
+user-login = "KodrAus"
+user-name = "Ashley Mannix"
+
+[[publisher.valuable]]
+version = "0.1.1"
+when = "2025-01-17"
+user-id = 33035
+user-login = "taiki-e"
+user-name = "Taiki Endo"
+
+[[publisher.voprf]]
+version = "0.5.0"
+when = "2024-03-07"
+user-id = 90913
+user-login = "kevinlewi"
+user-name = "Kevin Lewi"
+
+[[publisher.walkdir]]
+version = "2.5.1"
+when = "2026-11-21"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.wasi]]
+version = "0.11.1+wasi-snapshot-preview1"
+when = "2025-06-10"
+user-id = 1
+user-login = "alexcrichton"
+user-name = "Alex Crichton"
+
 [[publisher.wasip2]]
 version = "1.0.4+wasi-0.2.12"
 when = "2026-06-12"
 user-id = 1
 user-login = "alexcrichton"
 user-name = "Alex Crichton"
+
+[[publisher.webauthn-attestation-ca]]
+version = "0.6.3"
+when = "2026-12-10"
+user-id = 31100
+user-login = "Firstyear"
+user-name = "Firstyear"
+
+[[publisher.webauthn-rs-core]]
+version = "0.6.3"
+when = "2026-12-10"
+user-id = 31100
+user-login = "Firstyear"
+user-name = "Firstyear"
+
+[[publisher.webauthn-rs-proto]]
+version = "0.6.3"
+when = "2026-12-10"
+user-id = 31100
+user-login = "Firstyear"
+user-name = "Firstyear"
+
+[[publisher.webpki-root-certs]]
+version = "1.0.12"
+when = "2026-11-10"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
+
+[[publisher.webpki-roots]]
+version = "0.26.11"
+when = "2025-05-06"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
+
+[[publisher.webpki-roots]]
+version = "1.0.12"
+when = "2026-11-10"
+user-id = 2751
+user-login = "ctz"
+user-name = "Joe Birr-Pixton"
+
+[[publisher.widestring]]
+version = "1.2.1"
+when = "2025-10-09"
+user-id = 3416
+user-login = "VoidStarKat"
+user-name = "Kathryn Long"
+
+[[publisher.winapi-util]]
+version = "0.1.11"
+when = "2025-09-07"
+user-id = 189
+user-login = "BurntSushi"
+user-name = "Andrew Gallant"
+
+[[publisher.windows-core]]
+version = "0.62.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-implement]]
+version = "0.60.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-interface]]
+version = "0.59.3"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-link]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-registry]]
+version = "0.6.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-result]]
+version = "0.4.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-strings]]
+version = "0.5.1"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-sys]]
+version = "0.52.0"
+when = "2023-11-15"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-sys]]
+version = "0.61.2"
+when = "2025-10-06"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-sys]]
+version = "0.101.0"
+when = "2026-11-30"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows-targets]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_aarch64_gnullvm]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_aarch64_msvc]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_i686_gnu]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_i686_gnullvm]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_i686_msvc]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_x86_64_gnu]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_x86_64_gnullvm]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.windows_x86_64_msvc]]
+version = "0.52.6"
+when = "2024-07-03"
+user-id = 64539
+user-login = "kennykerr"
+user-name = "Kenny Kerr"
+
+[[publisher.winnow]]
+version = "1.0.5"
+when = "2026-11-05"
+user-id = 6743
+user-login = "epage"
+user-name = "Ed Page"
+
+[[publisher.writeable]]
+version = "0.6.4"
+when = "2026-08-13"
+user-id = 128408
+user-login = "sffc"
+user-name = "Shane F. Carr"
+
+[[publisher.x25519-dalek]]
+version = "2.0.1"
+when = "2024-02-07"
+user-id = 6979
+user-login = "rozbb"
+user-name = "Michael Rosenberg"
+
+[[publisher.x25519-dalek]]
+version = "3.0.0"
+when = "2026-07-06"
+user-id = 6979
+user-login = "rozbb"
+user-name = "Michael Rosenberg"
+
+[[publisher.xattr]]
+version = "1.7.0"
+when = "2026-10-28"
+user-id = 280
+user-login = "Stebalien"
+user-name = "Steven Allen"
+
+[[publisher.yoke]]
+version = "0.8.4"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.yoke-derive]]
+version = "0.8.4"
+when = "2026-09-30"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.zerofrom]]
+version = "0.1.8"
+when = "2026-05-12"
+user-id = 128408
+user-login = "sffc"
+user-name = "Shane F. Carr"
+
+[[publisher.zerofrom-derive]]
+version = "0.1.8"
+when = "2026-09-15"
+user-id = 128408
+user-login = "sffc"
+user-name = "Shane F. Carr"
+
+[[publisher.zerotrie]]
+version = "0.2.5"
+when = "2026-08-13"
+user-id = 128408
+user-login = "sffc"
+user-name = "Shane F. Carr"
+
+[[publisher.zerovec]]
+version = "0.11.9"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.zerovec-derive]]
+version = "0.11.7"
+when = "2026-10-22"
+user-id = 166196
+user-login = "robertbastian"
+user-name = "Robert Bastian"
+
+[[publisher.zlib-rs]]
+version = "0.6.8"
+when = "2026-09-15"
+user-id = 256011
+user-login = "folkertdev"
+user-name = "Folkert de Vries"
+
+[[publisher.zmij]]
+version = "1.0.23"
+when = "2026-07-13"
+user-id = 3618
+user-login = "dtolnay"
+user-name = "David Tolnay"
+
+[[publisher.zstd]]
+version = "0.14.5"
+when = "2026-11-24"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
+
+[[publisher.zstd-safe]]
+version = "8.4.0"
+when = "2026-11-24"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
+
+[[publisher.zstd-sys]]
+version = "2.2.0+zstd.1.6.0"
+when = "2026-11-24"
+user-id = 3203
+user-login = "gyscos"
+user-name = "Alexandre Bury"
 
 [[audits.bytecode-alliance.wildcard-audits.bumpalo]]
 who = "Nick Fitzgerald <fitzgen@gmail.com>"
@@ -146,6 +3273,12 @@ who = "Alex Crichton <alex@alexcrichton.com>"
 criteria = "safe-to-deploy"
 delta = "0.3.14 -> 0.3.15"
 notes = "Minor updates, nothing major"
+
+[[audits.bytecode-alliance.audits.find-msvc-tools]]
+who = "Alex Crichton <alex@alexcrichton.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.0 -> 0.1.4"
+notes = "Nothing out of the ordinary for a crate finding MSVC tooling."
 
 [[audits.bytecode-alliance.audits.foldhash]]
 who = "Alex Crichton <alex@alexcrichton.com>"
@@ -368,6 +3501,12 @@ criteria = "safe-to-deploy"
 version = "1.1.0"
 notes = "No dependencies and completely a compile-time crate as advertised. Uses `unsafe` in one module as a compile-time check only: `mem::transmute` and `ptr::write` are wrapped in an impossible-to-run closure."
 
+[[audits.bytecode-alliance.audits.tar]]
+who = "Alex Crichton <alex@alexcrichton.com>"
+criteria = "safe-to-deploy"
+delta = "0.4.45 -> 0.4.46"
+notes = "Nothing awry, no changes to unsafe or such."
+
 [[audits.bytecode-alliance.audits.tinyvec]]
 who = "Alex Crichton <alex@alexcrichton.com>"
 criteria = "safe-to-deploy"
@@ -421,6 +3560,13 @@ who = "Alex Crichton <alex@alexcrichton.com>"
 criteria = "safe-to-deploy"
 delta = "0.3.0 -> 0.3.2"
 notes = "Mostly idiom-related changes, nothing major."
+
+[[audits.google.audits.aes]]
+who = "David Koloski <dkoloski@google.com>"
+criteria = "safe-to-deploy"
+delta = "0.8.2 -> 0.8.4"
+notes = "Audited at https://fxrev.dev/987054"
+aggregated-from = "https://fuchsia.googlesource.com/fuchsia/+/refs/heads/main/third_party/rust_crates/supply-chain/audits.toml?format=TEXT"
 
 [[audits.google.audits.base64]]
 who = "amarjotgill <amarjotgill@google.com>"
@@ -665,6 +3811,11 @@ who = "David Cook <dcook@divviup.org>"
 criteria = "safe-to-deploy"
 version = "0.3.2"
 
+[[audits.isrg.audits.digest]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.10.6 -> 0.10.7"
+
 [[audits.isrg.audits.fiat-crypto]]
 who = "David Cook <dcook@divviup.org>"
 criteria = "safe-to-deploy"
@@ -750,6 +3901,21 @@ who = "Tim Geoghegan <timg@divviup.org>"
 criteria = "safe-to-deploy"
 delta = "0.2.9 -> 0.3.0"
 notes = "The diff is huge, but that's because it introduces a wrapper around indexing into arrays which is used in many many places. There is no new unsafe code and no change to build scripts I can detect."
+
+[[audits.isrg.audits.getrandom]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.2.11 -> 0.2.12"
+
+[[audits.isrg.audits.getrandom]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.2.12 -> 0.2.14"
+
+[[audits.isrg.audits.getrandom]]
+who = "David Cook <dcook@divviup.org>"
+criteria = "safe-to-deploy"
+delta = "0.2.14 -> 0.2.15"
 
 [[audits.isrg.audits.hmac]]
 who = "David Cook <dcook@divviup.org>"
@@ -944,6 +4110,25 @@ criteria = "safe-to-deploy"
 delta = "0.3.1 -> 0.3.3"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
+[[audits.mozilla.audits.find-msvc-tools]]
+who = "Jan-Erik Rediger <jrediger@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.4 -> 0.1.8"
+aggregated-from = "https://raw.githubusercontent.com/mozilla/glean/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.find-msvc-tools]]
+who = "Emilio Cobos Álvarez <emilio@crisal.io>"
+criteria = "safe-to-deploy"
+delta = "0.1.8 -> 0.1.12"
+notes = "Pretty minor changes, no new unsafe code."
+aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
+
+[[audits.mozilla.audits.find-msvc-tools]]
+who = "Alex Franchuk <afranchuk@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "0.1.12 -> 0.1.15"
+aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
+
 [[audits.mozilla.audits.fluent-langneg]]
 who = "Zibi Braniecki <zibi@unicode.org>"
 criteria = "safe-to-deploy"
@@ -981,6 +4166,12 @@ criteria = "safe-to-deploy"
 delta = "0.3.27 -> 0.3.28"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
+[[audits.mozilla.audits.getrandom]]
+who = "Alex Franchuk <afranchuk@mozilla.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.15 -> 0.2.17"
+aggregated-from = "https://raw.githubusercontent.com/mozilla/cargo-vet/main/supply-chain/audits.toml"
+
 [[audits.mozilla.audits.hashbrown]]
 who = "Mike Hommey <mh+mozilla@glandium.org>"
 criteria = "safe-to-deploy"
@@ -992,12 +4183,6 @@ aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/mai
 who = "Simon Friedberger <simon@mozilla.com>"
 criteria = "safe-to-deploy"
 version = "0.4.3"
-aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
-
-[[audits.mozilla.audits.humantime]]
-who = "Max Inden <mail@max-inden.de>"
-criteria = "safe-to-deploy"
-version = "2.4.0"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
 [[audits.mozilla.audits.intl-memoizer]]
@@ -1022,12 +4207,6 @@ aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/mai
 who = "Makoto Kato <m_kato@ga2.so-net.ne.jp>"
 criteria = "safe-to-deploy"
 delta = "7.0.1 -> 7.0.2"
-aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
-
-[[audits.mozilla.audits.itertools]]
-who = "Erich Gubler <erichdongubler@gmail.com>"
-criteria = "safe-to-deploy"
-delta = "0.14.0 -> 0.15.0"
 aggregated-from = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/supply-chain/audits.toml"
 
 [[audits.mozilla.audits.keccak]]
@@ -1543,6 +4722,18 @@ who = "Jack Grigg <jack@electriccoin.co>"
 criteria = "safe-to-deploy"
 delta = "0.13.0 -> 0.13.1"
 aggregated-from = "https://raw.githubusercontent.com/zcash/wallet/main/supply-chain/audits.toml"
+
+[[audits.zcash.audits.group]]
+who = "Kris Nuttycombe <kris@nutty.land>"
+criteria = "safe-to-deploy"
+delta = "0.12.0 -> 0.12.1"
+aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
+
+[[audits.zcash.audits.group]]
+who = "Sean Bowe <ewillbefull@gmail.com>"
+criteria = "safe-to-deploy"
+delta = "0.12.1 -> 0.13.0"
+aggregated-from = "https://raw.githubusercontent.com/zcash/zcash/master/qa/supply-chain/audits.toml"
 
 [[audits.zcash.audits.inout]]
 who = "Jack Grigg <jack@electriccoin.co>"
