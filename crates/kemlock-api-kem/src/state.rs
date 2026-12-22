@@ -95,10 +95,6 @@ const MAX_OPEN_USED_STATES: usize = 100_000;
 const OPEN_USED_STATES_PER_SOURCE: usize = MAX_OPEN_USED_STATES / 400;
 /// How long after a resend of an invitation the same member's invitation can't be resent.
 pub(crate) const RESEND_WINDOW_SECS: i64 = 600;
-/// Default daily failed-password ceiling per account across all sources.
-pub const ACCOUNT_DAILY_LIMIT: u32 = 100;
-/// Length of the per-account daily failed-password window, in seconds (24 hours).
-pub const ACCOUNT_DAILY_WINDOW_SECS: i64 = 86_400;
 
 /// Settings of the API.
 #[derive(Clone, Debug)]
@@ -152,19 +148,14 @@ pub struct Limits {
     /// a login (which anyone can do for any email) never counts.
     pub account: Limiter,
     /// What every source's wrong passwords add up to for one account: 10 in 15 minutes, then
-    /// doubling slowdowns of at most a few seconds. It only slows; the hard limits are `account`
-    /// (per account and source) and `account_daily` (per account per 24 hours).
+    /// doubling slowdowns of at most a few seconds. It never refuses a right password; the hard
+    /// limit is `account`, per account and source.
     pub account_slow: Limiter,
     /// What every source's password checks add up to for one account: 100 an hour, then doubling
     /// waits. Past it every password check for the account is held back a few seconds (at most),
-    /// right ones too; the hard per-account daily ceiling is `account_daily`. Right passwords are
-    /// given back, so only wrong ones add up. In memory, per replica.
+    /// right ones too, but none is refused: many addresses must not be able to keep the owner
+    /// out. Right passwords are given back, so only wrong ones add up. In memory, per replica.
     pub account_cap: Limiter,
-    /// Hard daily failed-password ceiling for one account across all sources: 100 wrong passwords
-    /// in 24 hours, flat, reserved before the password is checked. Once exhausted, further
-    /// password attempts for the account are refused with 429 until the 24-hour window ends; a
-    /// successful password check clears the counter. In memory, per replica.
-    pub account_daily: Limiter,
     /// One password check at a time for an account, a second apart, from all sources together: the
     /// others wait their turn and a right password is only later, never refused (see
     /// `finish_gate`). In memory, per replica.
@@ -243,7 +234,6 @@ impl Default for Limits {
             account: Limiter::new(10, 900),
             account_slow: Limiter::new(10, 900),
             account_cap: Limiter::new(100, 3600),
-            account_daily: Limiter::new(ACCOUNT_DAILY_LIMIT, ACCOUNT_DAILY_WINDOW_SECS),
             finish_gate: crate::finish_gate::PasswordGate::default(),
             second_step: Limiter::new(5, 900),
             step_up: Limiter::new(5, 900),
