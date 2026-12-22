@@ -741,6 +741,38 @@ async fn a_refused_passkey_registration_does_not_spend_the_proof() {
 }
 
 #[tokio::test]
+async fn a_passkey_registered_already_is_refused_before_the_proof_is_spent() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let (_, mut held) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+    let started = pk
+        .call(&d1, "POST", "/kem/v1/account/passkeys/options", token, None)
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let proof = pk.password_proof(&d1, &s1).await;
+    let again = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/passkeys",
+            token,
+            Some(json!({
+                "name": "Twice",
+                "credential": held.create(&started.json()["options"]),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{:?}", again.json());
+
+    let (added, _) = pk
+        .register_passkey(&d1, &s1, "Phone", None, Some(proof))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+}
+
+#[tokio::test]
 async fn a_passkey_is_added_only_on_a_fresh_proof_even_with_no_second_step_on() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;

@@ -94,6 +94,22 @@ where
         }
     }
 
+    /// Whether the account may store one more passkey, with this credential.
+    async fn check_room(&self, user: UserId, credential_id: &[u8]) -> Result<(), AppError> {
+        if self.passkeys.passkeys_of(user).await?.len() >= Passkey::MAX_PER_ACCOUNT {
+            return Err(AppError::Invalid(TOO_MANY));
+        }
+        if self
+            .passkeys
+            .passkey_by_credential(credential_id)
+            .await?
+            .is_some()
+        {
+            return Err(AppError::Duplicate);
+        }
+        Ok(())
+    }
+
     /// Starts a registration: the creation options for `navigator.credentials.create`. A passkey
     /// is a discoverable credential with user verification required, so one gesture signs the
     /// person in. The client adds the PRF extension to the options itself.
@@ -167,6 +183,8 @@ where
             .webauthn
             .finish_registration(CredentialKind::Passkey, &state, &input.response)
             .map_err(ceremony_error)?;
+        // Here too, so a caller's proof isn't spent on a passkey that can't be stored.
+        self.check_room(input.user, &made.credential_id).await?;
         Ok(CheckedPasskey {
             user: input.user,
             name,
@@ -200,17 +218,8 @@ where
             prf_wrap,
             state: _,
         } = checked;
-        if self.passkeys.passkeys_of(user).await?.len() >= Passkey::MAX_PER_ACCOUNT {
-            return Err(AppError::Invalid(TOO_MANY));
-        }
-        if self
-            .passkeys
-            .passkey_by_credential(&made.credential_id)
-            .await?
-            .is_some()
-        {
-            return Err(AppError::Duplicate);
-        }
+        // Again, for what was stored since the check.
+        self.check_room(user, &made.credential_id).await?;
         let passkey = Passkey {
             id: PasskeyId::random(),
             user,
