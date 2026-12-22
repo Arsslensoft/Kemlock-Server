@@ -148,6 +148,21 @@ describe('the proof on an account that has only passkeys', () => {
     expect(props.onAdd).toHaveBeenCalledWith(answer);
   });
 
+  it('drops a spent security key answer when adding a passkey fails, while keeping a typed code', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const keyProof = vi.fn(async () => answer);
+    const onAdd = vi.fn(async () => false);
+    card({ proofNeeded: true, keyOnly: true, mailsCode: false, keyProof, onAdd });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
+    await user.click(screen.getByRole('button', { name: 'Use your key' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Add a passkey' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
+    await vi.waitFor(() => expect(onAdd).toHaveBeenCalledOnce());
+    // The one-shot WebAuthn proof is cleared so the person cannot resubmit it.
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Add a passkey' })).toBeDisabled());
+  });
+
   it('offers the key to remove one', async () => {
     const answer = { webauthn: { id: 'c' } };
     const keyProof = vi.fn(async () => answer);

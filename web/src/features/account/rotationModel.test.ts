@@ -491,4 +491,41 @@ describe('readdPasskeyUnlock', () => {
     }
     expect(putPrf).not.toHaveBeenCalled();
   });
+
+  it('calls a proof builder only after the passkey touch succeeds', async () => {
+    const order: string[] = [];
+    const putPrf = vi.fn(async () => {
+      order.push('putPrf');
+    });
+    const assert = vi.fn(async () => {
+      order.push('assert');
+      return { credentialId: utf8('credential'), prfOutput: utf8('prf-output') };
+    });
+    const buildProof = vi.fn(async () => {
+      order.push('proof');
+      return '731904';
+    });
+    await readdPasskeyUnlock(
+      { api: { putPrf }, crypto: fakeCrypto, assert, randomBytes: (n) => new Uint8Array(n) },
+      { id: 'p1', credentialId: CREDENTIAL },
+      buildProof,
+    );
+    expect(order).toEqual(['assert', 'proof', 'putPrf']);
+    expect(putPrf).toHaveBeenCalledWith('p1', { wrappedKey: expect.any(String), keyVersion: 1 }, '731904');
+
+    // When the passkey touch fails or returns no PRF output, the proof builder is never called.
+    const unused = vi.fn(async () => '731904');
+    await expect(
+      readdPasskeyUnlock(
+        {
+          api: { putPrf },
+          crypto: fakeCrypto,
+          assert: vi.fn(async () => ({ credentialId: utf8('credential') })),
+        },
+        { id: 'p1', credentialId: CREDENTIAL },
+        unused,
+      ),
+    ).rejects.toBeInstanceOf(PasskeyError);
+    expect(unused).not.toHaveBeenCalled();
+  });
 });

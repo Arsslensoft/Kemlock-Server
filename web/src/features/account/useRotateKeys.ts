@@ -124,12 +124,11 @@ export function useRotateKeys(email: string, twoStep: boolean) {
         const target = removed.find((passkey) => passkey.id === id);
         if (!target) return false;
         const kept = await run(async () => {
-          // The proof is made right before the call, since a login state works once.
-          const wired = proof === undefined ? undefined : await wire(proof);
+          // The proof is built only after the passkey touch succeeds, since a login state works once.
           await readdPasskeyUnlock(
             { api: passkeysApi, crypto: vaultCrypto, assert: assertWithPasskeyAndPrf },
             target,
-            wired,
+            proof === undefined ? undefined : () => wire(proof),
           );
           return true;
         });
