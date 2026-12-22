@@ -101,8 +101,11 @@ export class VaultStore {
    */
   readonly unsignedItems = new Map<string, Map<string, ItemDto>>();
   cursor: string | undefined;
+  /** Bumped by `reset`: a sync that began before it keeps nothing more. */
+  epoch = 0;
 
   reset(): void {
+    this.epoch += 1;
     this.items.clear();
     this.signedOwners.clear();
     this.floors.clear();
@@ -325,6 +328,7 @@ export async function openDto(
 async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promise<Map<string, FloorEntry>> {
   let floor = store.floors.get(owner);
   if (!floor) {
+    const epoch = store.epoch;
     let kept: SignedFloor = {};
     try {
       kept = (await deps.floors?.load(owner)) ?? {};
@@ -332,6 +336,8 @@ async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promi
       kept = {};
     }
     floor = new Map(Object.entries(kept));
+    // A store that was reset meanwhile can't be read: that empty floor is not the next session's.
+    if (store.epoch !== epoch) return floor;
     store.floors.set(owner, floor);
     if (floor.size > 0) store.signedOwners.add(owner);
   }
@@ -340,12 +346,15 @@ async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promi
 
 /** Keeps the floors that changed. Never throws: a failure only means less is remembered. */
 async function keepFloors(deps: VaultDeps, store: VaultStore): Promise<void> {
+  const epoch = store.epoch;
   for (const owner of [...store.dirtyFloors]) {
+    // After a reset the floors are gone: saving now would keep an empty one.
+    if (store.epoch !== epoch) return;
     store.dirtyFloors.delete(owner);
     try {
       await deps.floors?.save(owner, Object.fromEntries(store.floors.get(owner) ?? []));
     } catch {
-      store.dirtyFloors.add(owner);
+      if (store.epoch === epoch) store.dirtyFloors.add(owner);
     }
   }
 }
@@ -362,9 +371,15 @@ async function dtoHash(dto: ItemDto): Promise<string | undefined> {
 }
 
 async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
+  // A lock or sign-out resets the store while this waits: nothing is kept after that, not an item
+  // that did not open for want of the keys, and not a floor.
+  const epoch = store.epoch;
+  const stale = (): boolean => store.epoch !== epoch;
   const current = store.items.get(dto.id);
   let verdict = await deps.writes?.verdict(dto);
+  if (stale()) return;
   const floor = await floorOf(deps, store, dto.owner);
+  if (stale()) return;
   let floorBefore = floor.get(dto.id);
   let cachedHash: Promise<string | undefined> | undefined;
   const itemHash = (): Promise<string | undefined> => {
@@ -382,7 +397,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
       if (floorBefore.revision === dto.revision) {
         const hash = await itemHash();
         if (floorBefore.hash === undefined) {
-          if (hash !== undefined) {
+          if (hash !== undefined && !stale()) {
             const pinned: FloorEntry = {
               revision: floorBefore.revision,
               hash,
@@ -408,7 +423,9 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   const acceptedExactly = matchesAccepted;
   let former = false;
   if (verdict === 'former') {
-    if (!(await acceptedExactly())) {
+    const accepted = await acceptedExactly();
+    if (stale()) return;
+    if (!accepted) {
       deps.served?.(dto, false, verdict);
       deps.rejected?.(dto, 'former');
       return;
@@ -432,6 +449,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     const held = floor.get(dto.id);
     if (!former && (!held || held.revision <= dto.revision)) {
       const hash = await itemHash();
+      if (stale()) return;
       // At the same revision the pin moves to a signed sibling: it is the head now, and must
       // still be taken in once its writer has left the space.
       if (
@@ -481,6 +499,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     return;
   }
   const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys, acceptedBefore);
+  if (stale()) return;
   const space = spaceOf(dto.owner);
   if (item && space !== null && item.opened && deps.isUnsignedKey?.(space, dto.collectionId ?? undefined)) {
     item.unsignedKey = true;
@@ -508,6 +527,9 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
 export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<VaultItem[]> {
   deps.writes?.beginSync();
   manifests.delete(store);
+  // A lock or sign-out resets the store: this sync then stops, and leaves the cursor unset so the
+  // next one asks for everything.
+  let epoch = store.epoch;
   let since = store.cursor;
   let lastCursor = store.cursor;
   const deferredSpace: ItemDto[] = [];
@@ -516,8 +538,9 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     try {
       result = await deps.api.sync(since, 500);
     } catch (error) {
-      if (isApiError(error, 'full-sync-required') && since !== undefined) {
+      if (isApiError(error, 'full-sync-required') && since !== undefined && store.epoch === epoch) {
         store.reset();
+        epoch = store.epoch;
         deps.onReset?.();
         deferredSpace.length = 0;
         since = undefined;
@@ -534,7 +557,10 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       ...personal.filter((dto) => Boolean(dto.writeSignature)),
       ...personal.filter((dto) => !dto.writeSignature),
     ];
-    for (const dto of orderedPersonal) await apply(deps, store, dto);
+    for (const dto of orderedPersonal) {
+      if (store.epoch !== epoch) return store.snapshot();
+      await apply(deps, store, dto);
+    }
     for (const dto of result.page.items) {
       if (spaceOf(dto.owner) !== null) deferredSpace.push(dto);
     }
@@ -542,15 +568,21 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     since = result.page.cursor;
     if (!result.page.more) break;
   }
+  if (store.epoch !== epoch) return store.snapshot();
   deps.onPersonalSynced?.();
   if (deferredSpace.length > 0) {
     const orderedSpace = [
       ...deferredSpace.filter((dto) => Boolean(dto.writeSignature)),
       ...deferredSpace.filter((dto) => !dto.writeSignature),
     ];
-    for (const dto of orderedSpace) await apply(deps, store, dto);
+    for (const dto of orderedSpace) {
+      if (store.epoch !== epoch) return store.snapshot();
+      await apply(deps, store, dto);
+    }
   }
+  if (store.epoch !== epoch) return store.snapshot();
   await keepFloors(deps, store);
+  if (store.epoch !== epoch) return store.snapshot();
   store.cursor = lastCursor;
   return store.snapshot();
 }

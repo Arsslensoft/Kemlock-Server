@@ -104,6 +104,19 @@ describe('syncing with write signatures', () => {
     expect(rejected).not.toHaveBeenCalled();
   });
 
+  it('keeps nothing of a sync the vault was locked during', async () => {
+    const { store, sync, served } = setup();
+    vi.spyOn(crypto, 'openItem').mockImplementationOnce(async () => {
+      // The lock: the store is emptied and the keys go while the envelope is opened.
+      store.reset();
+      throw new Error('locked');
+    });
+    await sync(await sealed(A, 1), await sealed(B, 1));
+    expect(store.snapshot()).toEqual([]);
+    expect(store.cursor).toBeUndefined();
+    expect(served).not.toHaveBeenCalled();
+  });
+
   it('takes in a signed revision and then refuses an unsigned newer one of the same item', async () => {
     const { store, sync, rejected, served } = setup();
     await sync(await signedItem(crypto, await sealed(A, 1)));
