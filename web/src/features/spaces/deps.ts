@@ -43,9 +43,14 @@ export const spaceDeps: SpaceDeps = {
   reports: createSpaceReportsApi(api),
   anchors: stores.anchors,
   chainedSpaces: {
-    load: (account) => vaultHooks.chainedSpaces?.load(account) ?? Promise.resolve(new Set()),
+    load: (account) =>
+      vaultHooks.chainedSpaces
+        ? vaultHooks.chainedSpaces.load(account)
+        : Promise.reject(new Error('chained space sync not ready')),
     remember: (account, spaceId) =>
-      vaultHooks.chainedSpaces?.remember(account, spaceId) ?? Promise.resolve(),
+      vaultHooks.chainedSpaces
+        ? vaultHooks.chainedSpaces.remember(account, spaceId)
+        : Promise.reject(new Error('chained space sync not ready')),
   },
   pins: stores.pins,
   // The key boxes it accepted, which is how a box sealed before keys were signed is flagged once.

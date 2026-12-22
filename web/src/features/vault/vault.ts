@@ -168,6 +168,11 @@ export interface VaultDeps {
    */
   acceptedManifest?: (owner: string) => Promise<Manifest | null>;
   /**
+   * Called during `syncVault` immediately after `store.reset()` on `410 full-sync-required`, so
+   * callers tracking personal-sync readiness clear their flag before the full re-sync finishes.
+   */
+  onReset?: () => void;
+  /**
    * Called during `syncVault` once all personal-vault items across every page have been applied and
    * before space items are opened, so synced personal metadata (e.g. `chainedSpaces` in `settings`)
    * is available when space chains are verified.
@@ -507,6 +512,7 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     } catch (error) {
       if (isApiError(error, 'full-sync-required') && since !== undefined) {
         store.reset();
+        deps.onReset?.();
         deferredSpace.length = 0;
         since = undefined;
         lastCursor = undefined;

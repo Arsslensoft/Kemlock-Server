@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PutResult } from '@/api/client';
+import type { PutResult, SyncResult } from '@/api/client';
+import { ApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { SETTINGS_KIND, readSettings, settingsItemId } from '@/features/reports/settings';
 import { encodeB64 } from '@/lib/b64url';
@@ -10,7 +11,7 @@ import { type VaultDeps, VaultStore, saveItem, syncVault } from '@/features/vaul
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { NO_CHAIN, fakeSpaceCrypto } from '@/test/fake-space-crypto';
 import { memoryAnchorStore } from './anchors';
-import { createVaultChainedSpaceStore } from './chainedSync';
+import { createVaultChainedSpaceStore, createVaultSyncCoordinator } from './chainedSync';
 
 const SPACE_2 = '10000000-0000-4000-8000-000000000002';
 const OWNER = `user:${ME}`;
@@ -44,25 +45,27 @@ function fakeVaultServer() {
   return { rows, api };
 }
 
-function browserVault(server: ReturnType<typeof fakeVaultServer>) {
+function browserVault(
+  server: ReturnType<typeof fakeVaultServer>,
+  over: Partial<VaultDeps> = {},
+) {
   const store = new VaultStore();
-  let personalSynced = false;
-  const deps: VaultDeps = {
+  const baseDeps: VaultDeps = {
     api: server.api,
     crypto,
-    onPersonalSynced: () => {
-      personalSynced = true;
-    },
+    ...over,
   };
-  const chainedSpaces = createVaultChainedSpaceStore({
-    async ensureSynced(force = false) {
-      if (!force && personalSynced) return;
-      await syncVault(deps, store);
-    },
-    getItem: (id) => store.items.get(id),
-    save: (input) => saveItem(deps, store, input),
+  const coordinator = createVaultSyncCoordinator({
+    isUnlocked: () => true,
+    sync: ({ onReset, onPersonalSynced }) =>
+      syncVault({ ...baseDeps, onReset, onPersonalSynced }, store),
   });
-  return { store, deps, chainedSpaces };
+  const chainedSpaces = createVaultChainedSpaceStore({
+    ensureSynced: (force) => coordinator.ensureSynced(force),
+    getItem: (id) => store.items.get(id),
+    save: (input) => saveItem(baseDeps, store, input),
+  });
+  return { store, deps: baseDeps, coordinator, chainedSpaces };
 }
 
 beforeEach(async () => {
@@ -161,18 +164,236 @@ describe('synced chained-space ids in the personal vault settings item', () => {
     expect([...(await browserC.chainedSpaces.load(ME))].sort()).toEqual([SPACE, SPACE_2]);
   });
 
-  it('fails closed when the synced settings item exists but cannot be opened', async () => {
+  it('fails closed when the synced settings item exists but cannot be opened or has an unexpected kind/owner', async () => {
     const id = await settingsItemId(ME);
-    const unreadable = createVaultChainedSpaceStore({
-      ensureSynced: async () => undefined,
-      getItem: (requested) =>
-        requested === id
-          ? { id, owner: OWNER, kind: SETTINGS_KIND, revision: 1, keyVersion: 1, data: null, sizes: { ciphertext: 0, itemKey: 0 } }
-          : undefined,
-      save: vi.fn(),
+    for (const bad of [
+      { id, owner: OWNER, kind: SETTINGS_KIND, revision: 1, keyVersion: 1, data: null, sizes: { ciphertext: 0, itemKey: 0 } },
+      // `data === null` must fail closed even when the item carries another kind.
+      { id, owner: OWNER, kind: 'login', revision: 1, keyVersion: 1, data: null, sizes: { ciphertext: 0, itemKey: 0 } },
+      // Unexpected kind at settingsItemId(account).
+      { id, owner: OWNER, kind: 'login', revision: 1, keyVersion: 1, data: { id }, sizes: { ciphertext: 0, itemKey: 0 } },
+      // Unexpected owner at settingsItemId(account).
+      { id, owner: `space:${SPACE}`, kind: SETTINGS_KIND, revision: 1, keyVersion: 1, data: { id }, sizes: { ciphertext: 0, itemKey: 0 } },
+    ]) {
+      const store = createVaultChainedSpaceStore({
+        ensureSynced: async () => undefined,
+        getItem: (requested) => (requested === id ? bad : undefined),
+        save: vi.fn(),
+      });
+      await expect(store.load(ME)).rejects.toThrow();
+      await expect(store.remember(ME, SPACE)).rejects.toThrow();
+    }
+  });
+
+  it('does not AB-BA deadlock when remember() runs concurrently with syncVault() deferred space opening', async () => {
+    const server = fakeVaultServer();
+    const spaceItem = await crypto.sealSpaceItem({
+      spaceId: SPACE_2,
+      collectionId: '30000000-0000-4000-8000-000000000001',
+      id: '40000000-0000-4000-8000-000000000002',
+      kind: 'login',
+      revision: 1,
+      json: JSON.stringify({ id: '40000000-0000-4000-8000-000000000002', name: 'Space secret' }),
     });
-    await expect(unreadable.load(ME)).rejects.toThrow('could not be opened');
-    await expect(unreadable.remember(ME, SPACE)).rejects.toThrow('could not be opened');
+    const spaceDto: ItemDto = {
+      id: '40000000-0000-4000-8000-000000000002',
+      owner: `space:${SPACE_2}`,
+      collectionId: '30000000-0000-4000-8000-000000000001',
+      kind: 'login',
+      format: 'kem1',
+      revision: 1,
+      keyVersion: spaceItem.keyVersion,
+      ciphertext: encodeB64(spaceItem.ciphertext),
+      itemKey: encodeB64(spaceItem.itemKey),
+      deleted: false,
+    };
+    server.rows.set(spaceDto.id, spaceDto);
+
+    // Pause the initial sync fetch so `remember(ME, SPACE)` starts while `inFlightSync` is active.
+    let releaseSync!: () => void;
+    const syncPaused = new Promise<void>((resolve) => {
+      releaseSync = resolve;
+    });
+    const gatedApi: VaultDeps['api'] = {
+      ...server.api,
+      async sync(since, limit): Promise<SyncResult> {
+        await syncPaused;
+        return server.api.sync(since, limit);
+      },
+    };
+
+    let chainedSpacesRef!: ReturnType<typeof createVaultChainedSpaceStore>;
+    const gatedCrypto: VaultDeps['crypto'] = {
+      ...crypto,
+      openSpaceItem: async () => {
+        throw new Error('no key');
+      },
+    };
+    const browser = browserVault(server, {
+      api: gatedApi,
+      crypto: gatedCrypto,
+      // Triggered from `deferredSpace` inside `inFlightSync`: also calls `remember(ME, SPACE_2)`.
+      ensureSpaceKeys: async (spaceId) => {
+        await chainedSpacesRef.remember(ME, spaceId);
+        throw new Error('done');
+      },
+    });
+    chainedSpacesRef = browser.chainedSpaces;
+
+    const syncPromise = browser.coordinator.runSync();
+    const externalRemember = browser.chainedSpaces.remember(ME, SPACE);
+    releaseSync();
+
+    // Both the external `remember`, the in-sync `deferredSpace` `remember`, and `syncVault` finish.
+    await Promise.all([syncPromise, externalRemember]);
+
+    const fresh = browserVault(server);
+    expect([...(await fresh.chainedSpaces.load(ME))].sort()).toEqual([SPACE, SPACE_2]);
+  });
+
+  it('does not self-deadlock when remember() hits a write conflict inside syncVault() ensureSpaceKeys', async () => {
+    const server = fakeVaultServer();
+    const spaceItem = await crypto.sealSpaceItem({
+      spaceId: SPACE_2,
+      collectionId: '30000000-0000-4000-8000-000000000001',
+      id: '40000000-0000-4000-8000-000000000003',
+      kind: 'login',
+      revision: 1,
+      json: JSON.stringify({ id: '40000000-0000-4000-8000-000000000003', name: 'Space secret' }),
+    });
+    const spaceDto: ItemDto = {
+      id: '40000000-0000-4000-8000-000000000003',
+      owner: `space:${SPACE_2}`,
+      collectionId: '30000000-0000-4000-8000-000000000001',
+      kind: 'login',
+      format: 'kem1',
+      revision: 1,
+      keyVersion: spaceItem.keyVersion,
+      ciphertext: encodeB64(spaceItem.ciphertext),
+      itemKey: encodeB64(spaceItem.itemKey),
+      deleted: false,
+    };
+    server.rows.set(spaceDto.id, spaceDto);
+
+    // Every `putItem` fails with a conflict while `inFlightSync` is running.
+    const conflictingApi: VaultDeps['api'] = {
+      ...server.api,
+      putItem: vi.fn(async () => {
+        throw new Error('conflict: stale revision');
+      }),
+    };
+    let chainedSpacesRef!: ReturnType<typeof createVaultChainedSpaceStore>;
+    let caughtError: unknown;
+    const gatedCrypto: VaultDeps['crypto'] = {
+      ...crypto,
+      openSpaceItem: async () => {
+        throw new Error('no key');
+      },
+    };
+    const browser = browserVault(server, {
+      api: conflictingApi,
+      crypto: gatedCrypto,
+      ensureSpaceKeys: async (spaceId) => {
+        try {
+          await chainedSpacesRef.remember(ME, spaceId);
+        } catch (error) {
+          caughtError = error;
+        }
+        throw new Error('no key');
+      },
+    });
+    chainedSpacesRef = browser.chainedSpaces;
+
+    // Must settle instead of hanging forever waiting on `inFlightSync` from inside `inFlightSync`.
+    await browser.coordinator.runSync();
+    expect(caughtError).toBeInstanceOf(Error);
+    expect((caughtError as Error).message).toBe('vault sync already in flight');
+  });
+
+  it('resets personal-sync readiness on 410 full-sync-required so a wiped store never fails open', async () => {
+    const server = fakeVaultServer();
+    const seed = browserVault(server);
+    await seed.chainedSpaces.remember(ME, SPACE);
+
+    // Subcase A: initial sync loads `settings`, then delta sync hits 410 (`store.reset()`) and the
+    // follow-up full sync fails. `chainedSpaces.load(ME)` must fail closed instead of reading the
+    // wiped store as an empty set.
+    let mode: 'ok' | '410-then-fail' | 'fail' = 'ok';
+    const flakyApi: VaultDeps['api'] = {
+      ...server.api,
+      async sync(since, limit): Promise<SyncResult> {
+        if (mode === '410-then-fail' && since !== undefined) {
+          mode = 'fail';
+          throw new ApiError(410, {
+            type: 'urn:kemlock:problem:full-sync-required',
+            title: 'Full sync required',
+            status: 410,
+          });
+        }
+        if (mode === 'fail') throw new Error('network down');
+        return server.api.sync(since, limit);
+      },
+    };
+    const browser = browserVault(server, { api: flakyApi });
+    await browser.coordinator.runSync();
+    expect([...(await browser.chainedSpaces.load(ME))]).toEqual([SPACE]);
+
+    mode = '410-then-fail';
+    await expect(browser.coordinator.runSync()).rejects.toThrow('network down');
+    expect(browser.store.items.size).toBe(0);
+
+    // Server now serves `/chain: []` while personal sync is still failing: must fail closed.
+    const spacesApi = fakeSpacesApi();
+    spacesApi.chain.mockResolvedValue([]);
+    const spaceCrypto = fakeSpaceCrypto();
+    spaceCrypto.chain = NO_CHAIN;
+    expect(
+      await checkSpaceChain(
+        { api: spacesApi, crypto: spaceCrypto, anchors: memoryAnchorStore(), chainedSpaces: browser.chainedSpaces },
+        SPACE,
+        ME,
+      ),
+    ).toEqual({ kind: 'unverified', reason: 'unreachable', seq: null });
+
+    // Subcase B: once the server recovers and a concurrent `load(ME)` runs after `store.reset()`
+    // during a 410 retry, it waits for the full re-sync and still detects SPACE as chained.
+    mode = 'ok';
+    let releaseRetry!: () => void;
+    const retryPaused = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    let hit410 = false;
+    let notifyResetSeen!: () => void;
+    const resetSeen = new Promise<void>((resolve) => {
+      notifyResetSeen = resolve;
+    });
+    const slow410Api: VaultDeps['api'] = {
+      ...server.api,
+      async sync(since, limit): Promise<SyncResult> {
+        if (!hit410 && since !== undefined) {
+          hit410 = true;
+          throw new ApiError(410, {
+            type: 'urn:kemlock:problem:full-sync-required',
+            title: 'Full sync required',
+            status: 410,
+          });
+        }
+        if (hit410 && since === undefined) {
+          notifyResetSeen();
+          await retryPaused;
+        }
+        return server.api.sync(since, limit);
+      },
+    };
+    const browserB = browserVault(server, { api: slow410Api });
+    await browserB.coordinator.runSync();
+    const resyncPromise = browserB.coordinator.runSync();
+    await resetSeen;
+    // Store has been wiped by 410, retry has not returned yet: `load(ME)` must wait, not return empty.
+    const concurrentLoad = browserB.chainedSpaces.load(ME);
+    releaseRetry();
+    await resyncPromise;
+    expect([...(await concurrentLoad)]).toEqual([SPACE]);
   });
 
   it('syncs personal items before space items so settings chainedSpaces are loaded before space keys open', async () => {
