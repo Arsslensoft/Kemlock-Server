@@ -42,7 +42,7 @@ use kemlock_crypto::sig::{self, SigPublicKey, SignerKey};
 #[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{Owner, ServerId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::{Future, ready};
 
 type R<T> = std::result::Result<T, StoreError>;
@@ -272,7 +272,17 @@ impl<S: FedStore> Replica<S> {
     /// since its own changes come back through relays. A peer that was revoked, or that is known at
     /// all, is not replaced by a learned key.
     pub(crate) async fn directory(&self, vault: Owner) -> Result<HashMap<ServerId, SigPublicKey>> {
+        Ok(self.directory_with_pinned(vault).await?.0)
+    }
+
+    /// Like [`Self::directory`], and also the set of servers whose keys are directly trusted
+    /// (pinned at pairing, or this server's own) rather than learned from a peer's attestation.
+    pub(crate) async fn directory_with_pinned(
+        &self,
+        vault: Owner,
+    ) -> Result<(HashMap<ServerId, SigPublicKey>, HashSet<ServerId>)> {
         let mut keys = HashMap::new();
+        let mut pinned = HashSet::new();
         let peers = self.store.list_peers().await?;
         for learned in self.store.learned_keys().await? {
             if learned.vault == vault
@@ -285,10 +295,13 @@ impl<S: FedStore> Replica<S> {
         for peer in peers {
             if peer.state == PeerState::Paired {
                 keys.insert(peer.id, peer.key()?);
+                pinned.insert(peer.id);
             }
         }
-        keys.insert(self.server_id(), self.identity().public.clone());
-        Ok(keys)
+        let me = self.server_id();
+        keys.insert(me, self.identity().public.clone());
+        pinned.insert(me);
+        Ok((keys, pinned))
     }
 }
 
