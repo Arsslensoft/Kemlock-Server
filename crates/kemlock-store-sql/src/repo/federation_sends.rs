@@ -82,6 +82,9 @@ impl SendSync for SqlStore {
         from: ServerId,
         send: &SendRecord,
     ) -> Result<SendApply, StoreError> {
+        let from_home = VaultRepo::get_vault(self, Owner::User(send.owner))
+            .await?
+            .is_some_and(|v| v.policy == Policy::Federated && v.home == from);
         let held = sends::Entity::find_by_id(send.id.0)
             .one(self.writer())
             .await
@@ -89,6 +92,11 @@ impl SendSync for SqlStore {
             .map(sends::Model::into_domain)
             .transpose()?;
         let Some(held) = held else {
+            // Only the vault's home may add a new Send for its account: a non-home replica in the
+            // set may only sync higher view counts onto Sends already held here.
+            if !from_home {
+                return Ok(SendApply::Unchanged);
+            }
             match sends::Entity::insert(active(send)?)
                 .exec(self.writer())
                 .await
@@ -122,9 +130,6 @@ impl SendSync for SqlStore {
             .await
             .store()?
             .map(|mark| mark.from_server);
-        let from_home = VaultRepo::get_vault(self, Owner::User(send.owner))
-            .await?
-            .is_some_and(|v| v.policy == Policy::Federated && v.home == from);
         let may_revise = copied_from == Some(from.0) || from_home;
         let newer = may_revise && send.revised_at > held.revised_at;
         let more_views = send.access_count > held.access_count;

@@ -1688,7 +1688,8 @@ impl SendSync for MemoryStore {
         from: ServerId,
         send: &SendRecord,
     ) -> Result<SendApply, StoreError> {
-        // See the SQL store: the revision follows the copy's server or the vault's home.
+        // See the SQL store: only the vault's home may add a new Send, and the revision of an
+        // existing Send follows the copy's server or the vault's home.
         let from_home = self
             .lock()
             .vaults
@@ -1697,6 +1698,9 @@ impl SendSync for MemoryStore {
         let mut extras = self.extras();
         let copied_from = extras.send_marks.get(&send.id).copied();
         let Some(held) = extras.sends.get_mut(&send.id) else {
+            if !from_home {
+                return Ok(SendApply::Unchanged);
+            }
             extras.sends.insert(send.id, send.clone());
             extras.send_marks.insert(send.id, from);
             return Ok(SendApply::Added);

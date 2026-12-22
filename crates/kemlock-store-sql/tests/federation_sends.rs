@@ -124,6 +124,14 @@ async fn only_what_is_open_to_a_peer_is_listed_in_id_order(store: &SqlStore) {
 async fn a_copy_is_not_handed_back_to_the_server_it_came_from(store: &SqlStore) {
     let user = owner(store).await;
     let (home, third) = (ServerId::random(), ServerId::random());
+    store
+        .put_vault(&kemlock_federation::home::VaultFederation::federated(
+            Owner::User(user),
+            home,
+            vec![third],
+        ))
+        .await
+        .expect("settings");
     let copied = note(user);
     let own = note(user);
     SendRepo::add_send(store, &own).await.expect("own");
@@ -156,6 +164,14 @@ async fn a_copy_is_added_updated_and_dropped_but_a_local_send_is_not(store: &Sql
     let user = owner(store).await;
     let vault = Owner::User(user);
     let home = ServerId::random();
+    store
+        .put_vault(&kemlock_federation::home::VaultFederation::federated(
+            vault,
+            home,
+            vec![ServerId::random()],
+        ))
+        .await
+        .expect("settings");
 
     let copied = file_send(user, true);
     assert_eq!(
@@ -221,6 +237,14 @@ async fn a_copy_is_added_updated_and_dropped_but_a_local_send_is_not(store: &Sql
 async fn only_the_server_a_copy_came_from_can_change_it(store: &SqlStore) {
     let user = owner(store).await;
     let (home, other) = (ServerId::random(), ServerId::random());
+    store
+        .put_vault(&kemlock_federation::home::VaultFederation::federated(
+            Owner::User(user),
+            home,
+            vec![other],
+        ))
+        .await
+        .expect("settings");
 
     // A copy from `home`, and a Send made here.
     let mut copied = note(user);
@@ -319,11 +343,74 @@ async fn only_the_server_a_copy_came_from_can_change_it(store: &SqlStore) {
     );
 }
 
+async fn only_the_vault_home_can_add_a_new_replicated_send(store: &SqlStore) {
+    let user = owner(store).await;
+    let vault = Owner::User(user);
+    let (home, replica) = (ServerId::random(), ServerId::random());
+
+    // An unfederated vault takes no new replicated Sends.
+    let before = note(user);
+    assert_eq!(
+        store.apply_replicated_send(home, &before).await,
+        Ok(SendApply::Unchanged)
+    );
+    assert_eq!(store.send_row(before.id).await, Ok(None));
+
+    // Once federated with `home` as home, `replica` still cannot inject a new Send.
+    store
+        .put_vault(&kemlock_federation::home::VaultFederation::federated(
+            vault,
+            home,
+            vec![replica],
+        ))
+        .await
+        .expect("settings");
+    let from_replica = note(user);
+    assert_eq!(
+        store.apply_replicated_send(replica, &from_replica).await,
+        Ok(SendApply::Unchanged)
+    );
+    assert_eq!(store.send_row(from_replica.id).await, Ok(None));
+
+    // The home can add a new Send.
+    let from_home = note(user);
+    assert_eq!(
+        store.apply_replicated_send(home, &from_home).await,
+        Ok(SendApply::Added)
+    );
+    assert_eq!(store.send_row(from_home.id).await, Ok(Some(from_home)));
+
+    // After a promotion makes `replica` the home, it can add new Sends and the old home cannot.
+    store
+        .put_vault(&kemlock_federation::home::VaultFederation::federated(
+            vault,
+            replica,
+            vec![home],
+        ))
+        .await
+        .expect("promoted");
+    assert_eq!(
+        store.apply_replicated_send(replica, &from_replica).await,
+        Ok(SendApply::Added)
+    );
+    assert_eq!(
+        store.send_row(from_replica.id).await,
+        Ok(Some(from_replica))
+    );
+    let from_old_home = note(user);
+    assert_eq!(
+        store.apply_replicated_send(home, &from_old_home).await,
+        Ok(SendApply::Unchanged)
+    );
+    assert_eq!(store.send_row(from_old_home.id).await, Ok(None));
+}
+
 async fn run_all(store: &SqlStore) {
     only_what_is_open_to_a_peer_is_listed_in_id_order(store).await;
     a_copy_is_not_handed_back_to_the_server_it_came_from(store).await;
     a_copy_is_added_updated_and_dropped_but_a_local_send_is_not(store).await;
     only_the_server_a_copy_came_from_can_change_it(store).await;
+    only_the_vault_home_can_add_a_new_replicated_send(store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
