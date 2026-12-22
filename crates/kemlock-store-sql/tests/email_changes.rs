@@ -49,6 +49,9 @@ fn change(user: UserId, new_email: &str, token_hash: [u8; 32]) -> EmailChange {
         kdf: KdfParams::new_account([token_hash[1]; 16]),
         wrapped_root_key: vec![token_hash[2]; 92],
         key_version: 1,
+        opaque_epoch: Some(1),
+        auth_protocol_version: Some(1),
+        secret_key_version: Some(0),
         requested_at: T0,
         expires_at: T0 + EmailChange::LIFETIME,
     }
@@ -444,6 +447,127 @@ async fn applying_a_taken_address(store: &SqlStore) {
     );
 }
 
+async fn applying_credential_versions_and_refusing_stale(store: &SqlStore) {
+    // 1. Applying a pending change updates opaque_epoch, auth_protocol_version (including opaque2)
+    //    and secret_key_version in the same statement without clobbering allow_web_vault.
+    let sam = account(store, "cred-ver-sam").await;
+    assert!(
+        UserRepo::set_allow_web_vault(store, sam, false)
+            .await
+            .expect("switch off")
+    );
+    let mut rec2 = vec![0x55u8; kemlock_domain::OPAQUE2_RECORD_LEN];
+    rec2[0] = 2;
+    rec2[1] = 1;
+    let new_email = unique_email("cred-ver-new");
+    let token_hash = hash();
+    let pending = EmailChange {
+        opaque_record: rec2.clone(),
+        opaque_epoch: Some(2),
+        auth_protocol_version: Some(2),
+        secret_key_version: Some(2),
+        ..change(sam, &new_email, token_hash)
+    };
+    store.put_email_change(&pending).await.expect("stores");
+    assert_eq!(
+        store.email_change_by_token(token_hash).await,
+        Ok(Some(pending.clone()))
+    );
+    let before = read(store, sam).await;
+    let after = User {
+        email: pending.email.clone(),
+        opaque_record: Some(rec2.clone()),
+        kdf: pending.kdf.clone(),
+        wrapped_root_key: pending.wrapped_root_key.clone(),
+        security_stamp: Uuid::new_v4(),
+        updated_at: before.updated_at + Duration::hours(1),
+        ..before.clone()
+    };
+    assert_eq!(
+        store.apply_email_change(&pending, &before, &after).await,
+        Ok(true)
+    );
+    let res = UserRepo::resilience(store, sam).await.expect("resilience");
+    assert_eq!(res.opaque_epoch, 2);
+    assert_eq!(res.auth_protocol_version, 2);
+    assert_eq!(res.secret_key_version, 2);
+    assert!(
+        !res.allow_web_vault,
+        "apply_email_change must not clobber allow_web_vault"
+    );
+    assert_eq!(
+        UserRepo::opaque2_record(store, sam).await.expect("rec2"),
+        Some(rec2)
+    );
+
+    // 2. A pending change from before the migration (null credential versions) is refused as stale.
+    let ada = account(store, "cred-null-ada").await;
+    let null_hash = hash();
+    let null_pending = EmailChange {
+        opaque_epoch: None,
+        auth_protocol_version: None,
+        secret_key_version: None,
+        ..change(ada, &unique_email("cred-null-new"), null_hash)
+    };
+    store
+        .put_email_change(&null_pending)
+        .await
+        .expect("stores null row");
+    assert_eq!(
+        store.email_change_by_token(null_hash).await,
+        Ok(Some(null_pending.clone()))
+    );
+    let ada_before = read(store, ada).await;
+    let ada_after = User {
+        email: null_pending.email.clone(),
+        ..with_new_records(&ada_before, 9, true)
+    };
+    assert_eq!(
+        store
+            .apply_email_change(&null_pending, &ada_before, &ada_after)
+            .await,
+        Err(StoreError::EmailChangeStale)
+    );
+    assert_eq!(read(store, ada).await, ada_before);
+
+    // 3. A pending change whose epoch is behind the account's current epoch (e.g. after rekey)
+    //    is refused as stale.
+    let bob = account(store, "cred-stale-bob").await;
+    let stale_hash = hash();
+    let stale_pending = EmailChange {
+        opaque_epoch: Some(1),
+        auth_protocol_version: Some(1),
+        secret_key_version: Some(0),
+        ..change(bob, &unique_email("cred-stale-new"), stale_hash)
+    };
+    store
+        .put_email_change(&stale_pending)
+        .await
+        .expect("stores");
+    UserRepo::set_resilience(
+        store,
+        bob,
+        UserResilience {
+            opaque_epoch: 2,
+            ..UserResilience::default()
+        },
+    )
+    .await
+    .expect("epoch bumped");
+    let bob_before = read(store, bob).await;
+    let bob_after = User {
+        email: stale_pending.email.clone(),
+        ..with_new_records(&bob_before, 4, true)
+    };
+    assert_eq!(
+        store
+            .apply_email_change(&stale_pending, &bob_before, &bob_after)
+            .await,
+        Err(StoreError::EmailChangeStale)
+    );
+    assert_eq!(read(store, bob).await, bob_before);
+}
+
 async fn sso(store: &SqlStore) {
     let ada = account(store, "sso-ada").await;
     let bob = account(store, "sso-bob").await;
@@ -476,6 +600,7 @@ async fn sqlite_in_memory() {
     replacing_credentials(&store).await;
     applying_an_address(&store).await;
     applying_a_taken_address(&store).await;
+    applying_credential_versions_and_refusing_stale(&store).await;
     sso(&store).await;
 }
 
@@ -487,6 +612,7 @@ async fn sqlite_in_a_file() {
     replacing_credentials(&store).await;
     applying_an_address(&store).await;
     applying_a_taken_address(&store).await;
+    applying_credential_versions_and_refusing_stale(&store).await;
     sso(&store).await;
 }
 

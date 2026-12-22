@@ -36,6 +36,10 @@ pub enum StoreError {
     /// after the write.
     #[error("the account's key version is {current}, not the one the wrap is for")]
     StaleKeyVersion { current: u32 },
+    /// A pending change of address predates credential versioning (null epoch/protocol/secret-key
+    /// version) or has older credential versions than the account now holds.
+    #[error("the pending change of address is stale")]
+    EmailChangeStale,
     /// The database or file storage failed; the message is for logs, never for clients.
     #[error("store failure: {0}")]
     Backend(String),

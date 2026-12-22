@@ -44,6 +44,7 @@ impl From<StoreError> for DedupError {
             StoreError::NotFound => DedupError::NotFound,
             StoreError::Duplicate => DedupError::Invalid("that already exists"),
             StoreError::StaleKeyVersion { current } => DedupError::StaleAccountKeys { current },
+            StoreError::EmailChangeStale => DedupError::Store(e.to_string()),
             StoreError::Backend(message) => DedupError::Store(message),
         }
     }

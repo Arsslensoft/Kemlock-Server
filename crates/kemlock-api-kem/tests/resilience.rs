@@ -781,6 +781,9 @@ async fn rekeying_the_opaque_record_needs_the_password_proved_again() {
         kdf: before.kdf.clone(),
         wrapped_root_key: vec![2],
         key_version: 1,
+        opaque_epoch: Some(1),
+        auth_protocol_version: Some(1),
+        secret_key_version: Some(0),
         requested_at: OffsetDateTime::now_utc(),
         expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
     };

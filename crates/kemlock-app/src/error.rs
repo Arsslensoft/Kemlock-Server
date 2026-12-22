@@ -76,6 +76,7 @@ impl From<StoreError> for AppError {
             StoreError::Duplicate => AppError::Duplicate,
             StoreError::NotFound => AppError::NotFound,
             StoreError::StaleKeyVersion { current } => AppError::StaleKeyVersion { current },
+            StoreError::EmailChangeStale => AppError::Store(e.to_string()),
             StoreError::Backend(message) => AppError::Store(message),
         }
     }

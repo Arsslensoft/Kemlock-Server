@@ -122,6 +122,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         }
         let resilience = self.users.resilience(user).await?;
         let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
+        let secret_key_version = checked
+            .secret_key_version
+            .unwrap_or(resilience.secret_key_version);
 
         let now = self.env.now();
         let token = b64url::encode(&self.env.bytes::<32>());
@@ -135,6 +138,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             // The wrap is of the root key as it is now; a rotation before the link is opened
             // replaces that key, and the change is then refused.
             key_version: account.key_version,
+            opaque_epoch: Some(self.auth.active_epoch()),
+            auth_protocol_version: Some(checked.auth_protocol_version),
+            secret_key_version: Some(secret_key_version),
             requested_at: now,
             expires_at: now + EmailChange::LIFETIME,
         };

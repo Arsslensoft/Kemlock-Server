@@ -23,6 +23,12 @@ pub struct Model {
     pub wrapped_root_key: Vec<u8>,
     /// The account's key version the wrap was made for.
     pub key_version: i64,
+    /// Server OPRF epoch the pending record was registered under (`NULL` before migration).
+    pub opaque_epoch: Option<i64>,
+    /// Authentication protocol (`1` = `opaque1`, `2` = `opaque2`; `NULL` before migration).
+    pub auth_protocol_version: Option<i64>,
+    /// Secret Key version (`0`, `1`, `2`; `NULL` before migration).
+    pub secret_key_version: Option<i64>,
     pub requested_at: TimeDateTimeWithTimeZone,
     pub expires_at: TimeDateTimeWithTimeZone,
 }
@@ -50,6 +56,18 @@ impl Model {
             },
             wrapped_root_key: self.wrapped_root_key,
             key_version: from_i64_u32(self.key_version, "key version")?,
+            opaque_epoch: self
+                .opaque_epoch
+                .map(|v| from_i64_u32(v, "opaque epoch"))
+                .transpose()?,
+            auth_protocol_version: self
+                .auth_protocol_version
+                .map(|v| u8::try_from(v).map_err(|_| corrupt("auth protocol version")))
+                .transpose()?,
+            secret_key_version: self
+                .secret_key_version
+                .map(|v| u8::try_from(v).map_err(|_| corrupt("secret key version")))
+                .transpose()?,
             requested_at: self.requested_at,
             expires_at: self.expires_at,
         })
@@ -68,6 +86,9 @@ pub(crate) fn active(change: &EmailChange) -> ActiveModel {
         kdf_salt: Set(change.kdf.salt.clone()),
         wrapped_root_key: Set(change.wrapped_root_key.clone()),
         key_version: Set(i64::from(change.key_version)),
+        opaque_epoch: Set(change.opaque_epoch.map(i64::from)),
+        auth_protocol_version: Set(change.auth_protocol_version.map(i64::from)),
+        secret_key_version: Set(change.secret_key_version.map(i64::from)),
         requested_at: Set(utc(change.requested_at)),
         expires_at: Set(utc(change.expires_at)),
     }
@@ -87,6 +108,9 @@ mod tests {
             kdf: KdfParams::new_account([7; 16]),
             wrapped_root_key: vec![9; 92],
             key_version: 2,
+            opaque_epoch: Some(2),
+            auth_protocol_version: Some(2),
+            secret_key_version: Some(1),
             requested_at: datetime!(2026-11-25 10:00:00 UTC),
             expires_at: datetime!(2026-11-26 10:00:00 UTC),
         }
@@ -104,6 +128,9 @@ mod tests {
             kdf_salt: change.kdf.salt.clone(),
             wrapped_root_key: change.wrapped_root_key.clone(),
             key_version: i64::from(change.key_version),
+            opaque_epoch: change.opaque_epoch.map(i64::from),
+            auth_protocol_version: change.auth_protocol_version.map(i64::from),
+            secret_key_version: change.secret_key_version.map(i64::from),
             requested_at: change.requested_at,
             expires_at: change.expires_at,
         }
@@ -113,6 +140,13 @@ mod tests {
     fn a_change_survives_the_trip_through_a_row() {
         let change = sample();
         assert_eq!(model_of(&change).into_domain(), Ok(change));
+        let pre_migration = EmailChange {
+            opaque_epoch: None,
+            auth_protocol_version: None,
+            secret_key_version: None,
+            ..sample()
+        };
+        assert_eq!(model_of(&pre_migration).into_domain(), Ok(pre_migration));
     }
 
     #[test]
