@@ -28,6 +28,7 @@ export function ManifestNoticeView({ warning }: { warning: ManifestWarning }) {
   const resurrected = count('resurrected');
   const deleted = count('deleted');
   const implausible = count('implausible');
+  const conflict = count('conflict');
   const forged = count('forged');
   const unsigned = count('unsigned');
   const afterRemoval = count('after-removal');
@@ -47,6 +48,7 @@ export function ManifestNoticeView({ warning }: { warning: ManifestWarning }) {
       {resurrected > 0 ? <p>{t('manifest.notice.resurrected', { count: resurrected })}</p> : null}
       {deleted > 0 ? <p>{t('manifest.notice.deleted', { count: deleted })}</p> : null}
       {implausible > 0 ? <p>{t('manifest.notice.implausible', { count: implausible })}</p> : null}
+      {conflict > 0 ? <p>{t('manifest.notice.conflict', { count: conflict })}</p> : null}
       {forged > 0 ? <p>{t('manifest.notice.forged', { count: forged })}</p> : null}
       {unsigned > 0 ? <p>{t('manifest.notice.unsigned', { count: unsigned })}</p> : null}
       {afterRemoval > 0 ? <p>{t('manifest.notice.afterRemoval', { count: afterRemoval })}</p> : null}

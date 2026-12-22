@@ -759,8 +759,9 @@ for several keys, one of them with a group that wraps the list.
 - Public key: `ML-DSA-65 public key (1952) ‖ Ed25519 public key (32)`, 1984 bytes.
 - Private key: `ML-DSA-65 seed ξ (32) ‖ Ed25519 seed (32)`, 64 bytes.
 - The signed message is `m' = "kemlock/v1/sig1" ‖ lp(context) ‖ lp(message)`. The contexts are
-  `"bundle"`, `"manifest"`, `"confirm"`, `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain") and
-  `"item-write"` ("Signed item writes").
+  `"bundle"`, `"manifest"`, `"confirm"` and `"unchained-confirm"` ("Member confirmation"),
+  `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain") and `"item-write"` ("Signed item
+  writes").
 - Signature: `ML-DSA-65.Sign(sk_m, m', ctx = empty) (3309) ‖ Ed25519.Sign(sk_e, m') (64)`,
   3373 bytes. ML-DSA signing may be hedged or deterministic; verifiers accept both.
 - Verification passes only when both verify over the same `m'`.
@@ -830,8 +831,15 @@ compared the member's fingerprint with the one on the member's own screen, and s
 ```
 statement = "kemlock/v1/confirm" ‖ space id (16) ‖ member id (16) ‖ u32be(member key version)
             ‖ fingerprint (64) ‖ confirmer id (16)
-signature = sig1 signature of the confirmer's own key, context "confirm", over the statement
+signature = sig1 signature of the confirmer's own key, context "confirm" or "unchained-confirm",
+            over the statement
 ```
+
+The context says where the confirmation belongs. A space with a chain records confirmations signed
+under `"confirm"`. A confirmation in a space without a chain is signed under `"unchained-confirm"`,
+so it can't be replayed as a chain's. The server and the web vault still accept `"confirm"` there,
+for confirmations made by older clients; a key box sealed by a member this client has not pinned
+opens read-only whichever context confirmed them.
 
 The statement is 134 bytes and the signature 3373. The fingerprint is the member's bundle
 fingerprint (above) that the confirmer compared, and the key version is the member's key version
@@ -1331,15 +1339,19 @@ keeps one of them from freezing it.
   *resurrected*; a tombstone the client did not write for an entry the manifest lists live is
   *deleted* (another device may have deleted it, or the server is hiding it, and nothing tells
   them apart), unless the tombstone's write signature verifies ("Signed item writes"): then it is
-  a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*. Each is shown to the
-  person as a warning. An item newer than its entry, or not listed, was written by a device that
+  a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*; an item at its
+  entry's revision with another ciphertext hash or deleted state is in *conflict*, unless that copy's
+  write signature verifies: two servers of a federation may each pick another head at one revision,
+  so a signed one is accepted as a *sibling*, and the next manifest lists it. A copy signed by a
+  member since removed counts as signed only when it is the very copy accepted before. Each warning
+  is shown to the person. An item newer than its entry, or not listed, was written by a device that
   has not signed a manifest since (an app that writes none, for one), and is accepted.
 - **Writing.** After its own writes, and only then, a client signs the manifest it last accepted
   with items it was served taken in, at a counter one above the highest it knows (above the server's
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so
-  one the server made up cannot open) and tombstones it wrote itself, at a revision above the
-  entry's and not 2^32 above it. It never takes in an item served at a lower revision, never drops
+  one the server made up cannot open) and tombstones it wrote itself or whose write signature
+  verifies, at a revision above the entry's (or at it, for a signed sibling) and not 2^32 above it. It never takes in an item served at a lower revision, never drops
   an entry for an item the server did not serve, never makes a deleted entry live, and takes in
   nothing for an id it flagged or saw deleted, so signing never makes a rollback, a hidden item
   or a resurrection permanent. A tombstone that is neither served nor remembered as seen is dropped,
@@ -3244,6 +3256,162 @@ are sealed under the bare purpose; they open as before and are sealed again, bou
 used for a sign-in (the TOTP seed) or written again (the other methods and the recovery code). The
 short-lived states handed to a client (login states, challenges, setup and prompt states) keep a
 bare purpose: each carries its own expiry and the account it is for.
+
+## Web vault trust boundary
+
+The web vault splits into two execution contexts: the **page** (React UI, state, and API client)
+and a dedicated module Web Worker (`web/src/crypto/worker.ts`) that owns `kemlock-wasm`
+(`kemlock-crypto` on its RustCrypto backend) and the browser's non-extractable WebCrypto keys. The
+two talk only through typed, sequential `postMessage` requests (`web/src/crypto/protocol.ts`,
+`Ops` in `web/src/crypto/types.ts`), served one at a time.
+
+Every long-lived secret lives inside the worker and never enters the page's JavaScript heap:
+
+- **In WebAssembly memory (`Session`)**: the unlocked account's root key, user key, `item-wrap`
+  key, private `kx1` and signing keys (`sig1` / `sig2`), opened space and collection keys, any
+  pending rotation keys, and temporary secrets (Argon2id master keys, 2SKD secret keys, OPAQUE
+  exchange states and export keys, one-time device-approval private keys, and opened emergency or
+  approved root keys). Temporary secrets cross the boundary only as opaque 32-bit numeric handles
+  into the worker's slot table. On `lock`, the worker clears every slot, unlocked key, and pending
+  rotation (`Zeroizing` / `ZeroizeOnDrop`), frees the WebAssembly instance, and starts a fresh
+  instance on the next call; handle numbers never reset.
+- **In IndexedDB as non-extractable WebCrypto keys (`web/src/crypto/keystore.ts`)**: the P-256
+  ECDSA DPoP signing key (`dpop`), the AES-256-GCM trusted-device wrap key (`device-wrap`,
+  additional data label `kemlock/v1/root-wrap/device`), and per-tab AES-256-GCM reload keys
+  (distinct labels `kemlock/v1/reload-wrap/root` and `kemlock/v1/reload-wrap/session`). Even code
+  inside the worker cannot export their raw key bytes; when sealing a device or tab copy of the
+  root key, the root key bytes pass from WebAssembly directly into WebCrypto `AES-GCM` inside the
+  worker and are zeroed in a `finally` block.
+- **Errors and passwords**: failures crossing out of the worker are reduced to three opaque codes
+  (`locked`, `invalid`, `unavailable`), never internal panic strings or cryptographic details.
+  Passwords passed as `Uint8Array` are transferred (`ArrayBuffer` transfer) to the worker and
+  zeroed immediately after NFC normalisation.
+
+### What the page may ask the worker for
+
+- **Sign-in, registration and unlock**: derive Argon2id master keys as handles (within the bounds
+  the server enforces: 16 MiB–1 GiB memory, 2–10 iterations, 1–16 lanes, 16–64 byte salt) and 2SKD
+  auth secrets; run OPAQUE registration and login exchanges; create, unlock, and rewrap accounts
+  (v1 and 2SKD v2); wrap and open the root key with passkey PRF, Recovery Kit pieces,
+  device-approval boxes, or the browser's non-extractable device/tab AES-GCM keys; and mint DPoP
+  proofs (`typ: dpop+jwt`, `alg: ES256`) for API requests.
+- **Items, Sends and local browser state**: seal and open personal vault items (`kem1`), space
+  items under opened collection keys, encrypted space/collection/group names and space security
+  reports, Sends (payloads, metadata, `KMA1` files, password proofs, and wrapped link keys), and
+  label-bound local browser blobs (`sealLocal` / `openLocal`, such as space chain anchors and
+  pins). The few secrets shown once to the user—a Send's link key (which belongs in the share
+  URL's `#fragment`), Recovery Kit piece text, a TOTP enrolment secret, and a newly generated 2SKD
+  secret key string—leave WebAssembly only when those operations return them for display.
+- **Verification and structured signing**: compute bundle fingerprints; verify bundle
+  self-signatures, member confirmations, signed key boxes, manifests, and item writes; and produce
+  signed canonical manifests, signed item-write statements rebuilt from structured fields, and
+  signed 134-byte member confirmation statements.
+- **Space chains**: verify a space's chain against its stored anchor and the head already verified
+  during this unlock (`verifySpaceChain`), record the user's first-contact fingerprint approval
+  (`acceptFirstContact`), open space and collection keys through the verified chain
+  (`openChainKey`), and build signed chain records (`newChainedSpace`, `buildChainRecords`,
+  `buildKeyReplacement`, `buildReseal`) from the worker's verified chain state.
+- **Rotation and sharing**: stage, commit, or abort a root-key rotation (re-sealing items, Sends,
+  local blobs, wraps, and recovery/emergency boxes under the pending key), seal the root key for
+  device approval, emergency access, or account recovery, and open a released emergency root key
+  behind a handle to read the grantor's personal items.
+
+### What the worker never does
+
+- **Never exports long-lived keys**: the root key, user key, `item-wrap` key, private `kx1` and
+  signing keys, space and collection keys, master keys, OPAQUE export keys, and opened emergency
+  root keys never leave the worker in plaintext.
+- **Never acts as a raw signing oracle**:
+  - There is no raw `"space-chain"` signing operation. Every space-chain record is constructed
+    from the worker's own verified chain state, signed under `"space-chain"`, and checked by
+    applying it through the shared `kemlock-crypto` verifier before leaving the worker.
+  - `signStatement` signs only a 134-byte statement starting with `kemlock/v1/confirm` whose
+    confirmer id is the unlocked account, under context `"confirm"` or `"unchained-confirm"`.
+  - `manifestSign` signs only bytes that parse as a canonical manifest under context `"manifest"`
+    whose owner is this account's vault or a space (never another user's vault).
+  - `itemWriteSign` rebuilds the `item-write` statement from structured fields with the unlocked
+    account as writer and signs only for this account's vault or a space (never another user's
+    vault).
+  - Bundle self-signatures are produced only over the worker-generated bundle during account
+    creation or key rotation.
+- **Never seals keys to an unchecked bundle or untrusted space state**:
+  - For emergency access, `sealEmergencyKey` (and, during a rotation, `rotationSealEmergencyKey`
+    for the new root key) rejects a bare `kx1` key: it requires the grantee's public bundle and
+    bundle signature, verifies the self-signature, checks that the bundle names the grantee's
+    account id, and refuses to seal to the unlocked account itself. `sealRootKey` refuses
+    `"emergency-access"` and accepts only `"device-approval"` (32-byte `aad` naming this account)
+    and `"account-recovery"` (40-byte `aad` naming this account); `rotationSealRootKey` accepts
+    only the latter.
+  - For any space with a verified or refused chain, the worker refuses the legacy unchained key
+    operations (`openSpace`, `sealSpaceKeyTo`, `sealCollectionKeyTo`, and the rest in
+    `crates/kemlock-wasm/src/spaces.rs`). Keys of a chained space open only at the chain's current
+    version after commitment, digest, `aad`, and key-check verification, and only once first
+    contact is trusted; new seals and key replacements target only the recipients and bundles
+    derived from that verified chain state.
+  - Legacy unsigned space and collection keys are strictly read-only in the worker (refused for
+    sealing items, names, or key boxes).
+  - Verification of the account's own manifests and item writes always uses the public key derived
+    from the unlocked session's own private signing key, never a server-supplied bundle.
+  - Within an unlock, `verifySpaceChain` refuses a chain that rolls back past a head already
+    verified in that session, and `rotationStartWithSuite` refuses downgrading a `sig2` account
+    back to `sig1`.
+
+**What the worker boundary does and does not stop.** Keeping keys in the worker prevents a bug or
+script in the page from exfiltrating raw long-lived keys for offline decryption after the session
+ends, forging arbitrary signatures outside the structured formats, or bypassing chain verification
+and read-only rules. It does **not** make an unlocked page safe against XSS on its own: script
+running in the page can still call the worker's legitimate API to read decrypted items or ask the
+worker to seal the root key where out-of-band fingerprint or phrase comparison happens in the UI
+(see "Root key boxes" above). Preventing untrusted script execution in the page is therefore the
+role of the browser delivery controls below.
+
+### What CSP, Trusted Types and response headers protect
+
+- **Content-Security-Policy** (`CONTENT_SECURITY_POLICY` in `crates/kemlock-server/src/web.rs`,
+  sent on every web vault response):
+  ```
+  default-src 'none';
+  script-src 'self' 'wasm-unsafe-eval';
+  style-src 'self';
+  img-src 'self' data: blob:;
+  font-src 'self';
+  connect-src 'self' https://api.pwnedpasswords.com;
+  worker-src 'self';
+  manifest-src 'self';
+  frame-ancestors 'none';
+  base-uri 'none';
+  form-action 'self';
+  require-trusted-types-for 'script';
+  trusted-types kemlock
+  ```
+  `default-src 'none'` denies every resource class by default. `script-src 'self'
+  'wasm-unsafe-eval'` permits only same-origin script modules and WebAssembly compilation (for
+  `kemlock-wasm` and `kemlock-import`), blocking inline `<script>`, `javascript:` URLs, `eval`,
+  `new Function`, and third-party scripts. `style-src 'self'` and `font-src 'self'` block inline
+  `<style>` injection and external stylesheets or fonts (even React Aria's press rule is served
+  from `web/src/styles/base.css` rather than injected inline). `worker-src 'self'` restricts
+  workers to same-origin scripts. `connect-src 'self' https://api.pwnedpasswords.com` confines
+  network egress to the vault's own origin plus the k-anonymity breach-check API.
+  `frame-ancestors 'none'`, `base-uri 'none'`, and `form-action 'self'` block framing
+  (clickjacking), `<base>` URL hijacking, and cross-origin form submission.
+- **Trusted Types** (`require-trusted-types-for 'script'; trusted-types kemlock`, owned by
+  `web/src/lib/trusted-types.ts` and `web/src/lib/spawn-worker.ts`): requires every browser
+  DOM-XSS injection sink (`innerHTML`, `document.write`, script/worker URLs, and similar) to
+  receive a typed value from an allow-listed policy instead of a raw string. Only one policy named
+  `kemlock` is allowed, and it defines only `createScriptURL` (no `createHTML`, no
+  `createScript`), rejecting any URL whose resolved origin differs from
+  `globalThis.location.origin`. Its sole caller is `spawnWorker`, which starts the same-origin
+  crypto worker module; React renders without HTML sinks, and any attempt to register a second
+  policy or pass an unchecked string or cross-origin URL to a sink throws.
+- **Cross-origin isolation and response hardening** (`crates/kemlock-server/src/web.rs` and
+  `crates/kemlock-server/src/security_headers.rs`): every web vault response carries
+  `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, and
+  `Cross-Origin-Resource-Policy: same-origin` to isolate the vault's browsing context group and
+  process from other origins. Across the whole server (API, admin, health, and web routes),
+  `security_headers.rs` adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `X-Frame-Options: DENY`, `Cache-Control: no-store` on `/kem/v1/` and `/admin/v1/` responses,
+  and `Strict-Transport-Security: max-age=31536000` whenever `KEMLOCK_DOMAIN` is an `https://`
+  origin (without `includeSubDomains`).
 
 ## Test vectors
 

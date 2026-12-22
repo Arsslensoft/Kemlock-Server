@@ -79,6 +79,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         if ticket.address.as_deref() != Some(email.as_str()) {
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
+        if ticket.epoch != self.auth.active_epoch() {
+            return Err(ProfileError::SignInAgain);
+        }
         Ok(ticket)
     }
 
@@ -122,6 +125,18 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         }
         let resilience = self.users.resilience(user).await?;
         let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
+        if ticket.protocol != checked.auth_protocol_version {
+            return Err(ProfileError::SignInAgain);
+        }
+        let secret_key_version = match checked.secret_key_version {
+            Some(target_ver) if target_ver < resilience.secret_key_version => {
+                return Err(
+                    AppError::Invalid("cannot downgrade Secret Key version from 2SKD").into(),
+                );
+            }
+            Some(target_ver) => target_ver,
+            None => resilience.secret_key_version,
+        };
 
         let now = self.env.now();
         let token = b64url::encode(&self.env.bytes::<32>());
@@ -135,6 +150,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             // The wrap is of the root key as it is now; a rotation before the link is opened
             // replaces that key, and the change is then refused.
             key_version: account.key_version,
+            opaque_epoch: Some(ticket.epoch),
+            auth_protocol_version: Some(checked.auth_protocol_version),
+            secret_key_version: Some(secret_key_version),
             requested_at: now,
             expires_at: now + EmailChange::LIFETIME,
         };
@@ -239,6 +257,26 @@ impl<U: UserRepo, R: ProfileRepo, D: DeviceRepo, T: TokenRepo, E: Platform>
             self.repo.remove_email_change(account.id).await?;
             return Err(ProfileError::EmailChangeInvalid);
         }
+        // A pending change created before credential versioning (nulls), or whose epoch, protocol
+        // or Secret Key version is behind what the account now holds, cannot be applied without
+        // breaking sign-in or downgrading credentials: drop the ask and tell the caller it is
+        // stale.
+        let (Some(change_epoch), Some(change_proto), Some(change_sk)) = (
+            change.opaque_epoch,
+            change.auth_protocol_version,
+            change.secret_key_version,
+        ) else {
+            self.repo.remove_email_change(account.id).await?;
+            return Err(ProfileError::EmailChangeStale);
+        };
+        let resilience = self.users.resilience(account.id).await?;
+        if change_epoch < resilience.opaque_epoch
+            || change_proto < resilience.auth_protocol_version
+            || change_sk < resilience.secret_key_version
+        {
+            self.repo.remove_email_change(account.id).await?;
+            return Err(ProfileError::EmailChangeStale);
+        }
         // Someone may have taken the address since: the ask is dropped, as it can't be applied.
         if is_taken(&self.users, &account, &change.email).await? {
             self.repo.remove_email_change(account.id).await?;
@@ -262,6 +300,10 @@ impl<U: UserRepo, R: ProfileRepo, D: DeviceRepo, T: TokenRepo, E: Platform>
         {
             Ok(true) => {}
             Ok(false) => return Err(ProfileError::AccountChanged),
+            Err(StoreError::EmailChangeStale) => {
+                self.repo.remove_email_change(account.id).await?;
+                return Err(ProfileError::EmailChangeStale);
+            }
             // The database refused the address: another account has it, as the check above could
             // not know a moment ago.
             Err(StoreError::Duplicate) => {

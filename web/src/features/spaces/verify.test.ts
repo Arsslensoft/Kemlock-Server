@@ -185,4 +185,26 @@ describe('who a key may be sealed to', () => {
     const { ctx } = await roster([root, admin, theo]);
     expect((await failure(ctx, theo)).compare?.user).toBe(ADMIN);
   });
+
+  it('verifies unchained-confirm signatures and isolates them from chain-era confirm signatures', async () => {
+    const { ctx, crypto, me } = await roster();
+    const fresh = await confirmedBy(ME, memberView(THEO, 'theo@example.co'), 'unchained-confirm');
+    await expect(verifiedRecipient({ ...ctx, members: [...ctx.members, fresh] }, fresh)).resolves.toBeDefined();
+
+    // Directly verifying under `unchained-confirm` rejects a chain-era `confirm` signature.
+    const chainEra = await confirmedBy(ME, memberView(THEO, 'theo@example.co'), 'confirm');
+    const conf = chainEra.confirmation;
+    if (!conf) throw new Error('fixture');
+    const okAsUnchained = await crypto.verifyConfirmation({
+      space: SPACE,
+      member: THEO,
+      memberKeyVersion: 1,
+      fingerprint: decodeB64(conf.fingerprint),
+      confirmerBundle: decodeB64(me.publicBundle),
+      statement: decodeB64(conf.statement),
+      signature: decodeB64(conf.signature),
+      context: 'unchained-confirm',
+    });
+    expect(okAsUnchained).toBe(false);
+  });
 });

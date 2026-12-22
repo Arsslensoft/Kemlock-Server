@@ -2,9 +2,10 @@
 
 use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
-use crate::owner_lock::begin_locked_at;
+use crate::owner_lock::{begin_locked, begin_locked_at};
 use crate::store::SqlStore;
-use crate::tables::{passkeys, webauthn_challenges};
+use crate::tables::sso::identities;
+use crate::tables::{passkeys, users, webauthn_challenges};
 use kemlock_app::passkeys::{ChallengeKind, ChallengeRepo, PasskeyRepo};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Passkey, PasskeyId, PrfWrap, UserId};
@@ -90,15 +91,51 @@ impl PasskeyRepo for SqlStore {
     }
 
     async fn delete_passkey(&self, user: UserId, id: PasskeyId) -> Result<(), StoreError> {
+        let txn = begin_locked(self, user).await?;
+        let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()? else {
+            return Err(StoreError::NotFound);
+        };
+        let exists = passkeys::Entity::find()
+            .filter(passkeys::Column::UserId.eq(user.0))
+            .filter(passkeys::Column::Id.eq(id.0))
+            .count(&txn)
+            .await
+            .store()?
+            > 0;
+        if !exists {
+            return Err(StoreError::NotFound);
+        }
+        let has_password = (account.opaque_record.is_some() || account.opaque2_record.is_some())
+            && !account.wrapped_root_key.is_empty();
+        if !has_password {
+            let passkey_count = passkeys::Entity::find()
+                .filter(passkeys::Column::UserId.eq(user.0))
+                .count(&txn)
+                .await
+                .store()?;
+            if passkey_count <= 1 {
+                let has_confirmed_sso = identities::Entity::find()
+                    .filter(identities::Column::UserId.eq(user.0))
+                    .filter(identities::Column::Confirmed.eq(true))
+                    .count(&txn)
+                    .await
+                    .store()?
+                    > 0;
+                if !has_confirmed_sso {
+                    return Err(StoreError::LastWayIn);
+                }
+            }
+        }
         let result = passkeys::Entity::delete_many()
             .filter(passkeys::Column::UserId.eq(user.0))
             .filter(passkeys::Column::Id.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         if result.rows_affected == 0 {
             return Err(StoreError::NotFound);
         }
+        txn.commit().await.store()?;
         Ok(())
     }
 

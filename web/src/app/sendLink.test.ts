@@ -96,9 +96,16 @@ describe('following the address', () => {
   });
 
   it('is forgotten when the vault locks or signs out', () => {
-    open(`/#/send/${ACCESS_ID}/${KEY}`);
-    expect(heldSendLink()?.link?.key).toBe(KEY);
-    forgetLoaded();
-    expect(heldSendLink()).toBeUndefined();
+    const changed = vi.fn();
+    const stop = subscribeSendLink(changed);
+    try {
+      open(`/#/send/${ACCESS_ID}/${KEY}`);
+      expect(heldSendLink()?.link?.key).toBe(KEY);
+      forgetLoaded();
+      expect(heldSendLink()).toBeUndefined();
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
   });
 });

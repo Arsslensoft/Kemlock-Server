@@ -30,11 +30,18 @@ export interface ProfileViewProps {
      * Saves what changed: `name` and `email` are given only when they differ, and `proof` is given
      * with a new address when a second step is on. True when it worked.
      */
-    saveIdentity: (input: { name?: string; email?: string; password: string; proof?: StepProof }) => Promise<boolean>;
+    saveIdentity: (input: {
+      name?: string;
+      email?: string;
+      password: string;
+      secretKey?: string;
+      proof?: StepProof;
+    }) => Promise<boolean>;
     cancelEmailChange: () => Promise<boolean>;
     changePassword: (input: {
       current: string;
       next: string;
+      secretKey?: string;
       signOutOthers: boolean;
       proof?: StepProof;
     }) => Promise<boolean>;
@@ -101,10 +108,11 @@ export function ProfileView(props: ProfileViewProps) {
 
 function IdentityCard({ profile, busy, identityNotice, identityError, identityKeyProof, actions }: ProfileViewProps) {
   const t = useT();
-  const ids = { name: useId(), email: useId(), password: useId() };
+  const ids = { name: useId(), email: useId(), password: useId(), secretKey: useId() };
   const [name, setName] = useState(profile.name ?? '');
   const [email, setEmail] = useState(profile.email);
   const [password, setPassword] = useState('');
+  const [secretKey, setSecretKey] = useState('');
   const [proof, setProof] = useState<StepProof>('');
 
   // What the server says is current replaces what was typed, once a save or a cancel went through.
@@ -112,6 +120,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
     setName(profile.name ?? '');
     setEmail(profile.email);
     setPassword('');
+    setSecretKey('');
     setProof('');
   }, [profile.name, profile.email, profile.pendingEmail]);
 
@@ -123,12 +132,15 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
   const nameChanged = !nameLocked && name.trim() !== (profile.name ?? '');
   const emailChanged = !emailLocked && !sameEmail(email, profile.email);
   const emailInvalid = emailChanged && !isEmail(email);
+  const usesSecretKey = (profile.secretKeyVersion ?? 0) >= 1;
+  const needsSecretKey = emailChanged && usesSecretKey;
   // A new address asks the second step's proof too, when the account has one on.
   const needsProof = emailChanged && profile.twoStep;
   const ready =
     (nameChanged || emailChanged) &&
     !emailInvalid &&
     (!emailChanged || password !== '') &&
+    (!needsSecretKey || secretKey.trim() !== '') &&
     (!needsProof || !proofBlank(proof)) &&
     !busy;
   const lockedNote: MessageId | undefined = profile.sso
@@ -145,6 +157,7 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
     await actions.saveIdentity({
       ...(nameChanged ? { name: name.trim() } : {}),
       ...(emailChanged ? { email: email.trim() } : {}),
+      ...(needsSecretKey ? { secretKey } : {}),
       ...(needsProof ? { proof: proofValue(proof) } : {}),
       password,
     });
@@ -214,6 +227,24 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
             </span>
           </div>
         ) : null}
+        {needsSecretKey ? (
+          <div className="field">
+            <label htmlFor={ids.secretKey}>{t('password.secretKeyLabel')}</label>
+            <input
+              id={ids.secretKey}
+              type="text"
+              className="mono"
+              autoComplete="off"
+              spellCheck={false}
+              value={secretKey}
+              onChange={(event) => setSecretKey(event.target.value)}
+              aria-describedby={`${ids.secretKey}-hint`}
+            />
+            <span className="hint" id={`${ids.secretKey}-hint`}>
+              {t('password.secretKeyHint')}
+            </span>
+          </div>
+        ) : null}
         {needsProof ? (
           <SecondStepProof
             value={proof}
@@ -264,25 +295,35 @@ function IdentityCard({ profile, busy, identityNotice, identityError, identityKe
 
 function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKeyProof, actions }: ProfileViewProps) {
   const t = useT();
-  const ids = { current: useId(), next: useId(), again: useId(), out: useId() };
+  const ids = { current: useId(), secretKey: useId(), next: useId(), again: useId(), out: useId() };
   const [current, setCurrent] = useState('');
+  const [secretKey, setSecretKey] = useState('');
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
   const [signOutOthers, setSignOutOthers] = useState(true);
   const [attempted, setAttempted] = useState(false);
   const [proof, setProof] = useState<StepProof>('');
+  const usesSecretKey = (profile.secretKeyVersion ?? 0) >= 1;
 
   const problem = passwordProblem(current, next, again);
   const shown = attempted ? problem : undefined;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || current === '' || (profile.twoStep && proofBlank(proof))) return;
+    if (
+      busy ||
+      current === '' ||
+      (usesSecretKey && secretKey.trim() === '') ||
+      (profile.twoStep && proofBlank(proof))
+    ) {
+      return;
+    }
     setAttempted(true);
     if (problem) return;
     const done = await actions.changePassword({
       current,
       next,
+      ...(usesSecretKey ? { secretKey } : {}),
       signOutOthers,
       ...(profile.twoStep ? { proof: proofValue(proof) } : {}),
     });
@@ -290,6 +331,7 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
     setProof('');
     if (done) {
       setCurrent('');
+      setSecretKey('');
       setNext('');
       setAgain('');
       setAttempted(false);
@@ -317,6 +359,24 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
               onChange={(event) => setCurrent(event.target.value)}
             />
           </div>
+          {usesSecretKey ? (
+            <div className="field">
+              <label htmlFor={ids.secretKey}>{t('password.secretKeyLabel')}</label>
+              <input
+                id={ids.secretKey}
+                type="text"
+                className="mono"
+                autoComplete="off"
+                spellCheck={false}
+                value={secretKey}
+                onChange={(event) => setSecretKey(event.target.value)}
+                aria-describedby={`${ids.secretKey}-hint`}
+              />
+              <span className="hint" id={`${ids.secretKey}-hint`}>
+                {t('password.secretKeyHint')}
+              </span>
+            </div>
+          ) : null}
           <div className="profile-grid">
             <div className="field">
               <label htmlFor={ids.next}>{t('profile.pw.new')}</label>
@@ -395,7 +455,12 @@ function PasswordCard({ profile, busy, passwordNotice, passwordError, passwordKe
             <Button
               type="submit"
               variant="primary"
-              isDisabled={busy || current === '' || (profile.twoStep && proofBlank(proof))}
+              isDisabled={
+                busy ||
+                current === '' ||
+                (usesSecretKey && secretKey.trim() === '') ||
+                (profile.twoStep && proofBlank(proof))
+              }
             >
               {t('profile.pw.submit')}
             </Button>

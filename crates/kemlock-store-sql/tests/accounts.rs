@@ -11,7 +11,7 @@ use common::{device, external, file, file_url, memory, unique_email, user};
 use kemlock_app::FirstAdminRepo;
 use kemlock_app::ports::{
     DeviceRepo, Event, EventLog, RefreshToken, ServerInfo, StoreError, TokenRepo, TwoFactor,
-    TwoFactorMethod, TwoFactorRepo, UserRepo,
+    TwoFactorMethod, TwoFactorRepo, TwoFactorWrite, UserRepo,
 };
 use kemlock_app::second_step_guard::{Reservation, SecondStepGuard};
 use kemlock_domain::{DeviceId, DeviceKind, Role, UserId};
@@ -463,6 +463,88 @@ async fn two_factor(store: &SqlStore) {
     );
 }
 
+async fn two_factor_update_method_locks_the_account(store: &SqlStore) {
+    let owner = user(&unique_email("2fa-lock"));
+    UserRepo::insert(store, &owner).await.expect("insert user");
+    let created_at = datetime!(2026-01-03 03:04:05 UTC);
+
+    // Put a new row via `update_method`.
+    let inserted =
+        TwoFactorRepo::update_method(store, owner.id, TwoFactorMethod::WebAuthn, |current| {
+            assert!(current.is_none());
+            Ok::<_, StoreError>((
+                TwoFactorWrite::Put(TwoFactor {
+                    user: owner.id,
+                    method: TwoFactorMethod::WebAuthn,
+                    sealed_secret: vec![1, 2, 3],
+                    enabled: true,
+                    created_at,
+                }),
+                "created",
+            ))
+        })
+        .await
+        .expect("put");
+    assert_eq!(inserted, "created");
+
+    // `Keep` leaves the row untouched; an error rolls back without writing.
+    TwoFactorRepo::update_method(store, owner.id, TwoFactorMethod::WebAuthn, |current| {
+        assert_eq!(
+            current.as_ref().map(|r| r.sealed_secret.as_slice()),
+            Some([1, 2, 3].as_slice())
+        );
+        Ok::<_, StoreError>((TwoFactorWrite::Keep, ()))
+    })
+    .await
+    .expect("keep");
+    let failed: Result<(), StoreError> =
+        TwoFactorRepo::update_method(store, owner.id, TwoFactorMethod::WebAuthn, |_| {
+            Err(StoreError::Duplicate)
+        })
+        .await;
+    assert_eq!(failed, Err(StoreError::Duplicate));
+
+    // A writer blocks behind the account's row lock (`begin_locked`) until it commits.
+    let hold = kemlock_store_sql::AccountHold::take(store, owner.id, 2)
+        .await
+        .expect("account lock");
+    let writer = {
+        let store = store.clone();
+        let owner_id = owner.id;
+        tokio::spawn(async move {
+            TwoFactorRepo::update_method(&store, owner_id, TwoFactorMethod::WebAuthn, |current| {
+                let mut row = current.expect("the row exists");
+                row.sealed_secret = vec![4, 5, 6];
+                Ok::<_, StoreError>((TwoFactorWrite::Put(row), ()))
+            })
+            .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        !writer.is_finished(),
+        "update_method must wait for the lock"
+    );
+    hold.commit().await.expect("commit");
+    writer.await.expect("task").expect("update");
+    let rows = TwoFactorRepo::list(store, owner.id).await.expect("list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sealed_secret, vec![4, 5, 6]);
+
+    // `Remove` deletes the row.
+    TwoFactorRepo::update_method(store, owner.id, TwoFactorMethod::WebAuthn, |_| {
+        Ok::<_, StoreError>((TwoFactorWrite::Remove, ()))
+    })
+    .await
+    .expect("remove");
+    assert!(
+        TwoFactorRepo::list(store, owner.id)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+}
+
 async fn second_step_attempts_are_reserved_atomically_and_kept(store: &SqlStore) {
     let owner = user(&unique_email("2fa-attempts"));
     UserRepo::insert(store, &owner).await.expect("insert user");
@@ -703,6 +785,7 @@ async fn run_all(store: &SqlStore) {
     devices(store).await;
     tokens(store).await;
     two_factor(store).await;
+    two_factor_update_method_locks_the_account(store).await;
     second_step_attempts_are_reserved_atomically_and_kept(store).await;
     step_up_attempts_are_counted_apart_from_the_sign_in_second_step(store).await;
     events(store).await;

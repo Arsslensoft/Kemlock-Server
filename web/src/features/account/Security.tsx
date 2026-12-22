@@ -24,7 +24,7 @@ import { useRun } from './useRun';
 import { useSecondSteps } from './useSecondSteps';
 import { useSignedWrites } from './useSignedWrites';
 import { SecurityView, type TotpState } from './SecurityView';
-import { ProofMailProvider } from './proofMail';
+import { ProofMailProvider, ProofSecretKeyProvider } from './proofMail';
 import { useCanMail, useWireProof } from './useWireProof';
 
 const emergencyApi = createEmergencyApi(api);
@@ -55,7 +55,7 @@ export default function Security() {
     staleTime: 60_000,
     enabled: email !== '',
   });
-  const hasPassword = profile.data?.hasPassword ?? true;
+  const hasPassword = profile.data?.hasPassword;
   const passkeyRun = useRun();
   // The passkey made for the proof being asked for, so a wrong code is retried without the
   // authenticator being touched again.
@@ -75,31 +75,40 @@ export default function Security() {
   // to prove with (no password, no second step, no key or passkey) is let through.
   const proofNeeded =
     secondStepOn ||
-    hasPassword ||
+    hasPassword !== false ||
     (passkeys.data?.length ?? 0) > 0 ||
     (secondSteps.props.securityKeys?.length ?? 0) > 0;
-  const passwordProof = !secondStepOn && hasPassword;
+  const passwordProof = !secondStepOn && hasPassword === true;
   // No password and no second step: a passkey or key is all there is, and its answer is the proof.
-  const keyOnly = !secondStepOn && !hasPassword;
+  const keyOnly = !secondStepOn && hasPassword === false;
   // Nothing to prove it with at all: no password, no second step, no passkey or key. The server then
   // adds a first passkey on a fresh session and no second step, so those wait, with a hint.
   const passkeyFirst =
     !secondStepOn &&
-    !hasPassword &&
+    hasPassword === false &&
     passkeys.data !== undefined &&
     passkeys.data.length === 0 &&
     secondSteps.props.securityKeys !== undefined &&
     secondSteps.props.securityKeys.length === 0;
-  const recoveryKit = useRecoveryKit(secondStepOn);
-  // Until the list is read, whether a second step is on is not known, which is not "none": what asks
-  // a fresh proof beside the password (rotating keys, signed writes, deleting the account) waits.
-  const stepsKnown = methods !== undefined;
+  const recoveryKit = useRecoveryKit(secondStepOn, hasPassword);
+  // Wait until the second steps, profile (hasPassword) and passkeys are all loaded before
+  // choosing a proof method or enabling actions that depend on them.
+  const stepsKnown =
+    methods !== undefined && profile.data !== undefined && passkeys.data !== undefined;
   const hasSecondStep = (methods?.length ?? 0) > 0;
-  const rotation = useRotateKeys(email, hasSecondStep);
-  const signedWrites = useSignedWrites(email, hasSecondStep);
+  const accountEmail = profile.data?.email ?? state.email ?? '';
+  const usesSecretKey = (profile.data?.secretKeyVersion ?? 0) >= 1;
+  const rotation = useRotateKeys(accountEmail, hasSecondStep, usesSecretKey);
+  const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey);
   const navigate = useNavigate();
-  const deleteAccount = useDeleteAccount(email, hasSecondStep, () => void navigate({ to: '/sign-in' }));
-  const loadFailed = twoStepList.isError || secondSteps.loadFailed;
+  const deleteAccount = useDeleteAccount(
+    accountEmail,
+    hasSecondStep,
+    () => void navigate({ to: '/sign-in' }),
+    usesSecretKey,
+  );
+  const loadFailed =
+    twoStepList.isError || secondSteps.loadFailed || profile.isError || passkeys.isError;
   const [confirming, setConfirming] = useState<EmergencyConfirmState | null>(null);
   const [released, setReleased] = useState<{ grantor: string; kind: 'view' | 'takeover' } | null>(null);
 
@@ -136,8 +145,9 @@ export default function Security() {
 
   return (
     <ProofMailProvider value={canMail}>
-      <SecurityView
-        email={email}
+      <ProofSecretKeyProvider value={usesSecretKey}>
+        <SecurityView
+        email={accountEmail}
         host={hostOf(config.data?.domain)}
         methods={methods}
         totp={totp}
@@ -149,13 +159,16 @@ export default function Security() {
           recoveryKit.props.busy ||
           rotation.props.busy ||
           deleteAccount.props.busy ||
-          signedWrites.props.busy
+          signedWrites.props.busy ||
+          !stepsKnown
         }
         loadFailed={
           loadFailed
             ? {
                 retry: () => {
                   if (twoStepList.isError) void twoStepList.refetch();
+                  if (profile.isError) void profile.refetch();
+                  if (passkeys.isError) void passkeys.refetch();
                   secondSteps.retry();
                 },
               }
@@ -178,11 +191,11 @@ export default function Security() {
         secondSteps={{
           ...secondSteps.props,
           proofNeeded,
-          hasPassword,
+          hasPassword: hasPassword === true,
           passkeyFirst,
           busy: secondSteps.props.busy || !stepsKnown,
         }}
-        recoveryKit={recoveryKit.props}
+        recoveryKit={{ ...recoveryKit.props, busy: recoveryKit.props.busy || !stepsKnown }}
         rotateKeys={{ ...rotation.props, busy: rotation.props.busy || !stepsKnown }}
         signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
         deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown }}
@@ -298,6 +311,7 @@ export default function Security() {
           },
         }}
       />
+      </ProofSecretKeyProvider>
     </ProofMailProvider>
   );
 }

@@ -14,6 +14,8 @@ import {
   type ReadOnlyNote,
   WrongAccount,
   clearOpenedUnsigned,
+  isOpenedUnsigned,
+  markOpenedKey,
   openKeyBox,
   openedReadOnlyReason,
   openUnchainedKeys,
@@ -33,7 +35,7 @@ import {
   memberView,
   spaceView,
 } from './fixtures';
-import { openSpaceKeys } from './keys';
+import { loadWritableCollections, openSpaceKeys } from './keys';
 import type { SpaceDeps } from './model';
 
 const BOX = utf8('collection-box');
@@ -612,5 +614,65 @@ describe('a box sealed under a key version its sealer has since replaced', () =>
     crypto.calls.length = 0;
     await openKeyBox(ctx, box);
     expect(crypto.calls).toContain(kind(''));
+  });
+});
+
+describe('openedReadOnlyReason', () => {
+  it('reports an unsigned collection key ahead of a signed-but-read-only space key', () => {
+    clearOpenedUnsigned();
+    markOpenedKey(SPACE, 'space', 'untrusted');
+    markOpenedKey(SPACE, `collection:${FINANCE}`, 'unsigned');
+    markOpenedKey(SPACE, `collection:${INFRA}`, 'former');
+
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('unsigned');
+    expect(isOpenedUnsigned(SPACE, FINANCE)).toBe(true);
+    // When the collection key is not unsigned, the space key's reason still leads.
+    expect(openedReadOnlyReason(SPACE, INFRA)).toBe('untrusted');
+    expect(isOpenedUnsigned(SPACE, INFRA)).toBe(false);
+
+    markOpenedKey(SPACE, 'space', 'former');
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('unsigned');
+    expect(isOpenedUnsigned(SPACE, FINANCE)).toBe(true);
+    clearOpenedUnsigned();
+  });
+});
+
+describe('unchained confirmation replay and unpinned sealer restriction', () => {
+  it('opens a box sealed by an unpinned member with only a replayed chain-era confirm statement read-only and blocks writes', async () => {
+    const { deps, api, crypto, lee } = await setup({ role: 'admin', pinned: false });
+    clearOpenedUnsigned();
+    // Lee has only a legacy/chain-era `"confirm"` statement and is not locally pinned.
+    expect(lee.confirmation).not.toBeNull();
+    const spaceBox = signedBy(lee, 'space', 1);
+    const colBox = signedBy(lee, finance, 1);
+    api.list.mockResolvedValue([
+      {
+        space: spaceView().space,
+        member: member(ME, { role: 'owner', sealedSpaceKey: spaceBox.sealed, sealedBy: spaceBox.sealedBy }),
+      },
+    ]);
+    api.get.mockResolvedValue(
+      spaceView({
+        me: member(ME, { role: 'owner', sealedSpaceKey: spaceBox.sealed, sealedBy: spaceBox.sealedBy }),
+        collectionKeys: [{ collection: FINANCE, keyVersion: 1, ...colBox }],
+      }),
+    );
+
+    // Neither the space nor collection is offered for item writes: both opened read-only (`unsigned`).
+    expect(await loadWritableCollections(deps)).toEqual([]);
+    expect(crypto.calls).toContain(`openSpace:${SPACE}:unsigned`);
+    expect(crypto.calls).toContain(`openCollection:${FINANCE}:unsigned`);
+    expect(crypto.calls).not.toContain(`openSpace:${SPACE}`);
+    expect(crypto.calls).not.toContain(`openCollection:${FINANCE}`);
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('untrusted');
+
+    // Once Lee is explicitly pinned in this browser, the same boxes open writable.
+    await deps.pins?.save(ME, LEE, await fingerprintTextOf(lee));
+    crypto.calls.length = 0;
+    const writable = await loadWritableCollections(deps);
+    expect(writable.map((entry) => entry.collectionId)).toEqual([FINANCE]);
+    expect(crypto.calls).toContain(`openSpace:${SPACE}`);
+    expect(crypto.calls).toContain(`openCollection:${FINANCE}`);
+    clearOpenedUnsigned();
   });
 });

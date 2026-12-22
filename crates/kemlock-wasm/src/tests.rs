@@ -867,6 +867,20 @@ fn keys_opened_from_an_unsigned_box_are_read_only() {
             .seal_space_item(&space, &collection, &[0x75; 16], "login", 1, b"{}")
             .is_err()
     );
+    // Even if the collection key is opened writable while the space key remains read-only,
+    // item writes are still refused until the space key is trusted too.
+    member
+        .open_collection(&space, &collection, 1, &for_collection.sealed)
+        .expect("open the signed collection key");
+    assert!(
+        member
+            .seal_space_item(&space, &collection, &[0x75; 16], "login", 1, b"{}")
+            .is_err(),
+        "the space key is still read-only"
+    );
+    member
+        .open_collection_unsigned(&space, &collection, 1, &for_collection.sealed)
+        .expect("re-open collection key read-only");
     assert!(member.new_collection(&space, &[0x76; 16], "Other").is_err());
     assert!(
         member
@@ -1096,6 +1110,70 @@ fn the_confirmation_statement_and_signature_match_the_vectors() {
             Err(Error::Invalid)
         );
     }
+}
+
+#[wasm_bindgen_test]
+fn unchained_confirmation_context_cannot_be_forged_from_chain_confirm() {
+    let confirmer = [0x91u8; 16];
+    let (session, bundle) = open_account(confirmer);
+    let bundle_bytes = bundle.to_bytes();
+    let facts = sharing::Facts::new([0x92; 16], [0x93; 16], 1, &[0x94; 64]).expect("facts");
+    let statement = session.confirmation_statement(&facts).expect("statement");
+
+    // A chain-era `"confirm"` signature verifies under `"confirm"` only, never `"unchained-confirm"`.
+    let chain_sig = session
+        .sign_statement(&statement, sharing::CONFIRM_CONTEXT)
+        .expect("sign confirm");
+    assert!(sharing::verify_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &chain_sig
+    ));
+    assert!(!sharing::verify_unchained_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &chain_sig
+    ));
+    assert!(!sharing::verify_confirmation_with_context(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &chain_sig,
+        sharing::UNCHAINED_CONFIRM_CONTEXT
+    ));
+
+    // An `"unchained-confirm"` signature verifies under `"unchained-confirm"` only, never `"confirm"`.
+    let unchained_sig = session
+        .sign_statement(&statement, sharing::UNCHAINED_CONFIRM_CONTEXT)
+        .expect("sign unchained-confirm");
+    assert!(sharing::verify_unchained_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig
+    ));
+    assert!(sharing::verify_confirmation_with_context(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig,
+        sharing::UNCHAINED_CONFIRM_CONTEXT
+    ));
+    assert!(!sharing::verify_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig
+    ));
+    assert!(!sharing::verify_confirmation_with_context(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig,
+        "bundle"
+    ));
 }
 
 #[wasm_bindgen_test]
@@ -2114,7 +2192,7 @@ fn vector_chain(name: &str) -> ([u8; 16], Vec<chain::WireIn>) {
 
 fn verdict_json(session: &mut Session, space: &[u8; 16], records: &[chain::WireIn]) -> Value {
     let verdict = session
-        .verify_space_chain(space, records, None)
+        .verify_space_chain_known(space, records, None, false)
         .expect("a verdict");
     serde_json::to_value(&verdict).expect("json")
 }
@@ -2235,7 +2313,7 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let (mut again, _) = open_account([0xD5; 16]);
     let known: chain::AnchorIn = serde_json::from_value(anchor.clone()).expect("anchor");
     let verdict = again
-        .verify_space_chain(&space, &records, Some(&known))
+        .verify_space_chain_known(&space, &records, Some(&known), false)
         .expect("verdict");
     let view = serde_json::to_value(&verdict).expect("json");
     assert_eq!(view["ok"], true);
@@ -2247,7 +2325,7 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let forked: chain::AnchorIn = serde_json::from_value(forked).expect("anchor");
     let (mut third, _) = open_account([0xD6; 16]);
     let verdict = third
-        .verify_space_chain(&space, &records, Some(&forked))
+        .verify_space_chain_known(&space, &records, Some(&forked), false)
         .expect("verdict");
     let view = serde_json::to_value(&verdict).expect("json");
     assert_eq!(view["ok"], false);
@@ -2260,10 +2338,36 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let (mut fourth, _) = open_account([0xD7; 16]);
     assert_eq!(
         fourth
-            .verify_space_chain(&space, &records, Some(&junk))
+            .verify_space_chain_known(&space, &records, Some(&junk), false)
             .map(|_| ()),
         Err(Error::Invalid)
     );
+}
+
+#[wasm_bindgen_test]
+fn a_known_chained_space_refuses_an_empty_chain_and_stays_closed() {
+    let space = [0xD8u8; 16];
+    let (mut session, _) = open_account([0xD9; 16]);
+    // A fresh session with no local anchor but told the space is known to be chained refuses an
+    // empty chain as rolled back and closes the space to unchained key operations.
+    let verdict = session
+        .verify_space_chain_known(&space, &[], None, true)
+        .expect("verdict");
+    let view = serde_json::to_value(&verdict).expect("json");
+    assert_eq!(view["ok"], false);
+    assert_eq!(view["reason"], "rolled back");
+    assert_eq!(
+        session.open_space(&space, 1, &[0; 1661]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        session.new_space(&space, &[1; 16], "a", "b").map(|_| ()),
+        Err(Error::Invalid)
+    );
+    // A subsequent empty-chain check without the flag still refuses because the space is marked refused.
+    let again = verdict_json(&mut session, &space, &[]);
+    assert_eq!(again["ok"], false);
+    assert_eq!(again["reason"], "rolled back");
 }
 
 #[wasm_bindgen_test]
@@ -3638,32 +3742,140 @@ fn a_rotation_wraps_the_new_root_key_and_the_old_wraps_stay_old() {
 }
 
 #[wasm_bindgen_test]
-fn a_rotation_seals_the_new_root_key_only_under_its_two_contexts() {
+fn a_rotation_wraps_the_new_root_key_under_2skd_v2() {
+    let account = [0xAA; 16];
+    let (mut session, _) = open_account(account);
+    let started = session.rotation_start().expect("start");
+
+    let (sk_handle, sk_text) = session.secret_key_generate().expect("secret key");
+    let master = session.insert_master([3; 32]).expect("master handle");
+    let export = session.insert_export([4; 64]).expect("export handle");
+    let wrapped = session
+        .rotation_wrap_password_v2(master, sk_handle, export)
+        .expect("v2 password wrap");
+    // Password and export handles are consumed; the Secret Key handle stays until released.
+    assert!(session.master_bytes(master).is_err());
+    assert!(session.export_bytes(export).is_err());
+    assert!(session.secret_key(sk_handle).is_ok());
+
+    session.rotation_commit().expect("commit");
+    let expected_root = session.export_root().expect("root");
+
+    // Opens under v2 at the new key version, and fails at the old key version or under v1.
+    let mut verifier = Session::new();
+    let v_pw = verifier.insert_master([3; 32]).expect("pw");
+    let v_sk = verifier.secret_key_import(&sk_text).expect("sk");
+    let v_exp = verifier.insert_export([4; 64]).expect("exp");
+    verifier
+        .unlock_v2(
+            &account,
+            &wrapped,
+            v_pw,
+            v_sk,
+            v_exp,
+            started.key_version,
+            None,
+        )
+        .expect("unlock_v2 at new key version");
+    assert_eq!(
+        &verifier.export_root().expect("opened root")[..],
+        &expected_root[..]
+    );
+    assert!(
+        password_wrap::open(&[3; 32], &[4; 64], &wrapped, &account, started.key_version).is_err()
+    );
+}
+
+#[wasm_bindgen_test]
+fn a_rotation_seals_the_new_root_key_only_under_account_recovery_and_verifies_emergency_bundles() {
     let account = [0xA9; 16];
-    let (mut session, bundle) = open_account(account);
+    let (mut session, own_bundle, own_signature) = open_account_signed(account);
+    let (grantee_session, grantee_bundle, grantee_signature) = open_account_signed([0x55; 16]);
     session.rotation_start().expect("start");
     let contact = [0x55; 16];
-    for context in ["device-approval", "space-key", "something-else"] {
+    // `rotation_seal_root_key` refuses `emergency-access` and any unknown context.
+    for context in [
+        "emergency-access",
+        "device-approval",
+        "space-key",
+        "something-else",
+    ] {
         assert!(
             session
-                .rotation_seal_root_key(bundle.kx1_public.as_bytes(), context, &contact)
+                .rotation_seal_root_key(grantee_bundle.kx1_public.as_bytes(), context, &contact)
                 .is_err(),
             "{context}"
         );
     }
+    // `account-recovery` requires a 40-byte AAD naming this account at bytes 16..32.
+    let mut recovery_aad = [0u8; 40];
+    recovery_aad[..16].copy_from_slice(&[0x11; 16]);
+    recovery_aad[16..32].copy_from_slice(&account);
+    recovery_aad[32..].copy_from_slice(&7u64.to_be_bytes());
+    let recovery_box = session
+        .rotation_seal_root_key(
+            grantee_bundle.kx1_public.as_bytes(),
+            "account-recovery",
+            &recovery_aad,
+        )
+        .expect("account-recovery box");
+    let mut wrong_aad = recovery_aad;
+    wrong_aad[16..32].copy_from_slice(&contact);
     assert!(
         session
-            .rotation_seal_root_key(bundle.kx1_public.as_bytes(), "emergency-access", &[0; 15])
+            .rotation_seal_root_key(
+                grantee_bundle.kx1_public.as_bytes(),
+                "account-recovery",
+                &wrong_aad,
+            )
             .is_err()
     );
+
+    // `rotation_seal_emergency_key` verifies self-signature, grantee match, and grantee != account.
+    let grantee_bytes = grantee_bundle.to_bytes();
+    let mut bad_sig = grantee_signature.clone();
+    bad_sig[0] ^= 0xff;
+    assert!(
+        session
+            .rotation_seal_emergency_key(&grantee_bytes, &bad_sig, &contact)
+            .is_err()
+    );
+    // Wrong grantee id for the bundle.
+    assert!(
+        session
+            .rotation_seal_emergency_key(&grantee_bytes, &grantee_signature, &[0x66; 16])
+            .is_err()
+    );
+    // Sealing to one's own account is refused.
+    assert!(
+        session
+            .rotation_seal_emergency_key(&own_bundle.to_bytes(), &own_signature, &account)
+            .is_err()
+    );
+    // Short grantee id is refused.
+    assert!(
+        session
+            .rotation_seal_emergency_key(&grantee_bytes, &grantee_signature, &[0; 15])
+            .is_err()
+    );
+    // Valid contact bundle and self-signature succeeds, and the grantee can open the new root key.
     let boxed = session
-        .rotation_seal_root_key(bundle.kx1_public.as_bytes(), "emergency-access", &account)
-        .expect("a box to the account's own key, aad its own id");
-    session.rotation_commit().expect("commit");
-    let unlocked = session.unlocked().expect("unlocked");
-    let (kx_private, _) = unlocked.private.as_ref().expect("private keys");
-    // Sealed to the old key: the new private key doesn't open it.
-    assert!(sealed_box::open(kx_private, "emergency-access", &account, &boxed).is_err());
+        .rotation_seal_emergency_key(&grantee_bytes, &grantee_signature, &contact)
+        .expect("verified emergency contact box");
+    let new_root = session.rotation_export_root().expect("export new root");
+    let (grantee_kx, _) = grantee_session
+        .unlocked()
+        .expect("grantee unlocked")
+        .private
+        .as_ref()
+        .expect("grantee private keys");
+    let opened = sealed_box::open(grantee_kx, "emergency-access", &contact, &boxed)
+        .expect("grantee opens emergency box");
+    assert_eq!(opened.as_slice(), new_root.as_slice());
+    let opened_recovery =
+        sealed_box::open(grantee_kx, "account-recovery", &recovery_aad, &recovery_box)
+            .expect("recovery opens box");
+    assert_eq!(opened_recovery.as_slice(), new_root.as_slice());
 }
 
 #[wasm_bindgen_test]

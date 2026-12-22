@@ -209,9 +209,9 @@ pub trait SendSync: Send + Sync {
         ready(Ok(None))
     }
 
-    /// Keeps a Send a peer holds: adds the row, marking it as copied from `from`, or takes the
-    /// peer's newer revision and larger view count into the row held. Never changes the owner, the
-    /// key or the file of a row.
+    /// Keeps a Send a peer holds: adds the row (only when `from` is the vault's federated home),
+    /// marking it as copied from `from`, or takes the peer's newer revision and larger view count
+    /// into the row held. Never changes the owner, the key or the file of a row.
     fn apply_replicated_send(
         &self,
         _from: ServerId,
@@ -227,6 +227,11 @@ pub trait SendSync: Send + Sync {
         _from: ServerId,
     ) -> impl Future<Output = R<Vec<SendId>>> + Send {
         ready(Ok(Vec::new()))
+    }
+
+    /// Whether the Send was copied from a peer, and not made here.
+    fn is_replicated_send(&self, _id: SendId) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
     }
 
     /// Deletes a Send that was copied from a peer, returning its file's blob if it had one. The
@@ -290,20 +295,23 @@ impl<S: FedStore> Replica<S> {
         })
     }
 
-    /// Copies the Sends of the personal vault `vault` that `peer` holds: a row for each, and the
-    /// file of a file Send when it is small enough and isn't here yet. When `peer` is the vault's
-    /// home, the copies it no longer holds are deleted. Returns what it did; a Send whose file
-    /// can't be had is left for the next visit and counted in `skipped`.
+    /// Copies the Sends of the personal vault `vault` that `peer` holds: a new row (and its file,
+    /// when small enough) is taken only when `peer` is the vault's current home; any other server
+    /// in the set may only update rows already held here (higher view counts, or revisions of
+    /// copies that came from it). When `peer` is the vault's home, the copies it no longer holds
+    /// are deleted. Returns what it did; a Send whose file can't be had or that a non-home server
+    /// tries to introduce is counted in `skipped`.
     pub async fn sync_sends<C: Channel>(
         &self,
         channel: &mut C,
         peer: ServerId,
         vault: Owner,
     ) -> Result<SendReport> {
-        self.authorize(peer, vault).await?;
+        let settings = self.authorize(peer, vault).await?;
         let Owner::User(owner) = vault else {
             return Ok(SendReport::default());
         };
+        let from_home = settings.home == peer;
         let mut report = SendReport::default();
         let mut seen: HashSet<SendId> = HashSet::new();
         // What this peer's copies already are here, to hold the vault to its share of rows.
@@ -346,6 +354,19 @@ impl<S: FedStore> Replica<S> {
                 if entry.owner != owner {
                     return Err(FedError::Malformed("a Send names another owner"));
                 }
+                // Only the vault's home may introduce a new Send for its account: another replica
+                // in the set may only bring higher view counts (or revisions of copies it
+                // previously provided as home), never create a Send in the account's name.
+                let have_row = self.store.send_row(entry.id).await?.is_some();
+                if !have_row && !from_home {
+                    tracing::info!(
+                        %peer,
+                        send = %entry.id,
+                        "a new Send from a server that is not the vault's home was refused"
+                    );
+                    report.skipped += 1;
+                    continue;
+                }
                 // A peer can't fill the disk with Sends: past the share a vault may hold from one
                 // peer, only the copies already here are kept up to date.
                 if !known.contains(&entry.id)
@@ -356,7 +377,8 @@ impl<S: FedStore> Replica<S> {
                 }
                 // Whether its file could be had has no bearing on deleting what the peer dropped:
                 // `seen` is the peer's whole list.
-                self.take_send(channel, peer, entry, &mut report).await?;
+                self.take_send(channel, peer, entry, have_row, &mut report)
+                    .await?;
             }
             if !more {
                 listed = true;
@@ -392,6 +414,7 @@ impl<S: FedStore> Replica<S> {
         channel: &mut C,
         peer: ServerId,
         entry: &SendRecord,
+        have_row: bool,
         report: &mut SendReport,
     ) -> Result<bool> {
         if let Some(file) = entry.file {
@@ -411,7 +434,6 @@ impl<S: FedStore> Replica<S> {
                 report.skipped += 1;
                 return Ok(false);
             }
-            let have_row = self.store.send_row(entry.id).await?.is_some();
             let present = match &self.files {
                 Some(files) => files
                     .has(file.blob)
@@ -1167,5 +1189,171 @@ mod tests {
             c.store.send(file.id).is_none(),
             "no row for a file it can't hold"
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_vault_home_may_introduce_new_sends_including_after_promotion() {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &Suite::IMPLEMENTED);
+        let (a_files, b_files, c_files) = (
+            Arc::new(Files::default()),
+            Arc::new(Files::default()),
+            Arc::new(Files::default()),
+        );
+        let a = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()))
+            .with_blob_files(a_files.clone());
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()))
+            .with_blob_files(b_files.clone());
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()))
+            .with_blob_files(c_files.clone());
+        for (server, peers) in [
+            (&a, [&ib.descriptor, &ic.descriptor]),
+            (&b, [&ia.descriptor, &ic.descriptor]),
+            (&c, [&ia.descriptor, &ib.descriptor]),
+        ] {
+            for desc in peers {
+                server.pin_peer(desc, NOW).await.expect("pin");
+            }
+        }
+        let user = UserId::random();
+        let vault = Owner::User(user);
+        a.federate(vault, vec![ib.server, ic.server])
+            .await
+            .expect("federate");
+        for replica in [&b, &c] {
+            replica
+                .accept_vault(vault, ia.server, vec![ib.server, ic.server])
+                .await
+                .expect("accept");
+        }
+
+        let make_note = |hide_email: bool| {
+            let mut s = sample(None);
+            s.owner = user;
+            s.hide_email = hide_email;
+            s
+        };
+        let make_file = |files: &Files, len: usize| {
+            let mut s = sample(Some(SendFile {
+                blob: BlobId::random(),
+                size: len as u64,
+                format: SendFileFormat::Kma1,
+                ready: true,
+            }));
+            s.owner = user;
+            s.hide_email = false;
+            files.put(s.file.expect("file").blob, vec![5; len]);
+            s
+        };
+
+        // Home A creates a note and a file Send: replica B takes both.
+        let home_note = make_note(false);
+        let home_file = make_file(&a_files, 400);
+        a.store.put_send(home_note.clone());
+        a.store.put_send(home_file.clone());
+        let mut b_from_a = Direct {
+            remote: &a,
+            caller: ib.server,
+        };
+        let report = b
+            .sync_sends(&mut b_from_a, ia.server, vault)
+            .await
+            .expect("sync from home");
+        assert_eq!((report.rows, report.fetched, report.skipped), (2, 1, 0));
+        assert_eq!(b.store.send(home_note.id), Some(home_note.clone()));
+        assert_eq!(b.store.send(home_file.id), Some(home_file.clone()));
+
+        // C (a non-home replica) also holds A's note with a higher view count, and tries to
+        // inject a brand-new note (with hide_email: false) and a brand-new file Send.
+        let mut c_from_a = Direct {
+            remote: &a,
+            caller: ic.server,
+        };
+        c.sync_sends(&mut c_from_a, ia.server, vault)
+            .await
+            .expect("c syncs from home");
+        let mut viewed = c.store.send(home_note.id).expect("copied");
+        viewed.access_count += 3;
+        c.store.put_send(viewed);
+        let rogue_note = make_note(false);
+        let rogue_file = make_file(&c_files, 500);
+        let rogue_blob = rogue_file.file.expect("file").blob;
+        c.store.put_send(rogue_note.clone());
+        c.store.put_send(rogue_file.clone());
+
+        // B syncing from C takes the higher view count on the existing Send, but refuses both
+        // new Sends and fetches neither file.
+        let mut b_from_c = Direct {
+            remote: &c,
+            caller: ib.server,
+        };
+        let report = b
+            .sync_sends(&mut b_from_c, ic.server, vault)
+            .await
+            .expect("sync from non-home replica");
+        assert_eq!(
+            (report.rows, report.updated, report.fetched, report.skipped),
+            (0, 1, 0, 2)
+        );
+        assert!(b.store.send(rogue_note.id).is_none());
+        assert!(b.store.send(rogue_file.id).is_none());
+        assert_eq!(
+            b_files.get(rogue_blob),
+            None,
+            "no file fetched for refused Send"
+        );
+        assert_eq!(
+            b.store.send(home_note.id).expect("held").access_count,
+            home_note.access_count + 3
+        );
+
+        // Home A syncing from C likewise refuses C's injected Sends.
+        let mut a_from_c = Direct {
+            remote: &c,
+            caller: ia.server,
+        };
+        let report = a
+            .sync_sends(&mut a_from_c, ic.server, vault)
+            .await
+            .expect("home syncs from replica");
+        assert_eq!((report.rows, report.fetched, report.skipped), (0, 0, 2));
+        assert!(a.store.send(rogue_note.id).is_none());
+        assert!(a.store.send(rogue_file.id).is_none());
+        assert_eq!(a_files.get(rogue_blob), None);
+
+        // Verified promotion: C becomes the new home, and both A's and B's admins accept it.
+        let promotion = c.promote(vault, NOW).await.expect("promote C");
+        for (target, id) in [(&a, ia.server), (&b, ib.server)] {
+            let mut channel = Direct {
+                remote: target,
+                caller: ic.server,
+            };
+            c.announce(&mut channel, promotion.clone())
+                .await
+                .expect_err("held for admin");
+            let next = target.accept_demotion(vault).await.expect("admin accepts");
+            assert_eq!(next.home, ic.server, "promoted at {id}");
+        }
+
+        // Now that C is the verified home, B accepts C's new Sends (and their files).
+        let report = b
+            .sync_sends(&mut b_from_c, ic.server, vault)
+            .await
+            .expect("sync from new home");
+        assert_eq!((report.rows, report.fetched, report.skipped), (2, 1, 0));
+        assert_eq!(b.store.send(rogue_note.id), Some(rogue_note));
+        assert_eq!(b.store.send(rogue_file.id), Some(rogue_file));
+        assert_eq!(b_files.get(rogue_blob), c_files.get(rogue_blob));
+
+        // And the old home A (now a replica) can no longer introduce new Sends at B.
+        let late_from_old_home = make_note(false);
+        a.store.put_send(late_from_old_home.clone());
+        let report = b
+            .sync_sends(&mut b_from_a, ia.server, vault)
+            .await
+            .expect("sync from old home");
+        assert_eq!((report.rows, report.skipped), (0, 1));
+        assert!(b.store.send(late_from_old_home.id).is_none());
     }
 }

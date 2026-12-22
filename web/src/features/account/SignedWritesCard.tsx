@@ -11,6 +11,8 @@ export interface SignedWritesProps {
   required: boolean | undefined;
   /** A second step is on, so a fresh proof is asked beside the password to turn it off. */
   secondStep: boolean;
+  /** Whether the account uses a 2SKD Secret Key beside its master password. */
+  usesSecretKey?: boolean;
   /** Answers the second step's proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
   busy: boolean;
@@ -20,7 +22,7 @@ export interface SignedWritesProps {
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
     /** Turns it off with the password; true when it is done. `proof` only with a second step. */
-    turnOff: (password: string, proof?: StepProof) => Promise<boolean>;
+    turnOff: (password: string, proof?: StepProof, secretKey?: string) => Promise<boolean>;
   };
 }
 
@@ -29,12 +31,23 @@ export interface SignedWritesProps {
  * item that is not signed by this account (docs/crypto.md, "The signed-only flag"). Turning it on
  * is one press; turning it off asks the password again, since it lets unsigned writes back in.
  */
-export function SignedWritesCard({ required, secondStep, busy, keyProof, actions }: SignedWritesProps) {
+export function SignedWritesCard({
+  required,
+  secondStep,
+  usesSecretKey = false,
+  busy,
+  keyProof,
+  actions,
+}: SignedWritesProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
+  const [secretKey, setSecretKey] = useState('');
   const [proof, setProof] = useState<StepProof>('');
-  const ready = password !== '' && (!secondStep || !proofBlank(proof));
+  const ready =
+    password !== '' &&
+    (!usesSecretKey || secretKey.trim() !== '') &&
+    (!secondStep || !proofBlank(proof));
 
   return (
     <section className="card" aria-labelledby="h-signed">
@@ -57,6 +70,7 @@ export function SignedWritesCard({ required, secondStep, busy, keyProof, actions
             isDisabled={busy}
             onPress={() => {
               setPassword('');
+              setSecretKey('');
               setProof('');
               setOpen(true);
               if (secondStep) void actions.askProof();
@@ -73,10 +87,14 @@ export function SignedWritesCard({ required, secondStep, busy, keyProof, actions
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready) return;
-            void actions.turnOff(password, secondStep ? proofValue(proof) : undefined).then((done) => {
+            const submitted = usesSecretKey
+              ? actions.turnOff(password, secondStep ? proofValue(proof) : undefined, secretKey)
+              : actions.turnOff(password, secondStep ? proofValue(proof) : undefined);
+            void submitted.then((done) => {
               if (done) {
                 setOpen(false);
                 setPassword('');
+                setSecretKey('');
                 setProof('');
               } else {
                 // A security key's answer works once, so it is not kept for another try.
@@ -87,6 +105,16 @@ export function SignedWritesCard({ required, secondStep, busy, keyProof, actions
         >
           <Notice tone="warn">{t('security.signed.warnOff')}</Notice>
           <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
+          {usesSecretKey ? (
+            <TextInput
+              label={t('password.secretKeyLabel')}
+              hint={t('password.secretKeyHint')}
+              value={secretKey}
+              onChange={setSecretKey}
+              mono
+              required
+            />
+          ) : null}
           {secondStep ? (
             <>
               <ProofHint sent="security.kit.proofSent" />
@@ -105,6 +133,7 @@ export function SignedWritesCard({ required, secondStep, busy, keyProof, actions
               onPress={() => {
                 setOpen(false);
                 setPassword('');
+                setSecretKey('');
                 setProof('');
               }}
             >

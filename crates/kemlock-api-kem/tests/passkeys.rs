@@ -702,6 +702,78 @@ async fn registering_a_passkey_needs_a_session_a_name_and_a_right_answer() {
 }
 
 #[tokio::test]
+async fn a_refused_passkey_registration_does_not_spend_the_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(&d1, "POST", "/kem/v1/account/passkeys/options", token, None)
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = started.json()["options"].clone();
+    let mut elsewhere = SoftwareAuthenticator::new("kemlock.test", "https://evil.test");
+    let proof = pk.password_proof(&d1, &s1).await;
+    let refused = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/passkeys",
+            token,
+            Some(json!({
+                "name": "Phish",
+                "credential": elsewhere.create(&options),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+
+    // A new registration with a genuine answer takes the same one-time proof.
+    let (added, _) = pk
+        .register_passkey(&d1, &s1, "Laptop", None, Some(proof))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+}
+
+#[tokio::test]
+async fn a_passkey_registered_already_is_refused_before_the_proof_is_spent() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let (_, mut held) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+    let started = pk
+        .call(&d1, "POST", "/kem/v1/account/passkeys/options", token, None)
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let proof = pk.password_proof(&d1, &s1).await;
+    let again = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/passkeys",
+            token,
+            Some(json!({
+                "name": "Twice",
+                "credential": held.create(&started.json()["options"]),
+                "proof": proof,
+            })),
+        )
+        .await;
+    // The options exclude the account's own passkeys, so the answer itself is refused.
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.json());
+
+    let (added, _) = pk
+        .register_passkey(&d1, &s1, "Phone", None, Some(proof))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+}
+
+#[tokio::test]
 async fn a_passkey_is_added_only_on_a_fresh_proof_even_with_no_second_step_on() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;
@@ -1340,6 +1412,79 @@ async fn a_security_key_that_isnt_ours_is_not_registered() {
     assert_eq!(signed["status"], "signed_in");
 }
 
+#[tokio::test]
+async fn a_refused_security_key_registration_does_not_spend_the_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = started.json()["options"].clone();
+    let mut elsewhere = SoftwareAuthenticator::new("evil.test", common::DOMAIN);
+    let proof = pk.password_proof(&d1, &s1).await;
+    let refused = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({
+                "name": "Phish",
+                "credential": elsewhere.create(&options),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+
+    // Start registration again and retry with a genuine key and the same one-time proof: the
+    // failed registration must not have spent it.
+    let retry_started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(
+        retry_started.status,
+        StatusCode::OK,
+        "{:?}",
+        retry_started.json()
+    );
+    let retry_options = retry_started.json()["options"].clone();
+    let added = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({
+                "name": "Yubi",
+                "credential": authenticator().create(&retry_options),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+    assert_eq!(added.json()["enabled"], true);
+}
+
 // ---------------------------------------------------------------------------------------------
 // A security key or passkey as a fresh proof
 
@@ -1690,4 +1835,44 @@ fn the_openapi_document_names_the_routes() {
     }
     // Twelve paths: the {slot} one is the security keys' removal.
     assert_eq!(paths.len(), 12);
+}
+
+#[tokio::test]
+async fn deleting_the_last_passkey_of_a_passwordless_non_sso_account_answers_409_last_way_in() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("last-way@example.org").await;
+    make_unprovable(&pk, &s1);
+    let (first, mut auth) = pk.register_passkey(&d1, &s1, "Laptop", None, None).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    let id = first.json()["id"].as_str().expect("an id").to_owned();
+    let uri = format!("/kem/v1/account/passkeys/{id}");
+    let token = Some(s1.access_token.as_str());
+
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let proof = json!({ "webauthn": auth.get(&options) });
+    let refused = pk
+        .call(&d1, "DELETE", &uri, token, Some(json!({ "proof": proof })))
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+    assert_eq!(refused.problem(), "last-way-in");
+    assert_eq!(
+        pk.passkeys(&d1, &s1).await.as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // With a confirmed SSO identity, deleting the last passkey is allowed.
+    let user = UserId(uuid::Uuid::parse_str(&s1.user_id).expect("a UUID"));
+    pk.app.store.set_confirmed_sso(user, true);
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let proof = json!({ "webauthn": auth.get(&options) });
+    let allowed = pk
+        .call(&d1, "DELETE", &uri, token, Some(json!({ "proof": proof })))
+        .await;
+    assert_eq!(
+        allowed.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        allowed.json()
+    );
+    assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
 }

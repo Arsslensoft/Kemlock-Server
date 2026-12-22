@@ -206,12 +206,17 @@ export interface ConfirmationFacts {
   fingerprint: string;
 }
 
+/** Signing context for member confirmation verification. */
+export type ConfirmationContext = 'confirm' | 'unchained-confirm';
+
 /** A confirmation to check: its facts, the statement and signature, and the confirmer's bundle. */
 export interface ConfirmationCheck extends ConfirmationFacts {
   /** The confirmer's public bundle, base64url. */
   confirmerBundle: string;
   statement: string;
   signature: string;
+  /** Defaults to `'confirm'` when omitted. */
+  context?: ConfirmationContext;
 }
 
 // ---- the space chain (docs/crypto.md, "Space chain"; crates/kemlock-wasm/src/chain.rs) -----------
@@ -620,7 +625,7 @@ export interface RotationCommit {
 }
 
 /** The root key's sealed-box contexts a rotation seals under. */
-export type RotationBoxContext = 'emergency-access' | 'account-recovery';
+export type RotationBoxContext = 'account-recovery';
 
 /**
  * Why an operation failed, and no more: a wrong password, a wrong key and a tampered byte all
@@ -964,6 +969,7 @@ export interface CryptoApi {
     spaceId: string;
     records: ChainRecord[];
     anchor?: ChainAnchor;
+    knownChained?: boolean;
   }): Promise<ChainVerdict>;
   /**
    * A new space as a chain: the body of POST /kem/v1/spaces/{id}/chain, with a `create` record
@@ -1037,6 +1043,12 @@ export interface CryptoApi {
   rotationResealSend(input: ResealSendInput): Promise<ResealedSend>;
   /** The new root key under a fresh sign-in's master key and export key; consumes both handles. */
   rotationWrapPassword(masterKey: MasterKeyHandle, exportKey: ExportKeyHandle): Promise<string>;
+  /** The new root key under a v2 (2SKD) password key, secret key and export key; consumes passwordKey and exportKey. */
+  rotationWrapPasswordV2(
+    passwordKey: MasterKeyHandle,
+    secretKey: SecretKeyHandle,
+    exportKey: ExportKeyHandle,
+  ): Promise<string>;
   /** The new root key under a passkey's PRF output and credential id, at the new key version. */
   rotationPrfWrap(prfOutput: string, credentialId: string): Promise<PrfWrap>;
   /** A new Recovery Kit for the new root key. */
@@ -1051,13 +1063,22 @@ export interface CryptoApi {
     keyVersion: number,
     tabId?: string,
   ): Promise<string>;
-  /** Seals the new root key to a kx1 public key under `emergency-access` or `account-recovery`. */
+  /** Seals the new root key to a kx1 public key under `account-recovery`. */
   rotationSealRootKey(
     recipientKx1: string,
     context: RotationBoxContext,
     aad: string,
   ): Promise<string>;
-  /** Makes the new keys the account's; the old private keys are kept for the spaces. */
+  /**
+   * Seals the new root key to an emergency contact under `emergency-access`, verifying the
+   * contact's bundle self-signature, grantee id match, and `granteeId !== accountId`.
+   */
+  rotationSealEmergencyKey(
+    publicBundle: string,
+    bundleSignature: string,
+    granteeId: string,
+  ): Promise<string>;
+  /** Makes the new keys the account's. */
   rotationCommit(): Promise<RotationCommit>;
   /**
    * Moves a value this browser keeps for the account (`sealLocal`) to the new keys, for the same
@@ -1066,11 +1087,6 @@ export interface CryptoApi {
   rotationResealLocal(label: string, sealed: string): Promise<string>;
   /** Forgets a rotation that was started and not committed. */
   rotationAbort(): Promise<void>;
-  /**
-   * A sig1 signature over a space-chain signing input (context `space-chain`) by the key before the
-   * last rotation (`previous`) or the new one: the two signatures of a `rekey` record.
-   */
-  rotationSign(previous: boolean, context: string, message: string): Promise<string>;
 
   // Two-Secret Key Derivation (2SKD, `sk1` + `v2` wrap/OPAQUE).
   secretKeyGenerate(): Promise<GeneratedSecretKey>;
@@ -1291,7 +1307,7 @@ export interface Ops {
   };
   // The space chain.
   verifySpaceChain: {
-    args: [input: { spaceId: string; records: ChainRecord[]; anchor?: ChainAnchor }];
+    args: [input: { spaceId: string; records: ChainRecord[]; anchor?: ChainAnchor; knownChained?: boolean }];
     result: ChainVerdict;
   };
   newChainedSpace: { args: [input: NewSpaceInput & { at: number }]; result: ChainAppend };
@@ -1330,6 +1346,10 @@ export interface Ops {
     args: [masterKey: MasterKeyHandle, exportKey: ExportKeyHandle];
     result: string;
   };
+  rotationWrapPasswordV2: {
+    args: [passwordKey: MasterKeyHandle, secretKey: SecretKeyHandle, exportKey: ExportKeyHandle];
+    result: string;
+  };
   rotationPrfWrap: { args: [prfOutput: string, credentialId: string]; result: PrfWrap };
   rotationKitMake: { args: []; result: MadeKit };
   rotationDeviceCopySeal: {
@@ -1340,10 +1360,13 @@ export interface Ops {
     args: [recipientKx1: string, context: RotationBoxContext, aad: string];
     result: string;
   };
+  rotationSealEmergencyKey: {
+    args: [publicBundle: string, bundleSignature: string, granteeId: string];
+    result: string;
+  };
   rotationCommit: { args: []; result: RotationCommit };
   rotationResealLocal: { args: [label: string, sealed: string]; result: string };
   rotationAbort: { args: []; result: void };
-  rotationSign: { args: [previous: boolean, context: string, message: string]; result: string };
 }
 
 export type OpName = keyof Ops;

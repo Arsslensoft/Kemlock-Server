@@ -12,7 +12,7 @@ import { useCanMail, useWireProof } from './useWireProof';
 const kitApi = createRecoveryKitApi(api);
 
 /** The Recovery Kit row of Account security: what the server holds, and the steps that change it. */
-export function useRecoveryKit(secondStepOn: boolean) {
+export function useRecoveryKit(secondStepOn: boolean, hasPassword?: boolean) {
   const queryClient = useQueryClient();
   const kit = useQuery({ queryKey: ['security', 'recovery-kit'], queryFn: () => kitApi.show() });
   const { run, pending, error, clearError } = useRun();
@@ -29,6 +29,7 @@ export function useRecoveryKit(secondStepOn: boolean) {
     making: making ? { pieces: making.pieces, mismatch } : null,
     busy: pending,
     secondStepOn,
+    hasPassword,
     keyProof,
     actions: {
       start: async () => {

@@ -7,6 +7,7 @@ import { useSessionState } from '@/app/session';
 import { vaultCrypto } from '@/crypto-port';
 import { useT } from '@/i18n';
 import { thisDevice } from '@/lib/device';
+import { SecretKeyInvalidError, SecretKeyRequiredError } from '@/lib/errors';
 import { safeNext } from '@/lib/safe-next';
 import { AuthPage } from '@/ui/AuthPage';
 import { Icon, type IconName } from '@/ui/Icon';
@@ -67,6 +68,7 @@ export default function Unlock() {
   useEffect(() => () => signIn.abandon(), [signIn]);
   const [step, setStep] = useState<'password' | 'code'>('password');
   const [methods, setMethods] = useState<string[]>([]);
+  const [needsSecretKey, setNeedsSecretKey] = useState(false);
   const [useKit, setUseKit] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeSignInError>>();
@@ -81,6 +83,9 @@ export default function Unlock() {
         setStep('code');
       } else await afterSignIn(router, result, next);
     } catch (caught) {
+      if (caught instanceof SecretKeyRequiredError || caught instanceof SecretKeyInvalidError) {
+        setNeedsSecretKey(true);
+      }
       const described = describeSignInError(caught);
       // A challenge that has expired or been used can't be retried: start again from the password.
       if (step === 'code' && secondStepIsOver(caught, described)) setStep('password');
@@ -112,8 +117,11 @@ export default function Unlock() {
           <PasswordForm
             submitLabel={t('unlock.submit')}
             pending={pending}
+            showSecretKey={needsSecretKey}
             error={error}
-            onSubmit={(password) => void run(() => signIn.password(email, password))}
+            onSubmit={(password, secretKey) =>
+              void run(() => signIn.password(email, password, secretKey))
+            }
           />
         </section>
       ) : (

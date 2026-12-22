@@ -88,6 +88,8 @@ mod m20261206_040001_change_password_requests;
 mod m20261206_050001_space_report_meta;
 mod m20261207_010001_policy_no_passkey_use;
 mod m20261219_010001_learned_keys_per_vault;
+mod m20261222_000001_email_change_credentials;
+mod m20261222_000002_auth_request_approver_auth_time;
 
 use sea_orm_migration::prelude::*;
 
@@ -181,6 +183,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_050001_space_report_meta::Migration),
             Box::new(m20261207_010001_policy_no_passkey_use::Migration),
             Box::new(m20261219_010001_learned_keys_per_vault::Migration),
+            Box::new(m20261222_000001_email_change_credentials::Migration),
+            Box::new(m20261222_000002_auth_request_approver_auth_time::Migration),
         ]
     }
 }

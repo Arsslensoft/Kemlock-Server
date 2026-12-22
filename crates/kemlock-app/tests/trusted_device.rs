@@ -4,7 +4,7 @@ mod fakes;
 
 use fakes::unlock::*;
 use fakes::*;
-use kemlock_app::ports::{Clock, DeviceRepo};
+use kemlock_app::ports::{Clock, DeviceRepo, TokenSigner};
 use kemlock_app::{Actor, AppError, SignedIn};
 use kemlock_domain::UserId;
 use kemlock_domain::unlock::{KeyProtection, MAX_WRAPPED_KEY_LEN};
@@ -486,7 +486,7 @@ async fn ending_the_other_sessions_keeps_this_one_the_device_and_its_key_copy() 
     let signed_in_at = s.world.env.clock.now().unix_timestamp();
 
     let ended = end_session(&s.world)
-        .execute_others(&s.me, signed_in_at)
+        .execute_others(&s.me, family_of(&s, &second), signed_in_at)
         .await
         .expect("ends the others");
 
@@ -526,13 +526,51 @@ async fn ending_the_other_sessions_keeps_this_one_the_device_and_its_key_copy() 
     );
 }
 
+/// The session an access token names.
+fn family_of(s: &Scene, tokens: &kemlock_app::TokenPair) -> Option<uuid::Uuid> {
+    s.world
+        .signer
+        .verify(&tokens.access_token, s.world.env.clock.now())
+        .expect("claims")
+        .family
+}
+
+#[tokio::test]
+async fn ending_the_other_sessions_tells_apart_two_with_the_same_sign_in_time() {
+    let s = scene().await;
+    // No time passes, as between two device-key sign-ins, which all carry the same `auth_time`.
+    let again = kemlock_app::DeviceInfo {
+        id: Some(s.me.device),
+        ..device("Pixel")
+    };
+    let SignedIn::Tokens(second) = sign_in_with(&s.world, EMAIL, &PASSWORD, again, "jkt-1")
+        .await
+        .expect("signs in")
+    else {
+        panic!("tokens expected");
+    };
+    let signed_in_at = s.world.env.clock.now().unix_timestamp();
+
+    let ended = end_session(&s.world)
+        .execute_others(&s.me, family_of(&s, &second), signed_in_at)
+        .await
+        .expect("ends the others");
+
+    assert_eq!(ended, 1);
+    let refresh = s.world.refresh();
+    let earlier = refresh.execute(&s.my_refresh_token, "jkt-1").await;
+    assert!(earlier.is_err());
+    let mine = refresh.execute(&second.refresh_token, "jkt-1").await;
+    assert!(mine.is_ok());
+}
+
 #[tokio::test]
 async fn ending_the_other_sessions_with_none_is_a_no_op() {
     let s = scene().await;
     let signed_in_at = s.world.env.clock.now().unix_timestamp();
     assert_eq!(
         end_session(&s.world)
-            .execute_others(&s.me, signed_in_at)
+            .execute_others(&s.me, None, signed_in_at)
             .await,
         Ok(0)
     );
@@ -556,7 +594,7 @@ async fn ending_the_other_sessions_leaves_other_devices_alone() {
     };
     let signed_in_at = s.world.env.clock.now().unix_timestamp();
     end_session(&s.world)
-        .execute_others(&s.me, signed_in_at)
+        .execute_others(&s.me, None, signed_in_at)
         .await
         .expect("ends the others");
     assert!(

@@ -114,15 +114,20 @@ impl BundleFingerprints for CryptoFingerprints {
         let Ok(fingerprint) = <&[u8; 64]>::try_from(facts.fingerprint) else {
             return false;
         };
-        kemlock_crypto::confirm::Statement {
+        let stmt = kemlock_crypto::confirm::Statement {
             space: *facts.space.as_bytes(),
             member: *facts.member.as_bytes(),
             member_key_version: facts.member_key_version,
             fingerprint,
             confirmer: *facts.confirmer.as_bytes(),
-        }
-        .verify(&confirmer.sig_public, statement, signature)
-        .is_ok()
+        };
+        // Unchained confirmation route accepts both the domain-separated `"unchained-confirm"`
+        // context and legacy `"confirm"` statements from older clients.
+        stmt.verify_unchained(&confirmer.sig_public, statement, signature)
+            .is_ok()
+            || stmt
+                .verify(&confirmer.sig_public, statement, signature)
+                .is_ok()
     }
 }
 

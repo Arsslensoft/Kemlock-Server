@@ -2,13 +2,13 @@
 //! routes, the join check on the spaces routes, and the job that deletes Sends whose date has come.
 //!
 //! The Send routes are returned apart from the API router, like the file routes, because an upload
-//! takes as long as the connection does and so runs under a longer timeout. File Sends go to the
-//! same folder or bucket as attachments (`kemlock_blob::config`), under random blob ids.
+//! takes longer than a JSON request; `app` wraps them with `UPLOAD_REQUEST_TIMEOUT` when merging
+//! them. File Sends go to the same folder or bucket as attachments (`kemlock_blob::config`), under
+//! random blob ids.
 
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
 use axum::Router;
-use axum::http::StatusCode;
 use kemlock_api_kem::{
     Api, JwsTokenSigner, change_password_router, policies_router, report_meta_router, sends_router,
     spaces_router, with_join_guard,
@@ -23,10 +23,7 @@ use kemlock_store_sql::SqlStore;
 use std::path::Path;
 use std::time::Duration;
 use time::OffsetDateTime;
-use tower_http::timeout::TimeoutLayer;
 
-/// How long one Send request may take. A 100 MiB file on a slow link takes minutes.
-const SEND_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// How often the job that deletes due Sends runs.
 const PURGE_EVERY: Duration = Duration::from_secs(15 * 60);
 /// The lease that makes the job run on one replica at a time.
@@ -79,9 +76,7 @@ pub fn wire(
         spaces: store.clone(),
         policies: store.clone(),
     };
-    let sends = sends_router(api.clone(), store.clone(), blobs.clone(), rules, config).layer(
-        TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, SEND_TIMEOUT),
-    );
+    let sends = sends_router(api.clone(), store.clone(), blobs.clone(), rules, config);
     let spaces = with_join_guard(
         spaces_router(api.clone(), store.clone()),
         api.clone(),

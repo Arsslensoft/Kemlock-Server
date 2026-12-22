@@ -88,6 +88,7 @@ impl From<ProfileError> for Problem {
                 "email-change-invalid",
                 "The link is not valid or has run out",
             ),
+            ProfileError::EmailChangeStale => Problem::from(AppError::EmailChangeStale),
             ProfileError::MailOff => Problem::new(
                 StatusCode::CONFLICT,
                 "mail-off",
@@ -108,6 +109,11 @@ impl From<ProfileError> for Problem {
                 "opaque-epoch-current",
                 "The account's record is under the active OPRF epoch already",
             ),
+            ProfileError::SignInAgain => {
+                Problem::new(StatusCode::BAD_REQUEST, "sign-in-again", "Sign in again").detail(
+                    "the registration ticket no longer matches the active epoch or protocol",
+                )
+            }
             ProfileError::App(e) => Problem::from(e),
         }
     }
@@ -853,7 +859,7 @@ fn doc_credentials_start() {}
     request_body = ChangePasswordRequest,
     responses(
         (status = 200, description = "The password's records are replaced; the root key and its version stay. With `signOutOthers` (the default) the security stamp is replaced in the same write, every other session ends at once, and `tokens` are the device's new ones; without it the stamp stays and `tokens` is null", body = ChangedPasswordDto),
-        (status = 400, description = "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address; a second step is on and the proof is missing, wrong or spent; the settings, the wrap or the upload are malformed", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address (or `sign-in-again` if its epoch or protocol no longer matches); a second step is on and the proof is missing, wrong or spent; the settings, the wrap or the upload are malformed", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "`no-password`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`account-changed`: the account was written meanwhile and nothing was; ask again", body = ProblemDoc, content_type = "application/problem+json"),
@@ -868,7 +874,7 @@ fn doc_change_password() {}
     request_body = ChangeEmailRequest,
     responses(
         (status = 202, description = "The link is mailed to the new address; nothing changes until it is opened. The same answer whether or not another account has the address: that address is mailed a notice that says so instead of the link", body = EmailChangeAskedDto),
-        (status = 400, description = "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address; a second step is on and the proof is missing, wrong or spent; the address, the settings, the wrap or the upload are malformed, or the address is the account's own", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address (or `sign-in-again` if its epoch or protocol no longer matches); a second step is on and the proof is missing, wrong or spent; the address, the settings, the wrap or the upload are malformed, or the address is the account's own", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "`sso-managed` or `no-password`", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`mail-off`: the server sends no mail", body = ProblemDoc, content_type = "application/problem+json"),
@@ -896,7 +902,7 @@ fn doc_cancel_email() {}
         (status = 200, description = "The address is the account's now, and every session has ended: sign in again with it", body = ConfirmedEmailDto),
         (status = 400, description = "`email-change-invalid`: the token is unknown, used or out of time, or the account is disabled or being deleted", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "`sso-managed` or `no-password`: the account became one that can't change its address; the ask is dropped", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "`email-taken`: someone took the address meanwhile, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`email-taken`: someone took the address meanwhile, the ask is dropped; `email-change-stale`: the pending change predates credential versioning or the account's credentials moved on since it was requested, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

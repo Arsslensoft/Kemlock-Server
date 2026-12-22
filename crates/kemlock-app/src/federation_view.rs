@@ -11,6 +11,7 @@
 //! A server with no federation wired answers no extension, and the routes behave as they did.
 
 use crate::ports::StoreError;
+use kemlock_domain::sends::SendId;
 use kemlock_domain::{Item, ItemId, Owner, ServerId, UserId};
 use std::future::Future;
 use std::pin::Pin;
@@ -207,12 +208,20 @@ pub trait FederationView: Send + Sync {
         Box::pin(async { Ok(ResumeOutcome::Unknown) })
     }
 
-    /// Where an account's Sends that have a view limit are served from, when it isn't here: the
-    /// address of the home of the account's vault, if this server holds the vault as a replica.
-    /// `None` when the vault isn't federated here or this server is its home. A view limit is kept
-    /// by one server, since two counting apart would each allow the whole limit.
-    fn limited_send_home(&self, _owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
+    /// Where an account's Sends are kept, when it isn't here: the address of the home of the
+    /// account's vault (its server id when no address is known), if this server holds the vault as
+    /// a replica. `None` when the vault isn't federated here or this server is its home. A Send is
+    /// made at the home only, since the other servers refuse one made elsewhere, and a Send with a
+    /// view limit is opened there only, since two servers counting apart would each allow the
+    /// whole limit.
+    fn send_home(&self, _owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Whether the Send is a copy taken from another server, not one made here. A replica can't
+    /// change a copy: the change would never reach the home.
+    fn is_send_copy(&self, _send: SendId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
     }
 
     /// Drops the changes of `vault` that wait for `peer`, which must be offline, on behalf of

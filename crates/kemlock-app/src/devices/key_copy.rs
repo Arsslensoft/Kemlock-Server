@@ -13,6 +13,7 @@ use crate::error::AppError;
 use crate::ports::{Clock, DeviceRepo, Event, EventLog, TokenRepo};
 use kemlock_domain::DeviceId;
 use kemlock_domain::unlock::{DeviceKeyCopy, KeyProtection, MAX_WRAPPED_KEY_LEN};
+use uuid::Uuid;
 
 /// A device's own copy of the root key.
 #[derive(Debug)]
@@ -218,18 +219,23 @@ impl<D: DeviceRepo, T: TokenRepo, E: Clock, V: EventLog> EndSession<D, T, E, V> 
 
     /// Ends every session of the calling device but the one it is in: the refresh-token families an
     /// earlier sign-in on this device left. The device, its key copy, its DPoP key binding and the
-    /// caller's session stay. `signed_in_at` is the access token's `auth_time` in Unix seconds: all
-    /// the tokens of a family carry the time of the sign-in it began with, so the caller's family is
-    /// the one with that time. Two sign-ins in the same second can't be told apart, and both are kept.
-    /// Returns how many sessions ended.
+    /// caller's session stay. `session` is the family the access token names. A token issued before
+    /// tokens named it has only `signed_in_at`, its `auth_time` in Unix seconds, which all the
+    /// tokens of a family carry: the caller's family is then the one with that time, and sessions
+    /// that share it (every device-key sign-in does) are all kept. Returns how many sessions ended.
     pub async fn execute_others(
         &self,
         actor: &Actor,
+        session: Option<Uuid>,
         signed_in_at: i64,
     ) -> Result<usize, AppError> {
         let mut others = std::collections::BTreeSet::new();
         for token in self.tokens.device_tokens(actor.device).await? {
-            if token.created_at.unix_timestamp() != signed_in_at {
+            let mine = match session {
+                Some(family) => token.family == family,
+                None => token.created_at.unix_timestamp() == signed_in_at,
+            };
+            if !mine {
                 others.insert(token.family);
             }
         }

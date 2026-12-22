@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { createProfileApi } from '@/api/profile';
-import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
+import { decodeB64, encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
+import { SecretKeyRequiredError } from '@/lib/errors';
+import { crypto as fakeCrypto, fakeCalls, resetFakeCrypto } from '@/test/fake-crypto';
 import { describeAccountError } from './errors';
 import { describeProfileError } from './profileErrors';
 import {
@@ -378,5 +380,88 @@ describe('the profile client', () => {
     expect(describeProfileError(new WrongPasswordError()).id).toBe('profile.error.wrong');
     // The other screens keep the general words for the same answers.
     expect(describeAccountError(problem('invalid-request', 400)).id).toBe('error.generic');
+  });
+});
+
+describe('2SKD account password and email changes', () => {
+  const VALID_SK = 'KL1-000000-000000-000000-000000-00000';
+  const KDF = {
+    salt: encodeB64(new Uint8Array(16).fill(1)),
+    memoryKib: 65536,
+    iterations: 3,
+    parallelism: 4,
+  };
+
+  async function setup2skd() {
+    resetFakeCrypto();
+    await fakeCrypto.unlockV2('user-1', utf8('wrapped-v2:user-1'), utf8('mk'), utf8('sk'), utf8('ek'));
+    const api = {
+      prelogin: vi.fn(async () => KDF),
+      preloginInfo: vi.fn(async () => ({ kdf: KDF, secretKeyVersion: 1, opaqueEpoch: 1 })),
+      opaqueStart: vi.fn(async () => ({
+        response: encodeB64(utf8('login-response')),
+        loginState: 'state-v2',
+      })),
+      credentialsStart: vi.fn(async () => ({
+        response: encodeB64(utf8('reg-response')),
+        ticket: 'ticket-v2',
+      })),
+      changePassword: vi.fn(async () => ({ tokens: null })),
+      requestEmailChange: vi.fn(async (body: { email: string }) => ({
+        pendingEmail: body.email,
+        expiresAt: '2026-11-26T10:00:00Z',
+      })),
+    };
+    const wiring: ProfileDeps = { api, crypto: fakeCrypto, randomBytes: () => SALT };
+    return { api, wiring };
+  }
+
+  it('requires the Secret Key before changing password on a 2SKD account', async () => {
+    const { api, wiring } = await setup2skd();
+    await expect(
+      changePassword(wiring, {
+        email: EMAIL,
+        current: 'old master password',
+        next: 'new master password',
+        signOutOthers: true,
+      }),
+    ).rejects.toBeInstanceOf(SecretKeyRequiredError);
+    expect(api.changePassword).not.toHaveBeenCalled();
+  });
+
+  it('proves the 2SKD password, registers a 2SKD OPAQUE record, and wraps with rewrapRootV2 on password change', async () => {
+    const { api, wiring } = await setup2skd();
+    fakeCalls.length = 0;
+    await changePassword(wiring, {
+      email: EMAIL,
+      current: 'old master password',
+      next: 'new master password',
+      secretKey: VALID_SK,
+      signOutOthers: true,
+    });
+    expect(api.changePassword).toHaveBeenCalledOnce();
+    const [sent] = api.changePassword.mock.calls[0] as unknown as [{ wrappedRootKey: string; ticket: string }];
+    expect(sent.ticket).toBe('ticket-v2');
+    expect(fromUtf8(decodeB64(sent.wrappedRootKey))).toContain('rewrapped-v2:');
+    expect(fakeCalls.filter((c) => c === 'derive2skdAuthSecret')).toHaveLength(2);
+    expect(fakeCalls).toContain('rewrapRootV2');
+    expect(fakeCalls).not.toContain('rewrapRoot');
+  });
+
+  it('registers a 2SKD OPAQUE record and wraps with rewrapRootV2 on email change', async () => {
+    const { api, wiring } = await setup2skd();
+    fakeCalls.length = 0;
+    const asked = await requestEmailChange(wiring, {
+      email: EMAIL,
+      newEmail: 'new@example.org',
+      current: 'old master password',
+      secretKey: VALID_SK,
+    });
+    expect(asked.pendingEmail).toBe('new@example.org');
+    const sent = api.requestEmailChange.mock.calls[0]?.[0] as { wrappedRootKey: string; email: string };
+    expect(sent.email).toBe('new@example.org');
+    expect(fromUtf8(decodeB64(sent.wrappedRootKey))).toContain('rewrapped-v2:');
+    expect(fakeCalls.filter((c) => c === 'derive2skdAuthSecret')).toHaveLength(2);
+    expect(fakeCalls).toContain('rewrapRootV2');
   });
 });

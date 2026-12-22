@@ -12,10 +12,16 @@
 //                server is hiding it, and nothing here can tell. A tombstone signed by the account
 //                itself or by a member allowed to write the collection is a deletion by that writer
 //                and is accepted (docs/crypto.md, "Signed item writes");
-//   implausible  a revision no run of writes could have reached from the entry's.
+//   implausible  a revision no run of writes could have reached from the entry's;
+//   conflict     an item at its entry's revision with a different ciphertext hash, or a tombstone
+//                where the manifest lists a live entry at that revision, in a copy no current
+//                member signed.
 //
-// Items at their entry's revision with another hash (a sibling written by two devices at once) and
-// items newer than or absent from the manifest are accepted; the next signed manifest lists them.
+// Items newer than or absent from the manifest are accepted; the next signed manifest lists them.
+// So is a signed copy at its entry's revision that says something else (a sibling, after
+// kemlock-core): two servers of a federation may each pick another head at one revision, and the
+// next signed manifest lists the one served. A copy signed by a member since removed counts as
+// signed only when it is the very copy this browser accepted before (vault.ts).
 import { TOMBSTONE_HASH, type Manifest, type ManifestEntry } from './format';
 
 /** What the server served of one item: its revision and the hash of its ciphertext (hex). */
@@ -65,6 +71,8 @@ export type FlaggedVerdict =
   | 'resurrected'
   | 'deleted'
   | 'implausible'
+  /** An item at its manifest entry's revision with a different ciphertext hash or deleted state. */
+  | 'conflict'
   /** A revision whose write signature fails: never taken in. */
   | 'forged'
   /** A newer revision, without a signature, of an item of an owner whose writes are signed. */
@@ -101,7 +109,8 @@ function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt:
   }
   if (item.revision < entry.revision) return 'rolled-back';
   if (item.revision > entry.revision) return 'unlisted';
-  return item.deleted === entry.deleted && item.hash === entry.hash ? 'expected' : 'sibling';
+  if (item.deleted === entry.deleted && item.hash === entry.hash) return 'expected';
+  return item.signed ? 'sibling' : 'conflict';
 }
 
 /**
@@ -120,7 +129,8 @@ export function compareLedger(manifest: Manifest, deleted: DeletedRecord, ledger
       verdict === 'rolled-back' ||
       verdict === 'resurrected' ||
       verdict === 'deleted' ||
-      verdict === 'implausible'
+      verdict === 'implausible' ||
+      verdict === 'conflict'
     ) {
       findings.push({
         id,
@@ -169,6 +179,8 @@ export function recordDeleted(
  *
  * - a live item whose envelope opened (or that this browser wrote), at a higher revision than
  *   listed, no more than `MAX_JUMP` above it;
+ * - a signed sibling: a copy at the listed revision of a live entry that says something else and
+ *   carries a verified write signature;
  * - a tombstone this browser wrote, or a higher one for an entry already deleted. A tombstone the
  *   server served for a live item is never signed in: it may be the server hiding the item;
  * - nothing for an id in `skip` (what the check flagged), and no live item for an id this device
@@ -206,6 +218,8 @@ export function mergeEntries(
     };
     if (!listed) byId.set(id, entry);
     else if (item.revision > listed.revision && !(listed.deleted && !item.deleted)) {
+      byId.set(id, entry);
+    } else if (item.revision === listed.revision && item.signed && !listed.deleted) {
       byId.set(id, entry);
     }
   }

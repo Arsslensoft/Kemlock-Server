@@ -2153,6 +2153,13 @@
               "null"
             ]
           },
+          "granteeBundleSignature": {
+            "description": "The contact's `sig1` self-signature over `grantee_bundle`, base64url.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "granteeEmail": {
             "description": "The contact's address, when their account is known.",
             "type": [
@@ -7344,7 +7351,7 @@
                 }
               }
             },
-            "description": "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address; a second step is on and the proof is missing, wrong or spent; the address, the settings, the wrap or the upload are malformed, or the address is the account's own"
+            "description": "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address (or `sign-in-again` if its epoch or protocol no longer matches); a second step is on and the proof is missing, wrong or spent; the address, the settings, the wrap or the upload are malformed, or the address is the account's own"
           },
           "401": {
             "content": {
@@ -7469,7 +7476,7 @@
                 }
               }
             },
-            "description": "`email-taken`: someone took the address meanwhile, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works"
+            "description": "`email-taken`: someone took the address meanwhile, the ask is dropped; `email-change-stale`: the pending change predates credential versioning or the account's credentials moved on since it was requested, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works"
           },
           "429": {
             "content": {
@@ -7780,6 +7787,16 @@
               }
             },
             "description": "Account OPAQUE record and wrappedRootKey re-keyed to the active OPRF epoch; every session of the account ended and this device gets new tokens"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Invalid ticket, upload or proof, or `sign-in-again` when the ticket's epoch or protocol no longer matches"
           },
           "401": {
             "content": {
@@ -8282,6 +8299,16 @@
             },
             "description": "No such passkey on this account"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`last-way-in`: deleting this passkey would leave an account without a password or confirmed single sign-on identity with no way to sign in"
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -8678,7 +8705,7 @@
                 }
               }
             },
-            "description": "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address; a second step is on and the proof is missing, wrong or spent; the settings, the wrap or the upload are malformed"
+            "description": "The login state was used before, or isn't well formed; the ticket is missing, unreadable, run out, or for another account, key or address (or `sign-in-again` if its epoch or protocol no longer matches); a second step is on and the proof is missing, wrong or spent; the settings, the wrap or the upload are malformed"
           },
           "401": {
             "content": {

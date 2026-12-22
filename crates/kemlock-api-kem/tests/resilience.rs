@@ -94,6 +94,16 @@ impl ProfileRepo for ResilienceRepos {
     async fn replace_credentials(&self, before: &User, after: &User) -> Result<bool, StoreError> {
         self.profile.replace_credentials(before, after).await
     }
+    async fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        self.profile
+            .replace_credentials_and_resilience(before, after, resilience)
+            .await
+    }
     async fn rekey_credentials(
         &self,
         before: &User,
@@ -771,7 +781,8 @@ async fn rekeying_the_opaque_record_needs_the_password_proved_again() {
     assert_eq!(untouched.wrapped_root_key, before.wrapped_root_key);
     assert_eq!(untouched.security_stamp, before.security_stamp);
 
-    // A change of address asked for before is pending, and the re-key is not a change of password.
+    // A change of address asked for before is pending; re-keying drops it so an older-epoch record
+    // cannot later overwrite the re-keyed one.
     let user = rig.app.store.user_by_email(email).expect("the account").id;
     let pending = EmailChange {
         user,
@@ -781,6 +792,9 @@ async fn rekeying_the_opaque_record_needs_the_password_proved_again() {
         kdf: before.kdf.clone(),
         wrapped_root_key: vec![2],
         key_version: 1,
+        opaque_epoch: Some(1),
+        auth_protocol_version: Some(1),
+        secret_key_version: Some(0),
         requested_at: OffsetDateTime::now_utc(),
         expires_at: OffsetDateTime::now_utc() + time::Duration::hours(1),
     };
@@ -813,9 +827,9 @@ async fn rekeying_the_opaque_record_needs_the_password_proved_again() {
     let after = rig.app.store.user_by_email(email).expect("the account");
     assert_ne!(after.security_stamp, before.security_stamp);
     assert_eq!(after.wrapped_root_key, vec![0x66; WRAPPED_ROOT_KEY_LEN]);
-    // Nothing says the password changed: it did not. And the pending change of address stays.
+    // Nothing says the password changed: it did not. The pending change of address is dropped.
     assert!(!mailbox.told_password_changed(email));
-    assert!(rig.repos.profile.pending(user).is_some());
+    assert!(rig.repos.profile.pending(user).is_none());
     assert!(
         rig.app
             .store

@@ -18,6 +18,97 @@ import {
 } from '@/lib/errors';
 import { PasskeyError, SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 
+export type PasswordKeyCrypto = Pick<CryptoPort, 'masterKey'> &
+  Partial<
+    Pick<CryptoPort, 'release' | 'secretKeyCheck' | 'secretKeyImport' | 'derive2skdAuthSecret'>
+  >;
+
+export type PreloginApi = Pick<Api, 'prelogin'> & Partial<Pick<Api, 'preloginInfo'>>;
+
+export interface DerivedPasswordKeys {
+  /** The Argon2id master / password key handle. */
+  passwordKey: Uint8Array;
+  /** What OPAQUE runs with: `passwordKey` for v1, or the 2SKD auth secret handle for v2. */
+  opaqueKey: Uint8Array;
+  /** The imported Secret Key handle when 2SKD is active; undefined for v1. */
+  secretKey?: Uint8Array;
+}
+
+/**
+ * Derives the Argon2id password key and, for a 2SKD account (`secretKeyVersion >= 1` or a typed
+ * Secret Key), validates, imports and derives the 2SKD OPAQUE authentication secret in the worker.
+ * Releases every handle it created if any step fails.
+ */
+export async function derivePasswordAuthKeys(
+  crypto: PasswordKeyCrypto,
+  password: string,
+  kdf: { memoryKib: number; iterations: number; parallelism: number; salt: Uint8Array },
+  options: { secretKeyVersion?: number; secretKey?: string } = {},
+): Promise<DerivedPasswordKeys> {
+  const skVersion = options.secretKeyVersion ?? 0;
+  const trimmedSk = options.secretKey?.trim() ?? '';
+
+  if (skVersion >= 1 && trimmedSk === '') {
+    throw new SecretKeyRequiredError();
+  }
+
+  if (skVersion >= 1 || trimmedSk !== '') {
+    if (crypto.secretKeyCheck) {
+      const check = await crypto.secretKeyCheck(trimmedSk);
+      if (check.problem) throw new SecretKeyInvalidError(check.problem);
+    }
+    if (!crypto.secretKeyImport || !crypto.derive2skdAuthSecret) {
+      throw new Error('2SKD crypto is unavailable');
+    }
+    const skHandle = await crypto.secretKeyImport(trimmedSk);
+    let pwKey: Uint8Array | undefined;
+    let derived: Uint8Array | undefined;
+    try {
+      pwKey = await crypto.masterKey(password.normalize('NFC'), kdf);
+      derived = await crypto.derive2skdAuthSecret(pwKey, skHandle, kdf.salt);
+    } catch (err) {
+      if (derived) void crypto.release?.(derived.slice()).catch(() => undefined);
+      if (pwKey) void crypto.release?.(pwKey.slice()).catch(() => undefined);
+      void crypto.release?.(skHandle.slice()).catch(() => undefined);
+      throw err;
+    }
+    return { passwordKey: pwKey, opaqueKey: derived, secretKey: skHandle };
+  }
+
+  const key = await crypto.masterKey(password.normalize('NFC'), kdf);
+  return { passwordKey: key, opaqueKey: key };
+}
+
+/**
+ * Reads the account's KDF settings and `secretKeyVersion` via prelogin and derives the password
+ * key and OPAQUE authentication secret with {@link derivePasswordAuthKeys}.
+ */
+export async function preloginPasswordAuthKeys(
+  deps: { api: PreloginApi; crypto: PasswordKeyCrypto },
+  email: string,
+  password: string,
+  secretKey?: string,
+): Promise<DerivedPasswordKeys> {
+  const pre = deps.api.preloginInfo
+    ? await deps.api.preloginInfo(email)
+    : { kdf: await deps.api.prelogin(email), secretKeyVersion: 0 };
+  const dto = pre.kdf;
+  return derivePasswordAuthKeys(
+    deps.crypto,
+    password,
+    {
+      memoryKib: dto.memoryKib,
+      iterations: dto.iterations,
+      parallelism: dto.parallelism,
+      salt: decodeB64(dto.salt),
+    },
+    {
+      ...(pre.secretKeyVersion !== undefined ? { secretKeyVersion: pre.secretKeyVersion } : {}),
+      ...(secretKey !== undefined ? { secretKey } : {}),
+    },
+  );
+}
+
 export interface SignInDeps {
   api: Pick<Api, 'prelogin' | 'opaqueStart' | 'opaqueFinish' | 'twoFactor' | 'accountKeys'> &
     Partial<Pick<Api, 'preloginInfo'>>;
@@ -193,56 +284,14 @@ export function createSignIn(deps: SignInDeps) {
   return {
     /** Password sign-in: the server's KDF settings, optional 2SKD (`sk1`), then OPAQUE. */
     async password(address: string, password: string, secretKey?: string): Promise<SignInStatus> {
-      const pre = deps.api.preloginInfo
-        ? await deps.api.preloginInfo(address)
-        : { kdf: await deps.api.prelogin(address), secretKeyVersion: 0 };
-      const dto = pre.kdf;
-      const skVersion = pre.secretKeyVersion ?? 0;
-      const trimmedSk = secretKey?.trim() ?? '';
-
-      if (skVersion >= 1 && trimmedSk === '') {
-        throw new SecretKeyRequiredError();
-      }
-
-      const salt = decodeB64(dto.salt);
-      if (skVersion >= 1 || trimmedSk !== '') {
-        if (deps.crypto.secretKeyCheck) {
-          const check = await deps.crypto.secretKeyCheck(trimmedSk);
-          if (check.problem) throw new SecretKeyInvalidError(check.problem);
-        }
-        if (!deps.crypto.secretKeyImport || !deps.crypto.derive2skdAuthSecret) {
-          throw new Error('2SKD crypto is unavailable');
-        }
-        const skHandle = await deps.crypto.secretKeyImport(trimmedSk);
-        let pwKey: Uint8Array | undefined;
-        let derived: Uint8Array | undefined;
-        try {
-          pwKey = await deps.crypto.masterKey(password.normalize('NFC'), {
-            memoryKib: dto.memoryKib,
-            iterations: dto.iterations,
-            parallelism: dto.parallelism,
-            salt,
-          });
-          derived = await deps.crypto.derive2skdAuthSecret(pwKey, skHandle, salt);
-        } catch (err) {
-          releaseHandle(derived);
-          releaseHandle(pwKey);
-          releaseHandle(skHandle);
-          throw err;
-        }
-        return start(address, pwKey, undefined, undefined, {
-          opaqueKey: derived,
-          secretKey: skHandle,
+      const derived = await preloginPasswordAuthKeys(deps, address, password, secretKey);
+      if (derived.secretKey) {
+        return start(address, derived.passwordKey, undefined, undefined, {
+          opaqueKey: derived.opaqueKey,
+          secretKey: derived.secretKey,
         });
       }
-
-      const key = await deps.crypto.masterKey(password.normalize('NFC'), {
-        memoryKib: dto.memoryKib,
-        iterations: dto.iterations,
-        parallelism: dto.parallelism,
-        salt,
-      });
-      return start(address, key);
+      return start(address, derived.passwordKey);
     },
     start,
     /** The second step, with the challenge the first one returned. */

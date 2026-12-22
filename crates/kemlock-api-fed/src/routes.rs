@@ -4,7 +4,7 @@
 //!   as the deterministic CBOR envelope `docs/federation.md` defines. Public: it holds only public
 //!   keys, and a peer checks it against the key it pinned at pairing.
 //! - `POST /fed/v1/keys`: a signed key record (a rotation or a revocation of an identity key), open
-//!   because the record is signed by a key the receiver holds.
+//!   because the record is signed by a key the receiver holds, and rate-limited per source address.
 //! - `GET /fed/v1/session`: a WebSocket of binary messages. The first message is the peer's hello,
 //!   the answer is the reply, and every message after is a sealed frame answered by a sealed frame.
 //!   Only a paired peer gets past the first message.
@@ -58,13 +58,24 @@ async fn descriptor<S: FedStore + 'static>(State(state): State<FedState<S>>) -> 
 }
 
 /// A signed key record, a rotation or a revocation of a server's identity key. The record is its
-/// own authentication (it is signed by a key the receiver holds), so the route is open; a refusal
-/// is a bare 400.
+/// own authentication (it is signed by a key the receiver holds), so the route is open and
+/// rate-limited per source address (an IPv6 one by its `/64`) and globally; a refusal is a bare
+/// 400, and exceeding the limit answers `429 Too Many Requests` with `Retry-After`.
 async fn key_record<S: FedStore + 'static>(
     State(state): State<FedState<S>>,
+    parts: Parts,
     body: Bytes,
 ) -> Response {
-    match state.replica().accept_key_record(&body, unix_now()).await {
+    let source = parts.extensions.get::<ClientAddr>().map(|addr| addr.0);
+    let now = unix_now();
+    if let Err(retry_after) = state.allow_key_record(source, now) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, retry_after.to_string())],
+        )
+            .into_response();
+    }
+    match state.replica().accept_key_record(&body, now).await {
         Ok(outcome) => {
             tracing::debug!(?outcome, "a key record was accepted");
             StatusCode::NO_CONTENT.into_response()

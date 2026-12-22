@@ -63,14 +63,25 @@ pub trait ProfileRepo: Send + Sync {
         after: &User,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// Like [`replace_credentials`](Self::replace_credentials), and writes `resilience`'s
+    /// credential versions (`opaque_epoch`, `auth_protocol_version`, `secret_key_version`) in the
+    /// same statement and transaction, without touching `allow_web_vault`. Any pending change of
+    /// address is dropped in the same transaction.
+    fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Re-keys the account's sign-in record under a new OPRF epoch: the same write as
-    /// [`replace_credentials`] (conditional on `before`, the record, the wrap, the stamp), and
-    /// the epoch and protocol version of `resilience` stored with it, **in one transaction**, so
-    /// a failure can't leave the record under the new epoch with the old epoch stored. Its
+    /// [`replace_credentials`] (conditional on `before`, the record, the wrap, the stamp), the
+    /// epoch and protocol version of `resilience` stored with it, and any pending change of
+    /// address dropped, **in one transaction**, so a failure can't leave the record under the new
+    /// epoch with the old epoch stored or allow an older-epoch pending change to overwrite it. Its
     /// web-vault switch and key version are not written: they were read before the transaction
-    /// and may have changed since. The password did not change, so the account's pending change
-    /// of address is kept. `false`: the account was not as `before` read it, and nothing was
-    /// written.
+    /// and may have changed since. `false`: the account was not as `before` read it, and nothing
+    /// was written.
     ///
     /// [`replace_credentials`]: Self::replace_credentials
     fn rekey_credentials(

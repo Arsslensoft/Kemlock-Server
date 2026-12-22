@@ -7,6 +7,7 @@ mod fakes;
 use fakes::unlock::*;
 use fakes::*;
 use kemlock_app::devices::{Answer, ApprovalRequestInput};
+use kemlock_app::ports::Clock;
 use kemlock_app::sso::{SpaceMembership, SpaceRole};
 use kemlock_app::{Actor, AppError, DeviceInfo, OpaqueFinishInput, SignedIn};
 use kemlock_domain::unlock::{KX1_PUBLIC_KEY_LEN, SEALED_BOX_OVERHEAD};
@@ -131,6 +132,7 @@ async fn an_approved_device_is_refused_for_a_member_of_a_requiring_space() {
     answer_approval(&world)
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: vec![0x5b; SEALED_BOX_OVERHEAD + 64],

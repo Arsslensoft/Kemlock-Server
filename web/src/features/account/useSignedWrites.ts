@@ -14,7 +14,7 @@ const owners = createOwnerSigningApi(api);
 const eraseApi = createEraseAccountApi(api);
 
 /** The signed-writes card of Account security. `secondStep` is whether a second step is on. */
-export function useSignedWrites(email: string, secondStep: boolean) {
+export function useSignedWrites(email: string, secondStep: boolean, usesSecretKey = false) {
   const queryClient = useQueryClient();
   const userId = useSessionState(session).userId;
   const state = useQuery({
@@ -27,13 +27,20 @@ export function useSignedWrites(email: string, secondStep: boolean) {
   const canMail = useCanMail();
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['security', 'signed-writes'] });
   const wiring = {
-    api: { require: owners.require, clear: owners.clear, prelogin: api.prelogin, opaqueStart: api.opaqueStart },
+    api: {
+      require: owners.require,
+      clear: owners.clear,
+      prelogin: api.prelogin,
+      ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
+      opaqueStart: api.opaqueStart,
+    },
     crypto: vaultCrypto,
   };
 
   const props: SignedWritesProps = {
     required: state.isPending ? undefined : (state.data ?? false),
     secondStep,
+    usesSecretKey,
     busy: pending,
     keyProof,
     actions: {
@@ -50,9 +57,11 @@ export function useSignedWrites(email: string, secondStep: boolean) {
               .then(() => true)
               .catch(() => false)
           : Promise.resolve(false),
-      turnOff: async (password, proof) => {
+      turnOff: async (password, proof, secretKey) => {
         if (userId == null) return false;
-        const done = await run(() => clearSignedWrites(wiring, { userId, email, password, proof, secondStep }));
+        const done = await run(() =>
+          clearSignedWrites(wiring, { userId, email, password, secretKey, proof, secondStep }),
+        );
         await refresh();
         return done === true;
       },

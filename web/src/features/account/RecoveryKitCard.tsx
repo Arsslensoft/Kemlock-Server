@@ -19,6 +19,8 @@ export interface RecoveryKitProps {
   keyProof?: KeyProof | undefined;
   /** Whether a second step is on: the master password proves only while none is. */
   secondStepOn?: boolean;
+  /** Whether the account has a master password: only then is the password offered as a proof. */
+  hasPassword?: boolean | undefined;
   busy: boolean;
   actions: {
     /** Makes a kit in the key worker; true when its pieces are ready to show. */
@@ -33,12 +35,21 @@ export interface RecoveryKitProps {
 }
 
 /** The Recovery Kit as rows of the two-step card: make, make again, remove. */
-export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = false, actions }: RecoveryKitProps) {
+export function RecoveryKitCard({
+  kit,
+  making,
+  busy,
+  keyProof,
+  secondStepOn = false,
+  hasPassword,
+  actions,
+}: RecoveryKitProps) {
   const t = useT();
   const [removing, setRemoving] = useState(false);
   const [proof, setProof] = useState<UiProof>('');
   const [typed, setTyped] = useState('');
   const replacing = kit != null;
+  const passwordProof = !secondStepOn && hasPassword === true;
 
   async function begin() {
     setTyped('');
@@ -102,7 +113,7 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
         >
           <Notice tone="warn">{t('security.kit.once')}</Notice>
           {replacing ? <p className="hint">{t('security.kit.replaces')}</p> : null}
-          {replacing ? <ProofHint sent="security.kit.proofSent" password={!secondStepOn} /> : null}
+          {replacing ? <ProofHint sent="security.kit.proofSent" password={passwordProof} /> : null}
           <ol className="kit-pieces">
             {making.pieces.map((piece, i) => (
               <li key={piece} className="kit-piece">
@@ -128,7 +139,7 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
                 onChange={setProof}
                 keyProof={keyProof}
                 busy={busy}
-                masterPassword={!secondStepOn}
+                masterPassword={passwordProof}
               />
             ) : null}
             <div className="actions">
@@ -168,8 +179,8 @@ export function RecoveryKitCard({ kit, making, busy, keyProof, secondStepOn = fa
           }}
         >
           <p className="hint">{t('security.kit.removeBody')}</p>
-          <ProofHint sent="security.kit.proofSent" password={!secondStepOn} />
-          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} masterPassword={!secondStepOn} />
+          <ProofHint sent="security.kit.proofSent" password={passwordProof} />
+          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} masterPassword={passwordProof} />
           <div className="actions">
             <Button type="submit" variant="danger" isDisabled={busy || proofBlank(proof)}>
               {t('security.kit.removeConfirm')}

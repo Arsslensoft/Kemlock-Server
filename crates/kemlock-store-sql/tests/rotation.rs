@@ -384,6 +384,7 @@ async fn an_approval_that_holds_the_old_root_key_does_not_survive_the_install(st
         state: ApprovalState::Approved,
         sealed_key: Some(vec![5; 1700]),
         answered_at: Some(T0),
+        approver_auth_time: Some(T0),
         created_at: T0,
         expires_at: T0 + time::Duration::minutes(15),
     };
@@ -392,6 +393,7 @@ async fn an_approval_that_holds_the_old_root_key_does_not_survive_the_install(st
         state: ApprovalState::Pending,
         sealed_key: None,
         answered_at: None,
+        approver_auth_time: None,
         ..answered.clone()
     };
     for request in [&answered, &waiting] {
@@ -834,6 +836,9 @@ async fn a_pending_change_of_address_does_not_survive_the_install(store: &SqlSto
         kdf: KdfParams::new_account([3; 16]),
         wrapped_root_key: vec![2; 92],
         key_version: 1,
+        opaque_epoch: Some(1),
+        auth_protocol_version: Some(1),
+        secret_key_version: Some(0),
         requested_at: T0 - time::Duration::hours(1),
         expires_at: T0 + time::Duration::hours(23),
     };

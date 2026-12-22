@@ -22,6 +22,7 @@ function card(over: Partial<RecoveryKitProps> = {}, mail = true) {
   const props: RecoveryKitProps = {
     kit: null,
     making: null,
+    hasPassword: true,
     busy: false,
     actions: {
       start: vi.fn(async () => undefined),
@@ -118,6 +119,33 @@ describe('RecoveryKitCard', () => {
     card({ kit: KIT, secondStepOn: true });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
+  });
+
+  it('offers no master password or password hint when hasPassword is false or still loading', async () => {
+    for (const hasPassword of [false, undefined] as const) {
+      const { unmount } = renderWithIntl(
+        <ProofMailProvider value={false}>
+          <RecoveryKitCard
+            kit={KIT}
+            making={null}
+            hasPassword={hasPassword}
+            busy={false}
+            actions={{
+              start: vi.fn(async () => undefined),
+              cancel: vi.fn(),
+              askProof: vi.fn(async () => true),
+              confirm: vi.fn(async () => true),
+              remove: vi.fn(async () => true),
+            }}
+          />
+        </ProofMailProvider>,
+      );
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Remove' }));
+      expect(screen.queryByLabelText('Your master password, to prove it is you')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Use my master password' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Enter your master password/)).not.toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('warns when the kit is for an older key', () => {

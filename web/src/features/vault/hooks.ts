@@ -3,7 +3,8 @@ import { queryOptions, useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
-import { floorStore, spaceDeps } from '@/features/spaces/deps';
+import { floorStore, spaceDeps, vaultHooks } from '@/features/spaces/deps';
+import { createVaultChainedSpaceStore, createVaultSyncCoordinator } from '@/spaces/chainedSync';
 import { writableCollectionsKey } from '@/features/spaces/refresh';
 import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
@@ -105,31 +106,51 @@ export function useAdminFields(): AdminFieldDef[] {
 
 export const vaultKey = ['vault'] as const;
 
-export const vaultQuery = queryOptions({
-  queryKey: vaultKey,
-  queryFn: async () => {
-    // Locking clears this query while the page is still mounted, so it asks again at once. With the
-    // keys gone no item would open, and the unreadable ones would stay in the store at their
-    // revision: the sync after the next unlock finds nothing new and never opens them.
-    if (session.getState().status !== 'unlocked') throw new Error('the vault is locked');
-    const items = await syncVault(deps, vaultStore);
+function publish(): void {
+  queryClient.setQueryData(vaultKey, vaultStore.snapshot());
+}
+
+// Coordinates full vault syncs with `vaultHooks.chainedSpaces` without deadlocking `deferredSpace`
+// against `remember()` or failing open across `410 full-sync-required` resets.
+const syncCoordinator = createVaultSyncCoordinator({
+  isUnlocked: () => session.getState().status === 'unlocked',
+  sync: ({ onReset, onPersonalSynced }) =>
+    syncVault({ ...deps, onReset, onPersonalSynced }, vaultStore),
+  onAfterSync: () => {
+    publish();
     // The open change-password requests of the spaces are read again after every sync.
     requestsAfterSync();
     // The ledger now holds all the server serves: check it against the manifests, without waiting.
     manifestKeeper.markComplete();
     void manifestKeeper.verify();
-    return items;
   },
+});
+
+export const vaultQuery = queryOptions({
+  queryKey: vaultKey,
+  // Locking clears this query while the page is still mounted, so it asks again at once. With the
+  // keys gone no item would open, and the unreadable ones would stay in the store at their
+  // revision: the sync after the next unlock finds nothing new and never opens them.
+  queryFn: () => syncCoordinator.runSync(),
   staleTime: 15_000,
   refetchInterval: 30_000,
 });
 
-function publish(): void {
-  queryClient.setQueryData(vaultKey, vaultStore.snapshot());
-}
+// Synced chained-space IDs ride in the account's own sealed `settings` item, so a fresh browser
+// refuses `/chain: []` for any space previously seen chained on another device or browser.
+vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
+  ensureSynced: (force) => syncCoordinator.ensureSynced(force),
+  getItem: (id) => vaultStore.items.get(id),
+  async save(input) {
+    const saved = await saveItem(deps, vaultStore, input);
+    publish();
+    return saved;
+  },
+});
 
 /** Forgets the opened items (on lock and sign-out). */
 export function clearVault(): void {
+  syncCoordinator.reset();
   vaultStore.reset();
   manifestKeeper.reset();
   spaceKeys.forget();

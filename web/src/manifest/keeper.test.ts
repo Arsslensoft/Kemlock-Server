@@ -348,6 +348,39 @@ describe('a space’s manifest', () => {
     ]);
   });
 
+  it('flags a space item whose ciphertext or deleted state changes at the same revision', async () => {
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 4, 'orig')] }, MEMBER));
+    await run.sync([item(A, 4, 'tampered', SPACE)]);
+    expect(run.keeper.getWarning().items.map(({ owner, id, verdict }) => [owner, id, verdict])).toEqual([
+      [SPACE, A, 'conflict'],
+    ]);
+
+    const tombRun = setup({ spaceSigner: async () => utf8(MEMBER) });
+    tombRun.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 4, 'orig')] }, MEMBER));
+    await tombRun.sync([tombstone(A, 4, SPACE)]);
+    expect(tombRun.keeper.getWarning().items.map(({ owner, id, verdict }) => [owner, id, verdict])).toEqual([
+      [SPACE, A, 'conflict'],
+    ]);
+  });
+
+  it('takes a signed sibling at the same revision without a warning, and signs it in', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [await listed(A, 4, 'orig')] }));
+    // The same revision twice in one session: first the listed copy, then the other head.
+    run.keeper.served(item(A, 4, 'orig'), true, 'signed');
+    run.keeper.served(item(A, 4, 'sibling'), true, 'signed');
+    run.keeper.markComplete();
+    await run.keeper.verify(true);
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+    await run.keeper.wrote([item(B, 1)]);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries).toEqual(
+      expect.arrayContaining([await listed(A, 4, 'sibling'), await listed(B, 1)]),
+    );
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+  });
+
   it('flags an item it lists that the server did not serve, as a space member is sent every envelope', async () => {
     const run = setup({ spaceSigner: async () => utf8(MEMBER) });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 2, 'one')] }, MEMBER));

@@ -65,6 +65,22 @@ describe('RotateKeysCard', () => {
     expect(screen.getByLabelText('Master password')).toBeTruthy();
   });
 
+  it('shows a contact that can not be verified, and does not let it be kept', async () => {
+    card({
+      impact: {
+        contacts: [{ id: 'g1', email: 'theo@example.org', bundle: null, fingerprint: null }],
+        passkeys: 0,
+        emergency: 1,
+        asContact: 0,
+        recovery: 0,
+        hasKit: false,
+        hasPassword: true,
+      },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate keys' }));
+    expect(screen.getByRole('checkbox', { name: /theo@example.org can't be verified/ })).toBeDisabled();
+  });
+
   it('keeps a contact only when their fingerprint was compared, and sends that very bundle', async () => {
     const contacts = [
       { id: 'g1', email: 'ann@example.org', bundle: 'QUJD', fingerprint: '11111 22222' },

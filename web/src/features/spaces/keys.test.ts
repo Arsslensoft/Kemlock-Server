@@ -8,7 +8,10 @@ import type { SpaceDeps } from './model';
 
 // The boxes these tests serve carry no signature; `signed` says to treat them as signed ones, so the
 // writable-collection list is tested apart from the box checks (boxes.test.ts).
-const state = vi.hoisted(() => ({ signed: true }));
+const state = vi.hoisted(() => ({
+  signed: true,
+  readOnlyReasons: new Map<string, 'unsigned' | 'untrusted' | 'former'>(),
+}));
 vi.mock('./boxes', async (importOriginal) => {
   const original = await importOriginal<typeof import('./boxes')>();
   return {
@@ -19,12 +22,20 @@ vi.mock('./boxes', async (importOriginal) => {
       options?: Parameters<typeof original.openUnchainedKeys>[2],
     ) => {
       const readOnly = await original.openUnchainedKeys(ctx, served, { acceptUnsigned: true, ...options });
-      return state.signed ? [] : readOnly;
+      if (state.signed) {
+        original.clearOpenedUnsigned();
+        for (const [ref, reason] of state.readOnlyReasons) {
+          original.markOpenedKey(ctx.spaceId, ref as 'space' | `collection:${string}`, reason);
+        }
+        return [];
+      }
+      return readOnly;
     },
   };
 });
 beforeEach(() => {
   state.signed = true;
+  state.readOnlyReasons.clear();
 });
 
 const SPACE = '00000000-0000-4000-8000-0000000000bb';
@@ -211,6 +222,27 @@ describe('loadWritableCollections', () => {
     expect(await loadWritableCollections(d)).toEqual([]);
     state.signed = true;
     expect((await loadWritableCollections(d)).length).toBeGreaterThan(0);
+  });
+
+  it('skips collections and spaces whose opened key is read-only (untrusted or former sealer)', async () => {
+    const d = deps(view('owner', []));
+
+    // One collection read-only (untrusted sealer): only the other writable collection is offered.
+    state.readOnlyReasons.set(`collection:${C1}`, 'untrusted');
+    expect((await loadWritableCollections(d)).map((c) => c.collectionId)).toEqual([C2]);
+
+    // Former member sealer on a collection is skipped the same way.
+    state.readOnlyReasons.clear();
+    state.readOnlyReasons.set(`collection:${C2}`, 'former');
+    expect((await loadWritableCollections(d)).map((c) => c.collectionId)).toEqual([C1]);
+
+    // A read-only space key skips every collection of that space.
+    state.readOnlyReasons.clear();
+    state.readOnlyReasons.set('space', 'untrusted');
+    expect(await loadWritableCollections(d)).toEqual([]);
+
+    state.readOnlyReasons.set('space', 'former');
+    expect(await loadWritableCollections(d)).toEqual([]);
   });
 
   it('skips a space that is not confirmed yet, and one whose keys do not open', async () => {

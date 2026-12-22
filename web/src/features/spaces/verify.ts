@@ -208,7 +208,11 @@ async function verifyConfirmed(
   } catch {
     throw new MemberNotVerified(member, 'bad-confirmation');
   }
-  const ok = await ctx.crypto.verifyConfirmation({
+  // Newly created unchained confirmations are signed under `unchained-confirm` (domain-separated
+  // from chain-record `confirm` statements). Legacy unchained confirmations signed under `confirm`
+  // are still verified for read-only compatibility; `boxes.ts` ensures any key box sealed by an
+  // unpinned member (even with a replayed `confirm` statement) opens read-only and never writable.
+  const check = {
     space: ctx.spaceId,
     member: member.user,
     memberKeyVersion: parsed.keyVersion,
@@ -217,7 +221,10 @@ async function verifyConfirmed(
     confirmerBundle: decodeB64(confirmer.publicBundle),
     statement,
     signature,
-  });
+  };
+  const ok =
+    (await ctx.crypto.verifyConfirmation({ ...check, context: 'unchained-confirm' })) ||
+    (await ctx.crypto.verifyConfirmation({ ...check, context: 'confirm' }));
   if (!ok) throw new MemberNotVerified(member, 'bad-confirmation');
   return parsed;
 }

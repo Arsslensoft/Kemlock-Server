@@ -23,7 +23,7 @@ use kemlock_crypto::{
     kx1,
     owner::OwnerKind,
     sealed_box::{self, context},
-    sig1::context::CONFIRM,
+    sig1::context::{CONFIRM, UNCHAINED_CONFIRM},
 };
 use zeroize::Zeroizing;
 
@@ -32,8 +32,12 @@ use crate::{
     session::{FIRST_KEY_VERSION, SealedItemRef, Session, Slot},
 };
 
-/// The context a signed statement must be made under.
+/// The context a legacy or chain-record confirmation statement is signed under.
 pub(crate) const CONFIRM_CONTEXT: &str = CONFIRM;
+
+/// The context a newly created unchained confirmation statement is signed under, isolated from
+/// chain-record `"confirm"` statements.
+pub(crate) const UNCHAINED_CONFIRM_CONTEXT: &str = UNCHAINED_CONFIRM;
 
 /// What every confirmation statement starts with.
 const STATEMENT_LABEL: &[u8] = b"kemlock/v1/confirm";
@@ -77,8 +81,8 @@ impl Facts {
 }
 
 /// Whether `signature` is the confirmer's `sig1` signature, under their bundle's key, over exactly
-/// the statement these facts give with the bundle's own account as confirmer. Public data only, so
-/// it needs no session. Anything malformed is simply `false`.
+/// the statement these facts give with the bundle's own account as confirmer, under context
+/// `"confirm"`. Public data only, so it needs no session. Anything malformed is simply `false`.
 pub(crate) fn verify_confirmation(
     confirmer_bundle: &[u8],
     facts: &Facts,
@@ -92,6 +96,67 @@ pub(crate) fn verify_confirmation(
         .statement(bundle.account_id)
         .verify(&bundle.sig_public, statement, signature)
         .is_ok()
+}
+
+/// As [`verify_confirmation`], under the domain-separated `"unchained-confirm"` context: a
+/// chain-era `"confirm"` signature is refused.
+pub(crate) fn verify_unchained_confirmation(
+    confirmer_bundle: &[u8],
+    facts: &Facts,
+    statement: &[u8],
+    signature: &[u8],
+) -> bool {
+    let Ok(bundle) = Bundle::from_bytes(confirmer_bundle) else {
+        return false;
+    };
+    facts
+        .statement(bundle.account_id)
+        .verify_unchained(&bundle.sig_public, statement, signature)
+        .is_ok()
+}
+
+/// Verifies a confirmation statement under an explicit context (`"confirm"` or
+/// `"unchained-confirm"`). Any other context is `false`.
+pub(crate) fn verify_confirmation_with_context(
+    confirmer_bundle: &[u8],
+    facts: &Facts,
+    statement: &[u8],
+    signature: &[u8],
+    context: &str,
+) -> bool {
+    match context {
+        CONFIRM_CONTEXT => verify_confirmation(confirmer_bundle, facts, statement, signature),
+        UNCHAINED_CONFIRM_CONTEXT => {
+            verify_unchained_confirmation(confirmer_bundle, facts, statement, signature)
+        }
+        _ => false,
+    }
+}
+
+/// Seals `root` to an emergency contact under `"emergency-access"` with `aad = grantee` (16 bytes).
+/// Verifies that `bundle` parses, carries its own `sig1` self-signature (`bundle_signature`),
+/// names `grantee` as its account, and does not belong to `account_id` itself.
+pub(crate) fn seal_emergency_root(
+    root: &RootKey,
+    account_id: [u8; 16],
+    bundle: &[u8],
+    bundle_signature: &[u8],
+    grantee: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let parsed = Bundle::from_bytes(bundle)?;
+    if grantee.len() != 16
+        || parsed.account_id.as_slice() != grantee
+        || parsed.account_id == account_id
+        || parsed.verify_self_signature(bundle_signature).is_err()
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(sealed_box::seal(
+        &parsed.kx1_public,
+        context::EMERGENCY_ACCESS,
+        grantee,
+        root.as_bytes(),
+    )?)
 }
 
 impl Session {
@@ -162,20 +227,13 @@ impl Session {
         grantee: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let unlocked = self.unlocked()?;
-        let parsed = Bundle::from_bytes(bundle)?;
-        if grantee.len() != 16
-            || parsed.account_id.as_slice() != grantee
-            || parsed.account_id == unlocked.account_id
-            || parsed.verify_self_signature(bundle_signature).is_err()
-        {
-            return Err(Error::Invalid);
-        }
-        Ok(sealed_box::seal(
-            &parsed.kx1_public,
-            context::EMERGENCY_ACCESS,
+        seal_emergency_root(
+            &unlocked.root,
+            unlocked.account_id,
+            bundle,
+            bundle_signature,
             grantee,
-            unlocked.root.as_bytes(),
-        )?)
+        )
     }
 
     /// The statement the unlocked account would sign: the confirmation of `facts`, with this
@@ -186,10 +244,11 @@ impl Session {
     }
 
     /// A `sig1` signature of the unlocked account over `statement`. Only a confirmation statement
-    /// naming this account as the confirmer, under context `"confirm"`, is signed.
+    /// naming this account as the confirmer, under context `"confirm"` or `"unchained-confirm"`,
+    /// is signed.
     pub(crate) fn sign_statement(&self, statement: &[u8], context: &str) -> Result<Vec<u8>, Error> {
         let unlocked = self.unlocked()?;
-        if context != CONFIRM_CONTEXT
+        if (context != CONFIRM_CONTEXT && context != UNCHAINED_CONFIRM_CONTEXT)
             || statement.len() != STATEMENT_LEN
             || !statement.starts_with(STATEMENT_LABEL)
             || statement[STATEMENT_LEN - 16..] != unlocked.account_id
@@ -270,6 +329,10 @@ mod tests {
             session.sign_statement(&[0; STATEMENT_LEN], CONFIRM_CONTEXT),
             Err(Error::Locked)
         );
+        assert_eq!(
+            session.sign_statement(&[0; STATEMENT_LEN], UNCHAINED_CONFIRM_CONTEXT),
+            Err(Error::Locked)
+        );
         assert_eq!(session.open_emergency_key(&[0; 1700]), Err(Error::Locked));
     }
 
@@ -295,6 +358,15 @@ mod tests {
         assert!(!verify_confirmation(&[], &facts, &[0; 134], &[0; 3373]));
         assert!(!verify_confirmation(
             &[0; 7242], &facts, &[0; 134], &[0; 3373]
+        ));
+        assert!(!verify_unchained_confirmation(
+            &[],
+            &facts,
+            &[0; 134],
+            &[0; 3373]
+        ));
+        assert!(!verify_confirmation_with_context(
+            &[0; 7242], &facts, &[0; 134], &[0; 3373], "bundle"
         ));
     }
 

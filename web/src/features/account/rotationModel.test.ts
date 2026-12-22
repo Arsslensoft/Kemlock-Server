@@ -5,6 +5,7 @@ import type { ItemDto } from '@/api/types';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { makeBundleB64 } from '@/test/bundles';
 import { crypto as fakeCrypto, fakeCalls, resetFakeCrypto } from '@/test/fake-crypto';
+import { SecretKeyRequiredError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
 import { registerLocalStore } from '@/local/registry';
 import {
@@ -15,6 +16,7 @@ import {
   readdPasskeyUnlock,
   rotateKeys,
 } from './rotationModel';
+import { verifiedRotationContacts } from './useRotateKeys';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const DEVICE = '00000000-0000-4000-8000-0000000000d1';
@@ -318,35 +320,140 @@ describe('rotateKeys', () => {
     expect(result.kit).toBeNull();
   });
 
-  it('seals the new root key to a contact whose bundle the person compared, and only to that one', async () => {
+  it('seals the new root key to a contact whose signed bundle the person compared, and only to that one', async () => {
     const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
     const OTHER = '00000000-0000-4000-8000-0000000000c2';
     const bundle = makeBundleB64(GRANTEE);
     const swapped = makeBundleB64(GRANTEE, 1, 0x33);
-    const grant = (id: string, granteeId: string, granteeBundle: string) => ({
+    const validSig = encodeB64(utf8('sig'));
+    const grant = (
+      id: string,
+      granteeId: string,
+      granteeBundle: string,
+      granteeBundleSignature: string | null = validSig,
+    ) => ({
       id,
       state: 'confirmed',
       granteeId,
       granteeEmail: `${id}@example.org`,
       granteeBundle,
+      granteeBundleSignature,
     });
     const held = plan({
-      emergency: [grant('kept', GRANTEE, bundle), grant('swapped', GRANTEE, swapped), grant('unseen', OTHER, bundle), grant('wrong-account', OTHER, makeBundleB64(GRANTEE))],
+      emergency: [
+        grant('kept', GRANTEE, bundle),
+        grant('swapped', GRANTEE, swapped),
+        grant('unseen', OTHER, bundle),
+        grant('wrong-account', OTHER, makeBundleB64(GRANTEE)),
+        grant('unsigned', GRANTEE, bundle, null),
+        grant('self', USER, makeBundleB64(USER)),
+      ],
     });
     const { deps, installs } = setup({ plans: [held] });
     const result = await rotateKeys(deps, {
       email: 'sam@example.org',
       password: 'pw',
       makeKit: false,
-      // The person compared `bundle` for the first, the old bundle for the second (the server now
-      // serves another), and nothing for the third; the fourth names a bundle of another account.
-      emergencyKeep: { kept: bundle, swapped: bundle, 'wrong-account': makeBundleB64(GRANTEE) },
+      // The person compared `bundle` for `kept`, the old bundle for `swapped`, nothing for
+      // `unseen`, a wrong-account bundle, an unsigned bundle, and their own account's bundle.
+      emergencyKeep: {
+        kept: bundle,
+        swapped: bundle,
+        'wrong-account': makeBundleB64(GRANTEE),
+        unsigned: bundle,
+        self: makeBundleB64(USER),
+      },
     });
     const request = installs[0];
     expect(request?.emergency?.map((box) => box.id)).toEqual(['kept']);
-    expect(request?.dropEmergency?.sort()).toEqual(['swapped', 'unseen', 'wrong-account']);
-    expect(fakeCalls.filter((call) => call === 'rotationSealRootKey')).toHaveLength(1);
-    expect(result.removed.emergency).toBe(3);
+    expect(request?.dropEmergency?.sort()).toEqual(['self', 'swapped', 'unseen', 'unsigned', 'wrong-account']);
+    expect(fakeCalls.filter((call) => call === 'rotationSealEmergencyKey')).toHaveLength(1);
+    expect(result.removed.emergency).toBe(5);
+  });
+
+  it('refuses to seal the new root key when an emergency contact bundle signature fails verification', async () => {
+    const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
+    const bundle = makeBundleB64(GRANTEE);
+    const held = plan({
+      emergency: [
+        {
+          id: 'forged',
+          state: 'confirmed',
+          granteeId: GRANTEE,
+          granteeEmail: 'forged@example.org',
+          granteeBundle: bundle,
+          granteeBundleSignature: encodeB64(utf8('bad-sig')),
+        },
+      ],
+    });
+    const { deps } = setup({ plans: [held] });
+    await expect(
+      rotateKeys(deps, {
+        email: 'sam@example.org',
+        password: 'pw',
+        makeKit: false,
+        emergencyKeep: { forged: bundle },
+      }),
+    ).rejects.toThrow('invalid');
+  });
+
+  it('gives a fingerprint only for an emergency contact whose bundle self-signature verifies', async () => {
+    const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
+    const OTHER = '00000000-0000-4000-8000-0000000000c2';
+    const validBundle = makeBundleB64(GRANTEE);
+    const validSig = encodeB64(utf8('sig'));
+    const contacts = await verifiedRotationContacts(
+      [
+        {
+          id: 'good',
+          state: 'confirmed',
+          granteeId: GRANTEE,
+          granteeEmail: 'good@example.org',
+          granteeBundle: validBundle,
+          granteeBundleSignature: validSig,
+        },
+        {
+          id: 'no-sig',
+          state: 'confirmed',
+          granteeId: OTHER,
+          granteeEmail: 'nosig@example.org',
+          granteeBundle: makeBundleB64(OTHER),
+          granteeBundleSignature: null,
+        },
+        {
+          id: 'bad-sig',
+          state: 'confirmed',
+          granteeId: OTHER,
+          granteeEmail: 'badsig@example.org',
+          granteeBundle: makeBundleB64(OTHER),
+          granteeBundleSignature: encodeB64(utf8('forged')),
+        },
+        {
+          id: 'wrong-account',
+          state: 'confirmed',
+          granteeId: OTHER,
+          granteeEmail: 'wrong@example.org',
+          granteeBundle: validBundle,
+          granteeBundleSignature: validSig,
+        },
+        {
+          id: 'self',
+          state: 'confirmed',
+          granteeId: USER,
+          granteeEmail: 'self@example.org',
+          granteeBundle: makeBundleB64(USER),
+          granteeBundleSignature: validSig,
+        },
+      ],
+      USER,
+      fakeCrypto,
+    );
+    // Every grant is listed, so the person sees which ones the rotation removes.
+    expect(contacts.map((c) => c.id)).toEqual(['good', 'no-sig', 'bad-sig', 'wrong-account', 'self']);
+    expect(contacts[0]?.fingerprint).toBeTruthy();
+    for (const contact of contacts.slice(1)) {
+      expect(contact, contact.id).toMatchObject({ bundle: null, fingerprint: null });
+    }
   });
 
   it('seals a recovery enrolment to the key a verified chain gives, and removes the others', async () => {
@@ -444,6 +551,51 @@ describe('rotateKeys', () => {
       RotationPasswordError,
     );
   });
+  it('proves a 2SKD password and wraps the rotated root key under rotationWrapPasswordV2', async () => {
+    const { api, deps, installs } = setup();
+    Object.assign(api, {
+      preloginInfo: vi.fn(async () => ({
+        kdf: { memoryKib: 65536, iterations: 3, parallelism: 4, salt: encodeB64(new Uint8Array(16)) },
+        secretKeyVersion: 1,
+        opaqueEpoch: 1,
+      })),
+    });
+
+    const result = await rotateKeys(deps, {
+      email: 'sam@example.org',
+      password: 'correct horse',
+      secretKey: 'KL1-000000-000000-000000-000000-00000',
+      makeKit: false,
+    });
+
+    expect(result.keyVersion).toBe(2);
+    expect(installs).toHaveLength(1);
+    expect(fromUtf8(decodeWrapped(installs[0]?.wrappedRootKey))).toContain('wrapped-v2:v2:');
+    expect(fakeCalls).toContain('derive2skdAuthSecret');
+    expect(fakeCalls).toContain('rotationWrapPasswordV2');
+    expect(fakeCalls).not.toContain('rotationWrapPassword');
+    expect(fakeCalls.indexOf('rotationCommit')).toBeGreaterThan(
+      fakeCalls.indexOf('rotationWrapPasswordV2'),
+    );
+  });
+
+  it('aborts cleanly and reports SecretKeyRequiredError when a 2SKD account rotates without a Secret Key', async () => {
+    const { api, deps } = setup();
+    Object.assign(api, {
+      preloginInfo: vi.fn(async () => ({
+        kdf: { memoryKib: 65536, iterations: 3, parallelism: 4, salt: encodeB64(new Uint8Array(16)) },
+        secretKeyVersion: 1,
+        opaqueEpoch: 1,
+      })),
+    });
+
+    await expect(
+      rotateKeys(deps, { email: 'sam@example.org', password: 'correct horse', makeKit: false }),
+    ).rejects.toBeInstanceOf(SecretKeyRequiredError);
+    expect(api.install).not.toHaveBeenCalled();
+    expect(api.abandon).toHaveBeenCalledOnce();
+    expect(fakeCalls).toContain('rotationAbort');
+  });
 });
 
 function decodeWrapped(value: string | undefined): Uint8Array {
@@ -490,5 +642,42 @@ describe('readdPasskeyUnlock', () => {
       ).rejects.toBeInstanceOf(PasskeyError);
     }
     expect(putPrf).not.toHaveBeenCalled();
+  });
+
+  it('calls a proof builder only after the passkey touch succeeds', async () => {
+    const order: string[] = [];
+    const putPrf = vi.fn(async () => {
+      order.push('putPrf');
+    });
+    const assert = vi.fn(async () => {
+      order.push('assert');
+      return { credentialId: utf8('credential'), prfOutput: utf8('prf-output') };
+    });
+    const buildProof = vi.fn(async () => {
+      order.push('proof');
+      return '731904';
+    });
+    await readdPasskeyUnlock(
+      { api: { putPrf }, crypto: fakeCrypto, assert, randomBytes: (n) => new Uint8Array(n) },
+      { id: 'p1', credentialId: CREDENTIAL },
+      buildProof,
+    );
+    expect(order).toEqual(['assert', 'proof', 'putPrf']);
+    expect(putPrf).toHaveBeenCalledWith('p1', { wrappedKey: expect.any(String), keyVersion: 1 }, '731904');
+
+    // When the passkey touch fails or returns no PRF output, the proof builder is never called.
+    const unused = vi.fn(async () => '731904');
+    await expect(
+      readdPasskeyUnlock(
+        {
+          api: { putPrf },
+          crypto: fakeCrypto,
+          assert: vi.fn(async () => ({ credentialId: utf8('credential') })),
+        },
+        { id: 'p1', credentialId: CREDENTIAL },
+        unused,
+      ),
+    ).rejects.toBeInstanceOf(PasskeyError);
+    expect(unused).not.toHaveBeenCalled();
   });
 });

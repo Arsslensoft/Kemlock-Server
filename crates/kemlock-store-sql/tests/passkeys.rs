@@ -8,12 +8,46 @@ mod common;
 
 use common::{external, file, memory, unique_email, user};
 use kemlock_app::passkeys::{ChallengeKind, ChallengeRepo, PasskeyRepo};
-use kemlock_app::ports::{StoreError, UserRepo};
-use kemlock_domain::{Passkey, PasskeyId, PrfWrap, UserId};
+use kemlock_app::platform::Hasher;
+use kemlock_app::ports::{Clock, Random, StoreError, UserRepo};
+use kemlock_app::profile::RemovePassword;
+use kemlock_app::recovery_kit::RecoveryKitRepo;
+use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo};
+use kemlock_domain::{Passkey, PasskeyId, PrfWrap, RecoveryKit, UserId};
 use kemlock_store_sql::SqlStore;
+use std::sync::atomic::{AtomicU64, Ordering};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
+
+#[derive(Default)]
+struct TestEnv(AtomicU64);
+
+impl Clock for TestEnv {
+    fn now(&self) -> OffsetDateTime {
+        T0 + Duration::seconds(self.0.fetch_add(1, Ordering::Relaxed) as i64 + 1)
+    }
+}
+
+impl Random for TestEnv {
+    fn fill(&self, buf: &mut [u8]) {
+        let mut n = self.0.fetch_add(1, Ordering::Relaxed) + 1;
+        for byte in buf {
+            n = n.wrapping_mul(6364136223846793005).wrapping_add(1);
+            *byte = (n >> 56) as u8;
+        }
+    }
+}
+
+impl Hasher for TestEnv {
+    fn sha256(&self, data: &[u8]) -> [u8; 32] {
+        kemlock_crypto::hash::sha256(data)
+    }
+
+    fn hmac_sha256(&self, key: &[u8], data: &[u8]) -> [u8; 32] {
+        kemlock_crypto::hash::hmac_sha256(key, data)
+    }
+}
 
 const T0: OffsetDateTime = datetime!(2026-11-23 10:00:00 UTC);
 
@@ -367,9 +401,165 @@ async fn challenges(store: &SqlStore) {
     );
 }
 
+async fn last_way_in_protection(store: &SqlStore) {
+    // 1. Passwordless, non-SSO account with two passkeys: deleting the first succeeds, deleting
+    //    the last is refused with StoreError::LastWayIn.
+    let mut pwless = user(&unique_email("last-way-pwless"));
+    pwless.opaque_record = None;
+    pwless.wrapped_root_key = Vec::new();
+    UserRepo::insert(store, &pwless).await.expect("insert");
+    let pk1 = passkey(pwless.id, "Laptop", T0);
+    let pk2 = passkey(pwless.id, "Phone", T0 + Duration::minutes(1));
+    PasskeyRepo::insert_passkey(store, &pk1)
+        .await
+        .expect("insert pk1");
+    PasskeyRepo::insert_passkey(store, &pk2)
+        .await
+        .expect("insert pk2");
+    PasskeyRepo::delete_passkey(store, pwless.id, pk1.id)
+        .await
+        .expect("first of two deleted");
+    assert_eq!(
+        PasskeyRepo::delete_passkey(store, pwless.id, pk2.id).await,
+        Err(StoreError::LastWayIn)
+    );
+    assert_eq!(
+        PasskeyRepo::passkeys_of(store, pwless.id)
+            .await
+            .expect("list")
+            .len(),
+        1
+    );
+    // Deleting a nonexistent passkey still returns NotFound, not LastWayIn.
+    assert_eq!(
+        PasskeyRepo::delete_passkey(store, pwless.id, PasskeyId::random()).await,
+        Err(StoreError::NotFound)
+    );
+
+    // 2. An unconfirmed SSO identity does not count as a confirmed way in.
+    SsoIdentityRepo::insert_identity(
+        store,
+        &SsoIdentity {
+            issuer: format!("https://idp.example.org/{}", Uuid::new_v4().simple()),
+            subject: "sub-unconfirmed".to_owned(),
+            user: pwless.id,
+            email: pwless.email.as_str().to_owned(),
+            linked_at: T0,
+            last_login_at: T0,
+            confirmed: false,
+        },
+    )
+    .await
+    .expect("link unconfirmed sso");
+    assert_eq!(
+        PasskeyRepo::delete_passkey(store, pwless.id, pk2.id).await,
+        Err(StoreError::LastWayIn)
+    );
+
+    // 3. A confirmed SSO identity allows deleting the last passkey.
+    SsoIdentityRepo::insert_identity(
+        store,
+        &SsoIdentity {
+            issuer: format!("https://idp.example.org/{}", Uuid::new_v4().simple()),
+            subject: "sub-confirmed".to_owned(),
+            user: pwless.id,
+            email: pwless.email.as_str().to_owned(),
+            linked_at: T0,
+            last_login_at: T0,
+            confirmed: true,
+        },
+    )
+    .await
+    .expect("link confirmed sso");
+    PasskeyRepo::delete_passkey(store, pwless.id, pk2.id)
+        .await
+        .expect("allowed with confirmed sso");
+    assert!(
+        PasskeyRepo::passkeys_of(store, pwless.id)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+}
+
+async fn concurrent_remove_password_and_delete_passkey(store: &SqlStore) {
+    for i in 0..8 {
+        let acct = user(&unique_email(&format!("race-last-way-{i}")));
+        UserRepo::insert(store, &acct).await.expect("insert");
+        let prf_wrap = PrfWrap {
+            wrapped_key: vec![0x5a; PrfWrap::WRAPPED_KEY_LEN],
+            key_version: acct.key_version,
+        };
+        let pk1 = Passkey {
+            prf_wrap: Some(prf_wrap.clone()),
+            ..passkey(acct.id, "Key 1", T0)
+        };
+        let pk2 = Passkey {
+            prf_wrap: Some(prf_wrap),
+            ..passkey(acct.id, "Key 2", T0 + Duration::seconds(1))
+        };
+        PasskeyRepo::insert_passkey(store, &pk1)
+            .await
+            .expect("insert pk1");
+        PasskeyRepo::insert_passkey(store, &pk2)
+            .await
+            .expect("insert pk2");
+        RecoveryKitRepo::insert_recovery_kit(
+            store,
+            acct.id,
+            &RecoveryKit {
+                kit_id: "ABCDEFGH".to_owned(),
+                wrapped_key: vec![0x6b; PrfWrap::WRAPPED_KEY_LEN],
+                key_version: acct.key_version,
+                created_at: T0,
+            },
+        )
+        .await
+        .expect("insert kit");
+
+        let s_remove = store.clone();
+        let s_del = store.clone();
+        let uid = acct.id;
+        let pk1_id = pk1.id;
+        let pk2_id = pk2.id;
+
+        let remove_task = tokio::spawn(async move {
+            let use_case = RemovePassword {
+                users: s_remove.clone(),
+                passkeys: s_remove.clone(),
+                kits: s_remove,
+                env: TestEnv::default(),
+            };
+            use_case.execute(uid).await
+        });
+        let delete_task = tokio::spawn(async move {
+            let _ = PasskeyRepo::delete_passkey(&s_del, uid, pk1_id).await;
+            let _ = PasskeyRepo::delete_passkey(&s_del, uid, pk2_id).await;
+        });
+
+        let _ = remove_task.await.expect("remove task joins");
+        delete_task.await.expect("delete task joins");
+
+        let final_user = UserRepo::by_id(store, uid)
+            .await
+            .expect("read user")
+            .expect("exists");
+        let final_passkeys = PasskeyRepo::passkeys_of(store, uid)
+            .await
+            .expect("list passkeys");
+        let has_pw = final_user.opaque_record.is_some() && !final_user.wrapped_root_key.is_empty();
+        assert!(
+            has_pw || !final_passkeys.is_empty(),
+            "iteration {i}: concurrent RemovePassword + delete_passkey left zero ways in"
+        );
+    }
+}
+
 async fn run_all(store: &SqlStore) {
     passkeys(store).await;
     challenges(store).await;
+    last_way_in_protection(store).await;
+    concurrent_remove_password_and_delete_passkey(store).await;
 }
 
 #[tokio::test]

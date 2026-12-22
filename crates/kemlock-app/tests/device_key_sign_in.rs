@@ -4,11 +4,11 @@ mod fakes;
 
 use fakes::*;
 use kemlock_app::devices::DeviceKeySignIn;
-use kemlock_app::ports::{DeviceRepo, SecretSeal};
+use kemlock_app::ports::{Clock, DeviceRepo, SecretSeal, TokenSigner};
 use kemlock_app::sso::{RequireSso, SpaceMembership, SpaceRole};
 use kemlock_app::{AppError, SignedIn, TokenPair};
 use kemlock_domain::{DeviceId, SpaceId, UserId};
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 
 const EMAIL: &str = "sam@example.org";
 const JKT: &str = "registered-device-jkt";
@@ -240,4 +240,33 @@ async fn require_sso_closes_the_device_key_to_ordinary_members_only() {
         .challenge(s.device, JKT)
         .await
         .expect("admins are exempt");
+}
+
+#[tokio::test]
+async fn a_device_key_sign_in_is_never_fresh() {
+    let s = scene().await;
+    let sign_in = key_sign_in(&s.world);
+    let challenge = sign_in.challenge(s.device, JKT).await.expect("challenge");
+    let tokens = sign_in.verify(&challenge, JKT).await.expect("signs in");
+
+    let claims = s
+        .world
+        .signer
+        .verify(&tokens.access_token, s.world.env.now())
+        .expect("valid token");
+    assert_eq!(claims.auth_time, OffsetDateTime::UNIX_EPOCH);
+
+    s.world.env.clock.advance(Duration::minutes(2));
+    let refreshed = s
+        .world
+        .refresh()
+        .execute(&tokens.refresh_token, JKT)
+        .await
+        .expect("refreshes");
+    let refreshed_claims = s
+        .world
+        .signer
+        .verify(&refreshed.access_token, s.world.env.now())
+        .expect("valid refreshed token");
+    assert_eq!(refreshed_claims.auth_time, OffsetDateTime::UNIX_EPOCH);
 }

@@ -40,6 +40,7 @@
   "error.required": "This is required.",
   "error.server": "The server had a problem. Try again in a moment.",
   "error.serverKeyStored": "Confirm you've kept a copy of server.key.",
+  "error.sessionRenewed": "Your session had to be renewed, so nothing was changed. Try again.",
   "error.setupCode": "The setup code is 12 letters and digits, like 7QF4-9M2X-HD3P.",
   "error.setupCodeWrong": "That setup code is wrong. After a few wrong tries you wait a little longer before each new one.",
   "error.setupComplete": "Setup has already been done on this server.",

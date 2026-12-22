@@ -13,6 +13,7 @@ import {
   type ChainReplacement,
   type ChainVerdict,
   type ChainView,
+  type ConfirmationContext,
   type CryptoApi,
   CryptoError,
   type NameKind,
@@ -150,6 +151,7 @@ export interface SpaceCrypto extends SharingCrypto {
     spaceId: string;
     records: ChainRecord[];
     anchor?: ChainAnchor;
+    knownChained?: boolean;
   }): Promise<ChainVerdict>;
   /**
    * A new space as a chain: the body of the append route, with the `create` record signed here,
@@ -207,6 +209,7 @@ export interface SpaceCrypto extends SharingCrypto {
       confirmerBundle: Uint8Array;
       statement: Uint8Array;
       signature: Uint8Array;
+      context?: ConfirmationContext;
     },
   ): Promise<boolean>;
 }
@@ -378,6 +381,7 @@ export function createSpaceCrypto(api: SpaceWorker): SpaceCrypto {
       confirmerBundle,
       statement,
       signature,
+      context,
     }) =>
       api.verifyConfirmation({
         space,
@@ -387,6 +391,7 @@ export function createSpaceCrypto(api: SpaceWorker): SpaceCrypto {
         confirmerBundle: encodeB64(confirmerBundle),
         statement: encodeB64(statement),
         signature: encodeB64(signature),
+        ...(context === undefined ? {} : { context }),
       }),
   };
 }

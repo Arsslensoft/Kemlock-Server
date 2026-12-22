@@ -4,8 +4,8 @@
 //! `item-wrap` key, the new `kx1` and `sig1` pair and the next key version. The page asks for each
 //! piece of the rotation in turn (the new bundle, every item and Send moved, every wrap of `R′`)
 //! and only ever receives what the server stores: the new root key leaves WebAssembly only inside
-//! a wrap, a box or this device's own sealed copy. `commit` makes `R′` the account's root key and
-//! keeps the old private keys, which a `rekey` in a space still needs; `abort` forgets it all.
+//! a wrap, a box or this device's own sealed copy. `commit` makes `R′` the account's root key;
+//! `abort` forgets it all.
 
 use kemlock_crypto::{
     bundle::Bundle,
@@ -34,11 +34,6 @@ pub(crate) struct Pending {
     item_wrap: SecretKey,
     private: (kx1::PrivateKey, SigSigningKey),
     key_version: u32,
-}
-
-/// The account's keys before the last rotation, kept until the spaces have moved on.
-pub(crate) struct Previous {
-    pub(crate) private: (kx1::PrivateKey, SigSigningKey),
 }
 
 /// What the server stores of the new keys, and the fingerprint to show.
@@ -223,6 +218,33 @@ impl Session {
         Ok(wrapped)
     }
 
+    /// The new root key wrapped under a `v2` (2SKD) `password_key`, `secret_key`, and OPAQUE
+    /// `export` key at the new key version. Consumes `password_key` and `export` on success;
+    /// keeps `secret_key` unless released by the caller.
+    pub(crate) fn rotation_wrap_password_v2(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        export: u32,
+    ) -> Result<Vec<u8>, Error> {
+        let account_id = self.unlocked()?.account_id;
+        let pk = self.master(password_key)?;
+        let sk = self.secret_key(secret_key)?;
+        let export_key = self.export(export)?;
+        let pending = self.pending()?;
+        let wrapped = password_wrap::seal_v2(
+            &pk,
+            sk.as_bytes(),
+            &export_key,
+            &pending.root,
+            &account_id,
+            pending.key_version,
+        )?;
+        self.release(password_key);
+        self.release(export);
+        Ok(wrapped)
+    }
+
     /// The new root key wrapped under a passkey's PRF output and credential id, at the new key
     /// version: `(wrap, key version)`.
     pub(crate) fn rotation_prf_wrap(
@@ -268,9 +290,10 @@ impl Session {
         Ok(Zeroizing::new(*self.pending()?.root.as_bytes()))
     }
 
-    /// The new root key sealed to `recipient_kx1` under `"emergency-access"` (`aad`: the contact's
-    /// account id, 16 bytes) or `"account-recovery"` (`aad`: space id, this account's id and
-    /// `u64be(keySeq)`, 40 bytes). No other context.
+    /// The new root key sealed to `recipient_kx1` under `"account-recovery"` (`aad`: space id,
+    /// this account's id and `u64be(keySeq)`, 40 bytes). `"emergency-access"` is sealed only via
+    /// [`Session::rotation_seal_emergency_key`], which verifies the contact's bundle self-signature
+    /// and grantee identity.
     pub(crate) fn rotation_seal_root_key(
         &self,
         recipient_kx1: &[u8],
@@ -280,11 +303,6 @@ impl Session {
         let account_id = self.unlocked()?.account_id;
         let pending = self.pending()?;
         match box_context {
-            context::EMERGENCY_ACCESS => {
-                if aad.len() != 16 {
-                    return Err(Error::Invalid);
-                }
-            }
             context::ACCOUNT_RECOVERY => {
                 if aad.len() != 40 || aad[16..32] != account_id {
                     return Err(Error::Invalid);
@@ -301,9 +319,29 @@ impl Session {
         )?)
     }
 
+    /// Seals the pending rotation's new root key to an emergency contact under `"emergency-access"`
+    /// (`aad`: `grantee`, 16 bytes), verifying the contact's bundle self-signature, grantee match,
+    /// and `grantee != account_id`.
+    pub(crate) fn rotation_seal_emergency_key(
+        &self,
+        bundle: &[u8],
+        bundle_signature: &[u8],
+        grantee: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let account_id = self.unlocked()?.account_id;
+        let pending = self.pending()?;
+        crate::sharing::seal_emergency_root(
+            &pending.root,
+            account_id,
+            bundle,
+            bundle_signature,
+            grantee,
+        )
+    }
+
     /// Makes the new keys the account's: the root key, the `item-wrap` key, the private keys and
-    /// the key version. The old private keys are kept (see [`Previous`]); the space and collection
-    /// keys already opened stay. Returns the key version and the new fingerprint.
+    /// the key version. The old private keys are dropped; the space and collection keys already
+    /// opened stay. Returns the key version and the new fingerprint.
     pub(crate) fn rotation_commit(&mut self) -> Result<(u32, String), Error> {
         // Everything that can fail is done before anything is taken: a failure leaves the rotation
         // pending and the old private keys where they are.
@@ -324,19 +362,15 @@ impl Session {
             self.pending = Some(pending);
             return Err(Error::Locked);
         };
-        let Some(old_private) = unlocked.private.take() else {
+        if unlocked.private.is_none() {
             self.pending = Some(pending);
             return Err(Error::Locked);
-        };
-        let previous = Previous {
-            private: old_private,
-        };
+        }
         unlocked.root = pending.root;
         unlocked.item_wrap = pending.item_wrap;
         unlocked.private = Some(pending.private);
         unlocked.key_version = pending.key_version;
         let key_version = unlocked.key_version;
-        self.previous = Some(previous);
         Ok((key_version, fingerprint))
     }
 
@@ -364,26 +398,5 @@ impl Session {
     /// Forgets a pending rotation.
     pub(crate) fn rotation_abort(&mut self) {
         self.pending = None;
-    }
-
-    /// Signs `message` under `context` with the account's previous `sig1` key, kept after a
-    /// rotation for the `rekey` records of its spaces, or with the new one when `previous` is
-    /// false. Only a space chain record's signing input may be signed this way, and the web layer
-    /// that builds it is the one that calls this.
-    pub(crate) fn rotation_sign(
-        &self,
-        previous: bool,
-        context: &str,
-        message: &[u8],
-    ) -> Result<Vec<u8>, Error> {
-        if context != kemlock_crypto::sig1::context::SPACE_CHAIN {
-            return Err(Error::Invalid);
-        }
-        let key = if previous {
-            &self.previous.as_ref().ok_or(Error::Invalid)?.private.1
-        } else {
-            &self.unlocked()?.private.as_ref().ok_or(Error::Locked)?.1
-        };
-        Ok(key.sign(context, message)?)
     }
 }

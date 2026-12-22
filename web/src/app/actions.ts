@@ -26,11 +26,12 @@ export async function lockVault(): Promise<void> {
   session.locked();
   // A password or code copied from the vault does not stay on the clipboard of a locked one.
   void clearCopiedSecret();
-  await vaultCrypto.lock();
+  // Before the worker answers, so a lock that fails still leaves nothing decrypted in the page.
   forgetLoaded();
   forgetCachedData();
   // An admin step-up stays with the keys: locking drops it too.
   forgetGrant();
+  await vaultCrypto.lock().catch(() => undefined);
 }
 
 /**
@@ -175,11 +176,11 @@ export async function signOut(options: { server?: boolean } = {}): Promise<void>
   void clearCopiedSecret();
   const shouldEndOnServer = options.server !== false && session.getState().status !== 'signed-out';
   const held = shouldEndOnServer ? session.tokenStore.get() : undefined;
-  // Lock WASM keys and clear local UI/session state immediately without waiting on the network.
-  await vaultCrypto.lock();
+  // Clear local UI/session state first so a failing worker lock cannot leave the session open.
   forgetLoaded();
   session.end();
   forgetGrant();
   queryClient.clear();
+  await vaultCrypto.lock().catch(() => undefined);
   if (shouldEndOnServer && held) void endOnServer(held);
 }

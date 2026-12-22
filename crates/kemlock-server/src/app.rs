@@ -59,6 +59,21 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// other chain routes keep [`REQUEST_TIMEOUT`].
 const CHAIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// How long a request to the file or Send routes may take before it is answered 408. These routes
+/// are merged after [`REQUEST_TIMEOUT`] so large uploads and on-demand federated blob fetches have
+/// more than 30 seconds, while slow-drip uploads remain bounded by a 30-minute request deadline.
+/// A 100 MiB file on a slow link takes well over 5 minutes, so a shorter deadline fails it.
+pub const UPLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Wraps a file or Send router with an upload request deadline, answering `408 Request Timeout`
+/// when a request exceeds `timeout`.
+fn with_upload_timeout(router: Router, timeout: Duration) -> Router {
+    router.layer(TimeoutLayer::with_status_code(
+        StatusCode::REQUEST_TIMEOUT,
+        timeout,
+    ))
+}
+
 /// The timeout of the chain routes: [`CHAIN_TIMEOUT`] for a POST (an append, or the answer to a
 /// queued change), [`REQUEST_TIMEOUT`] for the reads and the dismissal.
 async fn chain_timeout(
@@ -555,9 +570,10 @@ where
                 .layer(axum::middleware::from_fn(chain_timeout)),
         )
         // And the file and Send routes (all merged BEFORE attaching `federated.view` so
-        // `sends_router` receives `MaybeView` and enforces federated `maxAccess` limits).
-        .merge(files_router)
-        .merge(sends_router)
+        // `sends_router` receives `MaybeView` and enforces federated `maxAccess` limits), each
+        // bounded by the upload request deadline.
+        .merge(with_upload_timeout(files_router, UPLOAD_REQUEST_TIMEOUT))
+        .merge(with_upload_timeout(sends_router, UPLOAD_REQUEST_TIMEOUT))
         .layer(axum::Extension(federated.view))
         .layer(TraceLayer::new_for_http().make_span_with(PathOnlySpan))
         // Outermost, so every route (both APIs, the admin console, federation) has its client
@@ -854,5 +870,108 @@ mod tests {
     #[test]
     fn a_fips_build_passes_its_own_check() {
         refuse_unless_fips(kemlock_crypto::fips::verify()).expect("the module is in FIPS mode");
+    }
+
+    #[tokio::test]
+    async fn file_and_send_routes_enforce_the_upload_timeout_independently_of_api_timeout() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use axum::routing::{get, put};
+        use tower::ServiceExt as _;
+
+        // A 100 MiB file at 512 kbit/s takes about 27 minutes.
+        assert_eq!(UPLOAD_REQUEST_TIMEOUT, Duration::from_secs(30 * 60));
+
+        let api_timeout = Duration::from_millis(30);
+        let upload_timeout = Duration::from_millis(250);
+        let medium = Duration::from_millis(90);
+
+        let api_router = Router::new()
+            .route(
+                "/kem/v1/items",
+                get(move || async move {
+                    tokio::time::sleep(medium).await;
+                    StatusCode::OK
+                }),
+            )
+            .layer(TimeoutLayer::with_status_code(
+                StatusCode::REQUEST_TIMEOUT,
+                api_timeout,
+            ));
+
+        async fn stall() -> StatusCode {
+            std::future::pending::<StatusCode>().await
+        }
+
+        let files_router = Router::new()
+            .route(
+                "/kem/v1/items/ok/files/1",
+                put(move || async move {
+                    tokio::time::sleep(medium).await;
+                    StatusCode::OK
+                }),
+            )
+            .route("/kem/v1/items/slow/files/1", put(stall));
+
+        let sends_router = Router::new()
+            .route(
+                "/kem/v1/sends/ok/file",
+                put(move || async move {
+                    tokio::time::sleep(medium).await;
+                    StatusCode::OK
+                }),
+            )
+            .route("/kem/v1/sends/slow/file", put(stall));
+
+        let app = api_router
+            .merge(with_upload_timeout(files_router, upload_timeout))
+            .merge(with_upload_timeout(sends_router, upload_timeout));
+
+        // Ordinary API route is still governed by the short API timeout.
+        let api_slow = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/kem/v1/items")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(api_slow.status(), StatusCode::REQUEST_TIMEOUT);
+
+        // File and Send uploads that exceed the short API timeout still succeed within the
+        // upload timeout.
+        for uri in ["/kem/v1/items/ok/files/1", "/kem/v1/sends/ok/file"] {
+            let reply = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri(uri)
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(reply.status(), StatusCode::OK, "{uri}");
+        }
+
+        // Slow-drip or stalled file and Send requests are cut off with 408 Request Timeout.
+        for uri in ["/kem/v1/items/slow/files/1", "/kem/v1/sends/slow/file"] {
+            let reply = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri(uri)
+                        .body(Body::empty())
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(reply.status(), StatusCode::REQUEST_TIMEOUT, "{uri}");
+        }
     }
 }

@@ -7,7 +7,7 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::VaultFederation;
+use crate::home::{VaultFederation, home_index};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::keyrecs::{KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
@@ -589,12 +589,19 @@ impl VaultRepo for MemoryStore {
             .count() as u64)
     }
 
-    async fn last_home_index_of(&self, vault: Owner, signer: ServerId) -> Result<u64, StoreError> {
+    async fn last_home_index_of(
+        &self,
+        vault: Owner,
+        signer: ServerId,
+        epoch: u64,
+    ) -> Result<u64, StoreError> {
+        let current = home_index(epoch, 0);
         let st = self.lock();
         Ok(st
             .home_records
             .iter()
             .filter(|r| r.record.vault == vault && r.record.signer == signer)
+            .filter(|r| r.status != HomeStatus::Quarantined || r.record.index < current)
             .map(|r| r.record.index)
             .max()
             .unwrap_or(0))
@@ -1688,7 +1695,8 @@ impl SendSync for MemoryStore {
         from: ServerId,
         send: &SendRecord,
     ) -> Result<SendApply, StoreError> {
-        // See the SQL store: the revision follows the copy's server or the vault's home.
+        // See the SQL store: only the vault's home may add a new Send, and the revision of an
+        // existing Send follows the copy's server or the vault's home.
         let from_home = self
             .lock()
             .vaults
@@ -1697,6 +1705,9 @@ impl SendSync for MemoryStore {
         let mut extras = self.extras();
         let copied_from = extras.send_marks.get(&send.id).copied();
         let Some(held) = extras.sends.get_mut(&send.id) else {
+            if !from_home {
+                return Ok(SendApply::Unchanged);
+            }
             extras.sends.insert(send.id, send.clone());
             extras.send_marks.insert(send.id, from);
             return Ok(SendApply::Added);
@@ -1742,6 +1753,10 @@ impl SendSync for MemoryStore {
             })
             .map(|(id, _)| *id)
             .collect())
+    }
+
+    async fn is_replicated_send(&self, id: SendId) -> Result<bool, StoreError> {
+        Ok(self.extras().send_marks.contains_key(&id))
     }
 
     async fn drop_replicated_send(&self, id: SendId) -> Result<Option<BlobId>, StoreError> {

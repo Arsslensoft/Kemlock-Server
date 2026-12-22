@@ -33,9 +33,13 @@ pub(super) struct Ticket {
     pub(super) credential: [u8; 32],
     /// The thumbprint of the DPoP key that asked.
     pub(super) jkt: String,
+    /// The server OPRF epoch the registration response was evaluated under.
+    pub(super) epoch: u32,
+    /// The authentication protocol (`1` = `opaque1`, `2` = `opaque2`) used at start.
+    pub(super) protocol: u8,
 }
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 fn put(out: &mut Vec<u8>, bytes: &[u8]) {
     // Values here are short (an address, a thumbprint), well inside u32.
@@ -64,6 +68,8 @@ impl Ticket {
         }
         out.extend_from_slice(&self.credential);
         put(&mut out, self.jkt.as_bytes());
+        out.extend_from_slice(&self.epoch.to_be_bytes());
+        out.push(self.protocol);
         out
     }
 
@@ -86,12 +92,16 @@ impl Ticket {
         let (credential, rest) = rest.split_first_chunk::<32>()?;
         let (jkt, rest) = take(rest)?;
         let jkt = String::from_utf8(jkt.to_vec()).ok()?;
+        let (epoch, rest) = rest.split_first_chunk::<4>()?;
+        let (&protocol, rest) = rest.split_first()?;
         rest.is_empty().then(|| Ticket {
             expires_at: i64::from_be_bytes(*expires),
             user: UserId(Uuid::from_bytes(*user)),
             address,
             credential: *credential,
             jkt,
+            epoch: u32::from_be_bytes(*epoch),
+            protocol,
         })
     }
 
@@ -131,6 +141,8 @@ mod tests {
             address: Some("new@example.org".to_owned()),
             credential: [4; 32],
             jkt: "thumbprint".to_owned(),
+            epoch: 2,
+            protocol: 2,
         }
     }
 
@@ -154,8 +166,11 @@ mod tests {
         let mut longer = bytes.clone();
         longer.push(0);
         assert_eq!(Ticket::decode(&longer), None);
-        let mut other_version = bytes;
-        other_version[0] = 2;
+        let mut other_version = bytes.clone();
+        other_version[0] = 1;
         assert_eq!(Ticket::decode(&other_version), None);
+        let mut future_version = bytes;
+        future_version[0] = VERSION + 1;
+        assert_eq!(Ticket::decode(&future_version), None);
     }
 }

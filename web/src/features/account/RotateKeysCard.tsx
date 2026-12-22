@@ -14,10 +14,13 @@ import type { RotationProgress } from './rotationModel';
 export interface RotateContact {
   id: string;
   email: string;
-  /** The contact's bundle as the server serves it now, base64url. */
-  bundle: string;
-  /** Its fingerprint, worked out here, for the person to compare with the contact's own screen. */
-  fingerprint: string;
+  /** The contact's bundle as the server serves it now, base64url; null when it can't be verified. */
+  bundle: string | null;
+  /**
+   * Its fingerprint, worked out here, for the person to compare with the contact's own screen; null
+   * when the bundle can't be verified, so the contact can't be kept.
+   */
+  fingerprint: string | null;
 }
 
 export interface RotateImpact {
@@ -49,6 +52,8 @@ export interface RotateKeysProps {
   /** The account is in a space or on a federated server: the page does not rotate it. */
   blocked: 'spaces' | 'federated' | null;
   twoStep: boolean;
+  /** Whether the account uses a 2SKD Secret Key beside its master password. */
+  usesSecretKey?: boolean;
   keyProof?: KeyProof | undefined;
   busy: boolean;
   progress: RotationProgress | null;
@@ -57,6 +62,7 @@ export interface RotateKeysProps {
     /** Rotates; true when it was installed. */
     start: (input: {
       password: string;
+      secretKey?: string;
       makeKit: boolean;
       emergencyKeep: Record<string, string>;
       proof?: StepProof;
@@ -73,10 +79,21 @@ export interface RotateKeysProps {
 }
 
 /** "Rotate account keys": what it does, the password, progress, and the new Recovery Kit. */
-export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progress, done, actions }: RotateKeysProps) {
+export function RotateKeysCard({
+  impact,
+  blocked,
+  twoStep,
+  usesSecretKey = false,
+  keyProof,
+  busy,
+  progress,
+  done,
+  actions,
+}: RotateKeysProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
+  const [secretKey, setSecretKey] = useState('');
   const [makeKit, setMakeKit] = useState(true);
   const [proof, setProof] = useState<StepProof>('');
   const [compared, setCompared] = useState<Set<string>>(new Set());
@@ -92,16 +109,18 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
   async function submit() {
     const emergencyKeep: Record<string, string> = {};
     for (const contact of impact?.contacts ?? []) {
-      if (compared.has(contact.id)) emergencyKeep[contact.id] = contact.bundle;
+      if (compared.has(contact.id) && contact.bundle !== null) emergencyKeep[contact.id] = contact.bundle;
     }
     const ok = await actions.start({
       password,
+      ...(impact?.hasPassword && usesSecretKey ? { secretKey } : {}),
       makeKit,
       emergencyKeep,
       ...((twoStep || needsKey) && !proofBlank(proof) ? { proof: proofValue(proof) } : {}),
     });
     if (ok) {
       setPassword('');
+      setSecretKey('');
       setProof('');
       setOpen(false);
     }
@@ -150,6 +169,7 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
             <label className="check" key={contact.id}>
               <input
                 type="checkbox"
+                disabled={contact.fingerprint === null}
                 checked={compared.has(contact.id)}
                 onChange={(event) =>
                   setCompared((held) => {
@@ -160,10 +180,16 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
                   })
                 }
               />{' '}
-              {t('security.rotate.contact', { email: contact.email })}
-              <code className="mono" data-testid={`contact-fingerprint-${contact.id}`}>
-                {contact.fingerprint}
-              </code>
+              {contact.fingerprint === null ? (
+                t('security.rotate.contactUnverified', { email: contact.email })
+              ) : (
+                <>
+                  {t('security.rotate.contact', { email: contact.email })}
+                  <code className="mono" data-testid={`contact-fingerprint-${contact.id}`}>
+                    {contact.fingerprint}
+                  </code>
+                </>
+              )}
             </label>
           ))}
           <label className="check">
@@ -181,6 +207,16 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
               type="password"
               value={password}
               onChange={setPassword}
+              required
+            />
+          ) : null}
+          {impact.hasPassword && usesSecretKey ? (
+            <TextInput
+              label={t('password.secretKeyLabel')}
+              hint={t('password.secretKeyHint')}
+              value={secretKey}
+              onChange={setSecretKey}
+              mono
               required
             />
           ) : null}
@@ -202,6 +238,7 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
               isDisabled={
                 busy ||
                 (impact.hasPassword && password === '') ||
+                (impact.hasPassword && usesSecretKey && secretKey.trim() === '') ||
                 (needsKey && (!keyProof || proofBlank(proof))) ||
                 (twoStep && !needsKey && proofBlank(proof) && !keyProof)
               }

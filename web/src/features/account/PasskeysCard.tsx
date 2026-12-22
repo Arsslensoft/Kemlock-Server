@@ -108,6 +108,9 @@ export function PasskeysCard({
               if (done) {
                 setAsking(false);
                 setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
               }
             });
           }}

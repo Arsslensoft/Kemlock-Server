@@ -3,6 +3,7 @@ import { createSpaceReportsApi } from '@/api/spaceReports';
 import { createSpacesApi } from '@/api/spaces';
 import { defaultStores } from '@/spaces/anchors';
 import { defaultBoxStore } from '@/spaces/boxstore';
+import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import { spaceCrypto } from '@/spaces/crypto';
 import type { ItemDto } from '@/api/types';
 import type { Manifest } from '@/manifest/format';
@@ -27,12 +28,30 @@ export const manifestHooks: {
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
 } = {};
 
+/**
+ * Where the vault sync layer (`features/vault/hooks.ts`) plugs in the synced chained-space ID
+ * store so `spaceDeps` does not import `features/vault/hooks.ts`.
+ */
+export const vaultHooks: {
+  chainedSpaces?: ChainedSpaceStore;
+} = {};
+
 export const spaceDeps: SpaceDeps = {
   api: createSpacesApi(api),
   crypto: spaceCrypto,
   // A key replacement seals the space's critical sites again under the new key with these.
   reports: createSpaceReportsApi(api),
   anchors: stores.anchors,
+  chainedSpaces: {
+    load: (account) =>
+      vaultHooks.chainedSpaces
+        ? vaultHooks.chainedSpaces.load(account)
+        : Promise.reject(new Error('chained space sync not ready')),
+    remember: (account, spaceId) =>
+      vaultHooks.chainedSpaces
+        ? vaultHooks.chainedSpaces.remember(account, spaceId)
+        : Promise.reject(new Error('chained space sync not ready')),
+  },
   pins: stores.pins,
   // The key boxes it accepted, which is how a box sealed before keys were signed is flagged once.
   boxes: defaultBoxStore(spaceCrypto),

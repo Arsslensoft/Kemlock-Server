@@ -28,7 +28,7 @@ use kemlock_federation::FedError;
 use kemlock_federation::change::{ChangeRecord, MAX_LINEAGE};
 use kemlock_federation::conflict::{self, Rank, Version};
 use kemlock_federation::hashtree::{Leaf, leaf_digest};
-use kemlock_federation::home::VaultFederation;
+use kemlock_federation::home::{VaultFederation, home_index};
 use kemlock_federation::ports::{
     ApplyOutcome, ExportPage, Exported, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
@@ -1139,12 +1139,23 @@ impl VaultRepo for SqlStore {
             .store()
     }
 
-    async fn last_home_index_of(&self, vault: Owner, signer: ServerId) -> Result<u64, StoreError> {
+    async fn last_home_index_of(
+        &self,
+        vault: Owner,
+        signer: ServerId,
+        epoch: u64,
+    ) -> Result<u64, StoreError> {
         let (owner_type, owner_id) = owner_parts(vault);
+        let current = to_i64(home_index(epoch, 0), "home record index")?;
         let last = home_records::Entity::find()
             .filter(home_records::Column::OwnerType.eq(owner_type))
             .filter(home_records::Column::OwnerId.eq(owner_id))
             .filter(home_records::Column::Signer.eq(signer.0))
+            .filter(
+                Condition::any()
+                    .add(home_records::Column::Status.ne("quarantined"))
+                    .add(home_records::Column::Idx.lt(current)),
+            )
             .order_by_desc(home_records::Column::Idx)
             .one(self.reader())
             .await
