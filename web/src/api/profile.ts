@@ -22,6 +22,8 @@ export interface ProfileDto {
   twoStep: boolean;
   /** The server can send mail: without it a new address can't be checked, so it can't be changed. */
   mail: boolean;
+  /** `0` = v1 password-only, `>= 1` = 2SKD with a client Secret Key. */
+  secretKeyVersion?: number;
 }
 
 /** What replaces the account's password record: made in the browser, in the worker. */

@@ -25,6 +25,7 @@ const deps: ProfileDeps = {
     changePassword: profileApi.changePassword,
     requestEmailChange: profileApi.requestEmailChange,
     prelogin: api.prelogin,
+    ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
     opaqueStart: api.opaqueStart,
   },
   crypto: vaultCrypto,
@@ -98,6 +99,7 @@ export default function Profile() {
                 email: current.email,
                 newEmail: input.email,
                 current: input.password,
+                ...(input.secretKey !== undefined ? { secretKey: input.secretKey } : {}),
                 ...(input.proof !== undefined ? { proof: input.proof } : {}),
               });
               await queryClient.invalidateQueries({ queryKey: profileKey });

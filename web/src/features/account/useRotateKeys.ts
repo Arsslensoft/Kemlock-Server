@@ -88,7 +88,7 @@ export async function verifiedRotationContacts(
 }
 
 /** "Rotate account keys" on Account security: the plan the server gives, and the rotation itself. */
-export function useRotateKeys(email: string, twoStep: boolean) {
+export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = false) {
   const queryClient = useQueryClient();
   const state = useSessionState(session);
   const plan = useQuery({
@@ -134,6 +134,7 @@ export function useRotateKeys(email: string, twoStep: boolean) {
     impact,
     blocked,
     twoStep,
+    usesSecretKey,
     keyProof,
     busy: pending,
     progress,
@@ -160,7 +161,7 @@ export function useRotateKeys(email: string, twoStep: boolean) {
         if (kept) await queryClient.invalidateQueries({ queryKey: ['security', 'passkeys'] });
         return kept === true;
       },
-      start: async ({ password, makeKit, emergencyKeep, proof }) => {
+      start: async ({ password, secretKey, makeKit, emergencyKeep, proof }) => {
         const { userId, deviceId } = state;
         if (!userId || !deviceId) return false;
         // The new Recovery Kit's pieces exist only here: kept from the moment the server has the keys,
@@ -173,6 +174,7 @@ export function useRotateKeys(email: string, twoStep: boolean) {
           api: {
             ...rotationApi,
             prelogin: api.prelogin,
+            ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
             opaqueStart: api.opaqueStart,
             sync: api.sync,
           },
@@ -189,7 +191,14 @@ export function useRotateKeys(email: string, twoStep: boolean) {
         const result = await run(() =>
           rotateKeys(
             deps,
-            { email, password, makeKit, emergencyKeep, ...(proof !== undefined ? { proof } : {}) },
+            {
+              email,
+              password,
+              ...(secretKey !== undefined ? { secretKey } : {}),
+              makeKit,
+              emergencyKeep,
+              ...(proof !== undefined ? { proof } : {}),
+            },
             setProgress,
           ),
         );

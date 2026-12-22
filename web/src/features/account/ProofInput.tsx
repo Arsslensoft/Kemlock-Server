@@ -3,7 +3,7 @@ import type { WebauthnProof } from '@/api/twoStep';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { TextInput } from './controls';
-import { useProofMail } from './proofMail';
+import { useProofMail, useProofSecretKey } from './proofMail';
 
 /** Asks for a security key or passkey and returns its answer; undefined when it was not given. */
 export type KeyProof = () => Promise<WebauthnProof | undefined>;
@@ -12,10 +12,11 @@ export type KeyProof = () => Promise<WebauthnProof | undefined>;
 export type StepProof = string | WebauthnProof;
 
 /**
- * The master password as typed. It is held only until the request: the hooks turn it into a fresh
- * OPAQUE login (`wireProof`) right before the call, because that proof works once.
+ * The master password (plus optional 2SKD Secret Key) as typed. It is held only until the request:
+ * the hooks turn it into a fresh OPAQUE login (`wireProof`) right before the call, because that
+ * proof works once.
  */
-export type PasswordInputProof = { masterPassword: string };
+export type PasswordInputProof = { masterPassword: string; secretKey?: string };
 
 /** What a screen holds while a proof is being entered. */
 export type UiProof = StepProof | PasswordInputProof;
@@ -27,7 +28,12 @@ export function isPasswordProof(proof: UiProof): proof is PasswordInputProof {
 
 /** Whether a fresh proof has nothing in it yet. */
 export function proofBlank(proof: UiProof): boolean {
-  if (isPasswordProof(proof)) return proof.masterPassword === '';
+  if (isPasswordProof(proof)) {
+    return (
+      proof.masterPassword === '' ||
+      (proof.secretKey !== undefined && proof.secretKey.trim() === '')
+    );
+  }
   return typeof proof === 'string' && proof.trim() === '';
 }
 
@@ -70,6 +76,8 @@ interface ProofInputProps<V extends UiProof> {
    * answer is the one proof there is, so no code is asked or offered. Needs `keyProof`.
    */
   keyOnly?: boolean;
+  /** Whether a password proof also asks for a 2SKD Secret Key; defaults to the page context. */
+  secretKey?: boolean;
 }
 
 /**
@@ -81,16 +89,22 @@ interface ProofInputProps<V extends UiProof> {
 export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
   const t = useT();
   const mail = useProofMail();
+  const contextSecretKey = useProofSecretKey();
   const { keyProof, busy = false, required = true, label, keyOnly = false, passwordOnly = false } = props;
   const password = props.masterPassword === true;
+  const needsSecretKey = props.secretKey ?? contextSecretKey;
   const value: UiProof = props.value;
   // Any reset to an empty code lands on the password again, unless a code was chosen on purpose.
   const wantsCode = useRef(false);
   const preferPassword = password && (!mail || passwordOnly);
   const onChange = props.onChange as (next: UiProof) => void;
   useEffect(() => {
-    if (preferPassword && value === '' && !wantsCode.current) onChange({ masterPassword: '' });
-  }, [preferPassword, value, onChange]);
+    if (preferPassword && value === '' && !wantsCode.current) {
+      onChange(needsSecretKey ? { masterPassword: '', secretKey: '' } : { masterPassword: '' });
+    } else if (needsSecretKey && isPasswordProof(value) && value.secretKey === undefined) {
+      onChange({ ...value, secretKey: '' });
+    }
+  }, [preferPassword, needsSecretKey, value, onChange]);
 
   const useCode = () => {
     wantsCode.current = true;
@@ -98,7 +112,7 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
   };
   const usePassword = () => {
     wantsCode.current = false;
-    onChange({ masterPassword: '' });
+    onChange(needsSecretKey ? { masterPassword: '', secretKey: '' } : { masterPassword: '' });
   };
   // Where this panel mails no code (`passwordOnly`, or a key is all there is) "use a code" is not
   // offered: the password or a key is. Elsewhere a code field has its "send again" beside it.
@@ -133,9 +147,25 @@ export function ProofInput<V extends UiProof>(props: ProofInputProps<V>) {
           label={t('security.proof.password')}
           type="password"
           value={value.masterPassword}
-          onChange={(masterPassword) => onChange({ masterPassword })}
+          onChange={(masterPassword) =>
+            onChange(
+              needsSecretKey
+                ? { masterPassword, secretKey: value.secretKey ?? '' }
+                : { masterPassword },
+            )
+          }
           required={required}
         />
+        {needsSecretKey ? (
+          <TextInput
+            label={t('password.secretKeyLabel')}
+            hint={t('password.secretKeyHint')}
+            value={value.secretKey ?? ''}
+            onChange={(secretKey) => onChange({ masterPassword: value.masterPassword, secretKey })}
+            mono
+            required={required}
+          />
+        ) : null}
         <div className="actions">
           {useCodeButton}
           {useKey}

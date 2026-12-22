@@ -5,6 +5,7 @@ import type { ItemDto } from '@/api/types';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { makeBundleB64 } from '@/test/bundles';
 import { crypto as fakeCrypto, fakeCalls, resetFakeCrypto } from '@/test/fake-crypto';
+import { SecretKeyRequiredError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
 import { registerLocalStore } from '@/local/registry';
 import {
@@ -545,6 +546,51 @@ describe('rotateKeys', () => {
     await expect(rotateKeys(deps, { email: 'sam@example.org', password: 'pw', makeKit: false })).rejects.toBeInstanceOf(
       RotationPasswordError,
     );
+  });
+  it('proves a 2SKD password and wraps the rotated root key under rotationWrapPasswordV2', async () => {
+    const { api, deps, installs } = setup();
+    Object.assign(api, {
+      preloginInfo: vi.fn(async () => ({
+        kdf: { memoryKib: 65536, iterations: 3, parallelism: 4, salt: encodeB64(new Uint8Array(16)) },
+        secretKeyVersion: 1,
+        opaqueEpoch: 1,
+      })),
+    });
+
+    const result = await rotateKeys(deps, {
+      email: 'sam@example.org',
+      password: 'correct horse',
+      secretKey: 'KL1-000000-000000-000000-000000-00000',
+      makeKit: false,
+    });
+
+    expect(result.keyVersion).toBe(2);
+    expect(installs).toHaveLength(1);
+    expect(fromUtf8(decodeWrapped(installs[0]?.wrappedRootKey))).toContain('wrapped-v2:v2:');
+    expect(fakeCalls).toContain('derive2skdAuthSecret');
+    expect(fakeCalls).toContain('rotationWrapPasswordV2');
+    expect(fakeCalls).not.toContain('rotationWrapPassword');
+    expect(fakeCalls.indexOf('rotationCommit')).toBeGreaterThan(
+      fakeCalls.indexOf('rotationWrapPasswordV2'),
+    );
+  });
+
+  it('aborts cleanly and reports SecretKeyRequiredError when a 2SKD account rotates without a Secret Key', async () => {
+    const { api, deps } = setup();
+    Object.assign(api, {
+      preloginInfo: vi.fn(async () => ({
+        kdf: { memoryKib: 65536, iterations: 3, parallelism: 4, salt: encodeB64(new Uint8Array(16)) },
+        secretKeyVersion: 1,
+        opaqueEpoch: 1,
+      })),
+    });
+
+    await expect(
+      rotateKeys(deps, { email: 'sam@example.org', password: 'correct horse', makeKit: false }),
+    ).rejects.toBeInstanceOf(SecretKeyRequiredError);
+    expect(api.install).not.toHaveBeenCalled();
+    expect(api.abandon).toHaveBeenCalledOnce();
+    expect(fakeCalls).toContain('rotationAbort');
   });
 });
 

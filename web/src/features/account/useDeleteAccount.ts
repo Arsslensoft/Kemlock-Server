@@ -15,7 +15,12 @@ const eraseApi = createEraseAccountApi(api);
  * asks a fresh proof beside the password. `onGone` runs once the server has erased the account and
  * the session is over: the page sends the person to the sign-in screen.
  */
-export function useDeleteAccount(email: string, secondStep: boolean, onGone: () => void) {
+export function useDeleteAccount(
+  email: string,
+  secondStep: boolean,
+  onGone: () => void,
+  usesSecretKey = false,
+) {
   const { run, pending, error } = useRun();
   const keyProof = useKeyProof(run);
   const canMail = useCanMail();
@@ -23,6 +28,7 @@ export function useDeleteAccount(email: string, secondStep: boolean, onGone: () 
   const props: DeleteAccountProps = {
     email,
     secondStep,
+    usesSecretKey,
     busy: pending,
     keyProof,
     actions: {
@@ -33,11 +39,20 @@ export function useDeleteAccount(email: string, secondStep: boolean, onGone: () 
               .then(() => true)
               .catch(() => false)
           : Promise.resolve(false),
-      erase: async (typed, password, proof) => {
+      erase: async (typed, password, proof, secretKey) => {
         const done = await run(() =>
           deleteAccount(
-            { api: { erase: eraseApi.erase, prelogin: api.prelogin, opaqueStart: api.opaqueStart }, crypto: vaultCrypto, signOut: () => signOut({ server: false }) },
-            { email, typed, password, proof, secondStep },
+            {
+              api: {
+                erase: eraseApi.erase,
+                prelogin: api.prelogin,
+                ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
+                opaqueStart: api.opaqueStart,
+              },
+              crypto: vaultCrypto,
+              signOut: () => signOut({ server: false }),
+            },
+            { email, typed, password, secretKey, proof, secondStep },
           ),
         );
         if (done) onGone();

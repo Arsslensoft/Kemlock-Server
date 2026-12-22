@@ -17,6 +17,18 @@ export function useProofMail(): boolean {
 }
 
 /**
+ * Whether the signed-in account uses a 2SKD Secret Key (`secretKeyVersion >= 1`), so password
+ * proofs also ask for the Secret Key.
+ */
+const SecretKeyContext = createContext(false);
+
+export const ProofSecretKeyProvider = SecretKeyContext.Provider;
+
+export function useProofSecretKey(): boolean {
+  return useContext(SecretKeyContext);
+}
+
+/**
  * What a proof is asked with: `sent` says a code was mailed, where the server mails; where it
  * doesn't, the proof is the master password, a code of the app or the recovery code.
  */

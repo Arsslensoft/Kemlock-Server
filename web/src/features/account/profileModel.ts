@@ -15,6 +15,11 @@ import type { Api } from '@/api/client';
 import type { Proof } from '@/api/twoStep';
 import type { EmailChangeRequested, NewCredential, PasswordChanged, ProfileApi } from '@/api/profile';
 import type { CryptoPort } from '@/crypto-port';
+import {
+  type PasswordKeyCrypto,
+  type PreloginApi,
+  derivePasswordAuthKeys,
+} from '@/features/auth/signIn';
 import { NEW_ACCOUNT_KDF } from '@/features/setup/registerAccount';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { CredentialsError } from '@/lib/errors';
@@ -31,17 +36,20 @@ export class WrongPasswordError extends Error {
 
 export interface ProfileDeps {
   api: Pick<ProfileApi, 'credentialsStart' | 'changePassword' | 'requestEmailChange'> &
-    Pick<Api, 'prelogin' | 'opaqueStart'>;
-  crypto: Pick<
-    CryptoPort,
-    | 'masterKey'
-    | 'opaqueRegisterStart'
-    | 'opaqueRegisterFinish'
-    | 'opaqueLoginStart'
-    | 'opaqueLoginFinish'
-    | 'rewrapRoot'
-    | 'release'
-  >;
+    PreloginApi &
+    Pick<Api, 'opaqueStart'>;
+  crypto: PasswordKeyCrypto &
+    Pick<
+      CryptoPort,
+      | 'masterKey'
+      | 'opaqueRegisterStart'
+      | 'opaqueRegisterFinish'
+      | 'opaqueLoginStart'
+      | 'opaqueLoginFinish'
+      | 'rewrapRoot'
+      | 'release'
+    > &
+    Partial<Pick<CryptoPort, 'rewrapRootV2'>>;
   /** Random bytes for the new salt; the browser's by default. */
   randomBytes?: (length: number) => Uint8Array;
 }
@@ -69,9 +77,14 @@ export function sameEmail(a: string, b: string): boolean {
 }
 
 /** The proof of the current password: a wrong one is the person's to fix, not a server fault. */
-async function proveCurrent(deps: ProfileDeps, email: string, password: string) {
+async function proveCurrent(
+  deps: ProfileDeps,
+  email: string,
+  password: string,
+  secretKey?: string,
+) {
   try {
-    return await reauthenticate(deps, email, password);
+    return await reauthenticate(deps, email, password, secretKey);
   } catch (error) {
     if (error instanceof CredentialsError || (error instanceof ApiError && error.status === 401)) {
       throw new WrongPasswordError();
@@ -82,22 +95,42 @@ async function proveCurrent(deps: ProfileDeps, email: string, password: string) 
 
 /**
  * The record that replaces the account's password record: a master key from `password` and a fresh
- * salt, OPAQUE registered again (under `email` when the address is changing), the ticket of that
- * registration, and the open root key wrapped under both keys. Both handles are given back to the worker if anything fails before the
- * wrap spends them.
+ * salt (combined with the Secret Key when 2SKD is active), OPAQUE registered again (under `email`
+ * when the address is changing), the ticket of that registration, and the open root key wrapped
+ * under the new keys. Unspent handles are given back to the worker if anything fails.
  */
-export async function makeCredential(deps: ProfileDeps, password: string, email?: string): Promise<NewCredential> {
+export async function makeCredential(
+  deps: ProfileDeps,
+  password: string,
+  email?: string,
+  secretKey?: string,
+): Promise<NewCredential> {
   const randomBytes = deps.randomBytes ?? ((n: number) => globalThis.crypto.getRandomValues(new Uint8Array(n)));
   const salt = randomBytes(16);
-  const masterKey = await deps.crypto.masterKey(password.normalize('NFC'), { ...NEW_ACCOUNT_KDF, salt });
+  const keys = await derivePasswordAuthKeys(
+    deps.crypto,
+    password,
+    { ...NEW_ACCOUNT_KDF, salt },
+    secretKey !== undefined ? { secretKey } : {},
+  );
   let exportKey: Uint8Array | undefined;
   let wrapped = false;
   try {
-    const first = await deps.crypto.opaqueRegisterStart(masterKey);
+    const first = await deps.crypto.opaqueRegisterStart(keys.opaqueKey);
     const started = await deps.api.credentialsStart(encodeB64(first.request), email);
-    const second = await deps.crypto.opaqueRegisterFinish(first.state, masterKey, decodeB64(started.response));
+    const second = await deps.crypto.opaqueRegisterFinish(
+      first.state,
+      keys.opaqueKey,
+      decodeB64(started.response),
+    );
     exportKey = second.exportKey;
-    const wrap = await deps.crypto.rewrapRoot(masterKey, exportKey);
+    let wrap: Uint8Array;
+    if (keys.secretKey) {
+      if (!deps.crypto.rewrapRootV2) throw new Error('2SKD rewrap is unavailable');
+      wrap = await deps.crypto.rewrapRootV2(keys.passwordKey, keys.secretKey, exportKey);
+    } else {
+      wrap = await deps.crypto.rewrapRoot(keys.passwordKey, exportKey);
+    }
     wrapped = true;
     return {
       ticket: started.ticket,
@@ -106,9 +139,13 @@ export async function makeCredential(deps: ProfileDeps, password: string, email?
       wrappedRootKey: encodeB64(wrap),
     };
   } finally {
+    if (keys.opaqueKey !== keys.passwordKey) {
+      await deps.crypto.release(keys.opaqueKey).catch(() => undefined);
+    }
+    if (keys.secretKey) await deps.crypto.release(keys.secretKey).catch(() => undefined);
     if (!wrapped) {
       // Not spent by the wrap: hand them back so the worker does not keep them.
-      await deps.crypto.release(masterKey).catch(() => undefined);
+      await deps.crypto.release(keys.passwordKey).catch(() => undefined);
       if (exportKey) await deps.crypto.release(exportKey).catch(() => undefined);
     }
   }
@@ -119,6 +156,8 @@ export interface PasswordChangeInput {
   email: string;
   current: string;
   next: string;
+  /** The 2SKD Secret Key (`KL1-...`), when the account uses one. */
+  secretKey?: string;
   signOutOthers: boolean;
   /** The second step's fresh proof, when the account has one on. */
   proof?: Proof;
@@ -130,8 +169,8 @@ export interface PasswordChangeInput {
  * the caller must take up: the old ones stopped working with the others.
  */
 export async function changePassword(deps: ProfileDeps, input: PasswordChangeInput): Promise<PasswordChanged> {
-  const proof = await proveCurrent(deps, input.email, input.current);
-  const credential = await makeCredential(deps, input.next);
+  const proof = await proveCurrent(deps, input.email, input.current, input.secretKey);
+  const credential = await makeCredential(deps, input.next, undefined, input.secretKey);
   try {
     return await deps.api.changePassword({
       ...proof,
@@ -151,6 +190,8 @@ export interface EmailChangeInput {
   newEmail: string;
   /** The current master password: the new record is made from it, under the new address. */
   current: string;
+  /** The 2SKD Secret Key (`KL1-...`), when the account uses one. */
+  secretKey?: string;
   /** The second step's fresh proof, when the account has one on. */
   proof?: Proof;
 }
@@ -162,8 +203,8 @@ export interface EmailChangeInput {
  */
 export async function requestEmailChange(deps: ProfileDeps, input: EmailChangeInput): Promise<EmailChangeRequested> {
   const newEmail = input.newEmail.trim().toLowerCase();
-  const proof = await proveCurrent(deps, input.email, input.current);
-  const credential = await makeCredential(deps, input.current, newEmail);
+  const proof = await proveCurrent(deps, input.email, input.current, input.secretKey);
+  const credential = await makeCredential(deps, input.current, newEmail, input.secretKey);
   try {
     return await deps.api.requestEmailChange({
       ...proof,

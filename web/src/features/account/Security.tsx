@@ -24,7 +24,7 @@ import { useRun } from './useRun';
 import { useSecondSteps } from './useSecondSteps';
 import { useSignedWrites } from './useSignedWrites';
 import { SecurityView, type TotpState } from './SecurityView';
-import { ProofMailProvider } from './proofMail';
+import { ProofMailProvider, ProofSecretKeyProvider } from './proofMail';
 import { useCanMail, useWireProof } from './useWireProof';
 
 const emergencyApi = createEmergencyApi(api);
@@ -95,10 +95,16 @@ export default function Security() {
   // a fresh proof beside the password (rotating keys, signed writes, deleting the account) waits.
   const stepsKnown = methods !== undefined;
   const hasSecondStep = (methods?.length ?? 0) > 0;
-  const rotation = useRotateKeys(email, hasSecondStep);
-  const signedWrites = useSignedWrites(email, hasSecondStep);
+  const usesSecretKey = (profile.data?.secretKeyVersion ?? 0) >= 1;
+  const rotation = useRotateKeys(email, hasSecondStep, usesSecretKey);
+  const signedWrites = useSignedWrites(email, hasSecondStep, usesSecretKey);
   const navigate = useNavigate();
-  const deleteAccount = useDeleteAccount(email, hasSecondStep, () => void navigate({ to: '/sign-in' }));
+  const deleteAccount = useDeleteAccount(
+    email,
+    hasSecondStep,
+    () => void navigate({ to: '/sign-in' }),
+    usesSecretKey,
+  );
   const loadFailed = twoStepList.isError || secondSteps.loadFailed;
   const [confirming, setConfirming] = useState<EmergencyConfirmState | null>(null);
   const [released, setReleased] = useState<{ grantor: string; kind: 'view' | 'takeover' } | null>(null);
@@ -136,7 +142,8 @@ export default function Security() {
 
   return (
     <ProofMailProvider value={canMail}>
-      <SecurityView
+      <ProofSecretKeyProvider value={usesSecretKey}>
+        <SecurityView
         email={email}
         host={hostOf(config.data?.domain)}
         methods={methods}
@@ -298,6 +305,7 @@ export default function Security() {
           },
         }}
       />
+      </ProofSecretKeyProvider>
     </ProofMailProvider>
   );
 }

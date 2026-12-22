@@ -49,6 +49,8 @@ export interface RotateKeysProps {
   /** The account is in a space or on a federated server: the page does not rotate it. */
   blocked: 'spaces' | 'federated' | null;
   twoStep: boolean;
+  /** Whether the account uses a 2SKD Secret Key beside its master password. */
+  usesSecretKey?: boolean;
   keyProof?: KeyProof | undefined;
   busy: boolean;
   progress: RotationProgress | null;
@@ -57,6 +59,7 @@ export interface RotateKeysProps {
     /** Rotates; true when it was installed. */
     start: (input: {
       password: string;
+      secretKey?: string;
       makeKit: boolean;
       emergencyKeep: Record<string, string>;
       proof?: StepProof;
@@ -73,10 +76,21 @@ export interface RotateKeysProps {
 }
 
 /** "Rotate account keys": what it does, the password, progress, and the new Recovery Kit. */
-export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progress, done, actions }: RotateKeysProps) {
+export function RotateKeysCard({
+  impact,
+  blocked,
+  twoStep,
+  usesSecretKey = false,
+  keyProof,
+  busy,
+  progress,
+  done,
+  actions,
+}: RotateKeysProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
+  const [secretKey, setSecretKey] = useState('');
   const [makeKit, setMakeKit] = useState(true);
   const [proof, setProof] = useState<StepProof>('');
   const [compared, setCompared] = useState<Set<string>>(new Set());
@@ -96,12 +110,14 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
     }
     const ok = await actions.start({
       password,
+      ...(impact?.hasPassword && usesSecretKey ? { secretKey } : {}),
       makeKit,
       emergencyKeep,
       ...((twoStep || needsKey) && !proofBlank(proof) ? { proof: proofValue(proof) } : {}),
     });
     if (ok) {
       setPassword('');
+      setSecretKey('');
       setProof('');
       setOpen(false);
     }
@@ -184,6 +200,16 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
               required
             />
           ) : null}
+          {impact.hasPassword && usesSecretKey ? (
+            <TextInput
+              label={t('password.secretKeyLabel')}
+              hint={t('password.secretKeyHint')}
+              value={secretKey}
+              onChange={setSecretKey}
+              mono
+              required
+            />
+          ) : null}
           {needsKey ? (
             <p className="hint">{t(keyProof ? 'security.rotate.passkeyOnly' : 'security.rotate.needPasskey')}</p>
           ) : null}
@@ -202,6 +228,7 @@ export function RotateKeysCard({ impact, blocked, twoStep, keyProof, busy, progr
               isDisabled={
                 busy ||
                 (impact.hasPassword && password === '') ||
+                (impact.hasPassword && usesSecretKey && secretKey.trim() === '') ||
                 (needsKey && (!keyProof || proofBlank(proof))) ||
                 (twoStep && !needsKey && proofBlank(proof) && !keyProof)
               }
