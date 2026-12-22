@@ -759,8 +759,9 @@ for several keys, one of them with a group that wraps the list.
 - Public key: `ML-DSA-65 public key (1952) ‖ Ed25519 public key (32)`, 1984 bytes.
 - Private key: `ML-DSA-65 seed ξ (32) ‖ Ed25519 seed (32)`, 64 bytes.
 - The signed message is `m' = "kemlock/v1/sig1" ‖ lp(context) ‖ lp(message)`. The contexts are
-  `"bundle"`, `"manifest"`, `"confirm"`, `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain") and
-  `"item-write"` ("Signed item writes").
+  `"bundle"`, `"manifest"`, `"confirm"` and `"unchained-confirm"` ("Member confirmation"),
+  `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain") and `"item-write"` ("Signed item
+  writes").
 - Signature: `ML-DSA-65.Sign(sk_m, m', ctx = empty) (3309) ‖ Ed25519.Sign(sk_e, m') (64)`,
   3373 bytes. ML-DSA signing may be hedged or deterministic; verifiers accept both.
 - Verification passes only when both verify over the same `m'`.
@@ -830,8 +831,15 @@ compared the member's fingerprint with the one on the member's own screen, and s
 ```
 statement = "kemlock/v1/confirm" ‖ space id (16) ‖ member id (16) ‖ u32be(member key version)
             ‖ fingerprint (64) ‖ confirmer id (16)
-signature = sig1 signature of the confirmer's own key, context "confirm", over the statement
+signature = sig1 signature of the confirmer's own key, context "confirm" or "unchained-confirm",
+            over the statement
 ```
+
+The context says where the confirmation belongs. A space with a chain records confirmations signed
+under `"confirm"`. A confirmation in a space without a chain is signed under `"unchained-confirm"`,
+so it can't be replayed as a chain's. The server and the web vault still accept `"confirm"` there,
+for confirmations made by older clients; a key box sealed by a member this client has not pinned
+opens read-only whichever context confirmed them.
 
 The statement is 134 bytes and the signature 3373. The fingerprint is the member's bundle
 fingerprint (above) that the confirmer compared, and the key version is the member's key version
@@ -3317,8 +3325,8 @@ Every long-lived secret lives inside the worker and never enters the page's Java
   - There is no raw `"space-chain"` signing operation. Every space-chain record is constructed
     from the worker's own verified chain state, signed under `"space-chain"`, and checked by
     applying it through the shared `kemlock-crypto` verifier before leaving the worker.
-  - `signStatement` signs only a 134-byte statement starting with `kemlock/v1/confirm` under
-    context `"confirm"` whose confirmer id is the unlocked account.
+  - `signStatement` signs only a 134-byte statement starting with `kemlock/v1/confirm` whose
+    confirmer id is the unlocked account, under context `"confirm"` or `"unchained-confirm"`.
   - `manifestSign` signs only bytes that parse as a canonical manifest under context `"manifest"`
     whose owner is this account's vault or a space (never another user's vault).
   - `itemWriteSign` rebuilds the `item-write` statement from structured fields with the unlocked
@@ -3327,11 +3335,13 @@ Every long-lived secret lives inside the worker and never enters the page's Java
   - Bundle self-signatures are produced only over the worker-generated bundle during account
     creation or key rotation.
 - **Never seals keys to an unchecked bundle or untrusted space state**:
-  - For emergency access, `sealEmergencyKey` rejects a bare `kx1` key: it requires the grantee's
-    public bundle and bundle signature, verifies the self-signature, checks that the bundle names
-    the grantee's account id, and refuses to seal to the unlocked account itself. `sealRootKey`
-    refuses `"emergency-access"` and accepts only `"device-approval"` (32-byte `aad` naming this
-    account) and `"account-recovery"` (40-byte `aad` naming this account).
+  - For emergency access, `sealEmergencyKey` (and, during a rotation, `rotationSealEmergencyKey`
+    for the new root key) rejects a bare `kx1` key: it requires the grantee's public bundle and
+    bundle signature, verifies the self-signature, checks that the bundle names the grantee's
+    account id, and refuses to seal to the unlocked account itself. `sealRootKey` refuses
+    `"emergency-access"` and accepts only `"device-approval"` (32-byte `aad` naming this account)
+    and `"account-recovery"` (40-byte `aad` naming this account); `rotationSealRootKey` accepts
+    only the latter.
   - For any space with a verified or refused chain, the worker refuses the legacy unchained key
     operations (`openSpace`, `sealSpaceKeyTo`, `sealCollectionKeyTo`, and the rest in
     `crates/kemlock-wasm/src/spaces.rs`). Keys of a chained space open only at the chain's current
