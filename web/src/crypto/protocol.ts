@@ -347,15 +347,27 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       return (await current()).signStatement(statement, context);
     },
     async verifyConfirmation(check) {
-      return (await current()).verifyConfirmation(
-        check.confirmerBundle,
-        check.space,
-        check.member,
-        toKeyVersion(check.memberKeyVersion),
-        check.fingerprint,
-        check.statement,
-        check.signature,
-      );
+      const vault = await current();
+      return check.context === undefined
+        ? vault.verifyConfirmation(
+            check.confirmerBundle,
+            check.space,
+            check.member,
+            toKeyVersion(check.memberKeyVersion),
+            check.fingerprint,
+            check.statement,
+            check.signature,
+          )
+        : vault.verifyConfirmation(
+            check.confirmerBundle,
+            check.space,
+            check.member,
+            toKeyVersion(check.memberKeyVersion),
+            check.fingerprint,
+            check.statement,
+            check.signature,
+            check.context,
+          );
     },
     async verifyKeyBox(check) {
       return (await current()).verifyKeyBox(
@@ -418,14 +430,22 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         (await current()).sealCollectionKeyTo(spaceId, collectionId, recipientKx1, recipientId),
       );
     },
-    async verifySpaceChain({ spaceId, records, anchor }) {
-      return parse<ChainVerdict>(
-        (await current()).verifySpaceChain(
-          spaceId,
-          JSON.stringify(records),
-          anchor === undefined ? undefined : JSON.stringify(anchor),
-        ),
-      );
+    async verifySpaceChain({ spaceId, records, anchor, knownChained }) {
+      const vault = await current();
+      const raw =
+        knownChained === undefined
+          ? vault.verifySpaceChain(
+              spaceId,
+              JSON.stringify(records),
+              anchor === undefined ? undefined : JSON.stringify(anchor),
+            )
+          : vault.verifySpaceChain(
+              spaceId,
+              JSON.stringify(records),
+              anchor === undefined ? undefined : JSON.stringify(anchor),
+              knownChained,
+            );
+      return parse<ChainVerdict>(raw);
     },
     async newChainedSpace({ spaceId, collectionId, spaceName, collectionName, at }) {
       if (!Number.isInteger(at) || at < 0 || at > 0xffff_ffff) throw new CryptoError('invalid');
@@ -518,6 +538,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async rotationWrapPassword(masterKey, exportKey) {
       return (await current()).rotationWrapPassword(masterKey, exportKey);
     },
+    async rotationWrapPasswordV2(passwordKey, secretKey, exportKey) {
+      return (await current()).rotationWrapPasswordV2(passwordKey, secretKey, exportKey);
+    },
     async rotationPrfWrap(prfOutput, credentialId) {
       return parse<PrfWrap>((await current()).rotationPrfWrap(prfOutput, credentialId));
     },
@@ -536,6 +559,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async rotationSealRootKey(recipientKx1, context, aad) {
       return (await current()).rotationSealRootKey(recipientKx1, context, aad);
     },
+    async rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId) {
+      return (await current()).rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId);
+    },
     async rotationCommit() {
       return parse<RotationCommit>((await current()).rotationCommit());
     },
@@ -544,9 +570,6 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     },
     async rotationAbort() {
       (await current()).rotationAbort();
-    },
-    async rotationSign(previous, context, message) {
-      return (await current()).rotationSign(previous, context, message);
     },
     async kitReadPiece(text) {
       return parse<KitPieceRead>((await current()).kitReadPiece(text));

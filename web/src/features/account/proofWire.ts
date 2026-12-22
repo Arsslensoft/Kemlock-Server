@@ -15,7 +15,12 @@ import { WrongPasswordError } from './profileModel';
 export async function wireProof(deps: ReauthDeps, email: string, proof: UiProof): Promise<Proof> {
   if (typeof proof === 'string') return proof.trim();
   if (isPasswordProof(proof)) {
-    const password = await reauthenticate(deps, email, proof.masterPassword).catch((error: unknown) => {
+    const password = await reauthenticate(
+      deps,
+      email,
+      proof.masterPassword,
+      proof.secretKey,
+    ).catch((error: unknown) => {
       throw error instanceof CredentialsError ? new WrongPasswordError() : error;
     });
     return { password };

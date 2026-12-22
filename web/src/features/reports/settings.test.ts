@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { vaultItem } from '@/test/tools-fixtures';
 import { migrateOldChoice, readLeakConfirmation, writeLeakConfirmation } from './leakConfirmation';
-import { changeSettings, defaultSettings, mergeSettings, readSettings, settingsBody, settingsItemId, settingsItemOf } from './settings';
+import { addChainedSpaces, changeSettings, defaultSettings, mergeSettings, readSettings, settingsBody, settingsItemId, settingsItemOf } from './settings';
 
 function expectedId(userId: string): string {
   const bytes = [...createHash('sha256').update(`kemlock-settings-v1|${userId}`).digest().subarray(0, 16)];
@@ -76,6 +76,37 @@ describe('settings', () => {
     expect(tie.leakCheck.value).toBe(true);
     expect(tie.listRefresh.value).toBe(false);
     expect(tie.oldPasswordDays.value).toBe(30);
+  });
+
+  it('opens older settings bodies without chainedSpaces cleanly and merges chainedSpaces as a grow-only union', () => {
+    const legacyBody = {
+      id,
+      leakCheck: { value: true, changedAt: 5 },
+      listRefresh: { value: false, changedAt: 0 },
+      oldPasswordDays: { value: 180, changedAt: 7 },
+    };
+    const parsed = readSettings(legacyBody, id);
+    expect(parsed.chainedSpaces).toEqual([]);
+    // Empty chainedSpaces is omitted so the legacy body round-trips byte-for-byte.
+    expect(settingsBody(parsed)).toEqual(legacyBody);
+
+    const s1 = '10000000-0000-4000-8000-000000000001';
+    const s2 = '10000000-0000-4000-8000-000000000002';
+    const withOne = addChainedSpaces(parsed, [s2, s2, '']);
+    expect(withOne.chainedSpaces).toEqual([s2]);
+    expect(settingsBody(withOne)).toEqual({ ...legacyBody, chainedSpaces: [s2] });
+    // Re-adding an existing space id is a no-op.
+    expect(addChainedSpaces(withOne, [s2])).toBe(withOne);
+
+    // Grow-only union regardless of report setting timestamps.
+    const olderWithS1 = addChainedSpaces(changeSettings(defaultSettings(id), { leakCheck: false }, 10), [s1]);
+    const newerWithS2 = addChainedSpaces(changeSettings(defaultSettings(id), { leakCheck: true }, 99), [s2]);
+    expect(mergeSettings(olderWithS1, newerWithS2).chainedSpaces).toEqual([s1, s2]);
+    expect(mergeSettings(newerWithS2, olderWithS1).chainedSpaces).toEqual([s1, s2]);
+    // Report setting changes preserve chainedSpaces.
+    expect(changeSettings(withOne, { listRefresh: true }, 20).chainedSpaces).toEqual([s2]);
+    // Non-string entries in chainedSpaces are ignored rather than breaking settings load.
+    expect(readSettings({ ...legacyBody, chainedSpaces: [s1, 42, '', null, s1] }, id).chainedSpaces).toEqual([s1]);
   });
 });
 

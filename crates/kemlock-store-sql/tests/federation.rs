@@ -202,6 +202,19 @@ async fn vault_settings_cursors_and_home_records_round_trip() {
     let held = store.quarantined(vault).await.expect("quarantined");
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].record.index, 2);
+
+    // A quarantined record of the current epoch doesn't move the cursor; an older one does.
+    let late = kemlock_federation::home::home_index(2, 1);
+    assert!(
+        store
+            .put_home_record(&record(late, 2, HomeStatus::Quarantined))
+            .await
+            .expect("put")
+    );
+    let last = store.last_home_index_of(vault, settings.home, 2).await;
+    assert_eq!(last.expect("index"), 3);
+    let last = store.last_home_index_of(vault, settings.home, 3).await;
+    assert_eq!(last.expect("index"), late);
 }
 
 /// What replication would send for the head and siblings of `owner`'s items on `from`.

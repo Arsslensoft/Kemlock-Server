@@ -48,6 +48,7 @@ use kemlock_app::sends::{
     parse_access_id,
 };
 use kemlock_crypto::{kma1, send as format};
+use kemlock_domain::UserId;
 use kemlock_domain::sends::{NewSend, SendFileFormat, SendId, SendKind, SendOptions, SendRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -292,6 +293,17 @@ fn problem(config: &SendsConfig, error: SendsError) -> Problem {
             )
         }
     }
+}
+
+/// What needs the home of the owner's vault, asked of a replica: the 503 names it.
+fn send_home_unavailable(title: &'static str, detail: String, home: &str) -> Problem {
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "send-home-unavailable",
+        title,
+    )
+    .detail(detail)
+    .with("home", json!(home))
 }
 
 fn time_from(secs: i64, what: &'static str) -> Result<OffsetDateTime, Problem> {
@@ -626,18 +638,78 @@ where
             return Ok(());
         };
         let home = view
-            .limited_send_home(send.owner)
+            .send_home(send.owner)
             .await
             .map_err(|e| self.problem(SendsError::from(e)))?;
         match home {
             None => Ok(()),
-            Some(home) => Err(Problem::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "send-home-unavailable",
+            Some(home) => Err(send_home_unavailable(
                 "This link has a view limit, so only its home server can open it",
-            )
-            .detail(format!("Try again when the home server is back: {home}"))
-            .with("home", json!(home))),
+                format!("Try again when the home server is back: {home}"),
+                &home,
+            )),
+        }
+    }
+
+    /// A Send is made at the home of its owner's vault only: the home and the other replicas
+    /// refuse one made here, so its link would work at this server alone. Says where to make it.
+    async fn refuse_new_send_on_replica(
+        &self,
+        view: Option<kemlock_app::federation_view::SharedView>,
+        owner: UserId,
+    ) -> Result<(), Problem> {
+        let Some(view) = view else { return Ok(()) };
+        let home = view
+            .send_home(owner)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        match home {
+            None => Ok(()),
+            Some(home) => Err(send_home_unavailable(
+                "Sends can only be made on your vault's home server",
+                format!("Make this Send on the home server: {home}"),
+                &home,
+            )),
+        }
+    }
+
+    /// A change to a copy of a Send, made on a replica, would look done and never reach the home:
+    /// a leaked link would stay open everywhere else. A Send made on this server is changed here,
+    /// and another account's is left to the use case, which doesn't find it.
+    async fn refuse_change_to_copy(
+        &self,
+        view: Option<kemlock_app::federation_view::SharedView>,
+        owner: UserId,
+        id: SendId,
+    ) -> Result<(), Problem> {
+        let Some(view) = view else { return Ok(()) };
+        let send = self
+            .0
+            .sends
+            .send_by_id(id)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        if !send.is_some_and(|s| s.owner == owner) {
+            return Ok(());
+        }
+        let copy = view
+            .is_send_copy(id)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        if !copy {
+            return Ok(());
+        }
+        let home = view
+            .send_home(owner)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        match home {
+            None => Ok(()),
+            Some(home) => Err(send_home_unavailable(
+                "This Send can only be changed on your vault's home server",
+                format!("Change or delete this Send on the home server: {home}"),
+                &home,
+            )),
         }
     }
 
@@ -699,8 +771,12 @@ where
     pub(crate) async fn handle_create(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         body: Body,
     ) -> Result<Response, Problem> {
+        sends
+            .refuse_new_send_on_replica(view, authed.actor.user)
+            .await?;
         let request: CreateSendRequest = body.json()?;
         let kind = SendKind::parse(&request.kind)
             .ok_or_else(|| Problem::bad_request("the kind must be text or file"))?;
@@ -782,6 +858,7 @@ where
     pub(crate) async fn handle_update(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         Path(id): Path<String>,
         body: Body,
     ) -> Result<Json<SendDto>, Problem> {
@@ -816,9 +893,13 @@ where
             )?,
             password_proof,
         };
+        let id = parse_id(&id)?;
+        sends
+            .refuse_change_to_copy(view, authed.actor.user, id)
+            .await?;
         let send = sends
             .update()
-            .execute_at(&authed.actor, parse_id(&id)?, input, request.key_version)
+            .execute_at(&authed.actor, id, input, request.key_version)
             .await
             .map_err(|e| sends.problem(e))?;
         Ok(Json(SendDto::of(&send)))
@@ -828,11 +909,16 @@ where
     pub(crate) async fn handle_delete(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         Path(id): Path<String>,
     ) -> Result<StatusCode, Problem> {
+        let id = parse_id(&id)?;
+        sends
+            .refuse_change_to_copy(view, authed.actor.user, id)
+            .await?;
         sends
             .delete()
-            .execute(&authed.actor, parse_id(&id)?)
+            .execute(&authed.actor, id)
             .await
             .map_err(|e| sends.problem(e))?;
         Ok(StatusCode::NO_CONTENT)
@@ -843,11 +929,15 @@ where
     pub(crate) async fn handle_upload(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         Path(id): Path<String>,
         headers: HeaderMap,
         body: HttpBody,
     ) -> Result<Json<SendDto>, Problem> {
         let id = parse_id(&id)?;
+        sends
+            .refuse_change_to_copy(view, authed.actor.user, id)
+            .await?;
         let length = content_length(&headers)?;
         let mut source = RequestBody(body.into_data_stream());
         let send = sends

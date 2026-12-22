@@ -39,11 +39,7 @@ use kemlock_crypto::{
 };
 use zeroize::Zeroizing;
 
-use crate::{
-    error::Error,
-    rotation::{Pending, Previous},
-    spaces::SpaceKeys,
-};
+use crate::{error::Error, rotation::Pending, spaces::SpaceKeys};
 
 /// The key version of a new account.
 pub(crate) const FIRST_KEY_VERSION: u32 = 1;
@@ -130,8 +126,6 @@ pub(crate) struct Session {
     pub(crate) unlocked: Option<Unlocked>,
     /// A rotation of the root key that was started and not yet committed (`rotation.rs`).
     pub(crate) pending: Option<Pending>,
-    /// The private keys before the last rotation (`rotation.rs`).
-    pub(crate) previous: Option<Previous>,
 }
 
 impl fmt::Debug for Session {
@@ -150,7 +144,6 @@ impl Session {
             slots: HashMap::new(),
             unlocked: None,
             pending: None,
-            previous: None,
         }
     }
 
@@ -329,7 +322,6 @@ impl Session {
         self.slots.clear();
         self.unlocked = None;
         self.pending = None;
-        self.previous = None;
     }
 
     /// The master key: `Argon2id(password, salt, m, t, p, L = 32)`. The password is the UTF-8 of

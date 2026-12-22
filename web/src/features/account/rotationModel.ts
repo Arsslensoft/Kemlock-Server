@@ -28,6 +28,11 @@ import type { PasskeysApi } from '@/api/passkeys';
 import type { SendsApi } from '@/api/sends';
 import type { ItemDto } from '@/api/types';
 import type { CryptoPort } from '@/crypto-port';
+import {
+  type PasswordKeyCrypto,
+  type PreloginApi,
+  preloginPasswordAuthKeys,
+} from '@/features/auth/signIn';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { CredentialsError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
@@ -73,25 +78,28 @@ export interface RotationProgress {
 }
 
 export interface RotationDeps {
-  api: RotationApi & Pick<Api, 'prelogin' | 'opaqueStart' | 'sync'>;
+  api: RotationApi & PreloginApi & Pick<Api, 'opaqueStart' | 'sync'>;
   sends: Pick<SendsApi, 'list'>;
-  crypto: Pick<
-    CryptoPort,
-    | 'masterKey'
-    | 'opaqueLoginStart'
-    | 'opaqueLoginFinish'
-    | 'release'
-    | 'rotationStart'
-    | 'rotationResealItem'
-    | 'rotationResealSend'
-    | 'rotationWrapPassword'
-    | 'rotationKitMake'
-    | 'rotationDeviceCopySeal'
-    | 'rotationSealRootKey'
-    | 'rotationResealLocal'
-    | 'rotationCommit'
-    | 'rotationAbort'
-  >;
+  crypto: PasswordKeyCrypto &
+    Pick<
+      CryptoPort,
+      | 'masterKey'
+      | 'opaqueLoginStart'
+      | 'opaqueLoginFinish'
+      | 'release'
+      | 'rotationStart'
+      | 'rotationResealItem'
+      | 'rotationResealSend'
+      | 'rotationWrapPassword'
+      | 'rotationKitMake'
+      | 'rotationDeviceCopySeal'
+      | 'rotationSealRootKey'
+      | 'rotationSealEmergencyKey'
+      | 'rotationResealLocal'
+      | 'rotationCommit'
+      | 'rotationAbort'
+    > &
+    Partial<Pick<CryptoPort, 'rotationWrapPasswordV2'>>;
   /** The signed-in account and device. */
   userId: string;
   deviceId: string;
@@ -111,6 +119,8 @@ export interface RotationDeps {
 export interface RotationInput {
   email: string;
   password: string;
+  /** The 2SKD Secret Key (`KL1-...`), when the account uses one. */
+  secretKey?: string;
   /** The second step's fresh proof, when one is on. */
   proof?: Proof;
   /** Makes a new Recovery Kit; one the account has is replaced either way, or dropped without it. */
@@ -166,26 +176,33 @@ export async function liveItems(deps: Pick<RotationDeps, 'api' | 'userId'>): Pro
 }
 
 /** The proof of the password and the new root key's wrap under it, from one fresh login. */
-async function proveAndWrap(deps: RotationDeps, email: string, password: string) {
-  const dto = await deps.api.prelogin(email);
-  const masterKey = await deps.crypto.masterKey(password.normalize('NFC'), {
-    memoryKib: dto.memoryKib,
-    iterations: dto.iterations,
-    parallelism: dto.parallelism,
-    salt: decodeB64(dto.salt),
-  });
+async function proveAndWrap(
+  deps: RotationDeps,
+  email: string,
+  password: string,
+  secretKey?: string,
+) {
+  const keys = await preloginPasswordAuthKeys(deps, email, password, secretKey);
   let exportKey: Uint8Array | undefined;
   let wrapped = false;
   try {
-    const first = await deps.crypto.opaqueLoginStart(masterKey);
+    const first = await deps.crypto.opaqueLoginStart(keys.opaqueKey);
     const started = await deps.api.opaqueStart({ email, request: encodeB64(first.request) });
     const last = await deps.crypto
-      .opaqueLoginFinish(first.state, masterKey, decodeB64(started.response))
+      .opaqueLoginFinish(first.state, keys.opaqueKey, decodeB64(started.response))
       .catch(() => {
         throw new RotationPasswordError();
       });
     exportKey = last.exportKey;
-    const wrap = await deps.crypto.rotationWrapPassword(masterKey, exportKey);
+    let wrap: Uint8Array;
+    if (keys.secretKey) {
+      if (!deps.crypto.rotationWrapPasswordV2) {
+        throw new Error('2SKD key rotation is unavailable');
+      }
+      wrap = await deps.crypto.rotationWrapPasswordV2(keys.passwordKey, keys.secretKey, exportKey);
+    } else {
+      wrap = await deps.crypto.rotationWrapPassword(keys.passwordKey, exportKey);
+    }
     wrapped = true;
     return {
       loginState: started.loginState,
@@ -196,8 +213,12 @@ async function proveAndWrap(deps: RotationDeps, email: string, password: string)
     if (error instanceof CredentialsError) throw new RotationPasswordError();
     throw error;
   } finally {
+    if (keys.opaqueKey !== keys.passwordKey) {
+      await deps.crypto.release(keys.opaqueKey).catch(() => undefined);
+    }
+    if (keys.secretKey) await deps.crypto.release(keys.secretKey).catch(() => undefined);
     if (!wrapped) {
-      await deps.crypto.release(masterKey).catch(() => undefined);
+      await deps.crypto.release(keys.passwordKey).catch(() => undefined);
       if (exportKey) await deps.crypto.release(exportKey).catch(() => undefined);
     }
   }
@@ -288,16 +309,27 @@ async function sealBoxes(deps: RotationDeps, input: RotationInput, plan: Rotatio
   for (const grant of plan.emergency) {
     const verified = input.emergencyKeep?.[grant.id];
     const parsed =
-      verified !== undefined && verified === grant.granteeBundle && grant.granteeId
+      verified !== undefined &&
+      verified === grant.granteeBundle &&
+      grant.granteeId &&
+      grant.granteeBundleSignature
         ? parseBundle(decodeB64(verified))
         : null;
     const grantee = grant.granteeId ? uuidBytes(grant.granteeId) : null;
-    const same = parsed && grantee && parsed.accountId.every((byte, i) => byte === grantee[i]);
-    if (!parsed || !grantee || !same) {
+    const same =
+      parsed &&
+      grantee &&
+      grant.granteeId !== deps.userId &&
+      parsed.accountId.every((byte, i) => byte === grantee[i]);
+    if (!parsed || !grantee || !same || !grant.granteeId || !grant.granteeBundleSignature) {
       dropEmergency.push(grant.id);
       continue;
     }
-    const box = await deps.crypto.rotationSealRootKey(parsed.kx1, 'emergency-access', grantee);
+    const box = await deps.crypto.rotationSealEmergencyKey(
+      decodeB64(verified as string),
+      decodeB64(grant.granteeBundleSignature),
+      grant.granteeId,
+    );
     emergency.push({ id: grant.id, sealedKey: encodeB64(box) });
   }
   const recovery: NonNullable<InstallRequest['recovery']> = [];
@@ -401,7 +433,7 @@ export async function rotateKeys(
         sendsNow = await moveSends(() => undefined);
       }
       const proof = plan.hasPassword
-        ? await proveAndWrap(deps, input.email, input.password)
+        ? await proveAndWrap(deps, input.email, input.password, input.secretKey)
         : undefined;
       const boxes = await sealBoxes(deps, input, plan);
       const request: InstallRequest = {
@@ -486,7 +518,7 @@ export interface PasskeyUnlockDeps {
 export async function readdPasskeyUnlock(
   deps: PasskeyUnlockDeps,
   passkey: { id: string; credentialId: string },
-  proof?: Proof,
+  proof?: Proof | (() => Promise<Proof | undefined>),
 ): Promise<void> {
   const random = deps.randomBytes ?? ((n: number) => globalThis.crypto.getRandomValues(new Uint8Array(n)));
   const answer = await deps.assert({
@@ -498,10 +530,12 @@ export async function readdPasskeyUnlock(
   const asked = decodeB64(passkey.credentialId);
   const same = answer.credentialId.length === asked.length && answer.credentialId.every((byte, i) => byte === asked[i]);
   if (!answer.prfOutput || !same) throw new PasskeyError('unavailable');
+  let wrap: Awaited<ReturnType<PasskeyUnlockDeps['crypto']['prfWrapRoot']>>;
   try {
-    const wrap = await deps.crypto.prfWrapRoot(answer.prfOutput, answer.credentialId);
-    await deps.api.putPrf(passkey.id, { wrappedKey: encodeB64(wrap.wrappedKey), keyVersion: wrap.keyVersion }, proof);
+    wrap = await deps.crypto.prfWrapRoot(answer.prfOutput, answer.credentialId);
   } finally {
     answer.prfOutput.fill(0);
   }
+  const resolvedProof = typeof proof === 'function' ? await proof() : proof;
+  await deps.api.putPrf(passkey.id, { wrappedKey: encodeB64(wrap.wrappedKey), keyVersion: wrap.keyVersion }, resolvedProof);
 }

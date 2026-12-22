@@ -193,6 +193,16 @@ impl From<AppError> for Problem {
                 "The account's keys changed since this device unlocked",
             )
             .with("currentKeyVersion", json!(current)),
+            AppError::EmailChangeStale => Problem::new(
+                StatusCode::CONFLICT,
+                "email-change-stale",
+                "The pending email change is no longer valid: ask again",
+            ),
+            AppError::LastWayIn => Problem::new(
+                StatusCode::CONFLICT,
+                "last-way-in",
+                "Cannot remove the account's last way to sign in",
+            ),
             AppError::FullSyncRequired => Problem::new(
                 StatusCode::GONE,
                 "full-sync-required",
@@ -389,6 +399,18 @@ mod tests {
         assert_eq!(
             required.to_json()["type"],
             "urn:kemlock:problem:sso-required"
+        );
+        let stale_email = Problem::from(AppError::EmailChangeStale);
+        assert_eq!(stale_email.status, StatusCode::CONFLICT);
+        assert_eq!(
+            stale_email.to_json()["type"],
+            "urn:kemlock:problem:email-change-stale"
+        );
+        let last_way = Problem::from(AppError::LastWayIn);
+        assert_eq!(last_way.status, StatusCode::CONFLICT);
+        assert_eq!(
+            last_way.to_json()["type"],
+            "urn:kemlock:problem:last-way-in"
         );
         assert_eq!(
             status(AppError::Item(ItemError::TooLarge)),

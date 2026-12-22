@@ -1,13 +1,12 @@
 //! Attachments: builds the blob store from its settings (see `kemlock_blob::config`), the file
 //! routes over it, and the job that removes files no item names any more.
 //!
-//! The routes are returned apart from the API router, because an upload takes as long as the
-//! connection does and so runs under a longer timeout than the JSON routes.
+//! The routes are returned apart from the API router, because an upload takes longer than a JSON
+//! request; `app` wraps them with `UPLOAD_REQUEST_TIMEOUT` when merging them.
 
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
 use axum::Router;
-use axum::http::StatusCode;
 use kemlock_api_kem::{Api, JwsTokenSigner, files_router};
 use kemlock_app::files::{FileError, FilesConfig, PurgeOrphans};
 use kemlock_blob::{BlobConfig, ObjectBlobStore};
@@ -16,11 +15,6 @@ use kemlock_federation::blobs::{BlobFetcher, OnDemandBlobs};
 use kemlock_store_sql::SqlStore;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
-use tower_http::timeout::TimeoutLayer;
-
-/// How long one file request may take. A 100 MiB file on a slow link takes minutes.
-const FILE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 type Purge = PurgeOrphans<SqlStore, ObjectBlobStore, ServerCrypto>;
 
@@ -61,9 +55,7 @@ pub fn wire(
         ..FilesConfig::default()
     };
     let served = OnDemandBlobs::new(blobs.clone(), fetcher);
-    let router = files_router(api.clone(), served, store.clone(), config).layer(
-        TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, FILE_TIMEOUT),
-    );
+    let router = files_router(api.clone(), served, store.clone(), config);
     let purge = PurgeOrphans {
         attachments: store.clone(),
         blobs: blobs.clone(),

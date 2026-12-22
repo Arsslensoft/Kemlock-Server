@@ -6,7 +6,7 @@
 //! told about a space (and what the worker then does with keys) can't be anything but what the
 //! chain gave.
 //!
-//! - [`Session::verify_space_chain`] verifies the records the server served against the anchor the
+//! - `Session::verify_space_chain_known` verifies the records the server served against the anchor the
 //!   page kept (and against the head this unlock already verified, so a server can't roll the
 //!   chain back within a session), keeps the state, and returns a view of it for the page.
 //! - First contact: a chain that verifies is only consistent. Until the person compared the
@@ -641,14 +641,20 @@ impl Session {
     /// A refusal is a [`Verdict::Refused`] with the spec's reason and the `seq`, not an error: the
     /// page shows the space as "can't be checked". Anything the page sent that isn't well formed
     /// is an error. An empty chain is a space with no chain, unless the anchor says there was one.
-    pub(crate) fn verify_space_chain(
+    ///
+    /// `known_chained` states whether this account already knows `space` to have a chain (from local
+    /// or synced vault state): serving an empty
+    /// chain for such a space is refused as `"rolled back"` and closes the space to unchained key
+    /// operations.
+    pub(crate) fn verify_space_chain_known(
         &mut self,
         space: &Id,
         wire: &[WireIn],
         anchor: Option<&AnchorIn>,
+        known_chained: bool,
     ) -> Result<Verdict, Error> {
         let had_chain = self.unlocked()?.spaces.chains.contains_key(space);
-        let verdict = self.verify_inner(space, wire, anchor)?;
+        let verdict = self.verify_inner(space, wire, anchor, known_chained)?;
         // A chain the server served and the verifier refused is still a chain: the space stays
         // closed to the unchained operations, so a page can't fall back on keys the server names.
         let unlocked = self.unlocked_mut()?;
@@ -675,6 +681,7 @@ impl Session {
         space: &Id,
         wire: &[WireIn],
         anchor: Option<&AnchorIn>,
+        known_chained: bool,
     ) -> Result<Verdict, Error> {
         let own = own_bundle_bytes(self)?;
         let me = self.unlocked()?.account_id;
@@ -739,9 +746,10 @@ impl Session {
             }
         };
         if verified.state.head.is_none() {
-            // A space whose served chain was refused has a chain: serving it nothing now is not
-            // "no chain", it is the chain taken back.
-            if unlocked.spaces.refused.contains(space) {
+            // A space whose served chain was refused, or that the account already knows to have a
+            // chain (locally or from its synced personal-vault state), has a chain: serving it
+            // nothing now is not "no chain", it is the chain taken back.
+            if unlocked.spaces.refused.contains(space) || known_chained {
                 return Ok(Verdict::Refused(Refused::new("rolled back", None)));
             }
             return Ok(Verdict::View(Box::new(unchained())));

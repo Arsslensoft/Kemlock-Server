@@ -1,12 +1,11 @@
 // The signed-only flag of the account's own vault: turning it on, and turning it off with the
 // password again. No React in here, so it is tested with fakes.
 import type { OwnerSigningApi } from '@/api/ownerSigning';
-import type { Api } from '@/api/client';
 import type { StepProof } from './ProofInput';
 import { type ReauthDeps, reauthenticate } from './reauth';
 
 export interface SignedWritesDeps extends ReauthDeps {
-  api: Pick<OwnerSigningApi, 'require' | 'clear'> & Pick<Api, 'prelogin' | 'opaqueStart'>;
+  api: Pick<OwnerSigningApi, 'require' | 'clear'> & ReauthDeps['api'];
 }
 
 /** The owner of the account's own vault, as the server names it. */
@@ -23,11 +22,18 @@ export function requireSignedWrites(deps: Pick<SignedWritesDeps, 'api'>, userId:
  */
 export async function clearSignedWrites(
   deps: SignedWritesDeps,
-  input: { userId: string; email: string; password: string; proof?: StepProof | undefined; secondStep: boolean },
+  input: {
+    userId: string;
+    email: string;
+    password: string;
+    secretKey?: string | undefined;
+    proof?: StepProof | undefined;
+    secondStep: boolean;
+  },
 ): Promise<boolean> {
   const proof = typeof input.proof === 'string' ? input.proof.trim() : input.proof;
   if (input.password === '' || (input.secondStep && (proof === undefined || proof === ''))) return false;
-  const password = await reauthenticate(deps, input.email, input.password);
+  const password = await reauthenticate(deps, input.email, input.password, input.secretKey);
   await deps.api.clear(ownVault(input.userId), password, input.secondStep ? proof : undefined);
   return true;
 }

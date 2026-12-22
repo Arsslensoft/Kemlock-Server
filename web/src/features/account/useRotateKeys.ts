@@ -3,18 +3,19 @@ import { useState } from 'react';
 import { tokensFromResponse } from '@/api/client';
 import { ApiError, isApiError } from '@/api/errors';
 import { createPasskeysApi } from '@/api/passkeys';
-import { createRotationApi } from '@/api/rotation';
+import { type RotationPlanDto, createRotationApi } from '@/api/rotation';
 import { createSendsApi } from '@/api/sends';
 import { api, session } from '@/app/services';
 import { useSessionState } from '@/app/session';
-import { vaultCrypto } from '@/crypto-port';
+import { type CryptoPort, vaultCrypto } from '@/crypto-port';
 import '@/local/stores';
 import { assertWithPasskeyAndPrf } from '@/lib/passkey';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { manifestKeeper } from '@/manifest/instance';
+import { parseBundle, uuidBytes } from '@/sharing/bundle';
 import { describeProfileError } from './profileErrors';
 import { useWireProof } from './useWireProof';
-import type { RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
+import type { RotateContact, RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
 import {
   type RotationDeps,
   type RotationProgress,
@@ -48,8 +49,43 @@ function describeRotation(error: unknown): Described {
   return describeProfileError(error);
 }
 
+/**
+ * A rotation plan's emergency contacts, each with its fingerprint, worked out here, when its bundle
+ * carries a valid self-signature (`granteeBundleSignature`), names the grant's grantee, and does
+ * not belong to this account. One that does not is listed without a bundle: the rotation removes it,
+ * and the person has to be told which.
+ */
+export async function verifiedRotationContacts(
+  emergency: RotationPlanDto['emergency'],
+  ownUserId: string | null,
+  crypto: Pick<CryptoPort, 'verifyBundle' | 'fingerprint'>,
+): Promise<RotateContact[]> {
+  return Promise.all(
+    emergency.map(async (grant): Promise<RotateContact> => {
+      const listed = { id: grant.id, email: grant.granteeEmail ?? '' };
+      const unverified: RotateContact = { ...listed, bundle: null, fingerprint: null };
+      if (!grant.granteeId || !grant.granteeBundle || !grant.granteeBundleSignature) return unverified;
+      if (ownUserId !== null && grant.granteeId === ownUserId) return unverified;
+      let bundleBytes: Uint8Array;
+      let sigBytes: Uint8Array;
+      let granteeBytes: Uint8Array;
+      try {
+        bundleBytes = decodeB64(grant.granteeBundle);
+        sigBytes = decodeB64(grant.granteeBundleSignature);
+        granteeBytes = uuidBytes(grant.granteeId);
+      } catch {
+        return unverified;
+      }
+      const parsed = parseBundle(bundleBytes);
+      if (!parsed || !parsed.accountId.every((byte, i) => byte === granteeBytes[i])) return unverified;
+      if (!(await crypto.verifyBundle(bundleBytes, sigBytes))) return unverified;
+      return { ...listed, bundle: grant.granteeBundle, fingerprint: await crypto.fingerprint(bundleBytes) };
+    }),
+  );
+}
+
 /** "Rotate account keys" on Account security: the plan the server gives, and the rotation itself. */
-export function useRotateKeys(email: string, twoStep: boolean) {
+export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = false) {
   const queryClient = useQueryClient();
   const state = useSessionState(session);
   const plan = useQuery({
@@ -58,25 +94,11 @@ export function useRotateKeys(email: string, twoStep: boolean) {
     retry: false,
     enabled: email !== '',
   });
-  // Each emergency contact's fingerprint, worked out here from the bundle the server serves now.
+  // Each emergency contact's fingerprint, worked out here only after verifying the bundle's self-signature.
   const contacts = useQuery({
-    queryKey: ['security', 'rotation-contacts', plan.dataUpdatedAt],
+    queryKey: ['security', 'rotation-contacts', plan.dataUpdatedAt, state.userId],
     enabled: plan.data !== undefined,
-    queryFn: async () =>
-      Promise.all(
-        (plan.data?.emergency ?? []).flatMap((grant) =>
-          grant.granteeBundle
-            ? [
-                (async () => ({
-                  id: grant.id,
-                  email: grant.granteeEmail ?? '',
-                  bundle: grant.granteeBundle as string,
-                  fingerprint: await vaultCrypto.fingerprint(decodeB64(grant.granteeBundle as string)),
-                }))(),
-              ]
-            : [],
-        ),
-      ),
+    queryFn: () => verifiedRotationContacts(plan.data?.emergency ?? [], state.userId, vaultCrypto),
   });
   const { run, pending, error } = useRun(describeRotation);
   const keyProof = useKeyProof(run);
@@ -109,6 +131,7 @@ export function useRotateKeys(email: string, twoStep: boolean) {
     impact,
     blocked,
     twoStep,
+    usesSecretKey,
     keyProof,
     busy: pending,
     progress,
@@ -124,19 +147,18 @@ export function useRotateKeys(email: string, twoStep: boolean) {
         const target = removed.find((passkey) => passkey.id === id);
         if (!target) return false;
         const kept = await run(async () => {
-          // The proof is made right before the call, since a login state works once.
-          const wired = proof === undefined ? undefined : await wire(proof);
+          // The proof is built only after the passkey touch succeeds, since a login state works once.
           await readdPasskeyUnlock(
             { api: passkeysApi, crypto: vaultCrypto, assert: assertWithPasskeyAndPrf },
             target,
-            wired,
+            proof === undefined ? undefined : () => wire(proof),
           );
           return true;
         });
         if (kept) await queryClient.invalidateQueries({ queryKey: ['security', 'passkeys'] });
         return kept === true;
       },
-      start: async ({ password, makeKit, emergencyKeep, proof }) => {
+      start: async ({ password, secretKey, makeKit, emergencyKeep, proof }) => {
         const { userId, deviceId } = state;
         if (!userId || !deviceId) return false;
         // The new Recovery Kit's pieces exist only here: kept from the moment the server has the keys,
@@ -149,6 +171,7 @@ export function useRotateKeys(email: string, twoStep: boolean) {
           api: {
             ...rotationApi,
             prelogin: api.prelogin,
+            ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
             opaqueStart: api.opaqueStart,
             sync: api.sync,
           },
@@ -165,7 +188,14 @@ export function useRotateKeys(email: string, twoStep: boolean) {
         const result = await run(() =>
           rotateKeys(
             deps,
-            { email, password, makeKit, emergencyKeep, ...(proof !== undefined ? { proof } : {}) },
+            {
+              email,
+              password,
+              ...(secretKey !== undefined ? { secretKey } : {}),
+              makeKit,
+              emergencyKeep,
+              ...(proof !== undefined ? { proof } : {}),
+            },
             setProgress,
           ),
         );

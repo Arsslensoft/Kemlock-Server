@@ -24,6 +24,8 @@ export interface RotationPlanDto {
     granteeEmail: string | null;
     /** The contact's bundle as the server holds it now, base64url: sealed to only once compared. */
     granteeBundle: string | null;
+    /** The contact's self-signature over `granteeBundle`, base64url. */
+    granteeBundleSignature?: string | null;
   }>;
   /** Grants in which this account is the contact and holds a box: they wait for a new confirmation. */
   asContact: Array<{ id: string; state: string }>;

@@ -25,6 +25,7 @@ use crate::privacy::ensure_not_pending;
 use crate::session::{Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
 use kemlock_domain::{Device, DeviceId, User};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// `SecretSeal` purpose of the device-key sign-in challenge.
@@ -176,7 +177,12 @@ where
             last_seen_at: now,
             ..device
         };
-        let tokens = self.sessions.issue(&user, &device, jkt, None).await?;
+        // Device-key sign-in on a replica proves only possession of a copied device key, with no
+        // interactive authentication, so its session must never appear fresh.
+        let tokens = self
+            .sessions
+            .issue_at(&user, &device, jkt, OffsetDateTime::UNIX_EPOCH)
+            .await?;
         self.sessions
             .record("auth.device_key", user.id, Some(device.id))
             .await;

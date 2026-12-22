@@ -11,6 +11,8 @@ export interface DeleteAccountProps {
   email: string;
   /** A second step is on, so a fresh proof is asked beside the password. */
   secondStep: boolean;
+  /** Whether the account uses a 2SKD Secret Key beside its master password. */
+  usesSecretKey?: boolean;
   /** Answers the second step's proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
   busy: boolean;
@@ -18,18 +20,30 @@ export interface DeleteAccountProps {
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
     /** Erases the account and signs out; true when it is done. `proof` only with a second step. */
-    erase: (typed: string, password: string, proof?: StepProof) => Promise<boolean>;
+    erase: (typed: string, password: string, proof?: StepProof, secretKey?: string) => Promise<boolean>;
   };
 }
 
 /** The danger zone: type your address, prove it is you, and the account and its data are erased. */
-export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }: DeleteAccountProps) {
+export function DeleteAccountCard({
+  email,
+  secondStep,
+  usesSecretKey = false,
+  busy,
+  keyProof,
+  actions,
+}: DeleteAccountProps) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [password, setPassword] = useState('');
+  const [secretKey, setSecretKey] = useState('');
   const [proof, setProof] = useState<StepProof>('');
-  const ready = confirmsEmail(typed, email) && password !== '' && (!secondStep || !proofBlank(proof));
+  const ready =
+    confirmsEmail(typed, email) &&
+    password !== '' &&
+    (!usesSecretKey || secretKey.trim() !== '') &&
+    (!secondStep || !proofBlank(proof));
 
   return (
     <section className="card" aria-labelledby="h-delete">
@@ -46,6 +60,7 @@ export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }
             onPress={() => {
               setTyped('');
               setPassword('');
+              setSecretKey('');
               setProof('');
               setOpen(true);
               if (secondStep) void actions.askProof();
@@ -61,9 +76,13 @@ export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready) return;
-            void actions.erase(typed, password, secondStep ? proofValue(proof) : undefined).then((done) => {
+            const submitted = usesSecretKey
+              ? actions.erase(typed, password, secondStep ? proofValue(proof) : undefined, secretKey)
+              : actions.erase(typed, password, secondStep ? proofValue(proof) : undefined);
+            void submitted.then((done) => {
               if (done) {
                 setPassword('');
+                setSecretKey('');
                 setProof('');
               } else {
                 // A security key's answer works once, so it is not kept for another try.
@@ -76,6 +95,16 @@ export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }
           <p className="hint">{t('security.delete.spaces')}</p>
           <TextInput label={t('security.delete.type', { email })} value={typed} onChange={setTyped} required />
           <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
+          {usesSecretKey ? (
+            <TextInput
+              label={t('password.secretKeyLabel')}
+              hint={t('password.secretKeyHint')}
+              value={secretKey}
+              onChange={setSecretKey}
+              mono
+              required
+            />
+          ) : null}
           {secondStep ? (
             <>
               <ProofHint sent="security.kit.proofSent" />
@@ -94,6 +123,7 @@ export function DeleteAccountCard({ email, secondStep, busy, keyProof, actions }
               onPress={() => {
                 setOpen(false);
                 setPassword('');
+                setSecretKey('');
                 setProof('');
               }}
             >

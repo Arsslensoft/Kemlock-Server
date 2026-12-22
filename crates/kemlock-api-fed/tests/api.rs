@@ -1,11 +1,12 @@
 //! The `/fed/v1` routes: the descriptor documents, and a peer session driven over channels.
 
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use kemlock_api_fed::{
     DESCRIPTOR_MEDIA_TYPE, Duplex, FAILED_HELLOS_PER_MINUTE, FedEvent, FedState, HELLO_TIMEOUT,
-    SessionEnd, router, serve, serve_session_from, serve_session_within,
+    KEY_RECORDS_PER_MINUTE, SessionEnd, router, serve, serve_session_from, serve_session_within,
 };
+use kemlock_app::privacy::ClientAddr;
 use kemlock_domain::{ItemId, Owner, UserId};
 use kemlock_federation::memory::MemoryStore;
 use kemlock_federation::testing::{draft, identity};
@@ -405,4 +406,72 @@ async fn an_address_that_sends_failing_hellos_is_refused_unread_and_nobody_else_
         .expect("connect");
     channel.close().await.expect("close");
     assert_eq!(served.await.expect("the session task"), SessionEnd::Closed);
+}
+
+async fn post_keys(
+    app: axum::Router,
+    source: Option<IpAddr>,
+    body: &[u8],
+) -> (StatusCode, axum::http::HeaderMap) {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/fed/v1/keys")
+        .body(Body::from(body.to_vec()))
+        .expect("a request");
+    if let Some(ip) = source {
+        request.extensions_mut().insert(ClientAddr(ip));
+    }
+    let response = app.oneshot(request).await.expect("a response");
+    (response.status(), response.headers().clone())
+}
+
+#[tokio::test]
+async fn key_announcements_are_rate_limited_per_source_and_answer_429() {
+    let app = router(FedState::new(server(11)));
+    let noisy: IpAddr = "198.51.100.7".parse().expect("an address");
+    let quiet: IpAddr = "198.51.100.8".parse().expect("an address");
+
+    for _ in 0..KEY_RECORDS_PER_MINUTE {
+        let (status, _) = post_keys(app.clone(), Some(noisy), b"not a key record").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    // Past the per-minute limit, the source is answered 429 with a Retry-After header.
+    let (status, headers) = post_keys(app.clone(), Some(noisy), b"not a key record").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let retry_after: u64 = headers
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .expect("Retry-After header");
+    assert!((1..=60).contains(&retry_after));
+
+    // Another source is not affected.
+    let (status, _) = post_keys(app.clone(), Some(quiet), b"not a key record").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // An IPv6 source rotating addresses inside the same /64 shares one bucket.
+    for n in 0..KEY_RECORDS_PER_MINUTE {
+        let ip: IpAddr = format!("2001:db8:1:2::{:x}", n + 1)
+            .parse()
+            .expect("an ipv6 address");
+        let (status, _) = post_keys(app.clone(), Some(ip), b"not a key record").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let same_slash_64: IpAddr = "2001:db8:1:2::ffff".parse().expect("an ipv6 address");
+    let (status, headers) = post_keys(app.clone(), Some(same_slash_64), b"not a key record").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(headers.contains_key(header::RETRY_AFTER));
+    let other_slash_64: IpAddr = "2001:db8:1:3::1".parse().expect("an ipv6 address");
+    let (status, _) = post_keys(app.clone(), Some(other_slash_64), b"not a key record").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Requests without a ClientAddr extension are still rate-limited.
+    for _ in 0..KEY_RECORDS_PER_MINUTE {
+        let (status, _) = post_keys(app.clone(), None, b"not a key record").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, headers) = post_keys(app, None, b"not a key record").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(headers.contains_key(header::RETRY_AFTER));
 }

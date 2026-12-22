@@ -563,7 +563,9 @@ impl<S: FedStore> Replica<S> {
             }
             Request::Promote { record } => {
                 // The key that checks the promotion is the one held for its vault.
-                let keys = self.directory(home::peek_promotion(record)?.vault).await?;
+                let (keys, pinned) = self
+                    .directory_with_pinned(home::peek_promotion(record)?.vault)
+                    .await?;
                 let promotion = home::open_promotion(record, &keys)?;
                 let current = self
                     .store
@@ -581,9 +583,15 @@ impl<S: FedStore> Replica<S> {
                 // Every other replica holds it too, unless the setting `federation_promotion` says
                 // `auto`: a replica that signs a promotion unasked (or whose key was stolen)
                 // would otherwise become the home of the vault here at once, and "first to
-                // arrive wins" would let it win.
+                // arrive wins" would let it win. A promotion whose signer key is only a learned
+                // key (vouched for by another peer, not pinned at pairing) is always held even in
+                // `auto` mode.
                 let is_home = current.home == self.server_id();
-                if is_home || self.store.promotion_mode().await? == PromotionMode::Hold {
+                let learned_only = !pinned.contains(&promotion.new_home);
+                if is_home
+                    || learned_only
+                    || self.store.promotion_mode().await? == PromotionMode::Hold
+                {
                     // One promotion is held for each server that would become the home. A later
                     // one from the same server replaces its own, never another's, so repeating an
                     // announcement can't push the legitimate one out; one that no longer fits the
@@ -605,6 +613,8 @@ impl<S: FedStore> Replica<S> {
                     }
                     return Err(FedError::Refused(if is_home {
                         "this server is the vault's home: its admin must accept the promotion"
+                    } else if learned_only {
+                        "the new home's key is only learned, not pinned: this server's admin must accept the promotion"
                     } else {
                         "this server's admin must accept the promotion"
                     }));
@@ -1012,7 +1022,9 @@ impl<S: FedStore> Replica<S> {
     /// The cursor is the highest index among the records we hold that `peer` signed. An index
     /// carries its epoch, so a record the old home made after it was replaced sorts before the
     /// records of the new epoch we already hold; asking after our highest index would never find
-    /// it, while asking after the peer's own last record does.
+    /// it, while asking after the peer's own last record does. Records of the current epoch held
+    /// in quarantine don't move the cursor: they are asked for again, and apply once their
+    /// signer is paired.
     pub async fn pull_home_records<C: Channel>(
         &self,
         channel: &mut C,
@@ -1026,7 +1038,13 @@ impl<S: FedStore> Replica<S> {
             refused: 0,
             behind: false,
         };
-        let mut after = self.store.last_home_index_of(vault, peer).await?;
+        let epoch = self
+            .store
+            .get_vault(vault)
+            .await?
+            .ok_or(FedError::UnknownVault)?
+            .epoch;
+        let mut after = self.store.last_home_index_of(vault, peer, epoch).await?;
         // What the vault holds, with the records a newer one of the same entity replaces dropped.
         let (_, mut plan) = self.survey_home_records(vault).await?;
         // A visit reads a bounded number of pages, and picks up where it stopped at the next.
@@ -1051,7 +1069,7 @@ impl<S: FedStore> Replica<S> {
                     ));
                 }
             };
-            let keys = self.directory(vault).await?;
+            let (keys, pinned) = self.directory_with_pinned(vault).await?;
             let page_start = after;
             for envelope in envelopes {
                 let record: HomeRecord = home::open_home_record(&envelope, &keys)?;
@@ -1084,13 +1102,53 @@ impl<S: FedStore> Replica<S> {
                 {
                     continue;
                 }
+                if verdict == Verdict::Behind {
+                    sync.behind = true;
+                    return Ok(sync);
+                }
+                // A home record verified only by a key learned from a peer's attestation (not
+                // directly pinned at pairing) is never applied automatically: a compromised
+                // voucher could otherwise forge home records (member accounts, space state,
+                // signed-only flags) for a vault whose home this server never paired with. Keep
+                // it quarantined until this server pairs with the signer.
+                let learned_only = !pinned.contains(&record.signer);
+                // What is held at this index stays, but for one case: a record held because its
+                // signer's key was only learned applies once that server is paired, now that it
+                // has been checked against the pinned key.
+                let held = self
+                    .store
+                    .home_records(vault, record.index - 1, 1)
+                    .await?
+                    .into_iter()
+                    .find(|held| held.record.index == record.index);
+                let release = match held {
+                    None => false,
+                    // Two servers' records at one index can't both be kept: the first stays, and
+                    // the second is refused out loud instead of being dropped without a word.
+                    Some(held) if held.record.signer != record.signer => {
+                        tracing::warn!(%peer, index = record.index, "a home record collides with another server's record at its index: refused");
+                        sync.refused += 1;
+                        continue;
+                    }
+                    Some(held)
+                        if held.status == HomeStatus::Quarantined
+                            && held.record == record
+                            && verdict == Verdict::Apply
+                            && !learned_only =>
+                    {
+                        true
+                    }
+                    Some(_) => continue,
+                };
                 let status = match verdict {
-                    Verdict::Apply => HomeStatus::Applied,
-                    Verdict::Quarantine => {
-                        // Only the server that was the home of that epoch could have made it.
-                        if current
-                            .epoch_home(record.epoch)
-                            .is_some_and(|home| home != record.signer)
+                    Verdict::Apply if !learned_only => HomeStatus::Applied,
+                    _ => {
+                        // Only the server that was the home of that epoch could have made a stale
+                        // record.
+                        if verdict == Verdict::Quarantine
+                            && current
+                                .epoch_home(record.epoch)
+                                .is_some_and(|home| home != record.signer)
                         {
                             tracing::warn!(%peer, epoch = record.epoch, "a stale home record from a server that was not the home of its epoch was refused");
                             sync.refused += 1;
@@ -1098,43 +1156,32 @@ impl<S: FedStore> Replica<S> {
                         }
                         let held = self.store.quarantined(vault).await?;
                         if held.len() >= MAX_QUARANTINED {
-                            tracing::warn!(%peer, "the vault's quarantine is full: a stale home record was dropped");
+                            tracing::warn!(%peer, "the vault's quarantine is full: a home record was dropped");
                             sync.refused += 1;
                             continue;
                         }
-                        if current.epoch_home(record.epoch).is_none()
+                        if (learned_only || current.epoch_home(record.epoch).is_none())
                             && held
                                 .iter()
                                 .filter(|r| r.record.signer == record.signer)
                                 .count()
                                 >= MAX_QUARANTINED_PER_SIGNER
                         {
-                            tracing::warn!(%peer, "a signer holds its share of the quarantine: a stale home record was dropped");
+                            tracing::warn!(%peer, "a signer holds its share of the quarantine: a home record was dropped");
                             sync.refused += 1;
                             continue;
                         }
+                        if learned_only && verdict == Verdict::Apply {
+                            tracing::warn!(
+                                %peer,
+                                signer = %record.signer,
+                                index = record.index,
+                                "a home record verified only by a learned key was quarantined for the admin"
+                            );
+                        }
                         HomeStatus::Quarantined
                     }
-                    Verdict::Behind => {
-                        sync.behind = true;
-                        return Ok(sync);
-                    }
                 };
-                // Two servers' records at one index can't both be kept: the first stays, and the
-                // second is refused out loud instead of being dropped without a word.
-                if let Some(held) = self
-                    .store
-                    .home_records(vault, record.index - 1, 1)
-                    .await?
-                    .first()
-                    .filter(|held| held.record.index == record.index)
-                {
-                    if held.record.signer != record.signer {
-                        tracing::warn!(%peer, index = record.index, "a home record collides with another server's record at its index: refused");
-                        sync.refused += 1;
-                    }
-                    continue;
-                }
                 // A record of an entity the vault holds one of replaces it, and takes no room.
                 let room = entity
                     .as_ref()
@@ -1157,6 +1204,11 @@ impl<S: FedStore> Replica<S> {
                     record,
                     status,
                 };
+                if release {
+                    // Should the put below fail, the record is no longer held and the cursor is
+                    // still behind it, so the next visit fetches it again.
+                    self.store.delete_home_records(vault, &[index]).await?;
+                }
                 if self.store.put_home_record(&stored).await? {
                     match status {
                         HomeStatus::Applied => {
@@ -2081,7 +2133,7 @@ mod tests {
         assert_eq!(b.store.home_record_count(vault).await.expect("count"), 2);
         assert_eq!(
             b.store
-                .last_home_index_of(vault, a_id)
+                .last_home_index_of(vault, a_id, 2)
                 .await
                 .expect("index"),
             home::home_index(2, 2)
@@ -2486,5 +2538,217 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn home_records_verified_only_by_a_learned_key_are_held_for_the_admin() {
+        // Chain A - B - C: B is paired with both A and C, while C is paired only with B.
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let a = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        a.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ic.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+
+        // Vault 1 has A as home (key only learned at C); vault 2 has B as home (key pinned at C).
+        let learned_vault = Owner::User(UserId::random());
+        let pinned_vault = Owner::User(UserId::random());
+        a.federate(learned_vault, vec![ib.server, ic.server])
+            .await
+            .expect("federate");
+        for replica in [&b, &c] {
+            replica
+                .accept_vault(learned_vault, ia.server, vec![ib.server, ic.server])
+                .await
+                .expect("accept");
+        }
+        b.federate(pinned_vault, vec![ic.server])
+            .await
+            .expect("federate");
+        c.accept_vault(pinned_vault, ib.server, vec![ic.server])
+            .await
+            .expect("accept");
+
+        // C learns A's key from B's attestation, without pairing with A.
+        let mut c_from_b = Direct {
+            remote: &b,
+            caller: ic.server,
+        };
+        assert_eq!(
+            c.learn_origin_keys(&mut c_from_b, ib.server, learned_vault)
+                .await,
+            Ok(1)
+        );
+
+        // A publishes a home record (turning on signed-only writes). B is directly paired with A,
+        // so B applies it normally.
+        a.store.set_signed_only(learned_vault, true);
+        assert_eq!(
+            a.publish_signed_writes(learned_vault).await,
+            Ok(true),
+            "home publishes"
+        );
+        let mut b_from_a = Direct {
+            remote: &a,
+            caller: ib.server,
+        };
+        let at_b = b
+            .pull_home_records(&mut b_from_a, ia.server, learned_vault)
+            .await
+            .expect("b pulls");
+        assert_eq!((at_b.applied, at_b.quarantined), (1, 0));
+        assert_eq!(b.store.owner_signed_only(learned_vault).await, Ok(true));
+
+        // C pulls A's home record through B: because A's key is only learned at C, the record is
+        // quarantined for the admin and never applied automatically or relayed as applied.
+        let at_c = c
+            .pull_home_records(&mut c_from_b, ib.server, learned_vault)
+            .await
+            .expect("c pulls");
+        assert_eq!((at_c.applied, at_c.quarantined, at_c.refused), (0, 1, 0));
+        assert_eq!(c.store.owner_signed_only(learned_vault).await, Ok(false));
+        let held = c
+            .store
+            .quarantined(learned_vault)
+            .await
+            .expect("quarantined");
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].status, HomeStatus::Quarantined);
+        assert_eq!(held[0].record.signer, ia.server);
+        let served = c
+            .serve(
+                ib.server,
+                &Request::HomeRecords {
+                    vault: learned_vault,
+                    after: 0,
+                    limit: 10,
+                },
+                NOW,
+            )
+            .await
+            .response;
+        assert!(
+            matches!(served, Response::HomeRecords { ref records, .. } if records.is_empty()),
+            "a quarantined record is not relayed as applied: {served:?}"
+        );
+
+        // Pulling the same page again is idempotent.
+        let again = c
+            .pull_home_records(&mut c_from_b, ib.server, learned_vault)
+            .await
+            .expect("c pulls again");
+        assert_eq!((again.applied, again.quarantined, again.refused), (0, 0, 0));
+
+        // In contrast, a home record signed by B (directly pinned at C) applies normally.
+        b.store.set_signed_only(pinned_vault, true);
+        assert_eq!(b.publish_signed_writes(pinned_vault).await, Ok(true));
+        let pinned_sync = c
+            .pull_home_records(&mut c_from_b, ib.server, pinned_vault)
+            .await
+            .expect("c pulls pinned");
+        assert_eq!((pinned_sync.applied, pinned_sync.quarantined), (1, 0));
+        assert_eq!(c.store.owner_signed_only(pinned_vault).await, Ok(true));
+
+        // Once C directly pairs with A, the very record it held applies: C asks for it again.
+        c.pin_peer(&ia.descriptor, NOW).await.expect("pin A");
+        a.pin_peer(&ic.descriptor, NOW).await.expect("pin C");
+        let mut c_from_a = Direct {
+            remote: &a,
+            caller: ic.server,
+        };
+        let released = c
+            .pull_home_records(&mut c_from_a, ia.server, learned_vault)
+            .await
+            .expect("c pulls the held record");
+        assert_eq!(
+            (released.applied, released.quarantined, released.refused),
+            (1, 0, 0)
+        );
+        assert_eq!(c.store.owner_signed_only(learned_vault).await, Ok(true));
+        assert!(
+            c.store
+                .quarantined(learned_vault)
+                .await
+                .expect("quarantined")
+                .is_empty()
+        );
+
+        // Subsequent home records signed by A apply normally too.
+        a.store.set_signed_only(learned_vault, false);
+        assert_eq!(a.publish_signed_writes(learned_vault).await, Ok(true));
+        a.store.set_signed_only(learned_vault, true);
+        assert_eq!(a.publish_signed_writes(learned_vault).await, Ok(true));
+        b.pull_home_records(&mut b_from_a, ia.server, learned_vault)
+            .await
+            .expect("b pulls updates");
+        let after_pin = c
+            .pull_home_records(&mut c_from_b, ib.server, learned_vault)
+            .await
+            .expect("c pulls after pinning");
+        assert_eq!((after_pin.applied, after_pin.quarantined), (2, 0));
+        assert_eq!(c.store.owner_signed_only(learned_vault).await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn a_promotion_verified_only_by_a_learned_key_is_held_even_in_auto_mode() {
+        use crate::extra::PromotionMode;
+        // Chain A - B - C: B is the home, paired with A and C; C is paired only with B.
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let a = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        a.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ic.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+
+        let vault = Owner::User(UserId::random());
+        b.federate(vault, vec![ia.server, ic.server])
+            .await
+            .expect("federate");
+        for replica in [&a, &c] {
+            replica
+                .accept_vault(vault, ib.server, vec![ia.server, ic.server])
+                .await
+                .expect("accept");
+        }
+
+        // C turns on automatic promotions and learns A's key from B.
+        c.store.set_promotion_mode(PromotionMode::Auto);
+        let mut c_from_b = Direct {
+            remote: &b,
+            caller: ic.server,
+        };
+        assert_eq!(
+            c.learn_origin_keys(&mut c_from_b, ib.server, vault).await,
+            Ok(1)
+        );
+
+        // A promotes itself and B relays the announcement to C: even in auto mode, C holds it
+        // because A's key is only learned, not pinned.
+        let promotion = a.promote(vault, NOW).await.expect("promote A");
+        let mut b_to_c = Direct {
+            remote: &c,
+            caller: ib.server,
+        };
+        let refused = b.announce(&mut b_to_c, promotion.clone()).await;
+        assert!(
+            matches!(&refused, Err(FedError::Remote(d)) if d.contains("admin must accept")),
+            "{refused:?}"
+        );
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert_eq!((at_c.home, at_c.epoch), (ib.server, 1));
+        assert_eq!(at_c.held_demotion, vec![promotion]);
+
+        // Once C's admin explicitly accepts it, the promotion applies.
+        let next = c.accept_demotion(vault).await.expect("admin accepts");
+        assert_eq!((next.home, next.epoch), (ia.server, 2));
+        assert!(next.held_demotion.is_empty());
     }
 }

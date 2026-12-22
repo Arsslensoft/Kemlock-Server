@@ -361,6 +361,13 @@ export const crypto: CryptoPort = {
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
     return utf8(`wrapped:v${fakePendingVersion}:${fromUtf8(masterKey)}:${fromUtf8(exportKey)}`);
   },
+  async rotationWrapPasswordV2(passwordKey, secretKey, exportKey) {
+    calls.push('rotationWrapPasswordV2');
+    if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
+    return utf8(
+      `wrapped-v2:v${fakePendingVersion}:${fromUtf8(passwordKey)}:${fromUtf8(secretKey)}:${fromUtf8(exportKey)}`,
+    );
+  },
   async rotationPrfWrap(prfOutput, credentialId) {
     calls.push('rotationPrfWrap');
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
@@ -392,6 +399,21 @@ export const crypto: CryptoPort = {
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
     return utf8(`box:${context}:${encodeB64(recipientKx1)}:${encodeB64(aad)}`);
   },
+  async rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId) {
+    calls.push('rotationSealEmergencyKey');
+    if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
+    const parsed = parseBundle(publicBundle);
+    const grantee = uuidBytes(granteeId);
+    if (
+      !parsed ||
+      granteeId === openedFor ||
+      !parsed.accountId.every((byte, i) => byte === grantee[i]) ||
+      fromUtf8(bundleSignature) !== 'sig'
+    ) {
+      throw new Error('invalid');
+    }
+    return utf8(`box:emergency-access:${encodeB64(parsed.kx1)}:${granteeId}`);
+  },
   async rotationCommit() {
     calls.push('rotationCommit');
     if (fakePendingVersion === undefined) throw new Error('no rotation is started');
@@ -411,10 +433,6 @@ export const crypto: CryptoPort = {
   async rotationAbort() {
     calls.push('rotationAbort');
     fakePendingVersion = undefined;
-  },
-  async rotationSign(previous, context, message) {
-    calls.push('rotationSign');
-    return utf8(`${previous ? 'old' : 'new'}:${context}:${fromUtf8(message)}`);
   },
   // The trusted-device copy and a tab's reload copy are sealed under different keys: a copy opens
   // only under the key it was made with, and a tab's only while that tab's key still exists.

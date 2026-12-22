@@ -26,6 +26,7 @@ pub struct Model {
     pub state: String,
     pub sealed_key: Option<Vec<u8>>,
     pub answered_at: Option<TimeDateTimeWithTimeZone>,
+    pub approver_auth_time: Option<TimeDateTimeWithTimeZone>,
     pub created_at: TimeDateTimeWithTimeZone,
     pub expires_at: TimeDateTimeWithTimeZone,
 }
@@ -93,6 +94,7 @@ impl Model {
             state: state_from(&self.state)?,
             sealed_key: self.sealed_key,
             answered_at: self.answered_at,
+            approver_auth_time: self.approver_auth_time,
             created_at: self.created_at,
             expires_at: self.expires_at,
         })
@@ -113,6 +115,7 @@ pub(crate) fn active(request: &AuthRequest) -> ActiveModel {
         state: Set(state_str(request.state).to_owned()),
         sealed_key: Set(request.sealed_key.clone()),
         answered_at: Set(request.answered_at.map(utc)),
+        approver_auth_time: Set(request.approver_auth_time.map(utc)),
         created_at: Set(utc(request.created_at)),
         expires_at: Set(utc(request.expires_at)),
     }
@@ -172,6 +175,7 @@ mod tests {
             state: "approved".to_owned(),
             sealed_key: Some(vec![1, 2, 3]),
             answered_at: Some(datetime!(2026-01-02 03:05:05 UTC)),
+            approver_auth_time: Some(datetime!(2026-01-02 02:50:00 UTC)),
             created_at: datetime!(2026-01-02 03:04:05 UTC),
             expires_at: datetime!(2026-01-02 03:19:05 UTC),
         };
@@ -179,8 +183,16 @@ mod tests {
         assert_eq!(request.state, ApprovalState::Approved);
         assert_eq!(request.device_kind, DeviceKind::KemlockWeb);
         assert_eq!(request.sealed_key, Some(vec![1, 2, 3]));
+        assert_eq!(
+            request.approver_auth_time,
+            Some(datetime!(2026-01-02 02:50:00 UTC))
+        );
         let active = active(&request);
         assert_eq!(active.state, Set("approved".to_owned()));
         assert_eq!(active.device_kind, Set("kemlock-web".to_owned()));
+        assert_eq!(
+            active.approver_auth_time,
+            Set(Some(datetime!(2026-01-02 02:50:00 UTC)))
+        );
     }
 }

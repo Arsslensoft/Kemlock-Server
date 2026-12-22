@@ -26,6 +26,10 @@ pub enum ProfileError {
     /// The link's token is unknown, spent or out of time. Never says which.
     #[error("the link is not valid or has run out")]
     EmailChangeInvalid,
+    /// The pending change of address was made before credential versions were recorded, or the
+    /// account's credentials moved on since it was requested. The ask is dropped.
+    #[error("the pending change of address is stale")]
+    EmailChangeStale,
     /// The server sends no mail, so a new address can't be checked.
     #[error("the server sends no mail, so a new address can't be checked")]
     MailOff,
@@ -41,13 +45,21 @@ pub enum ProfileError {
     /// re-key.
     #[error("the account's record is under the active OPRF epoch already")]
     EpochCurrent,
+    /// The registration ticket was issued under an OPRF epoch that is no longer active or a
+    /// different authentication protocol than the one being written: start again.
+    #[error("the registration ticket no longer matches the active epoch or protocol")]
+    SignInAgain,
     #[error(transparent)]
     App(#[from] AppError),
 }
 
 impl From<StoreError> for ProfileError {
     fn from(e: StoreError) -> Self {
-        ProfileError::App(AppError::from(e))
+        match e {
+            StoreError::EmailChangeStale => ProfileError::EmailChangeStale,
+            StoreError::PasswordlessNotReady => ProfileError::PasswordlessNotReady,
+            other => ProfileError::App(AppError::from(other)),
+        }
     }
 }
 

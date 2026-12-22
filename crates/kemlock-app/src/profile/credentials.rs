@@ -139,7 +139,8 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
     pub async fn check(&self, user: UserId, ticket: &[u8], jkt: &str) -> Result<(), ProfileError> {
         let account = account(&self.users, user).await?;
         changeable_password(&account)?;
-        self.open_for_password(&account, ticket, jkt)
+        self.open_for_password(&account, ticket, jkt)?;
+        Ok(())
     }
 
     /// OPAQUE registration, first message. It is bound to the account's own address, or to `email`
@@ -224,6 +225,8 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             address: address.map(|email| email.as_str().to_owned()),
             credential: self.env.sha256(&credential),
             jkt: jkt.to_owned(),
+            epoch: active_epoch,
+            protocol: target_proto,
         }
         .seal(&self.seal);
         Ok(RegistrationStarted { response, ticket })
@@ -249,9 +252,12 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
     ) -> Result<PasswordChanged, ProfileError> {
         let account = account(&self.users, user).await?;
         changeable_password(&account)?;
-        self.open_for_password(&account, ticket, jkt)?;
+        let ticket = self.open_for_password(&account, ticket, jkt)?;
         let mut resilience = self.users.resilience(user).await?;
         let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
+        if ticket.protocol != checked.auth_protocol_version {
+            return Err(ProfileError::SignInAgain);
+        }
         if let Some(target_ver) = checked.secret_key_version {
             if target_ver < resilience.secret_key_version {
                 return Err(
@@ -261,7 +267,7 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             resilience.secret_key_version = target_ver;
         }
         resilience.auth_protocol_version = checked.auth_protocol_version;
-        resilience.opaque_epoch = self.auth.active_epoch();
+        resilience.opaque_epoch = ticket.epoch;
         let now = self.env.now();
         let after = User {
             opaque_record: Some(checked.opaque_record),
@@ -275,10 +281,13 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             updated_at: now,
             ..account.clone()
         };
-        if !self.repo.replace_credentials(&account, &after).await? {
+        if !self
+            .repo
+            .replace_credentials_and_resilience(&account, &after, resilience)
+            .await?
+        {
             return Err(ProfileError::AccountChanged);
         }
-        self.users.set_resilience(user, resilience).await?;
         self.notices
             .send(Notice::PasswordChanged(PasswordChangedNotice {
                 to: after.email.clone(),
@@ -293,20 +302,23 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
     }
 
     /// The ticket, if it is a good one for a new password of `account`: handed to this account
-    /// and this DPoP key, not run out, asked for no address, and the server's half was made for
-    /// the address the account has now.
+    /// and this DPoP key, not run out, asked for no address, bound to the currently active OPRF
+    /// epoch, and the server's half was made for the address the account has now.
     fn open_for_password(
         &self,
         account: &User,
         ticket: &[u8],
         jkt: &str,
-    ) -> Result<(), ProfileError> {
+    ) -> Result<Ticket, ProfileError> {
         let ticket = Ticket::open(&self.seal, ticket, self.env.now(), account.id, jkt)?;
         if ticket.address.is_some()
             || ticket.credential != self.env.sha256(account.email.as_str().as_bytes())
         {
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
-        Ok(())
+        if ticket.epoch != self.auth.active_epoch() {
+            return Err(ProfileError::SignInAgain);
+        }
+        Ok(ticket)
     }
 }

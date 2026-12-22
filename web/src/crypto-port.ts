@@ -383,6 +383,12 @@ export interface CryptoPort {
   }): Promise<{ sealedKey: Uint8Array; meta: Uint8Array }>;
   /** The new root key's 92-byte password wrap, under a fresh sign-in's two keys (both are spent). */
   rotationWrapPassword(masterKey: Uint8Array, exportKey: Uint8Array): Promise<Uint8Array>;
+  /** The new root key's 92-byte v2 (2SKD) password wrap; consumes passwordKey and exportKey. */
+  rotationWrapPasswordV2(
+    passwordKey: Uint8Array,
+    secretKey: Uint8Array,
+    exportKey: Uint8Array,
+  ): Promise<Uint8Array>;
   /** The new root key under a passkey's PRF output, at the new key version. */
   rotationPrfWrap(
     prfOutput: Uint8Array,
@@ -402,11 +408,20 @@ export interface CryptoPort {
     keyVersion: number,
     tabId?: string,
   ): Promise<Uint8Array>;
-  /** The new root key sealed to a kx1 public key under `emergency-access` or `account-recovery`. */
+  /** The new root key sealed to a kx1 public key under `account-recovery`. */
   rotationSealRootKey(
     recipientKx1: Uint8Array,
-    context: 'emergency-access' | 'account-recovery',
+    context: 'account-recovery',
     aad: Uint8Array,
+  ): Promise<Uint8Array>;
+  /**
+   * The new root key sealed to an emergency contact under `emergency-access`, verifying the
+   * contact's bundle self-signature, grantee id match, and `granteeId !== accountId`.
+   */
+  rotationSealEmergencyKey(
+    publicBundle: Uint8Array,
+    bundleSignature: Uint8Array,
+    granteeId: string,
   ): Promise<Uint8Array>;
   /** Makes the new keys the account's. */
   rotationCommit(): Promise<{ keyVersion: number; fingerprint: string }>;
@@ -414,8 +429,6 @@ export interface CryptoPort {
   rotationResealLocal(label: string, sealed: string): Promise<string>;
   /** Forgets a rotation that was started and not committed. */
   rotationAbort(): Promise<void>;
-  /** A sig1 signature over a space-chain signing input, by the previous key or the new one. */
-  rotationSign(previous: boolean, context: string, message: Uint8Array): Promise<Uint8Array>;
 }
 
 // A worker handle crosses the app as 4 opaque bytes, so the app's Uint8Array-typed secrets stay
@@ -759,6 +772,15 @@ export function fromWorker(api: CryptoApi): CryptoPort {
         ),
       );
     },
+    async rotationWrapPasswordV2(passwordKey, secretKey, exportKey) {
+      return decodeB64(
+        await api.rotationWrapPasswordV2(
+          handleOf<'master-key'>(passwordKey),
+          handleOf<'secret-key'>(secretKey),
+          handleOf<'export-key'>(exportKey),
+        ),
+      );
+    },
     async rotationPrfWrap(prfOutput, credentialId) {
       const wrap = await api.rotationPrfWrap(encodeB64(prfOutput), encodeB64(credentialId));
       return { wrappedKey: decodeB64(wrap.wrappedKey), keyVersion: wrap.keyVersion };
@@ -775,12 +797,18 @@ export function fromWorker(api: CryptoApi): CryptoPort {
         await api.rotationSealRootKey(encodeB64(recipientKx1), context, encodeB64(aad)),
       );
     },
+    async rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId) {
+      return decodeB64(
+        await api.rotationSealEmergencyKey(
+          encodeB64(publicBundle),
+          encodeB64(bundleSignature),
+          granteeId,
+        ),
+      );
+    },
     rotationCommit: () => api.rotationCommit(),
     rotationResealLocal: (label, sealed) => api.rotationResealLocal(label, sealed),
     rotationAbort: () => api.rotationAbort(),
-    async rotationSign(previous, context, message) {
-      return decodeB64(await api.rotationSign(previous, context, encodeB64(message)));
-    },
   };
 }
 

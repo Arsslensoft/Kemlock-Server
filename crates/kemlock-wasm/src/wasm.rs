@@ -1118,7 +1118,8 @@ impl Vault {
     }
 
     /// A `sig1` signature (base64url, 3,373 bytes) over a confirmation statement of the unlocked
-    /// account. Only context `confirm` and a statement of that shape are signed.
+    /// account. Only contexts `confirm` and `unchained-confirm`, with a statement of that shape,
+    /// are signed.
     #[wasm_bindgen(js_name = signStatement)]
     pub fn sign_statement(&self, statement: &str, context: &str) -> Result<String, JsError> {
         let statement = b64::decode(statement).map_err(fail)?;
@@ -1130,8 +1131,9 @@ impl Vault {
     }
 
     /// Whether `signature` is the confirmer's `sig1` signature over exactly the statement of
-    /// these facts, under the key in the confirmer's bundle (base64url). Anything malformed is
-    /// simply `false`.
+    /// these facts, under the key in the confirmer's bundle (base64url). `context` defaults to
+    /// `"confirm"`; passing `"unchained-confirm"` checks only the unchained confirmation context
+    /// so chain-era `"confirm"` statements cannot replay. Anything malformed is simply `false`.
     #[wasm_bindgen(js_name = verifyConfirmation)]
     #[allow(clippy::too_many_arguments)]
     pub fn verify_confirmation(
@@ -1143,6 +1145,7 @@ impl Vault {
         fingerprint: &str,
         statement: &str,
         signature: &str,
+        context: Option<String>,
     ) -> bool {
         let (Ok(bundle), Ok(statement), Ok(signature), Ok(facts)) = (
             b64::decode(confirmer_bundle),
@@ -1152,7 +1155,12 @@ impl Vault {
         ) else {
             return false;
         };
-        sharing::verify_confirmation(&bundle, &facts, &statement, &signature)
+        match context.as_deref() {
+            None => sharing::verify_confirmation(&bundle, &facts, &statement, &signature),
+            Some(ctx) => sharing::verify_confirmation_with_context(
+                &bundle, &facts, &statement, &signature, ctx,
+            ),
+        }
     }
 
     /// Opens a root key sealed to this account for emergency access and keeps it behind a handle
@@ -1832,6 +1840,7 @@ impl Vault {
         space_id: &str,
         records: &str,
         anchor: Option<String>,
+        known_chained: Option<bool>,
     ) -> Result<String, JsError> {
         let space = ids::parse_uuid(space_id).map_err(fail)?;
         let records: Vec<chain::WireIn> =
@@ -1842,7 +1851,12 @@ impl Vault {
         };
         let verdict = self
             .session
-            .verify_space_chain(&space, &records, anchor.as_ref())
+            .verify_space_chain_known(
+                &space,
+                &records,
+                anchor.as_ref(),
+                known_chained == Some(true),
+            )
             .map_err(fail)?;
         json(&verdict)
     }
@@ -2118,6 +2132,23 @@ impl Vault {
         Ok(b64::encode(&wrapped))
     }
 
+    /// The new root key wrapped under a `v2` (2SKD) `password_key`, `secret_key`, and OPAQUE
+    /// `export_key`: base64url of the 92-byte password wrap at the new key version. Consumes
+    /// `password_key` and `export_key` on success; keeps `secret_key` unless released.
+    #[wasm_bindgen(js_name = rotationWrapPasswordV2)]
+    pub fn rotation_wrap_password_v2(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        export_key: u32,
+    ) -> Result<String, JsError> {
+        let wrapped = self
+            .session
+            .rotation_wrap_password_v2(password_key, secret_key, export_key)
+            .map_err(fail)?;
+        Ok(b64::encode(&wrapped))
+    }
+
     /// The new root key wrapped under a passkey's PRF output and credential id:
     /// `{wrappedKey, keyVersion}` at the new key version.
     #[wasm_bindgen(js_name = rotationPrfWrap)]
@@ -2126,7 +2157,7 @@ impl Vault {
         prf_output: &str,
         credential_id: &str,
     ) -> Result<String, JsError> {
-        let prf = b64::decode(prf_output).map_err(fail)?;
+        let prf = zeroize::Zeroizing::new(b64::decode(prf_output).map_err(fail)?);
         let credential = b64::decode(credential_id).map_err(fail)?;
         let (wrapped, key_version) = self
             .session
@@ -2158,8 +2189,8 @@ impl Vault {
         Ok(b64::encode(&*root))
     }
 
-    /// Seals the new root key to a `kx1` public key under `emergency-access` (`aad`: the contact's
-    /// account id, 16 bytes) or `account-recovery` (`aad`: space id, account id, `u64be(keySeq)`).
+    /// Seals the new root key to a `kx1` public key under `account-recovery` (`aad`: space id,
+    /// account id, `u64be(keySeq)`). Emergency access boxes use [`rotation_seal_emergency_key`].
     #[wasm_bindgen(js_name = rotationSealRootKey)]
     pub fn rotation_seal_root_key(
         &self,
@@ -2172,6 +2203,27 @@ impl Vault {
         let sealed = self
             .session
             .rotation_seal_root_key(&recipient, context, &aad)
+            .map_err(fail)?;
+        Ok(b64::encode(&sealed))
+    }
+
+    /// Seals the pending rotation's new root key to an emergency contact under `emergency-access`,
+    /// with `granteeId` (UUID) as the aad. Verifies `publicBundle`'s self-signature
+    /// (`bundleSignature`), that it names `granteeId`, and that `granteeId` is not this account.
+    /// Returns the box, base64url.
+    #[wasm_bindgen(js_name = rotationSealEmergencyKey)]
+    pub fn rotation_seal_emergency_key(
+        &self,
+        public_bundle: &str,
+        bundle_signature: &str,
+        grantee_id: &str,
+    ) -> Result<String, JsError> {
+        let bundle = b64::decode(public_bundle).map_err(fail)?;
+        let signature = b64::decode(bundle_signature).map_err(fail)?;
+        let grantee = ids::parse_uuid(grantee_id).map_err(fail)?;
+        let sealed = self
+            .session
+            .rotation_seal_emergency_key(&bundle, &signature, &grantee)
             .map_err(fail)?;
         Ok(b64::encode(&sealed))
     }
@@ -2202,23 +2254,6 @@ impl Vault {
     #[wasm_bindgen(js_name = rotationAbort)]
     pub fn rotation_abort(&mut self) {
         self.session.rotation_abort();
-    }
-
-    /// A `sig1` signature over a space-chain signing input, by the key before the last rotation
-    /// (`previous`) or the new one: the two signatures of a `rekey` record.
-    #[wasm_bindgen(js_name = rotationSign)]
-    pub fn rotation_sign(
-        &self,
-        previous: bool,
-        context: &str,
-        message: &str,
-    ) -> Result<String, JsError> {
-        let message = b64::decode(message).map_err(fail)?;
-        let signature = self
-            .session
-            .rotation_sign(previous, context, &message)
-            .map_err(fail)?;
-        Ok(b64::encode(&signature))
     }
 
     /// Wipes every secret: all handles and the unlocked account.

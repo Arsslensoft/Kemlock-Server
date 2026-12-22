@@ -6,8 +6,12 @@
 mod common;
 
 use common::{memory, unique_email, user};
-use kemlock_app::ports::{OpaqueEpochRepo, UserRepo};
-use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus, User, UserResilience};
+use kemlock_app::passkeys::PasskeyRepo;
+use kemlock_app::ports::{OpaqueEpochRepo, StoreError, UserRepo};
+use kemlock_app::recovery_kit::RecoveryKitRepo;
+use kemlock_domain::{
+    OpaqueEpoch, OpaqueEpochStatus, Passkey, PasskeyId, PrfWrap, RecoveryKit, User, UserResilience,
+};
 use time::Duration;
 use time::macros::datetime;
 use uuid::Uuid;
@@ -29,8 +33,35 @@ async fn resilience_round_trips_and_survives_user_updates() {
         allow_web_vault: false,
         auth_protocol_version: 2,
     };
+    // set_resilience only updates credential resilience fields and leaves allow_web_vault alone.
     store.set_resilience(u.id, custom).await.expect("set");
-    assert_eq!(store.resilience(u.id).await.expect("read"), custom);
+    assert_eq!(
+        store.resilience(u.id).await.expect("read"),
+        UserResilience {
+            allow_web_vault: true,
+            ..custom
+        }
+    );
+
+    // Only set_allow_web_vault toggles allow_web_vault, and a subsequent set_resilience keeps it.
+    assert!(
+        store
+            .set_allow_web_vault(u.id, false)
+            .await
+            .expect("toggle off")
+    );
+    assert_eq!(store.resilience(u.id).await.expect("read off"), custom);
+    store
+        .set_resilience(
+            u.id,
+            UserResilience {
+                allow_web_vault: true,
+                ..custom
+            },
+        )
+        .await
+        .expect("set keeps allow_web_vault");
+    assert_eq!(store.resilience(u.id).await.expect("still off"), custom);
 
     // Updating unrelated columns via UserRepo::update must not reset resilience columns
     u.name = Some("Updated Name".to_owned());
@@ -44,6 +75,22 @@ async fn resilience_round_trips_and_survives_user_updates() {
             .await
             .expect("after toggle")
             .allow_web_vault
+    );
+
+    // Atomic insert_with_resilience writes the user and its resilience in one transaction.
+    let u_atomic = user(&unique_email("resilience-atomic"));
+    let initial = UserResilience {
+        secret_key_version: 2,
+        opaque_epoch: 4,
+        allow_web_vault: true,
+        auth_protocol_version: 2,
+    };
+    UserRepo::insert_with_resilience(&store, &u_atomic, initial)
+        .await
+        .expect("atomic insert");
+    assert_eq!(
+        store.resilience(u_atomic.id).await.expect("atomic read"),
+        initial
     );
 }
 
@@ -142,6 +189,46 @@ async fn remove_password_wipes_the_password_and_checks_the_row_it_read() {
         updated_at: stored_user.updated_at + Duration::seconds(10),
         ..stored_user.clone()
     };
+    // Without 2 PRF passkeys and a current Recovery Kit, remove_password refuses under the lock.
+    assert_eq!(
+        store.remove_password(&stored_user, &passwordless).await,
+        Err(StoreError::PasswordlessNotReady)
+    );
+
+    let now = stored_user.updated_at;
+    for i in 0u8..2 {
+        PasskeyRepo::insert_passkey(
+            &store,
+            &Passkey {
+                id: PasskeyId::random(),
+                user: stored_user.id,
+                credential_id: vec![0x30 + i; 32],
+                name: format!("Key {i}"),
+                credential: b"{}".to_vec(),
+                prf_wrap: Some(PrfWrap {
+                    wrapped_key: vec![0xaa; PrfWrap::WRAPPED_KEY_LEN],
+                    key_version: stored_user.key_version,
+                }),
+                created_at: now,
+                last_used_at: None,
+            },
+        )
+        .await
+        .expect("insert prf passkey");
+    }
+    RecoveryKitRepo::insert_recovery_kit(
+        &store,
+        stored_user.id,
+        &RecoveryKit {
+            kit_id: "ABCDEFGH".to_owned(),
+            wrapped_key: vec![0xbb; PrfWrap::WRAPPED_KEY_LEN],
+            key_version: stored_user.key_version,
+            created_at: now,
+        },
+    )
+    .await
+    .expect("insert kit");
+
     assert!(
         store
             .remove_password(&stored_user, &passwordless)

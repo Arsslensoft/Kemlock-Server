@@ -578,11 +578,22 @@ where
         }),
         None => None,
     };
+    // Check the registration answer before spending the fresh proof, so a refused credential
+    // leaves the proof usable on retry. A refused proof puts the valid challenge back.
+    let passkeys = manage(&api, &runtime);
+    let checked = passkeys
+        .check_registration(FinishRegistration {
+            user: authed.actor.user,
+            name: request.name,
+            response: credential_bytes(&request.credential)?,
+            prf,
+        })
+        .await?;
     // A passkey signs in without the password or the second step and outlives a password change
     // and "sign out everywhere", so it is added on a fresh proof (the password, or with a second
     // step on that step), as a security key or an authenticator is. The proof is spent here, last
     // before the change.
-    require_proof_to_add(
+    if let Err(refused) = require_proof_to_add(
         &api,
         &authed,
         &proof_steps(&api, runtime.repos.clone()),
@@ -591,15 +602,12 @@ where
         Adding::Passkey,
         request.proof.as_ref(),
     )
-    .await?;
-    let passkey = manage(&api, &runtime)
-        .finish_registration(FinishRegistration {
-            user: authed.actor.user,
-            name: request.name,
-            response: credential_bytes(&request.credential)?,
-            prf,
-        })
-        .await?;
+    .await
+    {
+        passkeys.retry_registration(&checked).await?;
+        return Err(refused);
+    }
+    let passkey = passkeys.store_registration(checked).await?;
     announce_change(&api, &authed, "passkey", true).await;
     Ok((
         StatusCode::CREATED,
@@ -778,7 +786,14 @@ where
         now,
     )?;
     let credential = credential_bytes(&request.credential)?;
-    require_proof_to_add(
+    // Check the registration answer before spending the fresh proof, so a refused credential
+    // leaves the proof usable on retry. A refused proof puts the valid challenge back.
+    let keys = security_keys(&api, &runtime);
+    let checked = keys
+        .check_registration(authed.actor.user, None, &request.name, &credential)
+        .await
+        .map_err(AppError::from)?;
+    if let Err(refused) = require_proof_to_add(
         &api,
         &authed,
         &proof_steps(&api, runtime.repos.clone()),
@@ -787,10 +802,14 @@ where
         Adding::SecondStep,
         request.proof.as_ref(),
     )
-    .await?;
+    .await
+    {
+        keys.retry_registration(authed.actor.user, &checked).await?;
+        return Err(refused);
+    }
     let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-    let list = security_keys(&api, &runtime)
-        .finish_registration(authed.actor.user, None, &request.name, &credential)
+    let list = keys
+        .store_registration(authed.actor.user, checked)
         .await
         .map_err(AppError::from)?;
     // The first second step an account turns on gives it a recovery code; a
@@ -1239,6 +1258,7 @@ fn doc_passkey_rename() {}
         (status = 204, description = "Deleted, with its PRF copy of the root key"),
         (status = 400, description = "No fresh proof, or a wrong one", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such passkey on this account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`last-way-in`: deleting this passkey would leave an account without a password or confirmed single sign-on identity with no way to sign in", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

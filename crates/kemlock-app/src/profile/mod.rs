@@ -32,6 +32,7 @@ pub use error::ProfileError;
 pub use ports::ProfileRepo;
 pub use resilience::{RekeyOpaqueEpoch, RekeyedEpoch, RemovePassword};
 pub use ticket::PURPOSE_REGISTRATION;
+pub(crate) use view::has_password;
 pub use view::{Profile, ProfileView};
 
 use crate::error::AppError;

@@ -12,7 +12,10 @@
 use crate::{
     Error,
     bundle::FINGERPRINT_LEN,
-    sig::{SignerKey, VerifierKey, context::CONFIRM},
+    sig::{
+        SignerKey, VerifierKey,
+        context::{CONFIRM, UNCHAINED_CONFIRM},
+    },
 };
 
 const LABEL: &[u8] = b"kemlock/v1/confirm";
@@ -49,6 +52,12 @@ impl Statement<'_> {
         key.sign_sig(CONFIRM, &self.to_bytes())
     }
 
+    /// Signs the statement with the confirmer's own signing key under context
+    /// `"unchained-confirm"`, domain-separated from chain-record confirmations (`"confirm"`).
+    pub fn sign_unchained(&self, key: &impl SignerKey) -> Result<Vec<u8>, Error> {
+        key.sign_sig(UNCHAINED_CONFIRM, &self.to_bytes())
+    }
+
     /// Passes only when `statement` is exactly this statement's bytes and `signature` is the
     /// confirmer's signature over them, checked against `confirmer_public`.
     pub fn verify(
@@ -61,6 +70,21 @@ impl Statement<'_> {
             return Err(Error::invalid());
         }
         confirmer_public.verify_sig(CONFIRM, statement, signature)
+    }
+
+    /// Passes only when `statement` is exactly this statement's bytes and `signature` is the
+    /// confirmer's signature over them under context `"unchained-confirm"`. A signature made under
+    /// chain-record context `"confirm"` is refused.
+    pub fn verify_unchained(
+        &self,
+        confirmer_public: &impl VerifierKey,
+        statement: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        if statement != self.to_bytes() {
+            return Err(Error::invalid());
+        }
+        confirmer_public.verify_sig(UNCHAINED_CONFIRM, statement, signature)
     }
 }
 
@@ -161,5 +185,49 @@ mod tests {
         let mut flipped = bytes.clone();
         flipped[60] ^= 1;
         assert!(statement().verify(&public, &flipped, &signature).is_err());
+    }
+
+    #[test]
+    fn unchained_confirmations_are_isolated_from_chain_confirmations() {
+        let key1 = sig1::SigningKey::from_bytes(&[23; 64]);
+        let public1 = key1.public_key().expect("public1");
+        let bytes = statement().to_bytes();
+
+        let chain_sig = statement().sign(&key1).expect("chain sign");
+        let unchained_sig = statement().sign_unchained(&key1).expect("unchained sign");
+
+        statement()
+            .verify_unchained(&public1, &bytes, &unchained_sig)
+            .expect("unchained verifies under unchained context");
+        // A chain-era `"confirm"` signature cannot pass as an unchained confirmation, and vice versa.
+        assert!(
+            statement()
+                .verify_unchained(&public1, &bytes, &chain_sig)
+                .is_err()
+        );
+        assert!(
+            statement()
+                .verify(&public1, &bytes, &unchained_sig)
+                .is_err()
+        );
+
+        // Same isolation holds for sig2 keys.
+        let key2 = sig2::SigningKey::from_bytes(&[23; 64]);
+        let public2 = key2.public_key().expect("public2");
+        let chain_sig2 = statement().sign(&key2).expect("chain sign2");
+        let unchained_sig2 = statement().sign_unchained(&key2).expect("unchained sign2");
+        statement()
+            .verify_unchained(&public2, &bytes, &unchained_sig2)
+            .expect("sig2 unchained verifies");
+        assert!(
+            statement()
+                .verify_unchained(&public2, &bytes, &chain_sig2)
+                .is_err()
+        );
+        assert!(
+            statement()
+                .verify(&public2, &bytes, &unchained_sig2)
+                .is_err()
+        );
     }
 }

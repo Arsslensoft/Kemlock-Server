@@ -214,11 +214,13 @@ pub trait VaultRepo: Send + Sync {
         &self,
         vault: Owner,
     ) -> impl Future<Output = std::result::Result<u64, StoreError>> + Send;
-    /// The highest index among the home records of `vault` that `signer` made; 0 when none.
+    /// The highest index among the home records of `vault` that `signer` made, leaving out the
+    /// quarantined ones of `epoch` (the vault's current one) or later; 0 when none.
     fn last_home_index_of(
         &self,
         vault: Owner,
         signer: ServerId,
+        epoch: u64,
     ) -> impl Future<Output = std::result::Result<u64, StoreError>> + Send;
     /// The quarantined records of a vault, for its admins.
     fn quarantined(

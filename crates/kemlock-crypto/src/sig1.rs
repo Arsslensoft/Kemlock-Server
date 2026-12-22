@@ -34,8 +34,11 @@ pub mod context {
     pub const BUNDLE: &str = "bundle";
     /// A signed manifest.
     pub const MANIFEST: &str = "manifest";
-    /// A member confirmation, signed by the confirmer.
+    /// A member confirmation, signed by the confirmer (chain records and legacy unchained spaces).
     pub const CONFIRM: &str = "confirm";
+    /// A member confirmation in a space with no chain, domain-separated from chain-record
+    /// confirmations so chain-era `"confirm"` statements cannot replay as unchained confirmations.
+    pub const UNCHAINED_CONFIRM: &str = "unchained-confirm";
     /// A space key or collection key box, signed by the member who sealed it.
     pub const KEY_BOX: &str = "key-box";
     /// A record of a space chain, signed by the member who made it.

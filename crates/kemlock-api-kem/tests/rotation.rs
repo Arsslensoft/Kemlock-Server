@@ -387,6 +387,10 @@ async fn the_plan_says_what_the_account_holds() {
         .json();
     assert_eq!(plan["emergency"][0]["granteeEmail"], EMAIL);
     assert!(plan["emergency"][0]["granteeBundle"].is_string(), "{plan}");
+    assert!(
+        plan["emergency"][0]["granteeBundleSignature"].is_string(),
+        "{plan}"
+    );
     // A grant that names the account as the contact is listed: it waits for a new confirmation.
     rig.repo.holdings.lock().expect("lock").as_contact =
         vec![(GrantId::random(), EmergencyState::Approved)];

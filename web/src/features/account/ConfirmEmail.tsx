@@ -19,6 +19,7 @@ type Outcome =
   | { status: 'done'; email: string }
   | { status: 'invalid' }
   | { status: 'taken' }
+  | { status: 'stale' }
   | { status: 'failed'; message: ReturnType<typeof describeError> };
 
 /** Takes the token out of the address bar and out of the history entry. */
@@ -66,6 +67,7 @@ export default function ConfirmEmail() {
       .catch((error: unknown) => {
         if (isApiError(error, 'email-change-invalid')) setOutcome({ status: 'invalid' });
         else if (isApiError(error, 'email-taken')) setOutcome({ status: 'taken' });
+        else if (isApiError(error, 'email-change-stale')) setOutcome({ status: 'stale' });
         else setOutcome({ status: 'failed', message: describeError(error) });
       });
   }
@@ -106,6 +108,11 @@ export default function ConfirmEmail() {
       {outcome.status === 'taken' ? (
         <Notice tone="error" live>
           <p>{t('confirmEmail.taken')}</p>
+        </Notice>
+      ) : null}
+      {outcome.status === 'stale' ? (
+        <Notice tone="error" live>
+          <p>{t('confirmEmail.stale')}</p>
         </Notice>
       ) : null}
       {outcome.status === 'failed' ? (

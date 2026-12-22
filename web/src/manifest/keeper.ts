@@ -475,17 +475,24 @@ export function createManifestKeeper(deps: KeeperDeps) {
         if (have) {
           const lower = served.revision < have.revision;
           const back = served.revision <= have.revision && have.deleted && !served.deleted;
-          if (lower || back) {
+          const differs =
+            served.revision === have.revision &&
+            (served.deleted !== have.deleted || served.hash !== have.hash);
+          // A signed copy that says something else at the same revision is a sibling: it takes
+          // the ledger's place (compare.ts). One that isn't signed is a conflict.
+          const sibling = differs && served.signed === true && !back;
+          const conflict = differs && !sibling;
+          if (lower || back || conflict) {
             anomalies.set(`${dto.owner}|${dto.id}`, {
               owner: dto.owner,
               id: dto.id,
-              verdict: have.deleted && !served.deleted ? 'resurrected' : 'rolled-back',
+              verdict: have.deleted && !served.deleted ? 'resurrected' : conflict ? 'conflict' : 'rolled-back',
               revision: served.revision,
               manifestRevision: have.revision,
             });
             publishWarning();
           }
-          if (served.revision <= have.revision) return;
+          if (served.revision <= have.revision && !sibling) return;
         }
         ledger.set(dto.id, served);
         dirty = true;

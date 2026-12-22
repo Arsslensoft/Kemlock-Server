@@ -45,16 +45,25 @@ fn rig() -> Rig {
 }
 
 fn rig_with(config: SendsConfig) -> Rig {
+    rig_on(config, None)
+}
+
+/// A rig whose Send routes read `view` of federation.
+fn rig_on(config: SendsConfig, view: Option<kemlock_app::federation_view::SharedView>) -> Rig {
     let app = App::new(true);
     let sends = FakeSends::new();
     let rules = FixedRules::new();
-    let merged = app.router.clone().merge(sends_router(
+    let mut routes = sends_router(
         app.api.clone(),
         sends.clone(),
         ObjectBlobStore::memory(),
         rules.clone(),
         config,
-    ));
+    );
+    if let Some(view) = view {
+        routes = routes.layer(axum::Extension(view));
+    }
+    let merged = app.router.clone().merge(routes);
     let owner = Client::new(merged.clone(), app.clock.clone(), DpopSigner::es256());
     Rig {
         app,
@@ -951,8 +960,13 @@ async fn deleting_a_file_send_closes_its_link() {
 // ---------------------------------------------------------------------------------------------
 // A replica serves no Send that has a view limit.
 
-/// A federation view of a replica: the account's vault has its home elsewhere.
-struct ReplicaView;
+/// A federation view of a replica: the account's vault has its home elsewhere, unless `at_home`
+/// says it is here still. `copies` are the ids of the Sends held as copies.
+#[derive(Default)]
+struct ReplicaView {
+    at_home: std::sync::atomic::AtomicBool,
+    copies: std::sync::Mutex<Vec<String>>,
+}
 
 impl kemlock_app::federation_view::FederationView for ReplicaView {
     fn vault_servers(
@@ -991,14 +1005,29 @@ impl kemlock_app::federation_view::FederationView for ReplicaView {
         Box::pin(async { Ok(true) })
     }
 
-    fn limited_send_home(
+    fn send_home(
         &self,
         _owner: kemlock_domain::UserId,
     ) -> kemlock_app::federation_view::BoxFut<
         '_,
         Result<Option<String>, kemlock_app::ports::StoreError>,
     > {
-        Box::pin(async { Ok(Some("https://nas.example.org".to_owned())) })
+        let at_home = self.at_home.load(std::sync::atomic::Ordering::SeqCst);
+        let home = (!at_home).then(|| "https://nas.example.org".to_owned());
+        Box::pin(async move { Ok(home) })
+    }
+
+    fn is_send_copy(
+        &self,
+        send: kemlock_domain::sends::SendId,
+    ) -> kemlock_app::federation_view::BoxFut<'_, Result<bool, kemlock_app::ports::StoreError>>
+    {
+        let copy = self
+            .copies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&send.to_string());
+        Box::pin(async move { Ok(copy) })
     }
 }
 
@@ -1011,7 +1040,8 @@ async fn a_replica_refuses_a_send_with_a_view_limit_and_serves_one_without() {
         .make_file(&kma1_file(100), json!({"maxAccess": 2}))
         .await;
 
-    let view: kemlock_app::federation_view::SharedView = std::sync::Arc::new(ReplicaView);
+    let view: kemlock_app::federation_view::SharedView =
+        std::sync::Arc::new(ReplicaView::default());
     let router = rig.merged.clone().layer(axum::Extension(view));
     let recipient = Client::new(router, rig.app.clock.clone(), DpopSigner::es256());
 
@@ -1046,4 +1076,79 @@ async fn a_replica_refuses_a_send_with_a_view_limit_and_serves_one_without() {
     )
     .await;
     assert_eq!(at_home.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_replica_makes_no_send_and_names_the_home() {
+    let mut rig = rig_on(
+        SendsConfig::default(),
+        Some(std::sync::Arc::new(ReplicaView::default())),
+    );
+    rig.session = register_and_sign_in(&rig.owner, "sam@example.org").await;
+
+    for body in [rig.note_body(json!({})), rig.file_body(100)] {
+        let refused = rig.call("POST", "/kem/v1/sends", Some(body)).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{:?}",
+            refused.json()
+        );
+        assert!(
+            refused.json()["type"]
+                .as_str()
+                .is_some_and(|t| t.ends_with("send-home-unavailable"))
+        );
+        assert_eq!(refused.json()["home"], "https://nas.example.org");
+    }
+
+    let listed = rig.call("GET", "/kem/v1/sends", None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.json());
+    assert_eq!(listed.json(), json!([]), "nothing was stored");
+}
+
+#[tokio::test]
+async fn a_replica_changes_the_sends_made_on_it_but_not_its_copies() {
+    let view = std::sync::Arc::new(ReplicaView::default());
+    view.at_home
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut rig = rig_on(SendsConfig::default(), Some(view.clone()));
+    rig.session = register_and_sign_in(&rig.owner, "sam@example.org").await;
+    let id_of = |send: Value| send["id"].as_str().expect("an id").to_owned();
+    let own = id_of(rig.make(rig.note_body(json!({}))).await);
+    let copy = id_of(rig.make(rig.note_body(json!({}))).await);
+    let file = kma1_file(100);
+    let pending = id_of(rig.make(rig.file_body(file.len() as u64)).await);
+    // The vault's home moves away.
+    view.at_home
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    view.copies
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .extend([copy.clone(), pending.clone()]);
+
+    let change = json!({"meta": b64(&[9; 40]), "deletionAt": rig.deletion(), "disabled": true});
+    let uri = format!("/kem/v1/sends/{copy}");
+    for refused in [
+        rig.call("PUT", &uri, Some(change.clone())).await,
+        rig.call("DELETE", &uri, None).await,
+        rig.upload(&pending, &file, Some(file.len() as u64)).await,
+    ] {
+        assert_eq!(
+            refused.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{:?}",
+            refused.json()
+        );
+        assert_eq!(refused.json()["home"], "https://nas.example.org");
+    }
+    let kept = rig.call("GET", &uri, None).await;
+    assert_eq!(kept.status, StatusCode::OK, "{:?}", kept.json());
+    assert_eq!(kept.json()["disabled"], false);
+
+    let uri = format!("/kem/v1/sends/{own}");
+    let changed = rig.call("PUT", &uri, Some(change)).await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.json());
+    let deleted = rig.call("DELETE", &uri, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
 }

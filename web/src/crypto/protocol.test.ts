@@ -190,16 +190,17 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     ),
     rotationResealSend: vi.fn(() => JSON.stringify({ sealedKey: 'c2s', meta: 'bWV0YQ' })),
     rotationWrapPassword: vi.fn(() => 'bmV3d3JhcA'),
+    rotationWrapPasswordV2: vi.fn(() => 'bmV3d3JhcC12Mg'),
     rotationPrfWrap: vi.fn(() => JSON.stringify({ wrappedKey: 'cHJm', keyVersion: 4 })),
     rotationKitMake: vi.fn(() =>
       JSON.stringify({ kitId: 'NEWKITID', pieces: ['n1', 'n2', 'n3'], wrappedKey: 'a2l0', keyVersion: 4 }),
     ),
     rotationExportRoot: vi.fn(() => 'bmV3cm9vdA'),
     rotationSealRootKey: vi.fn(() => 'Ym94'),
+    rotationSealEmergencyKey: vi.fn(() => 'ZW1l'),
     rotationCommit: vi.fn(() => JSON.stringify({ keyVersion: 4, fingerprint: '12345 67890' })),
     rotationResealLocal: vi.fn(() => 'bW92ZWQ'),
     rotationAbort: vi.fn(),
-    rotationSign: vi.fn(() => 'c2lnbmVk'),
     lock: vi.fn(),
     free: vi.fn(),
     ...overrides,
@@ -390,6 +391,27 @@ describe('the dispatcher', () => {
       'c3RhdGVtZW50',
       'c2ln',
     );
+    expect(
+      await dispatch('verifyConfirmation', [
+        {
+          ...facts,
+          confirmerBundle: 'YnVuZGxl',
+          statement: 'c3RhdGVtZW50',
+          signature: 'c2ln',
+          context: 'unchained-confirm',
+        },
+      ]),
+    ).toBe(true);
+    expect(vault.verifyConfirmation).toHaveBeenLastCalledWith(
+      'YnVuZGxl',
+      UUID,
+      UUID,
+      2,
+      'ZnA',
+      'c3RhdGVtZW50',
+      'c2ln',
+      'unchained-confirm',
+    );
   });
 
   it('refuses a key version that is not a u32 before it reaches the module', async () => {
@@ -511,6 +533,8 @@ describe('the dispatcher', () => {
     );
     await dispatch('verifySpaceChain', [{ spaceId: UUID, records: [] }]);
     expect(vault.verifySpaceChain).toHaveBeenLastCalledWith(UUID, '[]', undefined);
+    await dispatch('verifySpaceChain', [{ spaceId: UUID, records: [], knownChained: true }]);
+    expect(vault.verifySpaceChain).toHaveBeenLastCalledWith(UUID, '[]', undefined, true);
     expect(await dispatch('spaceChainView', [UUID])).toBeNull();
     vault.spaceChainView = vi.fn(() => JSON.stringify({ ok: true, chained: false }));
     expect(await dispatch('spaceChainView', [UUID])).toEqual({ ok: true, chained: false });
@@ -733,17 +757,21 @@ describe('the dispatcher', () => {
     });
     expect(await dispatch('rotationWrapPassword', [7 as never, 9 as never])).toBe('bmV3d3JhcA');
     expect(vault.rotationWrapPassword).toHaveBeenCalledWith(7, 9);
+    expect(await dispatch('rotationWrapPasswordV2', [7 as never, 8 as never, 9 as never])).toBe(
+      'bmV3d3JhcC12Mg',
+    );
+    expect(vault.rotationWrapPasswordV2).toHaveBeenCalledWith(7, 8, 9);
     expect(await dispatch('rotationPrfWrap', ['cHJm', 'Y3JlZA'])).toEqual({ wrappedKey: 'cHJm', keyVersion: 4 });
     expect(await dispatch('rotationKitMake', [])).toMatchObject({ kitId: 'NEWKITID', keyVersion: 4 });
-    expect(await dispatch('rotationSealRootKey', ['a3gx', 'emergency-access', 'YWFk'])).toBe('Ym94');
-    expect(vault.rotationSealRootKey).toHaveBeenCalledWith('a3gx', 'emergency-access', 'YWFk');
+    expect(await dispatch('rotationSealRootKey', ['a3gx', 'account-recovery', 'YWFk'])).toBe('Ym94');
+    expect(vault.rotationSealRootKey).toHaveBeenCalledWith('a3gx', 'account-recovery', 'YWFk');
+    expect(await dispatch('rotationSealEmergencyKey', ['YnVu', 'c2ln', UUID])).toBe('ZW1l');
+    expect(vault.rotationSealEmergencyKey).toHaveBeenCalledWith('YnVu', 'c2ln', UUID);
     expect(await dispatch('rotationCommit', [])).toEqual({ keyVersion: 4, fingerprint: '12345 67890' });
     expect(await dispatch('rotationResealLocal', ['anchor/one', 'b2xk'])).toBe('bW92ZWQ');
     expect(vault.rotationResealLocal).toHaveBeenCalledWith('anchor/one', 'b2xk');
     await dispatch('rotationAbort', []);
     expect(vault.rotationAbort).toHaveBeenCalled();
-    expect(await dispatch('rotationSign', [true, 'space-chain', 'bXNn'])).toBe('c2lnbmVk');
-    expect(vault.rotationSign).toHaveBeenCalledWith(true, 'space-chain', 'bXNn');
   });
 
   it('seals this device\'s copy of the new root key at the new key version, never returning the root', async () => {

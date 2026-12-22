@@ -31,6 +31,11 @@ export function describeAccountError(error: unknown): Described {
       case 'last-owner':
         return { id: 'space.error.lastOwner' };
       // Profile: the name, the master password and the address.
+      // The account has no password or single sign-on to fall back on.
+      case 'last-way-in':
+        return { id: 'security.passkeys.lastWayIn' };
+      case 'email-change-stale':
+        return { id: 'confirmEmail.stale' };
       case 'sso-managed':
         return { id: 'profile.error.sso' };
       case 'no-password':

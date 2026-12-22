@@ -325,11 +325,17 @@ export function markOpenedKey(spaceId: string, ref: KeyRef, readOnly: ReadOnlyRe
   }
 }
 
-/** Why items of `collectionId` (or of the space) are read-only here: the space key's reason first. */
+/**
+ * Why items of `collectionId` (or of the space) are read-only here: an unsigned collection key
+ * takes precedence over a signed-but-read-only space key, then the space key's reason, then the
+ * collection's reason.
+ */
 export function openedReadOnlyReason(spaceId: string, collectionId?: string): ReadOnlyReason | undefined {
   const keys = openedReadOnly.get(spaceId);
   if (!keys || keys.size === 0) return undefined;
-  return keys.get('space') ?? (collectionId === undefined ? undefined : keys.get(`collection:${collectionId}`));
+  const collection = collectionId === undefined ? undefined : keys.get(`collection:${collectionId}`);
+  if (collection === 'unsigned') return 'unsigned';
+  return keys.get('space') ?? collection;
 }
 
 export function isOpenedUnsigned(spaceId: string, collectionId?: string): boolean {

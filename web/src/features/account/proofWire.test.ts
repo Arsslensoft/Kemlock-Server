@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { encodeB64 } from '@/lib/b64url';
+import { encodeB64, utf8 } from '@/lib/b64url';
+import { crypto as fakeCrypto, fakeCalls, resetFakeCrypto } from '@/test/fake-crypto';
 import { wireProof } from './proofWire';
 import type { ReauthDeps } from './reauth';
 import { WrongPasswordError } from './profileModel';
@@ -57,5 +58,24 @@ describe('the proof as it goes to the server', () => {
     await expect(wireProof(wiring, 'sam@example.org', { masterPassword: 'nope' })).rejects.toBeInstanceOf(
       WrongPasswordError,
     );
+  });
+
+  it('forwards the Secret Key for a 2SKD password proof', async () => {
+    resetFakeCrypto();
+    const kdf = { salt: encodeB64(new Uint8Array(16)), memoryKib: 1, iterations: 1, parallelism: 1 };
+    const wiring: ReauthDeps = {
+      api: {
+        prelogin: vi.fn(async () => kdf),
+        preloginInfo: vi.fn(async () => ({ kdf, secretKeyVersion: 1, opaqueEpoch: 1 })),
+        opaqueStart: vi.fn(async () => ({ response: encodeB64(utf8('resp')), loginState: 'state-v2' })),
+      },
+      crypto: fakeCrypto,
+    };
+    const proof = await wireProof(wiring, 'sam@example.org', {
+      masterPassword: 'correct horse battery',
+      secretKey: 'KL1-000000-000000-000000-000000-00000',
+    });
+    expect(proof).toMatchObject({ password: { loginState: 'state-v2' } });
+    expect(fakeCalls).toContain('derive2skdAuthSecret');
   });
 });

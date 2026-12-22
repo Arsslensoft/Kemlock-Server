@@ -120,6 +120,8 @@ pub(crate) struct GrantHeld {
     /// The contact's public bundle as the server holds it now, base64url. A client seals the new root
     /// key to it only after the person compared its fingerprint with the contact's own screen.
     grantee_bundle: Option<String>,
+    /// The contact's `sig1` self-signature over `grantee_bundle`, base64url.
+    grantee_bundle_signature: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -216,6 +218,7 @@ impl PlanDto {
                     grantee_id: grantee.map(|user| user.0),
                     grantee_email: None,
                     grantee_bundle: None,
+                    grantee_bundle_signature: None,
                 })
                 .collect(),
             as_contact: holdings
@@ -643,6 +646,9 @@ where
             grant.grantee_email = Some(contact.email.as_str().to_owned());
             if !contact.public_bundle.is_empty() {
                 grant.grantee_bundle = Some(b64url::encode(&contact.public_bundle));
+            }
+            if !contact.bundle_signature.is_empty() {
+                grant.grantee_bundle_signature = Some(b64url::encode(&contact.bundle_signature));
             }
         }
     }

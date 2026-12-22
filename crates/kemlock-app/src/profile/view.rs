@@ -104,6 +104,6 @@ impl<U: UserRepo, R: ProfileRepo, C: Clock> Profile<U, R, C> {
 
 /// Whether the account has a master password: an OPAQUE record and a password wrap of the root
 /// key. An account single sign-on made has neither.
-pub(super) fn has_password(account: &User) -> bool {
+pub(crate) fn has_password(account: &User) -> bool {
     account.opaque_record.is_some() && !account.wrapped_root_key.is_empty()
 }

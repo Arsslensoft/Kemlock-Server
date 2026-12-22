@@ -173,11 +173,12 @@ describe('confirming a member', () => {
     // Every key sealed to the member is signed by the confirmer, who verifies as the sealer.
     expect(decodeB64(body?.sealedSpaceKeySignature ?? '').length).toBeGreaterThan(0);
     expect(body?.collectionKeys.every((k) => k.signature.length > 0)).toBe(true);
-    // The worker builds the statement and signs it under the one context it signs.
+    // The worker builds the statement and signs unchained confirmations under `unchained-confirm`.
     const statement = JSON.parse(fromUtf8(decodeB64(body?.statement ?? ''))) as string[];
     expect(statement[2]).toBe(THEO);
     expect(crypto.calls).toContain('confirmationStatement');
-    expect(crypto.calls).toContain('sign:confirm');
+    expect(crypto.calls).toContain('sign:unchained-confirm');
+    expect(crypto.calls).not.toContain('sign:confirm');
     expect(crypto.calls).toContain(`sealCollectionKeyTo:${FINANCE}`);
   });
 
@@ -569,6 +570,7 @@ describe('changing a space that has a chain', () => {
     // No key is sealed by the page, and no statement is signed by it: the worker does both.
     expect(crypto.calls.some((c) => c.startsWith('seal') && !c.startsWith('sealLocal'))).toBe(false);
     expect(crypto.calls).not.toContain('sign:confirm');
+    expect(crypto.calls).not.toContain('sign:unchained-confirm');
     expectOnlyRecords(api);
 
     // A fingerprint of other keys than the bundle's still stops before anything is built.

@@ -14,7 +14,7 @@ use kemlock_app::sso::{
 };
 use kemlock_app::two_step::{StepFilter, TwoStepSettings};
 use kemlock_app::{AppError, DeviceInfo, SecondStepInput, SignedIn, b64url};
-use kemlock_domain::{DeviceKind, Email, Role, SpaceId, User, UserId, UserResilience};
+use kemlock_domain::{DeviceKind, Email, Role, SpaceId, User, UserId};
 use sso_fakes::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -972,13 +972,9 @@ async fn a_disabled_account_is_refused_once_the_provider_has_said_who_it_is() {
 async fn single_sign_on_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
     let sso = Sso::new();
     let existing = make_user(&sso.world, "ada@example.org").await;
-    let off = UserResilience {
-        allow_web_vault: false,
-        ..UserResilience::default()
-    };
     sso.world
         .store
-        .set_resilience(existing, off)
+        .set_allow_web_vault(existing, false)
         .await
         .expect("the setting is stored");
     let web_input = |code: String| {
@@ -1001,7 +997,7 @@ async fn single_sign_on_does_not_sign_a_web_vault_in_where_the_web_vault_is_off(
         .expect("an app still signs in");
     sso.world
         .store
-        .set_resilience(existing, UserResilience::default())
+        .set_allow_web_vault(existing, true)
         .await
         .expect("the setting is stored");
     let code = sso.one_time_code("provider-code-3").await;

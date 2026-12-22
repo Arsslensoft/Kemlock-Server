@@ -682,20 +682,23 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             &format!("totp:{}", authed.actor.user),
             now,
         )?;
+        // Replacing a method that is on is refused before checking the code or spending a proof.
+        super::two_step::refuse_if_on(&api, authed.actor.user, TwoFactorMethod::Totp).await?;
+        // Check the code first so a wrong entry leaves the fresh proof usable on retry.
+        let confirm = api.confirm_totp();
+        let checked = confirm.check(authed.actor.user, &request.code).await?;
         // Beside another second step that is on, the recovery code proves it is the owner.
         super::two_step::require_proof_to_add_via_api(
             &api,
             &authed,
             authed.actor.user,
-            Some(kemlock_app::ports::TwoFactorMethod::Totp),
+            Some(TwoFactorMethod::Totp),
             super::two_step::Adding::SecondStep,
             request.proof.as_ref(),
         )
         .await?;
         let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-        api.confirm_totp()
-            .execute(authed.actor.user, &request.code)
-            .await?;
+        confirm.enable(checked).await?;
         // The first second step an account turns on gives it a recovery code;
         // a code made before then (with the master password alone) is replaced.
         api.recovery_codes()

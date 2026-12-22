@@ -37,15 +37,24 @@ async fn finish(
     }
 }
 
-/// Writes the sign-in records of `after` (and its address, when `address`) over the account's row
-/// while the row still is as `before` read it: the same `updated_at` and security stamp. Only these
-/// columns are written, so nothing else on the row is put back to what `before` held. `false` when
-/// no row matched, and `Duplicate` when the address is taken.
+/// Credential version columns written alongside the sign-in record in one statement.
+struct CredentialVersions {
+    opaque_epoch: u32,
+    auth_protocol_version: u8,
+    secret_key_version: u8,
+}
+
+/// Writes the sign-in records of `after` (and its address, when `address`, and its credential
+/// versions, when `versions`) over the account's row while the row still is as `before` read it:
+/// the same `updated_at` and security stamp. Only these columns are written, so nothing else on
+/// the row (such as `allow_web_vault`) is put back to what `before` held. `false` when no row
+/// matched, and `Duplicate` when the address is taken.
 async fn update_account<C: ConnectionTrait>(
     db: &C,
     before: &User,
     after: &User,
     address: bool,
+    versions: Option<CredentialVersions>,
 ) -> Result<bool, StoreError> {
     let (opaque_v1, opaque_v2, auth_ver) = users::split_opaque_records(&after.opaque_record);
     let mut row = users::ActiveModel {
@@ -60,7 +69,11 @@ async fn update_account<C: ConnectionTrait>(
         updated_at: Set(utc(after.updated_at)),
         ..Default::default()
     };
-    if opaque_v2.is_some() {
+    if let Some(versions) = versions {
+        row.opaque_epoch = Set(i64::from(versions.opaque_epoch.max(1)));
+        row.auth_protocol_version = Set(i64::from(versions.auth_protocol_version.max(1)));
+        row.secret_key_version = Set(i64::from(versions.secret_key_version));
+    } else if opaque_v2.is_some() {
         row.auth_protocol_version = Set(auth_ver);
     }
     if address {
@@ -153,6 +166,9 @@ impl ProfileRepo for SqlStore {
                 email_changes::Column::KdfSalt,
                 email_changes::Column::WrappedRootKey,
                 email_changes::Column::KeyVersion,
+                email_changes::Column::OpaqueEpoch,
+                email_changes::Column::AuthProtocolVersion,
+                email_changes::Column::SecretKeyVersion,
                 email_changes::Column::RequestedAt,
                 email_changes::Column::ExpiresAt,
             ])
@@ -226,7 +242,7 @@ impl ProfileRepo for SqlStore {
     async fn replace_credentials(&self, before: &User, after: &User) -> Result<bool, StoreError> {
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
-            if !update_account(&txn, before, after, false).await? {
+            if !update_account(&txn, before, after, false, None).await? {
                 return Ok(false);
             }
             email_changes::Entity::delete_many()
@@ -240,8 +256,39 @@ impl ProfileRepo for SqlStore {
         finish(txn, outcome, "replacing an account's credentials").await
     }
 
-    /// One transaction: the conditional update of the account's row and the OPRF epoch and
-    /// protocol version of `resilience`. The pending change of address stays: the password did not change.
+    /// One transaction: the conditional update of the account's row together with its credential
+    /// versions (`opaque_epoch`, `auth_protocol_version`, `secret_key_version`), and the removal
+    /// of any pending change of address. Never writes `allow_web_vault`.
+    async fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            let versions = CredentialVersions {
+                opaque_epoch: resilience.opaque_epoch,
+                auth_protocol_version: resilience.auth_protocol_version,
+                secret_key_version: resilience.secret_key_version,
+            };
+            if !update_account(&txn, before, after, false, Some(versions)).await? {
+                return Ok(false);
+            }
+            email_changes::Entity::delete_many()
+                .filter(email_changes::Column::UserId.eq(before.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            Ok::<bool, StoreError>(true)
+        }
+        .await;
+        finish(txn, outcome, "replacing an account's credentials").await
+    }
+
+    /// One transaction: the conditional update of the account's row, the OPRF epoch and
+    /// protocol version of `resilience`, and the removal of any pending change of address (which
+    /// was made under the older epoch and must not be applied over the re-keyed record).
     async fn rekey_credentials(
         &self,
         before: &User,
@@ -250,7 +297,7 @@ impl ProfileRepo for SqlStore {
     ) -> Result<bool, StoreError> {
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
-            if !update_account(&txn, before, after, false).await? {
+            if !update_account(&txn, before, after, false, None).await? {
                 return Ok(false);
             }
             // Only the two columns the re-key is about: the web-vault switch and the key version
@@ -267,15 +314,23 @@ impl ProfileRepo for SqlStore {
                 .exec(&txn)
                 .await
                 .store()?;
+            email_changes::Entity::delete_many()
+                .filter(email_changes::Column::UserId.eq(before.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
             Ok::<bool, StoreError>(true)
         }
         .await;
         finish(txn, outcome, "re-keying an account's credentials").await
     }
 
-    /// One transaction: the conditional update of the account's row, the deletion of this very
-    /// change (found by its user and its token's hash, so of two openings of the link at once one
-    /// applies it), and the move of the emergency-access grants. When the change was already
+    /// One transaction: the conditional update of the account's row (including the pending
+    /// change's `opaque_epoch`, `auth_protocol_version`, and `secret_key_version`), the deletion
+    /// of this very change (found by its user and its token's hash, so of two openings of the link
+    /// at once one applies it), and the move of the emergency-access grants. Refuses with
+    /// [`StoreError::EmailChangeStale`] when any of the three credential versions is missing (a
+    /// pre-migration row) or behind what the account currently holds. When the change was already
     /// gone, the update is rolled back with it.
     async fn apply_email_change(
         &self,
@@ -283,9 +338,35 @@ impl ProfileRepo for SqlStore {
         before: &User,
         after: &User,
     ) -> Result<bool, StoreError> {
+        let (Some(opaque_epoch), Some(auth_protocol_version), Some(secret_key_version)) = (
+            change.opaque_epoch,
+            change.auth_protocol_version,
+            change.secret_key_version,
+        ) else {
+            return Err(StoreError::EmailChangeStale);
+        };
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
-            if !update_account(&txn, before, after, true).await? {
+            let Some(current) = users::Entity::find_by_id(before.id.0)
+                .one(&txn)
+                .await
+                .store()?
+            else {
+                return Ok(false);
+            };
+            let current_res = current.resilience()?;
+            if opaque_epoch < current_res.opaque_epoch
+                || auth_protocol_version < current_res.auth_protocol_version
+                || secret_key_version < current_res.secret_key_version
+            {
+                return Err(StoreError::EmailChangeStale);
+            }
+            let versions = CredentialVersions {
+                opaque_epoch,
+                auth_protocol_version,
+                secret_key_version,
+            };
+            if !update_account(&txn, before, after, true, Some(versions)).await? {
                 return Ok(false);
             }
             let spent = email_changes::Entity::delete_many()

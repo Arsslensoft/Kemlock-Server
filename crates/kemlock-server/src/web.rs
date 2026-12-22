@@ -63,7 +63,8 @@ pub fn is_dev_override() -> bool {
 }
 
 /// The routes that serve the web vault: `/` and everything else a GET asks for that the API and
-/// the health routes didn't take. `/kem/...` addresses that don't exist stay JSON 404s.
+/// the health routes didn't take. Unknown `/kem/...`, `/admin/v1/...` and `/fed/v1/...` addresses
+/// stay JSON 404s instead of falling back to `index.html`.
 pub fn router() -> Router {
     Router::new()
         .route("/", get(serve))
@@ -102,9 +103,18 @@ fn secure(mut response: Response) -> Response {
     response
 }
 
+fn is_api_path(trimmed: &str) -> bool {
+    trimmed == "kem"
+        || trimmed.starts_with("kem/")
+        || trimmed == "admin/v1"
+        || trimmed.starts_with("admin/v1/")
+        || trimmed == "fed/v1"
+        || trimmed.starts_with("fed/v1/")
+}
+
 async fn respond(path: &str, headers: &HeaderMap) -> Response {
     let trimmed = path.trim_start_matches('/');
-    if trimmed == "kem" || trimmed.starts_with("kem/") {
+    if is_api_path(trimmed) {
         return Problem::not_found().into_response();
     }
     let name = if trimmed.is_empty() {
@@ -513,27 +523,43 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_api_address_is_a_json_404_with_the_headers() {
-        let response = router()
-            .oneshot(
-                Request::builder()
-                    .uri("/kem/v1/nothing-here")
-                    .body(Body::empty())
-                    .expect("a valid request"),
-            )
-            .await
-            .expect("infallible");
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        assert_eq!(
-            response.headers()[header::CONTENT_TYPE],
-            "application/problem+json"
-        );
-        assert_eq!(
-            response.headers()[header::CONTENT_SECURITY_POLICY],
-            CONTENT_SECURITY_POLICY
-        );
-        assert_eq!(
-            response.headers()["cross-origin-opener-policy"],
-            "same-origin"
-        );
+        for path in [
+            "/kem/v1/nothing-here",
+            "/kem/v2/nothing-here",
+            "/admin/v1/nothing-here",
+            "/admin/v1",
+            "/fed/v1/nothing-here",
+            "/fed/v1",
+        ] {
+            let response = router()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .body(Body::empty())
+                        .expect("a valid request"),
+                )
+                .await
+                .expect("infallible");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "application/problem+json",
+                "{path}"
+            );
+            assert_eq!(
+                response.headers()[header::CONTENT_SECURITY_POLICY],
+                CONTENT_SECURITY_POLICY,
+                "{path}"
+            );
+            assert_eq!(
+                response.headers()["cross-origin-opener-policy"],
+                "same-origin",
+                "{path}"
+            );
+        }
+        // Admin SPA routes are not API paths and still fall back to index.html.
+        assert!(!is_api_path("admin"));
+        assert!(!is_api_path("admin/users"));
+        assert!(!is_api_path("vault"));
     }
 }

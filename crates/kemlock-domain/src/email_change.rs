@@ -29,6 +29,13 @@ pub struct EmailChange {
     /// The account's key version when the change was asked for, which the wrap was made for. A
     /// root-key rotation replaces the root key, so a change of another version is never applied.
     pub key_version: u32,
+    /// The server OPRF epoch the new OPAQUE record was registered under. `None` for a change
+    /// stored before credential versions were kept; opening such a link is refused as stale.
+    pub opaque_epoch: Option<u32>,
+    /// The authentication protocol (`1` = `opaque1`, `2` = `opaque2`) of `opaque_record`.
+    pub auth_protocol_version: Option<u8>,
+    /// The Secret Key version (`0`, `1`, or `2`) that goes with `wrapped_root_key`.
+    pub secret_key_version: Option<u8>,
     pub requested_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -68,6 +75,9 @@ mod tests {
             kdf: KdfParams::new_account([4; 16]),
             wrapped_root_key: vec![5; 92],
             key_version: 1,
+            opaque_epoch: Some(1),
+            auth_protocol_version: Some(1),
+            secret_key_version: Some(0),
             requested_at: datetime!(2026-11-25 10:00 UTC),
             expires_at,
         }

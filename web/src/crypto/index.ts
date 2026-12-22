@@ -177,16 +177,19 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     rotationResealSend: (input) => call('rotationResealSend', [input]),
     rotationWrapPassword: (masterKey, exportKey) =>
       call('rotationWrapPassword', [masterKey, exportKey]),
+    rotationWrapPasswordV2: (passwordKey, secretKey, exportKey) =>
+      call('rotationWrapPasswordV2', [passwordKey, secretKey, exportKey]),
     rotationPrfWrap: (prfOutput, credentialId) => call('rotationPrfWrap', [prfOutput, credentialId]),
     rotationKitMake: () => call('rotationKitMake', []),
     rotationDeviceCopySeal: (accountId, deviceId, keyVersion, tabId) =>
       call('rotationDeviceCopySeal', [accountId, deviceId, keyVersion, tabId]),
     rotationSealRootKey: (recipientKx1, context, aad) =>
       call('rotationSealRootKey', [recipientKx1, context, aad]),
+    rotationSealEmergencyKey: (publicBundle, bundleSignature, granteeId) =>
+      call('rotationSealEmergencyKey', [publicBundle, bundleSignature, granteeId]),
     rotationCommit: () => call('rotationCommit', []),
     rotationResealLocal: (label, sealed) => call('rotationResealLocal', [label, sealed]),
     rotationAbort: () => call('rotationAbort', []),
-    rotationSign: (previous, context, message) => call('rotationSign', [previous, context, message]),
     kitReadPiece: (text) => call('kitReadPiece', [text]),
     kitCheckPieces: (pieces) => call('kitCheckPieces', [pieces]),
     kitOpenRoot: (pieces, kitId, accountId, keyVersion, wrapped) =>

@@ -100,6 +100,7 @@ export interface WasmVault {
     fingerprint: string,
     statement: string,
     signature: string,
+    context?: string,
   ): boolean;
   /** Whether a key box signature is the sealer's (`collectionId` empty for a space key). */
   verifyKeyBox(
@@ -219,7 +220,7 @@ export interface WasmVault {
   /** Whether the signature is the bundle's sig1 key over the write (fields as JSON). */
   itemWriteVerify(signerBundle: string, fields: string, signature: string): boolean;
   // The space chain: JSON in and out (see crates/kemlock-wasm/src/chain.rs).
-  verifySpaceChain(spaceId: string, records: string, anchor?: string): string;
+  verifySpaceChain(spaceId: string, records: string, anchor?: string, knownChained?: boolean): string;
   newChainedSpace(
     spaceId: string,
     collectionId: string,
@@ -257,6 +258,8 @@ export interface WasmVault {
   rotationResealSend(id: string, kind: string, sealedKey: string, meta: string): string;
   /** The new root key's password wrap, base64url, 92 bytes; consumes both handles. */
   rotationWrapPassword(master: number, exportKey: number): string;
+  /** The new root key's v2 (2SKD) password wrap, base64url, 92 bytes; consumes passwordKey and exportKey. */
+  rotationWrapPasswordV2(passwordKey: number, secretKey: number, exportKey: number): string;
   /** `{wrappedKey, keyVersion}` for the new root key. */
   rotationPrfWrap(prfOutput: string, credentialId: string): string;
   /** `{kitId, pieces, wrappedKey, keyVersion}` for the new root key. */
@@ -264,11 +267,11 @@ export interface WasmVault {
   /** The new root key, base64url: for the worker to seal under the device's key. */
   rotationExportRoot(): string;
   rotationSealRootKey(recipientKx1: string, context: string, aad: string): string;
+  rotationSealEmergencyKey(publicBundle: string, bundleSignature: string, granteeId: string): string;
   /** `{keyVersion, fingerprint}`. */
   rotationCommit(): string;
   rotationResealLocal(label: string, sealed: string): string;
   rotationAbort(): void;
-  rotationSign(previous: boolean, context: string, message: string): string;
   lock(): void;
   /** Frees the instance's WebAssembly memory (wasm-bindgen). */
   free?(): void;

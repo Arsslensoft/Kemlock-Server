@@ -22,6 +22,7 @@ import type {
 import type { ChainAnchor, ChainAnchorPromotion, ChainMember, ChainView } from '@/crypto/types';
 import { decodeB64 } from '@/lib/b64url';
 import { type AnchorStore, type PinStore, memoryStores } from '@/spaces/anchors';
+import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { markOpenedKey } from './boxes';
 
@@ -30,6 +31,8 @@ export interface ChainDeps {
   crypto: SpaceCrypto;
   /** Where this browser keeps its anchors; in memory for the page when left out. */
   anchors?: AnchorStore;
+  /** Account-synced set of space IDs known to have a chain (in the personal vault `settings` item). */
+  chainedSpaces?: ChainedSpaceStore;
   /** Where it keeps the members whose fingerprint a person compared; in memory when left out. */
   pins?: PinStore;
 }
@@ -103,6 +106,44 @@ async function keepHeldAnchor(deps: ChainDeps, me: string, spaceId: string, view
 }
 
 /**
+ * Records `spaceId` in the account's synced chained-space set. Never throws: the local `seen` mark
+ * is already written, and a later verification retries if the personal-vault write failed transiently.
+ * The check does not wait for it: the write needs a sync, which may itself be opening this space.
+ */
+async function rememberChained(deps: ChainDeps, me: string, spaceId: string): Promise<void> {
+  if (!deps.chainedSpaces) return;
+  try {
+    await deps.chainedSpaces.remember(me, spaceId);
+  } catch {
+    // Local `seen` mark stands; a later check retries persisting the synced set.
+  }
+}
+
+/**
+ * Whether this account already knows `spaceId` to have a space chain, either locally in IndexedDB
+ * (`store.seen`) or in its synced personal-vault `chainedSpaces` set. Any failure reading the
+ * synced set propagates so `checkSpaceChain` fails closed (`unverified`) instead of trusting
+ * `/chain: []`.
+ */
+async function isKnownChained(
+  deps: ChainDeps,
+  store: AnchorStore,
+  me: string,
+  spaceId: string,
+): Promise<boolean> {
+  if (await store.seen(me, spaceId)) return true;
+  if (!deps.chainedSpaces) return false;
+  const synced = await deps.chainedSpaces.load(me);
+  if (!synced.has(spaceId)) return false;
+  try {
+    await store.markSeen(me, spaceId);
+  } catch {
+    // Refusal still stands from the synced set even if IndexedDB cannot write.
+  }
+  return true;
+}
+
+/**
  * Reads a space's chain and verifies it. A chain this unlock already verified is kept in the
  * worker; only when the server has records past its head is the whole chain read and verified
  * again. Anything that goes wrong (the server can't be reached, the anchor can't be read, a record
@@ -119,26 +160,37 @@ export async function checkSpaceChain(
       const tail = await deps.api.chain(spaceId, held.head.seq + 1);
       if (tail.length === 0) {
         await keepHeldAnchor(deps, me, spaceId, held);
+        void rememberChained(deps, me, spaceId);
         return classify(held);
       }
     }
     const store = storeOf(deps);
     const [records, anchor] = await Promise.all([deps.api.chain(spaceId), store.load(me, spaceId)]);
+    // When the server serves an empty chain and this browser holds no anchor, check both local
+    // `seen` marks and the account's synced chained-space set before verifying so the worker itself
+    // refuses the stripped chain and closes the space to unchained key operations.
+    const knownChained =
+      records.length === 0 && !anchor ? await isKnownChained(deps, store, me, spaceId) : false;
     const verdict = await deps.crypto.verifySpaceChain({
       spaceId,
       records,
       ...(anchor ? { anchor } : {}),
+      ...(knownChained ? { knownChained: true } : {}),
     });
     if (!verdict.ok) {
       // A chain that was refused is still a chain: remember it, so none served next is not "none".
-      if (records.length > 0) await store.markSeen(me, spaceId);
+      if (records.length > 0) {
+        await store.markSeen(me, spaceId);
+        void rememberChained(deps, me, spaceId);
+      }
       return { kind: 'unverified', reason: verdict.reason, seq: verdict.seq };
     }
     if (verdict.chained) {
       await store.markSeen(me, spaceId);
-    } else if (await store.seen(me, spaceId)) {
-      // This account has been served a chain for the space before (first contact may never have
-      // been done, so there is no anchor): a server that serves none now has taken it back.
+      void rememberChained(deps, me, spaceId);
+    } else if (await isKnownChained(deps, store, me, spaceId)) {
+      // This account has been served a chain for the space before (locally or in its synced vault
+      // state): a server that serves none now has taken it back.
       return { kind: 'unverified', reason: 'rolled back', seq: null };
     }
     // The anchor is kept once first contact is done, and moves forward with every chain verified.

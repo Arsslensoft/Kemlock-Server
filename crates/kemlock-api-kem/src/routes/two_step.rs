@@ -354,7 +354,7 @@ where
 
 /// Replacing a method that is on is removing it (with a fresh proof) and then adding it, so
 /// asking for it again is refused (409): a stolen session can't swap an address for ones it controls.
-async fn refuse_if_on<S, P, K>(
+pub(crate) async fn refuse_if_on<S, P, K>(
     api: &Api<S, P, K>,
     user: kemlock_domain::UserId,
     method: TwoFactorMethod,

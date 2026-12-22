@@ -129,6 +129,29 @@ impl ProfileRepo for FakeProfile {
         Ok(true)
     }
 
+    async fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        self.race(before.id);
+        if !self.store.update_credentials_and_resilience_if(
+            before,
+            after,
+            false,
+            Some(resilience),
+        )? {
+            return Ok(false);
+        }
+        self.inner
+            .lock()
+            .expect("the lock")
+            .changes
+            .remove(&before.id);
+        Ok(true)
+    }
+
     async fn rekey_credentials(
         &self,
         before: &User,
@@ -144,6 +167,11 @@ impl ProfileRepo for FakeProfile {
         held.opaque_epoch = resilience.opaque_epoch;
         held.auth_protocol_version = resilience.auth_protocol_version;
         self.store.set_resilience(before.id, held).await?;
+        self.inner
+            .lock()
+            .expect("the lock")
+            .changes
+            .remove(&before.id);
         Ok(true)
     }
 
@@ -153,7 +181,21 @@ impl ProfileRepo for FakeProfile {
         before: &User,
         after: &User,
     ) -> Result<bool, StoreError> {
+        let (Some(opaque_epoch), Some(auth_protocol_version), Some(secret_key_version)) = (
+            change.opaque_epoch,
+            change.auth_protocol_version,
+            change.secret_key_version,
+        ) else {
+            return Err(StoreError::EmailChangeStale);
+        };
         self.race(before.id);
+        let current_res = self.store.resilience(before.id).await?;
+        if opaque_epoch < current_res.opaque_epoch
+            || auth_protocol_version < current_res.auth_protocol_version
+            || secret_key_version < current_res.secret_key_version
+        {
+            return Err(StoreError::EmailChangeStale);
+        }
         let pending = self.pending(change.user);
         if pending.map(|p| p.token_hash) != Some(change.token_hash) {
             return Ok(false);
@@ -161,6 +203,11 @@ impl ProfileRepo for FakeProfile {
         if !self.store.update_credentials_if(before, after, true)? {
             return Ok(false);
         }
+        let mut updated_res = self.store.resilience(before.id).await?;
+        updated_res.opaque_epoch = opaque_epoch.max(1);
+        updated_res.auth_protocol_version = auth_protocol_version.max(1);
+        updated_res.secret_key_version = secret_key_version;
+        self.store.set_resilience(before.id, updated_res).await?;
         let mut inner = self.inner.lock().expect("the lock");
         inner.changes.remove(&change.user);
         // The grants the account is the contact of, and the invitations still waiting at the old

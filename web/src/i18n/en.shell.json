@@ -65,5 +65,6 @@
   "confirmEmail.signIn": "Sign in",
   "confirmEmail.invalid": "This link has expired or was already used. Ask for a new one from your Profile.",
   "confirmEmail.taken": "Another account uses that address now, so it can't be yours. Pick another one from your Profile.",
+  "confirmEmail.stale": "Your account's sign-in details changed after this link was sent, so it no longer works. Ask for a new one from your Profile.",
   "confirmEmail.missing": "This link is incomplete. Open the one in the email exactly as it was sent."
 }

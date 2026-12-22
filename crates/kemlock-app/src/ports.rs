@@ -36,6 +36,20 @@ pub enum StoreError {
     /// after the write.
     #[error("the account's key version is {current}, not the one the wrap is for")]
     StaleKeyVersion { current: u32 },
+    /// A pending change of address predates credential versioning (null epoch/protocol/secret-key
+    /// version) or has older credential versions than the account now holds.
+    #[error("the pending change of address is stale")]
+    EmailChangeStale,
+    /// Deleting the passkey would leave an account with no master password and no confirmed SSO
+    /// identity with no way to sign in.
+    #[error("cannot remove the account's last way to sign in")]
+    LastWayIn,
+    /// Removing the master password requires at least 2 current PRF passkeys and a current
+    /// Recovery Kit; the prerequisite did not hold under the account lock.
+    #[error(
+        "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
+    )]
+    PasswordlessNotReady,
     /// The database or file storage failed; the message is for logs, never for clients.
     #[error("store failure: {0}")]
     Backend(String),
@@ -92,6 +106,17 @@ pub trait UserRepo: Send + Sync {
     ) -> impl Future<Output = Result<Option<User>, StoreError>> + Send;
     /// Inserts a new account; `Duplicate` when the email is taken.
     fn insert(&self, user: &User) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Inserts a new account together with its initial resilience settings in one transaction.
+    fn insert_with_resilience(
+        &self,
+        user: &User,
+        resilience: UserResilience,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            self.insert(user).await?;
+            self.set_resilience(user.id, resilience).await
+        }
+    }
     fn update(&self, user: &User) -> impl Future<Output = Result<(), StoreError>> + Send;
     /// Stores the account's first keys (`public_bundle`, `bundle_signature`,
     /// `sealed_private_keys`, `key_version` and `updated_at` of `user`) only while the account
@@ -182,7 +207,8 @@ pub trait UserRepo: Send + Sync {
         async { Ok(UserResilience::default()) }
     }
 
-    /// Persists post-breach resilience settings for `id`.
+    /// Persists credential resilience settings (`secret_key_version`, `opaque_epoch`,
+    /// `auth_protocol_version`) for `id`, without touching `allow_web_vault`.
     fn set_resilience(
         &self,
         _id: UserId,
@@ -241,6 +267,14 @@ pub trait UserRepo: Send + Sync {
     fn account_disabled(&self, id: UserId)
     -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// Whether the account has at least one confirmed single sign-on identity.
+    fn has_confirmed_sso(
+        &self,
+        _id: UserId,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async { Ok(false) }
+    }
+
     /// When the account's erasure is due, while one is pending (the deleted-account grace
     /// period). Sign-in and refresh ask this after the credentials check out and
     /// answer that the account is being deleted. A store with no erasure schedule keeps this
@@ -281,6 +315,23 @@ pub trait UserRepo: Send + Sync {
             self.insert(user).await?;
             self.hold_unconfirmed(user.id, token_hash, requested_at, expires_at)
                 .await
+        }
+    }
+
+    /// Like [`insert_held`](Self::insert_held), with initial resilience settings written in the
+    /// same transaction.
+    fn insert_held_with_resilience(
+        &self,
+        user: &User,
+        resilience: UserResilience,
+        token_hash: [u8; 32],
+        requested_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            self.insert_held(user, token_hash, requested_at, expires_at)
+                .await?;
+            self.set_resilience(user.id, resilience).await
         }
     }
 
@@ -910,6 +961,9 @@ pub struct AccessClaims {
     /// When the sign-in this session began (the RFC 9068 `auth_time`): a refresh carries it
     /// forward, so it is the age of the last real sign-in, not of this token.
     pub auth_time: OffsetDateTime,
+    /// The refresh-token family of the session (`fam`), which tells a device's sessions apart.
+    /// `None` in a token issued before tokens carried it.
+    pub family: Option<Uuid>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -974,11 +1028,57 @@ pub struct TwoFactor {
     pub created_at: OffsetDateTime,
 }
 
+/// What [`TwoFactorRepo::update_method`] writes back after reading an account's row for a method.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TwoFactorWrite {
+    /// Leave the stored row as it is.
+    Keep,
+    /// Insert or replace the row with this value.
+    Put(TwoFactor),
+    /// Delete the row.
+    Remove,
+}
+
 pub trait TwoFactorRepo: Send + Sync {
     fn list(&self, user: UserId)
     -> impl Future<Output = Result<Vec<TwoFactor>, StoreError>> + Send;
     /// Inserts or replaces the user's enrolment of that method.
     fn put(&self, two_factor: &TwoFactor) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Reads the account's enrolment of `method`, passes it to `edit`, and applies the returned
+    /// [`TwoFactorWrite`] atomically. A store that serves requests concurrently overrides this
+    /// under the account's row lock (`begin_locked`), so concurrent read-modify-write callers
+    /// (such as security-key sign-ins, registrations and removals) serialize instead of
+    /// overwriting each other's changes.
+    ///
+    /// The default runs `list` followed by `put` or `remove`, which is only as good as the store
+    /// is single-threaded.
+    fn update_method<R, E, F>(
+        &self,
+        user: UserId,
+        method: TwoFactorMethod,
+        edit: F,
+    ) -> impl Future<Output = Result<R, E>> + Send
+    where
+        F: FnOnce(Option<TwoFactor>) -> Result<(TwoFactorWrite, R), E> + Send,
+        R: Send,
+        E: From<StoreError> + Send,
+    {
+        async move {
+            let current = self
+                .list(user)
+                .await
+                .map_err(E::from)?
+                .into_iter()
+                .find(|t| t.method == method);
+            let (write, out) = edit(current)?;
+            match write {
+                TwoFactorWrite::Keep => {}
+                TwoFactorWrite::Put(row) => self.put(&row).await.map_err(E::from)?,
+                TwoFactorWrite::Remove => self.remove(user, method).await.map_err(E::from)?,
+            }
+            Ok(out)
+        }
+    }
     /// Replaces the account's enrolment of `to.method` with `to`, only while its sealed secret is
     /// still `from`, and says whether it did. A caller that read an enrolment, then writes a
     /// change of its own (sealing a seed to the account, turning the method on), must not undo

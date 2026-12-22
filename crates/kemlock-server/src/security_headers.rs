@@ -50,7 +50,10 @@ pub async fn add_security_headers(
 ) -> Response {
     let no_store = {
         let path = request.uri().path();
-        path.starts_with("/kem/v1/") || path.starts_with("/admin/v1/")
+        path.starts_with("/kem/v1/")
+            || path.starts_with("/kem/v2/")
+            || path.starts_with("/admin/v1/")
+            || path.starts_with("/fed/v1/")
     };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -145,7 +148,9 @@ mod tests {
     async fn api_and_admin_routes_carry_cache_control_no_store() {
         let router = Router::new()
             .route("/kem/v1/vault/items", get(|| async { "{}" }))
+            .route("/kem/v2/auth/opaque/start", get(|| async { "{}" }))
             .route("/admin/v1/users", get(|| async { "{}" }))
+            .route("/fed/v1/descriptor", get(|| async { "{}" }))
             .route(
                 "/kem/v1/custom",
                 get(|| async { ([(header::CACHE_CONTROL, "private, max-age=60")], "{}") }),
@@ -156,10 +161,15 @@ mod tests {
                 add_security_headers,
             ));
 
-        let kem = headers_of(router.clone(), "/kem/v1/vault/items").await;
-        assert_eq!(kem[header::CACHE_CONTROL], "no-store");
-        let admin = headers_of(router.clone(), "/admin/v1/users").await;
-        assert_eq!(admin[header::CACHE_CONTROL], "no-store");
+        for path in [
+            "/kem/v1/vault/items",
+            "/kem/v2/auth/opaque/start",
+            "/admin/v1/users",
+            "/fed/v1/descriptor",
+        ] {
+            let headers = headers_of(router.clone(), path).await;
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{path}");
+        }
         let custom = headers_of(router.clone(), "/kem/v1/custom").await;
         assert_eq!(custom[header::CACHE_CONTROL], "private, max-age=60");
         let plain = headers_of(router, "/plain").await;
