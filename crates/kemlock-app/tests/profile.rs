@@ -9,15 +9,15 @@ use fakes::unlock::sign_out_device;
 use fakes::*;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::platform::Hasher;
-use kemlock_app::ports::{Clock, DeviceRepo, PasswordAuth};
+use kemlock_app::ports::{Clock, DeviceRepo, PasswordAuth, UserRepo};
 use kemlock_app::profile::{
     ConfirmEmailChange, Credentials, EmailChangeAsked, EmailChanges, NewCredentials, OtherDevices,
-    PasswordChanged, Profile, ProfileError, ProfileView,
+    PasswordChanged, Profile, ProfileError, ProfileRepo, ProfileView,
 };
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_app::{Actor, AppError, OpaqueFinishInput, OpaqueStartInput, SignedIn, TokenPair};
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, GrantId};
-use kemlock_domain::{Email, KdfParams, UserId};
+use kemlock_domain::{Email, KdfParams, UserId, UserResilience};
 use std::sync::{Arc, Mutex};
 use time::Duration;
 
@@ -1470,4 +1470,178 @@ async fn emergency_access_stays_put_when_the_address_does() {
     );
 
     assert_eq!(s.repo.grants(), vec![accepted]);
+}
+
+// ---- credential versions on email change ----
+
+#[tokio::test]
+async fn email_change_updates_opaque_epoch_and_password_sign_in_works() {
+    let s = scene().await;
+    // Account is at epoch 1; the server rotates the active epoch to 2.
+    assert_eq!(
+        s.world
+            .store
+            .resilience(s.user)
+            .await
+            .expect("resilience")
+            .opaque_epoch,
+        1
+    );
+    assert_eq!(s.world.password.rotate_epoch(), 2);
+
+    let token = s.asked().await;
+    let pending = s.repo.pending(s.user).expect("pending change");
+    assert_eq!(pending.opaque_epoch, Some(2));
+    assert_eq!(pending.auth_protocol_version, Some(1));
+    assert_eq!(pending.secret_key_version, Some(0));
+
+    s.confirm().confirm(&token).await.expect("confirms");
+
+    let res = s
+        .world
+        .store
+        .resilience(s.user)
+        .await
+        .expect("resilience after confirm");
+    assert_eq!(res.opaque_epoch, 2);
+    assert_eq!(res.auth_protocol_version, 1);
+    assert!(is_tokens(&s.signs_in(NEW_EMAIL, &NEW_PASSWORD).await));
+}
+
+#[tokio::test]
+async fn email_change_with_opaque2_upgrades_protocol_and_opaque2_sign_in_works() {
+    let s = scene().await;
+    let epoch = s.world.password.active_epoch();
+    let (pk_bytes, _, _) = s
+        .world
+        .password
+        .opaque2_server_key(epoch)
+        .expect("opaque2 key");
+    let srv_kx1_pk = kemlock_crypto::kx1::PublicKey::from_bytes(&pk_bytes).expect("kx1 pk");
+
+    let (reg_state, reg_req) = kemlock_crypto::opaque2::client_registration_start(
+        &NEW_PASSWORD,
+        NEW_EMAIL.as_bytes(),
+        epoch,
+        &srv_kx1_pk,
+    )
+    .expect("opaque2 reg start");
+    let started = s
+        .credentials()
+        .start_with_protocol(s.user, Some(NEW_EMAIL), &reg_req, JKT, Some(2))
+        .await
+        .expect("credentials start opaque2");
+    let (opaque2_record, _export_key) = kemlock_crypto::opaque2::client_registration_finish(
+        reg_state,
+        &NEW_PASSWORD,
+        &started.response,
+    )
+    .expect("opaque2 reg finish");
+
+    let reg = Registration {
+        new: NewCredentials {
+            upload: opaque2_record,
+            kdf: KdfParams::new_account([8u8; 16]),
+            wrapped_root_key: vec![0x44; WRAPPED_ROOT_KEY_LEN],
+            secret_key_version: Some(2),
+            auth_protocol_version: Some(2),
+        },
+        ticket: started.ticket,
+    };
+    s.ask(NEW_EMAIL, reg).await.expect("email change requested");
+    let token = s.mailbox.link_token(NEW_EMAIL);
+    s.confirm().confirm(&token).await.expect("confirms");
+
+    let res = s
+        .world
+        .store
+        .resilience(s.user)
+        .await
+        .expect("resilience");
+    assert_eq!(res.auth_protocol_version, 2);
+    assert_eq!(res.secret_key_version, 2);
+    assert_eq!(res.opaque_epoch, epoch);
+
+    // Sign in with opaque2 under the new email works.
+    let (login_state, login_req) = kemlock_crypto::opaque2::client_login_start(
+        &NEW_PASSWORD,
+        NEW_EMAIL.as_bytes(),
+        epoch,
+        &srv_kx1_pk,
+    )
+    .expect("opaque2 login start");
+    let started_login = s
+        .world
+        .sign_in()
+        .start_v2(OpaqueStartInput {
+            email: NEW_EMAIL.to_owned(),
+            request: login_req,
+            jkt: JKT.to_owned(),
+        })
+        .await
+        .expect("login start_v2");
+    let (client_mac, _session_key, _export_key) = kemlock_crypto::opaque2::client_login_finish(
+        login_state,
+        &NEW_PASSWORD,
+        &started_login.response,
+    )
+    .expect("opaque2 login finish");
+    let signed_in = s
+        .world
+        .sign_in()
+        .finish_v2(OpaqueFinishInput {
+            email: NEW_EMAIL.to_owned(),
+            login_state: started_login.login_state,
+            finalization: client_mac,
+            device: device("Pixel"),
+            jkt: JKT.to_owned(),
+        })
+        .await;
+    assert!(is_tokens(&signed_in));
+}
+
+#[tokio::test]
+async fn pre_migration_pending_email_change_with_null_versions_is_refused_as_stale() {
+    let s = scene().await;
+    let token = s.asked().await;
+    let mut legacy = s.repo.pending(s.user).expect("pending");
+    legacy.opaque_epoch = None;
+    legacy.auth_protocol_version = None;
+    legacy.secret_key_version = None;
+    s.repo
+        .put_email_change(&legacy)
+        .await
+        .expect("stored legacy row");
+
+    assert_eq!(
+        s.confirm().confirm(&token).await,
+        Err(ProfileError::EmailChangeStale)
+    );
+    assert_eq!(s.repo.pending(s.user), None, "stale ask is dropped");
+    assert!(is_tokens(&s.signs_in(EMAIL, &PASSWORD).await));
+}
+
+#[tokio::test]
+async fn stale_pending_email_change_behind_account_epoch_is_refused_as_stale() {
+    let s = scene().await;
+    // Request email change under epoch 1.
+    let token = s.asked().await;
+    // Account moves to epoch 2 (e.g. concurrent rekey).
+    s.world
+        .store
+        .set_resilience(
+            s.user,
+            UserResilience {
+                opaque_epoch: 2,
+                ..UserResilience::default()
+            },
+        )
+        .await
+        .expect("epoch bumped");
+
+    assert_eq!(
+        s.confirm().confirm(&token).await,
+        Err(ProfileError::EmailChangeStale)
+    );
+    assert_eq!(s.repo.pending(s.user), None, "stale ask is dropped");
 }

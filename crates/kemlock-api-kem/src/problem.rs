@@ -193,6 +193,11 @@ impl From<AppError> for Problem {
                 "The account's keys changed since this device unlocked",
             )
             .with("currentKeyVersion", json!(current)),
+            AppError::EmailChangeStale => Problem::new(
+                StatusCode::CONFLICT,
+                "email-change-stale",
+                "The pending email change is no longer valid: ask again",
+            ),
             AppError::FullSyncRequired => Problem::new(
                 StatusCode::GONE,
                 "full-sync-required",
@@ -389,6 +394,12 @@ mod tests {
         assert_eq!(
             required.to_json()["type"],
             "urn:kemlock:problem:sso-required"
+        );
+        let stale_email = Problem::from(AppError::EmailChangeStale);
+        assert_eq!(stale_email.status, StatusCode::CONFLICT);
+        assert_eq!(
+            stale_email.to_json()["type"],
+            "urn:kemlock:problem:email-change-stale"
         );
         assert_eq!(
             status(AppError::Item(ItemError::TooLarge)),

@@ -16,8 +16,10 @@ use common::{
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{ProfileApiDoc, profile_router};
 use kemlock_app::notices::{BoxFuture, Notice, Outbox};
+use kemlock_app::ports::UserRepo;
+use kemlock_app::profile::ProfileRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
-use kemlock_domain::{User, UserId};
+use kemlock_domain::{User, UserId, UserResilience};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -994,6 +996,56 @@ async fn a_link_is_good_once_and_runs_out() {
         .await;
     assert_eq!(twice.status, StatusCode::BAD_REQUEST);
     assert_eq!(twice.problem(), "email-change-invalid");
+}
+
+#[tokio::test]
+async fn confirming_a_stale_or_pre_migration_email_change_answers_409_email_change_stale() {
+    let rig = rig();
+    let sam = rig.person(EMAIL).await;
+    let body = sam.email_body(NEW_EMAIL).await;
+    let asked = sam.call("POST", "/kem/v1/account/email", Some(body)).await;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{:?}", asked.json());
+    let token = rig.mailbox.link_token(NEW_EMAIL);
+
+    // Pre-migration pending row (null credential versions) -> 409 email-change-stale.
+    let mut legacy = rig.repo.pending(sam.id).expect("pending");
+    legacy.opaque_epoch = None;
+    legacy.auth_protocol_version = None;
+    legacy.secret_key_version = None;
+    rig.repo
+        .put_email_change(&legacy)
+        .await
+        .expect("store legacy");
+    let anyone = rig.client();
+    let reply = anyone
+        .post("/kem/v1/account/email/confirm", json!({"token": token}))
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{:?}", reply.json());
+    assert_eq!(reply.problem(), "email-change-stale");
+    assert!(rig.repo.pending(sam.id).is_none());
+
+    // A fresh request whose epoch is superseded by a higher account epoch -> 409 email-change-stale.
+    let body = sam.email_body(NEW_EMAIL).await;
+    let asked = sam.call("POST", "/kem/v1/account/email", Some(body)).await;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{:?}", asked.json());
+    let token = rig.mailbox.link_token(NEW_EMAIL);
+    rig.app
+        .store
+        .set_resilience(
+            sam.id,
+            UserResilience {
+                opaque_epoch: 2,
+                ..UserResilience::default()
+            },
+        )
+        .await
+        .expect("bump epoch");
+    let reply = anyone
+        .post("/kem/v1/account/email/confirm", json!({"token": token}))
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{:?}", reply.json());
+    assert_eq!(reply.problem(), "email-change-stale");
+    assert!(rig.repo.pending(sam.id).is_none());
 }
 
 impl Rig {

@@ -88,6 +88,7 @@ impl From<ProfileError> for Problem {
                 "email-change-invalid",
                 "The link is not valid or has run out",
             ),
+            ProfileError::EmailChangeStale => Problem::from(AppError::EmailChangeStale),
             ProfileError::MailOff => Problem::new(
                 StatusCode::CONFLICT,
                 "mail-off",
@@ -896,7 +897,7 @@ fn doc_cancel_email() {}
         (status = 200, description = "The address is the account's now, and every session has ended: sign in again with it", body = ConfirmedEmailDto),
         (status = 400, description = "`email-change-invalid`: the token is unknown, used or out of time, or the account is disabled or being deleted", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "`sso-managed` or `no-password`: the account became one that can't change its address; the ask is dropped", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "`email-taken`: someone took the address meanwhile, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`email-taken`: someone took the address meanwhile, the ask is dropped; `email-change-stale`: the pending change predates credential versioning or the account's credentials moved on since it was requested, the ask is dropped; or `account-changed`: the account was written meanwhile, nothing was, and the link still works", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

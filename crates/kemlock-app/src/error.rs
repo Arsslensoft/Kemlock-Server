@@ -51,6 +51,10 @@ pub enum AppError {
     /// its keys after the device unlocked. The device unlocks again and redoes the write.
     #[error("the account's key version is {current}")]
     StaleKeyVersion { current: u32 },
+    /// A pending change of address predates credential versioning or has older credential versions
+    /// than the account now holds.
+    #[error("the pending change of address is stale")]
+    EmailChangeStale,
     #[error("already exists")]
     Duplicate,
     /// The cursor is older than the tombstone horizon: start again without one.
@@ -76,7 +80,7 @@ impl From<StoreError> for AppError {
             StoreError::Duplicate => AppError::Duplicate,
             StoreError::NotFound => AppError::NotFound,
             StoreError::StaleKeyVersion { current } => AppError::StaleKeyVersion { current },
-            StoreError::EmailChangeStale => AppError::Store(e.to_string()),
+            StoreError::EmailChangeStale => AppError::EmailChangeStale,
             StoreError::Backend(message) => AppError::Store(message),
         }
     }
