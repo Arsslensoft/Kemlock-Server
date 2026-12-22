@@ -84,7 +84,7 @@ function setup(floors?: ReturnType<typeof memoryFloorStore>) {
     pages.push(next);
     await syncVault(deps, store);
   };
-  return { store, sync, rejected, served };
+  return { store, sync, rejected, served, deps };
 }
 
 beforeEach(async () => {
@@ -228,6 +228,18 @@ describe('syncing with write signatures', () => {
     expect(await floors.load(ACCOUNT, OWN)).toEqual({ [A]: { revision: 6, hash: hash6, deleted: false } });
     await run.sync(await signedItem(crypto, await sealed(A, 4)));
     expect(await floors.load(ACCOUNT, OWN)).toEqual({ [A]: { revision: 6, hash: hash6, deleted: false } });
+  });
+
+  it('keeps the floors of each page, though a later page never arrives', async () => {
+    const floors = memoryFloorStore();
+    const { store, deps } = setup(floors);
+    const items = [await signedItem(crypto, await sealed(A, 2))];
+    vi.spyOn(deps.api, 'sync')
+      .mockResolvedValueOnce({ notModified: false, page: { items, cursor: 'c1', more: true } })
+      .mockRejectedValueOnce(new Error('offline'));
+    await expect(syncVault(deps, store)).rejects.toThrow('offline');
+    expect(Object.keys(await floors.load(ACCOUNT, OWN))).toEqual([A]);
+    expect(store.cursor).toBeUndefined();
   });
 
   it('carries on when the kept floor cannot be read or written', async () => {

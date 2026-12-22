@@ -564,6 +564,9 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     for (const dto of result.page.items) {
       if (spaceOf(dto.owner) !== null) deferredSpace.push(dto);
     }
+    // Kept page by page: what was seen signed outlasts a later page that never arrives.
+    await keepFloors(deps, store);
+    if (store.epoch !== epoch) return store.snapshot();
     lastCursor = result.page.cursor;
     since = result.page.cursor;
     if (!result.page.more) break;
