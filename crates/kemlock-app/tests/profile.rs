@@ -1553,12 +1553,7 @@ async fn email_change_with_opaque2_upgrades_protocol_and_opaque2_sign_in_works()
     let token = s.mailbox.link_token(NEW_EMAIL);
     s.confirm().confirm(&token).await.expect("confirms");
 
-    let res = s
-        .world
-        .store
-        .resilience(s.user)
-        .await
-        .expect("resilience");
+    let res = s.world.store.resilience(s.user).await.expect("resilience");
     assert_eq!(res.auth_protocol_version, 2);
     assert_eq!(res.secret_key_version, 2);
     assert_eq!(res.opaque_epoch, epoch);
@@ -1593,7 +1588,7 @@ async fn email_change_with_opaque2_upgrades_protocol_and_opaque2_sign_in_works()
         .finish_v2(OpaqueFinishInput {
             email: NEW_EMAIL.to_owned(),
             login_state: started_login.login_state,
-            finalization: client_mac,
+            finalization: client_mac.to_vec(),
             device: device("Pixel"),
             jkt: JKT.to_owned(),
         })
@@ -1666,10 +1661,7 @@ async fn rekeying_drops_a_pending_email_change_and_keeps_password_working() {
     };
     let (state, req) =
         kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("reg start");
-    let (epoch, started) = rekey
-        .start(s.user, &req, JKT)
-        .await
-        .expect("rekey start");
+    let (epoch, started) = rekey.start(s.user, &req, JKT).await.expect("rekey start");
     assert_eq!(epoch, 2);
     let (upload, _export_key) =
         kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &started.response)
@@ -1693,12 +1685,7 @@ async fn rekeying_drops_a_pending_email_change_and_keeps_password_working() {
         Err(ProfileError::EmailChangeInvalid)
     );
     assert_eq!(
-        s.world
-            .store
-            .user(s.user)
-            .expect("user")
-            .email
-            .as_str(),
+        s.world.store.user(s.user).expect("user").email.as_str(),
         EMAIL
     );
     assert_eq!(
@@ -1847,19 +1834,15 @@ async fn change_password_preserves_a_concurrent_allow_web_vault_toggle() {
     let mut reg = s.registration(None).await;
     reg.new.secret_key_version = Some(1);
 
+    let profile = s.profile();
     let (toggle_res, change_res) = tokio::join!(
-        s.profile().set_allow_web_vault(s.user, false),
+        profile.set_allow_web_vault(s.user, false),
         s.change_password(reg, false),
     );
     toggle_res.expect("toggle succeeds");
     change_res.expect("password change succeeds");
 
-    let res = s
-        .world
-        .store
-        .resilience(s.user)
-        .await
-        .expect("resilience");
+    let res = s.world.store.resilience(s.user).await.expect("resilience");
     assert_eq!(res.opaque_epoch, 2);
     assert_eq!(res.secret_key_version, 1);
     assert!(

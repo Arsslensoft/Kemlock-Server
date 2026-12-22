@@ -1310,7 +1310,10 @@ async fn deleting_the_last_passkey_of_a_passwordless_account_requires_confirmed_
     fx.world.store.put_user(account);
 
     // Deleting the first of two passkeys is allowed.
-    fx.manage().delete(user, first.id).await.expect("first goes");
+    fx.manage()
+        .delete(user, first.id)
+        .await
+        .expect("first goes");
     // Deleting the last passkey with no password and no confirmed SSO is refused.
     assert_eq!(
         fx.manage().delete(user, second.id).await,
@@ -1325,6 +1328,8 @@ async fn deleting_the_last_passkey_of_a_passwordless_account_requires_confirmed_
         .await
         .expect("allowed with confirmed sso");
     assert!(fx.passkeys.of(user).is_empty());
+}
+
 /// Removes slot `slot` of `user` right after `take_challenge` returns, simulating a concurrent
 /// `remove` completing between a sign-in taking its challenge and updating the key list.
 struct RemoveAfterTakeChallenge {
