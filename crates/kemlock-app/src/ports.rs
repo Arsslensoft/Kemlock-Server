@@ -40,6 +40,16 @@ pub enum StoreError {
     /// version) or has older credential versions than the account now holds.
     #[error("the pending change of address is stale")]
     EmailChangeStale,
+    /// Deleting the passkey would leave an account with no master password and no confirmed SSO
+    /// identity with no way to sign in.
+    #[error("cannot remove the account's last way to sign in")]
+    LastWayIn,
+    /// Removing the master password requires at least 2 current PRF passkeys and a current
+    /// Recovery Kit; the prerequisite did not hold under the account lock.
+    #[error(
+        "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
+    )]
+    PasswordlessNotReady,
     /// The database or file storage failed; the message is for logs, never for clients.
     #[error("store failure: {0}")]
     Backend(String),
@@ -256,6 +266,14 @@ pub trait UserRepo: Send + Sync {
     /// nothing to a disabled account.
     fn account_disabled(&self, id: UserId)
     -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Whether the account has at least one confirmed single sign-on identity.
+    fn has_confirmed_sso(
+        &self,
+        _id: UserId,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async { Ok(false) }
+    }
 
     /// When the account's erasure is due, while one is pending (the deleted-account grace
     /// period). Sign-in and refresh ask this after the credentials check out and

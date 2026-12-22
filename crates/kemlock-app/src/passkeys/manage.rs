@@ -179,8 +179,21 @@ where
         Ok(())
     }
 
-    /// Deletes a passkey, and with it the PRF copy of the root key it held.
+    /// Deletes a passkey, and with it the PRF copy of the root key it held. Refuses with
+    /// [`AppError::LastWayIn`] when deleting this passkey would leave an account without a master
+    /// password or confirmed single sign-on identity with no way to sign in.
     pub async fn delete(&self, user: UserId, id: PasskeyId) -> Result<(), AppError> {
+        let account = self.account(user).await?;
+        let passkeys = self.passkeys.passkeys_of(user).await?;
+        if !passkeys.iter().any(|p| p.id == id) {
+            return Err(AppError::NotFound);
+        }
+        if passkeys.len() <= 1
+            && !crate::profile::has_password(&account)
+            && !self.users.has_confirmed_sso(user).await?
+        {
+            return Err(AppError::LastWayIn);
+        }
         self.passkeys.delete_passkey(user, id).await?;
         self.record("passkey.delete", user, id).await;
         Ok(())

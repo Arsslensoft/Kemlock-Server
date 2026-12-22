@@ -46,7 +46,9 @@ impl From<StoreError> for SpacesError {
             StoreError::Duplicate => SpacesError::Duplicate,
             StoreError::NotFound => SpacesError::NotFound,
             StoreError::StaleKeyVersion { current } => SpacesError::StaleAccountKeys { current },
-            StoreError::EmailChangeStale => SpacesError::Store(e.to_string()),
+            StoreError::EmailChangeStale
+            | StoreError::LastWayIn
+            | StoreError::PasswordlessNotReady => SpacesError::Store(e.to_string()),
             StoreError::Backend(message) if message == super::ports::OWNER_REQUIRED => {
                 SpacesError::Rule(SpaceError::LastOwner)
             }

@@ -6,8 +6,12 @@
 mod common;
 
 use common::{memory, unique_email, user};
-use kemlock_app::ports::{OpaqueEpochRepo, UserRepo};
-use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus, User, UserResilience};
+use kemlock_app::passkeys::PasskeyRepo;
+use kemlock_app::ports::{OpaqueEpochRepo, StoreError, UserRepo};
+use kemlock_app::recovery_kit::RecoveryKitRepo;
+use kemlock_domain::{
+    OpaqueEpoch, OpaqueEpochStatus, Passkey, PasskeyId, PrfWrap, RecoveryKit, User, UserResilience,
+};
 use time::Duration;
 use time::macros::datetime;
 use uuid::Uuid;
@@ -185,6 +189,46 @@ async fn remove_password_wipes_the_password_and_checks_the_row_it_read() {
         updated_at: stored_user.updated_at + Duration::seconds(10),
         ..stored_user.clone()
     };
+    // Without 2 PRF passkeys and a current Recovery Kit, remove_password refuses under the lock.
+    assert_eq!(
+        store.remove_password(&stored_user, &passwordless).await,
+        Err(StoreError::PasswordlessNotReady)
+    );
+
+    let now = stored_user.updated_at;
+    for i in 0u8..2 {
+        PasskeyRepo::insert_passkey(
+            &store,
+            &Passkey {
+                id: PasskeyId::random(),
+                user: stored_user.id,
+                credential_id: vec![0x30 + i; 32],
+                name: format!("Key {i}"),
+                credential: b"{}".to_vec(),
+                prf_wrap: Some(PrfWrap {
+                    wrapped_key: vec![0xaa; PrfWrap::WRAPPED_KEY_LEN],
+                    key_version: stored_user.key_version,
+                }),
+                created_at: now,
+                last_used_at: None,
+            },
+        )
+        .await
+        .expect("insert prf passkey");
+    }
+    RecoveryKitRepo::insert_recovery_kit(
+        &store,
+        stored_user.id,
+        &RecoveryKit {
+            kit_id: "ABCDEFGH".to_owned(),
+            wrapped_key: vec![0xbb; PrfWrap::WRAPPED_KEY_LEN],
+            key_version: stored_user.key_version,
+            created_at: now,
+        },
+    )
+    .await
+    .expect("insert kit");
+
     assert!(
         store
             .remove_password(&stored_user, &passwordless)

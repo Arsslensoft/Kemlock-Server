@@ -57,6 +57,7 @@ impl From<StoreError> for ProfileError {
     fn from(e: StoreError) -> Self {
         match e {
             StoreError::EmailChangeStale => ProfileError::EmailChangeStale,
+            StoreError::PasswordlessNotReady => ProfileError::PasswordlessNotReady,
             other => ProfileError::App(AppError::from(other)),
         }
     }

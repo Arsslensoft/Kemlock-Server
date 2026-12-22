@@ -198,6 +198,11 @@ impl From<AppError> for Problem {
                 "email-change-stale",
                 "The pending email change is no longer valid: ask again",
             ),
+            AppError::LastWayIn => Problem::new(
+                StatusCode::CONFLICT,
+                "last-way-in",
+                "Cannot remove the account's last way to sign in",
+            ),
             AppError::FullSyncRequired => Problem::new(
                 StatusCode::GONE,
                 "full-sync-required",
@@ -401,6 +406,9 @@ mod tests {
             stale_email.to_json()["type"],
             "urn:kemlock:problem:email-change-stale"
         );
+        let last_way = Problem::from(AppError::LastWayIn);
+        assert_eq!(last_way.status, StatusCode::CONFLICT);
+        assert_eq!(last_way.to_json()["type"], "urn:kemlock:problem:last-way-in");
         assert_eq!(
             status(AppError::Item(ItemError::TooLarge)),
             StatusCode::PAYLOAD_TOO_LARGE

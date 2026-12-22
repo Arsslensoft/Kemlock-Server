@@ -1691,3 +1691,43 @@ fn the_openapi_document_names_the_routes() {
     // Twelve paths: the {slot} one is the security keys' removal.
     assert_eq!(paths.len(), 12);
 }
+
+#[tokio::test]
+async fn deleting_the_last_passkey_of_a_passwordless_non_sso_account_answers_409_last_way_in() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("last-way@example.org").await;
+    make_unprovable(&pk, &s1);
+    let (first, mut auth) = pk.register_passkey(&d1, &s1, "Laptop", None, None).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    let id = first.json()["id"].as_str().expect("an id").to_owned();
+    let uri = format!("/kem/v1/account/passkeys/{id}");
+    let token = Some(s1.access_token.as_str());
+
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let proof = json!({ "webauthn": auth.get(&options) });
+    let refused = pk
+        .call(&d1, "DELETE", &uri, token, Some(json!({ "proof": proof })))
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+    assert_eq!(refused.problem(), "last-way-in");
+    assert_eq!(
+        pk.passkeys(&d1, &s1).await.as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // With a confirmed SSO identity, deleting the last passkey is allowed.
+    let user = UserId(uuid::Uuid::parse_str(&s1.user_id).expect("a UUID"));
+    pk.app.store.set_confirmed_sso(user, true);
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let proof = json!({ "webauthn": auth.get(&options) });
+    let allowed = pk
+        .call(&d1, "DELETE", &uri, token, Some(json!({ "proof": proof })))
+        .await;
+    assert_eq!(
+        allowed.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        allowed.json()
+    );
+    assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
+}

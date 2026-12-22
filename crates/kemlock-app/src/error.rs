@@ -55,6 +55,10 @@ pub enum AppError {
     /// than the account now holds.
     #[error("the pending change of address is stale")]
     EmailChangeStale,
+    /// Deleting the passkey would leave an account with no master password and no confirmed SSO
+    /// identity with no way to sign in.
+    #[error("cannot remove the account's last way to sign in")]
+    LastWayIn,
     #[error("already exists")]
     Duplicate,
     /// The cursor is older than the tombstone horizon: start again without one.
@@ -81,6 +85,10 @@ impl From<StoreError> for AppError {
             StoreError::NotFound => AppError::NotFound,
             StoreError::StaleKeyVersion { current } => AppError::StaleKeyVersion { current },
             StoreError::EmailChangeStale => AppError::EmailChangeStale,
+            StoreError::LastWayIn => AppError::LastWayIn,
+            StoreError::PasswordlessNotReady => AppError::Invalid(
+                "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit",
+            ),
             StoreError::Backend(message) => AppError::Store(message),
         }
     }

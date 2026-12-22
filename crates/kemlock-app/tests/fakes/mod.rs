@@ -82,6 +82,8 @@ struct StoreInner {
     recovery: HashMap<UserId, Vec<u8>>,
     /// The accounts that may not sign in.
     disabled: HashSet<UserId>,
+    /// The accounts with at least one confirmed single sign-on identity.
+    confirmed_sso: HashSet<UserId>,
     /// The accounts whose deletion is pending (the grace period), with when it is due.
     erasing: HashMap<UserId, OffsetDateTime>,
     /// The second-step attempts each account has reserved.
@@ -136,6 +138,16 @@ impl FakeStore {
             g.disabled.insert(id);
         } else {
             g.disabled.remove(&id);
+        }
+    }
+
+    /// Marks whether the account has a confirmed single sign-on identity.
+    pub(crate) fn set_confirmed_sso(&self, id: UserId, confirmed: bool) {
+        let mut g = self.lock();
+        if confirmed {
+            g.confirmed_sso.insert(id);
+        } else {
+            g.confirmed_sso.remove(&id);
         }
     }
 
@@ -433,6 +445,10 @@ impl UserRepo for FakeStore {
 
     async fn account_disabled(&self, id: UserId) -> Result<bool, StoreError> {
         Ok(self.lock().disabled.contains(&id))
+    }
+
+    async fn has_confirmed_sso(&self, id: UserId) -> Result<bool, StoreError> {
+        Ok(self.lock().confirmed_sso.contains(&id))
     }
 
     async fn erasure_pending(&self, id: UserId) -> Result<Option<OffsetDateTime>, StoreError> {

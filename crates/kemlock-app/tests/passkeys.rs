@@ -1294,3 +1294,34 @@ async fn a_disabled_account_gets_no_session_from_a_security_key() {
     );
     assert!(fx.world.store.devices_of(user).is_empty());
 }
+
+#[tokio::test]
+async fn deleting_the_last_passkey_of_a_passwordless_account_requires_confirmed_sso() {
+    let fx = Fx::new();
+    let user = fx.user(EMAIL).await;
+    let first = fx.register_passkey(user, "Laptop", b"cred-1").await;
+    let second = fx.register_passkey(user, "Phone", b"cred-2").await;
+
+    // Strip the master password so passkeys are the account's only way in.
+    let mut account = fx.world.store.user(user).expect("user");
+    account.opaque_record = None;
+    account.wrapped_root_key = Vec::new();
+    fx.world.store.put_user(account);
+
+    // Deleting the first of two passkeys is allowed.
+    fx.manage().delete(user, first.id).await.expect("first goes");
+    // Deleting the last passkey with no password and no confirmed SSO is refused.
+    assert_eq!(
+        fx.manage().delete(user, second.id).await,
+        Err(AppError::LastWayIn)
+    );
+    assert_eq!(fx.passkeys.of(user).len(), 1);
+
+    // Once SSO is confirmed, deleting the last passkey is allowed.
+    fx.world.store.set_confirmed_sso(user, true);
+    fx.manage()
+        .delete(user, second.id)
+        .await
+        .expect("allowed with confirmed sso");
+    assert!(fx.passkeys.of(user).is_empty());
+}

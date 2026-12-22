@@ -1239,6 +1239,7 @@ fn doc_passkey_rename() {}
         (status = 204, description = "Deleted, with its PRF copy of the root key"),
         (status = 400, description = "No fresh proof, or a wrong one", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such passkey on this account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`last-way-in`: deleting this passkey would leave an account without a password or confirmed single sign-on identity with no way to sign in", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
