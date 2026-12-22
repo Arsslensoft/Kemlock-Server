@@ -1,0 +1,56 @@
+# The main ruleset merges only a pull request that is up to date with main. Renovate keeps its own
+# branches so (rebaseWhen in .github/renovate.json5), but Dependabot rebases only over a conflict: once
+# one pull request merged, the others set to auto-merge would wait for good. So each time main moves,
+# this asks Dependabot to rebase the ones that are behind.
+#
+# Dependabot takes commands only from people who can write to the repository, so the comment is the
+# maintainer's, made with DEPENDABOT_APPROVE_TOKEN (dependabot-auto-merge.yml), here the Actions
+# secret. "Update branch" is no substitute: it adds a commit of whoever pressed it, which
+# dependabot-auto-merge.yml then leaves for the code owner.
+#
+# Only pull requests Dependabot opened and auto-merge is on for are touched. Nothing is checked out.
+name: Dependabot rebase
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-rebase
+  cancel-in-progress: true
+
+jobs:
+  rebase:
+    name: Ask for a rebase
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Comment on the pull requests that are behind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_TOKEN: ${{ secrets.DEPENDABOT_APPROVE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          waiting="$(gh pr list --app dependabot --base main --state open --limit 100 \
+            --json number,headRefOid,autoMergeRequest \
+            --jq '.[] | select(.autoMergeRequest != null) | "\(.number) \(.headRefOid)"')"
+          if [ -z "$waiting" ]; then
+            echo "No Dependabot pull request is waiting to merge."
+            exit 0
+          fi
+          while read -r number head; do
+            behind="$(gh api "repos/$GH_REPO/compare/main...$head" --jq .behind_by)"
+            echo "#$number is $behind commit(s) behind main"
+            if [ "$behind" -eq 0 ]; then continue; fi
+            if [ -z "$COMMENT_TOKEN" ]; then
+              echo "::error title=Dependabot rebase::DEPENDABOT_APPROVE_TOKEN is not set as an Actions secret; comment \"@dependabot rebase\" on #$number by hand"
+              exit 1
+            fi
+            GH_TOKEN="$COMMENT_TOKEN" gh pr comment "$number" --body "@dependabot rebase"
+          done <<<"$waiting"
