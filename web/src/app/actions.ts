@@ -175,11 +175,11 @@ export async function signOut(options: { server?: boolean } = {}): Promise<void>
   void clearCopiedSecret();
   const shouldEndOnServer = options.server !== false && session.getState().status !== 'signed-out';
   const held = shouldEndOnServer ? session.tokenStore.get() : undefined;
-  // Lock WASM keys and clear local UI/session state immediately without waiting on the network.
-  await vaultCrypto.lock();
+  // Clear local UI/session state first so a failing worker lock cannot leave the session open.
   forgetLoaded();
   session.end();
   forgetGrant();
   queryClient.clear();
+  await vaultCrypto.lock().catch(() => undefined);
   if (shouldEndOnServer && held) void endOnServer(held);
 }

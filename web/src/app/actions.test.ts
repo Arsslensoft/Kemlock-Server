@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { vaultCrypto } from '@/crypto-port';
 import { fakeCalls } from '@/test/fake-crypto';
 import { ApiError } from '@/api/errors';
 import { REVOKE_RETRY_MS, SERVER_SIGN_OUT_MS, forgetEndedSession, keepRevoking, lockVault, signOut } from './actions';
@@ -49,6 +50,26 @@ describe('signing out', () => {
     // The DPoP key signs other tabs' requests and the trusted-device key opens other accounts' copies.
     expect(fakeCalls).not.toContain('dpopReset');
     expect(fakeCalls).not.toContain('deviceCopyReset');
+  });
+
+  it('still clears the session and cached data when locking the worker fails', async () => {
+    const lock = vi.spyOn(vaultCrypto, 'lock').mockRejectedValueOnce(new Error('worker crashed'));
+    try {
+      session.signedIn({ email: 'sam@example.co', userId: 'u', deviceId: 'd', admin: false });
+      session.tokenStore.set({
+        access: 'at-1',
+        refresh: 'rt-1',
+        accessExpiresAt: Date.now() + 3_600_000,
+        refreshExpiresAt: Date.now() + 7_200_000,
+      });
+      queryClient.setQueryData(['vault'], [{ id: 'secret' }]);
+      await expect(signOut({ server: false })).resolves.toBeUndefined();
+      expect(session.getState().status).toBe('signed-out');
+      expect(session.tokenStore.get()).toBeUndefined();
+      expect(queryClient.getQueryData(['vault'])).toBeUndefined();
+    } finally {
+      lock.mockRestore();
+    }
   });
 
   describe('on the server', () => {
