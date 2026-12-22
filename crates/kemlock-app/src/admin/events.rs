@@ -159,13 +159,13 @@ impl<V: AdminEventRepo> EventLogView<V> {
     }
 }
 
-/// One CSV field. A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab or
-/// return first) gets a quote in front, so opening the export never executes anything.
+/// One CSV field. A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, tab,
+/// newline or return first) gets a quote in front, so opening the export never executes anything.
 pub(crate) fn csv_field(out: &mut String, value: &str) {
     let risky = value
         .chars()
         .next()
-        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r'));
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r' | '\n'));
     let needs_quotes = risky || value.contains([',', '"', '\n', '\r']);
     if !needs_quotes {
         out.push_str(value);
@@ -277,5 +277,8 @@ mod tests {
         out.clear();
         csv_field(&mut out, "-1+1");
         assert_eq!(out, "\"'-1+1\"");
+        out.clear();
+        csv_field(&mut out, "\n=HYPERLINK(\"x\")");
+        assert_eq!(out, "\"'\n=HYPERLINK(\"\"x\"\")\"");
     }
 }
