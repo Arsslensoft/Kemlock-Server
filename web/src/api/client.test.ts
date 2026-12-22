@@ -192,11 +192,13 @@ describe('DPoP', () => {
   });
 });
 
+const invalidToken = { 'WWW-Authenticate': 'DPoP error="invalid_token"' };
+
 describe('tokens', () => {
-  it('refreshes once on a 401 and repeats the call with the new token', async () => {
+  it('refreshes once on a 401 with invalid_token and repeats the call with the new token', async () => {
     const t = setup(
       [
-        problem(401, 'unauthorized'),
+        problem(401, 'unauthorized', {}, invalidToken),
         jsonResponse(tokenBody),
         jsonResponse({ items: [], cursor: 'c', more: false }),
       ],
@@ -212,6 +214,57 @@ describe('tokens', () => {
     expect(t.tokens()?.refresh).toBe('refresh-2');
   });
 
+  it('matches WWW-Authenticate error="invalid_token" case-insensitively and replays once', async () => {
+    const t = setup(
+      [
+        problem(401, 'unauthorized', {}, { 'WWW-Authenticate': 'DPoP ERROR="INVALID_TOKEN"' }),
+        jsonResponse(tokenBody),
+        jsonResponse({ items: [], cursor: 'c', more: false }),
+      ],
+      fresh,
+    );
+    const result = await t.api.sync();
+    expect(result.notModified).toBe(false);
+    expect(t.fetch).toHaveBeenCalledTimes(3);
+    expect(t.headersOf(2)['Authorization']).toBe('DPoP access-2');
+  });
+
+  it('does not refresh on a 401 unauthorized without WWW-Authenticate error="invalid_token"', async () => {
+    const t = setup([problem(401, 'unauthorized')], fresh);
+    await expect(t.api.sync()).rejects.toMatchObject({ status: 401, slug: 'unauthorized' });
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+    expect(t.tokens()).toEqual(fresh);
+    expect(t.onSessionEnded).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh when WWW-Authenticate carries a different error', async () => {
+    const t = setup(
+      [problem(401, 'unauthorized', {}, { 'WWW-Authenticate': 'DPoP algs="ES256 EdDSA"' })],
+      fresh,
+    );
+    await expect(t.api.sync()).rejects.toMatchObject({ status: 401, slug: 'unauthorized' });
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+    expect(t.tokens()).toEqual(fresh);
+  });
+
+  it.each([
+    ['loginState', { loginState: 'state-1', finalization: 'fin-1' }],
+    ['proof', { proof: '123456' }],
+    ['code', { code: '123456' }],
+    ['credential', { credential: { id: 'cred-1' } }],
+  ])(
+    'never replays a body carrying %s even with WWW-Authenticate error="invalid_token"',
+    async (_field, body) => {
+      const t = setup([problem(401, 'unauthorized', {}, invalidToken)], fresh);
+      await expect(
+        t.api.request({ method: 'POST', path: '/kem/v1/account/action', body }),
+      ).rejects.toMatchObject({ status: 401, slug: 'unauthorized' });
+      expect(t.fetch).toHaveBeenCalledTimes(1);
+      expect(t.tokens()).toEqual(fresh);
+      expect(t.onSessionEnded).not.toHaveBeenCalled();
+    },
+  );
+
   it('refreshes before sending when the access token is about to expire', async () => {
     const expiring: Tokens = { ...fresh, accessExpiresAt: 1_000_000 + 5_000 };
     const t = setup([jsonResponse(tokenBody), jsonResponse({ items: [], cursor: 'c', more: false })], expiring);
@@ -220,7 +273,7 @@ describe('tokens', () => {
   });
 
   it('ends the session when the refresh token is refused', async () => {
-    const t = setup([problem(401, 'unauthorized'), problem(401, 'unauthorized')], fresh);
+    const t = setup([problem(401, 'unauthorized', {}, invalidToken), problem(401, 'unauthorized')], fresh);
     await expect(t.api.sync()).rejects.toBeInstanceOf(ApiError);
     expect(t.onSessionEnded).toHaveBeenCalledOnce();
     expect(t.tokens()).toBeUndefined();
@@ -239,7 +292,7 @@ describe('tokens', () => {
     let call = 0;
     const doFetch = vi.fn(async () => {
       call += 1;
-      if (call === 1) return problem(401, 'unauthorized');
+      if (call === 1) return problem(401, 'unauthorized', {}, invalidToken);
       return new Promise<Response>((resolve) => {
         finishRefresh = resolve;
       });
@@ -278,7 +331,7 @@ describe('tokens', () => {
     let call = 0;
     const doFetch = vi.fn(async () => {
       call += 1;
-      if (call === 1) return problem(401, 'unauthorized');
+      if (call === 1) return problem(401, 'unauthorized', {}, invalidToken);
       return new Promise<Response>((resolve) => {
         finishRefresh = resolve;
       });

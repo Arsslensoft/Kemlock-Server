@@ -116,6 +116,22 @@ export function tokensFromResponse(response: TokenResponse, now: number): Tokens
   };
 }
 
+const ONE_SHOT_BODY_KEYS = new Set(['loginState', 'proof', 'code', 'credential']);
+
+function isInvalidTokenResponse(res: Response): boolean {
+  const header = res.headers.get('WWW-Authenticate');
+  return header !== null && header.toLowerCase().includes('error="invalid_token"');
+}
+
+function hasOneShotBody(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || body instanceof Uint8Array || Array.isArray(body)) {
+    return false;
+  }
+  return Object.entries(body).some(
+    ([key, value]) => value !== undefined && ONE_SHOT_BODY_KEYS.has(key),
+  );
+}
+
 async function readProblem(res: Response): Promise<ApiError> {
   let problem: ProblemBody | undefined;
   try {
@@ -172,8 +188,7 @@ export function createApi(deps: ApiDeps) {
       throw new NetworkError(cause);
     }
     nonce = res.headers.get('DPoP-Nonce') ?? nonce;
-    if (res.ok || (call.allowNotModified && res.status === 304)) return res;
-    throw await readProblem(res);
+    return res;
   }
 
   async function refresh(): Promise<Tokens> {
@@ -223,28 +238,30 @@ export function createApi(deps: ApiDeps) {
     let refreshed = false;
     let nonceRetried = false;
     for (;;) {
-      try {
-        return await once(call);
-      } catch (error) {
-        if (!(error instanceof ApiError)) throw error;
-        if (error.slug === 'use-dpop-nonce' && call.mode !== 'public' && !nonceRetried) {
-          nonceRetried = true;
-          continue;
-        }
-        // Only an expired token is worth a refresh, not a bad proof or a stale nonce.
-        if (
-          call.mode === 'auth' &&
-          error.status === 401 &&
-          error.slug === 'unauthorized' &&
-          !refreshed &&
-          deps.tokens.get()
-        ) {
-          refreshed = true;
-          await refresh();
-          continue;
-        }
-        throw error;
+      const res = await once(call);
+      if (res.ok || (call.allowNotModified && res.status === 304)) return res;
+      const error = await readProblem(res);
+      if (error.slug === 'use-dpop-nonce' && call.mode !== 'public' && !nonceRetried) {
+        nonceRetried = true;
+        continue;
       }
+      // Renew and replay only when the server refuses the access token via
+      // WWW-Authenticate: DPoP error="invalid_token", and never replay a body carrying
+      // a one-shot proof or challenge (loginState, proof, code, credential).
+      if (
+        call.mode === 'auth' &&
+        error.status === 401 &&
+        error.slug === 'unauthorized' &&
+        isInvalidTokenResponse(res) &&
+        !hasOneShotBody(call.body) &&
+        !refreshed &&
+        deps.tokens.get()
+      ) {
+        refreshed = true;
+        await refresh();
+        continue;
+      }
+      throw error;
     }
   }
 
