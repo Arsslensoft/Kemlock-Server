@@ -233,7 +233,7 @@ async fn replacing_credentials(store: &SqlStore) {
         Ok(false)
     );
 
-    // A re-key writes the records and the epoch together, keeps the pending change of address, and
+    // A re-key writes the records and the epoch together, drops any pending change of address, and
     // leaves the web-vault switch and the key version alone when its copy of them is out of date.
     let held = read(store, sam).await;
     store
@@ -264,14 +264,21 @@ async fn replacing_credentials(store: &SqlStore) {
     assert_eq!(after.opaque_epoch, stale_copy.opaque_epoch);
     assert!(!after.allow_web_vault);
     assert_eq!(after.secret_key_version, before_rekey.secret_key_version);
-    assert!(store.email_change_of(sam).await.expect("reads").is_some());
-    // From a copy that is out of date nothing at all is written.
+    assert_eq!(store.email_change_of(sam).await, Ok(None));
+    // From a copy that is out of date nothing at all is written (and a pending change stays).
+    let kept_pending = change(sam, &unique_email("rekey-kept"), hash());
+    store
+        .put_email_change(&kept_pending)
+        .await
+        .expect("keeps");
     let late = with_new_records(&held, 6, true);
     assert_eq!(
         store.rekey_credentials(&held, &late, before_rekey).await,
         Ok(false)
     );
     assert_eq!(read(store, sam).await, now);
+    assert_eq!(store.email_change_of(sam).await, Ok(Some(kept_pending)));
+    store.remove_email_change(sam).await.expect("cleanup");
     assert_eq!(
         UserRepo::resilience(store, sam)
             .await

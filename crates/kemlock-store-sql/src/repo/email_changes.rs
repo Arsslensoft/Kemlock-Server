@@ -256,8 +256,9 @@ impl ProfileRepo for SqlStore {
         finish(txn, outcome, "replacing an account's credentials").await
     }
 
-    /// One transaction: the conditional update of the account's row and the OPRF epoch and
-    /// protocol version of `resilience`. The pending change of address stays: the password did not change.
+    /// One transaction: the conditional update of the account's row, the OPRF epoch and
+    /// protocol version of `resilience`, and the removal of any pending change of address (which
+    /// was made under the older epoch and must not be applied over the re-keyed record).
     async fn rekey_credentials(
         &self,
         before: &User,
@@ -280,6 +281,11 @@ impl ProfileRepo for SqlStore {
             users::Entity::update_many()
                 .set(row)
                 .filter(users::Column::Id.eq(before.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            email_changes::Entity::delete_many()
+                .filter(email_changes::Column::UserId.eq(before.id.0))
                 .exec(&txn)
                 .await
                 .store()?;

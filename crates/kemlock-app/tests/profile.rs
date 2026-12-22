@@ -12,7 +12,7 @@ use kemlock_app::platform::Hasher;
 use kemlock_app::ports::{Clock, DeviceRepo, PasswordAuth, UserRepo};
 use kemlock_app::profile::{
     ConfirmEmailChange, Credentials, EmailChangeAsked, EmailChanges, NewCredentials, OtherDevices,
-    PasswordChanged, Profile, ProfileError, ProfileRepo, ProfileView,
+    PasswordChanged, Profile, ProfileError, ProfileRepo, ProfileView, RekeyOpaqueEpoch,
 };
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_app::{Actor, AppError, OpaqueFinishInput, OpaqueStartInput, SignedIn, TokenPair};
@@ -1644,4 +1644,70 @@ async fn stale_pending_email_change_behind_account_epoch_is_refused_as_stale() {
         Err(ProfileError::EmailChangeStale)
     );
     assert_eq!(s.repo.pending(s.user), None, "stale ask is dropped");
+}
+
+#[tokio::test]
+async fn rekeying_drops_a_pending_email_change_and_keeps_password_working() {
+    let s = scene().await;
+    // Request email change under epoch 1.
+    let token = s.asked().await;
+    assert!(s.repo.pending(s.user).is_some());
+
+    // Server rotates to epoch 2 and the user re-keys their password record.
+    assert_eq!(s.world.password.rotate_epoch(), 2);
+    let rekey = RekeyOpaqueEpoch {
+        users: s.world.store.clone(),
+        repo: s.repo.clone(),
+        auth: s.world.password.clone(),
+        seal: s.world.seal.clone(),
+        env: s.world.env.clone(),
+        config: s.world.config,
+    };
+    let (state, req) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("reg start");
+    let (epoch, started) = rekey
+        .start(s.user, &req, JKT)
+        .await
+        .expect("rekey start");
+    assert_eq!(epoch, 2);
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &started.response)
+            .expect("reg finish");
+    rekey
+        .finish(
+            s.user,
+            upload,
+            vec![0x55; WRAPPED_ROOT_KEY_LEN],
+            &started.ticket,
+            JKT,
+        )
+        .await
+        .expect("rekey finish");
+
+    // Re-keying dropped the pending email change so the old link cannot overwrite the epoch-2
+    // record, and the password still works under epoch 2.
+    assert_eq!(s.repo.pending(s.user), None);
+    assert_eq!(
+        s.confirm().confirm(&token).await,
+        Err(ProfileError::EmailChangeInvalid)
+    );
+    assert_eq!(
+        s.world
+            .store
+            .user(s.user)
+            .expect("user")
+            .email
+            .as_str(),
+        EMAIL
+    );
+    assert_eq!(
+        s.world
+            .store
+            .resilience(s.user)
+            .await
+            .expect("resilience")
+            .opaque_epoch,
+        2
+    );
+    assert!(is_tokens(&s.signs_in(EMAIL, &PASSWORD).await));
 }

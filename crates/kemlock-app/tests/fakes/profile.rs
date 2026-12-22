@@ -144,6 +144,11 @@ impl ProfileRepo for FakeProfile {
         held.opaque_epoch = resilience.opaque_epoch;
         held.auth_protocol_version = resilience.auth_protocol_version;
         self.store.set_resilience(before.id, held).await?;
+        self.inner
+            .lock()
+            .expect("the lock")
+            .changes
+            .remove(&before.id);
         Ok(true)
     }
 

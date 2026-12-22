@@ -94,8 +94,8 @@ impl std::fmt::Debug for RekeyedEpoch {
 /// first, the write is conditional on nobody having written the account since it was read, and the
 /// security stamp is replaced, so every session ends (the caller's device gets new tokens). The
 /// owner is not mailed "your password changed": it did not, the record is only made again under a
-/// new OPRF key, and the audit log says it happened. A pending change of address is kept for the
-/// same reason.
+/// new OPRF key, and the audit log says it happened. Any pending change of address is dropped in
+/// the same transaction so an older-epoch pending record cannot overwrite the re-keyed one.
 #[derive(Debug)]
 pub struct RekeyOpaqueEpoch<U, R, P, S, E> {
     pub users: U,
@@ -150,7 +150,7 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
     /// in one transaction, conditional on nobody having written the account since it was read here
     /// ([`ProfileError::AccountChanged`] otherwise, with nothing written). The security stamp is
     /// replaced in the same write, which ends every session of the account at once. Nothing is
-    /// mailed and the pending change of address stays.
+    /// mailed, and any pending change of address is dropped in the same transaction.
     pub async fn finish(
         &self,
         user: UserId,
