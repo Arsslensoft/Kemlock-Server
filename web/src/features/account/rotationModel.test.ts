@@ -397,7 +397,7 @@ describe('rotateKeys', () => {
     ).rejects.toThrow('invalid');
   });
 
-  it('only shows emergency contact fingerprints whose bundle self-signature verifies', async () => {
+  it('gives a fingerprint only for an emergency contact whose bundle self-signature verifies', async () => {
     const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
     const OTHER = '00000000-0000-4000-8000-0000000000c2';
     const validBundle = makeBundleB64(GRANTEE);
@@ -448,8 +448,12 @@ describe('rotateKeys', () => {
       USER,
       fakeCrypto,
     );
-    expect(contacts.map((c) => c.id)).toEqual(['good']);
+    // Every grant is listed, so the person sees which ones the rotation removes.
+    expect(contacts.map((c) => c.id)).toEqual(['good', 'no-sig', 'bad-sig', 'wrong-account', 'self']);
     expect(contacts[0]?.fingerprint).toBeTruthy();
+    for (const contact of contacts.slice(1)) {
+      expect(contact, contact.id).toMatchObject({ bundle: null, fingerprint: null });
+    }
   });
 
   it('seals a recovery enrolment to the key a verified chain gives, and removes the others', async () => {

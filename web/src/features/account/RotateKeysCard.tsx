@@ -14,10 +14,13 @@ import type { RotationProgress } from './rotationModel';
 export interface RotateContact {
   id: string;
   email: string;
-  /** The contact's bundle as the server serves it now, base64url. */
-  bundle: string;
-  /** Its fingerprint, worked out here, for the person to compare with the contact's own screen. */
-  fingerprint: string;
+  /** The contact's bundle as the server serves it now, base64url; null when it can't be verified. */
+  bundle: string | null;
+  /**
+   * Its fingerprint, worked out here, for the person to compare with the contact's own screen; null
+   * when the bundle can't be verified, so the contact can't be kept.
+   */
+  fingerprint: string | null;
 }
 
 export interface RotateImpact {
@@ -106,7 +109,7 @@ export function RotateKeysCard({
   async function submit() {
     const emergencyKeep: Record<string, string> = {};
     for (const contact of impact?.contacts ?? []) {
-      if (compared.has(contact.id)) emergencyKeep[contact.id] = contact.bundle;
+      if (compared.has(contact.id) && contact.bundle !== null) emergencyKeep[contact.id] = contact.bundle;
     }
     const ok = await actions.start({
       password,
@@ -166,6 +169,7 @@ export function RotateKeysCard({
             <label className="check" key={contact.id}>
               <input
                 type="checkbox"
+                disabled={contact.fingerprint === null}
                 checked={compared.has(contact.id)}
                 onChange={(event) =>
                   setCompared((held) => {
@@ -176,10 +180,16 @@ export function RotateKeysCard({
                   })
                 }
               />{' '}
-              {t('security.rotate.contact', { email: contact.email })}
-              <code className="mono" data-testid={`contact-fingerprint-${contact.id}`}>
-                {contact.fingerprint}
-              </code>
+              {contact.fingerprint === null ? (
+                t('security.rotate.contactUnverified', { email: contact.email })
+              ) : (
+                <>
+                  {t('security.rotate.contact', { email: contact.email })}
+                  <code className="mono" data-testid={`contact-fingerprint-${contact.id}`}>
+                    {contact.fingerprint}
+                  </code>
+                </>
+              )}
             </label>
           ))}
           <label className="check">

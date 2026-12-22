@@ -50,19 +50,22 @@ function describeRotation(error: unknown): Described {
 }
 
 /**
- * Filters a rotation plan's emergency contacts to those whose bundle carries a valid self-signature
- * (`granteeBundleSignature`), names the grant's grantee, and does not belong to this account, then
- * computes each contact's fingerprint locally.
+ * A rotation plan's emergency contacts, each with its fingerprint, worked out here, when its bundle
+ * carries a valid self-signature (`granteeBundleSignature`), names the grant's grantee, and does
+ * not belong to this account. One that does not is listed without a bundle: the rotation removes it,
+ * and the person has to be told which.
  */
 export async function verifiedRotationContacts(
   emergency: RotationPlanDto['emergency'],
   ownUserId: string | null,
   crypto: Pick<CryptoPort, 'verifyBundle' | 'fingerprint'>,
 ): Promise<RotateContact[]> {
-  const checked = await Promise.all(
-    emergency.map(async (grant): Promise<RotateContact | null> => {
-      if (!grant.granteeId || !grant.granteeBundle || !grant.granteeBundleSignature) return null;
-      if (ownUserId !== null && grant.granteeId === ownUserId) return null;
+  return Promise.all(
+    emergency.map(async (grant): Promise<RotateContact> => {
+      const listed = { id: grant.id, email: grant.granteeEmail ?? '' };
+      const unverified: RotateContact = { ...listed, bundle: null, fingerprint: null };
+      if (!grant.granteeId || !grant.granteeBundle || !grant.granteeBundleSignature) return unverified;
+      if (ownUserId !== null && grant.granteeId === ownUserId) return unverified;
       let bundleBytes: Uint8Array;
       let sigBytes: Uint8Array;
       let granteeBytes: Uint8Array;
@@ -71,20 +74,14 @@ export async function verifiedRotationContacts(
         sigBytes = decodeB64(grant.granteeBundleSignature);
         granteeBytes = uuidBytes(grant.granteeId);
       } catch {
-        return null;
+        return unverified;
       }
       const parsed = parseBundle(bundleBytes);
-      if (!parsed || !parsed.accountId.every((byte, i) => byte === granteeBytes[i])) return null;
-      if (!(await crypto.verifyBundle(bundleBytes, sigBytes))) return null;
-      return {
-        id: grant.id,
-        email: grant.granteeEmail ?? '',
-        bundle: grant.granteeBundle,
-        fingerprint: await crypto.fingerprint(bundleBytes),
-      };
+      if (!parsed || !parsed.accountId.every((byte, i) => byte === granteeBytes[i])) return unverified;
+      if (!(await crypto.verifyBundle(bundleBytes, sigBytes))) return unverified;
+      return { ...listed, bundle: grant.granteeBundle, fingerprint: await crypto.fingerprint(bundleBytes) };
     }),
   );
-  return checked.filter((contact): contact is RotateContact => contact !== null);
 }
 
 /** "Rotate account keys" on Account security: the plan the server gives, and the rotation itself. */
