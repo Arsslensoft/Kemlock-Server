@@ -7,7 +7,7 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::VaultFederation;
+use crate::home::{VaultFederation, home_index};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::keyrecs::{KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
@@ -589,12 +589,19 @@ impl VaultRepo for MemoryStore {
             .count() as u64)
     }
 
-    async fn last_home_index_of(&self, vault: Owner, signer: ServerId) -> Result<u64, StoreError> {
+    async fn last_home_index_of(
+        &self,
+        vault: Owner,
+        signer: ServerId,
+        epoch: u64,
+    ) -> Result<u64, StoreError> {
+        let current = home_index(epoch, 0);
         let st = self.lock();
         Ok(st
             .home_records
             .iter()
             .filter(|r| r.record.vault == vault && r.record.signer == signer)
+            .filter(|r| r.status != HomeStatus::Quarantined || r.record.index < current)
             .map(|r| r.record.index)
             .max()
             .unwrap_or(0))

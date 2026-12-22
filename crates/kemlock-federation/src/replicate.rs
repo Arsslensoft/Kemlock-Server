@@ -1022,7 +1022,9 @@ impl<S: FedStore> Replica<S> {
     /// The cursor is the highest index among the records we hold that `peer` signed. An index
     /// carries its epoch, so a record the old home made after it was replaced sorts before the
     /// records of the new epoch we already hold; asking after our highest index would never find
-    /// it, while asking after the peer's own last record does.
+    /// it, while asking after the peer's own last record does. Records of the current epoch held
+    /// in quarantine don't move the cursor: they are asked for again, and apply once their
+    /// signer is paired.
     pub async fn pull_home_records<C: Channel>(
         &self,
         channel: &mut C,
@@ -1036,7 +1038,13 @@ impl<S: FedStore> Replica<S> {
             refused: 0,
             behind: false,
         };
-        let mut after = self.store.last_home_index_of(vault, peer).await?;
+        let epoch = self
+            .store
+            .get_vault(vault)
+            .await?
+            .ok_or(FedError::UnknownVault)?
+            .epoch;
+        let mut after = self.store.last_home_index_of(vault, peer, epoch).await?;
         // What the vault holds, with the records a newer one of the same entity replaces dropped.
         let (_, mut plan) = self.survey_home_records(vault).await?;
         // A visit reads a bounded number of pages, and picks up where it stopped at the next.
@@ -1094,15 +1102,47 @@ impl<S: FedStore> Replica<S> {
                 {
                     continue;
                 }
+                if verdict == Verdict::Behind {
+                    sync.behind = true;
+                    return Ok(sync);
+                }
                 // A home record verified only by a key learned from a peer's attestation (not
                 // directly pinned at pairing) is never applied automatically: a compromised
                 // voucher could otherwise forge home records (member accounts, space state,
                 // signed-only flags) for a vault whose home this server never paired with. Keep
-                // it quarantined for the admin instead.
+                // it quarantined until this server pairs with the signer.
                 let learned_only = !pinned.contains(&record.signer);
+                // What is held at this index stays, but for one case: a record held because its
+                // signer's key was only learned applies once that server is paired, now that it
+                // has been checked against the pinned key.
+                let held = self
+                    .store
+                    .home_records(vault, record.index - 1, 1)
+                    .await?
+                    .into_iter()
+                    .find(|held| held.record.index == record.index);
+                let release = match held {
+                    None => false,
+                    // Two servers' records at one index can't both be kept: the first stays, and
+                    // the second is refused out loud instead of being dropped without a word.
+                    Some(held) if held.record.signer != record.signer => {
+                        tracing::warn!(%peer, index = record.index, "a home record collides with another server's record at its index: refused");
+                        sync.refused += 1;
+                        continue;
+                    }
+                    Some(held)
+                        if held.status == HomeStatus::Quarantined
+                            && held.record == record
+                            && verdict == Verdict::Apply
+                            && !learned_only =>
+                    {
+                        true
+                    }
+                    Some(_) => continue,
+                };
                 let status = match verdict {
                     Verdict::Apply if !learned_only => HomeStatus::Applied,
-                    Verdict::Apply | Verdict::Quarantine => {
+                    _ => {
                         // Only the server that was the home of that epoch could have made a stale
                         // record.
                         if verdict == Verdict::Quarantine
@@ -1141,26 +1181,7 @@ impl<S: FedStore> Replica<S> {
                         }
                         HomeStatus::Quarantined
                     }
-                    Verdict::Behind => {
-                        sync.behind = true;
-                        return Ok(sync);
-                    }
                 };
-                // Two servers' records at one index can't both be kept: the first stays, and the
-                // second is refused out loud instead of being dropped without a word.
-                if let Some(held) = self
-                    .store
-                    .home_records(vault, record.index - 1, 1)
-                    .await?
-                    .first()
-                    .filter(|held| held.record.index == record.index)
-                {
-                    if held.record.signer != record.signer {
-                        tracing::warn!(%peer, index = record.index, "a home record collides with another server's record at its index: refused");
-                        sync.refused += 1;
-                    }
-                    continue;
-                }
                 // A record of an entity the vault holds one of replaces it, and takes no room.
                 let room = entity
                     .as_ref()
@@ -1183,6 +1204,11 @@ impl<S: FedStore> Replica<S> {
                     record,
                     status,
                 };
+                if release {
+                    // Should the put below fail, the record is no longer held and the cursor is
+                    // still behind it, so the next visit fetches it again.
+                    self.store.delete_home_records(vault, &[index]).await?;
+                }
                 if self.store.put_home_record(&stored).await? {
                     match status {
                         HomeStatus::Applied => {
@@ -2107,7 +2133,7 @@ mod tests {
         assert_eq!(b.store.home_record_count(vault).await.expect("count"), 2);
         assert_eq!(
             b.store
-                .last_home_index_of(vault, a_id)
+                .last_home_index_of(vault, a_id, 2)
                 .await
                 .expect("index"),
             home::home_index(2, 2)
@@ -2627,8 +2653,31 @@ mod tests {
         assert_eq!((pinned_sync.applied, pinned_sync.quarantined), (1, 0));
         assert_eq!(c.store.owner_signed_only(pinned_vault).await, Ok(true));
 
-        // Once C directly pairs with A, subsequent home records signed by A apply normally too.
+        // Once C directly pairs with A, the very record it held applies: C asks for it again.
         c.pin_peer(&ia.descriptor, NOW).await.expect("pin A");
+        a.pin_peer(&ic.descriptor, NOW).await.expect("pin C");
+        let mut c_from_a = Direct {
+            remote: &a,
+            caller: ic.server,
+        };
+        let released = c
+            .pull_home_records(&mut c_from_a, ia.server, learned_vault)
+            .await
+            .expect("c pulls the held record");
+        assert_eq!(
+            (released.applied, released.quarantined, released.refused),
+            (1, 0, 0)
+        );
+        assert_eq!(c.store.owner_signed_only(learned_vault).await, Ok(true));
+        assert!(
+            c.store
+                .quarantined(learned_vault)
+                .await
+                .expect("quarantined")
+                .is_empty()
+        );
+
+        // Subsequent home records signed by A apply normally too.
         a.store.set_signed_only(learned_vault, false);
         assert_eq!(a.publish_signed_writes(learned_vault).await, Ok(true));
         a.store.set_signed_only(learned_vault, true);
