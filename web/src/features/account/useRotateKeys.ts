@@ -3,18 +3,19 @@ import { useState } from 'react';
 import { tokensFromResponse } from '@/api/client';
 import { ApiError, isApiError } from '@/api/errors';
 import { createPasskeysApi } from '@/api/passkeys';
-import { createRotationApi } from '@/api/rotation';
+import { type RotationPlanDto, createRotationApi } from '@/api/rotation';
 import { createSendsApi } from '@/api/sends';
 import { api, session } from '@/app/services';
 import { useSessionState } from '@/app/session';
-import { vaultCrypto } from '@/crypto-port';
+import { type CryptoPort, vaultCrypto } from '@/crypto-port';
 import '@/local/stores';
 import { assertWithPasskeyAndPrf } from '@/lib/passkey';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { manifestKeeper } from '@/manifest/instance';
+import { parseBundle, uuidBytes } from '@/sharing/bundle';
 import { describeProfileError } from './profileErrors';
 import { useWireProof } from './useWireProof';
-import type { RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
+import type { RotateContact, RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
 import {
   type RotationDeps,
   type RotationProgress,
@@ -48,6 +49,44 @@ function describeRotation(error: unknown): Described {
   return describeProfileError(error);
 }
 
+/**
+ * Filters a rotation plan's emergency contacts to those whose bundle carries a valid self-signature
+ * (`granteeBundleSignature`), names the grant's grantee, and does not belong to this account, then
+ * computes each contact's fingerprint locally.
+ */
+export async function verifiedRotationContacts(
+  emergency: RotationPlanDto['emergency'],
+  ownUserId: string | null,
+  crypto: Pick<CryptoPort, 'verifyBundle' | 'fingerprint'>,
+): Promise<RotateContact[]> {
+  const checked = await Promise.all(
+    emergency.map(async (grant): Promise<RotateContact | null> => {
+      if (!grant.granteeId || !grant.granteeBundle || !grant.granteeBundleSignature) return null;
+      if (ownUserId !== null && grant.granteeId === ownUserId) return null;
+      let bundleBytes: Uint8Array;
+      let sigBytes: Uint8Array;
+      let granteeBytes: Uint8Array;
+      try {
+        bundleBytes = decodeB64(grant.granteeBundle);
+        sigBytes = decodeB64(grant.granteeBundleSignature);
+        granteeBytes = uuidBytes(grant.granteeId);
+      } catch {
+        return null;
+      }
+      const parsed = parseBundle(bundleBytes);
+      if (!parsed || !parsed.accountId.every((byte, i) => byte === granteeBytes[i])) return null;
+      if (!(await crypto.verifyBundle(bundleBytes, sigBytes))) return null;
+      return {
+        id: grant.id,
+        email: grant.granteeEmail ?? '',
+        bundle: grant.granteeBundle,
+        fingerprint: await crypto.fingerprint(bundleBytes),
+      };
+    }),
+  );
+  return checked.filter((contact): contact is RotateContact => contact !== null);
+}
+
 /** "Rotate account keys" on Account security: the plan the server gives, and the rotation itself. */
 export function useRotateKeys(email: string, twoStep: boolean) {
   const queryClient = useQueryClient();
@@ -58,25 +97,11 @@ export function useRotateKeys(email: string, twoStep: boolean) {
     retry: false,
     enabled: email !== '',
   });
-  // Each emergency contact's fingerprint, worked out here from the bundle the server serves now.
+  // Each emergency contact's fingerprint, worked out here only after verifying the bundle's self-signature.
   const contacts = useQuery({
-    queryKey: ['security', 'rotation-contacts', plan.dataUpdatedAt],
+    queryKey: ['security', 'rotation-contacts', plan.dataUpdatedAt, state.userId],
     enabled: plan.data !== undefined,
-    queryFn: async () =>
-      Promise.all(
-        (plan.data?.emergency ?? []).flatMap((grant) =>
-          grant.granteeBundle
-            ? [
-                (async () => ({
-                  id: grant.id,
-                  email: grant.granteeEmail ?? '',
-                  bundle: grant.granteeBundle as string,
-                  fingerprint: await vaultCrypto.fingerprint(decodeB64(grant.granteeBundle as string)),
-                }))(),
-              ]
-            : [],
-        ),
-      ),
+    queryFn: () => verifiedRotationContacts(plan.data?.emergency ?? [], state.userId, vaultCrypto),
   });
   const { run, pending, error } = useRun(describeRotation);
   const keyProof = useKeyProof(run);

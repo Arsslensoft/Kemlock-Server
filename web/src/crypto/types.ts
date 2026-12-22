@@ -620,7 +620,7 @@ export interface RotationCommit {
 }
 
 /** The root key's sealed-box contexts a rotation seals under. */
-export type RotationBoxContext = 'emergency-access' | 'account-recovery';
+export type RotationBoxContext = 'account-recovery';
 
 /**
  * Why an operation failed, and no more: a wrong password, a wrong key and a tampered byte all
@@ -1051,11 +1051,20 @@ export interface CryptoApi {
     keyVersion: number,
     tabId?: string,
   ): Promise<string>;
-  /** Seals the new root key to a kx1 public key under `emergency-access` or `account-recovery`. */
+  /** Seals the new root key to a kx1 public key under `account-recovery`. */
   rotationSealRootKey(
     recipientKx1: string,
     context: RotationBoxContext,
     aad: string,
+  ): Promise<string>;
+  /**
+   * Seals the new root key to an emergency contact under `emergency-access`, verifying the
+   * contact's bundle self-signature, grantee id match, and `granteeId !== accountId`.
+   */
+  rotationSealEmergencyKey(
+    publicBundle: string,
+    bundleSignature: string,
+    granteeId: string,
   ): Promise<string>;
   /** Makes the new keys the account's; the old private keys are kept for the spaces. */
   rotationCommit(): Promise<RotationCommit>;
@@ -1338,6 +1347,10 @@ export interface Ops {
   };
   rotationSealRootKey: {
     args: [recipientKx1: string, context: RotationBoxContext, aad: string];
+    result: string;
+  };
+  rotationSealEmergencyKey: {
+    args: [publicBundle: string, bundleSignature: string, granteeId: string];
     result: string;
   };
   rotationCommit: { args: []; result: RotationCommit };

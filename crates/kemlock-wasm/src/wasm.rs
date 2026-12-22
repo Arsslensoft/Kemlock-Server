@@ -2158,8 +2158,8 @@ impl Vault {
         Ok(b64::encode(&*root))
     }
 
-    /// Seals the new root key to a `kx1` public key under `emergency-access` (`aad`: the contact's
-    /// account id, 16 bytes) or `account-recovery` (`aad`: space id, account id, `u64be(keySeq)`).
+    /// Seals the new root key to a `kx1` public key under `account-recovery` (`aad`: space id,
+    /// account id, `u64be(keySeq)`). Emergency access boxes use [`rotation_seal_emergency_key`].
     #[wasm_bindgen(js_name = rotationSealRootKey)]
     pub fn rotation_seal_root_key(
         &self,
@@ -2172,6 +2172,27 @@ impl Vault {
         let sealed = self
             .session
             .rotation_seal_root_key(&recipient, context, &aad)
+            .map_err(fail)?;
+        Ok(b64::encode(&sealed))
+    }
+
+    /// Seals the pending rotation's new root key to an emergency contact under `emergency-access`,
+    /// with `granteeId` (UUID) as the aad. Verifies `publicBundle`'s self-signature
+    /// (`bundleSignature`), that it names `granteeId`, and that `granteeId` is not this account.
+    /// Returns the box, base64url.
+    #[wasm_bindgen(js_name = rotationSealEmergencyKey)]
+    pub fn rotation_seal_emergency_key(
+        &self,
+        public_bundle: &str,
+        bundle_signature: &str,
+        grantee_id: &str,
+    ) -> Result<String, JsError> {
+        let bundle = b64::decode(public_bundle).map_err(fail)?;
+        let signature = b64::decode(bundle_signature).map_err(fail)?;
+        let grantee = ids::parse_uuid(grantee_id).map_err(fail)?;
+        let sealed = self
+            .session
+            .rotation_seal_emergency_key(&bundle, &signature, &grantee)
             .map_err(fail)?;
         Ok(b64::encode(&sealed))
     }

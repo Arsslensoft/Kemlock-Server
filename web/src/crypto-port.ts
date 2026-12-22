@@ -402,11 +402,20 @@ export interface CryptoPort {
     keyVersion: number,
     tabId?: string,
   ): Promise<Uint8Array>;
-  /** The new root key sealed to a kx1 public key under `emergency-access` or `account-recovery`. */
+  /** The new root key sealed to a kx1 public key under `account-recovery`. */
   rotationSealRootKey(
     recipientKx1: Uint8Array,
-    context: 'emergency-access' | 'account-recovery',
+    context: 'account-recovery',
     aad: Uint8Array,
+  ): Promise<Uint8Array>;
+  /**
+   * The new root key sealed to an emergency contact under `emergency-access`, verifying the
+   * contact's bundle self-signature, grantee id match, and `granteeId !== accountId`.
+   */
+  rotationSealEmergencyKey(
+    publicBundle: Uint8Array,
+    bundleSignature: Uint8Array,
+    granteeId: string,
   ): Promise<Uint8Array>;
   /** Makes the new keys the account's. */
   rotationCommit(): Promise<{ keyVersion: number; fingerprint: string }>;
@@ -773,6 +782,15 @@ export function fromWorker(api: CryptoApi): CryptoPort {
     async rotationSealRootKey(recipientKx1, context, aad) {
       return decodeB64(
         await api.rotationSealRootKey(encodeB64(recipientKx1), context, encodeB64(aad)),
+      );
+    },
+    async rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId) {
+      return decodeB64(
+        await api.rotationSealEmergencyKey(
+          encodeB64(publicBundle),
+          encodeB64(bundleSignature),
+          granteeId,
+        ),
       );
     },
     rotationCommit: () => api.rotationCommit(),

@@ -94,6 +94,32 @@ pub(crate) fn verify_confirmation(
         .is_ok()
 }
 
+/// Seals `root` to an emergency contact under `"emergency-access"` with `aad = grantee` (16 bytes).
+/// Verifies that `bundle` parses, carries its own `sig1` self-signature (`bundle_signature`),
+/// names `grantee` as its account, and does not belong to `account_id` itself.
+pub(crate) fn seal_emergency_root(
+    root: &RootKey,
+    account_id: [u8; 16],
+    bundle: &[u8],
+    bundle_signature: &[u8],
+    grantee: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let parsed = Bundle::from_bytes(bundle)?;
+    if grantee.len() != 16
+        || parsed.account_id.as_slice() != grantee
+        || parsed.account_id == account_id
+        || parsed.verify_self_signature(bundle_signature).is_err()
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(sealed_box::seal(
+        &parsed.kx1_public,
+        context::EMERGENCY_ACCESS,
+        grantee,
+        root.as_bytes(),
+    )?)
+}
+
 impl Session {
     /// Seals the unlocked account's root key to `recipient_kx1` (1,600 bytes) under `box_context`.
     ///
@@ -162,20 +188,13 @@ impl Session {
         grantee: &[u8],
     ) -> Result<Vec<u8>, Error> {
         let unlocked = self.unlocked()?;
-        let parsed = Bundle::from_bytes(bundle)?;
-        if grantee.len() != 16
-            || parsed.account_id.as_slice() != grantee
-            || parsed.account_id == unlocked.account_id
-            || parsed.verify_self_signature(bundle_signature).is_err()
-        {
-            return Err(Error::Invalid);
-        }
-        Ok(sealed_box::seal(
-            &parsed.kx1_public,
-            context::EMERGENCY_ACCESS,
+        seal_emergency_root(
+            &unlocked.root,
+            unlocked.account_id,
+            bundle,
+            bundle_signature,
             grantee,
-            unlocked.root.as_bytes(),
-        )?)
+        )
     }
 
     /// The statement the unlocked account would sign: the confirmation of `facts`, with this

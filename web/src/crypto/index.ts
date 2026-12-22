@@ -183,6 +183,8 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
       call('rotationDeviceCopySeal', [accountId, deviceId, keyVersion, tabId]),
     rotationSealRootKey: (recipientKx1, context, aad) =>
       call('rotationSealRootKey', [recipientKx1, context, aad]),
+    rotationSealEmergencyKey: (publicBundle, bundleSignature, granteeId) =>
+      call('rotationSealEmergencyKey', [publicBundle, bundleSignature, granteeId]),
     rotationCommit: () => call('rotationCommit', []),
     rotationResealLocal: (label, sealed) => call('rotationResealLocal', [label, sealed]),
     rotationAbort: () => call('rotationAbort', []),

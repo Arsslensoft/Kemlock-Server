@@ -536,6 +536,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async rotationSealRootKey(recipientKx1, context, aad) {
       return (await current()).rotationSealRootKey(recipientKx1, context, aad);
     },
+    async rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId) {
+      return (await current()).rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId);
+    },
     async rotationCommit() {
       return parse<RotationCommit>((await current()).rotationCommit());
     },

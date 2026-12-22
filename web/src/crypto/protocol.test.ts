@@ -196,6 +196,7 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     ),
     rotationExportRoot: vi.fn(() => 'bmV3cm9vdA'),
     rotationSealRootKey: vi.fn(() => 'Ym94'),
+    rotationSealEmergencyKey: vi.fn(() => 'ZW1l'),
     rotationCommit: vi.fn(() => JSON.stringify({ keyVersion: 4, fingerprint: '12345 67890' })),
     rotationResealLocal: vi.fn(() => 'bW92ZWQ'),
     rotationAbort: vi.fn(),
@@ -735,8 +736,10 @@ describe('the dispatcher', () => {
     expect(vault.rotationWrapPassword).toHaveBeenCalledWith(7, 9);
     expect(await dispatch('rotationPrfWrap', ['cHJm', 'Y3JlZA'])).toEqual({ wrappedKey: 'cHJm', keyVersion: 4 });
     expect(await dispatch('rotationKitMake', [])).toMatchObject({ kitId: 'NEWKITID', keyVersion: 4 });
-    expect(await dispatch('rotationSealRootKey', ['a3gx', 'emergency-access', 'YWFk'])).toBe('Ym94');
-    expect(vault.rotationSealRootKey).toHaveBeenCalledWith('a3gx', 'emergency-access', 'YWFk');
+    expect(await dispatch('rotationSealRootKey', ['a3gx', 'account-recovery', 'YWFk'])).toBe('Ym94');
+    expect(vault.rotationSealRootKey).toHaveBeenCalledWith('a3gx', 'account-recovery', 'YWFk');
+    expect(await dispatch('rotationSealEmergencyKey', ['YnVu', 'c2ln', UUID])).toBe('ZW1l');
+    expect(vault.rotationSealEmergencyKey).toHaveBeenCalledWith('YnVu', 'c2ln', UUID);
     expect(await dispatch('rotationCommit', [])).toEqual({ keyVersion: 4, fingerprint: '12345 67890' });
     expect(await dispatch('rotationResealLocal', ['anchor/one', 'b2xk'])).toBe('bW92ZWQ');
     expect(vault.rotationResealLocal).toHaveBeenCalledWith('anchor/one', 'b2xk');

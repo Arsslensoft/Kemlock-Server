@@ -392,6 +392,21 @@ export const crypto: CryptoPort = {
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
     return utf8(`box:${context}:${encodeB64(recipientKx1)}:${encodeB64(aad)}`);
   },
+  async rotationSealEmergencyKey(publicBundle, bundleSignature, granteeId) {
+    calls.push('rotationSealEmergencyKey');
+    if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
+    const parsed = parseBundle(publicBundle);
+    const grantee = uuidBytes(granteeId);
+    if (
+      !parsed ||
+      granteeId === openedFor ||
+      !parsed.accountId.every((byte, i) => byte === grantee[i]) ||
+      fromUtf8(bundleSignature) !== 'sig'
+    ) {
+      throw new Error('invalid');
+    }
+    return utf8(`box:emergency-access:${encodeB64(parsed.kx1)}:${granteeId}`);
+  },
   async rotationCommit() {
     calls.push('rotationCommit');
     if (fakePendingVersion === undefined) throw new Error('no rotation is started');

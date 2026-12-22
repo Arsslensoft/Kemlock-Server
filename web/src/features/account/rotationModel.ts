@@ -88,6 +88,7 @@ export interface RotationDeps {
     | 'rotationKitMake'
     | 'rotationDeviceCopySeal'
     | 'rotationSealRootKey'
+    | 'rotationSealEmergencyKey'
     | 'rotationResealLocal'
     | 'rotationCommit'
     | 'rotationAbort'
@@ -288,16 +289,27 @@ async function sealBoxes(deps: RotationDeps, input: RotationInput, plan: Rotatio
   for (const grant of plan.emergency) {
     const verified = input.emergencyKeep?.[grant.id];
     const parsed =
-      verified !== undefined && verified === grant.granteeBundle && grant.granteeId
+      verified !== undefined &&
+      verified === grant.granteeBundle &&
+      grant.granteeId &&
+      grant.granteeBundleSignature
         ? parseBundle(decodeB64(verified))
         : null;
     const grantee = grant.granteeId ? uuidBytes(grant.granteeId) : null;
-    const same = parsed && grantee && parsed.accountId.every((byte, i) => byte === grantee[i]);
-    if (!parsed || !grantee || !same) {
+    const same =
+      parsed &&
+      grantee &&
+      grant.granteeId !== deps.userId &&
+      parsed.accountId.every((byte, i) => byte === grantee[i]);
+    if (!parsed || !grantee || !same || !grant.granteeId || !grant.granteeBundleSignature) {
       dropEmergency.push(grant.id);
       continue;
     }
-    const box = await deps.crypto.rotationSealRootKey(parsed.kx1, 'emergency-access', grantee);
+    const box = await deps.crypto.rotationSealEmergencyKey(
+      decodeB64(verified as string),
+      decodeB64(grant.granteeBundleSignature),
+      grant.granteeId,
+    );
     emergency.push({ id: grant.id, sealedKey: encodeB64(box) });
   }
   const recovery: NonNullable<InstallRequest['recovery']> = [];

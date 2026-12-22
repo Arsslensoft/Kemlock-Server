@@ -3638,32 +3638,95 @@ fn a_rotation_wraps_the_new_root_key_and_the_old_wraps_stay_old() {
 }
 
 #[wasm_bindgen_test]
-fn a_rotation_seals_the_new_root_key_only_under_its_two_contexts() {
+fn a_rotation_seals_the_new_root_key_only_under_account_recovery_and_verifies_emergency_bundles() {
     let account = [0xA9; 16];
-    let (mut session, bundle) = open_account(account);
+    let (mut session, own_bundle, own_signature) = open_account_signed(account);
+    let (grantee_session, grantee_bundle, grantee_signature) = open_account_signed([0x55; 16]);
     session.rotation_start().expect("start");
     let contact = [0x55; 16];
-    for context in ["device-approval", "space-key", "something-else"] {
+    // `rotation_seal_root_key` refuses `emergency-access` and any unknown context.
+    for context in [
+        "emergency-access",
+        "device-approval",
+        "space-key",
+        "something-else",
+    ] {
         assert!(
             session
-                .rotation_seal_root_key(bundle.kx1_public.as_bytes(), context, &contact)
+                .rotation_seal_root_key(grantee_bundle.kx1_public.as_bytes(), context, &contact)
                 .is_err(),
             "{context}"
         );
     }
+    // `account-recovery` requires a 40-byte AAD naming this account at bytes 16..32.
+    let mut recovery_aad = [0u8; 40];
+    recovery_aad[..16].copy_from_slice(&[0x11; 16]);
+    recovery_aad[16..32].copy_from_slice(&account);
+    recovery_aad[32..].copy_from_slice(&7u64.to_be_bytes());
+    let recovery_box = session
+        .rotation_seal_root_key(
+            grantee_bundle.kx1_public.as_bytes(),
+            "account-recovery",
+            &recovery_aad,
+        )
+        .expect("account-recovery box");
+    let mut wrong_aad = recovery_aad;
+    wrong_aad[16..32].copy_from_slice(&contact);
     assert!(
         session
-            .rotation_seal_root_key(bundle.kx1_public.as_bytes(), "emergency-access", &[0; 15])
+            .rotation_seal_root_key(
+                grantee_bundle.kx1_public.as_bytes(),
+                "account-recovery",
+                &wrong_aad,
+            )
             .is_err()
     );
+
+    // `rotation_seal_emergency_key` verifies self-signature, grantee match, and grantee != account.
+    let grantee_bytes = grantee_bundle.to_bytes();
+    let mut bad_sig = grantee_signature.clone();
+    bad_sig[0] ^= 0xff;
+    assert!(
+        session
+            .rotation_seal_emergency_key(&grantee_bytes, &bad_sig, &contact)
+            .is_err()
+    );
+    // Wrong grantee id for the bundle.
+    assert!(
+        session
+            .rotation_seal_emergency_key(&grantee_bytes, &grantee_signature, &[0x66; 16])
+            .is_err()
+    );
+    // Sealing to one's own account is refused.
+    assert!(
+        session
+            .rotation_seal_emergency_key(&own_bundle.to_bytes(), &own_signature, &account)
+            .is_err()
+    );
+    // Short grantee id is refused.
+    assert!(
+        session
+            .rotation_seal_emergency_key(&grantee_bytes, &grantee_signature, &[0; 15])
+            .is_err()
+    );
+    // Valid contact bundle and self-signature succeeds, and the grantee can open the new root key.
     let boxed = session
-        .rotation_seal_root_key(bundle.kx1_public.as_bytes(), "emergency-access", &account)
-        .expect("a box to the account's own key, aad its own id");
-    session.rotation_commit().expect("commit");
-    let unlocked = session.unlocked().expect("unlocked");
-    let (kx_private, _) = unlocked.private.as_ref().expect("private keys");
-    // Sealed to the old key: the new private key doesn't open it.
-    assert!(sealed_box::open(kx_private, "emergency-access", &account, &boxed).is_err());
+        .rotation_seal_emergency_key(&grantee_bytes, &grantee_signature, &contact)
+        .expect("verified emergency contact box");
+    let new_root = session.rotation_export_root().expect("export new root");
+    let (grantee_kx, _) = grantee_session
+        .unlocked()
+        .expect("grantee unlocked")
+        .private
+        .as_ref()
+        .expect("grantee private keys");
+    let opened = sealed_box::open(grantee_kx, "emergency-access", &contact, &boxed)
+        .expect("grantee opens emergency box");
+    assert_eq!(opened.as_slice(), new_root.as_slice());
+    let opened_recovery =
+        sealed_box::open(grantee_kx, "account-recovery", &recovery_aad, &recovery_box)
+            .expect("recovery opens box");
+    assert_eq!(opened_recovery.as_slice(), new_root.as_slice());
 }
 
 #[wasm_bindgen_test]

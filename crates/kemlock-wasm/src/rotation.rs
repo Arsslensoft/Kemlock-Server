@@ -268,9 +268,10 @@ impl Session {
         Ok(Zeroizing::new(*self.pending()?.root.as_bytes()))
     }
 
-    /// The new root key sealed to `recipient_kx1` under `"emergency-access"` (`aad`: the contact's
-    /// account id, 16 bytes) or `"account-recovery"` (`aad`: space id, this account's id and
-    /// `u64be(keySeq)`, 40 bytes). No other context.
+    /// The new root key sealed to `recipient_kx1` under `"account-recovery"` (`aad`: space id,
+    /// this account's id and `u64be(keySeq)`, 40 bytes). `"emergency-access"` is sealed only via
+    /// [`Session::rotation_seal_emergency_key`], which verifies the contact's bundle self-signature
+    /// and grantee identity.
     pub(crate) fn rotation_seal_root_key(
         &self,
         recipient_kx1: &[u8],
@@ -280,11 +281,6 @@ impl Session {
         let account_id = self.unlocked()?.account_id;
         let pending = self.pending()?;
         match box_context {
-            context::EMERGENCY_ACCESS => {
-                if aad.len() != 16 {
-                    return Err(Error::Invalid);
-                }
-            }
             context::ACCOUNT_RECOVERY => {
                 if aad.len() != 40 || aad[16..32] != account_id {
                     return Err(Error::Invalid);
@@ -299,6 +295,26 @@ impl Session {
             aad,
             pending.root.as_bytes(),
         )?)
+    }
+
+    /// Seals the pending rotation's new root key to an emergency contact under `"emergency-access"`
+    /// (`aad`: `grantee`, 16 bytes), verifying the contact's bundle self-signature, grantee match,
+    /// and `grantee != account_id`.
+    pub(crate) fn rotation_seal_emergency_key(
+        &self,
+        bundle: &[u8],
+        bundle_signature: &[u8],
+        grantee: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let account_id = self.unlocked()?.account_id;
+        let pending = self.pending()?;
+        crate::sharing::seal_emergency_root(
+            &pending.root,
+            account_id,
+            bundle,
+            bundle_signature,
+            grantee,
+        )
     }
 
     /// Makes the new keys the account's: the root key, the `item-wrap` key, the private keys and

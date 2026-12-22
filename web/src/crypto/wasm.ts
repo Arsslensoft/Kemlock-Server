@@ -264,6 +264,7 @@ export interface WasmVault {
   /** The new root key, base64url: for the worker to seal under the device's key. */
   rotationExportRoot(): string;
   rotationSealRootKey(recipientKx1: string, context: string, aad: string): string;
+  rotationSealEmergencyKey(publicBundle: string, bundleSignature: string, granteeId: string): string;
   /** `{keyVersion, fingerprint}`. */
   rotationCommit(): string;
   rotationResealLocal(label: string, sealed: string): string;

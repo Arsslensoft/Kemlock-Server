@@ -15,6 +15,7 @@ import {
   readdPasskeyUnlock,
   rotateKeys,
 } from './rotationModel';
+import { verifiedRotationContacts } from './useRotateKeys';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const DEVICE = '00000000-0000-4000-8000-0000000000d1';
@@ -318,35 +319,136 @@ describe('rotateKeys', () => {
     expect(result.kit).toBeNull();
   });
 
-  it('seals the new root key to a contact whose bundle the person compared, and only to that one', async () => {
+  it('seals the new root key to a contact whose signed bundle the person compared, and only to that one', async () => {
     const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
     const OTHER = '00000000-0000-4000-8000-0000000000c2';
     const bundle = makeBundleB64(GRANTEE);
     const swapped = makeBundleB64(GRANTEE, 1, 0x33);
-    const grant = (id: string, granteeId: string, granteeBundle: string) => ({
+    const validSig = encodeB64(utf8('sig'));
+    const grant = (
+      id: string,
+      granteeId: string,
+      granteeBundle: string,
+      granteeBundleSignature: string | null = validSig,
+    ) => ({
       id,
       state: 'confirmed',
       granteeId,
       granteeEmail: `${id}@example.org`,
       granteeBundle,
+      granteeBundleSignature,
     });
     const held = plan({
-      emergency: [grant('kept', GRANTEE, bundle), grant('swapped', GRANTEE, swapped), grant('unseen', OTHER, bundle), grant('wrong-account', OTHER, makeBundleB64(GRANTEE))],
+      emergency: [
+        grant('kept', GRANTEE, bundle),
+        grant('swapped', GRANTEE, swapped),
+        grant('unseen', OTHER, bundle),
+        grant('wrong-account', OTHER, makeBundleB64(GRANTEE)),
+        grant('unsigned', GRANTEE, bundle, null),
+        grant('self', USER, makeBundleB64(USER)),
+      ],
     });
     const { deps, installs } = setup({ plans: [held] });
     const result = await rotateKeys(deps, {
       email: 'sam@example.org',
       password: 'pw',
       makeKit: false,
-      // The person compared `bundle` for the first, the old bundle for the second (the server now
-      // serves another), and nothing for the third; the fourth names a bundle of another account.
-      emergencyKeep: { kept: bundle, swapped: bundle, 'wrong-account': makeBundleB64(GRANTEE) },
+      // The person compared `bundle` for `kept`, the old bundle for `swapped`, nothing for
+      // `unseen`, a wrong-account bundle, an unsigned bundle, and their own account's bundle.
+      emergencyKeep: {
+        kept: bundle,
+        swapped: bundle,
+        'wrong-account': makeBundleB64(GRANTEE),
+        unsigned: bundle,
+        self: makeBundleB64(USER),
+      },
     });
     const request = installs[0];
     expect(request?.emergency?.map((box) => box.id)).toEqual(['kept']);
-    expect(request?.dropEmergency?.sort()).toEqual(['swapped', 'unseen', 'wrong-account']);
-    expect(fakeCalls.filter((call) => call === 'rotationSealRootKey')).toHaveLength(1);
-    expect(result.removed.emergency).toBe(3);
+    expect(request?.dropEmergency?.sort()).toEqual(['self', 'swapped', 'unseen', 'unsigned', 'wrong-account']);
+    expect(fakeCalls.filter((call) => call === 'rotationSealEmergencyKey')).toHaveLength(1);
+    expect(result.removed.emergency).toBe(5);
+  });
+
+  it('refuses to seal the new root key when an emergency contact bundle signature fails verification', async () => {
+    const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
+    const bundle = makeBundleB64(GRANTEE);
+    const held = plan({
+      emergency: [
+        {
+          id: 'forged',
+          state: 'confirmed',
+          granteeId: GRANTEE,
+          granteeEmail: 'forged@example.org',
+          granteeBundle: bundle,
+          granteeBundleSignature: encodeB64(utf8('bad-sig')),
+        },
+      ],
+    });
+    const { deps } = setup({ plans: [held] });
+    await expect(
+      rotateKeys(deps, {
+        email: 'sam@example.org',
+        password: 'pw',
+        makeKit: false,
+        emergencyKeep: { forged: bundle },
+      }),
+    ).rejects.toThrow('invalid');
+  });
+
+  it('only shows emergency contact fingerprints whose bundle self-signature verifies', async () => {
+    const GRANTEE = '00000000-0000-4000-8000-0000000000c1';
+    const OTHER = '00000000-0000-4000-8000-0000000000c2';
+    const validBundle = makeBundleB64(GRANTEE);
+    const validSig = encodeB64(utf8('sig'));
+    const contacts = await verifiedRotationContacts(
+      [
+        {
+          id: 'good',
+          state: 'confirmed',
+          granteeId: GRANTEE,
+          granteeEmail: 'good@example.org',
+          granteeBundle: validBundle,
+          granteeBundleSignature: validSig,
+        },
+        {
+          id: 'no-sig',
+          state: 'confirmed',
+          granteeId: OTHER,
+          granteeEmail: 'nosig@example.org',
+          granteeBundle: makeBundleB64(OTHER),
+          granteeBundleSignature: null,
+        },
+        {
+          id: 'bad-sig',
+          state: 'confirmed',
+          granteeId: OTHER,
+          granteeEmail: 'badsig@example.org',
+          granteeBundle: makeBundleB64(OTHER),
+          granteeBundleSignature: encodeB64(utf8('forged')),
+        },
+        {
+          id: 'wrong-account',
+          state: 'confirmed',
+          granteeId: OTHER,
+          granteeEmail: 'wrong@example.org',
+          granteeBundle: validBundle,
+          granteeBundleSignature: validSig,
+        },
+        {
+          id: 'self',
+          state: 'confirmed',
+          granteeId: USER,
+          granteeEmail: 'self@example.org',
+          granteeBundle: makeBundleB64(USER),
+          granteeBundleSignature: validSig,
+        },
+      ],
+      USER,
+      fakeCrypto,
+    );
+    expect(contacts.map((c) => c.id)).toEqual(['good']);
+    expect(contacts[0]?.fingerprint).toBeTruthy();
   });
 
   it('seals a recovery enrolment to the key a verified chain gives, and removes the others', async () => {
