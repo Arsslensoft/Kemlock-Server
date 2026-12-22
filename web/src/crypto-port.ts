@@ -429,8 +429,6 @@ export interface CryptoPort {
   rotationResealLocal(label: string, sealed: string): Promise<string>;
   /** Forgets a rotation that was started and not committed. */
   rotationAbort(): Promise<void>;
-  /** A sig1 signature over a space-chain signing input, by the previous key or the new one. */
-  rotationSign(previous: boolean, context: string, message: Uint8Array): Promise<Uint8Array>;
 }
 
 // A worker handle crosses the app as 4 opaque bytes, so the app's Uint8Array-typed secrets stay
@@ -811,9 +809,6 @@ export function fromWorker(api: CryptoApi): CryptoPort {
     rotationCommit: () => api.rotationCommit(),
     rotationResealLocal: (label, sealed) => api.rotationResealLocal(label, sealed),
     rotationAbort: () => api.rotationAbort(),
-    async rotationSign(previous, context, message) {
-      return decodeB64(await api.rotationSign(previous, context, encodeB64(message)));
-    },
   };
 }
 

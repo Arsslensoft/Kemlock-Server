@@ -434,10 +434,6 @@ export const crypto: CryptoPort = {
     calls.push('rotationAbort');
     fakePendingVersion = undefined;
   },
-  async rotationSign(previous, context, message) {
-    calls.push('rotationSign');
-    return utf8(`${previous ? 'old' : 'new'}:${context}:${fromUtf8(message)}`);
-  },
   // The trusted-device copy and a tab's reload copy are sealed under different keys: a copy opens
   // only under the key it was made with, and a tab's only while that tab's key still exists.
   async deviceCopySeal(accountId, deviceId, keyVersion, tabId) {

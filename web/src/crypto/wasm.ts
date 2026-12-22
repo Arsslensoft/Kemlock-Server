@@ -272,7 +272,6 @@ export interface WasmVault {
   rotationCommit(): string;
   rotationResealLocal(label: string, sealed: string): string;
   rotationAbort(): void;
-  rotationSign(previous: boolean, context: string, message: string): string;
   lock(): void;
   /** Frees the instance's WebAssembly memory (wasm-bindgen). */
   free?(): void;

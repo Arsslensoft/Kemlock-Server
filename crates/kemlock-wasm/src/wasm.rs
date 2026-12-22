@@ -2251,23 +2251,6 @@ impl Vault {
         self.session.rotation_abort();
     }
 
-    /// A `sig1` signature over a space-chain signing input, by the key before the last rotation
-    /// (`previous`) or the new one: the two signatures of a `rekey` record.
-    #[wasm_bindgen(js_name = rotationSign)]
-    pub fn rotation_sign(
-        &self,
-        previous: bool,
-        context: &str,
-        message: &str,
-    ) -> Result<String, JsError> {
-        let message = b64::decode(message).map_err(fail)?;
-        let signature = self
-            .session
-            .rotation_sign(previous, context, &message)
-            .map_err(fail)?;
-        Ok(b64::encode(&signature))
-    }
-
     /// Wipes every secret: all handles and the unlocked account.
     pub fn lock(&mut self) {
         self.session.lock();

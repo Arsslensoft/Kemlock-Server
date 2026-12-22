@@ -571,9 +571,6 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async rotationAbort() {
       (await current()).rotationAbort();
     },
-    async rotationSign(previous, context, message) {
-      return (await current()).rotationSign(previous, context, message);
-    },
     async kitReadPiece(text) {
       return parse<KitPieceRead>((await current()).kitReadPiece(text));
     },

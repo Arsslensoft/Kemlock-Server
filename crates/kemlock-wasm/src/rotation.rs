@@ -4,8 +4,8 @@
 //! `item-wrap` key, the new `kx1` and `sig1` pair and the next key version. The page asks for each
 //! piece of the rotation in turn (the new bundle, every item and Send moved, every wrap of `R′`)
 //! and only ever receives what the server stores: the new root key leaves WebAssembly only inside
-//! a wrap, a box or this device's own sealed copy. `commit` makes `R′` the account's root key and
-//! keeps the old private keys, which a `rekey` in a space still needs; `abort` forgets it all.
+//! a wrap, a box or this device's own sealed copy. `commit` makes `R′` the account's root key;
+//! `abort` forgets it all.
 
 use kemlock_crypto::{
     bundle::Bundle,
@@ -34,11 +34,6 @@ pub(crate) struct Pending {
     item_wrap: SecretKey,
     private: (kx1::PrivateKey, SigSigningKey),
     key_version: u32,
-}
-
-/// The account's keys before the last rotation, kept until the spaces have moved on.
-pub(crate) struct Previous {
-    pub(crate) private: (kx1::PrivateKey, SigSigningKey),
 }
 
 /// What the server stores of the new keys, and the fingerprint to show.
@@ -345,8 +340,8 @@ impl Session {
     }
 
     /// Makes the new keys the account's: the root key, the `item-wrap` key, the private keys and
-    /// the key version. The old private keys are kept (see [`Previous`]); the space and collection
-    /// keys already opened stay. Returns the key version and the new fingerprint.
+    /// the key version. The old private keys are dropped; the space and collection keys already
+    /// opened stay. Returns the key version and the new fingerprint.
     pub(crate) fn rotation_commit(&mut self) -> Result<(u32, String), Error> {
         // Everything that can fail is done before anything is taken: a failure leaves the rotation
         // pending and the old private keys where they are.
@@ -367,19 +362,15 @@ impl Session {
             self.pending = Some(pending);
             return Err(Error::Locked);
         };
-        let Some(old_private) = unlocked.private.take() else {
+        if unlocked.private.is_none() {
             self.pending = Some(pending);
             return Err(Error::Locked);
-        };
-        let previous = Previous {
-            private: old_private,
-        };
+        }
         unlocked.root = pending.root;
         unlocked.item_wrap = pending.item_wrap;
         unlocked.private = Some(pending.private);
         unlocked.key_version = pending.key_version;
         let key_version = unlocked.key_version;
-        self.previous = Some(previous);
         Ok((key_version, fingerprint))
     }
 
@@ -407,26 +398,5 @@ impl Session {
     /// Forgets a pending rotation.
     pub(crate) fn rotation_abort(&mut self) {
         self.pending = None;
-    }
-
-    /// Signs `message` under `context` with the account's previous `sig1` key, kept after a
-    /// rotation for the `rekey` records of its spaces, or with the new one when `previous` is
-    /// false. Only a space chain record's signing input may be signed this way, and the web layer
-    /// that builds it is the one that calls this.
-    pub(crate) fn rotation_sign(
-        &self,
-        previous: bool,
-        context: &str,
-        message: &[u8],
-    ) -> Result<Vec<u8>, Error> {
-        if context != kemlock_crypto::sig1::context::SPACE_CHAIN {
-            return Err(Error::Invalid);
-        }
-        let key = if previous {
-            &self.previous.as_ref().ok_or(Error::Invalid)?.private.1
-        } else {
-            &self.unlocked()?.private.as_ref().ok_or(Error::Locked)?.1
-        };
-        Ok(key.sign(context, message)?)
     }
 }

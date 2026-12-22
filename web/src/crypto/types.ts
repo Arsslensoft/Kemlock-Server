@@ -1078,7 +1078,7 @@ export interface CryptoApi {
     bundleSignature: string,
     granteeId: string,
   ): Promise<string>;
-  /** Makes the new keys the account's; the old private keys are kept for the spaces. */
+  /** Makes the new keys the account's. */
   rotationCommit(): Promise<RotationCommit>;
   /**
    * Moves a value this browser keeps for the account (`sealLocal`) to the new keys, for the same
@@ -1087,11 +1087,6 @@ export interface CryptoApi {
   rotationResealLocal(label: string, sealed: string): Promise<string>;
   /** Forgets a rotation that was started and not committed. */
   rotationAbort(): Promise<void>;
-  /**
-   * A sig1 signature over a space-chain signing input (context `space-chain`) by the key before the
-   * last rotation (`previous`) or the new one: the two signatures of a `rekey` record.
-   */
-  rotationSign(previous: boolean, context: string, message: string): Promise<string>;
 
   // Two-Secret Key Derivation (2SKD, `sk1` + `v2` wrap/OPAQUE).
   secretKeyGenerate(): Promise<GeneratedSecretKey>;
@@ -1372,7 +1367,6 @@ export interface Ops {
   rotationCommit: { args: []; result: RotationCommit };
   rotationResealLocal: { args: [label: string, sealed: string]; result: string };
   rotationAbort: { args: []; result: void };
-  rotationSign: { args: [previous: boolean, context: string, message: string]; result: string };
 }
 
 export type OpName = keyof Ops;

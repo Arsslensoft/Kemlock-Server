@@ -201,7 +201,6 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     rotationCommit: vi.fn(() => JSON.stringify({ keyVersion: 4, fingerprint: '12345 67890' })),
     rotationResealLocal: vi.fn(() => 'bW92ZWQ'),
     rotationAbort: vi.fn(),
-    rotationSign: vi.fn(() => 'c2lnbmVk'),
     lock: vi.fn(),
     free: vi.fn(),
     ...overrides,
@@ -773,8 +772,6 @@ describe('the dispatcher', () => {
     expect(vault.rotationResealLocal).toHaveBeenCalledWith('anchor/one', 'b2xk');
     await dispatch('rotationAbort', []);
     expect(vault.rotationAbort).toHaveBeenCalled();
-    expect(await dispatch('rotationSign', [true, 'space-chain', 'bXNn'])).toBe('c2lnbmVk');
-    expect(vault.rotationSign).toHaveBeenCalledWith(true, 'space-chain', 'bXNn');
   });
 
   it('seals this device\'s copy of the new root key at the new key version, never returning the root', async () => {

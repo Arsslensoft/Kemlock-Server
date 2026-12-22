@@ -190,7 +190,6 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     rotationCommit: () => call('rotationCommit', []),
     rotationResealLocal: (label, sealed) => call('rotationResealLocal', [label, sealed]),
     rotationAbort: () => call('rotationAbort', []),
-    rotationSign: (previous, context, message) => call('rotationSign', [previous, context, message]),
     kitReadPiece: (text) => call('kitReadPiece', [text]),
     kitCheckPieces: (pieces) => call('kitCheckPieces', [pieces]),
     kitOpenRoot: (pieces, kitId, accountId, keyVersion, wrapped) =>
