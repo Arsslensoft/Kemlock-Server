@@ -195,10 +195,7 @@ async fn reserve_password_attempt(
         .account_daily
         .flat_blocked(&account, now)
         .map_err(rate_limited)?;
-    limits
-        .account
-        .reserve(&source, now)
-        .map_err(rate_limited)?;
+    limits.account.reserve(&source, now).map_err(rate_limited)?;
     if let Err(wait) = limits.account_daily.flat(&account, now) {
         limits.account.refund(&source, now);
         return Err(rate_limited(wait));
@@ -342,7 +339,12 @@ mod tests {
             let attempt = reserve_password_attempt(&limits, now, "acct", "sam", ip(n))
                 .await
                 .expect("attempt within daily ceiling");
-            finish_password_attempt(&limits, now, &attempt, &Err::<(), _>(AppError::Unauthorized));
+            finish_password_attempt(
+                &limits,
+                now,
+                &attempt,
+                &Err::<(), _>(AppError::Unauthorized),
+            );
         }
 
         // The 101st attempt from a fresh IP is refused with 429 and Retry-After.
@@ -378,7 +380,12 @@ mod tests {
             let attempt = reserve_password_attempt(&limits, now, "acct", "sam", ip(n))
                 .await
                 .expect("within ceiling");
-            finish_password_attempt(&limits, now, &attempt, &Err::<(), _>(AppError::Unauthorized));
+            finish_password_attempt(
+                &limits,
+                now,
+                &attempt,
+                &Err::<(), _>(AppError::Unauthorized),
+            );
         }
         // A successful sign-in clears the daily counter.
         let ok = reserve_password_attempt(&limits, now, "acct", "sam", ip(3))
@@ -391,7 +398,12 @@ mod tests {
             let attempt = reserve_password_attempt(&limits, now, "acct", "sam", ip(n))
                 .await
                 .expect("fresh allowance after success");
-            finish_password_attempt(&limits, now, &attempt, &Err::<(), _>(AppError::Unauthorized));
+            finish_password_attempt(
+                &limits,
+                now,
+                &attempt,
+                &Err::<(), _>(AppError::Unauthorized),
+            );
         }
         let blocked = reserve_password_attempt(&limits, now, "acct", "sam", ip(7))
             .await
@@ -428,7 +440,12 @@ mod tests {
             let attempt = reserve_password_attempt(&limits, now, "acct", "sam", ip(n))
                 .await
                 .expect("real wrong password");
-            finish_password_attempt(&limits, now, &attempt, &Err::<(), _>(AppError::Unauthorized));
+            finish_password_attempt(
+                &limits,
+                now,
+                &attempt,
+                &Err::<(), _>(AppError::Unauthorized),
+            );
         }
         let blocked = reserve_password_attempt(&limits, now, "acct", "sam", ip(22))
             .await

@@ -1293,7 +1293,11 @@ mod tests {
         );
         assert!(b.store.send(rogue_note.id).is_none());
         assert!(b.store.send(rogue_file.id).is_none());
-        assert_eq!(b_files.get(rogue_blob), None, "no file fetched for refused Send");
+        assert_eq!(
+            b_files.get(rogue_blob),
+            None,
+            "no file fetched for refused Send"
+        );
         assert_eq!(
             b.store.send(home_note.id).expect("held").access_count,
             home_note.access_count + 3

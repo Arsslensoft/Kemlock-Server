@@ -92,11 +92,7 @@ impl PasskeyRepo for SqlStore {
 
     async fn delete_passkey(&self, user: UserId, id: PasskeyId) -> Result<(), StoreError> {
         let txn = begin_locked(self, user).await?;
-        let Some(account) = users::Entity::find_by_id(user.0)
-            .one(&txn)
-            .await
-            .store()?
-        else {
+        let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()? else {
             return Err(StoreError::NotFound);
         };
         let exists = passkeys::Entity::find()

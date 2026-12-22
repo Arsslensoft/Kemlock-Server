@@ -360,7 +360,10 @@ mod tests {
             &[0; 7242], &facts, &[0; 134], &[0; 3373]
         ));
         assert!(!verify_unchained_confirmation(
-            &[], &facts, &[0; 134], &[0; 3373]
+            &[],
+            &facts,
+            &[0; 134],
+            &[0; 3373]
         ));
         assert!(!verify_confirmation_with_context(
             &[0; 7242], &facts, &[0; 134], &[0; 3373], "bundle"

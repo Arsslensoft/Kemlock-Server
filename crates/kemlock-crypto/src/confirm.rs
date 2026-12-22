@@ -205,7 +205,11 @@ mod tests {
                 .verify_unchained(&public1, &bytes, &chain_sig)
                 .is_err()
         );
-        assert!(statement().verify(&public1, &bytes, &unchained_sig).is_err());
+        assert!(
+            statement()
+                .verify(&public1, &bytes, &unchained_sig)
+                .is_err()
+        );
 
         // Same isolation holds for sig2 keys.
         let key2 = sig2::SigningKey::from_bytes(&[23; 64]);

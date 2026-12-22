@@ -523,7 +523,12 @@ async fn only_the_accounts_own_devices_can_answer() {
     let stranger = make_user(&world, "kim@example.org").await;
 
     let result = answer_approval(&world)
-        .execute(&actor(stranger), world.env.now(), requested.id, Answer::Deny)
+        .execute(
+            &actor(stranger),
+            world.env.now(),
+            requested.id,
+            Answer::Deny,
+        )
         .await;
     assert_eq!(result, Err(AppError::NotFound));
     assert_eq!(

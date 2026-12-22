@@ -408,7 +408,10 @@ mod tests {
         );
         let last_way = Problem::from(AppError::LastWayIn);
         assert_eq!(last_way.status, StatusCode::CONFLICT);
-        assert_eq!(last_way.to_json()["type"], "urn:kemlock:problem:last-way-in");
+        assert_eq!(
+            last_way.to_json()["type"],
+            "urn:kemlock:problem:last-way-in"
+        );
         assert_eq!(
             status(AppError::Item(ItemError::TooLarge)),
             StatusCode::PAYLOAD_TOO_LARGE

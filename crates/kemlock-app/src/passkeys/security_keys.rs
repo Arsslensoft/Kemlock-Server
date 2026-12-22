@@ -546,9 +546,7 @@ where
         name: &str,
         response: &[u8],
     ) -> Result<KeyList, SecurityKeyError> {
-        let checked = self
-            .check_registration(user, slot, name, response)
-            .await?;
+        let checked = self.check_registration(user, slot, name, response).await?;
         self.store_registration(user, checked).await
     }
 

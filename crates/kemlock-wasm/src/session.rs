@@ -39,11 +39,7 @@ use kemlock_crypto::{
 };
 use zeroize::Zeroizing;
 
-use crate::{
-    error::Error,
-    rotation::Pending,
-    spaces::SpaceKeys,
-};
+use crate::{error::Error, rotation::Pending, spaces::SpaceKeys};
 
 /// The key version of a new account.
 pub(crate) const FIRST_KEY_VERSION: u32 = 1;

@@ -1157,9 +1157,9 @@ impl Vault {
         };
         match context.as_deref() {
             None => sharing::verify_confirmation(&bundle, &facts, &statement, &signature),
-            Some(ctx) => {
-                sharing::verify_confirmation_with_context(&bundle, &facts, &statement, &signature, ctx)
-            }
+            Some(ctx) => sharing::verify_confirmation_with_context(
+                &bundle, &facts, &statement, &signature, ctx,
+            ),
         }
     }
 
@@ -1851,7 +1851,12 @@ impl Vault {
         };
         let verdict = self
             .session
-            .verify_space_chain_known(&space, &records, anchor.as_ref(), known_chained == Some(true))
+            .verify_space_chain_known(
+                &space,
+                &records,
+                anchor.as_ref(),
+                known_chained == Some(true),
+            )
             .map_err(fail)?;
         json(&verdict)
     }

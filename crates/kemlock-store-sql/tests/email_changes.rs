@@ -305,10 +305,7 @@ async fn replacing_credentials(store: &SqlStore) {
     assert_eq!(store.email_change_of(sam).await, Ok(None));
     // From a copy that is out of date nothing at all is written (and a pending change stays).
     let kept_pending = change(sam, &unique_email("rekey-kept"), hash());
-    store
-        .put_email_change(&kept_pending)
-        .await
-        .expect("keeps");
+    store.put_email_change(&kept_pending).await.expect("keeps");
     let late = with_new_records(&held, 6, true);
     assert_eq!(
         store.rekey_credentials(&held, &late, before_rekey).await,

@@ -109,12 +109,11 @@ impl From<ProfileError> for Problem {
                 "opaque-epoch-current",
                 "The account's record is under the active OPRF epoch already",
             ),
-            ProfileError::SignInAgain => Problem::new(
-                StatusCode::BAD_REQUEST,
-                "sign-in-again",
-                "Sign in again",
-            )
-            .detail("the registration ticket no longer matches the active epoch or protocol"),
+            ProfileError::SignInAgain => {
+                Problem::new(StatusCode::BAD_REQUEST, "sign-in-again", "Sign in again").detail(
+                    "the registration ticket no longer matches the active epoch or protocol",
+                )
+            }
             ProfileError::App(e) => Problem::from(e),
         }
     }

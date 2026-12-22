@@ -469,11 +469,8 @@ async fn two_factor_update_method_locks_the_account(store: &SqlStore) {
     let created_at = datetime!(2026-01-03 03:04:05 UTC);
 
     // Put a new row via `update_method`.
-    let inserted = TwoFactorRepo::update_method(
-        store,
-        owner.id,
-        TwoFactorMethod::WebAuthn,
-        |current| {
+    let inserted =
+        TwoFactorRepo::update_method(store, owner.id, TwoFactorMethod::WebAuthn, |current| {
             assert!(current.is_none());
             Ok::<_, StoreError>((
                 TwoFactorWrite::Put(TwoFactor {
@@ -485,10 +482,9 @@ async fn two_factor_update_method_locks_the_account(store: &SqlStore) {
                 }),
                 "created",
             ))
-        },
-    )
-    .await
-    .expect("put");
+        })
+        .await
+        .expect("put");
     assert_eq!(inserted, "created");
 
     // `Keep` leaves the row untouched; an error rolls back without writing.
@@ -516,21 +512,19 @@ async fn two_factor_update_method_locks_the_account(store: &SqlStore) {
         let store = store.clone();
         let owner_id = owner.id;
         tokio::spawn(async move {
-            TwoFactorRepo::update_method(
-                &store,
-                owner_id,
-                TwoFactorMethod::WebAuthn,
-                |current| {
-                    let mut row = current.expect("the row exists");
-                    row.sealed_secret = vec![4, 5, 6];
-                    Ok::<_, StoreError>((TwoFactorWrite::Put(row), ()))
-                },
-            )
+            TwoFactorRepo::update_method(&store, owner_id, TwoFactorMethod::WebAuthn, |current| {
+                let mut row = current.expect("the row exists");
+                row.sealed_secret = vec![4, 5, 6];
+                Ok::<_, StoreError>((TwoFactorWrite::Put(row), ()))
+            })
             .await
         })
     };
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert!(!writer.is_finished(), "update_method must wait for the lock");
+    assert!(
+        !writer.is_finished(),
+        "update_method must wait for the lock"
+    );
     hold.commit().await.expect("commit");
     writer.await.expect("task").expect("update");
     let rows = TwoFactorRepo::list(store, owner.id).await.expect("list");

@@ -282,9 +282,7 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
                 )
                 .await?;
         } else {
-            self.users
-                .insert_with_resilience(&user, resilience)
-                .await?;
+            self.users.insert_with_resilience(&user, resilience).await?;
         }
         Ok(Registered {
             user: user.id,
