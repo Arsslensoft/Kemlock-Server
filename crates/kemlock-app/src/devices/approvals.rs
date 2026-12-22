@@ -150,6 +150,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             state: ApprovalState::Pending,
             sealed_key: None,
             answered_at: None,
+            approver_auth_time: None,
             created_at: now,
             expires_at,
         };

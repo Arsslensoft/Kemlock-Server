@@ -98,6 +98,10 @@ pub struct AuthRequest {
     /// The root key sealed to `public_key`, once approved. Opaque to the server.
     pub sealed_key: Option<Vec<u8>>,
     pub answered_at: Option<OffsetDateTime>,
+    /// When the session that approved the request originally signed in, so the approved device
+    /// inherits that freshness instead of minting a fresh `auth_time`. `None` while pending, when
+    /// denied, or for rows written before this column existed.
+    pub approver_auth_time: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }
@@ -180,6 +184,7 @@ mod tests {
             state: ApprovalState::Pending,
             sealed_key: None,
             answered_at: None,
+            approver_auth_time: None,
             created_at: NOW,
             expires_at: NOW + REQUEST_TTL,
         }

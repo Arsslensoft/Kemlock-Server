@@ -42,6 +42,7 @@ fn request(user: UserId, created_at: OffsetDateTime) -> AuthRequest {
         state: ApprovalState::Pending,
         sealed_key: None,
         answered_at: None,
+        approver_auth_time: None,
         created_at,
         expires_at: created_at + Duration::minutes(15),
     }
@@ -97,11 +98,13 @@ async fn approvals(store: &SqlStore) {
         vec![second.clone()]
     );
 
-    // Answering is a compare-and-set: the first answer wins.
+    // Answering is a compare-and-set: the first answer wins, and keeps the approver's auth_time.
     let mut approved = first.clone();
     approved
         .approve(vec![1, 2, 3], T0 + Duration::minutes(1))
         .expect("pending");
+    let approver_signed_in = T0 - Duration::minutes(10);
+    approved.approver_auth_time = Some(approver_signed_in);
     assert!(
         ApprovalRepo::save_request(store, &approved, ApprovalState::Pending)
             .await
@@ -146,6 +149,7 @@ async fn approvals(store: &SqlStore) {
         .expect("there");
     assert_eq!(stored.state, ApprovalState::Consumed);
     assert_eq!(stored.sealed_key, None);
+    assert_eq!(stored.approver_auth_time, Some(approver_signed_in));
 
     // The hourly count: strictly after `since`, oldest first, per account.
     let since = |since| ApprovalRepo::requests_since(store, owner, since);

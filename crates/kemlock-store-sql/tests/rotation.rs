@@ -384,6 +384,7 @@ async fn an_approval_that_holds_the_old_root_key_does_not_survive_the_install(st
         state: ApprovalState::Approved,
         sealed_key: Some(vec![5; 1700]),
         answered_at: Some(T0),
+        approver_auth_time: Some(T0),
         created_at: T0,
         expires_at: T0 + time::Duration::minutes(15),
     };
@@ -392,6 +393,7 @@ async fn an_approval_that_holds_the_old_root_key_does_not_survive_the_install(st
         state: ApprovalState::Pending,
         sealed_key: None,
         answered_at: None,
+        approver_auth_time: None,
         ..answered.clone()
     };
     for request in [&answered, &waiting] {
