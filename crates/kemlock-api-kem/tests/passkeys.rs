@@ -1340,6 +1340,79 @@ async fn a_security_key_that_isnt_ours_is_not_registered() {
     assert_eq!(signed["status"], "signed_in");
 }
 
+#[tokio::test]
+async fn a_refused_security_key_registration_does_not_spend_the_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = started.json()["options"].clone();
+    let mut elsewhere = SoftwareAuthenticator::new("evil.test", common::DOMAIN);
+    let proof = pk.password_proof(&d1, &s1).await;
+    let refused = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({
+                "name": "Phish",
+                "credential": elsewhere.create(&options),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+
+    // Start registration again and retry with a genuine key and the same one-time proof: the
+    // failed registration must not have spent it.
+    let retry_started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(
+        retry_started.status,
+        StatusCode::OK,
+        "{:?}",
+        retry_started.json()
+    );
+    let retry_options = retry_started.json()["options"].clone();
+    let added = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({
+                "name": "Yubi",
+                "credential": authenticator().create(&retry_options),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+    assert_eq!(added.json()["enabled"], true);
+}
+
 // ---------------------------------------------------------------------------------------------
 // A security key or passkey as a fresh proof
 

@@ -61,7 +61,7 @@ pub mod two_step;
 
 pub use authenticate::{Actor, Authenticate};
 pub use config::AuthConfig;
-pub use confirm_totp::ConfirmTotp;
+pub use confirm_totp::{CheckedTotp, ConfirmTotp};
 pub use enrol_totp::{EnrolTotp, TotpEnrolment};
 pub use error::AppError;
 pub use finish_setup::FinishSetup;

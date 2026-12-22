@@ -778,7 +778,14 @@ where
         now,
     )?;
     let credential = credential_bytes(&request.credential)?;
-    require_proof_to_add(
+    // Check the registration answer before spending the fresh proof, so a refused credential
+    // leaves the proof usable on retry. A refused proof puts the valid challenge back.
+    let keys = security_keys(&api, &runtime);
+    let checked = keys
+        .check_registration(authed.actor.user, None, &request.name, &credential)
+        .await
+        .map_err(AppError::from)?;
+    if let Err(refused) = require_proof_to_add(
         &api,
         &authed,
         &proof_steps(&api, runtime.repos.clone()),
@@ -787,10 +794,14 @@ where
         Adding::SecondStep,
         request.proof.as_ref(),
     )
-    .await?;
+    .await
+    {
+        keys.retry_registration(authed.actor.user, &checked).await?;
+        return Err(refused);
+    }
     let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-    let list = security_keys(&api, &runtime)
-        .finish_registration(authed.actor.user, None, &request.name, &credential)
+    let list = keys
+        .store_registration(authed.actor.user, checked)
         .await
         .map_err(AppError::from)?;
     // The first second step an account turns on gives it a recovery code; a

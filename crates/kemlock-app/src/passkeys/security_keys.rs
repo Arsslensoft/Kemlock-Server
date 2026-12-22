@@ -11,7 +11,7 @@
 
 use super::ceremony_error;
 use super::ports::{ChallengeKind, ChallengeRepo};
-use super::webauthn::{CredentialKind, RegistrationStart, WebAuthn, WebAuthnError};
+use super::webauthn::{CredentialKind, NewCredential, RegistrationStart, WebAuthn, WebAuthnError};
 use crate::b64url;
 use crate::config::AuthConfig;
 use crate::error::AppError;
@@ -246,6 +246,17 @@ impl<F: TwoFactorRepo, S: SecretSeal, E: Platform> KeyCredentials<F, S, E> {
     }
 }
 
+/// A security key whose registration answer checked out, ready to be stored by
+/// [`SecurityKeys::store_registration`]. If a later check (such as a fresh proof) fails, pass it
+/// to [`SecurityKeys::retry_registration`] so the challenge stays usable.
+#[derive(Debug)]
+pub struct CheckedRegistration {
+    slot: Option<u8>,
+    name: String,
+    made: NewCredential,
+    state: Vec<u8>,
+}
+
 /// An account's security keys over their ports.
 #[derive(Debug)]
 pub struct SecurityKeys<U, F, C, W, S, E> {
@@ -387,16 +398,18 @@ where
         Ok(started.options)
     }
 
-    /// Finishes a registration with the browser's answer. `slot` is the number the client
-    /// chose, 1 to 5, which replaces the key already there; `None` takes the lowest free slot.
-    /// The challenge is used up whatever the answer.
-    pub async fn finish_registration(
+    /// Checks a registration answer without storing the key yet. A caller that spends a fresh
+    /// proof between the check and the change calls this, then the proof (and
+    /// [`SecurityKeys::retry_registration`] when it fails, so the right answer isn't lost), then
+    /// [`SecurityKeys::store_registration`]. A wrong answer uses the challenge up and never
+    /// reaches the proof.
+    pub async fn check_registration(
         &self,
         user: UserId,
         slot: Option<u8>,
         name: &str,
         response: &[u8],
-    ) -> Result<KeyList, SecurityKeyError> {
+    ) -> Result<CheckedRegistration, SecurityKeyError> {
         if let Some(slot) = slot
             && !(1..=MAX_SLOT).contains(&slot)
         {
@@ -413,13 +426,45 @@ where
             .webauthn
             .finish_registration(CredentialKind::SecurityKey, &state, response)
             .map_err(key_error)?;
+        Ok(CheckedRegistration {
+            slot,
+            name,
+            made,
+            state,
+        })
+    }
 
+    /// Puts back the registration challenge [`SecurityKeys::check_registration`] took, when a later
+    /// check (such as a fresh proof) was refused: the answer was valid, so the registration stays
+    /// in progress.
+    pub async fn retry_registration(
+        &self,
+        user: UserId,
+        checked: &CheckedRegistration,
+    ) -> Result<(), AppError> {
+        self.challenges
+            .put_challenge(
+                user,
+                ChallengeKind::SecurityKeyRegistration,
+                &checked.state,
+                self.env.now() + self.config.challenge_ttl,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Stores a key that [`SecurityKeys::check_registration`] already accepted.
+    pub async fn store_registration(
+        &self,
+        user: UserId,
+        checked: CheckedRegistration,
+    ) -> Result<KeyList, SecurityKeyError> {
         let mut loaded = self.load(user).await?;
-        let credential_id = b64url::encode(&made.credential_id);
+        let credential_id = b64url::encode(&checked.made.credential_id);
         if loaded.keys.iter().any(|k| k.credential_id == credential_id) {
             return Err(SecurityKeyError::Duplicate);
         }
-        let slot = match slot {
+        let slot = match checked.slot {
             Some(slot) => slot,
             None => (1..=MAX_SLOT)
                 .find(|s| !loaded.keys.iter().any(|k| k.id == *s))
@@ -427,9 +472,9 @@ where
         };
         let key = StoredKey {
             id: slot,
-            name,
+            name: checked.name,
             credential_id,
-            credential: b64url::encode(&made.credential),
+            credential: b64url::encode(&checked.made.credential),
         };
         let taken = loaded.keys.iter().position(|k| k.id == slot);
         match taken {
@@ -444,6 +489,22 @@ where
         let list = list_of(&loaded.keys);
         self.save(user, loaded.created_at, loaded.keys).await?;
         Ok(list)
+    }
+
+    /// Finishes a registration with the browser's answer. `slot` is the number the client
+    /// chose, 1 to 5, which replaces the key already there; `None` takes the lowest free slot.
+    /// The challenge is used up whatever the answer.
+    pub async fn finish_registration(
+        &self,
+        user: UserId,
+        slot: Option<u8>,
+        name: &str,
+        response: &[u8],
+    ) -> Result<KeyList, SecurityKeyError> {
+        let checked = self
+            .check_registration(user, slot, name, response)
+            .await?;
+        self.store_registration(user, checked).await
     }
 
     /// Removes the key in `slot`; `NotFound` when the slot is empty. With the last key gone the

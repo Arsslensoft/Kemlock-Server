@@ -3,9 +3,17 @@
 
 use crate::error::AppError;
 use crate::platform::Platform;
-use crate::ports::{SecretSeal, Totp, TwoFactorMethod, TwoFactorRepo};
+use crate::ports::{SecretSeal, Totp, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use crate::sealed::{PURPOSE_TOTP, open_bound, seal_bound};
 use kemlock_domain::UserId;
+
+/// A TOTP enrolment whose code checked out, ready to be turned on by [`ConfirmTotp::enable`].
+#[derive(Debug)]
+pub struct CheckedTotp {
+    from: Vec<u8>,
+    enrolment: TwoFactor,
+    needs_write: bool,
+}
 
 #[derive(Debug)]
 pub struct ConfirmTotp<F, S, O, E> {
@@ -16,7 +24,10 @@ pub struct ConfirmTotp<F, S, O, E> {
 }
 
 impl<F: TwoFactorRepo, S: SecretSeal, O: Totp, E: Platform> ConfirmTotp<F, S, O, E> {
-    pub async fn execute(&self, user: UserId, code: &str) -> Result<(), AppError> {
+    /// Checks the code against the enrolled secret without turning the method on yet. A caller
+    /// that spends a fresh proof between the check and the change calls this, then the proof, then
+    /// [`ConfirmTotp::enable`], so a wrong code leaves the proof usable on retry.
+    pub async fn check(&self, user: UserId, code: &str) -> Result<CheckedTotp, AppError> {
         let mut enrolment = self
             .two_factor
             .list(user)
@@ -29,21 +40,37 @@ impl<F: TwoFactorRepo, S: SecretSeal, O: Totp, E: Platform> ConfirmTotp<F, S, O,
         if !self.totp.verify(&opened.value, code.trim(), self.env.now()) {
             return Err(AppError::Unauthorized);
         }
-        if !enrolment.enabled || opened.legacy {
-            // Turned on, and sealed to the account if it was stored the old way, while the row
-            // still holds the secret the code was checked against: an enrolment removed or
-            // replaced since is not undone.
-            let from = enrolment.sealed_secret.clone();
-            if opened.legacy {
-                enrolment.sealed_secret = seal_bound(&self.seal, PURPOSE_TOTP, user, &opened.value);
-            }
-            enrolment.enabled = true;
-            if !self.two_factor.replace_if_sealed(&from, &enrolment).await? {
-                return Err(AppError::Invalid(
-                    "the authenticator app changed meanwhile: set it up again",
-                ));
-            }
+        let from = enrolment.sealed_secret.clone();
+        let needs_write = !enrolment.enabled || opened.legacy;
+        if opened.legacy {
+            enrolment.sealed_secret = seal_bound(&self.seal, PURPOSE_TOTP, user, &opened.value);
+        }
+        enrolment.enabled = true;
+        Ok(CheckedTotp {
+            from,
+            enrolment,
+            needs_write,
+        })
+    }
+
+    /// Enables an enrolment that [`ConfirmTotp::check`] already accepted, while the row still
+    /// holds the secret the code was checked against.
+    pub async fn enable(&self, checked: CheckedTotp) -> Result<(), AppError> {
+        if checked.needs_write
+            && !self
+                .two_factor
+                .replace_if_sealed(&checked.from, &checked.enrolment)
+                .await?
+        {
+            return Err(AppError::Invalid(
+                "the authenticator app changed meanwhile: set it up again",
+            ));
         }
         Ok(())
+    }
+
+    pub async fn execute(&self, user: UserId, code: &str) -> Result<(), AppError> {
+        let checked = self.check(user, code).await?;
+        self.enable(checked).await
     }
 }
