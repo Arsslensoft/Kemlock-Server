@@ -2192,7 +2192,7 @@ fn vector_chain(name: &str) -> ([u8; 16], Vec<chain::WireIn>) {
 
 fn verdict_json(session: &mut Session, space: &[u8; 16], records: &[chain::WireIn]) -> Value {
     let verdict = session
-        .verify_space_chain(space, records, None)
+        .verify_space_chain_known(space, records, None, false)
         .expect("a verdict");
     serde_json::to_value(&verdict).expect("json")
 }
@@ -2313,7 +2313,7 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let (mut again, _) = open_account([0xD5; 16]);
     let known: chain::AnchorIn = serde_json::from_value(anchor.clone()).expect("anchor");
     let verdict = again
-        .verify_space_chain(&space, &records, Some(&known))
+        .verify_space_chain_known(&space, &records, Some(&known), false)
         .expect("verdict");
     let view = serde_json::to_value(&verdict).expect("json");
     assert_eq!(view["ok"], true);
@@ -2325,7 +2325,7 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let forked: chain::AnchorIn = serde_json::from_value(forked).expect("anchor");
     let (mut third, _) = open_account([0xD6; 16]);
     let verdict = third
-        .verify_space_chain(&space, &records, Some(&forked))
+        .verify_space_chain_known(&space, &records, Some(&forked), false)
         .expect("verdict");
     let view = serde_json::to_value(&verdict).expect("json");
     assert_eq!(view["ok"], false);
@@ -2338,7 +2338,7 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let (mut fourth, _) = open_account([0xD7; 16]);
     assert_eq!(
         fourth
-            .verify_space_chain(&space, &records, Some(&junk))
+            .verify_space_chain_known(&space, &records, Some(&junk), false)
             .map(|_| ()),
         Err(Error::Invalid)
     );

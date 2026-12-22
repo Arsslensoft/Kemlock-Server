@@ -6,7 +6,7 @@
 //! told about a space (and what the worker then does with keys) can't be anything but what the
 //! chain gave.
 //!
-//! - [`Session::verify_space_chain`] verifies the records the server served against the anchor the
+//! - `Session::verify_space_chain_known` verifies the records the server served against the anchor the
 //!   page kept (and against the head this unlock already verified, so a server can't roll the
 //!   chain back within a session), keeps the state, and returns a view of it for the page.
 //! - First contact: a chain that verifies is only consistent. Until the person compared the
@@ -641,17 +641,9 @@ impl Session {
     /// A refusal is a [`Verdict::Refused`] with the spec's reason and the `seq`, not an error: the
     /// page shows the space as "can't be checked". Anything the page sent that isn't well formed
     /// is an error. An empty chain is a space with no chain, unless the anchor says there was one.
-    pub(crate) fn verify_space_chain(
-        &mut self,
-        space: &Id,
-        wire: &[WireIn],
-        anchor: Option<&AnchorIn>,
-    ) -> Result<Verdict, Error> {
-        self.verify_space_chain_known(space, wire, anchor, false)
-    }
-
-    /// As [`Session::verify_space_chain`], with `known_chained` stating whether this account
-    /// already knows `space` to have a chain (from local or synced vault state): serving an empty
+    ///
+    /// `known_chained` states whether this account already knows `space` to have a chain (from local
+    /// or synced vault state): serving an empty
     /// chain for such a space is refused as `"rolled back"` and closes the space to unchained key
     /// operations.
     pub(crate) fn verify_space_chain_known(
