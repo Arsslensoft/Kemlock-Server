@@ -961,6 +961,9 @@ pub struct AccessClaims {
     /// When the sign-in this session began (the RFC 9068 `auth_time`): a refresh carries it
     /// forward, so it is the age of the last real sign-in, not of this token.
     pub auth_time: OffsetDateTime,
+    /// The refresh-token family of the session (`fam`), which tells a device's sessions apart.
+    /// `None` in a token issued before tokens carried it.
+    pub family: Option<Uuid>,
     pub issued_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
 }

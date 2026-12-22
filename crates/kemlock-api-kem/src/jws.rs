@@ -1,7 +1,8 @@
 //! Access tokens: compact JWS signed with Ed25519 (`alg: EdDSA`).
 //!
-//! The claims are `sub` (account), `did` (device), `sid` (security stamp), `adm`, `iat`, `exp` and
-//! `cnf.jkt`, the thumbprint of the device's DPoP key (RFC 9449 section 6). Tokens are checked
+//! The claims are `sub` (account), `did` (device), `sid` (security stamp), `adm`, `atm` (time of
+//! the sign-in), `fam` (the session's refresh-token family), `iat`, `exp` and `cnf.jkt`, the
+//! thumbprint of the device's DPoP key (RFC 9449 section 6). Tokens are checked
 //! for signature and expiry here; whether `cnf.jkt` is the proof's key and whether the stamp is
 //! still the account's is `kemlock_app::Authenticate`'s job.
 
@@ -69,7 +70,7 @@ fn claim_time(claims: &Value, name: &str) -> Result<OffsetDateTime, CryptoError>
 
 impl TokenSigner for JwsTokenSigner {
     fn sign(&self, claims: &AccessClaims) -> String {
-        let payload = json!({
+        let mut payload = json!({
             "sub": claims.user.to_string(),
             "did": claims.device.to_string(),
             "sid": claims.security_stamp.to_string(),
@@ -79,6 +80,9 @@ impl TokenSigner for JwsTokenSigner {
             "exp": claims.expires_at.unix_timestamp(),
             "cnf": { "jkt": claims.jkt },
         });
+        if let Some(family) = claims.family {
+            payload["fam"] = json!(family.to_string());
+        }
         let signing_input = format!(
             "{}.{}",
             b64url::encode(HEADER.as_bytes()),
@@ -119,6 +123,11 @@ impl TokenSigner for JwsTokenSigner {
             .and_then(Value::as_str)
             .ok_or(CryptoError::Invalid)?
             .to_owned();
+        // A token issued before tokens named their session has no `fam`.
+        let family = match claims.get("fam") {
+            Some(_) => Some(claim_uuid(&claims, "fam")?),
+            None => None,
+        };
         Ok(AccessClaims {
             user: UserId(claim_uuid(&claims, "sub")?),
             device: DeviceId(claim_uuid(&claims, "did")?),
@@ -129,6 +138,7 @@ impl TokenSigner for JwsTokenSigner {
                 .and_then(Value::as_bool)
                 .ok_or(CryptoError::Invalid)?,
             auth_time,
+            family,
             issued_at,
             expires_at,
         })
@@ -152,6 +162,7 @@ mod tests {
             security_stamp: Uuid::from_u128(5),
             admin: true,
             auth_time: now - Duration::minutes(40),
+            family: Some(Uuid::from_u128(9)),
             issued_at: now,
             expires_at: now + Duration::minutes(10),
         }
@@ -166,6 +177,16 @@ mod tests {
         let c = claims(now());
         let token = signer().sign(&c);
         assert_eq!(token.split('.').count(), 3);
+        assert_eq!(signer().verify(&token, now()), Ok(c));
+    }
+
+    #[test]
+    fn a_token_that_names_no_session_still_verifies() {
+        let c = AccessClaims {
+            family: None,
+            ..claims(now())
+        };
+        let token = signer().sign(&c);
         assert_eq!(signer().verify(&token, now()), Ok(c));
     }
 

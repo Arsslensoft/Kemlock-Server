@@ -242,6 +242,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         now: OffsetDateTime,
     ) -> Result<TokenPair, AppError> {
         let admin = is_effective_admin(user, &self.two_factor).await?;
+        let family = continuing_family.unwrap_or_else(|| random_uuid(&self.env));
         let claims = AccessClaims {
             user: user.id,
             device: device.id,
@@ -249,6 +250,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             security_stamp: user.security_stamp,
             admin,
             auth_time: signed_in_at,
+            family: Some(family),
             issued_at: now,
             expires_at: now + self.config.access_ttl,
         };
@@ -259,7 +261,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             .tokens
             .insert(&RefreshToken {
                 hash: self.env.sha256(&raw),
-                family: continuing_family.unwrap_or_else(|| random_uuid(&self.env)),
+                family,
                 user: user.id,
                 device: device.id,
                 security_stamp: user.security_stamp,

@@ -563,7 +563,7 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
         };
         if others {
             api.end_session()
-                .execute_others(&authed.actor, authed.auth_time)
+                .execute_others(&authed.actor, authed.family, authed.auth_time)
                 .await?;
         } else {
             api.end_session().execute(&authed.actor).await?;

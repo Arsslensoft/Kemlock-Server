@@ -318,6 +318,8 @@ pub struct Authed {
     /// When the sign-in the session began with happened, in Unix seconds. A refresh keeps it, so
     /// it is the age of the last real sign-in, not of the token.
     pub auth_time: i64,
+    /// The refresh-token family of the session, when the access token names it.
+    pub family: Option<Uuid>,
     /// The security stamp the access token carries, for the same connections to check.
     pub security_stamp: Uuid,
 }
@@ -422,6 +424,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> FromRequestParts<Api
             ip: peer_and_header(parts, api),
             expires_at: claims.expires_at.unix_timestamp(),
             auth_time: claims.auth_time.unix_timestamp(),
+            family: claims.family,
             security_stamp: claims.security_stamp,
         })
     }
