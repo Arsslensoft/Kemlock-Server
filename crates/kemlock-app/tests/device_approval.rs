@@ -7,7 +7,7 @@ use fakes::*;
 use kemlock_app::devices::{
     Answer, ApprovalRepo, ApprovalRequestInput, NOTICES_PER_HOUR, Poll, phrase_for,
 };
-use kemlock_app::ports::Clock;
+use kemlock_app::ports::{Clock, TokenSigner};
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn};
 use kemlock_domain::unlock::{
     ApprovalState, HARD_HOURLY_REQUEST_LIMIT, HOURLY_REQUEST_LIMIT, KX1_PUBLIC_KEY_LEN,
@@ -15,7 +15,7 @@ use kemlock_domain::unlock::{
 };
 use kemlock_domain::{DeviceId, DeviceKind, UserId};
 use std::net::{IpAddr, Ipv4Addr};
-use time::Duration;
+use time::{Duration, OffsetDateTime};
 
 const EMAIL: &str = "sam@example.org";
 const NEW_JKT: &str = "new-device-jkt";
@@ -282,7 +282,7 @@ async fn past_the_hard_limit_nothing_is_stored_but_the_owners_own_address_still_
         .expect("accepted");
     let mut stored = world.store.auth_request(mine.id).expect("stored");
     stored
-        .approve(sealed_box(), world.env.now())
+        .approve(sealed_box(), world.env.now(), world.env.now())
         .expect("pending");
     assert!(
         ApprovalRepo::save_request(&world.store, &stored, ApprovalState::Pending)
@@ -398,7 +398,7 @@ async fn expired_and_answered_requests_are_not_listed() {
         .await
         .expect("accepted");
     answer_approval(&world)
-        .execute(&open, answered.id, Answer::Deny)
+        .execute(&open, world.env.now(), answered.id, Answer::Deny)
         .await
         .expect("denies");
 
@@ -429,6 +429,7 @@ async fn approving_relays_the_sealed_key_to_the_new_device() {
     answer_approval(&world)
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: sealed_box(),
@@ -461,7 +462,7 @@ async fn a_denial_sends_no_key() {
         .expect("accepted");
 
     answer_approval(&world)
-        .execute(&open, requested.id, Answer::Deny)
+        .execute(&open, world.env.now(), requested.id, Answer::Deny)
         .await
         .expect("denies");
 
@@ -487,12 +488,13 @@ async fn a_request_takes_one_answer() {
     let answer = answer_approval(&world);
 
     answer
-        .execute(&open, requested.id, Answer::Deny)
+        .execute(&open, world.env.now(), requested.id, Answer::Deny)
         .await
         .expect("denies");
     let again = answer
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: sealed_box(),
@@ -521,7 +523,7 @@ async fn only_the_accounts_own_devices_can_answer() {
     let stranger = make_user(&world, "kim@example.org").await;
 
     let result = answer_approval(&world)
-        .execute(&actor(stranger), requested.id, Answer::Deny)
+        .execute(&actor(stranger), world.env.now(), requested.id, Answer::Deny)
         .await;
     assert_eq!(result, Err(AppError::NotFound));
     assert_eq!(
@@ -547,6 +549,7 @@ async fn a_box_of_the_wrong_size_or_an_expired_request_is_refused() {
     let too_short = answer
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: vec![1; 40],
@@ -559,6 +562,7 @@ async fn a_box_of_the_wrong_size_or_an_expired_request_is_refused() {
     let late = answer
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: sealed_box(),
@@ -586,6 +590,7 @@ async fn only_the_requesting_key_can_read_the_answer() {
     answer_approval(&world)
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: sealed_box(),
@@ -615,6 +620,7 @@ async fn an_approval_not_used_in_time_expires() {
     answer_approval(&world)
         .execute(
             &open,
+            world.env.now(),
             requested.id,
             Answer::Approve {
                 sealed_key: sealed_box(),
@@ -670,4 +676,156 @@ async fn the_device_id_the_client_names_is_kept() {
             .device,
         chosen
     );
+}
+
+#[tokio::test]
+async fn an_approved_device_inherits_its_approvers_auth_time() {
+    let (world, _, open) = account().await;
+    let approver_auth_time = world.env.now();
+    let notices = FakeNotices::default();
+
+    // The approving session is ten minutes old when it approves the new device.
+    world.env.clock.advance(Duration::minutes(10));
+    let requested = request_approval(&world, &notices)
+        .execute(input(EMAIL, public_key(7)))
+        .await
+        .expect("accepted");
+    answer_approval(&world)
+        .execute(
+            &open,
+            approver_auth_time,
+            requested.id,
+            Answer::Approve {
+                sealed_key: sealed_box(),
+            },
+        )
+        .await
+        .expect("approves");
+    assert_eq!(
+        world
+            .store
+            .auth_request(requested.id)
+            .expect("stored")
+            .approver_auth_time,
+        Some(approver_auth_time)
+    );
+
+    let sign_in = device_sign_in(&world);
+    let challenge = sign_in
+        .challenge(requested.id, NEW_JKT)
+        .await
+        .expect("challenge");
+    let tokens = sign_in.verify(&challenge, NEW_JKT).await.expect("signs in");
+
+    let claims = world
+        .signer
+        .verify(&tokens.access_token, world.env.now())
+        .expect("valid token");
+    assert_eq!(
+        claims.auth_time, approver_auth_time,
+        "the new device must inherit the approver's auth_time, not mint a fresh one"
+    );
+
+    // Refreshing the approved device's session keeps the inherited auth_time.
+    world.env.clock.advance(Duration::minutes(2));
+    let refreshed = world
+        .refresh()
+        .execute(&tokens.refresh_token, NEW_JKT)
+        .await
+        .expect("refreshes");
+    let refreshed_claims = world
+        .signer
+        .verify(&refreshed.access_token, world.env.now())
+        .expect("valid refreshed token");
+    assert_eq!(refreshed_claims.auth_time, approver_auth_time);
+}
+
+#[tokio::test]
+async fn a_fresh_approvers_auth_time_carries_into_the_approved_device() {
+    let (world, _, open) = account().await;
+    let approver_auth_time = world.env.now();
+    let notices = FakeNotices::default();
+
+    let requested = request_approval(&world, &notices)
+        .execute(input(EMAIL, public_key(7)))
+        .await
+        .expect("accepted");
+    answer_approval(&world)
+        .execute(
+            &open,
+            approver_auth_time,
+            requested.id,
+            Answer::Approve {
+                sealed_key: sealed_box(),
+            },
+        )
+        .await
+        .expect("approves");
+
+    let sign_in = device_sign_in(&world);
+    let challenge = sign_in
+        .challenge(requested.id, NEW_JKT)
+        .await
+        .expect("challenge");
+    let tokens = sign_in.verify(&challenge, NEW_JKT).await.expect("signs in");
+
+    let claims = world
+        .signer
+        .verify(&tokens.access_token, world.env.now())
+        .expect("valid token");
+    assert_eq!(claims.auth_time, approver_auth_time);
+}
+
+#[tokio::test]
+async fn a_pre_migration_approval_without_approver_auth_time_is_never_fresh() {
+    let (world, _, open) = account().await;
+    let notices = FakeNotices::default();
+
+    let requested = request_approval(&world, &notices)
+        .execute(input(EMAIL, public_key(7)))
+        .await
+        .expect("accepted");
+    answer_approval(&world)
+        .execute(
+            &open,
+            world.env.now(),
+            requested.id,
+            Answer::Approve {
+                sealed_key: sealed_box(),
+            },
+        )
+        .await
+        .expect("approves");
+
+    // Simulate a row written before `approver_auth_time` existed (column is NULL).
+    let mut stored = world.store.auth_request(requested.id).expect("stored");
+    stored.approver_auth_time = None;
+    world.store.put_auth_request(stored);
+
+    let sign_in = device_sign_in(&world);
+    let challenge = sign_in
+        .challenge(requested.id, NEW_JKT)
+        .await
+        .expect("challenge");
+    let tokens = sign_in.verify(&challenge, NEW_JKT).await.expect("signs in");
+
+    let claims = world
+        .signer
+        .verify(&tokens.access_token, world.env.now())
+        .expect("valid token");
+    assert_eq!(claims.auth_time, OffsetDateTime::UNIX_EPOCH);
+    assert_eq!(claims.auth_time.unix_timestamp(), 0);
+
+    // Refreshing preserves the epoch-0 auth_time too.
+    world.env.clock.advance(Duration::minutes(2));
+    let refreshed = world
+        .refresh()
+        .execute(&tokens.refresh_token, NEW_JKT)
+        .await
+        .expect("refreshes");
+    let refreshed_claims = world
+        .signer
+        .verify(&refreshed.access_token, world.env.now())
+        .expect("valid refreshed token");
+    assert_eq!(refreshed_claims.auth_time, OffsetDateTime::UNIX_EPOCH);
 }

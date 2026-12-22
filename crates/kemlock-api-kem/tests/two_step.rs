@@ -9,15 +9,22 @@ mod passkey_fakes;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{App, Client, Reply, Req, Session, register_and_sign_in, sign_in_reply, test_device};
+use common::{
+    App, Client, Reply, Req, Session, b64, register_and_sign_in, sign_in_reply, test_device, unb64,
+};
 use kemlock_api_kem::testing::DpopSigner;
-use kemlock_api_kem::{TwoStepApiDoc, TwoStepRuntime, two_step_router};
+use kemlock_api_kem::{
+    PasskeyRuntime, TwoStepApiDoc, TwoStepRuntime, passkeys_router, two_step_router,
+};
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_app::two_step::{
     MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, RecoveryCodeRepo, TwoStepSettings,
 };
 use kemlock_domain::UserId;
+use kemlock_domain::unlock::ApprovalId;
+use kemlock_identity::WebAuthnRp;
+use kemlock_identity::authenticator::SoftwareAuthenticator;
 use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -1382,4 +1389,216 @@ async fn the_recovery_code_is_the_way_in_when_only_a_leftover_row_is_on() {
     assert_eq!(again.status, StatusCode::UNAUTHORIZED);
     let plain = sign_in_reply(&rig.device(), EMAIL, test_device()).await;
     assert_eq!(plain.json()["status"], "signed_in", "{:?}", plain.json());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Approved devices inherit the approver's auth_time (no fresher than the session that approved).
+
+fn rig_with_passkeys() -> Rig {
+    let mailbox = Mailbox::default();
+    let app = App::mailing(true, Arc::new(mailbox.clone()));
+    let runtime = TwoStepRuntime {
+        challenges: FakePasskeys::default(),
+        notices: Notices::with_outbox(Arc::new(mailbox.clone())),
+        settings: TwoStepSettings {
+            email_enabled: true,
+            ..TwoStepSettings::default()
+        },
+    };
+    let webauthn = WebAuthnRp::new(common::DOMAIN).expect("a relying party");
+    let passkeys = PasskeyRuntime::new(
+        FakePasskeys::default(),
+        Arc::new(webauthn),
+        app.store.clone(),
+    );
+    let router = app
+        .router
+        .clone()
+        .merge(two_step_router(app.api.clone(), runtime))
+        .merge(passkeys_router(app.api.clone(), passkeys));
+    Rig {
+        app,
+        router,
+        mailbox,
+        calls: AtomicUsize::new(0),
+    }
+}
+
+fn make_unprovable(rig: &Rig, session: &Session) {
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    let mut account = rig.app.store.user(user).expect("the account");
+    account.opaque_record = None;
+    account.wrapped_root_key = Vec::new();
+    rig.app.store.put_user(account);
+}
+
+fn token_auth_time(access_token: &str) -> i64 {
+    let payload = access_token.split('.').nth(1).expect("a JWT payload");
+    let claims: Value = serde_json::from_slice(&unb64(payload)).expect("JSON claims");
+    claims["atm"].as_i64().expect("atm claim")
+}
+
+async fn approve_new_device(
+    rig: &Rig,
+    open: &Client,
+    open_session: &Session,
+    clear_approver_auth_time: bool,
+) -> (Client, Session) {
+    let new_device = rig.device();
+    let asked = rig
+        .call(
+            &new_device,
+            "/kem/v1/auth/device/request",
+            json!({
+                "email": EMAIL,
+                "publicKey": b64(&[9u8; 1600]),
+                "device": {"name": "Firefox on Linux", "kind": "kemlock-web"},
+            }),
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::CREATED, "{:?}", asked.json());
+    let id = asked.json()["requestId"]
+        .as_str()
+        .expect("requestId")
+        .to_owned();
+
+    let approved = rig
+        .authed(
+            open,
+            "POST",
+            &format!("/kem/v1/devices/approvals/{id}"),
+            &open_session.access_token,
+            Some(json!({
+                "decision": "approve",
+                "sealedKey": b64(&[0x5b_u8; 1 + 1600 + 12 + 64 + 16]),
+            })),
+        )
+        .await;
+    assert_eq!(
+        approved.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        approved.json()
+    );
+
+    if clear_approver_auth_time {
+        let approval_id: ApprovalId = id.parse().expect("a UUID");
+        let mut stored = rig
+            .app
+            .store
+            .auth_request(approval_id)
+            .expect("the request is stored");
+        stored.approver_auth_time = None;
+        rig.app.store.put_auth_request(stored);
+    }
+
+    let challenge = rig
+        .call(
+            &new_device,
+            "/kem/v1/auth/device/challenge",
+            json!({"requestId": id}),
+        )
+        .await;
+    assert_eq!(challenge.status, StatusCode::OK, "{:?}", challenge.json());
+    let verified = rig
+        .call(
+            &new_device,
+            "/kem/v1/auth/device/verify",
+            json!({"challenge": challenge.json()["challenge"]}),
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK, "{:?}", verified.json());
+    (new_device, Session::from_tokens(&verified.json()))
+}
+
+async fn try_proofless_first_passkey(rig: &Rig, client: &Client, session: &Session) -> Reply {
+    let started = rig
+        .authed(
+            client,
+            "POST",
+            "/kem/v1/account/passkeys/options",
+            &session.access_token,
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = started.json()["options"].clone();
+    let mut auth = SoftwareAuthenticator::new("kemlock.test", common::DOMAIN);
+    let credential = auth.create(&options);
+    rig.authed(
+        client,
+        "POST",
+        "/kem/v1/account/passkeys",
+        &session.access_token,
+        Some(json!({"name": "Laptop", "credential": credential})),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_stale_approver_cannot_let_an_approved_device_add_a_first_passkey() {
+    let rig = rig_with_passkeys();
+    let (open, open_session) = rig.plain().await;
+    make_unprovable(&rig, &open_session);
+    let approver_atm = token_auth_time(&open_session.access_token);
+
+    // Ten minutes pass: refresh keeps the session alive, but its auth_time is ten minutes old.
+    rig.app.clock.advance(time::Duration::minutes(10));
+    let refreshed = rig
+        .call(
+            &open,
+            "/kem/v1/auth/token",
+            json!({"grantType": "refresh_token", "refreshToken": open_session.refresh_token}),
+        )
+        .await;
+    assert_eq!(refreshed.status, StatusCode::OK, "{:?}", refreshed.json());
+    let open_session = Session::from_tokens(&refreshed.json());
+    assert_eq!(token_auth_time(&open_session.access_token), approver_atm);
+
+    // The stale session approves a new device; the new device inherits the stale auth_time.
+    let (approved_device, approved_session) =
+        approve_new_device(&rig, &open, &open_session, false).await;
+    assert_eq!(
+        token_auth_time(&approved_session.access_token),
+        approver_atm
+    );
+
+    // Adding the first passkey without a proof is refused with `sign-in-again`.
+    let reply = try_proofless_first_passkey(&rig, &approved_device, &approved_session).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+    assert_eq!(reply.problem(), "sign-in-again", "{:?}", reply.json());
+}
+
+#[tokio::test]
+async fn a_pre_migration_approval_cannot_add_a_first_passkey_without_proof() {
+    let rig = rig_with_passkeys();
+    let (open, open_session) = rig.plain().await;
+    make_unprovable(&rig, &open_session);
+
+    // Pre-migration approval row with NULL `approver_auth_time` gets auth_time = 0 (never fresh).
+    let (approved_device, approved_session) =
+        approve_new_device(&rig, &open, &open_session, true).await;
+    assert_eq!(token_auth_time(&approved_session.access_token), 0);
+
+    let reply = try_proofless_first_passkey(&rig, &approved_device, &approved_session).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+    assert_eq!(reply.problem(), "sign-in-again", "{:?}", reply.json());
+}
+
+#[tokio::test]
+async fn a_fresh_approver_lets_an_approved_device_add_a_first_passkey() {
+    let rig = rig_with_passkeys();
+    let (open, open_session) = rig.plain().await;
+    make_unprovable(&rig, &open_session);
+    let approver_atm = token_auth_time(&open_session.access_token);
+
+    let (approved_device, approved_session) =
+        approve_new_device(&rig, &open, &open_session, false).await;
+    assert_eq!(
+        token_auth_time(&approved_session.access_token),
+        approver_atm
+    );
+
+    let reply = try_proofless_first_passkey(&rig, &approved_device, &approved_session).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
 }

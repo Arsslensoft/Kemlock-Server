@@ -488,8 +488,10 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
             }
             _ => return Err(Problem::bad_request("decision must be approve or deny")),
         };
+        let approver_auth_time = OffsetDateTime::from_unix_timestamp(authed.auth_time)
+            .unwrap_or(OffsetDateTime::UNIX_EPOCH);
         api.answer_approval()
-            .execute(&authed.actor, id, answer)
+            .execute(&authed.actor, approver_auth_time, id, answer)
             .await?;
         Ok(StatusCode::NO_CONTENT)
     }

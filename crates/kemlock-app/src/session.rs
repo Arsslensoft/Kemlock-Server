@@ -197,7 +197,9 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
     }
 
     /// Issues an access token and a new refresh token for `device`. `continuing` carries a
-    /// rotation on, keeping the time of its sign-in; `None` starts a new family (a sign-in, now).
+    /// rotation on, keeping the time of its sign-in; `None` starts a new family for an interactive
+    /// sign-in (password, passkey, SSO) at `now`. Non-interactive ways in (device approval,
+    /// device-key sign-in) must use [`Sessions::issue_at`] so they never mint a fresh `auth_time`.
     pub async fn issue(
         &self,
         user: &User,
@@ -206,7 +208,39 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         continuing: Option<Continued>,
     ) -> Result<TokenPair, AppError> {
         let now = self.env.now();
-        let signed_in_at = continuing.map_or(now, |c| c.signed_in_at);
+        let (family, signed_in_at) = match continuing {
+            Some(c) => (Some(c.family), c.signed_in_at),
+            None => (None, now),
+        };
+        self.issue_with(user, device, jkt, family, signed_in_at, now)
+            .await
+    }
+
+    /// Issues an access token and a new refresh token in a new family, carrying `signed_in_at` as
+    /// `auth_time` (and as the refresh token's `created_at` so future refreshes keep it). Use this
+    /// for non-interactive sign-ins that must not look fresher than the authentication they derive
+    /// from.
+    pub async fn issue_at(
+        &self,
+        user: &User,
+        device: &Device,
+        jkt: &str,
+        signed_in_at: OffsetDateTime,
+    ) -> Result<TokenPair, AppError> {
+        let now = self.env.now();
+        self.issue_with(user, device, jkt, None, signed_in_at, now)
+            .await
+    }
+
+    async fn issue_with(
+        &self,
+        user: &User,
+        device: &Device,
+        jkt: &str,
+        continuing_family: Option<Uuid>,
+        signed_in_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<TokenPair, AppError> {
         let admin = is_effective_admin(user, &self.two_factor).await?;
         let claims = AccessClaims {
             user: user.id,
@@ -225,7 +259,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             .tokens
             .insert(&RefreshToken {
                 hash: self.env.sha256(&raw),
-                family: continuing.map_or_else(|| random_uuid(&self.env), |c| c.family),
+                family: continuing_family.unwrap_or_else(|| random_uuid(&self.env)),
                 user: user.id,
                 device: device.id,
                 security_stamp: user.security_stamp,
@@ -238,7 +272,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             Ok(()) => {}
             // The family was revoked while this rotation ran: the same token was used twice, and
             // the other use was caught. This rotation was the racing half; its session is over.
-            Err(StoreError::NotFound) if continuing.is_some() => {
+            Err(StoreError::NotFound) if continuing_family.is_some() => {
                 return Err(AppError::SessionEnded("refresh-token-reuse"));
             }
             Err(e) => return Err(e.into()),

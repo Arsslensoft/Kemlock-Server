@@ -21,6 +21,7 @@ use crate::privacy::ensure_not_pending;
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
 use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// `SecretSeal` purpose of the device sign-in challenge.
@@ -151,7 +152,16 @@ where
                 jkt,
             )
             .await?;
-        let tokens = self.sessions.issue(&user, &device, jkt, None).await?;
+        // An approved device is never fresher than the session that approved it. Rows written
+        // before `approver_auth_time` existed hold `None`, which falls back to epoch 0 (never
+        // fresh).
+        let signed_in_at = request
+            .approver_auth_time
+            .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        let tokens = self
+            .sessions
+            .issue_at(&user, &device, jkt, signed_in_at)
+            .await?;
         self.sessions
             .record("auth.device_approval", user.id, Some(device.id))
             .await;

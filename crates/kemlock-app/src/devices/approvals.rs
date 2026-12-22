@@ -290,10 +290,13 @@ pub struct AnswerApproval<A, E, V> {
 
 impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
     /// Only a device of the account the request names can answer, and only once, before the
-    /// request expires. A request of another account is `NotFound`.
+    /// request expires. A request of another account is `NotFound`. `approver_auth_time` is when
+    /// the answering session originally signed in; on approval it is stored on the request so the
+    /// new device is no fresher than its approver.
     pub async fn execute(
         &self,
         actor: &Actor,
+        approver_auth_time: OffsetDateTime,
         id: ApprovalId,
         answer: Answer,
     ) -> Result<(), AppError> {
@@ -310,7 +313,9 @@ impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
                 if !sealed_key_len_ok(sealed_key.len()) {
                     return Err(AppError::Invalid("the sealed key has the wrong shape"));
                 }
-                request.approve(sealed_key, now).map_err(answer_error)?;
+                request
+                    .approve(sealed_key, approver_auth_time, now)
+                    .map_err(answer_error)?;
                 "device.approval_approved"
             }
             Answer::Deny => {

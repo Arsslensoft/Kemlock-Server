@@ -99,12 +99,11 @@ async fn approvals(store: &SqlStore) {
     );
 
     // Answering is a compare-and-set: the first answer wins, and keeps the approver's auth_time.
+    let approver_signed_in = T0 - Duration::minutes(10);
     let mut approved = first.clone();
     approved
-        .approve(vec![1, 2, 3], T0 + Duration::minutes(1))
+        .approve(vec![1, 2, 3], approver_signed_in, T0 + Duration::minutes(1))
         .expect("pending");
-    let approver_signed_in = T0 - Duration::minutes(10);
-    approved.approver_auth_time = Some(approver_signed_in);
     assert!(
         ApprovalRepo::save_request(store, &approved, ApprovalState::Pending)
             .await

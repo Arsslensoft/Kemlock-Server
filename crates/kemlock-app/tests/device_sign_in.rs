@@ -5,7 +5,7 @@ mod fakes;
 use fakes::unlock::*;
 use fakes::*;
 use kemlock_app::devices::{Answer, ApprovalRequestInput, Poll, Requested};
-use kemlock_app::ports::UserRepo;
+use kemlock_app::ports::{Clock, UserRepo};
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn, TokenPair};
 use kemlock_domain::unlock::{ApprovalState, KX1_PUBLIC_KEY_LEN, SEALED_BOX_OVERHEAD};
 use kemlock_domain::{DeviceKind, UserId};
@@ -66,6 +66,7 @@ impl Scene {
         answer_approval(&self.world)
             .execute(
                 &self.open,
+                self.world.env.now(),
                 requested.id,
                 Answer::Approve {
                     sealed_key: vec![0x5b; SEALED_BOX_OVERHEAD + 64],
@@ -187,7 +188,7 @@ async fn no_challenge_before_approval_or_after_a_denial() {
     );
 
     answer_approval(&s.world)
-        .execute(&s.open, pending.id, Answer::Deny)
+        .execute(&s.open, s.world.env.now(), pending.id, Answer::Deny)
         .await
         .expect("denies");
     assert_eq!(

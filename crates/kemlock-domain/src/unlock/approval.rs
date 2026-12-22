@@ -116,16 +116,18 @@ impl AuthRequest {
         self.state == ApprovalState::Pending && !self.is_expired(now)
     }
 
-    /// Marks the request approved with `sealed_key`.
+    /// Marks the request approved with `sealed_key`, keeping when the approving session signed in.
     pub fn approve(
         &mut self,
         sealed_key: Vec<u8>,
+        approver_auth_time: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<(), ApprovalError> {
         self.check_answerable(now)?;
         self.state = ApprovalState::Approved;
         self.sealed_key = Some(sealed_key);
         self.answered_at = Some(now);
+        self.approver_auth_time = Some(approver_auth_time);
         Ok(())
     }
 
@@ -232,15 +234,18 @@ mod tests {
     #[test]
     fn approving_stores_the_box_once() {
         let mut r = request();
-        r.approve(vec![1, 2, 3], NOW + Duration::minutes(1))
+        let signed_in = NOW - Duration::minutes(10);
+        r.approve(vec![1, 2, 3], signed_in, NOW + Duration::minutes(1))
             .expect("pending");
         assert_eq!(r.state, ApprovalState::Approved);
         assert_eq!(r.sealed_key, Some(vec![1, 2, 3]));
+        assert_eq!(r.approver_auth_time, Some(signed_in));
         assert_eq!(
-            r.approve(vec![9], NOW + Duration::minutes(2)),
+            r.approve(vec![9], NOW, NOW + Duration::minutes(2)),
             Err(ApprovalError::AlreadyAnswered)
         );
         assert_eq!(r.sealed_key, Some(vec![1, 2, 3]));
+        assert_eq!(r.approver_auth_time, Some(signed_in));
     }
 
     #[test]
@@ -249,14 +254,18 @@ mod tests {
         r.deny(NOW).expect("pending");
         assert_eq!(r.state, ApprovalState::Denied);
         assert_eq!(r.sealed_key, None);
-        assert_eq!(r.approve(vec![1], NOW), Err(ApprovalError::AlreadyAnswered));
+        assert_eq!(r.approver_auth_time, None);
+        assert_eq!(
+            r.approve(vec![1], NOW, NOW),
+            Err(ApprovalError::AlreadyAnswered)
+        );
     }
 
     #[test]
     fn an_expired_request_takes_no_answer() {
         let mut r = request();
         assert_eq!(
-            r.approve(vec![1], NOW + REQUEST_TTL),
+            r.approve(vec![1], NOW, NOW + REQUEST_TTL),
             Err(ApprovalError::Expired)
         );
         assert_eq!(r.deny(NOW + REQUEST_TTL), Err(ApprovalError::Expired));
@@ -267,11 +276,12 @@ mod tests {
     fn only_an_approved_request_is_consumed_and_only_once() {
         let mut r = request();
         assert_eq!(r.consume(NOW), Err(ApprovalError::NotApproved));
-        r.approve(vec![1], NOW).expect("pending");
+        r.approve(vec![1], NOW, NOW).expect("pending");
         assert_eq!(r.consume(NOW + REQUEST_TTL), Err(ApprovalError::Expired));
         r.consume(NOW + Duration::minutes(1)).expect("approved");
         assert_eq!(r.state, ApprovalState::Consumed);
         assert_eq!(r.sealed_key, None, "the box is dropped once used");
+        assert_eq!(r.approver_auth_time, Some(NOW));
         assert_eq!(r.consume(NOW), Err(ApprovalError::NotApproved));
     }
 }
