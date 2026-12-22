@@ -34,4 +34,7 @@ pub use session::{
     Duplex, HELLO_TIMEOUT, SessionEnd, serve, serve_from, serve_session, serve_session_from,
     serve_session_within,
 };
-pub use state::{FAILED_HELLOS_PER_MINUTE, FedEvent, FedState};
+pub use state::{
+    FAILED_HELLOS_PER_MINUTE, FedEvent, FedState, KEY_RECORDS_PER_MINUTE,
+    KEY_RECORDS_PER_MINUTE_ALL,
+};
