@@ -1048,6 +1048,20 @@ async fn confirming_a_stale_or_pre_migration_email_change_answers_409_email_chan
     assert!(rig.repo.pending(sam.id).is_none());
 }
 
+#[tokio::test]
+async fn a_ticket_whose_epoch_rotated_answers_400_sign_in_again() {
+    let rig = rig();
+    let sam = rig.person(EMAIL).await;
+    let body = sam.password_body(false).await;
+    assert_eq!(rig.app.crypto.password.rotate_epoch(), 2);
+
+    let reply = sam
+        .call("PUT", "/kem/v1/account/password", Some(body))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.json());
+    assert_eq!(reply.problem(), "sign-in-again");
+}
+
 impl Rig {
     /// The same account on a new device, after a day has gone by and the old tokens ran out.
     async fn person_signing_in_again(&self, was: &Person) -> Person {

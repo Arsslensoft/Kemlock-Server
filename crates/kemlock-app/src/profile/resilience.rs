@@ -114,8 +114,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
     /// can be known costs the person nothing.
     pub async fn check(&self, user: UserId, ticket: &[u8], jkt: &str) -> Result<(), ProfileError> {
         let current = account(&self.users, user).await?;
-        self.refuse_unless_stale(&current).await?;
-        self.open_ticket(&current, ticket, jkt)
+        let resilience = self.refuse_unless_stale(&current).await?;
+        self.open_ticket(&current, &resilience, ticket, jkt)?;
+        Ok(())
     }
 
     pub async fn start(
@@ -127,8 +128,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         let current = account(&self.users, user).await?;
         let resilience = self.refuse_unless_stale(&current).await?;
         let active = self.auth.active_epoch();
+        let protocol = resilience.auth_protocol_version.max(1);
         let credential = current.email.as_str().as_bytes();
-        let response = if resilience.auth_protocol_version == 2 {
+        let response = if protocol == 2 {
             self.auth
                 .opaque2_registration_response_at(active, credential, request)?
         } else {
@@ -141,6 +143,8 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             address: None,
             credential: self.env.sha256(credential),
             jkt: jkt.to_owned(),
+            epoch: active,
+            protocol,
         }
         .seal(&self.seal);
         Ok((active, RegistrationStarted { response, ticket }))
@@ -164,13 +168,13 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         if wrapped_root_key.len() != WRAPPED_ROOT_KEY_LEN {
             return Err(AppError::Invalid("the wrapped root key is malformed").into());
         }
-        self.open_ticket(&before, ticket, jkt)?;
-        let opaque_record = if resilience.auth_protocol_version == 2 {
+        let ticket = self.open_ticket(&before, &resilience, ticket, jkt)?;
+        let opaque_record = if ticket.protocol == 2 {
             self.auth.opaque2_registration_record(&upload)?
         } else {
             self.auth.registration_record(&upload)?
         };
-        let active = self.auth.active_epoch();
+        let active = ticket.epoch;
         resilience.opaque_epoch = active;
         let now = self.env.now();
         let after = User {
@@ -210,13 +214,24 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         Ok(resilience)
     }
 
-    fn open_ticket(&self, account: &User, ticket: &[u8], jkt: &str) -> Result<(), ProfileError> {
+    fn open_ticket(
+        &self,
+        account: &User,
+        resilience: &kemlock_domain::UserResilience,
+        ticket: &[u8],
+        jkt: &str,
+    ) -> Result<Ticket, ProfileError> {
         let ticket = Ticket::open(&self.seal, ticket, self.env.now(), account.id, jkt)?;
         if ticket.address.is_some()
             || ticket.credential != self.env.sha256(account.email.as_str().as_bytes())
         {
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
-        Ok(())
+        if ticket.epoch != self.auth.active_epoch()
+            || ticket.protocol != resilience.auth_protocol_version.max(1)
+        {
+            return Err(ProfileError::SignInAgain);
+        }
+        Ok(ticket)
     }
 }

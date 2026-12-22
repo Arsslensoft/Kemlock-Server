@@ -79,6 +79,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         if ticket.address.as_deref() != Some(email.as_str()) {
             return Err(AppError::Invalid("the registration ticket is not valid").into());
         }
+        if ticket.epoch != self.auth.active_epoch() {
+            return Err(ProfileError::SignInAgain);
+        }
         Ok(ticket)
     }
 
@@ -122,6 +125,9 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         }
         let resilience = self.users.resilience(user).await?;
         let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
+        if ticket.protocol != checked.auth_protocol_version {
+            return Err(ProfileError::SignInAgain);
+        }
         let secret_key_version = match checked.secret_key_version {
             Some(target_ver) if target_ver < resilience.secret_key_version => {
                 return Err(
@@ -144,7 +150,7 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             // The wrap is of the root key as it is now; a rotation before the link is opened
             // replaces that key, and the change is then refused.
             key_version: account.key_version,
-            opaque_epoch: Some(self.auth.active_epoch()),
+            opaque_epoch: Some(ticket.epoch),
             auth_protocol_version: Some(checked.auth_protocol_version),
             secret_key_version: Some(secret_key_version),
             requested_at: now,

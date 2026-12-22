@@ -45,6 +45,10 @@ pub enum ProfileError {
     /// re-key.
     #[error("the account's record is under the active OPRF epoch already")]
     EpochCurrent,
+    /// The registration ticket was issued under an OPRF epoch that is no longer active or a
+    /// different authentication protocol than the one being written: start again.
+    #[error("the registration ticket no longer matches the active epoch or protocol")]
+    SignInAgain,
     #[error(transparent)]
     App(#[from] AppError),
 }

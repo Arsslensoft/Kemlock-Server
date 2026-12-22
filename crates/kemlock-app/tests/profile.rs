@@ -9,10 +9,11 @@ use fakes::unlock::sign_out_device;
 use fakes::*;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::platform::Hasher;
-use kemlock_app::ports::{Clock, DeviceRepo, PasswordAuth, UserRepo};
+use kemlock_app::ports::{Clock, DeviceRepo, PasswordAuth, SecretSeal, UserRepo};
 use kemlock_app::profile::{
     ConfirmEmailChange, Credentials, EmailChangeAsked, EmailChanges, NewCredentials, OtherDevices,
-    PasswordChanged, Profile, ProfileError, ProfileRepo, ProfileView, RekeyOpaqueEpoch,
+    PURPOSE_REGISTRATION, PasswordChanged, Profile, ProfileError, ProfileRepo, ProfileView,
+    RekeyOpaqueEpoch,
 };
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
 use kemlock_app::{Actor, AppError, OpaqueFinishInput, OpaqueStartInput, SignedIn, TokenPair};
@@ -1710,4 +1711,131 @@ async fn rekeying_drops_a_pending_email_change_and_keeps_password_working() {
         2
     );
     assert!(is_tokens(&s.signs_in(EMAIL, &PASSWORD).await));
+}
+
+#[tokio::test]
+async fn a_ticket_from_an_older_epoch_or_other_protocol_is_refused_with_sign_in_again() {
+    let s = scene().await;
+
+    // 1. Password change ticket minted under epoch 1, then epoch rotates to 2.
+    let pw_reg = s.registration(None).await;
+    assert_eq!(s.world.password.rotate_epoch(), 2);
+    assert_eq!(
+        s.credentials().check(s.user, &pw_reg.ticket, JKT).await,
+        Err(ProfileError::SignInAgain)
+    );
+    assert_eq!(
+        s.change_password(pw_reg, false).await,
+        Err(ProfileError::SignInAgain)
+    );
+
+    // 2. Email change ticket minted under epoch 2, then epoch rotates to 3.
+    let email_reg = s.registration(Some(NEW_EMAIL)).await;
+    assert_eq!(s.world.password.rotate_epoch(), 3);
+    assert_eq!(
+        s.changes()
+            .check(s.user, NEW_EMAIL, &email_reg.ticket, JKT)
+            .await,
+        Err(ProfileError::SignInAgain)
+    );
+    assert_eq!(
+        s.ask(NEW_EMAIL, email_reg).await,
+        Err(ProfileError::SignInAgain)
+    );
+
+    // 3. Rekey ticket minted under epoch 3, then epoch rotates to 4.
+    let rekey = RekeyOpaqueEpoch {
+        users: s.world.store.clone(),
+        repo: s.repo.clone(),
+        auth: s.world.password.clone(),
+        seal: s.world.seal.clone(),
+        env: s.world.env.clone(),
+        config: s.world.config,
+    };
+    let (state, req) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("reg start");
+    let (epoch, started) = rekey
+        .start(s.user, &req, JKT)
+        .await
+        .expect("rekey start at epoch 3");
+    assert_eq!(epoch, 3);
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &started.response)
+            .expect("reg finish");
+    assert_eq!(s.world.password.rotate_epoch(), 4);
+    assert_eq!(
+        rekey.check(s.user, &started.ticket, JKT).await,
+        Err(ProfileError::SignInAgain)
+    );
+    assert_eq!(
+        rekey
+            .finish(
+                s.user,
+                upload,
+                vec![0x55; WRAPPED_ROOT_KEY_LEN],
+                &started.ticket,
+                JKT,
+            )
+            .await,
+        Err(ProfileError::SignInAgain)
+    );
+
+    // 4. Protocol mismatch: ticket minted for opaque1 (1), upload submitted as opaque2 (2).
+    let active = s.world.password.active_epoch();
+    let (pk_bytes, _, _) = s
+        .world
+        .password
+        .opaque2_server_key(active)
+        .expect("opaque2 key");
+    let srv_kx1_pk = kemlock_crypto::kx1::PublicKey::from_bytes(&pk_bytes).expect("kx1 pk");
+    let (v2_state, v2_req) = kemlock_crypto::opaque2::client_registration_start(
+        &NEW_PASSWORD,
+        EMAIL.as_bytes(),
+        active,
+        &srv_kx1_pk,
+    )
+    .expect("v2 reg start");
+    let v2_started = s
+        .credentials()
+        .start_with_protocol(s.user, None, &v2_req, JKT, Some(2))
+        .await
+        .expect("start v2");
+    let (v2_upload, _) = kemlock_crypto::opaque2::client_registration_finish(
+        v2_state,
+        &NEW_PASSWORD,
+        &v2_started.response,
+    )
+    .expect("v2 reg finish");
+    let v1_ticket = s.registration(None).await.ticket;
+    let mismatched = Registration {
+        new: NewCredentials {
+            upload: v2_upload,
+            kdf: KdfParams::new_account([8u8; 16]),
+            wrapped_root_key: vec![0x44; WRAPPED_ROOT_KEY_LEN],
+            secret_key_version: None,
+            auth_protocol_version: Some(2),
+        },
+        ticket: v1_ticket,
+    };
+    assert_eq!(
+        s.change_password(mismatched, false).await,
+        Err(ProfileError::SignInAgain)
+    );
+
+    // 5. Legacy v1 ticket sealed under the old layout is treated as expired/invalid.
+    let mut v1_plain = vec![1u8];
+    v1_plain.extend_from_slice(
+        &(s.world.env.now() + Duration::minutes(5))
+            .unix_timestamp()
+            .to_be_bytes(),
+    );
+    v1_plain.extend_from_slice(s.user.as_bytes());
+    v1_plain.push(0);
+    v1_plain.extend_from_slice(&s.world.env.sha256(EMAIL.as_bytes()));
+    v1_plain.extend_from_slice(&(JKT.len() as u32).to_be_bytes());
+    v1_plain.extend_from_slice(JKT.as_bytes());
+    let legacy_ticket = s.world.seal.seal(PURPOSE_REGISTRATION, &v1_plain);
+    assert!(invalid(
+        s.credentials().check(s.user, &legacy_ticket, JKT).await
+    ));
 }

@@ -283,6 +283,7 @@ fn doc_opaque_epoch_start() {}
     request_body = OpaqueEpochFinishRequest,
     responses(
         (status = 200, description = "Account OPAQUE record and wrappedRootKey re-keyed to the active OPRF epoch; every session of the account ended and this device gets new tokens", body = OpaqueEpochFinishResponse),
+        (status = 400, description = "Invalid ticket, upload or proof, or `sign-in-again` when the ticket's epoch or protocol no longer matches", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "`opaque-epoch-current`: the record is under the active epoch already; or `account-changed`", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
