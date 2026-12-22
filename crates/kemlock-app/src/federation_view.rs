@@ -11,6 +11,7 @@
 //! A server with no federation wired answers no extension, and the routes behave as they did.
 
 use crate::ports::StoreError;
+use kemlock_domain::sends::SendId;
 use kemlock_domain::{Item, ItemId, Owner, ServerId, UserId};
 use std::future::Future;
 use std::pin::Pin;
@@ -215,6 +216,12 @@ pub trait FederationView: Send + Sync {
     /// whole limit.
     fn send_home(&self, _owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// Whether the Send is a copy taken from another server, not one made here. A replica can't
+    /// change a copy: the change would never reach the home.
+    fn is_send_copy(&self, _send: SendId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
     }
 
     /// Drops the changes of `vault` that wait for `peer`, which must be offline, on behalf of

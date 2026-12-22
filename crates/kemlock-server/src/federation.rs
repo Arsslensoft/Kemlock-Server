@@ -27,6 +27,7 @@ use kemlock_app::federation_view::{
 };
 use kemlock_app::ports::{Event, EventLog, ServerInfo, StoreError, Zeroizing};
 use kemlock_crypto::seal::ServerSeal;
+use kemlock_domain::sends::SendId;
 use kemlock_domain::{ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
 use kemlock_federation::home::Policy;
@@ -34,6 +35,7 @@ use kemlock_federation::job::PeerBlobFetcher;
 use kemlock_federation::net::Http;
 use kemlock_federation::outbox::Withholding;
 use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
+use kemlock_federation::sendsync::SendSync;
 use kemlock_federation::{
     Connector, FedAdminRepo, Federation, HealthConfig, HttpLink, MemberStore, PairingLink,
     Pairings, PeerRunner, Replica, ServerProfile, WsConnector, unix_now,
@@ -463,6 +465,12 @@ impl FederationView for View {
                 .and_then(|home| home.addresses.first().cloned());
             Ok(Some(address.unwrap_or_else(|| settings.home.to_string())))
         })
+    }
+
+    fn is_send_copy(&self, send: SendId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(
+            async move { SendSync::is_replicated_send(self.replica.store(), send).await },
+        )
     }
 
     fn waiting_changes(&self, vault: Owner) -> BoxFut<'_, Result<Vec<WaitingChanges>, StoreError>> {

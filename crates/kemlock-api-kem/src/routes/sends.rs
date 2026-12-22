@@ -673,6 +673,46 @@ where
         }
     }
 
+    /// A change to a copy of a Send, made on a replica, would look done and never reach the home:
+    /// a leaked link would stay open everywhere else. A Send made on this server is changed here,
+    /// and another account's is left to the use case, which doesn't find it.
+    async fn refuse_change_to_copy(
+        &self,
+        view: Option<kemlock_app::federation_view::SharedView>,
+        owner: UserId,
+        id: SendId,
+    ) -> Result<(), Problem> {
+        let Some(view) = view else { return Ok(()) };
+        let send = self
+            .0
+            .sends
+            .send_by_id(id)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        if !send.is_some_and(|s| s.owner == owner) {
+            return Ok(());
+        }
+        let copy = view
+            .is_send_copy(id)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        if !copy {
+            return Ok(());
+        }
+        let home = view
+            .send_home(owner)
+            .await
+            .map_err(|e| self.problem(SendsError::from(e)))?;
+        match home {
+            None => Ok(()),
+            Some(home) => Err(send_home_unavailable(
+                "This Send can only be changed on your vault's home server",
+                format!("Change or delete this Send on the home server: {home}"),
+                &home,
+            )),
+        }
+    }
+
     /// This server's own URL of a file Send's upload.
     fn upload_url(&self, id: SendId) -> String {
         format!(
@@ -818,6 +858,7 @@ where
     pub(crate) async fn handle_update(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         Path(id): Path<String>,
         body: Body,
     ) -> Result<Json<SendDto>, Problem> {
@@ -852,9 +893,13 @@ where
             )?,
             password_proof,
         };
+        let id = parse_id(&id)?;
+        sends
+            .refuse_change_to_copy(view, authed.actor.user, id)
+            .await?;
         let send = sends
             .update()
-            .execute_at(&authed.actor, parse_id(&id)?, input, request.key_version)
+            .execute_at(&authed.actor, id, input, request.key_version)
             .await
             .map_err(|e| sends.problem(e))?;
         Ok(Json(SendDto::of(&send)))
@@ -864,11 +909,16 @@ where
     pub(crate) async fn handle_delete(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         Path(id): Path<String>,
     ) -> Result<StatusCode, Problem> {
+        let id = parse_id(&id)?;
+        sends
+            .refuse_change_to_copy(view, authed.actor.user, id)
+            .await?;
         sends
             .delete()
-            .execute(&authed.actor, parse_id(&id)?)
+            .execute(&authed.actor, id)
             .await
             .map_err(|e| sends.problem(e))?;
         Ok(StatusCode::NO_CONTENT)
@@ -879,11 +929,15 @@ where
     pub(crate) async fn handle_upload(
         State(sends): State<Self>,
         SendAuthed(authed): SendAuthed,
+        MaybeView(view): MaybeView,
         Path(id): Path<String>,
         headers: HeaderMap,
         body: HttpBody,
     ) -> Result<Json<SendDto>, Problem> {
         let id = parse_id(&id)?;
+        sends
+            .refuse_change_to_copy(view, authed.actor.user, id)
+            .await?;
         let length = content_length(&headers)?;
         let mut source = RequestBody(body.into_data_stream());
         let send = sends

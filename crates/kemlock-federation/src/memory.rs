@@ -1755,6 +1755,10 @@ impl SendSync for MemoryStore {
             .collect())
     }
 
+    async fn is_replicated_send(&self, id: SendId) -> Result<bool, StoreError> {
+        Ok(self.extras().send_marks.contains_key(&id))
+    }
+
     async fn drop_replicated_send(&self, id: SendId) -> Result<Option<BlobId>, StoreError> {
         let mut extras = self.extras();
         if extras.send_marks.remove(&id).is_none() {

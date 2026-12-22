@@ -679,8 +679,10 @@ file and a note has none, and refuses unknown fields.
 **Sends are made at the home.** A new Send is taken only from the vault's current home: one that
 another server in the set introduces is left out, so that a replica can't make Sends in the account's
 name. A replica answers `POST /kem/v1/sends` with 503 (`send-home-unavailable`, naming the home by
-its address, or by its server id when no address is known) before it stores anything. A promotion
-moves this to the new home.
+its address, or by its server id when no address is known) before it stores anything. It answers the
+same to an edit, a deletion or a file upload of a Send it holds as a copy, which would never reach
+the home. A Send made on a server, while it was the home, is still changed there, and the change
+travels with the copies. A promotion moves all this to the new home.
 
 A replica adds a row for each Send it lacks that the home lists, with the same id and so the same
 link, and copies a file as it copies an attachment: `Blob` requests of at most 2 MiB (the responder

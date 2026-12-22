@@ -179,6 +179,8 @@ async fn a_copy_is_added_updated_and_dropped_but_a_local_send_is_not(store: &Sql
         Ok(SendApply::Added)
     );
     assert_eq!(store.send_row(copied.id).await, Ok(Some(copied.clone())));
+    assert_eq!(store.is_replicated_send(copied.id).await, Ok(true));
+    assert_eq!(store.is_replicated_send(SendId::random()).await, Ok(false));
     assert_eq!(
         store.apply_replicated_send(home, &copied).await,
         Ok(SendApply::Unchanged)

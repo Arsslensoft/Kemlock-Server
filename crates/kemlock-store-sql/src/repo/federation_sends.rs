@@ -191,6 +191,14 @@ impl SendSync for SqlStore {
             .collect())
     }
 
+    async fn is_replicated_send(&self, id: SendId) -> Result<bool, StoreError> {
+        Ok(replicated::Entity::find_by_id(id.0)
+            .one(self.writer())
+            .await
+            .store()?
+            .is_some())
+    }
+
     async fn drop_replicated_send(&self, id: SendId) -> Result<Option<BlobId>, StoreError> {
         let marked = replicated::Entity::delete_by_id(id.0)
             .exec(self.writer())

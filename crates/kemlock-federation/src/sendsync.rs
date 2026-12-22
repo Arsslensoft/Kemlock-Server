@@ -229,6 +229,11 @@ pub trait SendSync: Send + Sync {
         ready(Ok(Vec::new()))
     }
 
+    /// Whether the Send was copied from a peer, and not made here.
+    fn is_replicated_send(&self, _id: SendId) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
+    }
+
     /// Deletes a Send that was copied from a peer, returning its file's blob if it had one. The
     /// file's bytes are the caller's to delete.
     fn drop_replicated_send(&self, _id: SendId) -> impl Future<Output = R<Option<BlobId>>> + Send {
