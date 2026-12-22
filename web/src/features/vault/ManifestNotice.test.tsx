@@ -24,6 +24,7 @@ describe('ManifestNoticeView', () => {
         { owner: OWN, id: 'c', verdict: 'resurrected', revision: 3 },
         { owner: OWN, id: 'd', verdict: 'deleted', revision: 4, manifestRevision: 3 },
         { owner: OWN, id: 'e', verdict: 'implausible', revision: 9e9, manifestRevision: 3 },
+        { owner: OWN, id: 'k', verdict: 'conflict', revision: 3, manifestRevision: 3 },
       ],
     };
     renderWithIntl(<ManifestNoticeView warning={warning} />);
@@ -33,6 +34,7 @@ describe('ManifestNoticeView', () => {
     expect(screen.getByText('1 deleted item came back.')).toBeInTheDocument();
     expect(screen.getByText(/1 item was deleted without a signature/)).toBeInTheDocument();
     expect(screen.getByText('1 item has a revision it could not have reached.')).toBeInTheDocument();
+    expect(screen.getByText('1 item changed at the same revision.')).toBeInTheDocument();
     expect(screen.getByText(/tell your administrator/)).toBeInTheDocument();
   });
 

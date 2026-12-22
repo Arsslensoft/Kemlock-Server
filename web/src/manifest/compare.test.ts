@@ -49,8 +49,17 @@ describe('compareLedger', () => {
     expect(found).toEqual([]);
   });
 
-  it('does not take a sibling at the same revision for a problem', () => {
-    expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: live(2, H2) }))).toEqual([]);
+  it('flags an item served at the same revision with a different hash or a tombstone against a live entry', () => {
+    expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: live(2, H2) }))).toEqual([
+      { id: A, verdict: 'conflict', revision: 2, manifestRevision: 2 },
+    ]);
+    // A tombstone at the exact revision of a live entry is a conflict too, even if signed or own.
+    expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: gone(2) }))).toEqual([
+      { id: A, verdict: 'conflict', revision: 2, manifestRevision: 2 },
+    ]);
+    expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: gone(2, true, true) }))).toEqual([
+      { id: A, verdict: 'conflict', revision: 2, manifestRevision: 2 },
+    ]);
   });
 
   it('flags an item served at a lower revision than its entry', () => {

@@ -475,11 +475,14 @@ export function createManifestKeeper(deps: KeeperDeps) {
         if (have) {
           const lower = served.revision < have.revision;
           const back = served.revision <= have.revision && have.deleted && !served.deleted;
-          if (lower || back) {
+          const conflict =
+            served.revision === have.revision &&
+            (served.deleted !== have.deleted || served.hash !== have.hash);
+          if (lower || back || conflict) {
             anomalies.set(`${dto.owner}|${dto.id}`, {
               owner: dto.owner,
               id: dto.id,
-              verdict: have.deleted && !served.deleted ? 'resurrected' : 'rolled-back',
+              verdict: have.deleted && !served.deleted ? 'resurrected' : conflict ? 'conflict' : 'rolled-back',
               revision: served.revision,
               manifestRevision: have.revision,
             });

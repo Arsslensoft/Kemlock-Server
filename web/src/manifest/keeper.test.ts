@@ -348,6 +348,22 @@ describe('a space’s manifest', () => {
     ]);
   });
 
+  it('flags a space item whose ciphertext or deleted state changes at the same revision', async () => {
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 4, 'orig')] }, MEMBER));
+    await run.sync([item(A, 4, 'tampered', SPACE)]);
+    expect(run.keeper.getWarning().items.map(({ owner, id, verdict }) => [owner, id, verdict])).toEqual([
+      [SPACE, A, 'conflict'],
+    ]);
+
+    const tombRun = setup({ spaceSigner: async () => utf8(MEMBER) });
+    tombRun.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 4, 'orig')] }, MEMBER));
+    await tombRun.sync([tombstone(A, 4, SPACE)]);
+    expect(tombRun.keeper.getWarning().items.map(({ owner, id, verdict }) => [owner, id, verdict])).toEqual([
+      [SPACE, A, 'conflict'],
+    ]);
+  });
+
   it('flags an item it lists that the server did not serve, as a space member is sent every envelope', async () => {
     const run = setup({ spaceSigner: async () => utf8(MEMBER) });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 2, 'one')] }, MEMBER));

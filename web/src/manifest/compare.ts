@@ -12,10 +12,11 @@
 //                server is hiding it, and nothing here can tell. A tombstone signed by the account
 //                itself or by a member allowed to write the collection is a deletion by that writer
 //                and is accepted (docs/crypto.md, "Signed item writes");
-//   implausible  a revision no run of writes could have reached from the entry's.
+//   implausible  a revision no run of writes could have reached from the entry's;
+//   conflict     an item at its entry's revision with a different ciphertext hash, or a tombstone
+//                where the manifest lists a live entry at that revision.
 //
-// Items at their entry's revision with another hash (a sibling written by two devices at once) and
-// items newer than or absent from the manifest are accepted; the next signed manifest lists them.
+// Items newer than or absent from the manifest are accepted; the next signed manifest lists them.
 import { TOMBSTONE_HASH, type Manifest, type ManifestEntry } from './format';
 
 /** What the server served of one item: its revision and the hash of its ciphertext (hex). */
@@ -65,6 +66,8 @@ export type FlaggedVerdict =
   | 'resurrected'
   | 'deleted'
   | 'implausible'
+  /** An item at its manifest entry's revision with a different ciphertext hash or deleted state. */
+  | 'conflict'
   /** A revision whose write signature fails: never taken in. */
   | 'forged'
   /** A newer revision, without a signature, of an item of an owner whose writes are signed. */
@@ -81,7 +84,7 @@ export interface Finding {
   manifestRevision?: number;
 }
 
-type Verdict = FlaggedVerdict | 'expected' | 'unlisted' | 'sibling';
+type Verdict = FlaggedVerdict | 'expected' | 'unlisted';
 
 function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt: number | undefined): Verdict {
   if (!item.own && entry && item.revision > entry.revision + MAX_JUMP) return 'implausible';
@@ -101,7 +104,7 @@ function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt:
   }
   if (item.revision < entry.revision) return 'rolled-back';
   if (item.revision > entry.revision) return 'unlisted';
-  return item.deleted === entry.deleted && item.hash === entry.hash ? 'expected' : 'sibling';
+  return item.deleted === entry.deleted && item.hash === entry.hash ? 'expected' : 'conflict';
 }
 
 /**
@@ -120,7 +123,8 @@ export function compareLedger(manifest: Manifest, deleted: DeletedRecord, ledger
       verdict === 'rolled-back' ||
       verdict === 'resurrected' ||
       verdict === 'deleted' ||
-      verdict === 'implausible'
+      verdict === 'implausible' ||
+      verdict === 'conflict'
     ) {
       findings.push({
         id,
