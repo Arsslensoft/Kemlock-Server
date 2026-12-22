@@ -1040,7 +1040,8 @@ async fn a_replica_refuses_a_send_with_a_view_limit_and_serves_one_without() {
         .make_file(&kma1_file(100), json!({"maxAccess": 2}))
         .await;
 
-    let view: kemlock_app::federation_view::SharedView = std::sync::Arc::new(ReplicaView::default());
+    let view: kemlock_app::federation_view::SharedView =
+        std::sync::Arc::new(ReplicaView::default());
     let router = rig.merged.clone().layer(axum::Extension(view));
     let recipient = Client::new(router, rig.app.clock.clone(), DpopSigner::es256());
 
@@ -1109,7 +1110,8 @@ async fn a_replica_makes_no_send_and_names_the_home() {
 #[tokio::test]
 async fn a_replica_changes_the_sends_made_on_it_but_not_its_copies() {
     let view = std::sync::Arc::new(ReplicaView::default());
-    view.at_home.store(true, std::sync::atomic::Ordering::SeqCst);
+    view.at_home
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     let mut rig = rig_on(SendsConfig::default(), Some(view.clone()));
     rig.session = register_and_sign_in(&rig.owner, "sam@example.org").await;
     let id_of = |send: Value| send["id"].as_str().expect("an id").to_owned();
@@ -1150,4 +1152,3 @@ async fn a_replica_changes_the_sends_made_on_it_but_not_its_copies() {
     let deleted = rig.call("DELETE", &uri, None).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
 }
-

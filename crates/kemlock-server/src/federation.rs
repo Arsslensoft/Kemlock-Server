@@ -468,9 +468,7 @@ impl FederationView for View {
     }
 
     fn is_send_copy(&self, send: SendId) -> BoxFut<'_, Result<bool, StoreError>> {
-        Box::pin(
-            async move { SendSync::is_replicated_send(self.replica.store(), send).await },
-        )
+        Box::pin(async move { SendSync::is_replicated_send(self.replica.store(), send).await })
     }
 
     fn waiting_changes(&self, vault: Owner) -> BoxFut<'_, Result<Vec<WaitingChanges>, StoreError>> {
