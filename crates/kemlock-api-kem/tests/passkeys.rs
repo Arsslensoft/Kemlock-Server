@@ -702,6 +702,45 @@ async fn registering_a_passkey_needs_a_session_a_name_and_a_right_answer() {
 }
 
 #[tokio::test]
+async fn a_refused_passkey_registration_does_not_spend_the_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(&d1, "POST", "/kem/v1/account/passkeys/options", token, None)
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = started.json()["options"].clone();
+    let mut elsewhere = SoftwareAuthenticator::new("kemlock.test", "https://evil.test");
+    let proof = pk.password_proof(&d1, &s1).await;
+    let refused = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/passkeys",
+            token,
+            Some(json!({
+                "name": "Phish",
+                "credential": elsewhere.create(&options),
+                "proof": proof,
+            })),
+        )
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+
+    // A new registration with a genuine answer takes the same one-time proof.
+    let (added, _) = pk
+        .register_passkey(&d1, &s1, "Laptop", None, Some(proof))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.json());
+}
+
+#[tokio::test]
 async fn a_passkey_is_added_only_on_a_fresh_proof_even_with_no_second_step_on() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;

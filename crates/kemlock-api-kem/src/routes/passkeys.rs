@@ -578,11 +578,22 @@ where
         }),
         None => None,
     };
+    // Check the registration answer before spending the fresh proof, so a refused credential
+    // leaves the proof usable on retry. A refused proof puts the valid challenge back.
+    let passkeys = manage(&api, &runtime);
+    let checked = passkeys
+        .check_registration(FinishRegistration {
+            user: authed.actor.user,
+            name: request.name,
+            response: credential_bytes(&request.credential)?,
+            prf,
+        })
+        .await?;
     // A passkey signs in without the password or the second step and outlives a password change
     // and "sign out everywhere", so it is added on a fresh proof (the password, or with a second
     // step on that step), as a security key or an authenticator is. The proof is spent here, last
     // before the change.
-    require_proof_to_add(
+    if let Err(refused) = require_proof_to_add(
         &api,
         &authed,
         &proof_steps(&api, runtime.repos.clone()),
@@ -591,15 +602,12 @@ where
         Adding::Passkey,
         request.proof.as_ref(),
     )
-    .await?;
-    let passkey = manage(&api, &runtime)
-        .finish_registration(FinishRegistration {
-            user: authed.actor.user,
-            name: request.name,
-            response: credential_bytes(&request.credential)?,
-            prf,
-        })
-        .await?;
+    .await
+    {
+        passkeys.retry_registration(&checked).await?;
+        return Err(refused);
+    }
+    let passkey = passkeys.store_registration(checked).await?;
     announce_change(&api, &authed, "passkey", true).await;
     Ok((
         StatusCode::CREATED,

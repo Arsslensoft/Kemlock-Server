@@ -20,7 +20,7 @@ mod sign_in;
 pub mod webauthn;
 
 use crate::error::AppError;
-pub use manage::{FinishRegistration, ManagePasskeys};
+pub use manage::{CheckedPasskey, FinishRegistration, ManagePasskeys};
 pub use ports::{ChallengeKind, ChallengeRepo, PasskeyRepo, PasskeyStore};
 pub use proof::{AssertionProof, PROOF_TTL};
 pub use second_step::SecurityKeyStep;
