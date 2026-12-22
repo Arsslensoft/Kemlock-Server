@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { jsonResponse, problem } from '@/test/render';
 import { type Tokens, createApi } from './client';
-import { ApiError, NetworkError } from './errors';
+import { ApiError, NetworkError, SessionRenewedError } from './errors';
 import type { ItemDto, TokenResponse } from './types';
 
 const ORIGIN = 'https://vault.example.org';
@@ -253,14 +253,15 @@ describe('tokens', () => {
     ['code', { code: '123456' }],
     ['credential', { credential: { id: 'cred-1' } }],
   ])(
-    'never replays a body carrying %s even with WWW-Authenticate error="invalid_token"',
+    'renews the session but never replays a body carrying %s, and says to try again',
     async (_field, body) => {
-      const t = setup([problem(401, 'unauthorized', {}, invalidToken)], fresh);
+      const t = setup([problem(401, 'unauthorized', {}, invalidToken), jsonResponse(tokenBody)], fresh);
       await expect(
         t.api.request({ method: 'POST', path: '/kem/v1/account/action', body }),
-      ).rejects.toMatchObject({ status: 401, slug: 'unauthorized' });
-      expect(t.fetch).toHaveBeenCalledTimes(1);
-      expect(t.tokens()).toEqual(fresh);
+      ).rejects.toBeInstanceOf(SessionRenewedError);
+      expect(t.fetch).toHaveBeenCalledTimes(2);
+      expect(t.fetch.mock.calls[1]?.[0]).toBe('/kem/v1/auth/token');
+      expect(t.tokens()?.refresh).toBe('refresh-2');
       expect(t.onSessionEnded).not.toHaveBeenCalled();
     },
   );

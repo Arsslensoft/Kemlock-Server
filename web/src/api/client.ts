@@ -5,7 +5,7 @@
 // Every authenticated call carries `Authorization: DPoP <token>` and a proof from the crypto
 // worker, whose key the token is bound to. The server's DPoP nonce is remembered from every
 // response and retried once on `use-dpop-nonce`; an expired access token is refreshed once.
-import { ApiError, NetworkError } from './errors';
+import { ApiError, NetworkError, SessionRenewedError } from './errors';
 import type { Proof } from './twoStep';
 import type {
   AccountKeysResponse,
@@ -245,20 +245,21 @@ export function createApi(deps: ApiDeps) {
         nonceRetried = true;
         continue;
       }
-      // Renew and replay only when the server refuses the access token via
-      // WWW-Authenticate: DPoP error="invalid_token", and never replay a body carrying
-      // a one-shot proof or challenge (loginState, proof, code, credential).
+      // Renew only when the server refuses the access token via
+      // WWW-Authenticate: DPoP error="invalid_token", and replay the call unless its body
+      // carries a one-shot proof or challenge (loginState, proof, code, credential).
       if (
         call.mode === 'auth' &&
         error.status === 401 &&
         error.slug === 'unauthorized' &&
         isInvalidTokenResponse(res) &&
-        !hasOneShotBody(call.body) &&
         !refreshed &&
         deps.tokens.get()
       ) {
         refreshed = true;
         await refresh();
+        // The proof is not sent twice: the person is asked to try again with a new one.
+        if (hasOneShotBody(call.body)) throw new SessionRenewedError();
         continue;
       }
       throw error;

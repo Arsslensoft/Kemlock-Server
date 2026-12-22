@@ -1,5 +1,5 @@
 // Turns what went wrong into a message id, so every screen words its failures the same way.
-import { ApiError, NetworkError } from '@/api/errors';
+import { ApiError, NetworkError, SessionRenewedError } from '@/api/errors';
 import { CryptoError } from '@/crypto/types';
 import type { MessageId, Values } from '@/i18n';
 
@@ -36,6 +36,7 @@ export interface Described {
 
 export function describeError(error: unknown): Described {
   if (error instanceof NetworkError) return { id: 'error.network' };
+  if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
   if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
   if (error instanceof SecretKeyInvalidError) {

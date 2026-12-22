@@ -44,6 +44,18 @@ export class NetworkError extends Error {
   }
 }
 
+/**
+ * The access token ran out on a call whose body works once (a one-shot proof or challenge). The
+ * session was renewed and the call was not made again. Not an {@link ApiError}: a screen that takes
+ * a 401 for a wrong password must not take this for one.
+ */
+export class SessionRenewedError extends Error {
+  constructor() {
+    super('The session was renewed: try again');
+    this.name = 'SessionRenewedError';
+  }
+}
+
 export function isApiError(error: unknown, slug?: string): error is ApiError {
   return error instanceof ApiError && (slug === undefined || error.slug === slug);
 }
