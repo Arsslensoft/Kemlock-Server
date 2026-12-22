@@ -189,6 +189,22 @@ describe('syncing with write signatures', () => {
     expect(second.store.items.get(A)?.revision).toBe(3);
   });
 
+  it('takes a signed sibling at the same revision and moves the floor’s pin to it', async () => {
+    const floors = memoryFloorStore();
+    const run = setup(floors);
+    await run.sync(await signedItem(crypto, await sealed(A, 3, 'one')));
+    const sibling = await signedItem(crypto, await sealed(A, 3, 'two'));
+    await run.sync(sibling);
+    expect(run.store.items.get(A)?.data?.name).toBe('two');
+    expect(await floors.load(ACCOUNT, OWN)).toEqual({
+      [A]: { revision: 3, hash: await ciphertextHash(decodeB64(sibling.ciphertext ?? '')), deleted: false },
+    });
+    // An unsigned copy at that revision changes nothing.
+    await run.sync(await sealed(A, 3, 'three'));
+    expect(run.store.items.get(A)?.data?.name).toBe('two');
+    expect(run.rejected).not.toHaveBeenCalled();
+  });
+
   it('raises the kept floor as newer signed revisions are served, and never lowers it', async () => {
     const floors = memoryFloorStore();
     const run = setup(floors);
@@ -360,6 +376,19 @@ describe('a revision signed by a member the space has taken out', () => {
       expect.objectContaining({ id: A, revision: 3, deleted: true }),
       'former',
     );
+  });
+
+  it('is taken in as the sibling the manifest lists, though the floor pins the other copy', async () => {
+    const pinned = await sealed(A, 3, 'one');
+    const listed = await sealed(A, 3, 'two');
+    const { store, sync, rejected } = formerSetup({
+      floor: { [A]: { revision: 3, hash: await ciphertextHash(decodeB64(pinned.ciphertext ?? '')), deleted: false } },
+      manifestRevisions: { [A]: 3 },
+      manifestHashes: { [A]: await ciphertextHash(decodeB64(listed.ciphertext ?? '')) },
+    });
+    await sync(listed);
+    expect(store.items.get(A)?.data?.name).toBe('two');
+    expect(rejected).not.toHaveBeenCalled();
   });
 
   it('accepts an old number-only floor once and pins its hash for subsequent reloads', async () => {

@@ -373,31 +373,30 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   };
   // A write signed by a member taken out of the space, or an item under a marked key: theirs only
   // when it is the very copy this browser accepted before (matching the signed floor's revision,
-  // ciphertext hash and deleted state, or the accepted manifest's entry). An older number-only
-  // floor without a hash accepts once on revision match and pins the hash from this copy.
+  // ciphertext hash and deleted state, or the accepted manifest's entry, which may list a sibling
+  // of the floor's copy at the same revision). An older number-only floor without a hash accepts
+  // once on revision match and pins the hash from this copy.
   const matchesAccepted = async (): Promise<boolean> => {
     if (floorBefore) {
       if (dto.revision < floorBefore.revision) return false;
       if (floorBefore.revision === dto.revision) {
         const hash = await itemHash();
-        if (floorBefore.hash !== undefined) {
-          return (
-            hash !== undefined &&
-            floorBefore.hash === hash &&
-            Boolean(floorBefore.deleted) === dto.deleted
-          );
+        if (floorBefore.hash === undefined) {
+          if (hash !== undefined) {
+            const pinned: FloorEntry = {
+              revision: floorBefore.revision,
+              hash,
+              deleted: dto.deleted,
+            };
+            floor.set(dto.id, pinned);
+            floorBefore = pinned;
+            store.dirtyFloors.add(dto.owner);
+          }
+          return true;
         }
-        if (hash !== undefined) {
-          const pinned: FloorEntry = {
-            revision: floorBefore.revision,
-            hash,
-            deleted: dto.deleted,
-          };
-          floor.set(dto.id, pinned);
-          floorBefore = pinned;
-          store.dirtyFloors.add(dto.owner);
+        if (hash !== undefined && floorBefore.hash === hash && Boolean(floorBefore.deleted) === dto.deleted) {
+          return true;
         }
-        return true;
       }
     }
     const entry = await manifestEntry(deps, store, dto.owner, dto.id);
@@ -431,24 +430,31 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
       store.unsignedItems.delete(dto.owner);
     }
     const held = floor.get(dto.id);
-    if (!former && (!held || held.revision < dto.revision)) {
+    if (!former && (!held || held.revision <= dto.revision)) {
       const hash = await itemHash();
-      floor.set(dto.id, {
-        revision: dto.revision,
-        ...(hash !== undefined ? { hash } : {}),
-        deleted: dto.deleted,
-      });
-      store.dirtyFloors.add(dto.owner);
-    } else if (!former && held && held.revision === dto.revision && held.hash === undefined) {
-      const hash = await itemHash();
-      if (hash !== undefined) {
-        floor.set(dto.id, { revision: held.revision, hash, deleted: dto.deleted });
+      // At the same revision the pin moves to a signed sibling: it is the head now, and must
+      // still be taken in once its writer has left the space.
+      if (
+        held?.revision !== dto.revision ||
+        (hash !== undefined && (held.hash !== hash || Boolean(held.deleted) !== dto.deleted))
+      ) {
+        floor.set(dto.id, {
+          revision: dto.revision,
+          ...(hash !== undefined ? { hash } : {}),
+          deleted: dto.deleted,
+        });
         store.dirtyFloors.add(dto.owner);
       }
     }
   }
   const floored = floor.get(dto.id);
-  if (current && current.revision >= dto.revision) {
+  // At the revision held, only a current member's signed copy replaces it: a sibling the server
+  // now serves as the head.
+  if (
+    current &&
+    (current.revision > dto.revision ||
+      (current.revision === dto.revision && (verdict !== 'signed' || former)))
+  ) {
     // Not taken in, but the keeper still wants to know what the server served: an older copy is
     // exactly what it watches for.
     deps.served?.(dto, false, verdict);
