@@ -253,10 +253,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// `POST /kem/v1/auth/opaque/finish`: OPAQUE login, last message, with a DPoP proof whose key
     /// the device and its tokens are bound to. A wrong password counts against the account as seen
     /// from the address that sent it (10 in 15 minutes, then doubling delays, reserved before the
-    /// password is looked at), so a stranger sending wrong passwords for someone's email only
-    /// locks themselves out; what all addresses add up to only slows the account by a few
-    /// seconds, and a right password always gets in from an address that hasn't run out. A right
-    /// one clears the counts.
+    /// password is looked at) and against the account's daily ceiling across all addresses (100 in
+    /// 24 hours, flat, reserved before the password is looked at); below the daily ceiling, what
+    /// all addresses add up to slows the account by a few seconds. A right password clears the
+    /// counts.
     pub(crate) async fn handle_opaque_finish(
         State(api): State<Self>,
         proof: Proof,

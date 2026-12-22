@@ -660,6 +660,60 @@ async fn wrong_passwords_spread_over_many_addresses_slow_the_account_but_never_l
 }
 
 #[tokio::test]
+async fn distributed_wrong_passwords_hit_the_per_account_daily_ceiling() {
+    let app = App::new(true);
+    let client = app.client();
+    register_and_sign_in(&client, "sam@example.org").await;
+    register(&client, "alex@example.org", None).await;
+    app.api.limits.account_daily.set_limit(4);
+    let wrong = [9u8; 32];
+
+    // Four wrong passwords for sam, each from a different IP, exhaust the per-account daily
+    // ceiling without tripping any per-source limit.
+    for n in 1..=4u8 {
+        let reply = sign_in_from(&client, "sam@example.org", &wrong, peer(n)).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "try {n}");
+    }
+
+    // Further attempts for sam from fresh IPs are refused with 429 and Retry-After.
+    let blocked_wrong = sign_in_from(&client, "sam@example.org", &wrong, peer(5)).await;
+    assert_eq!(blocked_wrong.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked_wrong.problem(), "rate-limited");
+    assert_eq!(blocked_wrong.header("retry-after"), Some("86400"));
+
+    let blocked_right = sign_in_from(&client, "sam@example.org", &PASSWORD, peer(6)).await;
+    assert_eq!(blocked_right.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked_right.problem(), "rate-limited");
+    assert_eq!(blocked_right.header("retry-after"), Some("86400"));
+
+    // A different account is completely unaffected.
+    let other = sign_in_from(&client, "alex@example.org", &PASSWORD, peer(6)).await;
+    assert_eq!(other.status, StatusCode::OK, "{:?}", other.json());
+
+    // After the 24-hour window rolls over, sam can sign in again.
+    app.clock.advance(Duration::seconds(86_400));
+    let after_day = sign_in_from(&client, "sam@example.org", &PASSWORD, peer(7)).await;
+    assert_eq!(after_day.status, StatusCode::OK, "{:?}", after_day.json());
+
+    // A successful sign-in before the ceiling is reached clears the daily counter.
+    for n in 11..=13u8 {
+        let reply = sign_in_from(&client, "sam@example.org", &wrong, peer(n)).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "pre-clear try {n}");
+    }
+    let cleared = sign_in_from(&client, "sam@example.org", &PASSWORD, peer(14)).await;
+    assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.json());
+
+    // Sam now has a fresh daily allowance of 4 failed attempts before hitting 429 again.
+    for n in 15..=18u8 {
+        let reply = sign_in_from(&client, "sam@example.org", &wrong, peer(n)).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "post-clear try {n}");
+    }
+    let blocked_again = sign_in_from(&client, "sam@example.org", &wrong, peer(19)).await;
+    assert_eq!(blocked_again.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked_again.problem(), "rate-limited");
+}
+
+#[tokio::test]
 async fn one_password_finish_at_a_time_per_account_a_second_apart_and_none_refused() {
     let app = App::new(true);
     let client = app.client();
