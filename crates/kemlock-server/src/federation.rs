@@ -13,13 +13,13 @@ use crate::jobs::holder_name;
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use kemlock_api_fed::{
     AdminActor, AdminGate, AdminState, FedEvent, FedState, FileRotator, GateRefusal, HomeGate,
     IdentityParams, admin_router, default_suites, load_or_create, pair_router, refresh_due,
 };
 use kemlock_api_kem::extract::Authed;
-use kemlock_api_kem::{Api, JwsTokenSigner};
+use kemlock_api_kem::{Api, JwsTokenSigner, Problem};
 use kemlock_app::admin::StepUp;
 use kemlock_app::federation_view::{
     BoxFut, CancelOutcome, FederationView, PeerHealthView, PeerStatus, ResumeOutcome, ServerEntry,
@@ -581,6 +581,25 @@ fn copy_head(parts: &Parts) -> Result<Parts, GateRefusal> {
     Ok(request.into_parts().0)
 }
 
+/// The gate's answer to a request the Kemlock API's extractor turned away. A refused access token
+/// stays marked as one, so the client renews it and asks again.
+fn refusal_of(problem: &Problem) -> GateRefusal {
+    let refused_token = problem.headers.iter().any(|(name, value)| {
+        *name == header::WWW_AUTHENTICATE
+            && value
+                .to_str()
+                .is_ok_and(|value| value.contains(r#"error="invalid_token""#))
+    });
+    if refused_token {
+        GateRefusal::INVALID_TOKEN
+    } else {
+        GateRefusal {
+            status: problem.status,
+            detail: "sign in as an admin",
+        }
+    }
+}
+
 impl<S, P> AdminGate for ApiGate<S, P>
 where
     S: kemlock_api_kem::Store,
@@ -591,10 +610,7 @@ where
             let mut head = copy_head(parts)?;
             let authed = Authed::from_request_parts(&mut head, &self.api)
                 .await
-                .map_err(|problem| GateRefusal {
-                    status: problem.status,
-                    detail: "sign in as an admin",
-                })?;
+                .map_err(|problem| refusal_of(&problem))?;
             if !authed.actor.admin {
                 return Err(GateRefusal {
                     status: StatusCode::FORBIDDEN,
@@ -647,5 +663,33 @@ where
                 tracing::warn!(error = %e, action, "a federation admin write could not be logged");
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_access_token_stays_marked_as_one() {
+        let unauthorized = |challenge: &str| {
+            Problem::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "Authentication is required",
+            )
+            .header(header::WWW_AUTHENTICATE, challenge)
+        };
+        assert_eq!(
+            refusal_of(&unauthorized(r#"DPoP error="invalid_token""#)),
+            GateRefusal::INVALID_TOKEN
+        );
+        assert_eq!(
+            refusal_of(&unauthorized(r#"DPoP algs="ES256 EdDSA""#)),
+            GateRefusal {
+                status: StatusCode::UNAUTHORIZED,
+                detail: "sign in as an admin",
+            }
+        );
     }
 }

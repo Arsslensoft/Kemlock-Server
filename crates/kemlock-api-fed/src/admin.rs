@@ -16,7 +16,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use kemlock_app::b64url;
@@ -45,6 +45,15 @@ pub use openapi::openapi as admin_openapi;
 pub struct GateRefusal {
     pub status: StatusCode,
     pub detail: &'static str,
+}
+
+impl GateRefusal {
+    /// The access token was refused (RFC 9449, section 7.1). Its answer says `invalid_token` in
+    /// `WWW-Authenticate`, which is what tells a client to renew the token and ask again.
+    pub const INVALID_TOKEN: GateRefusal = GateRefusal {
+        status: StatusCode::UNAUTHORIZED,
+        detail: "the access token was refused: sign in as an admin",
+    };
 }
 
 /// The admin a request is from.
@@ -114,6 +123,8 @@ pub struct ApiError {
     slug: &'static str,
     title: &'static str,
     detail: Option<String>,
+    /// The `WWW-Authenticate` header of the answer, when it has one.
+    challenge: Option<&'static str>,
 }
 
 impl ApiError {
@@ -128,6 +139,7 @@ impl ApiError {
             slug,
             title,
             detail,
+            challenge: None,
         }
     }
 
@@ -158,12 +170,18 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             [(header::CONTENT_TYPE, "application/problem+json")],
             self.body().to_string(),
         )
-            .into_response()
+            .into_response();
+        if let Some(challenge) = self.challenge {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+        }
+        response
     }
 }
 
@@ -174,7 +192,11 @@ impl From<GateRefusal> for ApiError {
         } else {
             ("forbidden", "Not allowed")
         };
-        ApiError::new(refusal.status, slug, title, Some(refusal.detail.to_owned()))
+        let mut error = ApiError::new(refusal.status, slug, title, Some(refusal.detail.to_owned()));
+        if refusal == GateRefusal::INVALID_TOKEN {
+            error.challenge = Some(r#"DPoP error="invalid_token""#);
+        }
+        error
     }
 }
 
@@ -1742,6 +1764,26 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_token_keeps_its_challenge() {
+        let challenge_of = |refusal: GateRefusal| {
+            let response = ApiError::from(refusal).into_response();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            response.headers().get(header::WWW_AUTHENTICATE).cloned()
+        };
+        assert_eq!(
+            challenge_of(GateRefusal::INVALID_TOKEN),
+            Some(HeaderValue::from_static(r#"DPoP error="invalid_token""#))
+        );
+        assert_eq!(
+            challenge_of(GateRefusal {
+                status: StatusCode::UNAUTHORIZED,
+                detail: "sign in as an admin",
+            }),
+            None
+        );
+    }
 
     #[test]
     fn owners_parse_in_both_forms() {
