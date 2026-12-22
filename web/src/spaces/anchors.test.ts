@@ -120,8 +120,12 @@ describe('the signed floors this browser keeps', () => {
   it('keeps one per account and owner, empty when none', async () => {
     const store = memoryFloorStore();
     expect(await store.load(A, 'user:x')).toEqual({});
-    await store.save(A, 'user:x', { i1: 3, i2: 7 });
-    expect(await store.load(A, 'user:x')).toEqual({ i1: 3, i2: 7 });
+    const h = '01'.repeat(32);
+    await store.save(A, 'user:x', { i1: { revision: 3, hash: h, deleted: false }, i2: { revision: 7 } });
+    expect(await store.load(A, 'user:x')).toEqual({
+      i1: { revision: 3, hash: h, deleted: false },
+      i2: { revision: 7 },
+    });
     expect(await store.load(B, 'user:x')).toEqual({});
     expect(await store.load(A, 'user:y')).toEqual({});
   });
@@ -131,10 +135,32 @@ describe('the signed floors this browser keeps', () => {
       sealLocal: async (_label: string, text: string) => text,
       openLocal: async (_label: string, sealed: string) => sealed,
     });
-    await floors.save(A, 'space:s', { i: 2 });
-    expect(await floors.load(A, 'space:s')).toEqual({ i: 2 });
-    expect(parseFloor('{"a":1}')).toEqual({ a: 1 });
-    for (const bad of ['', 'null', '[]', '{"a":0}', '{"a":"1"}', '{"a":1.5}']) {
+    const h = 'aa'.repeat(32);
+    await floors.save(A, 'space:s', { i: { revision: 2, hash: h, deleted: false } });
+    expect(await floors.load(A, 'space:s')).toEqual({ i: { revision: 2, hash: h, deleted: false } });
+    // Earlier versions kept a bare revision number per item; read it as `{ revision }` with no hash.
+    expect(parseFloor('{"a":1}')).toEqual({ a: { revision: 1 } });
+    expect(
+      parseFloor(`{"a":{"revision":2,"hash":"${h}","deleted":false},"b":{"revision":3,"deleted":true}}`),
+    ).toEqual({
+      a: { revision: 2, hash: h, deleted: false },
+      b: { revision: 3, deleted: true },
+    });
+    for (const bad of [
+      '',
+      'null',
+      '[]',
+      '{"a":0}',
+      '{"a":"1"}',
+      '{"a":1.5}',
+      '{"a":null}',
+      '{"a":[]}',
+      '{"a":{}}',
+      '{"a":{"revision":0}}',
+      '{"a":{"revision":1,"hash":""}}',
+      '{"a":{"revision":1,"hash":123}}',
+      '{"a":{"revision":1,"deleted":"no"}}',
+    ]) {
       expect(() => parseFloor(bad), bad).toThrow();
     }
   });

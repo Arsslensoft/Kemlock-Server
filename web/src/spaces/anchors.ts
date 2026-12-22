@@ -69,12 +69,26 @@ export interface PinStore {
 }
 
 /**
- * The highest revision of each item of an owner that this browser has seen with a valid write
- * signature (docs/crypto.md, "Signed item writes"): an item id to a revision. A newer revision of
- * such an item that comes without a signature is not taken in, after a reload or on a fresh full
- * sync as in the session that saw the signature. It lives beside the anchors, sealed the same way.
+ * One item's signed floor: the highest revision seen with a valid write signature, pinned to the
+ * ciphertext hash the manifest uses (or `TOMBSTONE_HASH` when deleted) and its `deleted` state.
+ * Floors stored by earlier versions held only the revision number, so `hash` and `deleted` may be
+ * absent until the item is seen again.
  */
-export type SignedFloor = Record<string, number>;
+export type FloorEntry = {
+  revision: number;
+  hash?: string;
+  deleted?: boolean;
+};
+
+/**
+ * The highest revision of each item of an owner that this browser has seen with a valid write
+ * signature (docs/crypto.md, "Signed item writes"): an item id to its pinned floor entry. A newer
+ * revision of such an item that comes without a signature is not taken in, after a reload or on a
+ * fresh full sync as in the session that saw the signature, and a same-revision copy from a removed
+ * member or under a marked key must match its hash and deleted state. It lives beside the anchors,
+ * sealed the same way.
+ */
+export type SignedFloor = Record<string, FloorEntry>;
 
 export interface FloorStore {
   /** The floor kept for an owner; empty when none is. */
@@ -95,14 +109,39 @@ const floorKey = (account: string, owner: string) => `floor/${account}/${owner}`
 const bundleKey = (account: string, writer: string, version: number) =>
   `bundle/${account}/${writer}/${version}`;
 
-/** Reads a kept floor from its text; anything that isn't one is an error. */
+/**
+ * Reads a kept floor from its text; anything that isn't one is an error. Earlier pages stored a
+ * bare revision number per item; those are read as `{ revision }` with no hash so they remain
+ * readable and get hash-pinned on the next sync.
+ */
 export function parseFloor(text: string): SignedFloor {
   const value: unknown = JSON.parse(text);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('the kept floor is damaged');
   const floor: SignedFloor = {};
-  for (const [id, revision] of Object.entries(value)) {
-    if (!Number.isSafeInteger(revision) || (revision as number) < 1) throw new Error('the kept floor is damaged');
-    floor[id] = revision as number;
+  for (const [id, raw] of Object.entries(value)) {
+    if (typeof raw === 'number') {
+      if (!Number.isSafeInteger(raw) || raw < 1) throw new Error('the kept floor is damaged');
+      floor[id] = { revision: raw };
+      continue;
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error('the kept floor is damaged');
+    }
+    const { revision, hash, deleted } = raw as Record<string, unknown>;
+    if (!Number.isSafeInteger(revision) || (revision as number) < 1) {
+      throw new Error('the kept floor is damaged');
+    }
+    if (hash !== undefined && (typeof hash !== 'string' || hash.length === 0)) {
+      throw new Error('the kept floor is damaged');
+    }
+    if (deleted !== undefined && typeof deleted !== 'boolean') {
+      throw new Error('the kept floor is damaged');
+    }
+    floor[id] = {
+      revision: revision as number,
+      ...(hash !== undefined ? { hash: hash as string } : {}),
+      ...(deleted !== undefined ? { deleted: deleted as boolean } : {}),
+    };
   }
   return floor;
 }
@@ -219,10 +258,16 @@ export function memoryStores(): {
     },
     floors: {
       async load(account, owner) {
-        return { ...floors.get(floorKey(account, owner)) };
+        const kept = floors.get(floorKey(account, owner));
+        if (!kept) return {};
+        const out: SignedFloor = {};
+        for (const [id, entry] of Object.entries(kept)) out[id] = { ...entry };
+        return out;
       },
       async save(account, owner, floor) {
-        floors.set(floorKey(account, owner), { ...floor });
+        const copy: SignedFloor = {};
+        for (const [id, entry] of Object.entries(floor)) copy[id] = { ...entry };
+        floors.set(floorKey(account, owner), copy);
       },
     },
     bundles: {

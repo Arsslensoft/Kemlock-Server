@@ -8,8 +8,8 @@ import type { Api, SyncResult } from '@/api/client';
 import { isApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import type { CryptoPort, SealedItem } from '@/crypto-port';
-import type { SignedFloor } from '@/spaces/anchors';
-import { type Manifest, ciphertextHash } from '@/manifest/format';
+import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
+import { type Manifest, TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 
@@ -87,11 +87,12 @@ export class VaultStore {
    */
   readonly signedOwners = new Set<string>();
   /**
-   * Per owner, the highest revision of each item seen with a valid write signature, kept across
-   * reloads in the sealed local store (`VaultDeps.floors`). A newer revision of such an item that
-   * comes unsigned is not taken in, whether or not this session holds the item.
+   * Per owner, the highest revision of each item seen with a valid write signature (pinned to its
+   * ciphertext hash and deleted state), kept across reloads in the sealed local store
+   * (`VaultDeps.floors`). A newer revision of such an item that comes unsigned is not taken in,
+   * whether or not this session holds the item.
    */
-  readonly floors = new Map<string, Map<string, number>>();
+  readonly floors = new Map<string, Map<string, FloorEntry>>();
   /** Owners whose floor changed since it was last kept. */
   readonly dirtyFloors = new Set<string>();
   /**
@@ -310,7 +311,7 @@ export async function openDto(
 }
 
 /** The signed floor of an owner: from this session, or from the sealed store. A store that can't be read is an empty floor, which only means less is refused. */
-async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promise<Map<string, number>> {
+async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promise<Map<string, FloorEntry>> {
   let floor = store.floors.get(owner);
   if (!floor) {
     let kept: SignedFloor = {};
@@ -338,28 +339,63 @@ async function keepFloors(deps: VaultDeps, store: VaultStore): Promise<void> {
   }
 }
 
+/** The hash the manifest and floor pin an item to: `TOMBSTONE_HASH` when deleted, else SHA-256(ciphertext). */
+async function dtoHash(dto: ItemDto): Promise<string | undefined> {
+  if (dto.deleted) return TOMBSTONE_HASH;
+  if (!dto.ciphertext) return undefined;
+  try {
+    return await ciphertextHash(decodeB64(dto.ciphertext));
+  } catch {
+    return undefined;
+  }
+}
+
 async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
   const current = store.items.get(dto.id);
   let verdict = await deps.writes?.verdict(dto);
   const floor = await floorOf(deps, store, dto.owner);
-  const floorBefore = floor.get(dto.id);
-  // What this browser had accepted of the item before this revision: its signed floor and the
-  // accepted manifest's entry (a member taken out signed before they were taken out only up to it).
-  const acceptedBefore = async (): Promise<boolean> =>
-    dto.revision <= Math.max(floorBefore ?? 0, await manifestRevision(deps, store, dto.owner, dto.id));
-  // A write signed by a member taken out of the space: theirs, but only what they wrote while they
-  // were a member. A revision above the floor and the manifest is not taken in, and raises nothing: a
-  // server that holds a removed member's key could otherwise have it pass as signed, raise the floor
-  // and replace items with stubs nobody can open.
-  // It must be the very revision this browser accepted, not any revision at or below it: the revision
-  // number alone is a number a removed member's key can still sign, so the revision must be the
-  // floor's, or the accepted manifest's entry with the ciphertext's hash.
-  const acceptedExactly = async (): Promise<boolean> => {
-    if (floorBefore === dto.revision) return true;
-    const entry = await manifestEntry(deps, store, dto.owner, dto.id);
-    if (!entry || entry.deleted || entry.revision !== dto.revision || !dto.ciphertext) return false;
-    return entry.hash === (await ciphertextHash(decodeB64(dto.ciphertext)));
+  let floorBefore = floor.get(dto.id);
+  let cachedHash: Promise<string | undefined> | undefined;
+  const itemHash = (): Promise<string | undefined> => {
+    if (!cachedHash) cachedHash = dtoHash(dto);
+    return cachedHash;
   };
+  // A write signed by a member taken out of the space, or an item under a marked key: theirs only
+  // when it is the very copy this browser accepted before (matching the signed floor's revision,
+  // ciphertext hash and deleted state, or the accepted manifest's entry). An older number-only
+  // floor without a hash accepts once on revision match and pins the hash from this copy.
+  const matchesAccepted = async (): Promise<boolean> => {
+    if (floorBefore) {
+      if (dto.revision < floorBefore.revision) return false;
+      if (floorBefore.revision === dto.revision) {
+        const hash = await itemHash();
+        if (floorBefore.hash !== undefined) {
+          return (
+            hash !== undefined &&
+            floorBefore.hash === hash &&
+            Boolean(floorBefore.deleted) === dto.deleted
+          );
+        }
+        if (hash !== undefined) {
+          const pinned: FloorEntry = {
+            revision: floorBefore.revision,
+            hash,
+            deleted: dto.deleted,
+          };
+          floor.set(dto.id, pinned);
+          floorBefore = pinned;
+          store.dirtyFloors.add(dto.owner);
+        }
+        return true;
+      }
+    }
+    const entry = await manifestEntry(deps, store, dto.owner, dto.id);
+    if (!entry || entry.revision !== dto.revision || entry.deleted !== dto.deleted) return false;
+    const hash = await itemHash();
+    return hash !== undefined && entry.hash === hash;
+  };
+  const acceptedBefore = matchesAccepted;
+  const acceptedExactly = matchesAccepted;
   let former = false;
   if (verdict === 'former') {
     if (!(await acceptedExactly())) {
@@ -383,9 +419,21 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
       }
       store.unsignedItems.delete(dto.owner);
     }
-    if (!former && (floor.get(dto.id) ?? 0) < dto.revision) {
-      floor.set(dto.id, dto.revision);
+    const held = floor.get(dto.id);
+    if (!former && (!held || held.revision < dto.revision)) {
+      const hash = await itemHash();
+      floor.set(dto.id, {
+        revision: dto.revision,
+        ...(hash !== undefined ? { hash } : {}),
+        deleted: dto.deleted,
+      });
       store.dirtyFloors.add(dto.owner);
+    } else if (!former && held && held.revision === dto.revision && held.hash === undefined) {
+      const hash = await itemHash();
+      if (hash !== undefined) {
+        floor.set(dto.id, { revision: held.revision, hash, deleted: dto.deleted });
+        store.dirtyFloors.add(dto.owner);
+      }
     }
   }
   const floored = floor.get(dto.id);
@@ -652,14 +700,6 @@ export function noteOf(item: VaultItem): string {
 
 /** The accepted manifests read during one sync, by owner: asked once per owner, however many items. */
 const manifests = new WeakMap<VaultStore, Map<string, Promise<Manifest | null>>>();
-
-/**
- * The revision the accepted manifest of `owner` lists for an item, or 0: the other half of what
- * this browser accepted before (with the signed floor). A manifest that can't be read is none.
- */
-async function manifestRevision(deps: VaultDeps, store: VaultStore, owner: string, id: string): Promise<number> {
-  return (await manifestEntry(deps, store, owner, id))?.revision ?? 0;
-}
 
 /** The accepted manifest's entry for an item, when there is one. */
 async function manifestEntry(
