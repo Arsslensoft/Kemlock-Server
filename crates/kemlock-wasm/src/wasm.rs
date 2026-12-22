@@ -2126,7 +2126,7 @@ impl Vault {
         prf_output: &str,
         credential_id: &str,
     ) -> Result<String, JsError> {
-        let prf = b64::decode(prf_output).map_err(fail)?;
+        let prf = zeroize::Zeroizing::new(b64::decode(prf_output).map_err(fail)?);
         let credential = b64::decode(credential_id).map_err(fail)?;
         let (wrapped, key_version) = self
             .session

@@ -74,5 +74,3 @@ export function forgetSendLink(): void {
 }
 
 onForget(forgetSendLink);
-
-onForget(forgetSendLink);
