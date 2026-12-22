@@ -764,7 +764,8 @@ async fn a_passkey_registered_already_is_refused_before_the_proof_is_spent() {
             })),
         )
         .await;
-    assert_eq!(again.status, StatusCode::CONFLICT, "{:?}", again.json());
+    // The options exclude the account's own passkeys, so the answer itself is refused.
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.json());
 
     let (added, _) = pk
         .register_passkey(&d1, &s1, "Phone", None, Some(proof))
