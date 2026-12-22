@@ -440,7 +440,7 @@ describe('2SKD account password and email changes', () => {
       signOutOthers: true,
     });
     expect(api.changePassword).toHaveBeenCalledOnce();
-    const sent = api.changePassword.mock.calls[0]?.[0] as { wrappedRootKey: string; ticket: string };
+    const [sent] = api.changePassword.mock.calls[0] as unknown as [{ wrappedRootKey: string; ticket: string }];
     expect(sent.ticket).toBe('ticket-v2');
     expect(fromUtf8(decodeB64(sent.wrappedRootKey))).toContain('rewrapped-v2:');
     expect(fakeCalls.filter((c) => c === 'derive2skdAuthSecret')).toHaveLength(2);

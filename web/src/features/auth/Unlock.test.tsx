@@ -40,10 +40,6 @@ vi.mock('@/app/services', async () => {
   const { createSession } = await import('@/app/session');
   return { api: mocks.api, session: createSession() };
 });
-vi.mock('@/crypto-port', async () => {
-  const { crypto } = await import('@/test/fake-crypto');
-  return { vaultCrypto: crypto };
-});
 vi.mock('./afterSignIn', () => ({
   afterSignIn: mocks.afterSignIn,
 }));
@@ -116,7 +112,7 @@ describe('Unlock', () => {
 
     expect(screen.queryByLabelText('Secret Key')).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Master password'), 'correct horse battery');
+    await user.type(screen.getByLabelText('Master password', { selector: 'input' }), 'correct horse battery');
     await user.click(screen.getByRole('button', { name: 'Open the vault' }));
 
     const secretKeyInput = await screen.findByLabelText('Secret Key');
