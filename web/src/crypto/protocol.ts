@@ -538,6 +538,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async rotationWrapPassword(masterKey, exportKey) {
       return (await current()).rotationWrapPassword(masterKey, exportKey);
     },
+    async rotationWrapPasswordV2(passwordKey, secretKey, exportKey) {
+      return (await current()).rotationWrapPasswordV2(passwordKey, secretKey, exportKey);
+    },
     async rotationPrfWrap(prfOutput, credentialId) {
       return parse<PrfWrap>((await current()).rotationPrfWrap(prfOutput, credentialId));
     },

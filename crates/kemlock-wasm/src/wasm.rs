@@ -2127,6 +2127,23 @@ impl Vault {
         Ok(b64::encode(&wrapped))
     }
 
+    /// The new root key wrapped under a `v2` (2SKD) `password_key`, `secret_key`, and OPAQUE
+    /// `export_key`: base64url of the 92-byte password wrap at the new key version. Consumes
+    /// `password_key` and `export_key` on success; keeps `secret_key` unless released.
+    #[wasm_bindgen(js_name = rotationWrapPasswordV2)]
+    pub fn rotation_wrap_password_v2(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        export_key: u32,
+    ) -> Result<String, JsError> {
+        let wrapped = self
+            .session
+            .rotation_wrap_password_v2(password_key, secret_key, export_key)
+            .map_err(fail)?;
+        Ok(b64::encode(&wrapped))
+    }
+
     /// The new root key wrapped under a passkey's PRF output and credential id:
     /// `{wrappedKey, keyVersion}` at the new key version.
     #[wasm_bindgen(js_name = rotationPrfWrap)]

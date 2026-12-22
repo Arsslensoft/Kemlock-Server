@@ -190,6 +190,7 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     ),
     rotationResealSend: vi.fn(() => JSON.stringify({ sealedKey: 'c2s', meta: 'bWV0YQ' })),
     rotationWrapPassword: vi.fn(() => 'bmV3d3JhcA'),
+    rotationWrapPasswordV2: vi.fn(() => 'bmV3d3JhcC12Mg'),
     rotationPrfWrap: vi.fn(() => JSON.stringify({ wrappedKey: 'cHJm', keyVersion: 4 })),
     rotationKitMake: vi.fn(() =>
       JSON.stringify({ kitId: 'NEWKITID', pieces: ['n1', 'n2', 'n3'], wrappedKey: 'a2l0', keyVersion: 4 }),
@@ -757,6 +758,10 @@ describe('the dispatcher', () => {
     });
     expect(await dispatch('rotationWrapPassword', [7 as never, 9 as never])).toBe('bmV3d3JhcA');
     expect(vault.rotationWrapPassword).toHaveBeenCalledWith(7, 9);
+    expect(await dispatch('rotationWrapPasswordV2', [7 as never, 8 as never, 9 as never])).toBe(
+      'bmV3d3JhcC12Mg',
+    );
+    expect(vault.rotationWrapPasswordV2).toHaveBeenCalledWith(7, 8, 9);
     expect(await dispatch('rotationPrfWrap', ['cHJm', 'Y3JlZA'])).toEqual({ wrappedKey: 'cHJm', keyVersion: 4 });
     expect(await dispatch('rotationKitMake', [])).toMatchObject({ kitId: 'NEWKITID', keyVersion: 4 });
     expect(await dispatch('rotationSealRootKey', ['a3gx', 'account-recovery', 'YWFk'])).toBe('Ym94');

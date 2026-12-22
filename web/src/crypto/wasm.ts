@@ -258,6 +258,8 @@ export interface WasmVault {
   rotationResealSend(id: string, kind: string, sealedKey: string, meta: string): string;
   /** The new root key's password wrap, base64url, 92 bytes; consumes both handles. */
   rotationWrapPassword(master: number, exportKey: number): string;
+  /** The new root key's v2 (2SKD) password wrap, base64url, 92 bytes; consumes passwordKey and exportKey. */
+  rotationWrapPasswordV2(passwordKey: number, secretKey: number, exportKey: number): string;
   /** `{wrappedKey, keyVersion}` for the new root key. */
   rotationPrfWrap(prfOutput: string, credentialId: string): string;
   /** `{kitId, pieces, wrappedKey, keyVersion}` for the new root key. */

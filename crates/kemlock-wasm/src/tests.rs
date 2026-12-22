@@ -3742,6 +3742,51 @@ fn a_rotation_wraps_the_new_root_key_and_the_old_wraps_stay_old() {
 }
 
 #[wasm_bindgen_test]
+fn a_rotation_wraps_the_new_root_key_under_2skd_v2() {
+    let account = [0xAA; 16];
+    let (mut session, _) = open_account(account);
+    let started = session.rotation_start().expect("start");
+
+    let (sk_handle, sk_text) = session.secret_key_generate().expect("secret key");
+    let master = session.insert_master([3; 32]).expect("master handle");
+    let export = session.insert_export([4; 64]).expect("export handle");
+    let wrapped = session
+        .rotation_wrap_password_v2(master, sk_handle, export)
+        .expect("v2 password wrap");
+    // Password and export handles are consumed; the Secret Key handle stays until released.
+    assert!(session.master_bytes(master).is_err());
+    assert!(session.export_bytes(export).is_err());
+    assert!(session.secret_key(sk_handle).is_ok());
+
+    session.rotation_commit().expect("commit");
+    let expected_root = session.export_root().expect("root");
+
+    // Opens under v2 at the new key version, and fails at the old key version or under v1.
+    let mut verifier = Session::new();
+    let v_pw = verifier.insert_master([3; 32]).expect("pw");
+    let v_sk = verifier.secret_key_import(&sk_text).expect("sk");
+    let v_exp = verifier.insert_export([4; 64]).expect("exp");
+    verifier
+        .unlock_v2(
+            &account,
+            &wrapped,
+            v_pw,
+            v_sk,
+            v_exp,
+            started.key_version,
+            None,
+        )
+        .expect("unlock_v2 at new key version");
+    assert_eq!(
+        &verifier.export_root().expect("opened root")[..],
+        &expected_root[..]
+    );
+    assert!(
+        password_wrap::open(&[3; 32], &[4; 64], &wrapped, &account, started.key_version).is_err()
+    );
+}
+
+#[wasm_bindgen_test]
 fn a_rotation_seals_the_new_root_key_only_under_account_recovery_and_verifies_emergency_bundles() {
     let account = [0xA9; 16];
     let (mut session, own_bundle, own_signature) = open_account_signed(account);

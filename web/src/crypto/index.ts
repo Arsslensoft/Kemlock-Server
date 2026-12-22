@@ -177,6 +177,8 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     rotationResealSend: (input) => call('rotationResealSend', [input]),
     rotationWrapPassword: (masterKey, exportKey) =>
       call('rotationWrapPassword', [masterKey, exportKey]),
+    rotationWrapPasswordV2: (passwordKey, secretKey, exportKey) =>
+      call('rotationWrapPasswordV2', [passwordKey, secretKey, exportKey]),
     rotationPrfWrap: (prfOutput, credentialId) => call('rotationPrfWrap', [prfOutput, credentialId]),
     rotationKitMake: () => call('rotationKitMake', []),
     rotationDeviceCopySeal: (accountId, deviceId, keyVersion, tabId) =>

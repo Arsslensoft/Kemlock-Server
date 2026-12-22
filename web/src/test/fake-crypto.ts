@@ -361,6 +361,13 @@ export const crypto: CryptoPort = {
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
     return utf8(`wrapped:v${fakePendingVersion}:${fromUtf8(masterKey)}:${fromUtf8(exportKey)}`);
   },
+  async rotationWrapPasswordV2(passwordKey, secretKey, exportKey) {
+    calls.push('rotationWrapPasswordV2');
+    if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
+    return utf8(
+      `wrapped-v2:v${fakePendingVersion}:${fromUtf8(passwordKey)}:${fromUtf8(secretKey)}:${fromUtf8(exportKey)}`,
+    );
+  },
   async rotationPrfWrap(prfOutput, credentialId) {
     calls.push('rotationPrfWrap');
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');

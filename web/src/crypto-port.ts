@@ -383,6 +383,12 @@ export interface CryptoPort {
   }): Promise<{ sealedKey: Uint8Array; meta: Uint8Array }>;
   /** The new root key's 92-byte password wrap, under a fresh sign-in's two keys (both are spent). */
   rotationWrapPassword(masterKey: Uint8Array, exportKey: Uint8Array): Promise<Uint8Array>;
+  /** The new root key's 92-byte v2 (2SKD) password wrap; consumes passwordKey and exportKey. */
+  rotationWrapPasswordV2(
+    passwordKey: Uint8Array,
+    secretKey: Uint8Array,
+    exportKey: Uint8Array,
+  ): Promise<Uint8Array>;
   /** The new root key under a passkey's PRF output, at the new key version. */
   rotationPrfWrap(
     prfOutput: Uint8Array,
@@ -764,6 +770,15 @@ export function fromWorker(api: CryptoApi): CryptoPort {
       return decodeB64(
         await api.rotationWrapPassword(
           handleOf<'master-key'>(masterKey),
+          handleOf<'export-key'>(exportKey),
+        ),
+      );
+    },
+    async rotationWrapPasswordV2(passwordKey, secretKey, exportKey) {
+      return decodeB64(
+        await api.rotationWrapPasswordV2(
+          handleOf<'master-key'>(passwordKey),
+          handleOf<'secret-key'>(secretKey),
           handleOf<'export-key'>(exportKey),
         ),
       );

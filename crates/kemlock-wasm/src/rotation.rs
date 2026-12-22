@@ -223,6 +223,33 @@ impl Session {
         Ok(wrapped)
     }
 
+    /// The new root key wrapped under a `v2` (2SKD) `password_key`, `secret_key`, and OPAQUE
+    /// `export` key at the new key version. Consumes `password_key` and `export` on success;
+    /// keeps `secret_key` unless released by the caller.
+    pub(crate) fn rotation_wrap_password_v2(
+        &mut self,
+        password_key: u32,
+        secret_key: u32,
+        export: u32,
+    ) -> Result<Vec<u8>, Error> {
+        let account_id = self.unlocked()?.account_id;
+        let pk = self.master(password_key)?;
+        let sk = self.secret_key(secret_key)?;
+        let export_key = self.export(export)?;
+        let pending = self.pending()?;
+        let wrapped = password_wrap::seal_v2(
+            &pk,
+            sk.as_bytes(),
+            &export_key,
+            &pending.root,
+            &account_id,
+            pending.key_version,
+        )?;
+        self.release(password_key);
+        self.release(export);
+        Ok(wrapped)
+    }
+
     /// The new root key wrapped under a passkey's PRF output and credential id, at the new key
     /// version: `(wrap, key version)`.
     pub(crate) fn rotation_prf_wrap(

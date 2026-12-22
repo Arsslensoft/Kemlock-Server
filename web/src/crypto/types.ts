@@ -1043,6 +1043,12 @@ export interface CryptoApi {
   rotationResealSend(input: ResealSendInput): Promise<ResealedSend>;
   /** The new root key under a fresh sign-in's master key and export key; consumes both handles. */
   rotationWrapPassword(masterKey: MasterKeyHandle, exportKey: ExportKeyHandle): Promise<string>;
+  /** The new root key under a v2 (2SKD) password key, secret key and export key; consumes passwordKey and exportKey. */
+  rotationWrapPasswordV2(
+    passwordKey: MasterKeyHandle,
+    secretKey: SecretKeyHandle,
+    exportKey: ExportKeyHandle,
+  ): Promise<string>;
   /** The new root key under a passkey's PRF output and credential id, at the new key version. */
   rotationPrfWrap(prfOutput: string, credentialId: string): Promise<PrfWrap>;
   /** A new Recovery Kit for the new root key. */
@@ -1343,6 +1349,10 @@ export interface Ops {
   rotationResealSend: { args: [input: ResealSendInput]; result: ResealedSend };
   rotationWrapPassword: {
     args: [masterKey: MasterKeyHandle, exportKey: ExportKeyHandle];
+    result: string;
+  };
+  rotationWrapPasswordV2: {
+    args: [passwordKey: MasterKeyHandle, secretKey: SecretKeyHandle, exportKey: ExportKeyHandle];
     result: string;
   };
   rotationPrfWrap: { args: [prfOutput: string, credentialId: string]; result: PrfWrap };
