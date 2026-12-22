@@ -61,8 +61,9 @@ const CHAIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// How long a request to the file or Send routes may take before it is answered 408. These routes
 /// are merged after [`REQUEST_TIMEOUT`] so large uploads and on-demand federated blob fetches have
-/// more than 30 seconds, while slow-drip uploads remain bounded by a 5-minute request deadline.
-pub const UPLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// more than 30 seconds, while slow-drip uploads remain bounded by a 30-minute request deadline.
+/// A 100 MiB file on a slow link takes well over 5 minutes, so a shorter deadline fails it.
+pub const UPLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Wraps a file or Send router with an upload request deadline, answering `408 Request Timeout`
 /// when a request exceeds `timeout`.
@@ -878,7 +879,8 @@ mod tests {
         use axum::routing::{get, put};
         use tower::ServiceExt as _;
 
-        assert_eq!(UPLOAD_REQUEST_TIMEOUT, Duration::from_secs(5 * 60));
+        // A 100 MiB file at 512 kbit/s takes about 27 minutes.
+        assert_eq!(UPLOAD_REQUEST_TIMEOUT, Duration::from_secs(30 * 60));
 
         let api_timeout = Duration::from_millis(30);
         let upload_timeout = Duration::from_millis(250);
