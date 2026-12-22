@@ -14,6 +14,8 @@ import {
   type ReadOnlyNote,
   WrongAccount,
   clearOpenedUnsigned,
+  isOpenedUnsigned,
+  markOpenedKey,
   openKeyBox,
   openedReadOnlyReason,
   openUnchainedKeys,
@@ -612,5 +614,25 @@ describe('a box sealed under a key version its sealer has since replaced', () =>
     crypto.calls.length = 0;
     await openKeyBox(ctx, box);
     expect(crypto.calls).toContain(kind(''));
+  });
+});
+
+describe('openedReadOnlyReason', () => {
+  it('reports an unsigned collection key ahead of a signed-but-read-only space key', () => {
+    clearOpenedUnsigned();
+    markOpenedKey(SPACE, 'space', 'untrusted');
+    markOpenedKey(SPACE, `collection:${FINANCE}`, 'unsigned');
+    markOpenedKey(SPACE, `collection:${INFRA}`, 'former');
+
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('unsigned');
+    expect(isOpenedUnsigned(SPACE, FINANCE)).toBe(true);
+    // When the collection key is not unsigned, the space key's reason still leads.
+    expect(openedReadOnlyReason(SPACE, INFRA)).toBe('untrusted');
+    expect(isOpenedUnsigned(SPACE, INFRA)).toBe(false);
+
+    markOpenedKey(SPACE, 'space', 'former');
+    expect(openedReadOnlyReason(SPACE, FINANCE)).toBe('unsigned');
+    expect(isOpenedUnsigned(SPACE, FINANCE)).toBe(true);
+    clearOpenedUnsigned();
   });
 });
