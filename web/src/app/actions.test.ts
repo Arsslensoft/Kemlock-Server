@@ -26,6 +26,20 @@ describe('locking the vault', () => {
     expect(queryClient.getQueryData(['placement'])).toEqual({ ready: true });
     session.end();
   });
+
+  it('forgets the cached data even when locking the worker fails', async () => {
+    const lock = vi.spyOn(vaultCrypto, 'lock').mockRejectedValueOnce(new Error('worker crashed'));
+    try {
+      session.signedIn({ email: 'sam@example.co', userId: 'u', deviceId: 'd', admin: false });
+      session.unlocked();
+      queryClient.setQueryData(['vault'], [{ id: 'decrypted item' }]);
+      await expect(lockVault()).resolves.toBeUndefined();
+      expect(queryClient.getQueryData(['vault'])).toBeUndefined();
+    } finally {
+      lock.mockRestore();
+      session.end();
+    }
+  });
 });
 
 describe('forgetting what a session decrypted', () => {
