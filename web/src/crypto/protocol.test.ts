@@ -391,6 +391,27 @@ describe('the dispatcher', () => {
       'c3RhdGVtZW50',
       'c2ln',
     );
+    expect(
+      await dispatch('verifyConfirmation', [
+        {
+          ...facts,
+          confirmerBundle: 'YnVuZGxl',
+          statement: 'c3RhdGVtZW50',
+          signature: 'c2ln',
+          context: 'unchained-confirm',
+        },
+      ]),
+    ).toBe(true);
+    expect(vault.verifyConfirmation).toHaveBeenLastCalledWith(
+      'YnVuZGxl',
+      UUID,
+      UUID,
+      2,
+      'ZnA',
+      'c3RhdGVtZW50',
+      'c2ln',
+      'unchained-confirm',
+    );
   });
 
   it('refuses a key version that is not a u32 before it reaches the module', async () => {

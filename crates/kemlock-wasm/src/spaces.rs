@@ -207,6 +207,11 @@ impl SpaceKeys {
             return Err(Error::Invalid);
         }
         let Some(held) = self.chains.get(space) else {
+            // In unchained mode, a read-only space key (unsigned or untrusted sealer) blocks item
+            // writes across the space just as a read-only collection key blocks writes to it.
+            if let Ok((space_version, _)) = self.newest_space(space) {
+                self.require_settled_space(space, space_version)?;
+            }
             return self.require_settled_collection(space, collection, version);
         };
         if !held.trusted {

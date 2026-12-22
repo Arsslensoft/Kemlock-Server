@@ -758,14 +758,15 @@ export async function confirmMember(
   }
   // What the confirmer signs (docs/crypto.md, "Member confirmation"): that they compared this
   // fingerprint for this member of this space. The worker builds the 134 bytes, with the
-  // confirmer as the unlocked account, and signs nothing else under context `confirm`.
+  // confirmer as the unlocked account, and signs unchained confirmations under
+  // `unchained-confirm` so chain-era `confirm` statements are domain-separated.
   const statement = await deps.crypto.confirmationStatement({
     space: spaceId,
     member: member.user,
     memberKeyVersion: parsed.keyVersion,
     fingerprint: fingerprint.bytes,
   });
-  const signature = await deps.crypto.signStatement(statement, 'confirm');
+  const signature = await deps.crypto.signStatement(statement, 'unchained-confirm');
   return deps.api.confirm(spaceId, member.user, {
     fingerprint: encodeB64(fingerprint.bytes),
     statement: encodeB64(statement),

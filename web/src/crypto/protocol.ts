@@ -347,15 +347,27 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       return (await current()).signStatement(statement, context);
     },
     async verifyConfirmation(check) {
-      return (await current()).verifyConfirmation(
-        check.confirmerBundle,
-        check.space,
-        check.member,
-        toKeyVersion(check.memberKeyVersion),
-        check.fingerprint,
-        check.statement,
-        check.signature,
-      );
+      const vault = await current();
+      return check.context === undefined
+        ? vault.verifyConfirmation(
+            check.confirmerBundle,
+            check.space,
+            check.member,
+            toKeyVersion(check.memberKeyVersion),
+            check.fingerprint,
+            check.statement,
+            check.signature,
+          )
+        : vault.verifyConfirmation(
+            check.confirmerBundle,
+            check.space,
+            check.member,
+            toKeyVersion(check.memberKeyVersion),
+            check.fingerprint,
+            check.statement,
+            check.signature,
+            check.context,
+          );
     },
     async verifyKeyBox(check) {
       return (await current()).verifyKeyBox(

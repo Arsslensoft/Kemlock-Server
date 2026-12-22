@@ -206,12 +206,17 @@ export interface ConfirmationFacts {
   fingerprint: string;
 }
 
+/** Signing context for member confirmation verification. */
+export type ConfirmationContext = 'confirm' | 'unchained-confirm';
+
 /** A confirmation to check: its facts, the statement and signature, and the confirmer's bundle. */
 export interface ConfirmationCheck extends ConfirmationFacts {
   /** The confirmer's public bundle, base64url. */
   confirmerBundle: string;
   statement: string;
   signature: string;
+  /** Defaults to `'confirm'` when omitted. */
+  context?: ConfirmationContext;
 }
 
 // ---- the space chain (docs/crypto.md, "Space chain"; crates/kemlock-wasm/src/chain.rs) -----------

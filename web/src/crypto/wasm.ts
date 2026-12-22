@@ -100,6 +100,7 @@ export interface WasmVault {
     fingerprint: string,
     statement: string,
     signature: string,
+    context?: string,
   ): boolean;
   /** Whether a key box signature is the sealer's (`collectionId` empty for a space key). */
   verifyKeyBox(

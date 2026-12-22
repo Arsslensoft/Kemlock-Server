@@ -99,7 +99,11 @@ export function members(): MemberViewDto[] {
  * The member as someone else's confirmation would leave them: `by` signed (as the fake crypto
  * signs) that they compared this member's bundle.
  */
-export async function confirmedBy(by: string, view: MemberViewDto): Promise<MemberViewDto> {
+export async function confirmedBy(
+  by: string,
+  view: MemberViewDto,
+  context: 'confirm' | 'unchained-confirm' = 'confirm',
+): Promise<MemberViewDto> {
   const fingerprint = await fingerprintBytes(decodeB64(view.publicBundle));
   const statement = utf8(JSON.stringify(['confirm', SPACE, view.user, view.userKeyVersion]));
   return {
@@ -110,7 +114,7 @@ export async function confirmedBy(by: string, view: MemberViewDto): Promise<Memb
       fingerprint: encodeB64(fingerprint),
       memberKeyVersion: view.userKeyVersion,
       statement: encodeB64(statement),
-      signature: encodeB64(utf8(`sig>confirm>${fromUtf8(statement)}`)),
+      signature: encodeB64(utf8(`sig>${context}>${fromUtf8(statement)}`)),
     },
   };
 }

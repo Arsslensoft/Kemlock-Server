@@ -347,12 +347,14 @@ export function fakeSpaceCrypto(): FakeSpaces {
     async ownFingerprint() {
       return fake.ownFingerprintText;
     },
-    async verifyConfirmation({ space, member, memberKeyVersion, statement, signature }) {
+    async verifyConfirmation({ space, member, memberKeyVersion, statement, signature, context }) {
       calls.push('verifyConfirmation');
-      // Like the worker: the statement must be the one these facts give, and the signature theirs.
+      const expectedContext = context ?? 'confirm';
+      // Like the worker: the statement must be the one these facts give, and the signature theirs
+      // under the requested signing context.
       return (
         fromUtf8(statement) === JSON.stringify(['confirm', space, member, memberKeyVersion]) &&
-        fromUtf8(signature) === `sig>confirm>${fromUtf8(statement)}`
+        fromUtf8(signature) === `sig>${expectedContext}>${fromUtf8(statement)}`
       );
     },
   };

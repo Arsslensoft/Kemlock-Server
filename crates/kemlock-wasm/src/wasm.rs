@@ -1118,7 +1118,8 @@ impl Vault {
     }
 
     /// A `sig1` signature (base64url, 3,373 bytes) over a confirmation statement of the unlocked
-    /// account. Only context `confirm` and a statement of that shape are signed.
+    /// account. Only contexts `confirm` and `unchained-confirm`, with a statement of that shape,
+    /// are signed.
     #[wasm_bindgen(js_name = signStatement)]
     pub fn sign_statement(&self, statement: &str, context: &str) -> Result<String, JsError> {
         let statement = b64::decode(statement).map_err(fail)?;
@@ -1130,8 +1131,9 @@ impl Vault {
     }
 
     /// Whether `signature` is the confirmer's `sig1` signature over exactly the statement of
-    /// these facts, under the key in the confirmer's bundle (base64url). Anything malformed is
-    /// simply `false`.
+    /// these facts, under the key in the confirmer's bundle (base64url). `context` defaults to
+    /// `"confirm"`; passing `"unchained-confirm"` checks only the unchained confirmation context
+    /// so chain-era `"confirm"` statements cannot replay. Anything malformed is simply `false`.
     #[wasm_bindgen(js_name = verifyConfirmation)]
     #[allow(clippy::too_many_arguments)]
     pub fn verify_confirmation(
@@ -1143,6 +1145,7 @@ impl Vault {
         fingerprint: &str,
         statement: &str,
         signature: &str,
+        context: Option<String>,
     ) -> bool {
         let (Ok(bundle), Ok(statement), Ok(signature), Ok(facts)) = (
             b64::decode(confirmer_bundle),
@@ -1152,7 +1155,12 @@ impl Vault {
         ) else {
             return false;
         };
-        sharing::verify_confirmation(&bundle, &facts, &statement, &signature)
+        match context.as_deref() {
+            None => sharing::verify_confirmation(&bundle, &facts, &statement, &signature),
+            Some(ctx) => {
+                sharing::verify_confirmation_with_context(&bundle, &facts, &statement, &signature, ctx)
+            }
+        }
     }
 
     /// Opens a root key sealed to this account for emergency access and keeps it behind a handle

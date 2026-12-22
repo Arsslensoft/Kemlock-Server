@@ -867,6 +867,20 @@ fn keys_opened_from_an_unsigned_box_are_read_only() {
             .seal_space_item(&space, &collection, &[0x75; 16], "login", 1, b"{}")
             .is_err()
     );
+    // Even if the collection key is opened writable while the space key remains read-only,
+    // item writes are still refused until the space key is trusted too.
+    member
+        .open_collection(&space, &collection, 1, &for_collection.sealed)
+        .expect("open the signed collection key");
+    assert!(
+        member
+            .seal_space_item(&space, &collection, &[0x75; 16], "login", 1, b"{}")
+            .is_err(),
+        "the space key is still read-only"
+    );
+    member
+        .open_collection_unsigned(&space, &collection, 1, &for_collection.sealed)
+        .expect("re-open collection key read-only");
     assert!(member.new_collection(&space, &[0x76; 16], "Other").is_err());
     assert!(
         member
@@ -1096,6 +1110,70 @@ fn the_confirmation_statement_and_signature_match_the_vectors() {
             Err(Error::Invalid)
         );
     }
+}
+
+#[wasm_bindgen_test]
+fn unchained_confirmation_context_cannot_be_forged_from_chain_confirm() {
+    let confirmer = [0x91u8; 16];
+    let (session, bundle) = open_account(confirmer);
+    let bundle_bytes = bundle.to_bytes();
+    let facts = sharing::Facts::new([0x92; 16], [0x93; 16], 1, &[0x94; 64]).expect("facts");
+    let statement = session.confirmation_statement(&facts).expect("statement");
+
+    // A chain-era `"confirm"` signature verifies under `"confirm"` only, never `"unchained-confirm"`.
+    let chain_sig = session
+        .sign_statement(&statement, sharing::CONFIRM_CONTEXT)
+        .expect("sign confirm");
+    assert!(sharing::verify_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &chain_sig
+    ));
+    assert!(!sharing::verify_unchained_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &chain_sig
+    ));
+    assert!(!sharing::verify_confirmation_with_context(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &chain_sig,
+        sharing::UNCHAINED_CONFIRM_CONTEXT
+    ));
+
+    // An `"unchained-confirm"` signature verifies under `"unchained-confirm"` only, never `"confirm"`.
+    let unchained_sig = session
+        .sign_statement(&statement, sharing::UNCHAINED_CONFIRM_CONTEXT)
+        .expect("sign unchained-confirm");
+    assert!(sharing::verify_unchained_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig
+    ));
+    assert!(sharing::verify_confirmation_with_context(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig,
+        sharing::UNCHAINED_CONFIRM_CONTEXT
+    ));
+    assert!(!sharing::verify_confirmation(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig
+    ));
+    assert!(!sharing::verify_confirmation_with_context(
+        &bundle_bytes,
+        &facts,
+        &statement,
+        &unchained_sig,
+        "bundle"
+    ));
 }
 
 #[wasm_bindgen_test]
