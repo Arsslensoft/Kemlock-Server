@@ -14,9 +14,14 @@
 //                and is accepted (docs/crypto.md, "Signed item writes");
 //   implausible  a revision no run of writes could have reached from the entry's;
 //   conflict     an item at its entry's revision with a different ciphertext hash, or a tombstone
-//                where the manifest lists a live entry at that revision.
+//                where the manifest lists a live entry at that revision, in a copy no current
+//                member signed.
 //
 // Items newer than or absent from the manifest are accepted; the next signed manifest lists them.
+// So is a signed copy at its entry's revision that says something else (a sibling, after
+// kemlock-core): two servers of a federation may each pick another head at one revision, and the
+// next signed manifest lists the one served. A copy signed by a member since removed counts as
+// signed only when it is the very copy this browser accepted before (vault.ts).
 import { TOMBSTONE_HASH, type Manifest, type ManifestEntry } from './format';
 
 /** What the server served of one item: its revision and the hash of its ciphertext (hex). */
@@ -84,7 +89,7 @@ export interface Finding {
   manifestRevision?: number;
 }
 
-type Verdict = FlaggedVerdict | 'expected' | 'unlisted';
+type Verdict = FlaggedVerdict | 'expected' | 'unlisted' | 'sibling';
 
 function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt: number | undefined): Verdict {
   if (!item.own && entry && item.revision > entry.revision + MAX_JUMP) return 'implausible';
@@ -104,7 +109,8 @@ function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt:
   }
   if (item.revision < entry.revision) return 'rolled-back';
   if (item.revision > entry.revision) return 'unlisted';
-  return item.deleted === entry.deleted && item.hash === entry.hash ? 'expected' : 'conflict';
+  if (item.deleted === entry.deleted && item.hash === entry.hash) return 'expected';
+  return item.signed ? 'sibling' : 'conflict';
 }
 
 /**
@@ -173,6 +179,8 @@ export function recordDeleted(
  *
  * - a live item whose envelope opened (or that this browser wrote), at a higher revision than
  *   listed, no more than `MAX_JUMP` above it;
+ * - a signed sibling: a copy at the listed revision of a live entry that says something else and
+ *   carries a verified write signature;
  * - a tombstone this browser wrote, or a higher one for an entry already deleted. A tombstone the
  *   server served for a live item is never signed in: it may be the server hiding the item;
  * - nothing for an id in `skip` (what the check flagged), and no live item for an id this device
@@ -210,6 +218,8 @@ export function mergeEntries(
     };
     if (!listed) byId.set(id, entry);
     else if (item.revision > listed.revision && !(listed.deleted && !item.deleted)) {
+      byId.set(id, entry);
+    } else if (item.revision === listed.revision && item.signed && !listed.deleted) {
       byId.set(id, entry);
     }
   }

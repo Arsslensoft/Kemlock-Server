@@ -1331,15 +1331,19 @@ keeps one of them from freezing it.
   *resurrected*; a tombstone the client did not write for an entry the manifest lists live is
   *deleted* (another device may have deleted it, or the server is hiding it, and nothing tells
   them apart), unless the tombstone's write signature verifies ("Signed item writes"): then it is
-  a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*. Each is shown to the
-  person as a warning. An item newer than its entry, or not listed, was written by a device that
+  a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*; an item at its
+  entry's revision with another ciphertext hash or deleted state is in *conflict*, unless that copy's
+  write signature verifies: two servers of a federation may each pick another head at one revision,
+  so a signed one is accepted as a *sibling*, and the next manifest lists it. A copy signed by a
+  member since removed counts as signed only when it is the very copy accepted before. Each warning
+  is shown to the person. An item newer than its entry, or not listed, was written by a device that
   has not signed a manifest since (an app that writes none, for one), and is accepted.
 - **Writing.** After its own writes, and only then, a client signs the manifest it last accepted
   with items it was served taken in, at a counter one above the highest it knows (above the server's
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so
-  one the server made up cannot open) and tombstones it wrote itself, at a revision above the
-  entry's and not 2^32 above it. It never takes in an item served at a lower revision, never drops
+  one the server made up cannot open) and tombstones it wrote itself or whose write signature
+  verifies, at a revision above the entry's (or at it, for a signed sibling) and not 2^32 above it. It never takes in an item served at a lower revision, never drops
   an entry for an item the server did not serve, never makes a deleted entry live, and takes in
   nothing for an id it flagged or saw deleted, so signing never makes a rollback, a hidden item
   or a resurrection permanent. A tombstone that is neither served nor remembered as seen is dropped,

@@ -49,17 +49,28 @@ describe('compareLedger', () => {
     expect(found).toEqual([]);
   });
 
-  it('flags an item served at the same revision with a different hash or a tombstone against a live entry', () => {
+  it('flags an unsigned item served at the same revision with a different hash or a tombstone against a live entry', () => {
     expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: live(2, H2) }))).toEqual([
       { id: A, verdict: 'conflict', revision: 2, manifestRevision: 2 },
     ]);
-    // A tombstone at the exact revision of a live entry is a conflict too, even if signed or own.
+    // A tombstone at the exact revision of a live entry is a conflict too.
     expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: gone(2) }))).toEqual([
       { id: A, verdict: 'conflict', revision: 2, manifestRevision: 2 },
     ]);
-    expect(compareLedger(manifest([entry(A, 2)]), {}, ledger({ [A]: gone(2, true, true) }))).toEqual([
-      { id: A, verdict: 'conflict', revision: 2, manifestRevision: 2 },
-    ]);
+  });
+
+  it('takes a signed sibling at the same revision, and lists it in the next manifest', () => {
+    // Two servers of a federation may each pick another head at one revision. A removed member's
+    // copy arrives unsigned here (`former`), so the case above covers it.
+    const sibling = ledger({ [A]: live(2, H2, false, true, true) });
+    expect(compareLedger(manifest([entry(A, 2)]), {}, sibling)).toEqual([]);
+    expect(mergeEntries([entry(A, 2)], sibling, {}, NONE)).toEqual([entry(A, 2, H2)]);
+    // An unsigned one changes nothing.
+    expect(mergeEntries([entry(A, 2)], ledger({ [A]: live(2, H2) }), {}, NONE)).toEqual([entry(A, 2)]);
+    // A signed deletion at that revision is its writer's too.
+    const deleted = ledger({ [A]: gone(2, false, true) });
+    expect(compareLedger(manifest([entry(A, 2)]), {}, deleted)).toEqual([]);
+    expect(mergeEntries([entry(A, 2)], deleted, {}, NONE)).toEqual([tomb(A, 2)]);
   });
 
   it('flags an item served at a lower revision than its entry', () => {
