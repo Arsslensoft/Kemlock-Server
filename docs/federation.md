@@ -463,7 +463,7 @@ rotation are **home-only**: the vault's home orders them. Each change of home ra
 | --- | --- |
 | 0 | version `1` |
 | 1 | vault (owner) |
-| 2 | index: `(epoch << 32) + n`, where `n` counts the records made under that epoch, from 1, so a home that was replaced and the one that replaced it never make two records with one index; a peer pulls after the highest index among the records it holds that the other signed |
+| 2 | index: `(epoch << 32) + n`, where `n` counts the records made under that epoch, from 1, so a home that was replaced and the one that replaced it never make two records with one index; a peer pulls after the highest index among the records it holds that the other signed, leaving out the quarantined ones of the current epoch |
 | 3 | epoch the write was made under, from 1 |
 | 4 | kind (text, 1 to 64 bytes) |
 | 5 | payload (bytes, at most 256 KiB), for the code that wrote it |
@@ -474,14 +474,24 @@ epoch, from the home, is applied; an older epoch is **quarantined** for the vaul
 drop and applies nothing; a newer epoch means a promotion was missed and stops the sync; a record
 from outside the set, or of the current epoch from a server that isn't the home, is refused.
 
+**A home record is applied only from a signer the receiver is paired with.** Across a chain of
+pairings ("Relaying across a chain") a receiver may know the home's key only from a peer's
+attestation. A current-epoch record signed with such a key is quarantined too, never applied or
+passed on, because a peer that vouches for a key could otherwise write the members, roles and keys of
+a vault whose home the receiver never met. Once the receiver pairs with the signer, it asks for the
+record again (quarantined records of the current epoch don't move its cursor, "index" above), checks
+it against the pinned key and, when the signer and content are those it held, applies it, in index
+order. Peers are given applied records only.
+
 A home record's index must belong to its epoch (`index >> 32 == epoch`): a record whose index lies in
 another epoch's range is refused, so a server can't claim the indexes a later home will use. A
 stale-epoch record is kept for the admins only when its signer was the home of that epoch, as far as
 the receiver knows (each promotion adds the home it replaced to the vault's history, and an epoch the
 receiver never saw is not checked), and a vault keeps at most 256 quarantined records; a later one is
-dropped and logged. For an epoch whose home the receiver never saw, one signer may hold at most 32 of
-them, so one member of the set can't fill the quarantine and push out the others'. Two records by
-different servers at one index are not both kept: the first
+dropped and logged. For an epoch whose home the receiver never saw, and for a signer whose key is
+only learned, one signer may hold at most 32 of them, so one member of the set can't fill the
+quarantine and push out the others'. Neither bound stops a record from applying once its signer is
+paired: it is asked for again then. Two records by different servers at one index are not both kept: the first
 stays and the second is refused and logged.
 
 **Promotion record**, an envelope signed with `sig1("federation-promotion", body)` by the *new*
@@ -518,6 +528,8 @@ another server announces is the admin setting `federation_promotion` (environmen
 - With `auto`, a replica applies it at once, as before ("the first to arrive wins").
 - A peer that is the vault's home by what it knows holds it whatever the setting says: it is the
   server a promotion takes the vault from.
+- A peer that isn't paired with the new home, and knows its key only from another peer's
+  attestation, holds it whatever the setting says too.
 
 The admin sees the held promotions at `GET /admin/v1/federation/promotions` (and as `heldPromotions`
 beside each vault), accepts one with `POST /admin/v1/federation/vaults/{owner}/demotion` (with a
@@ -664,10 +676,16 @@ when none: `{0: salt, 1: hash}`, 32 bytes each), 7 view limit (absent for none),
 revised at; times are Unix milliseconds. A receiver checks every length, that a file Send has a
 file and a note has none, and refuses unknown fields.
 
-A replica adds a row for each Send it lacks, with the same id and so the same link, and copies a
-file as it copies an attachment: `Blob` requests of at most 2 MiB (the responder serves the blob of
-a Send of the vault's owner whose bytes have arrived), only up to 50 MiB, and a larger file gets its
-row only and is fetched from a peer the first time someone opens the Send. A file of more than 512
+**Sends are made at the home.** A new Send is taken only from the vault's current home: one that
+another server in the set introduces is left out, so that a replica can't make Sends in the account's
+name. A replica answers `POST /kem/v1/sends` with 503 (`send-home-unavailable`, naming the home by
+its address, or by its server id when no address is known) before it stores anything. A promotion
+moves this to the new home.
+
+A replica adds a row for each Send it lacks that the home lists, with the same id and so the same
+link, and copies a file as it copies an attachment: `Blob` requests of at most 2 MiB (the responder
+serves the blob of a Send of the vault's owner whose bytes have arrived), only up to 50 MiB, and a
+larger file gets its row only and is fetched from a peer the first time someone opens the Send. A file of more than 512
 MiB is not taken. A `kma1` file is stored through the blob store's `KMA1` check, as an upload is; an
 `opaque` file (one whose format the server can't read) is held to the announced
 size alone. A file that can't be fetched or fails its check leaves its Send out until the next
@@ -843,12 +861,14 @@ peer is unpaired.
 
 Records are posted to `POST /fed/v1/keys` (204, or a bare 400), not sent over a session, because
 after a rotation the new key's sessions are refused until the record is applied: a server delivers
-its pending records to a peer before it opens a session to it. Each server keeps the newest record of
+its pending records to a peer before it opens a session to it. The route is open, because a record is
+its own authentication, so it is rate-limited: 20 posts a minute from one source address (an IPv6
+one counted by its `/64`) and 300 from all addresses together, then `429` with `Retry-After`. A
+record that wasn't delivered is sent again at the next visit. Each server keeps the newest record of
 each kind for each server and passes them on to its other peers, so a revocation reaches peers the
 revoked server isn't paired with. The admin console rotates with
 `POST /admin/v1/federation/identity/rotate` and revokes with `.../identity/revoke`, both with a
-step-up token; a revoking server takes a new key and every peer must pair with it
-again.
+step-up token; a revoking server takes a new key and every peer must pair with it again.
 
 **Relaying across a chain.** A vault's home and replicas need only form a connected chain of
 pairings. A server that is paired with the next one in the chain still checks the origin signature
@@ -870,7 +890,9 @@ body)` by its identity key:
 The receiver trusts the attester as it trusts the pairings of the chain: it checks the signature
 under the key it pinned for the attester, that the attester is the peer that answered, that the
 record is for this vault and names a server in the vault's set, and that it isn't about itself. A key
-learned this way is kept and used only for servers the receiver isn't paired with: a key from
+learned this way is kept and used only for servers the receiver isn't paired with, and it is not
+enough to act as a home: a home record signed with it is quarantined and a promotion to it is held
+("Home epochs, promotion and the fence"). A key from
 pairing always wins, a different key from another attester than the first is refused, and a
 rotation or revocation of the server's key (above) updates or drops it. A change from an origin
 that is neither paired nor in the vault's set is refused whatever key signed it. The replication
