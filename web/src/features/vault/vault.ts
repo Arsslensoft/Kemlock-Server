@@ -167,6 +167,12 @@ export interface VaultDeps {
    * before a key was marked for an item under it to open.
    */
   acceptedManifest?: (owner: string) => Promise<Manifest | null>;
+  /**
+   * Called during `syncVault` once all personal-vault items across every page have been applied and
+   * before space items are opened, so synced personal metadata (e.g. `chainedSpaces` in `settings`)
+   * is available when space chains are verified.
+   */
+  onPersonalSynced?: () => void;
   now?: () => Date;
   newId?: () => string;
 }
@@ -492,6 +498,8 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
   deps.writes?.beginSync();
   manifests.delete(store);
   let since = store.cursor;
+  let lastCursor = store.cursor;
+  const deferredSpace: ItemDto[] = [];
   for (;;) {
     let result: SyncResult;
     try {
@@ -499,24 +507,39 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     } catch (error) {
       if (isApiError(error, 'full-sync-required') && since !== undefined) {
         store.reset();
+        deferredSpace.length = 0;
         since = undefined;
+        lastCursor = undefined;
         continue;
       }
       throw error;
     }
     if (result.notModified) break;
-    // Process signed items before unsigned items within a page so `signedOwners` is populated
-    // before any unsigned item of the same owner is inspected.
-    const ordered = [
-      ...result.page.items.filter((dto) => Boolean(dto.writeSignature)),
-      ...result.page.items.filter((dto) => !dto.writeSignature),
+    // Process personal items first across all pages (signed before unsigned) and defer space items
+    // until personal metadata (such as `chainedSpaces` in the `settings` item) is opened.
+    const personal = result.page.items.filter((dto) => spaceOf(dto.owner) === null);
+    const orderedPersonal = [
+      ...personal.filter((dto) => Boolean(dto.writeSignature)),
+      ...personal.filter((dto) => !dto.writeSignature),
     ];
-    for (const dto of ordered) await apply(deps, store, dto);
-    await keepFloors(deps, store);
-    store.cursor = result.page.cursor;
+    for (const dto of orderedPersonal) await apply(deps, store, dto);
+    for (const dto of result.page.items) {
+      if (spaceOf(dto.owner) !== null) deferredSpace.push(dto);
+    }
+    lastCursor = result.page.cursor;
     since = result.page.cursor;
     if (!result.page.more) break;
   }
+  deps.onPersonalSynced?.();
+  if (deferredSpace.length > 0) {
+    const orderedSpace = [
+      ...deferredSpace.filter((dto) => Boolean(dto.writeSignature)),
+      ...deferredSpace.filter((dto) => !dto.writeSignature),
+    ];
+    for (const dto of orderedSpace) await apply(deps, store, dto);
+  }
+  await keepFloors(deps, store);
+  store.cursor = lastCursor;
   return store.snapshot();
 }
 

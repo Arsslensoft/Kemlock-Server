@@ -219,7 +219,7 @@ export interface WasmVault {
   /** Whether the signature is the bundle's sig1 key over the write (fields as JSON). */
   itemWriteVerify(signerBundle: string, fields: string, signature: string): boolean;
   // The space chain: JSON in and out (see crates/kemlock-wasm/src/chain.rs).
-  verifySpaceChain(spaceId: string, records: string, anchor?: string): string;
+  verifySpaceChain(spaceId: string, records: string, anchor?: string, knownChained?: boolean): string;
   newChainedSpace(
     spaceId: string,
     collectionId: string,

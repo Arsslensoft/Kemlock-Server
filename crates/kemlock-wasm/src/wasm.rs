@@ -1832,6 +1832,7 @@ impl Vault {
         space_id: &str,
         records: &str,
         anchor: Option<String>,
+        known_chained: Option<bool>,
     ) -> Result<String, JsError> {
         let space = ids::parse_uuid(space_id).map_err(fail)?;
         let records: Vec<chain::WireIn> =
@@ -1842,7 +1843,7 @@ impl Vault {
         };
         let verdict = self
             .session
-            .verify_space_chain(&space, &records, anchor.as_ref())
+            .verify_space_chain_known(&space, &records, anchor.as_ref(), known_chained == Some(true))
             .map_err(fail)?;
         json(&verdict)
     }

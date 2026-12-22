@@ -150,6 +150,7 @@ export interface SpaceCrypto extends SharingCrypto {
     spaceId: string;
     records: ChainRecord[];
     anchor?: ChainAnchor;
+    knownChained?: boolean;
   }): Promise<ChainVerdict>;
   /**
    * A new space as a chain: the body of the append route, with the `create` record signed here,

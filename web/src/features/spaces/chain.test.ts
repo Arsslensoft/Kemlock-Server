@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChainMember, ChainView } from '@/crypto/types';
 import { type AnchorStore, memoryAnchorStore } from '@/spaces/anchors';
+import { type ChainedSpaceStore, memoryChainedSpaceStore } from '@/spaces/chainedSync';
 import { NO_CHAIN, fakeSpaceCrypto } from '@/test/fake-space-crypto';
 import {
   type ChainDeps,
@@ -242,6 +243,69 @@ describe('checking a space’s chain', () => {
     };
     const trust = await checkSpaceChain({ ...deps, anchors: broken } satisfies ChainDeps, SPACE, ME);
     expect(trust).toMatchObject({ kind: 'unverified', reason: 'unreachable' });
+  });
+
+  it('syncs chained space ids and refuses /chain: [] on a fresh browser without local seen marks', async () => {
+    const chainedSpaces = memoryChainedSpaceStore();
+    const { deps, anchors } = setup(view());
+    expect((await checkSpaceChain({ ...deps, chainedSpaces }, SPACE, ME)).kind).toBe('verified');
+    expect([...(await chainedSpaces.load(ME))]).toEqual([SPACE]);
+    expect(await anchors.seen(ME, SPACE)).toBe(true);
+
+    // Fresh browser: empty IndexedDB anchor/seen store, server serves `/chain: []` (chain stripping).
+    const freshAnchors = memoryAnchorStore();
+    const freshApi = fakeSpacesApi();
+    freshApi.chain.mockResolvedValue([]);
+    const freshCrypto = fakeSpaceCrypto();
+    freshCrypto.chain = NO_CHAIN;
+    const spy = vi.spyOn(freshCrypto, 'verifySpaceChain');
+    expect(
+      await checkSpaceChain(
+        { api: freshApi, crypto: freshCrypto, anchors: freshAnchors, chainedSpaces },
+        SPACE,
+        ME,
+      ),
+    ).toEqual({ kind: 'unverified', reason: 'rolled back', seq: null });
+    expect(spy).toHaveBeenCalledWith({ spaceId: SPACE, records: [], knownChained: true });
+    expect(await freshAnchors.seen(ME, SPACE)).toBe(true);
+
+    // A space absent from both local and synced sets is still read as unchained.
+    expect(
+      await checkSpaceChain(
+        { api: freshApi, crypto: freshCrypto, anchors: freshAnchors, chainedSpaces },
+        THEO,
+        ME,
+      ),
+    ).toEqual({ kind: 'unchained' });
+  });
+
+  it('fails closed when loading the synced chained-space set throws while /chain is empty', async () => {
+    const freshApi = fakeSpacesApi();
+    freshApi.chain.mockResolvedValue([]);
+    const freshCrypto = fakeSpaceCrypto();
+    freshCrypto.chain = NO_CHAIN;
+    const brokenSync: ChainedSpaceStore = {
+      load: () => Promise.reject(new Error('sync offline')),
+      remember: () => Promise.resolve(),
+    };
+    expect(
+      await checkSpaceChain(
+        { api: freshApi, crypto: freshCrypto, anchors: memoryAnchorStore(), chainedSpaces: brokenSync },
+        SPACE,
+        ME,
+      ),
+    ).toEqual({ kind: 'unverified', reason: 'unreachable', seq: null });
+  });
+
+  it('records a refused non-empty chain in the synced chained-space set too', async () => {
+    const chainedSpaces = memoryChainedSpaceStore();
+    const { deps } = setup({ ok: false, reason: 'forked', seq: 3 });
+    expect(await checkSpaceChain({ ...deps, chainedSpaces }, SPACE, ME)).toEqual({
+      kind: 'unverified',
+      reason: 'forked',
+      seq: 3,
+    });
+    expect([...(await chainedSpaces.load(ME))]).toEqual([SPACE]);
   });
 });
 

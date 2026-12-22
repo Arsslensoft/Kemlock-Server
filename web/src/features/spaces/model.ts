@@ -27,6 +27,7 @@ import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { type Manifest, ciphertextHash } from '@/manifest/format';
 import { type Fingerprint, fingerprintBytes } from '@/sharing/bundle';
 import type { AnchorStore, PinStore } from '@/spaces/anchors';
+import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { openSpaceKeys } from './keys';
 import { resealSpaceReportMeta } from '@/features/reports/spaceReportStore';
@@ -55,6 +56,8 @@ export interface SpaceDeps {
   newId?: () => string;
   /** Where this browser keeps the anchors of the chains it verified; its IndexedDB when left out. */
   anchors?: AnchorStore;
+  /** Account-synced set of space IDs known to have a chain (in the personal vault `settings` item). */
+  chainedSpaces?: ChainedSpaceStore;
   /** Where it keeps the members whose fingerprint a person compared here. */
   pins?: PinStore;
   /** Where it keeps the key boxes it accepted, so one sealed before keys were signed is flagged once. */

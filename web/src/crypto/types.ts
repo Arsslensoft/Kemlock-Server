@@ -964,6 +964,7 @@ export interface CryptoApi {
     spaceId: string;
     records: ChainRecord[];
     anchor?: ChainAnchor;
+    knownChained?: boolean;
   }): Promise<ChainVerdict>;
   /**
    * A new space as a chain: the body of POST /kem/v1/spaces/{id}/chain, with a `create` record
@@ -1300,7 +1301,7 @@ export interface Ops {
   };
   // The space chain.
   verifySpaceChain: {
-    args: [input: { spaceId: string; records: ChainRecord[]; anchor?: ChainAnchor }];
+    args: [input: { spaceId: string; records: ChainRecord[]; anchor?: ChainAnchor; knownChained?: boolean }];
     result: ChainVerdict;
   };
   newChainedSpace: { args: [input: NewSpaceInput & { at: number }]; result: ChainAppend };

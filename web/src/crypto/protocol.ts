@@ -418,14 +418,22 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         (await current()).sealCollectionKeyTo(spaceId, collectionId, recipientKx1, recipientId),
       );
     },
-    async verifySpaceChain({ spaceId, records, anchor }) {
-      return parse<ChainVerdict>(
-        (await current()).verifySpaceChain(
-          spaceId,
-          JSON.stringify(records),
-          anchor === undefined ? undefined : JSON.stringify(anchor),
-        ),
-      );
+    async verifySpaceChain({ spaceId, records, anchor, knownChained }) {
+      const vault = await current();
+      const raw =
+        knownChained === undefined
+          ? vault.verifySpaceChain(
+              spaceId,
+              JSON.stringify(records),
+              anchor === undefined ? undefined : JSON.stringify(anchor),
+            )
+          : vault.verifySpaceChain(
+              spaceId,
+              JSON.stringify(records),
+              anchor === undefined ? undefined : JSON.stringify(anchor),
+              knownChained,
+            );
+      return parse<ChainVerdict>(raw);
     },
     async newChainedSpace({ spaceId, collectionId, spaceName, collectionName, at }) {
       if (!Number.isInteger(at) || at < 0 || at > 0xffff_ffff) throw new CryptoError('invalid');

@@ -2267,6 +2267,32 @@ fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
 }
 
 #[wasm_bindgen_test]
+fn a_known_chained_space_refuses_an_empty_chain_and_stays_closed() {
+    let space = [0xD8u8; 16];
+    let (mut session, _) = open_account([0xD9; 16]);
+    // A fresh session with no local anchor but told the space is known to be chained refuses an
+    // empty chain as rolled back and closes the space to unchained key operations.
+    let verdict = session
+        .verify_space_chain_known(&space, &[], None, true)
+        .expect("verdict");
+    let view = serde_json::to_value(&verdict).expect("json");
+    assert_eq!(view["ok"], false);
+    assert_eq!(view["reason"], "rolled back");
+    assert_eq!(
+        session.open_space(&space, 1, &[0; 1661]),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        session.new_space(&space, &[1; 16], "a", "b").map(|_| ()),
+        Err(Error::Invalid)
+    );
+    // A subsequent empty-chain check without the flag still refuses because the space is marked refused.
+    let again = verdict_json(&mut session, &space, &[]);
+    assert_eq!(again["ok"], false);
+    assert_eq!(again["reason"], "rolled back");
+}
+
+#[wasm_bindgen_test]
 fn keys_opened_outside_the_chain_do_not_outlive_a_chain_or_a_refusal() {
     let held_for = |session: &Session, space: &[u8; 16]| {
         let unlocked = session.unlocked().expect("unlocked");

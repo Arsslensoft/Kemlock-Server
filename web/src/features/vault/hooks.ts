@@ -3,7 +3,8 @@ import { queryOptions, useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
-import { floorStore, spaceDeps } from '@/features/spaces/deps';
+import { floorStore, spaceDeps, vaultHooks } from '@/features/spaces/deps';
+import { createVaultChainedSpaceStore } from '@/spaces/chainedSync';
 import { writableCollectionsKey } from '@/features/spaces/refresh';
 import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes';
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
@@ -40,6 +41,8 @@ import {
 
 // Items of a space open once the worker holds the space's keys: the loader opens them on demand.
 const spaceKeys = createSpaceKeyLoader(spaceDeps);
+let personalSynced = false;
+let inFlightSync: Promise<VaultItem[]> | undefined;
 // Every write this browser makes is signed by the account (docs/crypto.md, "Signed item writes"),
 // and the signature of every item the server serves is checked before the item is taken in. The API
 // the vault reads and writes through is also watched by the manifest keeper (src/manifest): what
@@ -68,6 +71,9 @@ const deps: VaultDeps = {
       const account = session.getState().userId;
       if (account) await floorStore.save(account, owner, floor);
     },
+  },
+  onPersonalSynced: () => {
+    if (session.getState().status === 'unlocked') personalSynced = true;
   },
   served: (dto, opened, verdict) => manifestKeeper.served(dto, opened, verdict),
   rejected: (dto, verdict) => manifestKeeper.rejected(dto, verdict),
@@ -105,21 +111,29 @@ export function useAdminFields(): AdminFieldDef[] {
 
 export const vaultKey = ['vault'] as const;
 
+async function runVaultSync(): Promise<VaultItem[]> {
+  // Locking clears this query while the page is still mounted, so it asks again at once. With the
+  // keys gone no item would open, and the unreadable ones would stay in the store at their
+  // revision: the sync after the next unlock finds nothing new and never opens them.
+  if (session.getState().status !== 'unlocked') throw new Error('the vault is locked');
+  if (!inFlightSync) {
+    const running = syncVault(deps, vaultStore).finally(() => {
+      if (inFlightSync === running) inFlightSync = undefined;
+    });
+    inFlightSync = running;
+  }
+  const items = await inFlightSync;
+  // The open change-password requests of the spaces are read again after every sync.
+  requestsAfterSync();
+  // The ledger now holds all the server serves: check it against the manifests, without waiting.
+  manifestKeeper.markComplete();
+  void manifestKeeper.verify();
+  return items;
+}
+
 export const vaultQuery = queryOptions({
   queryKey: vaultKey,
-  queryFn: async () => {
-    // Locking clears this query while the page is still mounted, so it asks again at once. With the
-    // keys gone no item would open, and the unreadable ones would stay in the store at their
-    // revision: the sync after the next unlock finds nothing new and never opens them.
-    if (session.getState().status !== 'unlocked') throw new Error('the vault is locked');
-    const items = await syncVault(deps, vaultStore);
-    // The open change-password requests of the spaces are read again after every sync.
-    requestsAfterSync();
-    // The ledger now holds all the server serves: check it against the manifests, without waiting.
-    manifestKeeper.markComplete();
-    void manifestKeeper.verify();
-    return items;
-  },
+  queryFn: runVaultSync,
   staleTime: 15_000,
   refetchInterval: 30_000,
 });
@@ -128,8 +142,29 @@ function publish(): void {
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
 }
 
+// Synced chained-space IDs ride in the account's own sealed `settings` item, so a fresh browser
+// refuses `/chain: []` for any space previously seen chained on another device or browser.
+vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
+  async ensureSynced(force = false) {
+    if (!force && personalSynced) return;
+    if (force && inFlightSync) {
+      await inFlightSync.catch(() => undefined);
+    }
+    await runVaultSync();
+    publish();
+  },
+  getItem: (id) => vaultStore.items.get(id),
+  async save(input) {
+    const saved = await saveItem(deps, vaultStore, input);
+    publish();
+    return saved;
+  },
+});
+
 /** Forgets the opened items (on lock and sign-out). */
 export function clearVault(): void {
+  personalSynced = false;
+  inFlightSync = undefined;
   vaultStore.reset();
   manifestKeeper.reset();
   spaceKeys.forget();

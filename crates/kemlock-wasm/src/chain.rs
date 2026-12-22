@@ -647,8 +647,22 @@ impl Session {
         wire: &[WireIn],
         anchor: Option<&AnchorIn>,
     ) -> Result<Verdict, Error> {
+        self.verify_space_chain_known(space, wire, anchor, false)
+    }
+
+    /// As [`Session::verify_space_chain`], with `known_chained` stating whether this account
+    /// already knows `space` to have a chain (from local or synced vault state): serving an empty
+    /// chain for such a space is refused as `"rolled back"` and closes the space to unchained key
+    /// operations.
+    pub(crate) fn verify_space_chain_known(
+        &mut self,
+        space: &Id,
+        wire: &[WireIn],
+        anchor: Option<&AnchorIn>,
+        known_chained: bool,
+    ) -> Result<Verdict, Error> {
         let had_chain = self.unlocked()?.spaces.chains.contains_key(space);
-        let verdict = self.verify_inner(space, wire, anchor)?;
+        let verdict = self.verify_inner(space, wire, anchor, known_chained)?;
         // A chain the server served and the verifier refused is still a chain: the space stays
         // closed to the unchained operations, so a page can't fall back on keys the server names.
         let unlocked = self.unlocked_mut()?;
@@ -675,6 +689,7 @@ impl Session {
         space: &Id,
         wire: &[WireIn],
         anchor: Option<&AnchorIn>,
+        known_chained: bool,
     ) -> Result<Verdict, Error> {
         let own = own_bundle_bytes(self)?;
         let me = self.unlocked()?.account_id;
@@ -739,9 +754,10 @@ impl Session {
             }
         };
         if verified.state.head.is_none() {
-            // A space whose served chain was refused has a chain: serving it nothing now is not
-            // "no chain", it is the chain taken back.
-            if unlocked.spaces.refused.contains(space) {
+            // A space whose served chain was refused, or that the account already knows to have a
+            // chain (locally or from its synced personal-vault state), has a chain: serving it
+            // nothing now is not "no chain", it is the chain taken back.
+            if unlocked.spaces.refused.contains(space) || known_chained {
                 return Ok(Verdict::Refused(Refused::new("rolled back", None)));
             }
             return Ok(Verdict::View(Box::new(unchained())));

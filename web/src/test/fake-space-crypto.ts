@@ -225,8 +225,12 @@ export function fakeSpaceCrypto(): FakeSpaces {
         names: [],
       };
     },
-    async verifySpaceChain({ spaceId }) {
+    async verifySpaceChain({ spaceId, knownChained }) {
       calls.push(`verifySpaceChain:${spaceId}`);
+      if (knownChained && fake.chain.ok && !fake.chain.chained) {
+        held = null;
+        return { ok: false, reason: 'rolled back', seq: null };
+      }
       held = fake.chain.ok && fake.chain.chained ? fake.chain : null;
       return fake.chain;
     },

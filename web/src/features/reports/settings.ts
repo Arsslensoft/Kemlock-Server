@@ -26,11 +26,17 @@ export interface ReportSettings {
   leakCheck: SettingValue<boolean>;
   listRefresh: SettingValue<boolean>;
   oldPasswordDays: SettingValue<number>;
+  /**
+   * Sorted, deduplicated UUIDs of spaces this account has seen with a space chain. Kept as a
+   * grow-only set in the account's own sealed settings item so a fresh browser refuses `/chain: []`
+   * (chain stripping) for spaces known to be chained.
+   */
+  chainedSpaces: string[];
   /** Keys of the body this version doesn't know. */
   extra: Record<string, unknown>;
 }
 
-const KNOWN = ['id', 'leakCheck', 'listRefresh', 'oldPasswordDays'];
+const KNOWN = ['id', 'leakCheck', 'listRefresh', 'oldPasswordDays', 'chainedSpaces'];
 
 export function defaultSettings(id: string): ReportSettings {
   return {
@@ -38,6 +44,7 @@ export function defaultSettings(id: string): ReportSettings {
     leakCheck: { value: false, changedAt: 0, extra: {} },
     listRefresh: { value: false, changedAt: 0, extra: {} },
     oldPasswordDays: { value: DEFAULT_OLD_PASSWORD_DAYS, changedAt: 0, extra: {} },
+    chainedSpaces: [],
     extra: {},
   };
 }
@@ -72,6 +79,15 @@ function days(raw: unknown): SettingValue<number> {
   return { value: DEFAULT_OLD_PASSWORD_DAYS, changedAt: 0, extra: {} };
 }
 
+function readChainedSpaces(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry === 'string' && entry.length > 0) ids.add(entry);
+  }
+  return [...ids].sort();
+}
+
 /** The settings a body holds; a field it lacks, or can't be read, is at its default. */
 export function readSettings(data: ItemData | null | undefined, id: string): ReportSettings {
   if (!data) return defaultSettings(id);
@@ -80,6 +96,7 @@ export function readSettings(data: ItemData | null | undefined, id: string): Rep
     leakCheck: flag(data['leakCheck']),
     listRefresh: flag(data['listRefresh']),
     oldPasswordDays: days(data['oldPasswordDays']),
+    chainedSpaces: readChainedSpaces(data['chainedSpaces']),
     extra: without(data, KNOWN),
   };
 }
@@ -88,7 +105,7 @@ function valueJson<T>(setting: SettingValue<T>): Record<string, unknown> {
   return { value: setting.value, changedAt: setting.changedAt, ...setting.extra };
 }
 
-/** The body to seal. */
+/** The body to seal. Omits `chainedSpaces` when empty so older settings bodies stay byte-for-byte compatible. */
 export function settingsBody(settings: ReportSettings): ItemData {
   return {
     ...settings.extra,
@@ -96,6 +113,7 @@ export function settingsBody(settings: ReportSettings): ItemData {
     leakCheck: valueJson(settings.leakCheck),
     listRefresh: valueJson(settings.listRefresh),
     oldPasswordDays: valueJson(settings.oldPasswordDays),
+    ...(settings.chainedSpaces.length > 0 ? { chainedSpaces: settings.chainedSpaces } : {}),
   };
 }
 
@@ -123,8 +141,19 @@ export function mergeSettings(a: ReportSettings, b: ReportSettings): ReportSetti
     leakCheck: pick(a.leakCheck, b.leakCheck, (x, y) => !x && y),
     listRefresh: pick(a.listRefresh, b.listRefresh, (x, y) => !x && y),
     oldPasswordDays: pick(a.oldPasswordDays, b.oldPasswordDays, (x, y) => x < y),
+    chainedSpaces: [...new Set([...a.chainedSpaces, ...b.chainedSpaces])].sort(),
     extra: { ...earlier.extra, ...later.extra },
   };
+}
+
+/** Returns a copy with `spaceIds` added to the grow-only `chainedSpaces` set. */
+export function addChainedSpaces(settings: ReportSettings, spaceIds: readonly string[]): ReportSettings {
+  const merged = new Set(settings.chainedSpaces);
+  for (const spaceId of spaceIds) {
+    if (spaceId.length > 0) merged.add(spaceId);
+  }
+  if (merged.size === settings.chainedSpaces.length) return settings;
+  return { ...settings, chainedSpaces: [...merged].sort() };
 }
 
 export interface SettingsChange {

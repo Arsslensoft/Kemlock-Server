@@ -512,6 +512,8 @@ describe('the dispatcher', () => {
     );
     await dispatch('verifySpaceChain', [{ spaceId: UUID, records: [] }]);
     expect(vault.verifySpaceChain).toHaveBeenLastCalledWith(UUID, '[]', undefined);
+    await dispatch('verifySpaceChain', [{ spaceId: UUID, records: [], knownChained: true }]);
+    expect(vault.verifySpaceChain).toHaveBeenLastCalledWith(UUID, '[]', undefined, true);
     expect(await dispatch('spaceChainView', [UUID])).toBeNull();
     vault.spaceChainView = vi.fn(() => JSON.stringify({ ok: true, chained: false }));
     expect(await dispatch('spaceChainView', [UUID])).toEqual({ ok: true, chained: false });
