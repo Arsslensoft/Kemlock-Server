@@ -103,6 +103,12 @@ describe('the link mailed to a new address', () => {
     expect(await screen.findByText(/Another account uses that address now/)).toBeInTheDocument();
   });
 
+  it('says when the link is older than the account’s sign-in details', async () => {
+    confirm.mockRejectedValue(problem('email-change-stale', 409));
+    await openAndConfirm();
+    expect(await screen.findByText(/sign-in details changed after this link was sent/)).toBeInTheDocument();
+  });
+
   it('says what went wrong when the server could not be reached', async () => {
     confirm.mockRejectedValue(problem('whatever', 500));
     await openAndConfirm();

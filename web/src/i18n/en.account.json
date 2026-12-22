@@ -269,6 +269,7 @@
   "security.passkeys.removeProofApp": "Removing {name} asks for a code too. Enter a current code from your authenticator app, or your recovery code. Each proof works once.",
   "security.passkeys.removeProofPassword": "Removing {name} asks for your master password, to prove it is you.",
   "security.passkeys.removeConfirm": "Remove the passkey",
+  "security.passkeys.lastWayIn": "This passkey is the only way left to sign in to your account, so it can't be removed. Add another passkey first.",
   "security.passkeys.cancelled": "The passkey was not made. Try again.",
   "security.webauthn.yubikeyHint": "A YubiKey works here as a security key.",
   "security.passkeys.unavailable": "This browser can not make a passkey here. Passkeys need HTTPS or localhost.",
