@@ -8,7 +8,8 @@
 use kemlock_app::ports::{
     AccessClaims, ChangePage, Clock, CryptoError, DeviceRepo, EmailConfirmation, Event, EventLog,
     ItemStore, Notifier, PasswordAuth, Random, RefreshToken, SecretSeal, ServerInfo, StoreError,
-    TokenRepo, TokenSigner, Totp, TwoFactor, TwoFactorMethod, TwoFactorRepo, UserRepo, Zeroizing,
+    TokenRepo, TokenSigner, Totp, TwoFactor, TwoFactorMethod, TwoFactorRepo, TwoFactorWrite,
+    UserRepo, Zeroizing,
 };
 use kemlock_app::privacy::{NewSignIn, PrivacyLog};
 use kemlock_app::register::{
@@ -670,6 +671,42 @@ impl TwoFactorRepo for FakeStore {
             .retain(|t| !(t.user == two_factor.user && t.method == two_factor.method));
         g.two_factor.push(two_factor.clone());
         Ok(())
+    }
+
+    async fn update_method<R, E, F>(
+        &self,
+        user: UserId,
+        method: TwoFactorMethod,
+        edit: F,
+    ) -> Result<R, E>
+    where
+        F: FnOnce(Option<TwoFactor>) -> Result<(TwoFactorWrite, R), E> + Send,
+        R: Send,
+        E: From<StoreError> + Send,
+    {
+        let mut g = self.lock();
+        let current = g
+            .two_factor
+            .iter()
+            .find(|t| t.user == user && t.method == method)
+            .cloned();
+        let (write, out) = edit(current)?;
+        match write {
+            TwoFactorWrite::Keep => {}
+            TwoFactorWrite::Put(row) => {
+                g.two_factor
+                    .retain(|t| !(t.user == row.user && t.method == row.method));
+                g.two_factor.push(row);
+            }
+            TwoFactorWrite::Remove => {
+                g.two_factor
+                    .retain(|t| !(t.user == user && t.method == method));
+                if method == TwoFactorMethod::Totp {
+                    g.totp_steps.remove(&user);
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn replace_if_sealed(&self, from: &[u8], to: &TwoFactor) -> Result<bool, StoreError> {

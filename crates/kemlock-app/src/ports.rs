@@ -1025,11 +1025,57 @@ pub struct TwoFactor {
     pub created_at: OffsetDateTime,
 }
 
+/// What [`TwoFactorRepo::update_method`] writes back after reading an account's row for a method.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TwoFactorWrite {
+    /// Leave the stored row as it is.
+    Keep,
+    /// Insert or replace the row with this value.
+    Put(TwoFactor),
+    /// Delete the row.
+    Remove,
+}
+
 pub trait TwoFactorRepo: Send + Sync {
     fn list(&self, user: UserId)
     -> impl Future<Output = Result<Vec<TwoFactor>, StoreError>> + Send;
     /// Inserts or replaces the user's enrolment of that method.
     fn put(&self, two_factor: &TwoFactor) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Reads the account's enrolment of `method`, passes it to `edit`, and applies the returned
+    /// [`TwoFactorWrite`] atomically. A store that serves requests concurrently overrides this
+    /// under the account's row lock (`begin_locked`), so concurrent read-modify-write callers
+    /// (such as security-key sign-ins, registrations and removals) serialize instead of
+    /// overwriting each other's changes.
+    ///
+    /// The default runs `list` followed by `put` or `remove`, which is only as good as the store
+    /// is single-threaded.
+    fn update_method<R, E, F>(
+        &self,
+        user: UserId,
+        method: TwoFactorMethod,
+        edit: F,
+    ) -> impl Future<Output = Result<R, E>> + Send
+    where
+        F: FnOnce(Option<TwoFactor>) -> Result<(TwoFactorWrite, R), E> + Send,
+        R: Send,
+        E: From<StoreError> + Send,
+    {
+        async move {
+            let current = self
+                .list(user)
+                .await
+                .map_err(E::from)?
+                .into_iter()
+                .find(|t| t.method == method);
+            let (write, out) = edit(current)?;
+            match write {
+                TwoFactorWrite::Keep => {}
+                TwoFactorWrite::Put(row) => self.put(&row).await.map_err(E::from)?,
+                TwoFactorWrite::Remove => self.remove(user, method).await.map_err(E::from)?,
+            }
+            Ok(out)
+        }
+    }
     /// Replaces the account's enrolment of `to.method` with `to`, only while its sealed secret is
     /// still `from`, and says whether it did. A caller that read an enrolment, then writes a
     /// change of its own (sealing a seed to the account, turning the method on), must not undo

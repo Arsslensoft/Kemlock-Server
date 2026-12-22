@@ -16,7 +16,9 @@ use crate::b64url;
 use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::platform::Platform;
-use crate::ports::{SecretSeal, StoreError, TwoFactor, TwoFactorMethod, TwoFactorRepo, UserRepo};
+use crate::ports::{
+    SecretSeal, StoreError, TwoFactor, TwoFactorMethod, TwoFactorRepo, TwoFactorWrite, UserRepo,
+};
 use crate::sealed::{open_bound, seal_bound};
 use kemlock_domain::{Passkey, UserId};
 use serde::{Deserialize, Serialize};
@@ -142,16 +144,13 @@ struct Loaded {
     keys: Vec<StoredKey>,
 }
 
-/// The account's stored keys: the enabled `webauthn` row, opened; none when there is no row.
-async fn load_keys<F: TwoFactorRepo, S: SecretSeal>(
-    two_factor: &F,
+/// Opens the enabled `webauthn` row into the key list; an absent or disabled row is empty.
+fn decode_keys<S: SecretSeal>(
     seal: &S,
     user: UserId,
+    row: Option<TwoFactor>,
 ) -> Result<Loaded, AppError> {
-    let rows = two_factor.list(user).await?;
-    let row = rows
-        .into_iter()
-        .find(|t| t.method == TwoFactorMethod::WebAuthn && t.enabled);
+    let row = row.filter(|t| t.enabled);
     let (created_at, keys) = match row {
         Some(row) => {
             let plain = open_bound(seal, PURPOSE_WEBAUTHN, user, &row.sealed_secret)
@@ -167,31 +166,96 @@ async fn load_keys<F: TwoFactorRepo, S: SecretSeal>(
     Ok(Loaded { created_at, keys })
 }
 
-/// Writes the list back; an empty list removes the row, so the method is off.
-async fn save_keys<F: TwoFactorRepo, S: SecretSeal, E: Platform>(
+/// The account's stored keys: the enabled `webauthn` row, opened; none when there is no row.
+async fn load_keys<F: TwoFactorRepo, S: SecretSeal>(
     two_factor: &F,
+    seal: &S,
+    user: UserId,
+) -> Result<Loaded, AppError> {
+    let row = two_factor
+        .list(user)
+        .await?
+        .into_iter()
+        .find(|t| t.method == TwoFactorMethod::WebAuthn);
+    decode_keys(seal, user, row)
+}
+
+/// Seals the list for writing back; an empty list removes the row, so the method is off.
+fn encode_keys<S: SecretSeal, E: Platform>(
     seal: &S,
     env: &E,
     user: UserId,
     created_at: Option<OffsetDateTime>,
     keys: Vec<StoredKey>,
-) -> Result<(), AppError> {
+) -> Result<TwoFactorWrite, AppError> {
     if keys.is_empty() {
-        two_factor.remove(user, TwoFactorMethod::WebAuthn).await?;
-        return Ok(());
+        return Ok(TwoFactorWrite::Remove);
     }
     let plain = serde_json::to_vec(&StoredKeys { keys })
         .map_err(|_| AppError::Store("couldn't encode the security key list".to_owned()))?;
+    Ok(TwoFactorWrite::Put(TwoFactor {
+        user,
+        method: TwoFactorMethod::WebAuthn,
+        sealed_secret: seal_bound(seal, PURPOSE_WEBAUTHN, user, &plain),
+        enabled: true,
+        created_at: created_at.unwrap_or_else(|| env.now()),
+    }))
+}
+
+/// Runs a read-modify-write of the account's security-key list under the store's account lock
+/// ([`TwoFactorRepo::update_method`]), so concurrent registrations, removals and sign-ins
+/// serialize instead of overwriting each other. `edit` returns `(changed, value)`: when `changed`
+/// is `false`, the stored row is left untouched.
+async fn update_keys<F, S, E, R, Err, Edit>(
+    two_factor: &F,
+    seal: &S,
+    env: &E,
+    user: UserId,
+    edit: Edit,
+) -> Result<R, Err>
+where
+    F: TwoFactorRepo,
+    S: SecretSeal,
+    E: Platform,
+    R: Send,
+    Err: From<AppError> + From<StoreError> + Send,
+    Edit: FnOnce(&mut Vec<StoredKey>) -> Result<(bool, R), Err> + Send,
+{
     two_factor
-        .put(&TwoFactor {
-            user,
-            method: TwoFactorMethod::WebAuthn,
-            sealed_secret: seal_bound(seal, PURPOSE_WEBAUTHN, user, &plain),
-            enabled: true,
-            created_at: created_at.unwrap_or_else(|| env.now()),
+        .update_method(user, TwoFactorMethod::WebAuthn, |row| {
+            let mut loaded = decode_keys(seal, user, row).map_err(Err::from)?;
+            let (changed, out) = edit(&mut loaded.keys)?;
+            let write = if changed {
+                encode_keys(seal, env, user, loaded.created_at, loaded.keys).map_err(Err::from)?
+            } else {
+                TwoFactorWrite::Keep
+            };
+            Ok((write, out))
         })
-        .await?;
-    Ok(())
+        .await
+}
+
+/// Stores the credential after an answer (its counter moved) for the key with this id, under the
+/// account lock. A key removed in the meantime is left removed.
+async fn record_key_use<F: TwoFactorRepo, S: SecretSeal, E: Platform>(
+    two_factor: &F,
+    seal: &S,
+    env: &E,
+    user: UserId,
+    credential_id: &[u8],
+    credential: &[u8],
+) -> Result<(), AppError> {
+    let id = b64url::encode(credential_id);
+    let encoded = b64url::encode(credential);
+    update_keys(two_factor, seal, env, user, |keys| {
+        if let Some(key) = keys.iter_mut().find(|k| k.credential_id == id) {
+            key.credential = encoded;
+            Ok((true, ()))
+        } else {
+            Ok((false, ()))
+        }
+    })
+    .await
 }
 
 /// An account's security keys as a ceremony that only reads and answers them needs them: their
@@ -228,21 +292,15 @@ impl<F: TwoFactorRepo, S: SecretSeal, E: Platform> KeyCredentials<F, S, E> {
         credential_id: &[u8],
         credential: &[u8],
     ) -> Result<(), AppError> {
-        let mut loaded = load_keys(&self.two_factor, &self.seal, user).await?;
-        let id = b64url::encode(credential_id);
-        if let Some(key) = loaded.keys.iter_mut().find(|k| k.credential_id == id) {
-            key.credential = b64url::encode(credential);
-            save_keys(
-                &self.two_factor,
-                &self.seal,
-                &self.env,
-                user,
-                loaded.created_at,
-                loaded.keys,
-            )
-            .await?;
-        }
-        Ok(())
+        record_key_use(
+            &self.two_factor,
+            &self.seal,
+            &self.env,
+            user,
+            credential_id,
+            credential,
+        )
+        .await
     }
 }
 
@@ -282,24 +340,6 @@ where
         load_keys(&self.two_factor, &self.seal, user).await
     }
 
-    /// Writes the list back; an empty list removes the row, so the method is off.
-    async fn save(
-        &self,
-        user: UserId,
-        created_at: Option<OffsetDateTime>,
-        keys: Vec<StoredKey>,
-    ) -> Result<(), AppError> {
-        save_keys(
-            &self.two_factor,
-            &self.seal,
-            &self.env,
-            user,
-            created_at,
-            keys,
-        )
-        .await
-    }
-
     /// The credentials of `keys`, as the relying party reads them.
     fn credentials(keys: &[StoredKey]) -> Result<Vec<Vec<u8>>, AppError> {
         keys.iter()
@@ -337,13 +377,15 @@ where
         credential_id: &[u8],
         credential: &[u8],
     ) -> Result<(), AppError> {
-        let mut loaded = self.load(user).await?;
-        let id = b64url::encode(credential_id);
-        if let Some(key) = loaded.keys.iter_mut().find(|k| k.credential_id == id) {
-            key.credential = b64url::encode(credential);
-            self.save(user, loaded.created_at, loaded.keys).await?;
-        }
-        Ok(())
+        record_key_use(
+            &self.two_factor,
+            &self.seal,
+            &self.env,
+            user,
+            credential_id,
+            credential,
+        )
+        .await
     }
 
     /// The account's keys.
@@ -459,36 +501,39 @@ where
         user: UserId,
         checked: CheckedRegistration,
     ) -> Result<KeyList, SecurityKeyError> {
-        let mut loaded = self.load(user).await?;
         let credential_id = b64url::encode(&checked.made.credential_id);
-        if loaded.keys.iter().any(|k| k.credential_id == credential_id) {
-            return Err(SecurityKeyError::Duplicate);
-        }
-        let slot = match checked.slot {
-            Some(slot) => slot,
-            None => (1..=MAX_SLOT)
-                .find(|s| !loaded.keys.iter().any(|k| k.id == *s))
-                .ok_or(SecurityKeyError::TooMany)?,
-        };
-        let key = StoredKey {
-            id: slot,
-            name: checked.name,
-            credential_id,
-            credential: b64url::encode(&checked.made.credential),
-        };
-        let taken = loaded.keys.iter().position(|k| k.id == slot);
-        match taken {
-            Some(index) => loaded.keys[index] = key,
-            None => {
-                if loaded.keys.len() >= MAX_KEYS {
-                    return Err(SecurityKeyError::TooMany);
-                }
-                loaded.keys.push(key);
+        let credential = b64url::encode(&checked.made.credential);
+        let slot = checked.slot;
+        let name = checked.name;
+        update_keys(&self.two_factor, &self.seal, &self.env, user, |keys| {
+            if keys.iter().any(|k| k.credential_id == credential_id) {
+                return Err(SecurityKeyError::Duplicate);
             }
-        }
-        let list = list_of(&loaded.keys);
-        self.save(user, loaded.created_at, loaded.keys).await?;
-        Ok(list)
+            let slot = match slot {
+                Some(slot) => slot,
+                None => (1..=MAX_SLOT)
+                    .find(|s| !keys.iter().any(|k| k.id == *s))
+                    .ok_or(SecurityKeyError::TooMany)?,
+            };
+            let key = StoredKey {
+                id: slot,
+                name,
+                credential_id,
+                credential,
+            };
+            let taken = keys.iter().position(|k| k.id == slot);
+            match taken {
+                Some(index) => keys[index] = key,
+                None => {
+                    if keys.len() >= MAX_KEYS {
+                        return Err(SecurityKeyError::TooMany);
+                    }
+                    keys.push(key);
+                }
+            }
+            Ok((true, list_of(keys)))
+        })
+        .await
     }
 
     /// Finishes a registration with the browser's answer. `slot` is the number the client
@@ -510,15 +555,15 @@ where
     /// Removes the key in `slot`; `NotFound` when the slot is empty. With the last key gone the
     /// method is off.
     pub async fn remove(&self, user: UserId, slot: u8) -> Result<KeyList, AppError> {
-        let mut loaded = self.load(user).await?;
-        let before = loaded.keys.len();
-        loaded.keys.retain(|k| k.id != slot);
-        if loaded.keys.len() == before {
-            return Err(AppError::NotFound);
-        }
-        let list = list_of(&loaded.keys);
-        self.save(user, loaded.created_at, loaded.keys).await?;
-        Ok(list)
+        update_keys(&self.two_factor, &self.seal, &self.env, user, |keys| {
+            let before = keys.len();
+            keys.retain(|k| k.id != slot);
+            if keys.len() == before {
+                return Err(AppError::NotFound);
+            }
+            Ok((true, list_of(keys)))
+        })
+        .await
     }
 
     /// Starts a sign-in: the request options for `navigator.credentials.get`, listing the
@@ -548,7 +593,8 @@ where
 
     /// Checks a key's answer. The challenge is taken out first, so a refused answer uses it up
     /// and the same challenge answered correctly afterwards finds none. A signature counter that
-    /// didn't grow is refused; one that did is stored.
+    /// didn't grow is refused; one that did is stored under the account lock, so a concurrent
+    /// removal cannot be undone.
     pub async fn finish_login(
         &self,
         user: UserId,
@@ -560,21 +606,24 @@ where
             .take_challenge(user, ChallengeKind::SecurityKeyLogin, now)
             .await?
             .ok_or(SecurityKeyError::NoChallenge)?;
-        let mut loaded = self.load(user).await?;
-        let credentials = Self::credentials(&loaded.keys)?;
-        let refs: Vec<&[u8]> = credentials.iter().map(Vec::as_slice).collect();
-        let assertion = self
-            .webauthn
-            .finish_authentication(CredentialKind::SecurityKey, &state, response, &refs)
-            .map_err(key_error)?;
-        let credential_id = b64url::encode(&assertion.credential_id);
-        let key = loaded
-            .keys
-            .iter_mut()
-            .find(|k| k.credential_id == credential_id)
-            .ok_or(SecurityKeyError::Refused)?;
-        key.credential = b64url::encode(&assertion.credential);
-        self.save(user, loaded.created_at, loaded.keys).await?;
-        Ok(())
+        let webauthn = &self.webauthn;
+        update_keys(&self.two_factor, &self.seal, &self.env, user, move |keys| {
+            if keys.is_empty() {
+                return Err(SecurityKeyError::Refused);
+            }
+            let credentials = Self::credentials(keys)?;
+            let refs: Vec<&[u8]> = credentials.iter().map(Vec::as_slice).collect();
+            let assertion = webauthn
+                .finish_authentication(CredentialKind::SecurityKey, &state, response, &refs)
+                .map_err(key_error)?;
+            let credential_id = b64url::encode(&assertion.credential_id);
+            let key = keys
+                .iter_mut()
+                .find(|k| k.credential_id == credential_id)
+                .ok_or(SecurityKeyError::Refused)?;
+            key.credential = b64url::encode(&assertion.credential);
+            Ok((true, ()))
+        })
+        .await
     }
 }

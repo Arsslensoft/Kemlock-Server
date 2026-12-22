@@ -8,10 +8,11 @@ use fakes::*;
 use kemlock_app::AppError;
 use kemlock_app::b64url;
 use kemlock_app::passkeys::{
-    ChallengeKind, FinishRegistration, KeyList, ManagePasskeys, PasskeySignIn, PasskeyVerifyInput,
-    SecurityKeyError, SecurityKeyInfo, SecurityKeyStep, SecurityKeys,
+    ChallengeKind, ChallengeRepo, FinishRegistration, KeyCredentials, KeyList, ManagePasskeys,
+    PasskeySignIn, PasskeyVerifyInput, SecurityKeyError, SecurityKeyInfo, SecurityKeyStep,
+    SecurityKeys,
 };
-use kemlock_app::ports::{SecretSeal, TwoFactorMethod, UserRepo};
+use kemlock_app::ports::{SecretSeal, StoreError, TwoFactorMethod, UserRepo};
 use kemlock_app::sso::{RequireSso, SpaceMembership, SpaceRole, SsoError};
 use kemlock_app::{DeviceInfo, SignedIn, TokenPair};
 use kemlock_domain::{DeviceKind, Passkey, PrfWrap, SpaceId, UserId};
@@ -1324,4 +1325,139 @@ async fn deleting_the_last_passkey_of_a_passwordless_account_requires_confirmed_
         .await
         .expect("allowed with confirmed sso");
     assert!(fx.passkeys.of(user).is_empty());
+/// Removes slot `slot` of `user` right after `take_challenge` returns, simulating a concurrent
+/// `remove` completing between a sign-in taking its challenge and updating the key list.
+struct RemoveAfterTakeChallenge {
+    inner: FakePasskeys,
+    keys: Keys,
+    slot: u8,
+}
+
+impl ChallengeRepo for RemoveAfterTakeChallenge {
+    async fn put_challenge(
+        &self,
+        user: UserId,
+        kind: ChallengeKind,
+        state: &[u8],
+        expires_at: time::OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.inner
+            .put_challenge(user, kind, state, expires_at)
+            .await
+    }
+
+    async fn take_challenge(
+        &self,
+        user: UserId,
+        kind: ChallengeKind,
+        now: time::OffsetDateTime,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let taken = self.inner.take_challenge(user, kind, now).await?;
+        let _ = self.keys.remove(user, self.slot).await;
+        Ok(taken)
+    }
+
+    async fn purge_challenges(&self, before: time::OffsetDateTime) -> Result<u64, StoreError> {
+        self.inner.purge_challenges(before).await
+    }
+}
+
+#[tokio::test]
+async fn removing_a_security_key_racing_a_sign_in_does_not_resurrect_it() {
+    let fx = Fx::new();
+    let user = fx.user(EMAIL).await;
+    fx.register_key(user, None, "Yubi", b"yubi").await;
+
+    // Deterministic race: `remove` completes after `finish_login` takes the challenge and before
+    // `finish_login` enters the locked key-list update. The login is refused and the key stays
+    // gone.
+    let options = fx.keys().start_login(user).await.expect("options");
+    let answer = assertion_answer(&options, b"yubi", None, 1, false);
+    let racing = SecurityKeys {
+        users: fx.world.store.clone(),
+        two_factor: fx.world.store.clone(),
+        challenges: RemoveAfterTakeChallenge {
+            inner: fx.passkeys.clone(),
+            keys: fx.keys(),
+            slot: 1,
+        },
+        webauthn: fx.engine.clone(),
+        seal: fx.world.seal.clone(),
+        env: fx.world.env.clone(),
+        config: fx.world.config,
+    };
+    assert_eq!(
+        racing.finish_login(user, &answer).await,
+        Err(SecurityKeyError::Refused)
+    );
+    assert_eq!(
+        fx.keys().keys(user).await.expect("list"),
+        KeyList {
+            enabled: false,
+            keys: Vec::new(),
+        },
+        "the removed key must not be resurrected"
+    );
+
+    // Concurrent race: `finish_login` and `remove` run together. Whichever acquires the lock
+    // first, the key is gone when both finish.
+    fx.register_key(user, None, "Yubi", b"yubi").await;
+    let options = fx.keys().start_login(user).await.expect("options");
+    let answer = assertion_answer(&options, b"yubi", None, 2, false);
+    let login_keys = fx.keys();
+    let remove_keys = fx.keys();
+    let (login_res, remove_res) = tokio::join!(
+        login_keys.finish_login(user, &answer),
+        remove_keys.remove(user, 1),
+    );
+    assert!(
+        matches!(login_res, Ok(()) | Err(SecurityKeyError::Refused)),
+        "{login_res:?}"
+    );
+    assert!(remove_res.is_ok(), "{remove_res:?}");
+    assert_eq!(
+        fx.keys().keys(user).await.expect("list"),
+        KeyList {
+            enabled: false,
+            keys: Vec::new(),
+        },
+        "concurrent sign-in must not resurrect a removed key"
+    );
+
+    // `KeyCredentials::record_use` after a removal leaves the removed key gone (both when another
+    // key remains and when the last key was removed).
+    fx.register_key(user, None, "First", b"key-1").await;
+    fx.register_key(user, None, "Second", b"key-2").await;
+    fx.keys().remove(user, 1).await.expect("remove slot 1");
+    let creds = KeyCredentials {
+        two_factor: fx.world.store.clone(),
+        seal: fx.world.seal.clone(),
+        env: fx.world.env.clone(),
+    };
+    creds
+        .record_use(user, b"key-1", b"updated-cred-1")
+        .await
+        .expect("record_use");
+    assert_eq!(
+        fx.keys().keys(user).await.expect("list"),
+        KeyList {
+            enabled: true,
+            keys: vec![SecurityKeyInfo {
+                id: 2,
+                name: "Second".to_owned(),
+            }],
+        }
+    );
+    fx.keys().remove(user, 2).await.expect("remove slot 2");
+    creds
+        .record_use(user, b"key-2", b"updated-cred-2")
+        .await
+        .expect("record_use");
+    assert_eq!(
+        fx.keys().keys(user).await.expect("list"),
+        KeyList {
+            enabled: false,
+            keys: Vec::new(),
+        }
+    );
 }
