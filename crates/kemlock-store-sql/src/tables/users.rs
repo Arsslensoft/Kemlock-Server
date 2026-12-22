@@ -138,6 +138,17 @@ pub(crate) fn active(user: &User) -> ActiveModel {
     }
 }
 
+/// Like [`active`], with the account's initial resilience settings included in the same row for an
+/// atomic insert.
+pub(crate) fn active_with_resilience(user: &User, resilience: UserResilience) -> ActiveModel {
+    let mut row = active(user);
+    row.secret_key_version = Set(i64::from(resilience.secret_key_version));
+    row.opaque_epoch = Set(i64::from(resilience.opaque_epoch.max(1)));
+    row.allow_web_vault = Set(resilience.allow_web_vault);
+    row.auth_protocol_version = Set(i64::from(resilience.auth_protocol_version.max(1)));
+    row
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

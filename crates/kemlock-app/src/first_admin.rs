@@ -8,7 +8,7 @@
 //! account is waiting to finish setup.
 
 use crate::ports::StoreError;
-use kemlock_domain::{User, UserId};
+use kemlock_domain::{User, UserId, UserResilience};
 use std::future::Future;
 
 /// The `settings` key of the marker. `kemlock-cli reset-admin` deletes it to start over.
@@ -22,6 +22,16 @@ pub trait FirstAdminRepo: Send + Sync {
         &self,
         user: &User,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Like [`insert_first_admin`](Self::insert_first_admin), with initial resilience settings
+    /// written in the same transaction.
+    fn insert_first_admin_with_resilience(
+        &self,
+        user: &User,
+        _resilience: UserResilience,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move { self.insert_first_admin(user).await }
+    }
 
     /// The account the marker names, if there is one and it still exists: the first admin, or the
     /// account that registered with the setup grant and has not finished setup.

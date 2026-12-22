@@ -102,6 +102,20 @@ impl UserRepo for SqlStore {
         txn.commit().await.store()
     }
 
+    async fn insert_with_resilience(
+        &self,
+        user: &User,
+        resilience: UserResilience,
+    ) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        users::Entity::insert(users::active_with_resilience(user, resilience))
+            .exec(&txn)
+            .await
+            .store()?;
+        keep_bundle(&txn, user).await?;
+        txn.commit().await.store()
+    }
+
     async fn update(&self, user: &User) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
         // The bundle this replaces is kept first, so a key replacement never loses the version
@@ -230,6 +244,33 @@ impl UserRepo for SqlStore {
         Ok(())
     }
 
+    async fn insert_held_with_resilience(
+        &self,
+        user: &User,
+        resilience: UserResilience,
+        token_hash: [u8; 32],
+        requested_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        users::Entity::insert(users::active_with_resilience(user, resilience))
+            .exec(&txn)
+            .await
+            .store()?;
+        keep_bundle(&txn, user).await?;
+        email_confirmations::Entity::insert(email_confirmations::ActiveModel {
+            user_id: Set(user.id.0),
+            token_hash: Set(token_hash.to_vec()),
+            requested_at: Set(utc(requested_at)),
+            expires_at: Set(utc(expires_at)),
+        })
+        .exec(&txn)
+        .await
+        .store()?;
+        txn.commit().await.store()?;
+        Ok(())
+    }
+
     /// Read from the writer: a hold made a moment ago must be seen, or a stale read would let an
     /// unconfirmed account in.
     async fn email_unconfirmed(&self, id: UserId) -> Result<bool, StoreError> {
@@ -325,10 +366,11 @@ impl UserRepo for SqlStore {
         id: UserId,
         resilience: UserResilience,
     ) -> Result<(), StoreError> {
+        // Never write `allow_web_vault` here: only its own toggle (`set_allow_web_vault`) writes
+        // it, so credential updates cannot race and clobber a concurrent web-vault policy change.
         let row = users::ActiveModel {
             secret_key_version: Set(i64::from(resilience.secret_key_version)),
             opaque_epoch: Set(i64::from(resilience.opaque_epoch.max(1))),
-            allow_web_vault: Set(resilience.allow_web_vault),
             auth_protocol_version: Set(i64::from(resilience.auth_protocol_version.max(1))),
             ..Default::default()
         };

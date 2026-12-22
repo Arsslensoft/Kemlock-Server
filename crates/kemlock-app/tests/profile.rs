@@ -1839,3 +1839,31 @@ async fn a_ticket_from_an_older_epoch_or_other_protocol_is_refused_with_sign_in_
         s.credentials().check(s.user, &legacy_ticket, JKT).await
     ));
 }
+
+#[tokio::test]
+async fn change_password_preserves_a_concurrent_allow_web_vault_toggle() {
+    let s = scene().await;
+    assert_eq!(s.world.password.rotate_epoch(), 2);
+    let mut reg = s.registration(None).await;
+    reg.new.secret_key_version = Some(1);
+
+    let (toggle_res, change_res) = tokio::join!(
+        s.profile().set_allow_web_vault(s.user, false),
+        s.change_password(reg, false),
+    );
+    toggle_res.expect("toggle succeeds");
+    change_res.expect("password change succeeds");
+
+    let res = s
+        .world
+        .store
+        .resilience(s.user)
+        .await
+        .expect("resilience");
+    assert_eq!(res.opaque_epoch, 2);
+    assert_eq!(res.secret_key_version, 1);
+    assert!(
+        !res.allow_web_vault,
+        "allow_web_vault toggle must survive a concurrent change_password"
+    );
+}

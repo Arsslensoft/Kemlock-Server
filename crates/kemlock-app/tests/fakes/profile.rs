@@ -129,6 +129,29 @@ impl ProfileRepo for FakeProfile {
         Ok(true)
     }
 
+    async fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        self.race(before.id);
+        if !self.store.update_credentials_and_resilience_if(
+            before,
+            after,
+            false,
+            Some(resilience),
+        )? {
+            return Ok(false);
+        }
+        self.inner
+            .lock()
+            .expect("the lock")
+            .changes
+            .remove(&before.id);
+        Ok(true)
+    }
+
     async fn rekey_credentials(
         &self,
         before: &User,

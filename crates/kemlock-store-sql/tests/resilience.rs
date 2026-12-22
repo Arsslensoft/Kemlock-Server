@@ -29,8 +29,35 @@ async fn resilience_round_trips_and_survives_user_updates() {
         allow_web_vault: false,
         auth_protocol_version: 2,
     };
+    // set_resilience only updates credential resilience fields and leaves allow_web_vault alone.
     store.set_resilience(u.id, custom).await.expect("set");
-    assert_eq!(store.resilience(u.id).await.expect("read"), custom);
+    assert_eq!(
+        store.resilience(u.id).await.expect("read"),
+        UserResilience {
+            allow_web_vault: true,
+            ..custom
+        }
+    );
+
+    // Only set_allow_web_vault toggles allow_web_vault, and a subsequent set_resilience keeps it.
+    assert!(
+        store
+            .set_allow_web_vault(u.id, false)
+            .await
+            .expect("toggle off")
+    );
+    assert_eq!(store.resilience(u.id).await.expect("read off"), custom);
+    store
+        .set_resilience(
+            u.id,
+            UserResilience {
+                allow_web_vault: true,
+                ..custom
+            },
+        )
+        .await
+        .expect("set keeps allow_web_vault");
+    assert_eq!(store.resilience(u.id).await.expect("still off"), custom);
 
     // Updating unrelated columns via UserRepo::update must not reset resilience columns
     u.name = Some("Updated Name".to_owned());
@@ -44,6 +71,22 @@ async fn resilience_round_trips_and_survives_user_updates() {
             .await
             .expect("after toggle")
             .allow_web_vault
+    );
+
+    // Atomic insert_with_resilience writes the user and its resilience in one transaction.
+    let u_atomic = user(&unique_email("resilience-atomic"));
+    let initial = UserResilience {
+        secret_key_version: 2,
+        opaque_epoch: 4,
+        allow_web_vault: true,
+        auth_protocol_version: 2,
+    };
+    UserRepo::insert_with_resilience(&store, &u_atomic, initial)
+        .await
+        .expect("atomic insert");
+    assert_eq!(
+        store.resilience(u_atomic.id).await.expect("atomic read"),
+        initial
     );
 }
 

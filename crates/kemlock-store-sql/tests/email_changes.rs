@@ -233,6 +233,44 @@ async fn replacing_credentials(store: &SqlStore) {
         Ok(false)
     );
 
+    // Replacing credentials and resilience in one transaction writes the new record, epoch,
+    // protocol and Secret Key version together, drops any pending email change, and preserves a
+    // concurrent allow_web_vault toggle.
+    let pat = account(store, "replace-res-pat").await;
+    let held_pat = read(store, pat).await;
+    store
+        .put_email_change(&change(pat, &unique_email("replace-res-new"), hash()))
+        .await
+        .expect("keeps");
+    let stale_res = UserResilience {
+        secret_key_version: 2,
+        opaque_epoch: 4,
+        allow_web_vault: true,
+        auth_protocol_version: 2,
+    };
+    let mut rec2 = vec![0x77u8; kemlock_domain::OPAQUE2_RECORD_LEN];
+    rec2[0] = 2;
+    rec2[1] = 1;
+    let upgraded = User {
+        opaque_record: Some(rec2),
+        ..with_new_records(&held_pat, 8, true)
+    };
+    let (toggle_res, replace_res) = tokio::join!(
+        UserRepo::set_allow_web_vault(store, pat, false),
+        store.replace_credentials_and_resilience(&held_pat, &upgraded, stale_res),
+    );
+    assert_eq!(toggle_res, Ok(true));
+    assert_eq!(replace_res, Ok(true));
+    let final_res = UserRepo::resilience(store, pat).await.expect("reads");
+    assert_eq!(final_res.secret_key_version, 2);
+    assert_eq!(final_res.opaque_epoch, 4);
+    assert_eq!(final_res.auth_protocol_version, 2);
+    assert!(
+        !final_res.allow_web_vault,
+        "concurrent allow_web_vault toggle must survive replace_credentials_and_resilience"
+    );
+    assert_eq!(store.email_change_of(pat).await, Ok(None));
+
     // A re-key writes the records and the epoch together, drops any pending change of address, and
     // leaves the web-vault switch and the key version alone when its copy of them is out of date.
     let held = read(store, sam).await;

@@ -14,7 +14,7 @@ use kemlock_app::passkeys::{
 use kemlock_app::ports::{SecretSeal, TwoFactorMethod, UserRepo};
 use kemlock_app::sso::{RequireSso, SpaceMembership, SpaceRole, SsoError};
 use kemlock_app::{DeviceInfo, SignedIn, TokenPair};
-use kemlock_domain::{DeviceKind, Passkey, PrfWrap, SpaceId, UserId, UserResilience};
+use kemlock_domain::{DeviceKind, Passkey, PrfWrap, SpaceId, UserId};
 use passkey_fakes::*;
 use serde_json::json;
 use sso_fakes::FakeMembership;
@@ -898,13 +898,9 @@ async fn a_passkey_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
     fx.register_passkey(user, "Laptop", b"cred").await;
 
     // The account turned the web vault off: the browser is refused, a phone is not.
-    let off = UserResilience {
-        allow_web_vault: false,
-        ..UserResilience::default()
-    };
     fx.world
         .store
-        .set_resilience(user, off)
+        .set_allow_web_vault(user, false)
         .await
         .expect("the setting is stored");
     assert_eq!(
@@ -922,7 +918,7 @@ async fn a_passkey_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
     // The account allows it again: the browser signs in.
     fx.world
         .store
-        .set_resilience(user, UserResilience::default())
+        .set_allow_web_vault(user, true)
         .await
         .expect("the setting is stored");
     fx.passkey_sign_in_on(user, b"cred", 3, web())

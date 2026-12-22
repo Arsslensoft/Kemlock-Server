@@ -281,10 +281,13 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
             updated_at: now,
             ..account.clone()
         };
-        if !self.repo.replace_credentials(&account, &after).await? {
+        if !self
+            .repo
+            .replace_credentials_and_resilience(&account, &after, resilience)
+            .await?
+        {
             return Err(ProfileError::AccountChanged);
         }
-        self.users.set_resilience(user, resilience).await?;
         self.notices
             .send(Notice::PasswordChanged(PasswordChangedNotice {
                 to: after.email.clone(),

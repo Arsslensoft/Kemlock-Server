@@ -8,7 +8,7 @@ use kemlock_app::devices::{Answer, ApprovalRequestInput, Poll, Requested};
 use kemlock_app::ports::UserRepo;
 use kemlock_app::{Actor, AppError, DeviceInfo, SignedIn, TokenPair};
 use kemlock_domain::unlock::{ApprovalState, KX1_PUBLIC_KEY_LEN, SEALED_BOX_OVERHEAD};
-use kemlock_domain::{DeviceKind, UserId, UserResilience};
+use kemlock_domain::{DeviceKind, UserId};
 use std::net::{IpAddr, Ipv6Addr};
 use time::Duration;
 
@@ -334,13 +334,9 @@ async fn an_approval_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
         .expect("a challenge for the approved request");
 
     // The account turns the web vault off after the approval (the request was for a browser).
-    let off = UserResilience {
-        allow_web_vault: false,
-        ..UserResilience::default()
-    };
     s.world
         .store
-        .set_resilience(s.user, off)
+        .set_allow_web_vault(s.user, false)
         .await
         .expect("the setting is stored");
     assert_eq!(
@@ -366,7 +362,7 @@ async fn an_approval_does_not_sign_a_web_vault_in_where_the_web_vault_is_off() {
     // The approval was not used up: with the switch back on, it signs the browser in.
     s.world
         .store
-        .set_resilience(s.user, UserResilience::default())
+        .set_allow_web_vault(s.user, true)
         .await
         .expect("the setting is stored");
     sign_in

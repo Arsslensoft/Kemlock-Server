@@ -96,6 +96,17 @@ pub trait UserRepo: Send + Sync {
     ) -> impl Future<Output = Result<Option<User>, StoreError>> + Send;
     /// Inserts a new account; `Duplicate` when the email is taken.
     fn insert(&self, user: &User) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Inserts a new account together with its initial resilience settings in one transaction.
+    fn insert_with_resilience(
+        &self,
+        user: &User,
+        resilience: UserResilience,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            self.insert(user).await?;
+            self.set_resilience(user.id, resilience).await
+        }
+    }
     fn update(&self, user: &User) -> impl Future<Output = Result<(), StoreError>> + Send;
     /// Stores the account's first keys (`public_bundle`, `bundle_signature`,
     /// `sealed_private_keys`, `key_version` and `updated_at` of `user`) only while the account
@@ -186,7 +197,8 @@ pub trait UserRepo: Send + Sync {
         async { Ok(UserResilience::default()) }
     }
 
-    /// Persists post-breach resilience settings for `id`.
+    /// Persists credential resilience settings (`secret_key_version`, `opaque_epoch`,
+    /// `auth_protocol_version`) for `id`, without touching `allow_web_vault`.
     fn set_resilience(
         &self,
         _id: UserId,
@@ -285,6 +297,23 @@ pub trait UserRepo: Send + Sync {
             self.insert(user).await?;
             self.hold_unconfirmed(user.id, token_hash, requested_at, expires_at)
                 .await
+        }
+    }
+
+    /// Like [`insert_held`](Self::insert_held), with initial resilience settings written in the
+    /// same transaction.
+    fn insert_held_with_resilience(
+        &self,
+        user: &User,
+        resilience: UserResilience,
+        token_hash: [u8; 32],
+        requested_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            self.insert_held(user, token_hash, requested_at, expires_at)
+                .await?;
+            self.set_resilience(user.id, resilience).await
         }
     }
 

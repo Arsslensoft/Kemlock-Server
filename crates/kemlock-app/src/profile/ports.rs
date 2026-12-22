@@ -63,6 +63,17 @@ pub trait ProfileRepo: Send + Sync {
         after: &User,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// Like [`replace_credentials`](Self::replace_credentials), and writes `resilience`'s
+    /// credential versions (`opaque_epoch`, `auth_protocol_version`, `secret_key_version`) in the
+    /// same statement and transaction, without touching `allow_web_vault`. Any pending change of
+    /// address is dropped in the same transaction.
+    fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Re-keys the account's sign-in record under a new OPRF epoch: the same write as
     /// [`replace_credentials`] (conditional on `before`, the record, the wrap, the stamp), the
     /// epoch and protocol version of `resilience` stored with it, and any pending change of

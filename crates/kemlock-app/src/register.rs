@@ -257,29 +257,33 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             created_at: now,
             updated_at: now,
         };
+        let active_epoch = self.auth.active_epoch();
+        let resilience = UserResilience {
+            secret_key_version: input.secret_key_version,
+            opaque_epoch: active_epoch,
+            allow_web_vault: true,
+            auth_protocol_version,
+        };
         if admin {
-            // The account and the first-admin marker go in together: a second first admin
-            // (another replica has its own setup code) fails here, in the database.
-            self.users.insert_first_admin(&user).await?;
+            // The account, its initial resilience settings, and the first-admin marker go in
+            // together: a second first admin (another replica has its own setup code) fails here,
+            // in the database.
+            self.users
+                .insert_first_admin_with_resilience(&user, resilience)
+                .await?;
         } else if let Some(hold) = hold {
             self.users
-                .insert_held(&user, hold.token_hash, now, hold.expires_at)
+                .insert_held_with_resilience(
+                    &user,
+                    resilience,
+                    hold.token_hash,
+                    now,
+                    hold.expires_at,
+                )
                 .await?;
         } else {
-            self.users.insert(&user).await?;
-        }
-        let active_epoch = self.auth.active_epoch();
-        if input.secret_key_version != 0 || active_epoch != 1 || auth_protocol_version != 1 {
             self.users
-                .set_resilience(
-                    user.id,
-                    UserResilience {
-                        secret_key_version: input.secret_key_version,
-                        opaque_epoch: active_epoch,
-                        allow_web_vault: true,
-                        auth_protocol_version,
-                    },
-                )
+                .insert_with_resilience(&user, resilience)
                 .await?;
         }
         Ok(Registered {

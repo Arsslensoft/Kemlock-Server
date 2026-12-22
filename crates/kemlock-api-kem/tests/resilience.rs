@@ -94,6 +94,16 @@ impl ProfileRepo for ResilienceRepos {
     async fn replace_credentials(&self, before: &User, after: &User) -> Result<bool, StoreError> {
         self.profile.replace_credentials(before, after).await
     }
+    async fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        self.profile
+            .replace_credentials_and_resilience(before, after, resilience)
+            .await
+    }
     async fn rekey_credentials(
         &self,
         before: &User,

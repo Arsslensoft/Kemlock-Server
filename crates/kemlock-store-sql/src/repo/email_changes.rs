@@ -256,6 +256,36 @@ impl ProfileRepo for SqlStore {
         finish(txn, outcome, "replacing an account's credentials").await
     }
 
+    /// One transaction: the conditional update of the account's row together with its credential
+    /// versions (`opaque_epoch`, `auth_protocol_version`, `secret_key_version`), and the removal
+    /// of any pending change of address. Never writes `allow_web_vault`.
+    async fn replace_credentials_and_resilience(
+        &self,
+        before: &User,
+        after: &User,
+        resilience: UserResilience,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            let versions = CredentialVersions {
+                opaque_epoch: resilience.opaque_epoch,
+                auth_protocol_version: resilience.auth_protocol_version,
+                secret_key_version: resilience.secret_key_version,
+            };
+            if !update_account(&txn, before, after, false, Some(versions)).await? {
+                return Ok(false);
+            }
+            email_changes::Entity::delete_many()
+                .filter(email_changes::Column::UserId.eq(before.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+            Ok::<bool, StoreError>(true)
+        }
+        .await;
+        finish(txn, outcome, "replacing an account's credentials").await
+    }
+
     /// One transaction: the conditional update of the account's row, the OPRF epoch and
     /// protocol version of `resilience`, and the removal of any pending change of address (which
     /// was made under the older epoch and must not be applied over the re-keyed record).

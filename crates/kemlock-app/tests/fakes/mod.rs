@@ -171,6 +171,19 @@ impl FakeStore {
         after: &User,
         address: bool,
     ) -> Result<bool, StoreError> {
+        self.update_credentials_and_resilience_if(before, after, address, None)
+    }
+
+    /// Like [`update_credentials_if`], and updates the credential resilience fields
+    /// (`opaque_epoch`, `auth_protocol_version`, `secret_key_version`) under the same lock without
+    /// touching `allow_web_vault`.
+    pub(crate) fn update_credentials_and_resilience_if(
+        &self,
+        before: &User,
+        after: &User,
+        address: bool,
+        resilience: Option<kemlock_domain::UserResilience>,
+    ) -> Result<bool, StoreError> {
         let mut g = self.lock();
         if address
             && g.users
@@ -192,6 +205,12 @@ impl FakeStore {
         row.updated_at = after.updated_at;
         if address {
             row.email = after.email.clone();
+        }
+        if let Some(res) = resilience {
+            let entry = g.resilience.entry(before.id).or_default();
+            entry.secret_key_version = res.secret_key_version;
+            entry.opaque_epoch = res.opaque_epoch.max(1);
+            entry.auth_protocol_version = res.auth_protocol_version.max(1);
         }
         Ok(true)
     }
@@ -364,6 +383,39 @@ impl UserRepo for FakeStore {
         Ok(())
     }
 
+    async fn insert_with_resilience(
+        &self,
+        user: &User,
+        resilience: kemlock_domain::UserResilience,
+    ) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        if g.users.contains_key(&user.id) || g.users.values().any(|u| u.email == user.email) {
+            return Err(StoreError::Duplicate);
+        }
+        g.users.insert(user.id, user.clone());
+        g.resilience.insert(user.id, resilience);
+        Ok(())
+    }
+
+    async fn insert_held_with_resilience(
+        &self,
+        user: &User,
+        resilience: kemlock_domain::UserResilience,
+        token_hash: [u8; 32],
+        requested_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        if g.users.contains_key(&user.id) || g.users.values().any(|u| u.email == user.email) {
+            return Err(StoreError::Duplicate);
+        }
+        g.users.insert(user.id, user.clone());
+        g.resilience.insert(user.id, resilience);
+        g.unconfirmed
+            .insert(user.id, (token_hash, requested_at, expires_at));
+        Ok(())
+    }
+
     async fn update(&self, user: &User) -> Result<(), StoreError> {
         let mut g = self.lock();
         match g.users.get_mut(&user.id) {
@@ -442,8 +494,21 @@ impl UserRepo for FakeStore {
         id: UserId,
         resilience: kemlock_domain::UserResilience,
     ) -> Result<(), StoreError> {
-        self.lock().resilience.insert(id, resilience);
+        let mut g = self.lock();
+        let entry = g.resilience.entry(id).or_default();
+        entry.secret_key_version = resilience.secret_key_version;
+        entry.opaque_epoch = resilience.opaque_epoch.max(1);
+        entry.auth_protocol_version = resilience.auth_protocol_version.max(1);
         Ok(())
+    }
+
+    async fn set_allow_web_vault(&self, id: UserId, allow: bool) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        if !g.users.contains_key(&id) {
+            return Ok(false);
+        }
+        g.resilience.entry(id).or_default().allow_web_vault = allow;
+        Ok(true)
     }
 
     async fn opaque2_record(&self, id: UserId) -> Result<Option<Vec<u8>>, StoreError> {
@@ -458,6 +523,15 @@ impl UserRepo for FakeStore {
 
 impl kemlock_app::FirstAdminRepo for FakeStore {
     async fn insert_first_admin(&self, user: &User) -> Result<(), StoreError> {
+        self.insert_first_admin_with_resilience(user, kemlock_domain::UserResilience::default())
+            .await
+    }
+
+    async fn insert_first_admin_with_resilience(
+        &self,
+        user: &User,
+        resilience: kemlock_domain::UserResilience,
+    ) -> Result<(), StoreError> {
         let mut g = self.lock();
         if g.first_admin.is_some_and(|id| g.users.contains_key(&id)) {
             return Err(StoreError::Duplicate);
@@ -466,6 +540,7 @@ impl kemlock_app::FirstAdminRepo for FakeStore {
             return Err(StoreError::Duplicate);
         }
         g.users.insert(user.id, user.clone());
+        g.resilience.insert(user.id, resilience);
         g.first_admin = Some(user.id);
         Ok(())
     }
