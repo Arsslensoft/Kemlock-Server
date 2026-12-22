@@ -207,11 +207,13 @@ pub trait FederationView: Send + Sync {
         Box::pin(async { Ok(ResumeOutcome::Unknown) })
     }
 
-    /// Where an account's Sends that have a view limit are served from, when it isn't here: the
-    /// address of the home of the account's vault, if this server holds the vault as a replica.
-    /// `None` when the vault isn't federated here or this server is its home. A view limit is kept
-    /// by one server, since two counting apart would each allow the whole limit.
-    fn limited_send_home(&self, _owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
+    /// Where an account's Sends are kept, when it isn't here: the address of the home of the
+    /// account's vault (its server id when no address is known), if this server holds the vault as
+    /// a replica. `None` when the vault isn't federated here or this server is its home. A Send is
+    /// made at the home only, since the other servers refuse one made elsewhere, and a Send with a
+    /// view limit is opened there only, since two servers counting apart would each allow the
+    /// whole limit.
+    fn send_home(&self, _owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
         Box::pin(async { Ok(None) })
     }
 

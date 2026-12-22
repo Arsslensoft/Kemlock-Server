@@ -45,16 +45,25 @@ fn rig() -> Rig {
 }
 
 fn rig_with(config: SendsConfig) -> Rig {
+    rig_on(config, None)
+}
+
+/// A rig whose Send routes read `view` of federation.
+fn rig_on(config: SendsConfig, view: Option<kemlock_app::federation_view::SharedView>) -> Rig {
     let app = App::new(true);
     let sends = FakeSends::new();
     let rules = FixedRules::new();
-    let merged = app.router.clone().merge(sends_router(
+    let mut routes = sends_router(
         app.api.clone(),
         sends.clone(),
         ObjectBlobStore::memory(),
         rules.clone(),
         config,
-    ));
+    );
+    if let Some(view) = view {
+        routes = routes.layer(axum::Extension(view));
+    }
+    let merged = app.router.clone().merge(routes);
     let owner = Client::new(merged.clone(), app.clock.clone(), DpopSigner::es256());
     Rig {
         app,
@@ -991,7 +1000,7 @@ impl kemlock_app::federation_view::FederationView for ReplicaView {
         Box::pin(async { Ok(true) })
     }
 
-    fn limited_send_home(
+    fn send_home(
         &self,
         _owner: kemlock_domain::UserId,
     ) -> kemlock_app::federation_view::BoxFut<
@@ -1046,4 +1055,33 @@ async fn a_replica_refuses_a_send_with_a_view_limit_and_serves_one_without() {
     )
     .await;
     assert_eq!(at_home.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_replica_makes_no_send_and_names_the_home() {
+    let mut rig = rig_on(
+        SendsConfig::default(),
+        Some(std::sync::Arc::new(ReplicaView)),
+    );
+    rig.session = register_and_sign_in(&rig.owner, "sam@example.org").await;
+
+    for body in [rig.note_body(json!({})), rig.file_body(100)] {
+        let refused = rig.call("POST", "/kem/v1/sends", Some(body)).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{:?}",
+            refused.json()
+        );
+        assert!(
+            refused.json()["type"]
+                .as_str()
+                .is_some_and(|t| t.ends_with("send-home-unavailable"))
+        );
+        assert_eq!(refused.json()["home"], "https://nas.example.org");
+    }
+
+    let listed = rig.call("GET", "/kem/v1/sends", None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.json());
+    assert_eq!(listed.json(), json!([]), "nothing was stored");
 }

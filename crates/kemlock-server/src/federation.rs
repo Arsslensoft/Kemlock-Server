@@ -447,7 +447,7 @@ impl FederationView for View {
         })
     }
 
-    fn limited_send_home(&self, owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
+    fn send_home(&self, owner: UserId) -> BoxFut<'_, Result<Option<String>, StoreError>> {
         Box::pin(async move {
             let store = self.replica.store();
             let me = self.replica.server_id();
@@ -457,9 +457,11 @@ impl FederationView for View {
             if settings.policy != Policy::Federated || !settings.holds(me) || settings.home == me {
                 return Ok(None);
             }
-            Ok(PeerRepo::get_peer(store, settings.home)
+            // A home with no address is still the home: its id names it.
+            let address = PeerRepo::get_peer(store, settings.home)
                 .await?
-                .and_then(|home| home.addresses.first().cloned()))
+                .and_then(|home| home.addresses.first().cloned());
+            Ok(Some(address.unwrap_or_else(|| settings.home.to_string())))
         })
     }
 
