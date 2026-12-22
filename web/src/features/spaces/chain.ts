@@ -108,6 +108,7 @@ async function keepHeldAnchor(deps: ChainDeps, me: string, spaceId: string, view
 /**
  * Records `spaceId` in the account's synced chained-space set. Never throws: the local `seen` mark
  * is already written, and a later verification retries if the personal-vault write failed transiently.
+ * The check does not wait for it: the write needs a sync, which may itself be opening this space.
  */
 async function rememberChained(deps: ChainDeps, me: string, spaceId: string): Promise<void> {
   if (!deps.chainedSpaces) return;
@@ -159,7 +160,7 @@ export async function checkSpaceChain(
       const tail = await deps.api.chain(spaceId, held.head.seq + 1);
       if (tail.length === 0) {
         await keepHeldAnchor(deps, me, spaceId, held);
-        await rememberChained(deps, me, spaceId);
+        void rememberChained(deps, me, spaceId);
         return classify(held);
       }
     }
@@ -180,13 +181,13 @@ export async function checkSpaceChain(
       // A chain that was refused is still a chain: remember it, so none served next is not "none".
       if (records.length > 0) {
         await store.markSeen(me, spaceId);
-        await rememberChained(deps, me, spaceId);
+        void rememberChained(deps, me, spaceId);
       }
       return { kind: 'unverified', reason: verdict.reason, seq: verdict.seq };
     }
     if (verdict.chained) {
       await store.markSeen(me, spaceId);
-      await rememberChained(deps, me, spaceId);
+      void rememberChained(deps, me, spaceId);
     } else if (await isKnownChained(deps, store, me, spaceId)) {
       // This account has been served a chain for the space before (locally or in its synced vault
       // state): a server that serves none now has taken it back.

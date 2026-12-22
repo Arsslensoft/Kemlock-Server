@@ -279,6 +279,14 @@ describe('checking a space’s chain', () => {
     ).toEqual({ kind: 'unchained' });
   });
 
+  it('does not wait for the synced set to be written, and takes a failure to write it', async () => {
+    const { deps } = setup(view());
+    for (const remember of [() => new Promise<void>(() => undefined), () => Promise.reject(new Error('offline'))]) {
+      const chainedSpaces: ChainedSpaceStore = { load: () => Promise.resolve(new Set<string>()), remember };
+      expect((await checkSpaceChain({ ...deps, chainedSpaces }, SPACE, ME)).kind).toBe('verified');
+    }
+  });
+
   it('fails closed when loading the synced chained-space set throws while /chain is empty', async () => {
     const freshApi = fakeSpacesApi();
     freshApi.chain.mockResolvedValue([]);

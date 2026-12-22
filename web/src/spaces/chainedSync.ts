@@ -9,6 +9,7 @@
 // personal-vault `settings` item (`features/reports/settings.ts`, hidden kind `settings`) carries
 // that memory to every fresh browser of the account without introducing an unknown item kind that
 // older clients would display in the vault list.
+import { isApiError } from '@/api/errors';
 import {
   SETTINGS_KIND,
   addChainedSpaces,
@@ -267,7 +268,9 @@ export function createVaultChainedSpaceStore(deps: VaultChainedSpaceDeps): Chain
           }
         });
         if (done) return;
-        if (attempt >= 1) throw retryError;
+        // Only a write another device got in ahead of is worth another try.
+        const conflict = isApiError(retryError) && (retryError.status === 409 || retryError.status === 412);
+        if (!conflict || attempt >= 1) throw retryError;
         await deps.ensureSynced(true);
       }
     },

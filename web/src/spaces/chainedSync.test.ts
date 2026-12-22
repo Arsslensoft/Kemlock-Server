@@ -16,6 +16,9 @@ import { createVaultChainedSpaceStore, createVaultSyncCoordinator } from './chai
 const SPACE_2 = '10000000-0000-4000-8000-000000000002';
 const OWNER = `user:${ME}`;
 
+const refusal = (status: number, slug: string) =>
+  new ApiError(status, { type: `urn:kemlock:problem:${slug}`, title: slug, status });
+
 /** Shared in-memory server holding sealed personal vault items across browsers. */
 function fakeVaultServer() {
   const rows = new Map<string, ItemDto>();
@@ -23,10 +26,10 @@ function fakeVaultServer() {
     async putItem(dto, precondition): Promise<PutResult> {
       const held = rows.get(dto.id);
       if ('ifNoneMatch' in precondition && held) {
-        throw new Error('conflict: item exists');
+        throw refusal(412, 'precondition-failed');
       }
       if ('ifMatch' in precondition && held?.revision !== precondition.ifMatch) {
-        throw new Error('conflict: stale revision');
+        throw refusal(409, 'stale-revision');
       }
       rows.set(dto.id, dto);
       return { item: dto, etag: null };
@@ -164,6 +167,17 @@ describe('synced chained-space ids in the personal vault settings item', () => {
     expect([...(await browserC.chainedSpaces.load(ME))].sort()).toEqual([SPACE, SPACE_2]);
   });
 
+  it('does not try a write again that failed for another reason than a conflict', async () => {
+    const save = vi.fn(async () => {
+      throw refusal(503, 'unavailable');
+    });
+    const ensureSynced = vi.fn(async () => undefined);
+    const store = createVaultChainedSpaceStore({ ensureSynced, getItem: () => undefined, save });
+    await expect(store.remember(ME, SPACE)).rejects.toThrow();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(ensureSynced).not.toHaveBeenCalledWith(true);
+  });
+
   it('fails closed when the synced settings item exists but cannot be opened or has an unexpected kind/owner', async () => {
     const id = await settingsItemId(ME);
     for (const bad of [
@@ -279,7 +293,7 @@ describe('synced chained-space ids in the personal vault settings item', () => {
     const conflictingApi: VaultDeps['api'] = {
       ...server.api,
       putItem: vi.fn(async () => {
-        throw new Error('conflict: stale revision');
+        throw refusal(409, 'stale-revision');
       }),
     };
     let chainedSpacesRef!: ReturnType<typeof createVaultChainedSpaceStore>;
