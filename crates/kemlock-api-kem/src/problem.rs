@@ -62,6 +62,24 @@ impl Problem {
         .detail(detail)
     }
 
+    /// A code entered while setting a second step up that isn't the right one. Not a 401: the
+    /// session is good, and clients word a 401 as a wrong password.
+    pub fn code_wrong() -> Self {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "code-wrong",
+            "The code is wrong or has expired",
+        )
+    }
+
+    /// [`Problem::code_wrong`] for the `Unauthorized` a code check answers; any other error as is.
+    pub fn from_code_check(error: AppError) -> Self {
+        match error {
+            AppError::Unauthorized => Problem::code_wrong(),
+            other => other.into(),
+        }
+    }
+
     pub fn not_found() -> Self {
         Problem::new(StatusCode::NOT_FOUND, "not-found", "Not found")
     }
