@@ -1596,6 +1596,10 @@ A client takes a manifest in this order:
    an old key can't have been made for those. The client says who can fix it: any member who can
    edit opens Kemlock and syncs a change.
 
+A client that may write, and accepted a space's list while its signer still could, signs that list
+again, its entries unchanged, once the signer no longer may (at the next check), so that a browser with
+no copy of its own does not meet a former writer's list.
+
 **A former-signed list vouches for little.** A client takes an item on it only as a copy it accepted
 before (its floor, or an earlier list), or, above that revision, on the write signature of a member
 who may write now; everything else is held and named. It is never a reason to list an entry again,

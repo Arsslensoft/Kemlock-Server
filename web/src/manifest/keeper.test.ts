@@ -421,6 +421,24 @@ describe('a space’s manifest', () => {
     expect(putBody(run.api).manifest?.entries).toEqual([await listed(B, 1, 'mine')]);
   });
 
+  it('signs a list again, unchanged, once its signer may write no more', async () => {
+    let writes = true;
+    const run = setup({
+      spaceSigner: async (_space, signer, options) =>
+        signer === ACCOUNT ? utf8(ACCOUNT) : writes || options?.former ? utf8(MEMBER) : null,
+    });
+    const entries = [await listed(A, 1)];
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries }, MEMBER));
+    await run.sync([item(A, 1, undefined, SPACE)]);
+    await run.keeper.flush();
+    expect(run.api.put).not.toHaveBeenCalled();
+
+    writes = false;
+    await run.keeper.verify(true);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest).toEqual({ owner: SPACE, counter: 3, entries });
+  });
+
   it('refuses a former writer’s list, holding none, when items were served under keys made since', async () => {
     const spaceSigner = Object.assign(
       async (_space: string, _signer: string, options?: { former?: boolean }) => (options?.former ? utf8(MEMBER) : null),

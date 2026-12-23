@@ -218,6 +218,8 @@ interface Checked {
   problem: ManifestProblem | undefined;
   record: ManifestRecord | undefined;
   key: string;
+  /** Who signed the served list. */
+  signer?: string;
   /** What this browser saw deleted, a restore forgetting the record included. */
   deleted: DeletedRecord;
   /** Whether `accepted` was signed by a former writer, and the last list before it that wasn't. */
@@ -269,6 +271,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
   const pending = new Set<string>();
   /** Owners the server refused our manifest for (not allowed to write); not asked again. */
   const refused = new Set<string>();
+  /** Spaces whose list is to be signed again as it is: its signer may write no more. */
+  const resign = new Set<string>();
   /** Owners whose last manifest could not be stored. */
   const failed = new Set<string>();
   /**
@@ -441,6 +445,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (record) checked.problem = 'dropped';
       return checked;
     }
+    checked.signer = served.signer;
     const verified = await read(owner, served, record);
     if (verified === 'former-signer') {
       checked.problem = 'former-signer';
@@ -505,6 +510,21 @@ export function createManifestKeeper(deps: KeeperDeps) {
     );
   }
 
+  /**
+   * Whether the list of a space, accepted here while its signer could still write, is now a former
+   * writer's, and this account may sign it in their place: a browser with no copy of its own takes
+   * next to nothing on a former writer's list.
+   */
+  async function signerLeft(owner: string, account: string, checked: Checked): Promise<boolean> {
+    const { signer } = checked;
+    if (!owner.startsWith('space:') || checked.byFormer || !checked.accepted || !signer || signer === account) {
+      return false;
+    }
+    const space = owner.slice('space:'.length);
+    if (await deps.spaceSigner(space, signer)) return false;
+    return (await deps.spaceSigner(space, account)) !== null;
+  }
+
   async function verifyOwner(
     owner: string,
     account: string,
@@ -538,7 +558,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
       ([id, item]) =>
         item.mine === true && (item.opened || item.deleted) && !flagged.has(id) && (listed.get(id) ?? 0) < item.revision,
     );
-    if (behind) {
+    const left = await signerLeft(owner, account, checked);
+    if (mine !== epoch) return;
+    if (left) resign.add(owner);
+    if (behind || left) {
       pending.add(owner);
       planPublish();
     }
@@ -589,7 +612,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const restoring = restored.has(checked.key);
       // Signed over a list that can't be trusted, after a restore.
       const over = restoring && !checked.accepted;
-      if (!ledgers.has(owner) && !over) {
+      const again = resign.has(owner);
+      if (!ledgers.has(owner) && !over && !again) {
         // The served list reads and nothing is to be added: a restore asks for no more.
         if (accepted) restored.delete(checked.key);
         return;
@@ -630,7 +654,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
           throw new LeftOut();
         }
       }
-      if (accepted ? sameEntries(entries, accepted.entries) : entries.length === 0) {
+      if (accepted ? !again && sameEntries(entries, accepted.entries) : entries.length === 0) {
         restored.delete(checked.key);
         return;
       }
@@ -659,6 +683,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
         counter,
         deleted: recordDeleted(deleted, next, ledger, now(), heldOf(owner)),
       });
+      resign.delete(owner);
       restored.delete(checked.key);
       before.delete(checked.key);
       agreed.delete(checked.key);
@@ -744,6 +769,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       refused.clear();
       failed.clear();
       leftOut.clear();
+      resign.clear();
       misses = 0;
       cancelTimer?.();
       cancelTimer = undefined;
