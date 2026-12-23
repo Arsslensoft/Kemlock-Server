@@ -562,7 +562,7 @@ describe('EmergencyCard', () => {
       grantorEmail: 'ana@example.co',
     });
     security({}, { grantors: [asked({ ownerTold: false })] });
-    expect(screen.getByText(/Access opens once a warning has reached the owner/)).toBeInTheDocument();
+    expect(screen.getByText(/Access opens a day after a warning has reached the owner/)).toBeInTheDocument();
   });
 
   it.each<[string, Partial<EmergencyGrantDto>]>([
@@ -571,7 +571,7 @@ describe('EmergencyCard', () => {
     ['the wait still runs', { ownerTold: false, dueAt: '2026-11-25T00:00:00Z' }],
   ])('says nothing of a warning when %s', (_, over) => {
     security({}, { grantors: [{ ...viewOf({ state: 'recovery-initiated', ...over }), grantorEmail: 'ana@example.co' }] });
-    expect(screen.queryByText(/once a warning has reached/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/a day after a warning has reached/)).not.toBeInTheDocument();
   });
 
   it('lets a refused contact ask again', async () => {

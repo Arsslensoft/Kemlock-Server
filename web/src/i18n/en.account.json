@@ -461,7 +461,7 @@
   "emergency.invite": "Send the invitation",
   "emergency.line": "{kind} · waits {days, plural, one {# day} other {# days}}",
   "emergency.due": "{days, plural, one {# day} other {# days}} left",
-  "emergency.needsWarning": "Access opens once a warning has reached the owner.",
+  "emergency.needsWarning": "Access opens a day after a warning has reached the owner.",
   "emergency.state.invited": "Invited",
   "emergency.state.accepted": "Needs confirming",
   "emergency.state.confirmed": "Confirmed",
