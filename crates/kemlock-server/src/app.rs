@@ -14,6 +14,7 @@ use crate::notify;
 use crate::passkeys;
 use crate::security_headers;
 use crate::sends::{self, SendJobs};
+use crate::shared_keys;
 use crate::source;
 use crate::sso;
 use crate::two_step;
@@ -204,10 +205,6 @@ where
         config.server_key.as_deref(),
     )?);
     let seal = ServerSeal::new(&server_key);
-    let opaque = keys::load_opaque_server(&config.data_folder, &seal)?;
-    let opaque2 = keys::load_opaque2_server(&config.data_folder, &seal)?;
-    let opaque2_signing = keys::load_opaque2_signing_key(&config.data_folder, &seal)?;
-    let signing_key = keys::load_signing_key(&config.data_folder, &seal)?;
 
     // On PostgreSQL and MySQL a backup archive goes first when backups are set up; SQLite is
     // copied by the store itself.
@@ -217,6 +214,25 @@ where
     let store = SqlStore::connect(&config.database_url)
         .await
         .map_err(|e| RunError::Store(e.to_string()))?;
+    // Each key file has a copy in the database, which every replica takes (see `shared_keys`).
+    let folder = &config.data_folder;
+    let opaque = shared_keys::shared(&store, folder, keys::OPAQUE_SETUP_FILE, || {
+        Ok(keys::load_opaque_server(folder, &seal)?)
+    })
+    .await?;
+    let opaque2 = shared_keys::shared(&store, folder, keys::OPAQUE2_SETUP_FILE, || {
+        Ok(keys::load_opaque2_server(folder, &seal)?)
+    })
+    .await?;
+    let opaque2_signing =
+        shared_keys::shared(&store, folder, keys::OPAQUE2_SIGNING_KEY_FILE, || {
+            Ok(keys::load_opaque2_signing_key(folder, &seal)?)
+        })
+        .await?;
+    let signing_key = shared_keys::shared(&store, folder, keys::SIGNING_KEY_FILE, || {
+        Ok(keys::load_signing_key(folder, &seal)?)
+    })
+    .await?;
     let crypto = {
         use kemlock_app::ports::OpaqueEpochRepo;
         use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus};
@@ -454,6 +470,7 @@ where
         erasure_files,
     );
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
+    federation::share_identity(config, &server_key, &store).await?;
     let federated = federation::wire(
         config,
         &server_key,

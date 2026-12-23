@@ -2,7 +2,8 @@
 //!
 //! `data/server.key` is 32 random bytes (docs/crypto.md, "Server-side secrets"), made at first
 //! start with mode 0600 on Unix, or taken from `KEMLOCK_SERVER_KEY` (64 hex characters or 43
-//! base64url characters) so it can live in a mounted secret instead. Two secrets the API needs
+//! base64url characters) so it can live in a mounted secret instead. The sealed files have a copy
+//! in the database (`shared_keys`), so replicas agree on them. Two secrets the API needs
 //! are kept sealed under it in files, because the store has no settings API yet: the OPAQUE
 //! server setup (`opaque-setup.sealed`, purpose `"opaque-setup"`) and the access-token signing
 //! key (`token-signing-key.sealed`, purpose `"token-signing-key"`). Losing `server.key` loses
@@ -180,7 +181,8 @@ pub fn load_or_create_sealed(
         Ok(sealed) => {
             return seal.open(purpose, &sealed).map_err(|_| {
                 KeyError::Invalid(format!(
-                    "{} doesn't open with this server key: was server.key replaced?",
+                    "{} doesn't open with this server key: was server.key replaced? With several \
+                     replicas, every one needs the same KEMLOCK_SERVER_KEY",
                     path.display()
                 ))
             });
