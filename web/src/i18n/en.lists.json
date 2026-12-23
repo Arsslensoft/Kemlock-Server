@@ -76,7 +76,7 @@
   "manifest.restore.gone": "{name}: deleted on the server",
   "manifest.restore.aside": "Items this browser put by can't be opened any more, as after your account's keys were replaced elsewhere.",
   "manifest.restore.waiting": "{name}: not sent yet",
-  "manifest.restore.held": "{count, plural, one {This browser holds # item that is newer than what the server has since it was restored. Send it?} other {This browser holds # items that are newer than what the server has since it was restored. Send them?}}",
+  "manifest.restore.held": "{count, plural, one {This browser holds # item that the server lacks or has an older version of. Send it?} other {This browser holds # items that the server lacks or has older versions of. Send them?}}",
   "manifest.restore.send": "Send",
   "manifest.restore.old": "{count, plural, one {This item was put by more than 180 days ago and may have been deleted since. Send it?} other {These # items were put by more than 180 days ago and may have been deleted since. Send them?}}",
   "manifest.restore.toDelete": "{name}: not deleted again yet",

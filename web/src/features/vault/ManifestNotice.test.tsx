@@ -132,16 +132,18 @@ describe('KeptNoticeView', () => {
     expect(screen.getByRole('button', { name: 'Keep my versions as copies' })).toBeInTheDocument();
   });
 
-  it('says on the offer why it was not sent, and lets the person go on without storage', async () => {
-    const offered = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' } };
-    const send = vi.fn();
+  it('says on the offer why one was not sent, and keeps it as a copy when asked', async () => {
+    const offered = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' }, differs: true };
+    const copy = vi.fn();
+    const nothing = () => undefined;
     renderWithIntl(
-      <OfferedNoticeView items={[offered]} error="Couldn't store it" anyway onSend={send} onDiscard={() => undefined} />,
+      <OfferedNoticeView items={[offered]} error="Couldn't copy it" onSend={nothing} onCopy={copy} onDiscard={nothing} />,
     );
-    expect(screen.getByText("Couldn't store it")).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Go on anyway' }));
-    expect(send).toHaveBeenCalledOnce();
+    expect(screen.getByText("Couldn't copy it")).toBeInTheDocument();
+    expect(screen.getByText('Router: the server has another version')).toBeInTheDocument();
+    expect(screen.queryByText(/restored/)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Keep my versions as copies' }));
+    expect(copy).toHaveBeenCalledOnce();
   });
 
   it('asks before many deletions are made again, naming them', async () => {

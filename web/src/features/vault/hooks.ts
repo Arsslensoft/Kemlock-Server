@@ -52,6 +52,7 @@ import {
   restoreOffered,
   saveAsCopies,
   sendKept,
+  sendOffered,
   sendOld,
   unsentOf,
 } from './restore';
@@ -363,13 +364,18 @@ export function useKept() {
   const discard = useMutation({ mutationFn: answered(() => discardKept(restoreEnv())) });
   const held = useSyncExternalStore(restoreOffered.subscribe, restoreOffered.get, restoreOffered.get);
   const offered = held.filter((entry) => !(entry.owner in (query.data?.accepted ?? {})));
+  // The copies offered, and no more: accepting what the server serves is the dialog's.
+  const settled = () => {
+    publish();
+    void queryClient.invalidateQueries({ queryKey: keptKey });
+  };
   const send = useMutation({
-    // `unstored`: the person was told it can't be stored here, and goes on.
-    mutationFn: async (unstored: boolean) => {
-      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))], { unstored });
-      restoreOffered.set([]);
-      return result;
-    },
+    mutationFn: () => sendOffered(restoreEnv(), offered),
+    onSettled: settled,
+  });
+  const copyOffered = useMutation({
+    mutationFn: () => saveAsCopies(restoreEnv(), offered),
+    onSettled: settled,
   });
   const drop = useMutation({
     mutationFn: () => discardOffered(restoreEnv(), offered),
@@ -405,6 +411,7 @@ export function useKept() {
     remove,
     leave,
     send,
+    copyOffered,
     drop,
     sendAsked,
     dropAsked,

@@ -1,13 +1,14 @@
 // What is offered of the copies put by, against a real signed list and the real findings of the
 // manifest keeper: another device accepted the restore first and left an item as the backup had it.
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManifestDto, PutManifestBody } from '@/api/manifests';
 import type { ItemDto } from '@/api/types';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { TOMBSTONE_HASH, type ManifestEntry, ciphertextHash, encodeManifest } from '@/manifest/format';
 import { createManifestKeeper } from '@/manifest/keeper';
 import { memoryRecordStore } from '@/manifest/records';
-import { dropConfirmed, putBy, restoreOffered } from './restore';
+import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
+import { type RestoreEnv, dropConfirmed, putBy, restoreOffered, sendOffered } from './restore';
 import { createOutboxStore } from './restoreOutbox';
 import { confirmedBy } from './restoreWiring';
 import { type VaultItem, VaultStore } from './vault';
@@ -72,6 +73,12 @@ const entry = async (id: string, revision: number): Promise<ManifestEntry> => ({
   deleted: false,
 });
 
+beforeEach(async () => {
+  resetFakeCrypto();
+  await crypto.unlock(ACCOUNT, utf8(`wrapped:${ACCOUNT}`), new Uint8Array(), new Uint8Array());
+  restoreOffered.set([]);
+});
+
 async function setup() {
   let stored: ManifestDto | null = null;
   const lists = (counter: number, entries: ManifestEntry[]) => {
@@ -85,13 +92,14 @@ async function setup() {
       storedAt: '',
     };
   };
+  const records = memoryRecordStore();
   const keeper = createManifestKeeper({
     api: {
       get: async () => stored,
       put: async (_owner: string, body: PutManifestBody) => ({ ...(stored as ManifestDto), ...body }),
     },
     crypto: manifestCrypto,
-    records: memoryRecordStore(),
+    records,
     accountId: () => ACCOUNT,
     spaceSigner: async () => null,
     schedule: () => () => undefined,
@@ -122,7 +130,36 @@ async function setup() {
   const check = (ready = true) =>
     dropConfirmed({ account: ACCOUNT, outbox, store, ...confirmedBy(keeper, async () => ready) });
   const left = async () => (await outbox.load(ACCOUNT))?.items.map((one) => one.id);
-  return { keeper, check, left };
+
+  // What Send works with: a server that takes every write, and a browser that saw NEWER signed at a
+  // revision above anything served.
+  const puts: string[] = [];
+  const saveFloor = vi.fn(async () => undefined);
+  const accept = vi.fn((owner: string) => keeper.acceptServed(owner));
+  const readAgain = vi.fn(async () => undefined);
+  const env: RestoreEnv = {
+    account: ACCOUNT,
+    deps: {
+      api: {
+        putItem: async (one) => {
+          puts.push(one.id);
+          return { item: one, etag: null };
+        },
+        putBatch: async () => [],
+        sync: async () => ({ notModified: true, cursor: null }),
+      },
+      crypto,
+      floors: { load: async () => ({ [NEWER]: { revision: 9 } }), save: saveFloor },
+    },
+    store,
+    outbox,
+    accept,
+    readAgain,
+    ready: async () => true,
+    forget: async () => undefined,
+  };
+  const record = () => records.get(`${ACCOUNT}|${OWNER}`);
+  return { keeper, check, left, env, store, outbox, puts, saveFloor, accept, readAgain, record };
 }
 
 describe('copies put by, beside a finding that stays', () => {
@@ -143,5 +180,40 @@ describe('copies put by, beside a finding that stays', () => {
     await run.check(false);
     expect(restoreOffered.get()).toEqual([]);
     expect(await run.left()).toEqual([MOVED_ON, NEWER]);
+  });
+});
+
+describe('sending what was offered', () => {
+  it('sends those copies alone, and lets go of nothing the server is held to', async () => {
+    const run = await setup();
+    await run.check();
+    const record = await run.record();
+
+    const result = await sendOffered(run.env, restoreOffered.get());
+
+    expect(result.sent).toBe(1);
+    expect(run.puts).toEqual([NEWER]);
+    // No restore: nothing read again or taken as the base, no floor or record let go of.
+    expect(run.accept).not.toHaveBeenCalled();
+    expect(run.readAgain).not.toHaveBeenCalled();
+    expect(run.saveFloor).not.toHaveBeenCalled();
+    expect(await run.record()).toEqual(record);
+    expect(run.keeper.getWarning().items.map((one) => one.verdict)).toEqual(['resurrected']);
+    expect(restoreOffered.get()).toEqual([]);
+    expect(await run.left()).toEqual([MOVED_ON]);
+  });
+
+  it('keeps offering what the server has otherwise, saying so', async () => {
+    const run = await setup();
+    // Changed here at the revision the server serves.
+    await putBy({ account: ACCOUNT, outbox: run.outbox }, [{ ...item(SAME, 2), data: { name: 'mine' } }]);
+    await run.check();
+
+    await sendOffered(run.env, restoreOffered.get());
+
+    expect(run.puts).toEqual([NEWER]);
+    expect(restoreOffered.get()).toMatchObject([{ id: SAME, differs: true }]);
+    await run.check();
+    expect(restoreOffered.get()).toMatchObject([{ id: SAME, differs: true }]);
   });
 });
