@@ -1,6 +1,6 @@
 // React Query wiring for the vault: the synced list, and the writes that keep it current.
 import { queryOptions, useMutation, useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { api, queryClient, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { floorStore, spaceDeps, vaultHooks } from '@/features/spaces/deps';
@@ -43,12 +43,16 @@ import {
   type RestoreResult,
   deleteAgain,
   discardKept,
+  discardOffered,
   dropConfirmed,
+  dropOld,
   keepBroughtBack,
   putBy,
   restore,
+  restoreOffered,
   saveAsCopies,
   sendKept,
+  sendOld,
   unsentOf,
 } from './restore';
 import { createOutboxStore } from './restoreOutbox';
@@ -269,7 +273,10 @@ async function settleKept(): Promise<void> {
   const account = session.getState().userId;
   if (!account || vaultStore.restoring.size > 0) return;
   const kept = await outbox.load(account);
-  if (!kept?.items.some((entry) => !(entry.owner in kept.accepted))) return;
+  if (!kept?.items.some((entry) => !(entry.owner in kept.accepted))) {
+    restoreOffered.set([]);
+    return;
+  }
   if (checkedEpoch !== vaultStore.epoch) {
     checkedEpoch = vaultStore.epoch;
     await manifestKeeper.verify(true);
@@ -340,6 +347,13 @@ export function useKept() {
     mutationFn: () => keepBroughtBack(restoreEnv()),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
   });
+  const sendAsked = useMutation({
+    mutationFn: () => withoutRepairs(() => thenRepublish(owners, () => sendOld(restoreEnv()))),
+  });
+  const dropAsked = useMutation({
+    mutationFn: () => dropOld(restoreEnv()),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
+  });
   const copy = useMutation({
     mutationFn: () => saveAsCopies(restoreEnv()),
     onSettled: () => {
@@ -351,8 +365,22 @@ export function useKept() {
     mutationFn: () => discardKept(restoreEnv()),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
   });
+  const held = useSyncExternalStore(restoreOffered.subscribe, restoreOffered.get, restoreOffered.get);
+  const offered = held.filter((entry) => !(entry.owner in (query.data?.accepted ?? {})));
+  const send = useMutation({
+    mutationFn: async () => {
+      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))]);
+      restoreOffered.set([]);
+      return result;
+    },
+  });
+  const drop = useMutation({
+    mutationFn: () => discardOffered(restoreEnv(), offered),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
+  });
   // `all`: what is put by of every owner, the undecided included.
-  return { items: unsentOf(query.data ?? null), all: query.data?.items ?? [], retry, copy, discard, remove, leave };
+  const all = query.data?.items ?? [];
+  return { items: unsentOf(query.data ?? null), all, offered, retry, copy, discard, remove, leave, send, drop, sendAsked, dropAsked };
 }
 
 /** Forgets the opened items (on lock and sign-out). */
@@ -371,6 +399,8 @@ export function clearVault(): void {
   queryClient.removeQueries({ queryKey: vaultKey });
 }
 onForget(clearVault);
+// What was offered holds the items' content.
+onForget(() => restoreOffered.set([]));
 
 export function useVault() {
   const query = useQuery(vaultQuery);

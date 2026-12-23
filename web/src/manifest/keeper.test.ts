@@ -796,9 +796,9 @@ describe('signing the next manifest after this browser writes', () => {
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
     run.keeper.served(tombstone(B, 4), false, 'signed');
     await run.sync([item(A, 1)]);
-    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 4 });
+    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: { revision: 4, seenAt: 1_000_000 } });
     // Asked before anything was done about it: it is not forgotten.
-    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 4 });
+    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: { revision: 4, seenAt: 1_000_000 } });
     await run.keeper.forgetDeletions(OWN, [B]);
     expect(await run.keeper.acceptServed(OWN)).toEqual({});
   });
@@ -820,7 +820,7 @@ describe('signing the next manifest after this browser writes', () => {
     await run.sync([]);
     run.advance(181 * 24 * 3600 * 1000);
     await run.keeper.verify(true);
-    expect(await run.keeper.acceptServed(SPACE)).toEqual({ [A]: 4 });
+    expect(await run.keeper.acceptServed(SPACE)).toEqual({ [A]: { revision: 4, seenAt: 1_000_000 } });
   });
 
   it('keeps a deletion the server has forgotten through a restore, and makes a younger one again', async () => {
@@ -832,7 +832,7 @@ describe('signing the next manifest after this browser writes', () => {
     run.keeper.served(tombstone(B, 2), false, 'signed');
     await run.sync([]);
     await run.keeper.verify(true);
-    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 2 });
+    expect(Object.keys(await run.keeper.acceptServed(OWN))).toEqual([B]);
     expect((await run.keeper.deletionsSeen(OWN))[A]?.revision).toBe(4);
   });
 

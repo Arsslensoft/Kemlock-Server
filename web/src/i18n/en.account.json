@@ -132,6 +132,7 @@
   "space.members.role": "Role",
   "space.members.status": "Status",
   "space.members.accept": "Accept the invitation",
+  "space.members.you": "You",
   "space.members.confirm": "Confirm",
   "space.members.compare": "Compare",
   "space.members.compareFor": "Compare the fingerprint of {name}",

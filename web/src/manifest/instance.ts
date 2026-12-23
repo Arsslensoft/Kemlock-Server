@@ -27,14 +27,14 @@ const spaceSigner = createSpaceSigner({
 });
 
 /**
- * Whether a removed member is back in the space after a restore. The chain is read, as that is what
- * tells.
+ * Whether nothing of the space is to be taken in or signed now: a removed member is back after a
+ * restore, or its chain, which is what tells, can't be read.
  */
 export async function spaceHeld(space: string): Promise<boolean> {
   const me = accountId();
   if (me === null) return false;
-  await checkSpaceChain(spaceDeps, space, me).catch(() => undefined);
-  return spaceWritesHeld(space);
+  const trust = await checkSpaceChain(spaceDeps, space, me).catch(() => undefined);
+  return trust === undefined || trust.kind === 'unverified' || spaceWritesHeld(space);
 }
 
 export const manifestKeeper: ManifestKeeper = createManifestKeeper({

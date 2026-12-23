@@ -216,7 +216,12 @@ async function lookup(
   const me = deps.accountId();
   if (me === null) return null;
   const trust = await deps.chain(space, me);
-  if (trust.kind === 'verified') return chained(trust.view, signer, asked);
+  if (trust.kind === 'verified') {
+    const found = await chained(trust.view, signer, asked);
+    // A member a restore brought back writes as one removed, until they are removed again or kept.
+    if (!found || asked.manifest || !trust.returned?.includes(signer)) return found;
+    return asked.former ? { ...found, removed: true } : null;
+  }
   if (trust.kind !== 'unchained') return null;
   return unchained(deps, space, signer, me, asked);
 }

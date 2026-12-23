@@ -4,7 +4,7 @@
 // server was restored, and each goes only when the server has it. No React in here.
 import { ApiError, NetworkError, SessionRenewedError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
-import type { DeletedRecord } from '@/manifest/compare';
+import { DELETED_RETENTION_MS, type DeletedRecord } from '@/manifest/compare';
 import { encodeB64 } from '@/lib/b64url';
 import { NotStored, SpaceWritesHeldError } from '@/lib/errors';
 import { isHiddenKind } from './kinds';
@@ -52,6 +52,26 @@ export const restoreStorage = {
   },
 };
 
+let offered: Unsent[] = [];
+const offeredWatchers = new Set<() => void>();
+
+/**
+ * What is put by and the server, its list good again, lacks or has older: someone else said it was
+ * restored first. It is shown and asked about.
+ */
+export const restoreOffered = {
+  get: (): Unsent[] => offered,
+  set(entries: Unsent[]): void {
+    if (entries.length === 0 && offered.length === 0) return;
+    offered = entries;
+    for (const watcher of offeredWatchers) watcher();
+  },
+  subscribe(watcher: () => void): () => void {
+    offeredWatchers.add(watcher);
+    return () => offeredWatchers.delete(watcher);
+  },
+};
+
 export interface RestoreEnv {
   account: string;
   deps: VaultDeps;
@@ -59,9 +79,9 @@ export interface RestoreEnv {
   outbox: OutboxStore;
   /**
    * Takes what the server serves of `owner` as the base; returns the ids seen deleted, each with
-   * its tombstone's revision (`ManifestKeeper.acceptServed`).
+   * its tombstone's revision and when it was seen (`ManifestKeeper.acceptServed`).
    */
-  accept(owner: string): Promise<Record<string, number>>;
+  accept(owner: string): Promise<DeletedRecord>;
   /**
    * Forgets what the page holds and reads everything again, with `owners` marked as restoring
    * (`VaultStore.restoring`).
@@ -100,6 +120,7 @@ function toUnsent(item: VaultItem): Unsent | null {
     revision: item.revision,
     ...(item.collectionId ? { collectionId: item.collectionId } : {}),
     data: item.data,
+    putAt: Date.now(),
   };
 }
 
@@ -143,6 +164,23 @@ function withDeletions(items: Unsent[], deletions: Unsent[]): Unsent[] {
   return [...items.filter((entry) => !replaced.has(keyOf(entry))), ...gone];
 }
 
+/**
+ * `entries` without the copies older than one already put by of the same item: what a restored
+ * server serves is not what the person had.
+ */
+function notOlder(entries: Unsent[], kept: Unsent[]): Unsent[] {
+  const newest = new Map<string, number>();
+  for (const entry of kept) {
+    if (!entry.deleted) newest.set(keyOf(entry), Math.max(newest.get(keyOf(entry)) ?? 0, entry.revision));
+  }
+  return entries.filter((entry) => entry.revision >= (newest.get(keyOf(entry)) ?? 0));
+}
+
+const notOlderItems = (items: VaultItem[], kept: Unsent[]): VaultItem[] => {
+  const newer = new Set(notOlder(items.map((item) => ({ ...item, data: {} })), kept).map(keyOf));
+  return items.filter((item) => newer.has(keyOf(item)));
+};
+
 const heldHere = (store: VaultStore): VaultItem[] => newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
 
 /**
@@ -174,14 +212,17 @@ export async function restore(env: RestoreEnv, owners: string[], options: { unst
     .map(toUnsent)
     .filter((entry): entry is Unsent => entry !== null);
   // Throws when it can't be sealed: then nothing is let go of.
-  const durable = await env.outbox.update(env.account, (state) => ({ ...state, items: withEntries(state.items, entries) }));
+  const durable = await env.outbox.update(env.account, (state) => ({
+    ...state,
+    items: withEntries(state.items, notOlder(entries, state.items)),
+  }));
   restoreStorage.set(!durable);
   if (!durable && !options.unstored) throw new NotStored();
   if (ready.length === 0) return { sent: 0, left: [], deletedAgain: [], waiting };
   const deletions: Unsent[] = [];
   for (const owner of ready) {
-    for (const [id, revision] of Object.entries(await env.accept(owner))) {
-      deletions.push({ id, owner, kind: '', revision, data: {}, deleted: true });
+    for (const [id, { revision, seenAt }] of Object.entries(await env.accept(owner))) {
+      deletions.push({ id, owner, kind: '', revision, seenAt, data: {}, deleted: true });
     }
   }
   await env.outbox.update(env.account, (state) => ({
@@ -210,8 +251,10 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
   const state = await env.outbox.load(env.account);
   const owners = Object.keys(state?.accepted ?? {});
   if (!state || owners.length === 0) return { sent: 0, left: [], deletedAgain: [] };
-  // Reading again forgets what the page holds, of every owner.
-  const durable = await putBy(env, heldHere(env.store));
+  // Reading again forgets what the page holds, of every owner. Of one whose restored server was
+  // read, the page holds that server's copies: what was newer is put by already, at the 410 too.
+  const unrestored = heldHere(env.store).filter((item) => !state.accepted[item.owner]?.read);
+  const durable = await putBy(env, notOlderItems(unrestored, state.items));
   // Only until the restored server has been read once: after that it is held to what it serves.
   const unread = owners.filter((owner) => !state.accepted[owner]?.read);
   await env.readAgain(unread);
@@ -265,6 +308,20 @@ const writtenAt = (data: VaultItem['data']): number => {
   return typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) || 0 : 0;
 };
 
+/** How far after a deletion was seen something must be written to count as written since. */
+const CLOCK_SLACK_MS = 5 * 60_000;
+
+/**
+ * Whether what is served was written since the deletion was seen: revisions start again from the
+ * backup's after a restore, so only the time says (kemlock-core merges timed tombstones). Undefined
+ * where it isn't known.
+ */
+function writtenSince(data: VaultItem['data'], seenAt: number | undefined): boolean | undefined {
+  const added = data?.['addedAt'];
+  const at = Math.max(writtenAt(data), typeof added === 'number' ? added : 0);
+  return at === 0 || seenAt === undefined ? undefined : at > seenAt + CLOCK_SLACK_MS;
+}
+
 /**
  * Writes each of `entries` that the server now serves older or not at all, content untouched, and
  * deletes again what it brought back, asking first where that is many. One at a time: a server that
@@ -312,8 +369,11 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
         // Above the tombstone it was written since; not served at all it is still deleted.
         const back = broughtBack(entry);
         if (!back) continue;
+        // Edited since it was deleted: it stays, whatever was said of the deletion.
+        const since = writtenSince(back.data, entry.seenAt);
+        if (since) continue;
         const name = itemName(back);
-        if (!entry.approved && (entry.ask || many)) {
+        if (!entry.approved && (entry.ask || many || since === undefined)) {
           left.push({ ...entry, ask: true, data: { name } });
           continue;
         }
@@ -325,6 +385,13 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
       if (served && (served.revision >= entry.revision || writtenAt(served.data) > writtenAt(entry.data))) {
         // Of the account's own hidden data the server's copy stands: there is nothing to decide.
         if (!isHiddenKind(entry.kind) && !same(served.data, entry.data)) left.push({ ...entry, differs: true });
+        continue;
+      }
+      // Put by longer ago than a tombstone lasts, it may have been deleted since with nothing left
+      // to say so: never sent unasked.
+      const old = entry.putAt !== undefined && Date.now() - entry.putAt > DELETED_RETENTION_MS;
+      if (!entry.approved && (entry.ask || old)) {
+        left.push({ ...entry, ask: true });
         continue;
       }
       const revision = (served?.revision ?? 0) + 1;
@@ -383,8 +450,8 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
 
 /**
  * Drops what was put by of owners not said to be restored once the server is seen to have it: the
- * very copy always, a newer or deleted one only where the owner's signed list and items agree
- * (`clean`), which no restored server's do.
+ * same content at any revision always, a newer or deleted one only where the owner's signed list
+ * and items agree (`clean`). What is left of such an owner is offered (`restoreOffered`).
  */
 export async function dropConfirmed(
   env: Kept & {
@@ -396,6 +463,7 @@ export async function dropConfirmed(
   const { store } = env;
   const state = await env.outbox.load(env.account);
   const undecided = state?.items.filter((entry) => !(entry.owner in state.accepted)) ?? [];
+  if (undecided.length === 0) restoreOffered.set([]);
   // Only against a whole read of the server.
   if (undecided.length === 0 || store.cursor === undefined) return;
   const epoch = store.epoch;
@@ -409,7 +477,7 @@ export async function dropConfirmed(
       .filter((entry) => {
         const served = store.items.get(entry.id);
         const here = served?.owner === entry.owner ? served : undefined;
-        if (here && here.revision === entry.revision && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
+        if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
           return true;
         }
         const seen = clean.get(entry.owner);
@@ -419,6 +487,7 @@ export async function dropConfirmed(
       })
       .map(signatureOf),
   );
+  restoreOffered.set(undecided.filter((entry) => clean.get(entry.owner) && !done.has(signatureOf(entry))));
   if (done.size === 0) return;
   await env.outbox.update(env.account, (latest) => ({
     ...latest,
@@ -435,21 +504,30 @@ function pruned(state: RestoreState): RestoreState {
   };
 }
 
-/** The person has seen which items would be deleted again, and says to. */
-export async function deleteAgain(env: RestoreEnv): Promise<RestoreResult> {
+/** The person has seen by name what is asked about, of deletions or of old copies, and says to. */
+async function approve(env: RestoreEnv, deletions: boolean): Promise<RestoreResult> {
   await env.outbox.update(env.account, (state) => ({
     ...state,
-    items: state.items.map((entry) => (entry.ask ? { ...entry, ask: false, approved: true } : entry)),
+    items: state.items.map((entry) =>
+      entry.ask && Boolean(entry.deleted) === deletions ? { ...entry, ask: false, approved: true } : entry,
+    ),
   }));
   return sendKept(env);
 }
 
-/** The person says to leave as they are the items that would have been deleted again. */
-export async function keepBroughtBack(env: Kept): Promise<void> {
+export const deleteAgain = (env: RestoreEnv): Promise<RestoreResult> => approve(env, true);
+export const sendOld = (env: RestoreEnv): Promise<RestoreResult> => approve(env, false);
+
+async function refuse(env: Kept, deletions: boolean): Promise<void> {
   await env.outbox.update(env.account, (state) =>
-    pruned({ ...state, items: state.items.filter((entry) => !entry.ask) }),
+    pruned({ ...state, items: state.items.filter((entry) => !(entry.ask && Boolean(entry.deleted) === deletions)) }),
   );
 }
+
+/** The person says to leave as they are the items that would have been deleted again. */
+export const keepBroughtBack = (env: Kept): Promise<void> => refuse(env, true);
+/** The person gives up the old copies that were asked about. */
+export const dropOld = (env: Kept): Promise<void> => refuse(env, false);
 
 /**
  * Keeps the page's version of each item the server has otherwise, as a new item beside it: nothing
@@ -472,6 +550,15 @@ export async function saveAsCopies(env: RestoreEnv): Promise<void> {
       pruned({ ...latest, items: latest.items.filter((other) => signatureOf(other) !== copied) }),
     );
   }
+}
+
+/** The person gives up what was offered; nothing else that is put by goes. */
+export async function discardOffered(env: Kept, entries: Unsent[]): Promise<void> {
+  const gone = new Set(entries.map(signatureOf));
+  await env.outbox.update(env.account, (state) =>
+    pruned({ ...state, items: state.items.filter((entry) => !gone.has(signatureOf(entry))) }),
+  );
+  restoreOffered.set(restoreOffered.get().filter((entry) => !gone.has(signatureOf(entry))));
 }
 
 /** The person gives up what is still to be sent. What no restore was accepted for stays put by. */

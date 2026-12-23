@@ -21,6 +21,10 @@ export interface Unsent {
   differs?: boolean;
   /** The server turned it down. */
   refused?: boolean;
+  /** When this copy was first put by. */
+  putAt?: number;
+  /** Of a deletion: when this browser first saw it, to tell what was written since. */
+  seenAt?: number;
   /** A deletion waiting for the person: more than a few would be made again at once. */
   ask?: boolean;
   /** The person said to make this deletion again. */

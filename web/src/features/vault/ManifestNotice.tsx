@@ -119,6 +119,44 @@ const KEPT: Record<'differs' | 'refused' | 'waiting' | 'toDelete', MessageId> = 
   toDelete: 'manifest.restore.toDelete',
 };
 
+/**
+ * Newer copies this browser holds that the server, restored and already accepted elsewhere, doesn't.
+ */
+export function OfferedNoticeView({
+  items,
+  busy = false,
+  onSend,
+  onDiscard,
+}: {
+  items: Unsent[];
+  busy?: boolean;
+  onSend(): void;
+  onDiscard(): void;
+}) {
+  const t = useT();
+  if (items.length === 0) return null;
+  return (
+    <Notice tone="warn" live>
+      <p>{t('manifest.restore.held', { count: items.length })}</p>
+      <ul>
+        {items.slice(0, SHOWN).map((item, index) => (
+          <li key={`${item.owner}|${item.id}|${index}`}>
+            {itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } })}
+          </li>
+        ))}
+      </ul>
+      <div className="actions">
+        <Button size="small" isDisabled={busy} onPress={onSend}>
+          {t('manifest.restore.send')}
+        </Button>
+        <Button size="small" isDisabled={busy} onPress={onDiscard}>
+          {t('manifest.restore.discard')}
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
 /** What a restore has still to send, by name, with what can be done about it. */
 export function KeptNoticeView({
   items,
@@ -129,6 +167,8 @@ export function KeptNoticeView({
   onDiscard,
   onDeleteAgain,
   onLeave,
+  onSendOld,
+  onDropOld,
 }: {
   items: Unsent[];
   busy?: boolean;
@@ -139,6 +179,9 @@ export function KeptNoticeView({
   /** Deletes again what would be many deletions at once, or leaves those items as they are. */
   onDeleteAgain(): void;
   onLeave(): void;
+  /** Sends the copies put by long ago that were asked about, or gives them up. */
+  onSendOld?(): void;
+  onDropOld?(): void;
 }) {
   const t = useT();
   if (items.length === 0) return null;
@@ -146,7 +189,8 @@ export function KeptNoticeView({
     item.differs ? 'differs' : item.refused ? 'refused' : item.deleted ? 'toDelete' : 'waiting';
   const name = (item: Unsent) =>
     itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
-  const asked = items.filter((item) => item.ask);
+  const asked = items.filter((item) => item.ask && item.deleted);
+  const old = items.filter((item) => item.ask && !item.deleted);
   const rest = items.filter((item) => !item.ask);
   return (
     <Notice tone="warn" live>
@@ -164,6 +208,24 @@ export function KeptNoticeView({
             </Button>
             <Button size="small" isDisabled={busy} onPress={onLeave}>
               {t('manifest.restore.leave')}
+            </Button>
+          </div>
+        </>
+      ) : null}
+      {old.length > 0 ? (
+        <>
+          <p>{t('manifest.restore.old', { count: old.length })}</p>
+          <ul>
+            {old.slice(0, SHOWN).map((item, index) => (
+              <li key={`${item.owner}|${item.id}|${index}`}>{name(item)}</li>
+            ))}
+          </ul>
+          <div className="actions">
+            <Button size="small" isDisabled={busy} onPress={() => onSendOld?.()}>
+              {t('manifest.restore.send')}
+            </Button>
+            <Button size="small" isDisabled={busy} onPress={() => onDropOld?.()}>
+              {t('manifest.restore.discard')}
             </Button>
           </div>
         </>
@@ -227,7 +289,16 @@ export function ManifestNotice() {
   });
   const unstored = accept.error instanceof NotStored;
   const described = accept.error ? describeError(accept.error) : undefined;
-  const failure = kept.retry.error ?? kept.copy.error ?? kept.discard.error ?? kept.remove.error ?? kept.leave.error;
+  const failure =
+    kept.retry.error ??
+    kept.copy.error ??
+    kept.discard.error ??
+    kept.remove.error ??
+    kept.leave.error ??
+    kept.send.error ??
+    kept.drop.error ??
+    kept.sendAsked.error ??
+    kept.dropAsked.error;
   const keptError = failure ? describeError(failure) : undefined;
   return (
     <>
@@ -255,6 +326,12 @@ export function ManifestNotice() {
           <p>{t('manifest.restore.spacesWaiting', { count: waiting })}</p>
         </Notice>
       ) : null}
+      <OfferedNoticeView
+        items={kept.offered}
+        busy={kept.send.isPending || kept.drop.isPending}
+        onSend={() => kept.send.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
+        onDiscard={() => kept.drop.mutate()}
+      />
       <KeptNoticeView
         items={kept.items}
         busy={accept.isPending || kept.retry.isPending || kept.copy.isPending || kept.remove.isPending}
@@ -264,6 +341,8 @@ export function ManifestNotice() {
         onDiscard={() => setDiscarding(true)}
         onDeleteAgain={() => kept.remove.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
         onLeave={() => kept.leave.mutate()}
+        onSendOld={() => kept.sendAsked.mutate()}
+        onDropOld={() => kept.dropAsked.mutate()}
       />
       {deletedAgain.length > 0 ? (
         <Notice tone="warn" live>

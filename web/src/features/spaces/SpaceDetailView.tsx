@@ -786,8 +786,8 @@ export function SpaceDetailView({
             </thead>
             <tbody>
               {members.map((member) => {
-                const name = member.name || member.email;
                 const isMe = member.user === me.user;
+                const name = member.name || member.email || (isMe ? t('space.members.you') : '');
                 const unverified = detail.unverified?.find((u) => u.user === member.user);
                 const compareWith = unverified?.compare
                   ? members.find((m) => m.user === unverified.compare)

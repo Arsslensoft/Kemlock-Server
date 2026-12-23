@@ -15,6 +15,8 @@ import {
   keepBroughtBack,
   putBy,
   restore,
+  sendOld,
+  restoreOffered,
   saveAsCopies,
   sendKept,
   sendUnsent,
@@ -43,6 +45,12 @@ const item = (id: string, revision: number, name = id): VaultItem => ({
   opened: true,
   sizes: { ciphertext: 1, itemKey: 1 },
 });
+/** An item as the server holds it from before its deletion was seen. */
+const before = (id: string, revision: number, name = id): VaultItem => ({
+  ...item(id, revision, name),
+  data: { name, updatedAt: 1000 },
+});
+const del = (revision: number) => ({ revision, seenAt: 1_000_000 });
 const unsent = (id: string, revision: number, name = id): Unsent => ({
   id,
   owner: OWNER,
@@ -115,7 +123,7 @@ function setup(served: VaultItem[] = [], fail: Record<string, unknown> = {}, fac
   };
   const store = new VaultStore();
   const read: string[][] = [];
-  const gone: Record<string, number> = {};
+  const gone: Record<string, { revision: number; seenAt: number }> = {};
   const forgotten: Array<[string, string[]]> = [];
   const notReady = new Set<string>();
   const outbox = createOutboxStore(factory, seal);
@@ -175,7 +183,7 @@ describe('sending again what a restored server lacks', () => {
     const run = setup([], { a: new ApiError(503, undefined) });
     run.store.beforeFullSync.set('a', item('a', 3));
     await restore(run.env, [OWNER]);
-    expect((await run.outbox.load(ACCOUNT))?.items).toEqual([unsent('a', 3)]);
+    expect((await run.outbox.load(ACCOUNT))?.items).toMatchObject([unsent('a', 3)]);
 
     // The tab was closed: nothing is held, and what was put by is still sent.
     delete run.fail['a'];
@@ -203,15 +211,15 @@ describe('sending again what a restored server lacks', () => {
         [OWNER],
       ),
     ).rejects.toBeInstanceOf(NetworkError);
-    expect((await run.outbox.load(ACCOUNT))?.items).toEqual([unsent('a', 3)]);
+    expect((await run.outbox.load(ACCOUNT))?.items).toMatchObject([unsent('a', 3)]);
     await sendKept(run.env);
     expect(run.read).toEqual([[OWNER]]);
     expect(run.puts).toHaveLength(1);
   });
 
   it('deletes again what the restored server brought back, and names it', async () => {
-    const run = setup([item('back', 2, 'Old router'), item('remade', 9)]);
-    Object.assign(run.gone, { back: 4, remade: 4, absent: 4 });
+    const run = setup([before('back', 2, 'Old router'), before('remade', 9)]);
+    Object.assign(run.gone, { back: del(4), remade: del(4), absent: del(4) });
     const result = await restore(run.env, [OWNER]);
     expect(result).toEqual({ sent: 0, left: [], deletedAgain: ['Old router'], waiting: [] });
     expect(run.puts).toEqual([['back', 3, { ifMatch: 2 }, true]]);
@@ -225,7 +233,7 @@ describe('sending again what a restored server lacks', () => {
     const run = setup([item('a', 5, 'theirs')]);
     run.store.items.set('a', item('a', 5, 'mine'));
     const result = await restore(run.env, [OWNER]);
-    expect(result.left).toEqual([{ ...unsent('a', 5, 'mine'), differs: true }]);
+    expect(result.left).toMatchObject([{ ...unsent('a', 5, 'mine'), differs: true }]);
     await saveAsCopies(run.env);
     expect(run.puts).toHaveLength(1);
     const [id, revision] = run.puts[0] ?? [];
@@ -312,13 +320,15 @@ describe('what was put by of an owner nothing was said of', () => {
     await putBy(run.env, [item('same', 2), item('newer', 2), item('gone', 2), item('lost', 2)]);
     run.store.cursor = 'c';
     run.store.items.set('same', item('same', 2));
-    run.store.items.set('newer', item('newer', 3));
+    run.store.items.set('newer', item('newer', 3, 'changed'));
     run.store.deletedServed.set(`${OWNER}|gone`, 3);
     const left = async () => (await run.outbox.load(ACCOUNT))?.items.map((entry) => entry.id);
     await drop(run, false);
     expect(await left()).toEqual(['newer', 'gone', 'lost']);
     await drop(run, true);
     expect(await left()).toEqual(['lost']);
+    // The server's list is good and it lacks this one: it is shown and asked about.
+    expect(restoreOffered.get().map((entry) => entry.id)).toEqual(['lost']);
     await drop(run, true, { lost: 3 });
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });
@@ -327,8 +337,8 @@ describe('what was put by of an owner nothing was said of', () => {
 describe('more deletions than a few', () => {
   const ids = Array.from({ length: MANY_DELETIONS + 1 }, (_, index) => `gone-${index}`);
   const brought = () => {
-    const run = setup(ids.map((id) => item(id, 2)));
-    for (const id of ids) run.gone[id] = 3;
+    const run = setup(ids.map((id) => before(id, 2)));
+    for (const id of ids) run.gone[id] = del(3);
     return run;
   };
 
@@ -349,6 +359,45 @@ describe('more deletions than a few', () => {
     await restore(run.env, [OWNER]);
     await keepBroughtBack(run.env);
     expect(run.puts).toEqual([]);
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});
+
+describe('a deletion made again after a restore', () => {
+  it('leaves what was edited since, and asks where the time is not known', async () => {
+    const edited: VaultItem = { ...item('edited', 2), data: { name: 'edited', updatedAt: 2_000_000 } };
+    const run = setup([edited, item('timeless', 2), before('old', 2)]);
+    Object.assign(run.gone, { edited: del(3), timeless: del(3), old: del(3) });
+    const result = await restore(run.env, [OWNER]);
+    expect(run.puts.map(([id]) => id)).toEqual(['old']);
+    expect(result.left.map((entry) => [entry.id, entry.ask])).toEqual([['timeless', true]]);
+    expect(run.store.items.has('edited')).toBe(true);
+  });
+});
+
+describe('trying again', () => {
+  it('does not take the restored server’s own old copies for the person’s', async () => {
+    const run = setup([item('a', 3, 'old')], { a: new NetworkError('offline') });
+    run.store.items.set('a', item('a', 7, 'mine'));
+    await restore(run.env, [OWNER]);
+    delete run.fail['a'];
+    const result = await sendKept(run.env);
+    expect(result).toEqual({ sent: 1, left: [], deletedAgain: [] });
+    expect(run.puts).toEqual([['a', 4, { ifMatch: 3 }, false]]);
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});
+
+describe('a copy put by longer ago than a tombstone lasts', () => {
+  it('is named and asked about, and sent only when the person says to', async () => {
+    const run = setup();
+    const long = Date.now() - 181 * 24 * 3600 * 1000;
+    await run.outbox.update(ACCOUNT, () => ({ items: [{ ...unsent('a', 3), putAt: long }], accepted: { [OWNER]: {} } }));
+    const result = await sendKept(run.env);
+    expect(run.puts).toEqual([]);
+    expect(result.left.map((entry) => entry.ask)).toEqual([true]);
+    await sendOld(run.env);
+    expect(run.puts.map(([id]) => id)).toEqual(['a']);
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });
 });
