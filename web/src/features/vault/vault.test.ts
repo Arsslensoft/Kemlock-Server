@@ -116,6 +116,14 @@ describe('saving', () => {
     expect(second.data).toMatchObject({ name: 'GitHub (work)', otherAppField: { keep: 'me' } });
   });
 
+  it('dates every new item in epoch ms, as the apps read it, and leaves an edit\'s date', async () => {
+    const { store, deps } = setup();
+    const note = await saveItem(deps, store, { kind: 'note', owner: OWNER, fields: { name: 'n', title: 'n' } });
+    expect(note.data?.['addedAt']).toBe(NOW.getTime());
+    const old = await saveItem(deps, store, { existing: { ...note, data: { name: 'n' } }, kind: 'note', owner: OWNER, fields: {} });
+    expect(old.data?.['addedAt']).toBeUndefined();
+  });
+
   it('removes a field the form cleared', async () => {
     const { store, deps } = setup();
     const first = await saveItem(deps, store, {

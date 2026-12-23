@@ -12,6 +12,7 @@ import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
 import { type Manifest, TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
+import { isHiddenKind } from './kinds';
 
 export type ItemData = {
   name?: string;
@@ -640,7 +641,10 @@ export async function saveItem(
   const owner = existing?.owner ?? input.owner;
   const now = deps.now?.() ?? new Date();
   const data = sealedData(existing, id, input.fields, now);
-  if (input.entry && typeof data['addedAt'] !== 'number') data['addedAt'] = now.getTime();
+  // The apps read a missing `addedAt` as 1970: an entry of theirs always has one, and so does every
+  // new item a person makes, copies included. The account's own data (`settings`) is left as it is.
+  const made = !existing && !isHiddenKind(input.kind);
+  if ((input.entry || made) && typeof data['addedAt'] !== 'number') data['addedAt'] = now.getTime();
   const collectionId = input.recollect ?? existing?.collectionId ?? input.collectionId;
   const sealed = await sealFor(deps.crypto, {
     id,
