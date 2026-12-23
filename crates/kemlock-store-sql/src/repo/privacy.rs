@@ -17,6 +17,7 @@ use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
 use crate::tables::erased_owners;
+use crate::tables::federation_wiring::signed_out_devices;
 use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
@@ -845,6 +846,11 @@ async fn erase_in(
             .await
             .store()?;
     }
+    signed_out_devices::Entity::delete_many()
+        .filter(signed_out_devices::Column::UserId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?;
     out.devices = devices::Entity::delete_many()
         .filter(devices::Column::UserId.eq(uid))
         .exec(txn)

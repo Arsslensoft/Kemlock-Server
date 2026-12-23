@@ -815,26 +815,33 @@ A copy carries at most 64 device registrations: where a server allows an account
 last go.
 
 **Members of a space that changed homes.** A space's new home holds the members of a former home as
-copies that it does not speak for. For each confirmed member whose copy follows a former home of the
-space (or the server such a record named), it publishes a `member-heir` record: `{0: 1, 1: user id,
-2: the server the copy came from, 3: the account as a member-account payload}`. A replica applies it
-as it applies a member's account, except that it only makes a copy where there is none or updates one
-that follows this home: never an account that began there, a copy that follows another server, or
-one whose personal vault it federates. A copy made this way remembers where the account came from,
-takes that server's own record when one arrives, and follows it from then on. This carries members
-on to a replica added after a promotion, and through the next one.
+copies that it does not speak for. It publishes such a copy as a `member-heir` record, `{0: 1, 1:
+user id, 2: the server the copy follows, 3: the account as a member-account payload}`, only when it
+has that server's own word for it: the space's records hold a `member-account` record of this user,
+signed by the server the copy follows, with the same sealed private keys. What a former home alone
+says of a member, in a `member-heir` record of its own, is never published again, so it can't have
+the next home publish an account it was never told. A replica applies a `member-heir` record as it
+applies a member's account, except that it only makes a copy where there is none or updates one that
+follows the signing home: never an account that began there, a copy that follows another server, or
+one whose personal vault it federates. A copy made this way remembers the server it came from, takes
+that server's own record when one arrives, and follows it from then on. This carries a member on to a
+replica added after a promotion. A home that only has the member from such a record itself, after a
+second promotion, serves them but does not publish them to further replicas.
 
-The new home also publishes `member-signed-out`: `{0: 1, 1: user id, 2: the server the copy came
-from, 3: up to 1024 device ids}`, the devices an earlier account record of the space listed that the
-home no longer has, kept from one record to the next. A replica of a space that has changed homes
-removes them, with their sessions, from a copy that follows an earlier home of the space, or the
-server the record names where the replica doesn't federate the personal vault. It is a removal only:
-nothing for an account that began there, or for a copy the signing home speaks for, whose account
-record already lists its devices.
+**Signing a member's device out after a promotion.** The new home also publishes
+`member-signed-out`, `{0: 1, 1: user id, 2: up to 1024 device ids}`: devices of the member that were
+really removed at it, by a sign-out or by an earlier home's record of one, and are not registered
+again. A device that is only missing from an account's list is never named, so one added at another
+server is not taken for a signed-out one. A replica removes them, with their sessions, from a copy
+only if the copy follows the signing home, or a server whose `member-account` or `member-heir` record
+of this user the space holds. It never touches an account that began there, a copy it speaks for, or
+one whose personal vault it federates, and a space that was never the member's home can touch
+nothing. It is a removal only. A replica added after a promotion may hold no word of the server its
+copy follows: a sign-out does not reach that copy.
 
-A device the new home never had can't be signed out from there. The account's own server, where it
-still runs, keeps the device and lists it again in its next account record, so sign it out there
-too. A server that predates these two kinds ignores them.
+A device signed out at a new home is **not** signed out at the account's own server, if that still
+runs or comes back: its next record lists the device again, and the replicas that follow it take it
+back. Sign a lost or stolen device out there too. A server that never held the device can't name it.
 
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's

@@ -15,8 +15,8 @@ use crate::tables::events;
 use crate::tables::federation::{item_siblings, peers, vault_federation};
 use crate::tables::federation_keys::peer_trusted_addresses;
 use crate::tables::federation_wiring::{
-    federation_erasures, peer_acknowledgements, peer_blob_cursors, replicated_accounts,
-    vault_offers,
+    federation_erasures, peer_acknowledgements, peer_blob_cursors,
+    replicated_accounts, signed_out_devices, vault_offers,
 };
 use crate::tables::items::{self, owner_from, owner_parts};
 use crate::tables::passkeys;
@@ -829,71 +829,64 @@ impl MemberStore for SqlStore {
         self.account_as_published(user).await
     }
 
-    async fn inherited_account(
+    async fn copied_account(
         &self,
         user: UserId,
-        speakers: &[ServerId],
     ) -> Result<Option<(ServerId, MemberAccount)>, StoreError> {
         let me = ReplicaStore::server_id(self);
-        let Some(copy) = self.copy_row(user).await? else {
+        // The marker of a copy whose personal vault is federated here names that vault's home.
+        let Some(copy) = self.copy_row(user).await?.filter(|copy| copy.home != me.0) else {
             return Ok(None);
         };
-        if copy.home == me.0 || !speakers.contains(&ServerId(copy.home)) {
-            return Ok(None);
-        }
-        // The marker of a copy whose personal vault is federated here names that vault's home.
-        let origin = ServerId(copy.origin.unwrap_or(copy.home));
         Ok(self
             .account_as_published(user)
             .await?
-            .map(|account| (origin, account)))
+            .map(|account| (ServerId(copy.home), account)))
     }
 
-    async fn copy_origin(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
-        Ok(self
-            .copy_row(user)
-            .await?
-            .map(|copy| ServerId(copy.origin.unwrap_or(copy.home))))
-    }
-
-    async fn member_device_ids(&self, user: UserId) -> Result<Vec<DeviceId>, StoreError> {
-        Ok(DeviceRepo::list(self, user)
+    async fn signed_out_devices(
+        &self,
+        user: UserId,
+        limit: usize,
+    ) -> Result<Vec<DeviceId>, StoreError> {
+        let held: HashSet<DeviceId> = DeviceRepo::list(self, user)
             .await?
             .into_iter()
             .map(|d| d.id)
+            .collect();
+        Ok(signed_out_devices::Entity::find()
+            .filter(signed_out_devices::Column::UserId.eq(user.0))
+            .order_by_desc(signed_out_devices::Column::RemovedAt)
+            .order_by_desc(signed_out_devices::Column::DeviceId)
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| DeviceId(row.device_id))
+            .filter(|id| !held.contains(id))
+            .take(limit)
             .collect())
     }
 
     async fn sign_out_copied_devices(
         &self,
-        vault: Owner,
-        home: ServerId,
+        signer: ServerId,
         user: UserId,
-        origin: ServerId,
+        vouched: &[ServerId],
         devices: &[DeviceId],
     ) -> Result<u64, StoreError> {
         let me = ReplicaStore::server_id(self);
-        // Only a copy; not one this server speaks for, and not one `home` speaks for, which
-        // takes the whole list of its devices from the account's record.
-        let Some(copy) = self.copy_row(user).await? else {
+        // Only a copy, and not one this server speaks for.
+        let Some(copy) = self.copy_row(user).await?.filter(|copy| copy.home != me.0) else {
             return Ok(0);
         };
-        if copy.home == me.0 || copy.home == home.0 {
-            return Ok(0);
-        }
-        // Only for a space that was taken over, and a copy that came from an earlier home of it.
-        // Where this server didn't see that home replaced, the server `home` says the copy came
-        // from will do, unless the personal vault is federated here: its home's word isn't taken
-        // from `home` then.
-        let Some(space) = VaultRepo::get_vault(self, vault).await? else {
-            return Ok(0);
-        };
-        let replaced = space.home_history.iter().any(|(_, was)| was.0 == copy.home);
-        let named = copy.home == origin.0
-            && !VaultRepo::get_vault(self, Owner::User(user))
-                .await?
-                .is_some_and(|v| v.policy == Policy::Federated);
-        if space.epoch <= 1 || !(replaced || named) {
+        // A space's home has no say over an account whose personal vault is federated here. Over
+        // any other, only when it speaks for the copy itself, or the space has the word of the
+        // server that does.
+        let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
+        if personal.is_some_and(|v| v.policy == Policy::Federated)
+            || (copy.home != signer.0 && !vouched.contains(&ServerId(copy.home)))
+        {
             return Ok(0);
         }
         let mut gone = 0;
@@ -902,7 +895,7 @@ impl MemberStore for SqlStore {
                 .await?
                 .is_some_and(|d| d.user == user)
             {
-                DeviceRepo::remove(self, *id).await?;
+                DeviceRepo::remove_signed_out(self, *id).await?;
                 gone += 1;
             }
         }

@@ -9,6 +9,7 @@ use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::{event_rows, invites, requests, user_state};
 use crate::tables::federation::item_siblings;
+use crate::tables::federation_wiring::signed_out_devices;
 use crate::tables::space_recovery;
 use crate::tables::space_tables::collection_grants::GRANTEE_MEMBER;
 use crate::tables::space_tables::{
@@ -513,6 +514,11 @@ async fn erase_in(txn: &DatabaseTransaction, user: UserId) -> Result<(), StoreEr
         .store()?;
     refresh_tokens::Entity::delete_many()
         .filter(refresh_tokens::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    signed_out_devices::Entity::delete_many()
+        .filter(signed_out_devices::Column::UserId.eq(user.0))
         .exec(txn)
         .await
         .store()?;

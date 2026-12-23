@@ -5,7 +5,7 @@ use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::federation::vault_federation;
-use crate::tables::federation_wiring::replicated_accounts;
+use crate::tables::federation_wiring::{replicated_accounts, signed_out_devices};
 use crate::tables::items::owner_parts;
 use crate::tables::sso::sessions as sso_sessions;
 use crate::tables::{auth_requests, devices, refresh_tokens};
@@ -201,6 +201,10 @@ impl DeviceRepo for SqlStore {
                     Err(err) => return Err(map_db(err)),
                 }
             }
+            signed_out_devices::Entity::delete_by_id((device.user.0, device.id.0))
+                .exec(&txn)
+                .await
+                .store()?;
             return txn.commit().await.store();
         }
         Err(StoreError::Duplicate)
@@ -328,10 +332,39 @@ impl DeviceRepo for SqlStore {
     }
 
     async fn remove(&self, id: DeviceId) -> Result<(), StoreError> {
+        self.delete_device(id, false).await
+    }
+
+    async fn remove_signed_out(&self, id: DeviceId) -> Result<(), StoreError> {
+        self.delete_device(id, true).await
+    }
+}
+
+impl SqlStore {
+    /// Deletes the device and what hangs on it. `signed_out` also records that it was, in the
+    /// same transaction.
+    async fn delete_device(&self, id: DeviceId, signed_out: bool) -> Result<(), StoreError> {
         // The foreign key cascades too; deleting the tokens first keeps this right on a database
         // where it was created without the cascade.
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            if signed_out
+                && let Some(device) = devices::Entity::find_by_id(id.0).one(&txn).await.store()?
+            {
+                // Out and in again: one row for each device, with the latest time.
+                signed_out_devices::Entity::delete_by_id((device.user_id, id.0))
+                    .exec(&txn)
+                    .await
+                    .store()?;
+                signed_out_devices::Entity::insert(signed_out_devices::ActiveModel {
+                    user_id: Set(device.user_id),
+                    device_id: Set(id.0),
+                    removed_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+                })
+                .exec(&txn)
+                .await
+                .store()?;
+            }
             refresh_tokens::Entity::delete_many()
                 .filter(refresh_tokens::Column::DeviceId.eq(id.0))
                 .exec(&txn)

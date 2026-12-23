@@ -37,11 +37,11 @@ use uuid::Uuid;
 /// The home-record kind that carries one member account.
 pub const KIND: &str = "member-account";
 /// The kind a space's new home carries an account under when a former home spoke for it
-/// ([`Inherited`]). A server that predates it ignores it.
+/// ([`Inherited`]). A server that predates it keeps it, and applies it once it is updated.
 pub const HEIR_KIND: &str = "member-heir";
-/// The kind that says which devices a member no longer has ([`SignedOut`]).
+/// The kind that says which devices a member signed out ([`SignedOut`]).
 pub const SIGNED_OUT_KIND: &str = "member-signed-out";
-/// The most signed-out devices one record names; past it the oldest ids are left out.
+/// The most signed-out devices one record names; past it those signed out longest ago are left out.
 pub const MAX_SIGNED_OUT: usize = 1024;
 /// The payload format version.
 pub const VERSION: u64 = 1;
@@ -327,13 +327,11 @@ impl Inherited {
     }
 }
 
-/// A [`SIGNED_OUT_KIND`] record: `{0: 1, 1: user id, 2: the server the copy came from, 3: array of
-/// device ids}`. It lists the devices the account had in an earlier record of the vault and has
-/// no longer.
+/// A [`SIGNED_OUT_KIND`] record: `{0: 1, 1: user id, 2: array of device ids}`. It names the
+/// account's devices that were really removed (signed out), never ones merely missing from a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedOut {
     pub user: UserId,
-    pub origin: ServerId,
     /// In id order, so one list always encodes to the same bytes.
     pub devices: Vec<DeviceId>,
 }
@@ -343,9 +341,8 @@ impl SignedOut {
         Value::map(vec![
             (0, Value::Uint(VERSION)),
             (1, Value::bytes(self.user.as_bytes())),
-            (2, Value::bytes(self.origin.as_bytes())),
             (
-                3,
+                2,
                 Value::Array(
                     self.devices
                         .iter()
@@ -360,11 +357,11 @@ impl SignedOut {
     pub fn from_payload(payload: &[u8]) -> Result<SignedOut> {
         let value = Value::decode(payload)?;
         let f = value.as_fields()?;
-        f.only(&[0, 1, 2, 3])?;
+        f.only(&[0, 1, 2])?;
         if f.uint(0)? != VERSION {
             return Err(FedError::Malformed("an unknown signed-out version"));
         }
-        let list = f.array(3)?;
+        let list = f.array(2)?;
         if list.len() > MAX_SIGNED_OUT {
             return Err(FedError::Malformed("too many signed-out devices"));
         }
@@ -378,7 +375,6 @@ impl SignedOut {
             .collect::<Result<_>>()?;
         Ok(SignedOut {
             user: UserId(uuid16(f.fixed::<16>(1)?)),
-            origin: ServerId(uuid16(f.fixed::<16>(2)?)),
             devices,
         })
     }

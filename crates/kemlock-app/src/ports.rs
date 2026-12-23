@@ -428,6 +428,17 @@ pub trait DeviceRepo: Send + Sync {
     /// Deletes the device, its refresh tokens and any key copy it holds.
     fn remove(&self, id: DeviceId) -> impl Future<Output = Result<(), StoreError>> + Send;
 
+    /// [`remove`](DeviceRepo::remove) for a device someone signed out: a store that federates
+    /// records it, so a server that takes a space over can say so to the space's replicas. A
+    /// device that goes for another reason (a list another server sent, the device limit) is
+    /// removed without a record.
+    fn remove_signed_out(
+        &self,
+        id: DeviceId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.remove(id)
+    }
+
     /// Remembers that an SSO sign-in started this device (what a back-channel logout ends). The
     /// default keeps nothing: a store with no SSO has no logout to serve.
     fn record_sso_session(

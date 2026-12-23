@@ -18,6 +18,36 @@ use crate::replicate::{FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The applied records among `records` (in index order), with each payload that was cut into
+/// parts put back together where its last part stands.
+pub(crate) fn whole_records(records: &[StoredHomeRecord]) -> Vec<HomeRecord> {
+    let mut out = Vec::new();
+    let mut cut: HashMap<[u8; 32], BTreeMap<u32, Vec<u8>>> = HashMap::new();
+    for stored in records {
+        if stored.status != HomeStatus::Applied {
+            continue;
+        }
+        if stored.record.kind != parts::KIND {
+            out.push(stored.record.clone());
+            continue;
+        }
+        parts::read(&stored.record.payload, |part| {
+            let held = cut.entry(part.digest).or_default();
+            held.insert(part.index, part.data.to_vec());
+            if part.index + 1 == part.total
+                && let Some(payload) = parts::join(held, part.total, &part.digest)
+            {
+                out.push(HomeRecord {
+                    kind: part.kind,
+                    payload,
+                    ..stored.record.clone()
+                });
+            }
+        });
+    }
+    out
+}
+
 /// The parts held of a payload too large for one record, by their number, and whether all of them are of the current epoch.
 type CutPayload = (BTreeMap<u32, Vec<u8>>, bool);
 
@@ -110,14 +140,12 @@ pub(crate) struct Publisher {
 }
 
 impl Publisher {
-    /// The servers that were the vault's home before this one.
-    pub(crate) fn former_homes(&self) -> Vec<ServerId> {
+    /// Whether another server was the vault's home before this one.
+    pub(crate) fn taken_over(&self) -> bool {
         self.settings
             .home_history
             .iter()
-            .map(|(_, home)| *home)
-            .filter(|home| *home != self.settings.home)
-            .collect()
+            .any(|(_, home)| *home != self.settings.home)
     }
 
     /// The last payload held of `kind` for the entity `key`, of whatever epoch.

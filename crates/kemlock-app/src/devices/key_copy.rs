@@ -142,7 +142,7 @@ impl<D: DeviceRepo, C: KeyCopyRepo, T: TokenRepo, E: Clock, V: EventLog>
         // Tokens first, so the device can't refresh while the rest is deleted.
         self.tokens.revoke_device(target).await?;
         self.copies.remove_key_copy(target).await?;
-        self.devices.remove(target).await?;
+        self.devices.remove_signed_out(target).await?;
         let event = Event {
             actor: Some(actor.user),
             device: Some(actor.device),

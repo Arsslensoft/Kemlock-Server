@@ -42,6 +42,7 @@ use kemlock_federation::home::Policy;
 use kemlock_federation::hub::Confirmation;
 use kemlock_federation::job::RunOutcome;
 use kemlock_federation::keyrecs::{IdentityRotator, Rotation, rotation_record};
+use kemlock_federation::members::{HEIR_KIND, Inherited, MemberAccount};
 use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::{
     HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore, VaultRepo,
@@ -1705,7 +1706,6 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
             .is_some(),
         "the new replica holds the member's account"
     );
-
     // B is lost too and C takes over: the member signs in there.
     fabric.set_down(b.id, true);
     // One phone for each server: a server takes a proof id only once.
@@ -1730,7 +1730,7 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
     }
 
     // The phone is stolen, and the member signs it out at C.
-    DeviceRepo::remove(c.store(), phone.id)
+    DeviceRepo::remove_signed_out(c.store(), phone.id)
         .await
         .expect("signed out");
     c.visit(&b).await;
@@ -1745,6 +1745,191 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
     for node in [&b, &c, &d] {
         Phone::new(node, &laptop_key).sign_in(laptop.id).await;
     }
+
+}
+
+/// A device a member added at the first new home stays when a replica that never heard of it
+/// takes the space over: it was never signed out.
+#[tokio::test]
+async fn a_device_added_at_one_new_home_survives_the_next_promotion_elsewhere() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("add-a", &fabric).await;
+    let b = Node::new("add-b", &fabric).await;
+    let c = Node::new("add-c", &fabric).await;
+    let d = Node::new("add-d", &fabric).await;
+    for (one, other) in [(&a, &b), (&a, &c), (&a, &d), (&b, &c), (&b, &d), (&c, &d)] {
+        pair(one, other).await;
+    }
+    let owner = new_user("owner@example.org");
+    let member = new_user("member@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let (old_key, new_key) = (
+        Arc::new(DpopSigner::es256()),
+        Arc::new(DpopSigner::es256()),
+    );
+    let [old, new] = [&old_key, &new_key].map(|key| Device {
+        id: DeviceId::random(),
+        user: member.id,
+        name: "A phone".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(key.thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    });
+    DeviceRepo::upsert(a.store(), &old).await.expect("a device");
+    let (space, _) = make_space(&a, &[&owner, &member], false).await;
+    let vault = Owner::Space(space);
+    a.facade
+        .set_policy(vault, Policy::Federated, vec![b.id, d.id])
+        .await
+        .expect("the home federates the space");
+    for replica in [&b, &d] {
+        a.visit(replica).await;
+        replica
+            .facade
+            .accept_offer(vault)
+            .await
+            .expect("the replica accepts");
+        a.visit(replica).await;
+        replica.visit(&a).await;
+    }
+
+    // A is lost, B takes over, the member adds a phone there, and B adds C.
+    fabric.set_down(a.id, true);
+    b.facade.promote(vault, unix_now()).await.expect("promoted");
+    b.visit(&d).await;
+    d.facade
+        .accept_demotion(vault)
+        .await
+        .expect("D's admin accepts");
+    DeviceRepo::upsert(b.store(), &new)
+        .await
+        .expect("a new phone");
+    b.facade
+        .set_policy(vault, Policy::Federated, vec![c.id, d.id, a.id])
+        .await
+        .expect("a new replica");
+    b.visit(&d).await;
+    d.facade
+        .accept_offer(vault)
+        .await
+        .expect("D accepts the new server");
+    b.visit(&d).await;
+    b.visit(&c).await;
+    c.facade.accept_offer(vault).await.expect("C accepts");
+    b.visit(&c).await;
+    c.visit(&b).await;
+    b.visit(&c).await;
+
+    // B is lost and D, whose copy still follows A, takes over.
+    fabric.set_down(b.id, true);
+    d.facade.promote(vault, unix_now()).await.expect("promoted");
+    d.visit(&c).await;
+    c.facade
+        .accept_demotion(vault)
+        .await
+        .expect("C's admin accepts D");
+    fabric.set_down(b.id, false);
+    d.visit(&b).await;
+    b.facade
+        .accept_demotion(vault)
+        .await
+        .expect("B's admin accepts D");
+    d.visit(&b).await;
+    d.visit(&c).await;
+
+    for node in [&b, &c] {
+        Phone::new(node, &new_key).sign_in(new.id).await;
+    }
+    for node in [&b, &c, &d] {
+        Phone::new(node, &old_key).sign_in(old.id).await;
+    }
+}
+
+/// A former home can't make the next home publish an account it holds from somewhere else.
+#[tokio::test]
+async fn a_former_home_cannot_have_another_spaces_member_published() {
+    let fabric = Arc::new(Fabric::default());
+    let x = Node::new("leak-x", &fabric).await;
+    let b = Node::new("leak-b", &fabric).await;
+    let c = Node::new("leak-c", &fabric).await;
+    let d = Node::new("leak-d", &fabric).await;
+    for (one, other) in [(&x, &c), (&b, &c), (&b, &d), (&c, &d)] {
+        pair(one, other).await;
+    }
+
+    // C holds the member through a space of X, their own server.
+    let member = new_user("member@example.org");
+    UserRepo::insert(x.store(), &member)
+        .await
+        .expect("an account");
+    let (theirs, _) = make_space(&x, &[&member], false).await;
+    replicate_space(&x, &c, theirs).await;
+
+    // B, which only knows the member's id, lists them in a space of its own that C replicates.
+    let owner = new_user("owner@example.org");
+    let mut fake = new_user("fake@example.org");
+    fake.id = member.id;
+    fake.sealed_private_keys = vec![8; 120];
+    for user in [&owner, &fake] {
+        UserRepo::insert(b.store(), user).await.expect("an account");
+    }
+    let (space, _) = make_space(&b, &[&owner, &fake], false).await;
+    let vault = Owner::Space(space);
+    replicate_space(&b, &c, space).await;
+    let claim = Inherited {
+        origin: x.id,
+        account: MemberAccount {
+            id: fake.id,
+            email: fake.email.as_str().to_owned(),
+            name: None,
+            kdf: fake.kdf.clone(),
+            wrapped_root_key: fake.wrapped_root_key.clone(),
+            public_bundle: fake.public_bundle.clone(),
+            bundle_signature: fake.bundle_signature.clone(),
+            sealed_private_keys: fake.sealed_private_keys.clone(),
+            key_version: fake.key_version,
+            created_at: 0,
+            updated_at: 0,
+            devices: Vec::new(),
+            past_bundles: Vec::new(),
+        },
+    };
+    b.built
+        .replica
+        .publish_home_record(vault, HEIR_KIND, claim.to_payload())
+        .await
+        .expect("published");
+    b.visit(&c).await;
+
+    // C takes the space over and adds D: the member's account from X goes nowhere.
+    fabric.set_down(b.id, true);
+    c.facade.promote(vault, unix_now()).await.expect("promoted");
+    c.facade
+        .set_policy(vault, Policy::Federated, vec![d.id, b.id])
+        .await
+        .expect("a new replica");
+    c.visit(&d).await;
+    d.facade.accept_offer(vault).await.expect("D accepts");
+    c.visit(&d).await;
+    d.visit(&c).await;
+    c.visit(&d).await;
+    assert!(
+        UserRepo::by_id(d.store(), owner.id)
+            .await
+            .expect("a read")
+            .is_some(),
+        "the account of B's own member is carried on"
+    );
+    assert!(
+        UserRepo::by_id(d.store(), member.id)
+            .await
+            .expect("a read")
+            .is_none(),
+        "C published what it holds of another server's account"
+    );
 }
 
 // ---- the event logs: only when the sender's Send and the receiver's Pull are both on ----
