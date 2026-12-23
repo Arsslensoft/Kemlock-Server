@@ -775,12 +775,16 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                 }
                 Err(e) => {
                     tracing::debug!(peer = %peer.id, error = %e, "a key record was not delivered");
-                    if !matches!(&e, FedError::Remote(why) if why == ANSWERED_WITH_ERROR) {
-                        return;
+                    match &e {
+                        FedError::Remote(why) if why == ANSWERED_WITH_ERROR => {
+                            self.state()
+                                .refused_keys
+                                .insert(told, now.saturating_add(REFUSED_KEY_WAIT_SECS));
+                        }
+                        // Out of reach: the records after it would wait as long for the same.
+                        FedError::Remote(_) => return,
+                        _ => {}
                     }
-                    self.state()
-                        .refused_keys
-                        .insert(told, now.saturating_add(REFUSED_KEY_WAIT_SECS));
                 }
             }
         }
