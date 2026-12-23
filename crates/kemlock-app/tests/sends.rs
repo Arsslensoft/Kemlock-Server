@@ -6,10 +6,10 @@ mod fakes;
 mod file_fakes;
 mod send_fakes;
 
+use bytes::Bytes;
 use fakes::{FakeEnv, FakeStore, World, actor, make_user};
 use file_fakes::{VecBody, kma1_bytes};
 use futures_util::StreamExt;
-use bytes::Bytes;
 use kemlock_app::Actor;
 use kemlock_app::files::{BodyError, BodySource};
 use kemlock_app::ports::Clock;

@@ -1933,7 +1933,10 @@ mod tests {
         );
         assert_eq!(field_value(login, "Passkey label"), Some("Laptop key"));
         assert_eq!(field_value(login, "Passkey rpId"), None);
-        assert_eq!(field_value(&root["items"][1], "Valid from month"), Some("4"));
+        assert_eq!(
+            field_value(&root["items"][1], "Valid from month"),
+            Some("4")
+        );
         assert_eq!(field_value(&root["items"][2], "Address line 4"), Some("d"));
     }
 

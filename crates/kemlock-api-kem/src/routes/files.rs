@@ -553,16 +553,12 @@ where
         Path(space): Path<String>,
     ) -> Result<Json<SpaceFilesDto>, Problem> {
         let space = SpaceId(
-            Uuid::parse_str(&space).map_err(|_| Problem::bad_request("the space id isn't a UUID"))?,
+            Uuid::parse_str(&space)
+                .map_err(|_| Problem::bad_request("the space id isn't a UUID"))?,
         );
-        let found = space_files(
-            &files.0.spaces,
-            &files.0.attachments,
-            &authed.actor,
-            space,
-        )
-        .await
-        .map_err(|e| files.problem(e))?;
+        let found = space_files(&files.0.spaces, &files.0.attachments, &authed.actor, space)
+            .await
+            .map_err(|e| files.problem(e))?;
         Ok(Json(SpaceFilesDto {
             files: found
                 .iter()

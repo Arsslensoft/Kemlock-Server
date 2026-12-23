@@ -46,7 +46,9 @@ pub async fn settle(
     // Named `.tmp`: it is no part of a backup.
     let agreed = folder.join(format!("{name}.agreed.tmp"));
     if last.is_none() {
-        *last = std::fs::read(&agreed).ok().filter(|bytes| !bytes.is_empty());
+        *last = std::fs::read(&agreed)
+            .ok()
+            .filter(|bytes| !bytes.is_empty());
     }
     let mut file = read()?;
     let stored = store.shared_file(name).await.map_err(|e| e.to_string())?;

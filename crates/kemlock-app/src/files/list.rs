@@ -6,7 +6,8 @@ use super::FileError;
 use super::ports::AttachmentRepo;
 use crate::authenticate::Actor;
 use crate::spaces::SpaceRepo;
-use kemlock_domain::{Attachment, Owner, SpaceId, SpaceRole};
+use kemlock_domain::spaces::SpaceRole;
+use kemlock_domain::{Attachment, Owner, SpaceId};
 
 /// The files of `space`, oldest first. `NotFound` outside the space, `Forbidden` for a member who
 /// is neither its owner nor an admin.

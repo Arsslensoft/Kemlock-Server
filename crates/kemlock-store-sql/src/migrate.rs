@@ -531,9 +531,8 @@ mod tests {
         let db = crate::connect::raw(&url).await.expect("opens");
         run(&db).await.expect("migrates");
         // The last records go; `get_pending` sees them as still to run.
-        let last = format!(
-            "SELECT version FROM seaql_migrations ORDER BY version DESC LIMIT {missing}"
-        );
+        let last =
+            format!("SELECT version FROM seaql_migrations ORDER BY version DESC LIMIT {missing}");
         for sql in [
             format!(
                 "CREATE TABLE forgotten AS SELECT * FROM seaql_migrations \

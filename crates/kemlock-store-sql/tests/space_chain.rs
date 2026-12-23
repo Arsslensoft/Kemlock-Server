@@ -14,15 +14,13 @@ use common::{draft, memory, put, tombstone};
 use kemlock_app::SyncDelta;
 use kemlock_app::SyncOutcome;
 use kemlock_app::ports::{ItemStore, StoreError};
-use kemlock_app::sso::{
-    GroupRule, SpaceRole as ProviderRole, SsoSettings, SsoSettingsRepo,
-};
 use kemlock_app::spaces::chain_project::{Batch, project};
 use kemlock_app::spaces::{
     AppendOutcome, COLLECTION_HOLDS_ITEMS, ChainAppend, ChainHead, ExternalChangeMode,
     ExternalSource, PendingChange, PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo,
     StoredName, StoredRecord, StoredSeal,
 };
+use kemlock_app::sso::{GroupRule, SpaceRole as ProviderRole, SsoSettings, SsoSettingsRepo};
 use kemlock_crypto::space_chain::{self as sc, KeyRef, NameTarget};
 use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, Grantee, Member, MemberState, Space,
