@@ -337,7 +337,8 @@ describe('what this browser keeps across a rotation of the root key', () => {
 describe('a rotation cut short by a reload', () => {
   it('is finished before anything reads what this browser keeps', async () => {
     const { factory, stores } = fakeIndexedDb();
-    stores['journal'] = new Map();
+    const kept = new Map<string, unknown>();
+    stores['journal'] = kept;
     const worker = keyed();
     const { anchors, pins } = indexedDbStores(worker, factory);
     await anchors.save(A, SPACE, at(3));
@@ -355,7 +356,7 @@ describe('a rotation cut short by a reload', () => {
     try {
       expect(await anchors.load(A, SPACE)).toEqual(at(3));
       expect(await pins.load(A, B)).toBe('12345 67890');
-      expect(stores['journal'].size).toBe(0);
+      expect(kept.size).toBe(0);
     } finally {
       setResealFinisher(undefined);
       unregister();
