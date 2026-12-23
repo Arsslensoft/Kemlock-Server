@@ -4,6 +4,7 @@
 // among them. So before the server is asked, each value's copy under the new keys is kept here,
 // beside it, and written in its place at the next unlock if the normal resealing never got there.
 // Only sealed values are stored.
+import { CryptoError } from '@/crypto/types';
 import { type Reseal, resealLocalStores } from './registry';
 
 /** For one account: what each sealed value becomes, as `[label, old, new]`. */
@@ -65,26 +66,52 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
     const entries = await load(account);
     if (!entries) return;
     const next = new Map(entries.map(([label, from, to]) => [`${label}\n${from}`, to]));
-    // The labels a store still has a value for.
-    const found = new Set<string>();
+    // The copy for a value written again since it was kept: only where its label had one value.
+    const byLabel = new Map<string, string | undefined>();
+    for (const [label, , to] of entries) byLabel.set(label, byLabel.has(label) ? undefined : to);
+    // The labels whose value is under the new keys, or is being written there.
+    const moved = new Set<string>();
     let shut = 0;
-    const failed = await resealLocalStores(account, async (label, sealed) => {
-      found.add(label);
-      const to = next.get(`${label}\n${sealed}`);
-      if (to === undefined) throw new Error('not among what was kept');
+    const open = async (label: string, sealed: string): Promise<void> => {
       try {
-        await opens(label, to);
+        await opens(label, sealed);
       } catch (error) {
         shut += 1;
         throw error;
       }
-      return to;
+    };
+    const failed = await resealLocalStores(account, async (label, sealed) => {
+      const to = next.get(`${label}\n${sealed}`);
+      if (to !== undefined) {
+        await open(label, to);
+        moved.add(label);
+        return to;
+      }
+      try {
+        await opens(label, sealed);
+        // Written since, under the keys in use: it stands.
+        moved.add(label);
+      } catch (error) {
+        // Only a value that doesn't open is one under other keys. A lock says nothing of it.
+        if (!(error instanceof CryptoError && error.code === 'invalid')) {
+          shut += 1;
+          throw error;
+        }
+        // Written with the old keys between the copy and the replacement: nothing opens it now, and
+        // the kept copy, where it opens, is what can still be had.
+        const copy = byLabel.get(label);
+        if (copy === undefined) throw error;
+        await open(label, copy);
+        moved.add(label);
+        return copy;
+      }
+      throw new Error('already under the keys in use');
     });
     // Nothing may read a store whose values couldn't be written: the next access tries again.
     if (failed.length > 0) throw new Error(`not sealed again: ${failed.join(', ')}`);
-    // A copy that doesn't open (locked meanwhile, or the keys never changed) is tried again, and
-    // one that matched nothing is kept: it may be the only one left.
-    if (shut === 0 && entries.every(([label]) => found.has(label))) await forget(account);
+    // A copy that doesn't open (locked meanwhile, or the keys never changed) is tried again, and the
+    // journal stays until every value is moved: what it holds may be the only copy left.
+    if (shut === 0 && entries.every(([label]) => moved.has(label))) await forget(account);
   }
 
   return {
@@ -118,9 +145,9 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
     },
 
     /**
-     * Writes each new copy where its old value still is, when it opens under the keys in use: a
-     * replacement the server never made leaves every value as it is. Rejects where a store couldn't
-     * be written.
+     * Writes each new copy where its old value still is, or one written with the old keys since,
+     * when it opens under the keys in use: a replacement the server never made leaves every value as
+     * it is. Rejects where a store couldn't be written.
      */
     finish: (account: string, opens: (label: string, sealed: string) => Promise<unknown>): Promise<void> =>
       alone(account, () => finishNow(account, opens)),

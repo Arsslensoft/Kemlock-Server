@@ -1,5 +1,6 @@
 // What a key replacement cut short leaves to do, and what the next unlock makes of it.
 import { afterEach, describe, expect, it } from 'vitest';
+import { CryptoError } from '@/crypto/types';
 import { registerLocalStore } from './registry';
 import { createResealJournal } from './resealJournal';
 
@@ -58,10 +59,10 @@ function sealedStore(values: Map<string, string>) {
 const reseal = async (_label: string, sealed: string) => sealed.replace('old:', 'new:');
 /** What opens once the keys are the new ones. */
 const opensNew = async (_label: string, sealed: string) => {
-  if (!sealed.startsWith('new:')) throw new Error('shut');
+  if (!sealed.startsWith('new:')) throw new CryptoError('invalid');
 };
 const opensOld = async (_label: string, sealed: string) => {
-  if (!sealed.startsWith('old:')) throw new Error('shut');
+  if (!sealed.startsWith('old:')) throw new CryptoError('invalid');
 };
 
 describe('the copies under the new keys', () => {
@@ -76,14 +77,40 @@ describe('the copies under the new keys', () => {
     await journal.prepare(ACCOUNT, reseal);
     expect([...values.values()]).toEqual(['old:anchor', 'old:outbox']);
 
-    // Written since with the old key: not the kept copy's to replace.
+    // Written since with the old key: nothing opens it now, so the kept copy takes its place.
     values.set('anchor', 'old:later');
     await journal.finish(ACCOUNT, opensNew);
     expect([...values]).toEqual([
-      ['anchor', 'old:later'],
+      ['anchor', 'new:anchor'],
       ['outbox', 'new:outbox'],
     ]);
     expect(data.size).toBe(0);
+  });
+
+  it('leave a value written since under the new keys', async () => {
+    const values = new Map([['anchor', 'old:anchor']]);
+    sealedStore(values);
+    const data = new Map<string, string>();
+    const journal = createResealJournal(() => storage(data));
+    await journal.prepare(ACCOUNT, reseal);
+    values.set('anchor', 'new:later');
+    await journal.finish(ACCOUNT, opensNew);
+    expect(values.get('anchor')).toBe('new:later');
+    expect(data.size).toBe(0);
+  });
+
+  it('are kept where a value written since could not be told apart from a lock', async () => {
+    const values = new Map([['anchor', 'old:anchor']]);
+    sealedStore(values);
+    const data = new Map<string, string>();
+    const journal = createResealJournal(() => storage(data));
+    await journal.prepare(ACCOUNT, reseal);
+    values.set('anchor', 'old:later');
+    await journal.finish(ACCOUNT, async () => {
+      throw new CryptoError('locked');
+    });
+    expect(values.get('anchor')).toBe('old:later');
+    expect(data.size).toBe(1);
   });
 
   it('are kept while one matched nothing', async () => {
