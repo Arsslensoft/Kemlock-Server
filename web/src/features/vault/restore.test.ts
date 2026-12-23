@@ -373,3 +373,16 @@ describe('a deletion made again after a restore', () => {
     expect(run.store.items.has('edited')).toBe(true);
   });
 });
+
+describe('trying again', () => {
+  it('does not take the restored server’s own old copies for the person’s', async () => {
+    const run = setup([item('a', 3, 'old')], { a: new NetworkError('offline') });
+    run.store.items.set('a', item('a', 7, 'mine'));
+    await restore(run.env, [OWNER]);
+    delete run.fail['a'];
+    const result = await sendKept(run.env);
+    expect(result).toEqual({ sent: 1, left: [], deletedAgain: [] });
+    expect(run.puts).toEqual([['a', 4, { ifMatch: 3 }, false]]);
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});

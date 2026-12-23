@@ -163,6 +163,23 @@ function withDeletions(items: Unsent[], deletions: Unsent[]): Unsent[] {
   return [...items.filter((entry) => !replaced.has(keyOf(entry))), ...gone];
 }
 
+/**
+ * `entries` without the copies older than one already put by of the same item: what a restored
+ * server serves is not what the person had.
+ */
+function notOlder(entries: Unsent[], kept: Unsent[]): Unsent[] {
+  const newest = new Map<string, number>();
+  for (const entry of kept) {
+    if (!entry.deleted) newest.set(keyOf(entry), Math.max(newest.get(keyOf(entry)) ?? 0, entry.revision));
+  }
+  return entries.filter((entry) => entry.revision >= (newest.get(keyOf(entry)) ?? 0));
+}
+
+const notOlderItems = (items: VaultItem[], kept: Unsent[]): VaultItem[] => {
+  const newer = new Set(notOlder(items.map((item) => ({ ...item, data: {} })), kept).map(keyOf));
+  return items.filter((item) => newer.has(keyOf(item)));
+};
+
 const heldHere = (store: VaultStore): VaultItem[] => newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
 
 /**
@@ -194,7 +211,10 @@ export async function restore(env: RestoreEnv, owners: string[], options: { unst
     .map(toUnsent)
     .filter((entry): entry is Unsent => entry !== null);
   // Throws when it can't be sealed: then nothing is let go of.
-  const durable = await env.outbox.update(env.account, (state) => ({ ...state, items: withEntries(state.items, entries) }));
+  const durable = await env.outbox.update(env.account, (state) => ({
+    ...state,
+    items: withEntries(state.items, notOlder(entries, state.items)),
+  }));
   restoreStorage.set(!durable);
   if (!durable && !options.unstored) throw new NotStored();
   if (ready.length === 0) return { sent: 0, left: [], deletedAgain: [], waiting };
@@ -230,8 +250,10 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
   const state = await env.outbox.load(env.account);
   const owners = Object.keys(state?.accepted ?? {});
   if (!state || owners.length === 0) return { sent: 0, left: [], deletedAgain: [] };
-  // Reading again forgets what the page holds, of every owner.
-  const durable = await putBy(env, heldHere(env.store));
+  // Reading again forgets what the page holds, of every owner. Of one whose restored server was
+  // read, the page holds that server's copies: what was newer is put by already, at the 410 too.
+  const unrestored = heldHere(env.store).filter((item) => !state.accepted[item.owner]?.read);
+  const durable = await putBy(env, notOlderItems(unrestored, state.items));
   // Only until the restored server has been read once: after that it is held to what it serves.
   const unread = owners.filter((owner) => !state.accepted[owner]?.read);
   await env.readAgain(unread);
