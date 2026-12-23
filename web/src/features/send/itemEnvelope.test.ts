@@ -43,6 +43,11 @@ describe('buildEnvelope', () => {
     expect(serializeEnvelope(envelope!)).not.toMatch(/old|JBSWY3DP|favorite|abc/);
   });
 
+  it('sends the websites of a login the apps wrote, which has no `urls`', () => {
+    const envelope = buildEnvelope({ kind: 'login', data: { websites: ['github.com'] } }, 'GitHub');
+    expect(envelope?.fields['urls']).toBe('github.com');
+  });
+
   it('writes a card expiry as MM/YYYY and leaves empty fields out', () => {
     const envelope = buildEnvelope(
       { kind: 'card', data: { number: '4111111111111111', expMonth: 5, expYear: 2029, pin: '', brand: '  ' } },

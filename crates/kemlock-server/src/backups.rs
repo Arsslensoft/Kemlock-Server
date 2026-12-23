@@ -219,9 +219,10 @@ fn settings_before_migration(
 
 /// On PostgreSQL and MySQL, writes a backup archive before pending migrations change the schema,
 /// when backups are set up (a recipient is named, in the environment, the config file or the
-/// console) and says so when they aren't. SQLite is copied by the store itself. An error here stops
-/// the start: a migration over data nobody could restore is worse than a start that waits for the
-/// operator.
+/// console) and says so when they aren't. SQLite is copied by the store itself. With the
+/// recipient in the environment, an error here stops the start: a migration over data nobody could
+/// restore is worse than a start that waits for the operator. The release before wrote no archive
+/// for a recipient saved elsewhere, so for one the error is a warning.
 pub async fn before_migration(config: &Config) -> Result<(), String> {
     // A bad backup variable stops the start whatever the database is, so it is found now.
     settings(config)?;
@@ -234,7 +235,41 @@ pub async fn before_migration(config: &Config) -> Result<(), String> {
     if pending == 0 {
         return Ok(());
     }
+    back_up_before_migration(config, pending, OffsetDateTime::now_utc()).await
+}
+
+/// [`before_migration`] for a database with `pending` migrations.
+async fn back_up_before_migration(
+    config: &Config,
+    pending: usize,
+    now: OffsetDateTime,
+) -> Result<(), String> {
     let file = crate::live::read_file_settings(config.config_file.as_deref())?;
+    let set = Layered::from_config(config, file);
+    let Err(e) = write_before_migration(config, &set, pending, now).await else {
+        return Ok(());
+    };
+    if set.var("KEMLOCK_BACKUP_RECIPIENT").is_none() {
+        tracing::warn!(
+            "couldn't write the backup before migrating, and the database is migrated without \
+             one: {e}. Fix the backup settings; going back to the release you came from would \
+             need a dump of your own"
+        );
+        return Ok(());
+    }
+    Err(format!(
+        "couldn't write the backup before migrating, so nothing was migrated: {e}. Fix the \
+         backup settings; KEMLOCK_BACKUP_DEST and KEMLOCK_BACKUP_RECIPIENT override what the \
+         console saved. To migrate without the backup, remove KEMLOCK_BACKUP_RECIPIENT"
+    ))
+}
+
+async fn write_before_migration(
+    config: &Config,
+    set: &Layered,
+    pending: usize,
+    now: OffsetDateTime,
+) -> Result<(), String> {
     let saved: BTreeMap<String, String> =
         kemlock_store_sql::settings_without_migrating(&config.database_url, KEY_PREFIX)
             .await
@@ -242,11 +277,7 @@ pub async fn before_migration(config: &Config) -> Result<(), String> {
             .into_iter()
             .filter_map(|(key, value)| Some((key.strip_prefix(KEY_PREFIX)?.to_owned(), value)))
             .collect();
-    let settings = settings_before_migration(
-        &Layered::from_config(config, file),
-        &saved,
-        &config.data_folder,
-    )?;
+    let settings = settings_before_migration(set, &saved, &config.data_folder)?;
     if settings.recipient.is_empty() {
         tracing::warn!(
             pending,
@@ -267,18 +298,55 @@ pub async fn before_migration(config: &Config) -> Result<(), String> {
         &layout,
         Kind::PreMigration,
         30,
-        OffsetDateTime::now_utc(),
+        now,
     )
     .await
-    .map_err(|e| {
-        format!(
-            "couldn't write the backup before migrating, so nothing was migrated: {e}. Fix the \
-             backup settings; KEMLOCK_BACKUP_DEST and KEMLOCK_BACKUP_RECIPIENT override what \
-             the console saved"
-        )
-    })?;
+    .map_err(|e| e.to_string())?;
     tracing::info!(archive = %report.name, size = report.size, "the backup before migrating is stored");
+    keep_first_and_latest(&config.database_url, &settings, pending, &report.name).await;
     Ok(())
+}
+
+/// Where the archive before an upgrade is noted: the version upgraded to, how many migrations
+/// were pending, and the first and the latest archive written from that state.
+const BEFORE_MIGRATION_KEY: &str = "backup.before_migration";
+
+/// Of the archives written with the same migrations pending, keeps the first and the latest: a
+/// server that restarts through a failing upgrade would otherwise fill the destination. The latest
+/// is written anew each time, as the release before may have run and written in between.
+async fn keep_first_and_latest(url: &str, settings: &BackupSettings, pending: usize, name: &str) {
+    let state = format!("{} {pending} ", env!("CARGO_PKG_VERSION"));
+    let noted = kemlock_store_sql::settings_without_migrating(url, BEFORE_MIGRATION_KEY)
+        .await
+        .map_err(|e| tracing::warn!(error = %e, "couldn't read which archive came before"))
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(key, _)| key == BEFORE_MIGRATION_KEY)
+        .and_then(|(_, value)| {
+            let (first, latest) = value.strip_prefix(&state)?.split_once(' ')?;
+            Some((first.to_owned(), latest.to_owned()))
+        });
+    let first = match &noted {
+        Some((first, latest)) => {
+            if latest != first && latest != name {
+                let removed = match Destination::open(&settings.destination) {
+                    Ok(destination) => destination.delete(latest).await,
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = removed {
+                    tracing::warn!(archive = %latest, error = %e, "couldn't remove an earlier archive");
+                }
+            }
+            first.as_str()
+        }
+        None => name,
+    };
+    let value = format!("{state}{first} {name}");
+    if let Err(e) =
+        kemlock_store_sql::put_setting_without_migrating(url, BEFORE_MIGRATION_KEY, &value).await
+    {
+        tracing::warn!(error = %e, "couldn't note the archive written before migrating");
+    }
 }
 
 /// [`SqlStore::connect`] for a command beside the server: connecting migrates, so the backup the
@@ -340,6 +408,20 @@ const ATTEMPTS: u32 = 3;
 const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// How long after a start a missed backup is made.
 const SOON_AFTER_START: Duration = Duration::from_secs(2 * 60);
+
+/// Calls `run` until it says it worked, up to [`ATTEMPTS`] times, `wait` apart: a failure that
+/// passes (a busy database, a bucket out of reach) doesn't cost the slot.
+async fn retried<F: std::future::Future<Output = bool>>(
+    wait: Duration,
+    mut run: impl FnMut(u32) -> F,
+) {
+    for attempt in 1..=ATTEMPTS {
+        if run(attempt).await || attempt == ATTEMPTS {
+            return;
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
 
 /// Where a backup folder saved in the console is: `folder` inside the data folder, checked now
 /// rather than when it was saved. The data folder and the folder are resolved (symlinks included)
@@ -423,15 +505,19 @@ pub fn settings_from_snapshot(
     )
 }
 
-/// Whether a backup that `schedule` should have made by `now` is missing: the newest archive is
-/// older than the time between two, and an hour for one to be written.
+/// Whether a backup that `schedule` should have made by `now` is missing: none is as new as the
+/// last time it named. A server restarted across that time, however shortly, has missed it.
 fn missed(schedule: Schedule, newest: Option<OffsetDateTime>, now: OffsetDateTime) -> bool {
-    let hours = match schedule {
+    let between = match schedule {
         Schedule::Off => return false,
-        Schedule::Nightly => 24,
-        Schedule::EverySixHours => 6,
+        Schedule::Nightly => time::Duration::hours(24),
+        Schedule::EverySixHours => time::Duration::hours(6),
     };
-    newest.is_none_or(|newest| now - newest > time::Duration::hours(hours + 1))
+    // The first time after one interval ago is the last one up to now.
+    let Some(last) = schedule.next_after(now - between) else {
+        return false;
+    };
+    newest.is_none_or(|newest| newest < last)
 }
 
 /// When the newest scheduled archive in the destination was made; an error when it can't be read.
@@ -479,8 +565,7 @@ async fn leased_backup(
             }
         };
     if due {
-        // A failure that passes (a busy database, a bucket out of reach) doesn't cost the slot.
-        for attempt in 1..=ATTEMPTS {
+        retried(RETRY_AFTER, |attempt| async move {
             match run_backup(store, settings, layout).await {
                 Ok(report) => {
                     tracing::info!(
@@ -489,16 +574,15 @@ async fn leased_backup(
                         pruned = report.pruned.len(),
                         "backup stored"
                     );
-                    break;
+                    true
                 }
                 Err(e) => {
                     tracing::error!(error = %e, attempt, "the backup failed");
-                    if attempt < ATTEMPTS {
-                        tokio::time::sleep(RETRY_AFTER).await;
-                    }
+                    false
                 }
             }
-        }
+        })
+        .await;
     }
     if let Err(e) = store.release_lease(BACKUP_LEASE, holder).await {
         tracing::warn!(error = %e, "couldn't release the backup lease");
@@ -652,16 +736,117 @@ mod tests {
         assert_eq!(s.recipient, "age1env");
     }
 
+    /// A server about to be migrated, its database made, with `vars` in its environment and
+    /// `saved` as the recipient the console saved.
+    async fn migrating(vars: &[(&str, &str)], saved: Option<&str>) -> (tempfile::TempDir, Config) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut map: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let data = folder.path().to_string_lossy().replace('\\', "/");
+        map.insert("KEMLOCK_DATA_FOLDER".to_owned(), data);
+        map.insert(
+            "KEMLOCK_DOMAIN".to_owned(),
+            "https://kemlock.test".to_owned(),
+        );
+        let config = Config::from_sources(&|name| map.get(name).cloned(), None).expect("valid");
+        let store = SqlStore::connect(&config.database_url)
+            .await
+            .expect("a database");
+        if let Some(recipient) = saved {
+            store
+                .put_setting("setting.backup_recipient", recipient)
+                .await
+                .expect("saved");
+        }
+        store.close().await.expect("closes");
+        (folder, config)
+    }
+
+    fn archives(data: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(data.join("backups"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(kemlock_backup::PRE_MIGRATION_PREFIX))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn a_restart_loop_keeps_two_archives_of_one_state_before_a_migration() {
+        let recipient = age::x25519::Identity::generate().to_public().to_string();
+        let (folder, config) = migrating(&[], Some(&recipient)).await;
+        let start = time::macros::datetime!(2026-12-22 03:00 UTC);
+        let at = |second: i64| start + time::Duration::seconds(second);
+        let name = |second| kemlock_backup::archive_name(Kind::PreMigration, at(second));
+
+        for second in 0..4 {
+            back_up_before_migration(&config, 2, at(second))
+                .await
+                .expect("written");
+        }
+        assert_eq!(archives(folder.path()), [name(0), name(3)]);
+        // One migration got through: another state, and its archive is kept beside them.
+        back_up_before_migration(&config, 1, at(4))
+            .await
+            .expect("written");
+        assert_eq!(archives(folder.path()), [name(0), name(3), name(4)]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_archive_stops_a_migration_only_for_a_recipient_in_the_environment() {
+        let now = time::macros::datetime!(2026-12-22 03:00 UTC);
+        let (_folder, config) = migrating(&[], Some("not a recipient")).await;
+        back_up_before_migration(&config, 1, now)
+            .await
+            .expect("warned, not stopped");
+        let vars = [("KEMLOCK_BACKUP_RECIPIENT", "not a recipient")];
+        let (_folder, config) = migrating(&vars, None).await;
+        let error = back_up_before_migration(&config, 1, now)
+            .await
+            .expect_err("stopped");
+        assert!(error.contains("nothing was migrated"), "{error}");
+    }
+
     #[test]
-    fn a_backup_is_missed_when_the_newest_is_older_than_the_schedule_allows() {
-        let now = time::macros::datetime!(2026-12-22 09:00 UTC);
-        let ago = |hours| Some(now - time::Duration::hours(hours));
-        assert!(missed(Schedule::Nightly, ago(30), now));
-        assert!(!missed(Schedule::Nightly, ago(6), now));
-        assert!(missed(Schedule::EverySixHours, ago(8), now));
-        assert!(!missed(Schedule::EverySixHours, ago(3), now));
-        assert!(missed(Schedule::Nightly, None, now));
-        assert!(!missed(Schedule::Off, None, now));
+    fn a_backup_is_missed_when_none_is_as_new_as_the_last_scheduled_time() {
+        use time::macros::datetime;
+        let yesterdays = Some(datetime!(2026-12-21 03:00 UTC));
+        // Restarted across the hour: the newest is only minutes older than a day.
+        let back = datetime!(2026-12-22 03:04 UTC);
+        assert!(missed(Schedule::Nightly, yesterdays, back));
+        // The hour hasn't come yet.
+        let early = datetime!(2026-12-22 02:59 UTC);
+        assert!(!missed(Schedule::Nightly, yesterdays, early));
+        let todays = Some(datetime!(2026-12-22 03:00 UTC));
+        assert!(!missed(Schedule::Nightly, todays, back));
+        // The same every six hours.
+        let morning = datetime!(2026-12-22 09:04 UTC);
+        assert!(missed(Schedule::EverySixHours, todays, morning));
+        assert!(!missed(
+            Schedule::EverySixHours,
+            todays,
+            datetime!(2026-12-22 08:59 UTC)
+        ));
+        assert!(missed(Schedule::Nightly, None, back));
+        assert!(!missed(Schedule::Off, None, back));
+    }
+
+    #[tokio::test]
+    async fn a_failed_scheduled_backup_is_tried_twice_more_and_no_further() {
+        for (works_at, tries) in [(1, 1), (2, 2), (9, 3)] {
+            let mut seen = 0;
+            retried(Duration::ZERO, |attempt| {
+                seen = attempt;
+                std::future::ready(attempt >= works_at)
+            })
+            .await;
+            assert_eq!(seen, tries, "works at {works_at}");
+        }
     }
 
     #[test]

@@ -2,6 +2,8 @@
 //! `/kem/v1/spaces` against the in-memory fakes of `kemlock-app`.
 
 mod common;
+#[path = "../../kemlock-app/tests/file_fakes/mod.rs"]
+mod file_fakes;
 /// `space_fakes` names the fakes by their path at a test crate's root.
 mod fakes {
     pub(crate) use super::common::fakes::*;
@@ -1193,6 +1195,53 @@ async fn a_member_with_edit_writes_a_space_item_and_syncs_it_with_its_collection
         )
         .await;
     assert_eq!(stale.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_spaces_files_are_listed_to_its_owner_and_admins_only() {
+    let app = App::new(true);
+    let spaces = FakeSpaces::new(app.store.clone());
+    let router = app
+        .router_with(spaces.clone())
+        .merge(spaces_router(app.api.clone(), spaces.clone()))
+        .merge(kemlock_api_kem::files_router(
+            app.api.clone(),
+            spaces,
+            kemlock_blob::ObjectBlobStore::memory(),
+            file_fakes::FakeAttachments::new(),
+            kemlock_app::files::FilesConfig::default(),
+        ));
+    let rig = Rig { app, router };
+    let sam = rig.person("sam@example.org").await;
+    let ana = rig.person("ana@example.org").await;
+    let eve = rig.person("eve@example.org").await;
+    let (space, collection) = make_space(&sam).await;
+    join(&sam, &ana, space, collection).await;
+    let item = Uuid::new_v4();
+    let created = ana
+        .put_new(item, space_item(space, Some(collection), item, 1))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    // A file whose item write never came.
+    let started = ana
+        .post(
+            &format!("/kem/v1/items/{item}/files"),
+            json!({ "size": 64 }),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED, "{:?}", started.json());
+
+    let uri = format!("/kem/v1/spaces/{space}/files");
+    let listed = sam.get(&uri).await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.json());
+    let files = listed.json()["files"].clone();
+    assert_eq!(files.as_array().map(Vec::len), Some(1));
+    assert_eq!(files[0]["fileId"], started.json()["fileId"]);
+    assert_eq!(files[0]["itemId"], item.to_string());
+    assert_eq!(files[0]["size"], 64);
+
+    assert_eq!(ana.get(&uri).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(eve.get(&uri).await.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

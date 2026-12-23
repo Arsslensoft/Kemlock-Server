@@ -56,6 +56,11 @@ pub const TICK: Duration = Duration::from_secs(5);
 const RETRY_FIRST_SECS: u64 = 15;
 const RETRY_CEILING_SECS: u64 = 5 * 60;
 
+/// How a connector says the peer was reached and turned the request down.
+pub(crate) const ANSWERED_WITH_ERROR: &str = "the peer answered with an error status";
+/// A key record a peer turned down is offered again after this long.
+const REFUSED_KEY_WAIT_SECS: u64 = 24 * 60 * 60;
+
 /// Opens sessions to peers.
 pub trait Connector: Send + Sync {
     type Chan: Channel;
@@ -115,6 +120,8 @@ pub struct VaultStatus {
     pub events_pulled: usize,
     /// Items that got duplicate tags from the peer, where server matching is on.
     pub tags_pulled: usize,
+    /// Items of the vault the peer gave that no key held here verifies, as last found.
+    pub unverified: usize,
     /// Hash trees were compared this run, and matched.
     pub in_step: Option<bool>,
     /// Why the vault wasn't (fully) synced, if it wasn't.
@@ -139,6 +146,7 @@ impl VaultStatus {
             sends_copied: 0,
             events_pulled: 0,
             tags_pulled: 0,
+            unverified: 0,
             in_step: None,
             note: None,
             active: true,
@@ -230,6 +238,8 @@ struct RunnerState {
     peers: HashMap<ServerId, PeerStatus>,
     /// When each vault was last compared by hash tree with each peer, Unix seconds.
     reconciled: HashMap<(ServerId, Owner), u64>,
+    /// Items of a vault from a peer that no key verifies.
+    unverified: HashMap<(ServerId, Owner), usize>,
     /// The vector this server last told each peer it holds, per vault.
     told: HashMap<(ServerId, Owner), VersionVector>,
     /// Promotions already announced: (peer, vault, epoch).
@@ -238,6 +248,8 @@ struct RunnerState {
     dirty: HashSet<ServerId>,
     /// Key records already delivered: (peer, the server the record is about, kind, issued at).
     told_keys: HashSet<(ServerId, ServerId, String, u64)>,
+    /// Key records a peer turned down, and when each may be offered to it again.
+    refused_keys: HashMap<(ServerId, ServerId, String, u64), u64>,
     /// What the probes and visits found of each peer.
     health: HashMap<ServerId, PeerHealth>,
     /// Peers a run is in progress for in this process: a peer never runs twice at once.
@@ -439,7 +451,9 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         state.peers.remove(&peer);
         state.dirty.remove(&peer);
         state.reconciled.retain(|(p, _), _| *p != peer);
+        state.unverified.retain(|(p, _), _| *p != peer);
         state.told_keys.retain(|(p, _, _, _)| *p != peer);
+        state.refused_keys.retain(|(p, _, _, _), _| *p != peer);
         state.told.retain(|(p, _), _| *p != peer);
         state.health.remove(&peer);
         state.announced.retain(|(p, _, _)| *p != peer);
@@ -630,7 +644,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
 
     async fn visit(&self, peer: &Peer, now: u64) -> Result<Vec<VaultStatus>> {
         // A rotated key can't open a session until the peer has the record, so it goes first.
-        self.deliver_key_records(peer).await;
+        self.deliver_key_records(peer, now).await;
         let started = Instant::now();
         let mut channel = match self.connector.connect(peer).await {
             Ok(channel) => channel,
@@ -686,6 +700,13 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             .into_iter()
             .map(|run| VaultStatus {
                 active: run.active,
+                // Found by a pull or a comparison, and true until a comparison says otherwise.
+                unverified: self
+                    .state()
+                    .unverified
+                    .get(&(peer.id, run.status.vault))
+                    .copied()
+                    .unwrap_or(0),
                 ..run.status
             })
             .collect();
@@ -711,8 +732,10 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     }
 
     /// Gives `peer` the key records this server holds (its own, and those it was given to pass on)
-    /// that it hasn't had. A failure is tried again at the next run.
-    async fn deliver_key_records(&self, peer: &Peer) {
+    /// that it hasn't had. A peer that can't be reached ends the round, and is tried again at the
+    /// next run; a record it turns down waits a day. Each send may take the full network timeout,
+    /// and this runs before the visit and its deadline.
+    async fn deliver_key_records(&self, peer: &Peer, now: u64) {
         let mut records = match self.replica.store().key_records().await {
             Ok(records) => records,
             Err(e) => {
@@ -732,8 +755,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                 record.kind.clone(),
                 record.issued_at,
             );
-            if self.state().told_keys.contains(&told) {
-                continue;
+            {
+                let state = self.state();
+                let waits = state
+                    .refused_keys
+                    .get(&told)
+                    .is_some_and(|until| now < *until);
+                if state.told_keys.contains(&told) || waits {
+                    continue;
+                }
             }
             match self
                 .connector
@@ -744,7 +774,17 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                     self.state().told_keys.insert(told);
                 }
                 Err(e) => {
-                    tracing::debug!(peer = %peer.id, error = %e, "a key record was not delivered")
+                    tracing::debug!(peer = %peer.id, error = %e, "a key record was not delivered");
+                    match &e {
+                        FedError::Remote(why) if why == ANSWERED_WITH_ERROR => {
+                            self.state()
+                                .refused_keys
+                                .insert(told, now.saturating_add(REFUSED_KEY_WAIT_SECS));
+                        }
+                        // Out of reach: the records after it would wait as long for the same.
+                        FedError::Remote(_) => return,
+                        _ => {}
+                    }
                 }
             }
         }
@@ -986,6 +1026,11 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             }
         };
         run.pull_retry = report.counts.retry;
+        if report.counts.unverified > 0 {
+            let mut state = self.state();
+            let held = state.unverified.entry((peer.id, owner)).or_insert(0);
+            *held = (*held).max(report.counts.unverified);
+        }
         if report.pages >= crate::message::MAX_PAGES_PER_VISIT {
             // Stopped at the page limit: the rest is taken at the next visit, soon.
             self.state().dirty.insert(peer.id);
@@ -1041,7 +1086,12 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             Ok(reconciled) => {
                 run.status.in_step = Some(reconciled.in_step);
                 run.push = !reconciled.to_push.is_empty();
-                self.state().reconciled.insert((peer.id, owner), now);
+                let mut state = self.state();
+                state.reconciled.insert((peer.id, owner), now);
+                // A comparison fetches everything that differs, so its count is the whole one.
+                state
+                    .unverified
+                    .insert((peer.id, owner), reconciled.fetched.unverified);
             }
             Err(e) if is_unknown_vault(&e) => self.vault_failed(peer, run, &e),
             Err(e @ (FedError::Refused(_) | FedError::Remote(_))) => {
@@ -1256,6 +1306,12 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyrecs::{KeyStore as _, StoredKeyRecord};
+    use crate::memory::MemoryStore;
+    use crate::message::{Request, Response};
+    use crate::ports::PeerRepo as _;
+    use crate::suite::Suite;
+    use crate::testing::identity;
 
     #[test]
     fn a_lease_is_named_for_its_peer() {
@@ -1294,5 +1350,104 @@ mod tests {
         assert_eq!(delay(5), 240);
         assert_eq!(delay(6), 300);
         assert_eq!(delay(50), 300);
+    }
+
+    struct NoChannel;
+
+    impl Channel for NoChannel {
+        async fn call(&mut self, _request: &Request) -> Result<Response> {
+            Err(FedError::UnknownPeer)
+        }
+    }
+
+    /// A connector whose every key record send fails with `answer`.
+    struct Failing {
+        answer: &'static str,
+        sent: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Connector for Failing {
+        type Chan = NoChannel;
+
+        async fn connect(&self, _peer: &Peer) -> Result<NoChannel> {
+            Err(FedError::UnknownPeer)
+        }
+
+        async fn close(&self, _channel: NoChannel) -> Result<()> {
+            Ok(())
+        }
+
+        async fn send_key_record(&self, _peer: &Peer, _record: Vec<u8>) -> Result<()> {
+            self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(FedError::Remote(self.answer.to_owned()))
+        }
+    }
+
+    /// Two key records to deliver to one peer, through a connector failing with `answer`.
+    async fn delivering(
+        answer: &'static str,
+    ) -> (
+        PeerRunner<MemoryStore, Failing>,
+        Peer,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let me = identity(1, 100, &Suite::IMPLEMENTED);
+        let them = identity(2, 100, &Suite::IMPLEMENTED);
+        let replica = Arc::new(Replica::new(
+            MemoryStore::new(me.server),
+            Arc::new(me.clone()),
+        ));
+        replica.pin_peer(&them.descriptor, 100).await.expect("pin");
+        for issued_at in [10, 11] {
+            replica
+                .store()
+                .put_key_record(&StoredKeyRecord {
+                    server: ServerId::random(),
+                    kind: "rotation".to_owned(),
+                    issued_at,
+                    envelope: vec![1],
+                })
+                .await
+                .expect("kept");
+        }
+        let peer = replica
+            .store()
+            .get_peer(them.server)
+            .await
+            .expect("read")
+            .expect("paired");
+        let sent = Arc::default();
+        let connector = Failing {
+            answer,
+            sent: Arc::clone(&sent),
+        };
+        let runner = PeerRunner::new(replica, connector, "test".to_owned());
+        (runner, peer, sent)
+    }
+
+    #[tokio::test]
+    async fn a_peer_out_of_reach_ends_the_round_of_key_records() {
+        let (runner, peer, sent) = delivering("the peer could not be reached").await;
+        let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
+        runner.deliver_key_records(&peer, 100).await;
+        assert_eq!(count(), 1);
+        runner.deliver_key_records(&peer, 101).await;
+        assert_eq!(count(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_key_record_a_peer_turns_down_waits_a_day() {
+        let (runner, peer, sent) = delivering(ANSWERED_WITH_ERROR).await;
+        let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
+        runner.deliver_key_records(&peer, 100).await;
+        assert_eq!(count(), 2);
+        runner
+            .deliver_key_records(&peer, 100 + REFUSED_KEY_WAIT_SECS - 1)
+            .await;
+        assert_eq!(count(), 2);
+        runner
+            .deliver_key_records(&peer, 100 + REFUSED_KEY_WAIT_SECS)
+            .await;
+        assert_eq!(count(), 4);
     }
 }

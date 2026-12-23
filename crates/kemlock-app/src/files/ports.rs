@@ -229,6 +229,16 @@ pub trait AttachmentRepo: Send + Sync {
         async { Ok(0) }
     }
 
+    /// Every attachment of `owner`, pending ones included, oldest first. A store that can't list
+    /// them has none.
+    fn of_owner(
+        &self,
+        owner: Owner,
+    ) -> impl Future<Output = Result<Vec<Attachment>, StoreError>> + Send {
+        let _ = owner;
+        async { Ok(Vec::new()) }
+    }
+
     /// Attachments created before `before` that no item will ever name: those whose item no
     /// longer exists (its tombstone was purged) and those still pending (an abandoned upload).
     /// At most `limit`, oldest first.

@@ -29,6 +29,17 @@ export const setupAdminSchema = z
   .refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'error.passwordMismatch' });
 export type SetupAdminValues = z.infer<typeof setupAdminSchema>;
 
+/** An account made by invitation: the password as above, a name only if the person wants one. */
+export const inviteSchema = z
+  .object({
+    name: z.string().trim().max(100, 'error.tooLong'),
+    email,
+    password: z.string().min(MASTER_PASSWORD_MIN, 'error.passwordShort'),
+    confirm: z.string(),
+  })
+  .refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'error.passwordMismatch' });
+export type InviteValues = z.infer<typeof inviteSchema>;
+
 export const emailSchema = z.object({ email });
 export type EmailValues = z.infer<typeof emailSchema>;
 

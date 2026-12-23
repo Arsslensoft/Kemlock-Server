@@ -47,8 +47,6 @@ const SETTLED = new Set([
   'previousPasswords',
   // An item's earlier versions are its own.
   'history',
-  // A secure note's name, which goes with `name`.
-  'title',
   'passkeys',
   'passwordChangedAt',
   'healthIgnore',
@@ -77,7 +75,9 @@ export function fillMissing(kept: VaultItem, others: readonly VaultItem[]): Item
   const fields: ItemData = {};
   for (const donor of others) {
     for (const [key, value] of Object.entries(donor.data ?? {})) {
-      if (SETTLED.has(key) || key in fields || !lacks(own[key]) || lacks(value)) continue;
+      // A secure note's `title` is its name, which goes with `name`; an identity's is Mr or Dr.
+      if (SETTLED.has(key) || (key === 'title' && kept.kind === 'note')) continue;
+      if (key in fields || !lacks(own[key]) || lacks(value)) continue;
       fields[key] = value;
       for (const also of GOES_WITH[kept.kind]?.[key] ?? []) {
         const extra = donor.data?.[also];

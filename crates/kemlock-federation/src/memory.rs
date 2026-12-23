@@ -7,7 +7,7 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::{Policy, VaultFederation, home_index, keep_earlier};
+use crate::home::{Policy, VaultFederation, home_index, keep_earlier, peek_promotion};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::keyrecs::{self, KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
@@ -155,6 +155,7 @@ pub struct MemoryStore {
 /// What the in-memory store keeps beside the items and the peers.
 #[derive(Debug, Default)]
 struct Extras {
+    shared_files: HashMap<String, Vec<u8>>,
     snapshots: HashMap<SpaceId, SpaceSnapshot>,
     space_applied: Vec<SpaceRecord>,
     vault_events: HashMap<Owner, Vec<LogEntry>>,
@@ -170,6 +171,8 @@ struct Extras {
     withheld: HashMap<(ServerId, Owner), Withheld>,
     /// The members `member_ids` answers with, by vault.
     members: HashMap<Owner, Vec<UserId>>,
+    /// The members who may only view: they sign no manifest.
+    view_only: HashSet<(Owner, UserId)>,
     /// The members `writer_ids` adds to them: those who left.
     former_members: HashMap<Owner, Vec<UserId>>,
     /// What `space_has_collection` answers, where a test says: absent means yes.
@@ -310,6 +313,11 @@ impl MemoryStore {
         self.len() == 0
     }
 
+    /// The shared copy of a file, as [`ReplicaStore::share_file`] left it.
+    pub fn shared_file_of(&self, name: &str) -> Option<Vec<u8>> {
+        self.extras().shared_files.get(name).cloned()
+    }
+
     fn extras(&self) -> MutexGuard<'_, Extras> {
         self.extras.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -354,6 +362,11 @@ impl MemoryStore {
     /// Sets who `member_ids` answers for `vault`: the members this store "knows" of it.
     pub fn set_members(&self, vault: Owner, members: Vec<UserId>) {
         self.extras().members.insert(vault, members);
+    }
+
+    /// Makes `user` a member of `vault` who may only view it.
+    pub fn set_view_only(&self, vault: Owner, user: UserId) {
+        self.extras().view_only.insert((vault, user));
     }
 
     /// Sets what `space_has_collection` answers for `collection` of `vault`.
@@ -504,6 +517,12 @@ impl PeerRepo for MemoryStore {
         let mut st = self.lock();
         let me = st.server;
         for vault in st.vaults.values_mut() {
+            if vault.home == me {
+                // Nothing a server that is no longer a peer signed waits to be accepted.
+                vault
+                    .held_demotion
+                    .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
+            }
             if vault.home == me && vault.replicas.contains(&id) {
                 vault.replicas.retain(|r| *r != id);
                 if vault.replicas.is_empty() {
@@ -662,6 +681,13 @@ impl VaultRepo for MemoryStore {
 impl ReplicaStore for MemoryStore {
     fn server_id(&self) -> ServerId {
         self.lock().server
+    }
+
+    async fn share_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.extras()
+            .shared_files
+            .insert(name.to_owned(), bytes.to_vec());
+        Ok(())
     }
 
     async fn export_since(
@@ -1098,6 +1124,25 @@ impl crate::extra::FedAdminRepo for MemoryStore {
     }
 }
 impl crate::extra::MemberStore for MemoryStore {
+    async fn may_sign_manifest(&self, vault: Owner, user: UserId) -> Result<bool, StoreError> {
+        let extras = self.extras();
+        Ok(extras
+            .members
+            .get(&vault)
+            .is_some_and(|m| m.contains(&user))
+            && !extras.view_only.contains(&(vault, user)))
+    }
+
+    async fn item_revisions(&self, vault: Owner) -> Result<HashMap<ItemId, u64>, StoreError> {
+        let st = self.lock();
+        let mut revisions = HashMap::new();
+        for head in st.heads.values().filter(|i| i.owner == vault) {
+            let newest = st.versions_of(head.id).iter().map(|v| v.revision.0).max();
+            revisions.insert(head.id, newest.unwrap_or(head.revision.0));
+        }
+        Ok(revisions)
+    }
+
     async fn latest_manifest(
         &self,
         vault: Owner,

@@ -8,7 +8,7 @@ use crate::tables::{job_leases, server_meta, settings};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Hlc, ServerId};
 use sea_orm::ActiveValue::Set;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
     Statement,
@@ -110,6 +110,33 @@ pub async fn settings_without_migrating(
         .filter(|row| row.key.starts_with(prefix))
         .map(|row| (row.key, row.value))
         .collect())
+}
+
+/// Saves a `settings` value in the database at `url` as it is, before its migrations.
+pub async fn put_setting_without_migrating(
+    url: &str,
+    key: &str,
+    value: &str,
+) -> Result<(), StoreError> {
+    let db = crate::connect::raw(url).await?;
+    let row = settings::ActiveModel {
+        key: Set(key.to_owned()),
+        value: Set(value.to_owned()),
+    };
+    let saved = settings::Entity::insert(row)
+        .on_conflict(
+            OnConflict::column(settings::Column::Key)
+                .update_column(settings::Column::Value)
+                .to_owned(),
+        )
+        .exec(&db)
+        .await
+        .map(drop)
+        .store();
+    if let Err(e) = db.close().await {
+        tracing::warn!(error = %e, "couldn't close the settings connection");
+    }
+    saved
 }
 
 /// This server's id: read from `server_meta`, or made (UUID v4) on the first start and stored.
@@ -289,7 +316,7 @@ async fn prune_after_migration(db: &DatabaseConnection) {
 }
 
 /// The `job_leases` row that says the copy for an upgrade is complete: its `holder` is the version
-/// upgraded to. It is there from the copy until the migrations have run. `job_leases` is made
+/// upgraded to and how many migrations had run. It is there from the copy until the migrations have run. `job_leases` is made
 /// before any migration and is in no backup, so a restored database never claims a copy.
 const COPY_MARK: &str = "pre-migration-copy";
 
@@ -301,11 +328,11 @@ async fn copy_mark(db: &DatabaseConnection) -> Result<Option<String>, StoreError
         .map(|row| row.holder))
 }
 
-async fn set_copy_mark(db: &DatabaseConnection, version: &str) -> Result<(), StoreError> {
+async fn set_copy_mark(db: &DatabaseConnection, mark: &str) -> Result<(), StoreError> {
     clear_copy_mark(db).await?;
     job_leases::Entity::insert(job_leases::ActiveModel {
         name: Set(COPY_MARK.to_owned()),
-        holder: Set(version.to_owned()),
+        holder: Set(mark.to_owned()),
         expires_at: Set(utc(OffsetDateTime::now_utc())),
     })
     .exec(db)
@@ -365,10 +392,12 @@ pub async fn check_database(url: &str) -> Result<(), StoreError> {
 /// snapshot taken in a read transaction, which writers (in WAL mode) do not wait for. It is
 /// written beside its place and renamed into it, so a copy that a crash or a full disk cut short
 /// is never taken for one. A new database, an in-memory one, and a database with nothing pending
-/// are left alone. The copy an unfinished upgrade to this version made is kept: it is from before
-/// the first migration of that upgrade. Any other file of that name (an upgrade that finished,
-/// was rolled back and is run again) is renamed, not trusted. PostgreSQL and MySQL have no file
-/// to copy; the server writes a backup archive first when backups are set up.
+/// are left alone. The copy an unfinished upgrade to this version made is kept once that upgrade
+/// got a migration further: it is from before the first. With none applied since, the database is
+/// copied again, as the release before may have run and written to it in between; the older copy
+/// is kept beside it, once. Any other file of that name (an upgrade that finished, was rolled back
+/// and is run again) is renamed, not trusted. PostgreSQL and MySQL have no file to copy; the
+/// server writes a backup archive first when backups are set up.
 async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
     if db.get_database_backend() != DbBackend::Sqlite {
         return Ok(());
@@ -395,7 +424,13 @@ async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
     }
     let version = env!("CARGO_PKG_VERSION");
     let target = pre_migration_path(Path::new(&file));
-    if target.exists() && copy_mark(db).await?.as_deref() == Some(version) {
+    let applied = Migrator::migrations().len() - pending.len();
+    // How many migrations the database had when this version's unfinished upgrade copied it.
+    let copied_at = copy_mark(db).await?.and_then(|mark| {
+        let (by, count) = mark.split_once(' ')?;
+        (by == version).then(|| count.parse::<usize>().ok())?
+    });
+    if target.exists() && copied_at.is_some_and(|then| applied > then) {
         tracing::info!(copy = %target.display(), "keeping the earlier pre-migration copy");
         return Ok(());
     }
@@ -422,8 +457,16 @@ async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
         .open(&partial)
         .and_then(|copy| copy.sync_all())
         .map_err(|e| failed("write the copy", e))?;
-    if target.exists() {
-        let aside = free_name(folder, version);
+    let previous = folder.join(format!("pre-{version}-previous.sqlite3"));
+    let aside = match copied_at {
+        None => Some(free_name(folder, version)),
+        // Tried again with nothing applied: the first try's copy is kept, the later ones are
+        // replaced, so a restart loop doesn't fill the disk.
+        Some(_) => (!previous.exists()).then_some(previous),
+    };
+    if target.exists()
+        && let Some(aside) = aside
+    {
         std::fs::rename(&target, &aside).map_err(|e| failed("rename the older copy", e))?;
         tracing::warn!(copy = %aside.display(), "an older copy under this version's name was renamed");
     }
@@ -432,7 +475,7 @@ async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
     std::fs::File::open(folder)
         .and_then(|folder| folder.sync_all())
         .map_err(|e| failed("write the folder", e))?;
-    set_copy_mark(db, version).await?;
+    set_copy_mark(db, &format!("{version} {applied}")).await?;
     tracing::info!(copy = %target.display(), pending = pending.len(), "copied the database before migrating");
     Ok(())
 }
@@ -478,56 +521,78 @@ mod tests {
         assert_eq!(path, expected);
     }
 
-    /// A file database that says one migration is still to run.
-    async fn one_behind(path: &Path) -> DatabaseConnection {
+    /// A file database that says `missing` migrations are still to run, their records kept in
+    /// `forgotten`.
+    async fn behind(path: &Path, missing: usize) -> DatabaseConnection {
         let url = format!(
             "sqlite://{}?mode=rwc",
             path.to_string_lossy().replace('\\', "/")
         );
         let db = crate::connect::raw(&url).await.expect("opens");
         run(&db).await.expect("migrates");
-        // The last migration's record goes; `get_pending` sees it as still to run.
-        db.execute_unprepared(
-            "DELETE FROM seaql_migrations WHERE version = \
-             (SELECT MAX(version) FROM seaql_migrations)",
-        )
-        .await
-        .expect("forgets it");
+        // The last records go; `get_pending` sees them as still to run.
+        let last =
+            format!("SELECT version FROM seaql_migrations ORDER BY version DESC LIMIT {missing}");
+        for sql in [
+            format!(
+                "CREATE TABLE forgotten AS SELECT * FROM seaql_migrations \
+                 WHERE version IN ({last})"
+            ),
+            format!("DELETE FROM seaql_migrations WHERE version IN ({last})"),
+        ] {
+            db.execute_unprepared(&sql).await.expect("forgets");
+        }
         db
     }
 
     #[tokio::test]
-    async fn a_copy_is_kept_only_while_its_own_upgrade_is_unfinished() {
+    async fn a_copy_is_kept_once_its_upgrade_got_further_and_made_again_when_it_did_not() {
         let folder = tempfile::tempdir().expect("a folder");
         let database = folder.path().join("db.sqlite3");
-        let db = one_behind(&database).await;
+        let db = behind(&database, 2).await;
         let copy = pre_migration_path(&database);
-        std::fs::create_dir_all(copy.parent().expect("a folder")).expect("made");
+        let backups = copy.parent().expect("a folder").to_path_buf();
+        std::fs::create_dir_all(&backups).expect("made");
+        let previous = backups.join(format!(
+            "pre-{}-previous.sqlite3",
+            env!("CARGO_PKG_VERSION")
+        ));
+        let files = || std::fs::read_dir(&backups).expect("the folder").count();
         // What a crash in the middle of a copy left.
         std::fs::write(&copy, b"half a copy").expect("written");
 
         pre_migration_copy(&db).await.expect("copies");
-        let made = std::fs::read(&copy).expect("the copy");
-        assert!(made.starts_with(b"SQLite format 3"));
-        assert_eq!(
-            copy_mark(&db).await.expect("read").as_deref(),
-            Some(env!("CARGO_PKG_VERSION"))
-        );
-        // The upgrade failed and is tried again: the copy from before it stays as it is.
-        db.execute_unprepared("CREATE TABLE half_done (id INTEGER)")
+        let first = std::fs::read(&copy).expect("the copy");
+        assert!(first.starts_with(b"SQLite format 3"));
+        assert_eq!(files(), 2);
+
+        // Nothing was applied since, and the release before may have written: a new copy, with
+        // the first one kept, however often it is tried.
+        db.execute_unprepared("CREATE TABLE written_since (id INTEGER)")
             .await
-            .expect("half a migration");
+            .expect("a write");
+        pre_migration_copy(&db).await.expect("copies again");
+        assert_ne!(std::fs::read(&copy).expect("the copy"), first);
+        assert_eq!(std::fs::read(&previous).expect("the first"), first);
+        pre_migration_copy(&db).await.expect("and again");
+        assert_eq!(std::fs::read(&previous).expect("the first"), first);
+        assert_eq!(files(), 3);
+
+        // It got one migration further and failed: the copy from before it stays as it is.
+        let made = std::fs::read(&copy).expect("the copy");
+        db.execute_unprepared(
+            "INSERT INTO seaql_migrations SELECT * FROM forgotten ORDER BY version LIMIT 1",
+        )
+        .await
+        .expect("one applied");
         pre_migration_copy(&db).await.expect("keeps");
         assert_eq!(std::fs::read(&copy).expect("the copy"), made);
+
         // It finished, was rolled back, and runs again: a new copy, and the old one stays too.
         clear_copy_mark(&db).await.expect("finished");
         pre_migration_copy(&db).await.expect("copies again");
         assert_ne!(std::fs::read(&copy).expect("the copy"), made);
-        let copies = std::fs::read_dir(copy.parent().expect("a folder"))
-            .expect("the folder")
-            .count();
-        // The half copy, the one from before the first run, and the new one.
-        assert_eq!(copies, 3);
+        assert_eq!(files(), 4);
     }
 
     fn touch_old(path: &Path, days: u64) {

@@ -14,6 +14,7 @@
 //! that don't start like a `KMA1` file. Files are named by id in these URLs; the server keeps no
 //! file names, because the app seals them inside the item.
 
+use crate::dto::rfc3339;
 use crate::extract::{Authed, Body, DPOP_NONCE};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
@@ -32,12 +33,12 @@ use futures_util::StreamExt;
 use kemlock_app::emergency::EmergencyRepo;
 use kemlock_app::files::{
     AttachmentRepo, BlobRead, BlobStore, BodyError, BodySource, DeleteFile, Download, FileError,
-    FilesConfig, FinishUpload, StartUpload, UploadBytes,
+    FilesConfig, FinishUpload, StartUpload, UploadBytes, space_files,
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::quota::QuotaRefusal;
 use kemlock_app::spaces::SpaceRepo;
-use kemlock_domain::{Attachment, AttachmentId, ItemId};
+use kemlock_domain::{Attachment, AttachmentId, ItemId, SpaceId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -92,6 +93,26 @@ impl FileDto {
             status: a.status.as_str().to_owned(),
         }
     }
+}
+
+/// One file of a space, for its admins.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceFileDto {
+    pub file_id: Uuid,
+    pub item_id: Uuid,
+    pub size: u64,
+    /// `pending` or `ready`.
+    pub status: String,
+    /// When the upload started (RFC 3339).
+    pub created_at: Option<String>,
+}
+
+/// `GET /spaces/{id}/files`: every file the space holds, oldest first.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceFilesDto {
+    pub files: Vec<SpaceFileDto>,
 }
 
 /// A pre-signed download URL.
@@ -524,6 +545,34 @@ where
         Ok(file_response(downloaded.read))
     }
 
+    /// `GET /kem/v1/spaces/{id}/files`: the space's files with their sizes, for its owner and
+    /// admins, who can remove one that no item names.
+    pub(crate) async fn handle_space_files(
+        State(files): State<Self>,
+        FileAuthed(authed): FileAuthed,
+        Path(space): Path<String>,
+    ) -> Result<Json<SpaceFilesDto>, Problem> {
+        let space = SpaceId(
+            Uuid::parse_str(&space)
+                .map_err(|_| Problem::bad_request("the space id isn't a UUID"))?,
+        );
+        let found = space_files(&files.0.spaces, &files.0.attachments, &authed.actor, space)
+            .await
+            .map_err(|e| files.problem(e))?;
+        Ok(Json(SpaceFilesDto {
+            files: found
+                .iter()
+                .map(|a| SpaceFileDto {
+                    file_id: a.id.0,
+                    item_id: a.item.0,
+                    size: a.size,
+                    status: a.status.as_str().to_owned(),
+                    created_at: rfc3339(a.created_at),
+                })
+                .collect(),
+        }))
+    }
+
     /// `DELETE /kem/v1/items/{id}/files/{fileId}`: removes the file's bytes and row. The client
     /// also writes the item without the file's id.
     pub(crate) async fn handle_delete(
@@ -612,6 +661,10 @@ where
         .route(
             "/kem/v1/items/{id}/files/{file}/finish",
             post(FilesApi::<S, P, K, B, A, R>::handle_finish),
+        )
+        .route(
+            "/kem/v1/spaces/{id}/files",
+            get(FilesApi::<S, P, K, B, A, R>::handle_space_files),
         )
         .route(
             "/kem/v1/emergency/grants/{id}/files/{file}",
@@ -713,10 +766,37 @@ fn doc_delete() {}
 /// The file routes' part of the OpenAPI document. The API's own document
 /// (`crate::openapi::ApiDoc`) doesn't list them, because the file routes need ports it doesn't
 /// have; a server that serves them can `merge` this into it.
+#[utoipa::path(
+    get, path = "/kem/v1/spaces/{id}/files", tag = "files",
+    security(("dpop" = [])),
+    params(("id" = String, Path, description = "The space's id")),
+    responses(
+        (status = 200, description = "The space's files, oldest first", body = SpaceFilesDto),
+        (status = 403, description = "A member who is neither owner nor admin", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "Not a space the caller is in", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_space_files() {}
+
 #[derive(Debug, OpenApi)]
 #[openapi(
-    paths(doc_start, doc_upload, doc_finish, doc_download, doc_delete),
-    components(schemas(StartFileRequest, StartFileResponse, FileDto, DownloadLinkDto))
+    paths(
+        doc_start,
+        doc_upload,
+        doc_finish,
+        doc_download,
+        doc_delete,
+        doc_space_files
+    ),
+    components(schemas(
+        StartFileRequest,
+        StartFileResponse,
+        FileDto,
+        DownloadLinkDto,
+        SpaceFileDto,
+        SpaceFilesDto
+    ))
 )]
 pub struct FilesDoc;
 
@@ -806,6 +886,7 @@ mod tests {
             ("/kem/v1/items/{id}/files/{file}", "get"),
             ("/kem/v1/items/{id}/files/{file}", "delete"),
             ("/kem/v1/items/{id}/files/{file}/finish", "post"),
+            ("/kem/v1/spaces/{id}/files", "get"),
         ] {
             assert!(
                 json["paths"][path][method].is_object(),

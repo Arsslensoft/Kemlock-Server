@@ -747,10 +747,12 @@ phrase = the five words, lower case, joined by single spaces
   The new device therefore needs the account's bundle and sealed private keys, and opens its vault
   only if the public halves of the `kx1` and `sig1` private keys it opens are exactly the bundle's,
   for the account and key version it signed in with. It then shows the bundle's fingerprint
-  ("Public-key bundle and fingerprint") and treats the vault as open only after the person has typed
-  the last group of five digits as the approving device shows it (so "same" is not pressed blindly)
-  and confirmed. A mismatch, or no answer, locks the vault and ends the session. A server that
-  forged the bundle too is caught only by this comparison.
+  ("Public-key bundle and fingerprint") with two of its twelve groups hidden, picked at random after
+  the bundle arrived, and treats the vault as open only after the person has typed those two groups
+  as the approving device shows them (so "same" is not pressed blindly) and confirmed. Picking them
+  afterwards means a forged bundle cannot have been made to agree in the groups asked. A mismatch,
+  or no answer, locks the vault and ends the session. A server that forged the bundle too is caught
+  only by this comparison.
 - **What the approving device shows.** Every client that can approve (the Kemlock app, the browser
   extension, the web vault) shows the fingerprint of its own account's bundle, worked out from its own
   unlocked keys and never taken from the server, on a screen of its own that is reachable at any

@@ -12,12 +12,16 @@ import { getDeviceId } from '@/lib/device';
 import { createPoliciesApi } from '@/api/policies';
 import { hasUnsavedItemForm } from '@/features/vault/forms/unsaved';
 import { sessionEndedTarget } from '@/app/sessionEnded';
+import { takeInviteToken } from '@/features/invite/token';
 import { api, onSessionEndedPage, queryClient, session } from '@/app/services';
 import { claimTabKey, keepTabKeyAlive, purgeClosedTabKeys } from '@/app/tabKey';
 import { vaultCrypto } from '@/crypto-port';
 import { I18nProvider } from '@/i18n';
 import { installImportWorker } from '@/import/install';
 import './styles/index.css';
+
+// Before anything can read the address: an invitation link's token leaves it (features/invite).
+takeInviteToken();
 
 // First of all: a closed tab's reload key must not outlive it, so every load of the origin deletes
 // the keys of tabs that have gone quiet before anything can use one (see src/app/tabKey.ts).

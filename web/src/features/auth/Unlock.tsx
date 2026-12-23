@@ -82,15 +82,22 @@ export default function Unlock() {
   const [useKit, setUseKit] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeSignInError>>();
-  const [noPassword, setNoPassword] = useState<NoPassword>();
+  // What the tab already knows, so the form of a password that does not exist is never shown first.
+  const [noPassword, setNoPassword] = useState<NoPassword | undefined>(() =>
+    session.passwordless.get() ? { email, provider: undefined } : undefined,
+  );
 
-  // The kept tokens still read the profile. If that fails, the password form stands, as before.
+  // The kept tokens still read the profile. If that fails, what the tab knows stands.
   useEffect(() => {
     let live = true;
     void (async () => {
-      const profile = await profiles.get();
-      if (profile?.hasPassword !== false) return;
-      const address = profile.email || email;
+      const profile = await profiles.get().catch(() => undefined);
+      if (profile) session.passwordless.set(profile.hasPassword === false);
+      if (!(profile ? profile.hasPassword === false : session.passwordless.get())) {
+        if (live) setNoPassword(undefined);
+        return;
+      }
+      const address = profile?.email || email;
       const info = await api.methodsInfo(address).catch(() => undefined);
       if (live) setNoPassword({ email: address, provider: info?.sso?.providerName });
     })().catch(() => undefined);

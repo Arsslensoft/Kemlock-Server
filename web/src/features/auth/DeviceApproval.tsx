@@ -7,7 +7,6 @@ import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { thisDevice } from '@/lib/device';
 import { TextInput } from '@/features/account/controls';
-import { lastGroup } from '@/ui/TypeLastGroup';
 import { AuthPage } from '@/ui/AuthPage';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
@@ -24,13 +23,21 @@ const route = getRouteApi('/sign-in/device');
 
 type Ended = Exclude<ApprovalOutcome, { status: 'signed-in' }>;
 
-export { lastGroup };
+/** Two of the groups, numbered from 0 and ascending, picked at random. */
+function pickGroups(count: number): number[] {
+  const [a = 0, b = 0] = globalThis.crypto.getRandomValues(new Uint32Array(2));
+  const first = a % count;
+  const second = (first + 1 + (b % (count - 1))) % count;
+  return [first, second].sort((x, y) => x - y);
+}
 
 /**
- * The answer to the comparison. "Same" is a deliberate act: it opens only when the person has
- * typed the last group of digits as the approving device shows it, so it is not pressed blindly.
+ * The comparison. Two of the fingerprint's groups are hidden here and typed as the approving device
+ * shows them, so "the same" can't be pressed without looking. They are picked at random once the
+ * keys have arrived (this is mounted then), so keys made up beforehand can't have been made to
+ * agree in the groups asked.
  */
-function FingerprintAnswer({
+function FingerprintCompare({
   fingerprint,
   onCompare,
 }: {
@@ -38,17 +45,44 @@ function FingerprintAnswer({
   onCompare?: ((matches: boolean) => void) | undefined;
 }) {
   const t = useT();
-  const [typed, setTyped] = useState('');
-  const typedRight = typed.replace(/\s+/g, '') === lastGroup(fingerprint);
+  const groups = fingerprint.trim().split(/\s+/);
+  const [asked] = useState(() => pickGroups(groups.length));
+  const [typed, setTyped] = useState<Record<number, string>>({});
+  const answers = asked.map((group) => ({ want: groups[group] ?? '', got: (typed[group] ?? '').replace(/\s+/g, '') }));
+  const right = answers.every(({ want, got }) => got === want);
+  const filled = answers.every(({ want, got }) => got.length >= want.length);
+  const [first = 0, second = 0] = asked;
   return (
     <>
-      <TextInput
-        label={t('deviceApproval.fingerprint.type')}
-        value={typed}
-        onChange={setTyped}
-        mono
-      />
-      <Button variant="primary" size="large" block isDisabled={!typedRight} onPress={() => onCompare?.(true)}>
+      <div className="stack">
+        <p className="lbl" id="approval-fingerprint-label">
+          {t('deviceApproval.fingerprint')}
+        </p>
+        <p
+          className="mono phrase"
+          aria-labelledby="approval-fingerprint-label"
+          style={{ fontSize: '1.25rem', letterSpacing: '0.02em' }}
+        >
+          {groups.map((group, i) => (asked.includes(i) ? '\u2022'.repeat(group.length) : group)).join(' ')}
+        </p>
+        <p className="hint">{t('deviceApproval.fingerprint.hint')}</p>
+        <p>{t('deviceApproval.fingerprint.typeGroups', { first: first + 1, second: second + 1 })}</p>
+      </div>
+      {asked.map((group) => (
+        <TextInput
+          key={group}
+          label={t('deviceApproval.fingerprint.group', { n: group + 1 })}
+          value={typed[group] ?? ''}
+          onChange={(value) => setTyped((held) => ({ ...held, [group]: value }))}
+          mono
+        />
+      ))}
+      {filled && !right ? (
+        <Notice tone="warn" live>
+          {t('deviceApproval.fingerprint.groupsWrong')}
+        </Notice>
+      ) : null}
+      <Button variant="primary" size="large" block isDisabled={!right} onPress={() => onCompare?.(true)}>
         {t('deviceApproval.fingerprint.match')}
       </Button>
       <Button block onPress={() => onCompare?.(false)}>
@@ -139,22 +173,7 @@ export function DeviceApprovalView({
           </Button>
         </>
       ) : progress.step === 'compare' ? (
-        <>
-          <div className="stack">
-            <p className="lbl" id="approval-fingerprint-label">
-              {t('deviceApproval.fingerprint')}
-            </p>
-            <p
-              className="mono phrase"
-              aria-labelledby="approval-fingerprint-label"
-              style={{ fontSize: '1.25rem', letterSpacing: '0.02em' }}
-            >
-              {progress.fingerprint}
-            </p>
-            <p className="hint">{t('deviceApproval.fingerprint.hint')}</p>
-          </div>
-          <FingerprintAnswer fingerprint={progress.fingerprint} onCompare={onCompare} />
-        </>
+        <FingerprintCompare key={progress.fingerprint} fingerprint={progress.fingerprint} onCompare={onCompare} />
       ) : (
         <p role="status">
           {t(progress.step === 'requesting' ? 'deviceApproval.requesting' : 'deviceApproval.signingIn')}

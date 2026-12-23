@@ -73,6 +73,12 @@ describe('FederationView', () => {
     expect(screen.queryByText('Upgrade needed')).toBeNull();
   });
 
+  it('says how many of a peer’s items could not be checked, and nothing when all could', () => {
+    view({ ...OVERVIEW, peers: [peer({ unverified: 3 })] });
+    expect(screen.getByText('Items left out')).toBeInTheDocument();
+    expect(screen.getByText(/could not be checked, and are not here: 3\./)).toBeInTheDocument();
+  });
+
   it('says when a peer sends its logs and this server does not pull them', () => {
     view({ ...OVERVIEW, peers: [peer({ theySendLogs: true, pullLogs: false })] });
     expect(screen.getByText('It sends, but Pull is off here')).toBeInTheDocument();
@@ -110,6 +116,40 @@ describe('FederationView', () => {
     view({ ...OVERVIEW, vaults: [asked] });
     expect(screen.getByRole('button', { name: 'Promote to home: this server for Family' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Accept request to federate Family' })).toBeInTheDocument();
+  });
+
+  it('names the servers an offer for a vault held here adds and removes, before it is accepted', () => {
+    const added = 'e'.repeat(32);
+    const held = OVERVIEW.vaults[0]!;
+    const asked = {
+      ...held,
+      replicas: [OVERVIEW.self.serverId, 'd'.repeat(32)],
+      request: { by: 'Home server', at: NOW - 60, terms: { home: held.homeId, epoch: 1, replicas: [OVERVIEW.self.serverId, added] } },
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByText('Asks to change its servers')).toBeInTheDocument();
+    expect(screen.getByText('Adds: eeeeeeee (eeeeeeee)')).toBeInTheDocument();
+    expect(screen.getByText('Removes: dddddddd (dddddddd)')).toBeInTheDocument();
+  });
+
+  it('says why both buttons are there when a promotion and an offer wait on one vault', () => {
+    const asked = {
+      ...OVERVIEW.vaults[0]!,
+      heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: 2, at: NOW - 60 }],
+      request: { by: 'Home server', at: NOW - 60 },
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByText('Asks to be federated')).toBeInTheDocument();
+    expect(screen.getByText(/^Home server ·/)).toBeInTheDocument();
+  });
+
+  it('says a vault has two homes, and offers nothing to accept for that', () => {
+    const held = OVERVIEW.vaults[0]!;
+    const split = { ...held, heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: held.epoch, at: NOW - 60 }] } as FedVault;
+    view({ ...OVERVIEW, vaults: [split] });
+    expect(screen.getByText('Two homes')).toBeInTheDocument();
+    expect(screen.getByText(/^ffffffff is also the home of this vault\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /as the home of|Hand over|Refuse the promotion/ })).not.toBeInTheDocument();
   });
 
   it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {

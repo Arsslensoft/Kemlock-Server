@@ -14,7 +14,10 @@ use kemlock_app::ports::StoreError;
 use kemlock_domain::ServerId;
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    TransactionTrait,
+};
 use uuid::Uuid;
 
 /// The `settings` key of the mark.
@@ -23,16 +26,22 @@ const MARK_KEY: &str = "sync.restore_mark";
 const SEQUENCE_GAP: i64 = 1 << 32;
 
 async fn mark(db: &DatabaseConnection) -> Result<(), StoreError> {
+    let txn = db.begin().await.store()?;
+    mark_in(&txn).await?;
+    txn.commit().await.store()
+}
+
+/// The two changes of a restore mark, inside the caller's transaction.
+pub(crate) async fn mark_in(txn: &DatabaseTransaction) -> Result<(), StoreError> {
     // Only here: with `ExprTrait` in scope, `Column::eq` would be ambiguous.
     let ahead = {
         use sea_orm::sea_query::ExprTrait;
         Expr::col(server_meta::Column::NextSeq).add(SEQUENCE_GAP)
     };
-    let txn = db.begin().await.store()?;
     server_meta::Entity::update_many()
         .col_expr(server_meta::Column::NextSeq, ahead)
         .filter(server_meta::Column::Id.eq(server_meta::ROW_ID))
-        .exec(&txn)
+        .exec(txn)
         .await
         .store()?;
     let stored = settings::Entity::insert(settings::ActiveModel {
@@ -44,13 +53,12 @@ async fn mark(db: &DatabaseConnection) -> Result<(), StoreError> {
             .update_column(settings::Column::Value)
             .to_owned(),
     )
-    .exec(&txn)
+    .exec(txn)
     .await;
     match stored {
-        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
-        Err(err) => return Err(map_db(err)),
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+        Err(err) => Err(map_db(err)),
     }
-    txn.commit().await.store()
 }
 
 /// The mark of the last restore of this database, or `None` when it never was restored.

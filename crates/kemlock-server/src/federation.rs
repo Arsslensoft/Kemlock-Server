@@ -32,7 +32,6 @@ use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
 use kemlock_domain::{ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
-use kemlock_federation::extra::AccountStanding;
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
 use kemlock_federation::net::Http;
@@ -170,6 +169,10 @@ async fn share(
     let (mut identity, mut suites) = (None, None);
     loop {
         every.tick().await;
+        // Not while an admin's change of the keys is under way: the next tick finds it.
+        let Ok(turn) = replica.try_identity_turn() else {
+            continue;
+        };
         let mut taken = false;
         for (name, last) in [(FILE_NAME, &mut identity), (SUITES_FILE_NAME, &mut suites)] {
             match shared_keys::settle(replica.store(), &folder, name, last).await {
@@ -177,6 +180,7 @@ async fn share(
                 Err(error) => tracing::warn!(%error, "couldn't share the federation identity"),
             }
         }
+        drop(turn);
         if !taken {
             continue;
         }
@@ -487,11 +491,7 @@ impl FederationView for View {
     }
 
     fn became_home(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
-        Box::pin(async move {
-            let store = self.replica.store();
-            Ok(MemberStore::is_replica_account(store, user).await?
-                && MemberStore::account_standing(store, user).await? == AccountStanding::Local)
-        })
+        Box::pin(async move { MemberStore::became_home(self.replica.store(), user).await })
     }
 
     fn peer_health(&self, server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {

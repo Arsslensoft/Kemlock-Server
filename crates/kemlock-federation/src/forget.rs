@@ -151,6 +151,8 @@ impl<S: FedStore> Replica<S> {
             }
         }
         self.store.forget_peer_events(peer).await?;
+        // What it wrote in the vaults that stay is still to be checked by servers added later.
+        self.keep_former_key(peer).await?;
         // The peer unpaired us: it is not a peer any more.
         self.store.remove_peer(peer).await?;
         tracing::info!(%peer, vaults = gone.vaults, items = gone.items, "an unpaired peer's data was deleted");

@@ -134,6 +134,8 @@ pub struct Counts {
     /// signature, an unsigned change for a signed-only owner, a rollback) will be refused again, so
     /// a pull that left only those has nothing to compare.
     pub retry: usize,
+    /// Of the refused, the ones no key this server holds verifies: the admin is told of them.
+    pub unverified: usize,
 }
 
 impl Counts {
@@ -143,6 +145,7 @@ impl Counts {
         self.duplicates += other.duplicates;
         self.refused += other.refused;
         self.retry += other.retry;
+        self.unverified += other.unverified;
     }
 }
 
@@ -683,6 +686,23 @@ impl<S: FedStore> Replica<S> {
                 if !current.holds(peer) {
                     return Err(FedError::Refused("the peer is not in the vault's set"));
                 }
+                // Kept for the admin of this server too, and answered as any passed epoch is, which
+                // older and newer servers read alike.
+                if home::rivals(&current, &promotion) {
+                    let mut held = current.held_demotion.clone();
+                    held.retain(|r| {
+                        home::peek_promotion(r).is_ok_and(|p| p.new_home != promotion.new_home)
+                    });
+                    held.push(record.clone());
+                    if held != current.held_demotion {
+                        let held = VaultFederation {
+                            held_demotion: held,
+                            ..current.clone()
+                        };
+                        self.write_over(&current, &held).await?;
+                    }
+                    return Err(FedError::Refused(home::ALREADY_PASSED));
+                }
                 let mut next = home::apply_promotion(&current, &promotion)?;
                 // A promotion that takes the home away from this server waits for this server's
                 // admin. Applied at once, any replica (or anyone holding its key) could make
@@ -708,7 +728,8 @@ impl<S: FedStore> Replica<S> {
                     held.retain(|r| {
                         home::peek_promotion(r).is_ok_and(|p| {
                             p.new_home != promotion.new_home
-                                && home::apply_promotion(&current, &p).is_ok()
+                                && (home::apply_promotion(&current, &p).is_ok()
+                                    || home::rivals(&current, &p))
                         })
                     });
                     held.push(record.clone());
@@ -928,6 +949,7 @@ impl<S: FedStore> Replica<S> {
                 Ok(record) => record,
                 Err(retry) => {
                     counts.refused += 1;
+                    counts.unverified += 1;
                     counts.retry += usize::from(retry);
                     continue;
                 }
@@ -1247,13 +1269,18 @@ impl<S: FedStore> Replica<S> {
                     }
                 };
                 // A record an applied one of the same entity has replaced was held, and dropped, or
-                // is about to be: it is not stored again.
+                // is about to be: it is not stored again. An old epoch's record from the server
+                // that made it is another matter: it is past what this server had from it, so it
+                // was written without this server, and is kept for the admins. A new home says
+                // the whole state again, which would otherwise hide every such change.
+                let missed = verdict == Verdict::Quarantine && record.signer == peer;
                 let entity =
                     publish::entity_key(&record.payload).map(|key| (record.kind.clone(), key));
-                if entity
-                    .as_ref()
-                    .and_then(|key| plan.heads.get(key))
-                    .is_some_and(|head| *head > record.index)
+                if !missed
+                    && entity
+                        .as_ref()
+                        .and_then(|key| plan.heads.get(key))
+                        .is_some_and(|head| *head > record.index)
                 {
                     continue;
                 }
@@ -2044,6 +2071,79 @@ mod tests {
         let held = t.b.store.quarantined(t.vault).await.expect("quarantined");
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].record.index, home::home_index(1, 2));
+    }
+
+    #[tokio::test]
+    async fn a_stale_change_is_kept_though_the_new_home_has_said_that_entity_again() {
+        use crate::cbor::Value;
+        let t = two().await;
+        let of_entity = |index: u64, epoch: u64, signer: &Replica<MemoryStore>, value: u64| {
+            let record = HomeRecord {
+                vault: t.vault,
+                index,
+                epoch,
+                kind: "member-added".to_owned(),
+                payload: Value::map(vec![(1, Value::bytes(&[7; 16])), (2, Value::Uint(value))])
+                    .encode(),
+                signer: signer.server_id(),
+            };
+            StoredHomeRecord {
+                signed: record
+                    .sign(&signer.identity().signing)
+                    .expect("sign")
+                    .encode(),
+                record,
+                status: HomeStatus::Applied,
+            }
+        };
+        t.a.store
+            .put_home_record(&of_entity(home::home_index(1, 1), 1, &t.a, 1))
+            .await
+            .expect("put");
+        t.b.pull_home_records(
+            &mut Direct {
+                remote: &t.a,
+                caller: t.b.server_id(),
+            },
+            t.a.server_id(),
+            t.vault,
+        )
+        .await
+        .expect("sync");
+        let promotion = t.b.promote(t.vault, NOW).await.expect("promote");
+        t.b.announce(
+            &mut Direct {
+                remote: &t.a,
+                caller: t.b.server_id(),
+            },
+            promotion,
+        )
+        .await
+        .expect_err("held, not applied");
+        t.a.accept_demotion(t.vault)
+            .await
+            .expect("A's admin accepts");
+        // B, the home now, says the entity again; A had changed it while it was cut off.
+        t.b.store
+            .put_home_record(&of_entity(home::home_index(2, 1), 2, &t.b, 1))
+            .await
+            .expect("put");
+        t.a.store
+            .put_home_record(&of_entity(home::home_index(1, 2), 1, &t.a, 2))
+            .await
+            .expect("put");
+        let sync =
+            t.b.pull_home_records(
+                &mut Direct {
+                    remote: &t.a,
+                    caller: t.b.server_id(),
+                },
+                t.a.server_id(),
+                t.vault,
+            )
+            .await
+            .expect("sync");
+        assert_eq!((sync.applied, sync.quarantined), (0, 1));
     }
 
     #[tokio::test]
@@ -2885,6 +2985,56 @@ mod tests {
             .expect("accepted");
         assert_eq!((next.home, next.epoch), (ic.server, 2));
         assert!(next.held_demotion.is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_homes_at_one_epoch_are_kept_for_the_admin_of_each() {
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        b.pin_peer(&ic.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        let settings = VaultFederation::federated(vault, ia.server, vec![ib.server, ic.server]);
+        for replica in [&b, &c] {
+            replica.store.put_vault(&settings).await.expect("put");
+        }
+        // Each admin promotes before the two servers have seen each other.
+        let by_b = b.promote(vault, NOW).await.expect("promote");
+        let by_c = c.promote(vault, NOW).await.expect("promote");
+        let mut to_c = Direct {
+            remote: &c,
+            caller: ib.server,
+        };
+        let mut to_b = Direct {
+            remote: &b,
+            caller: ic.server,
+        };
+        // Said once, as for any peer that is at this epoch: the other side keeps it.
+        assert!(
+            b.announce_up_to(&mut to_c, vault, &by_b)
+                .await
+                .expect("said")
+        );
+        assert!(
+            c.announce_up_to(&mut to_b, vault, &by_c)
+                .await
+                .expect("said")
+        );
+        let at_b = b.store.get_vault(vault).await.expect("get").expect("vault");
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert_eq!((at_b.home, at_b.epoch), (ib.server, 2));
+        assert_eq!((at_c.home, at_c.epoch), (ic.server, 2));
+        assert_eq!(at_b.held_demotion, vec![by_c]);
+        assert_eq!(at_c.held_demotion, vec![by_b]);
+        assert!(c.accept_demotion(vault).await.is_err());
+
+        // Unpairing the other home is one way out, and it takes its claim along.
+        c.store.remove_peer(ib.server).await.expect("unpaired");
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert!(at_c.held_demotion.is_empty());
     }
 
     #[tokio::test]

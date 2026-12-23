@@ -129,12 +129,24 @@ async fn respond(path: &str, headers: &HeaderMap) -> Response {
     if last.contains('.') || name.starts_with("assets/") {
         return text(StatusCode::NOT_FOUND, "not found");
     }
-    file("index.html", headers).await.unwrap_or_else(|| {
+    let mut response = file("index.html", headers).await.unwrap_or_else(|| {
         text(
             StatusCode::NOT_FOUND,
             "the web vault is not built into this server",
         )
-    })
+    });
+    if carries_token(name) {
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.remove(header::ETAG);
+    }
+    response
+}
+
+/// The pages a mailed link opens with a one-time token in the query (`/invite`, `/confirm-email`).
+/// They are not stored: a cache keys what it keeps by the whole address, token and all.
+fn carries_token(name: &str) -> bool {
+    matches!(name.trim_end_matches('/'), "invite" | "confirm-email")
 }
 
 fn text(status: StatusCode, message: &'static str) -> Response {
@@ -519,6 +531,44 @@ mod tests {
     async fn a_file_name_that_climbs_out_is_no_file() {
         assert!(file("../Cargo.toml", &HeaderMap::new()).await.is_none());
         assert!(file("assets\\app.js", &HeaderMap::new()).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_page_of_a_mailed_link_is_the_web_vault_and_is_not_stored() {
+        for path in [
+            "/invite?token=abc",
+            "/invite/?token=abc",
+            "/confirm-email?token=abc",
+        ] {
+            let response = router()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .body(Body::empty())
+                        .expect("a valid request"),
+                )
+                .await
+                .expect("infallible");
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "text/html; charset=utf-8",
+                "{path}"
+            );
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "no-store",
+                "{path}"
+            );
+            assert!(!response.headers().contains_key(header::ETAG), "{path}");
+            assert_eq!(
+                response.headers()[header::REFERRER_POLICY],
+                "no-referrer",
+                "{path}"
+            );
+        }
+        assert!(!carries_token("vault"));
+        assert!(!carries_token("invite/other"));
     }
 
     #[tokio::test]

@@ -307,7 +307,7 @@ async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), 
         let queued = blob_deletions::Entity::insert_many(rows)
             .on_conflict(
                 OnConflict::column(blob_deletions::Column::BlobId)
-                    .do_nothing()
+                    .do_nothing_on([blob_deletions::Column::BlobId])
                     .to_owned(),
             )
             .exec(txn)
@@ -336,7 +336,10 @@ async fn mark_erased(
             erased_owners::Column::OwnerType,
             erased_owners::Column::OwnerId,
         ])
-        .do_nothing()
+        .do_nothing_on([
+            erased_owners::Column::OwnerType,
+            erased_owners::Column::OwnerId,
+        ])
         .to_owned(),
     )
     .exec(txn)
@@ -452,7 +455,11 @@ pub(super) async fn delete_owner_data(
                     federation_erasures::Column::OwnerType,
                     federation_erasures::Column::OwnerId,
                 ])
-                .do_nothing()
+                .do_nothing_on([
+                    federation_erasures::Column::Peer,
+                    federation_erasures::Column::OwnerType,
+                    federation_erasures::Column::OwnerId,
+                ])
                 .to_owned(),
             )
             .exec(txn)

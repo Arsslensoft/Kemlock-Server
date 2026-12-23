@@ -157,7 +157,9 @@ impl<S: FedStore> Replica<S> {
     }
 
     /// Before a paired server is forgotten: keeps its key for the vaults it served, so what it
-    /// wrote there can still be checked and vouched for. A revoked or contested one leaves none.
+    /// wrote there can still be checked and vouched for. A revoked or contested one leaves none:
+    /// its key may sign anything, and an attestation has no way to say "only what was written
+    /// before". A server added later leaves its items out and tells its admin how many.
     pub(crate) async fn keep_former_key(&self, server: ServerId) -> Result<()> {
         let Some(held) = self.store.get_peer(server).await? else {
             return Ok(());
@@ -496,6 +498,7 @@ mod tests {
             ),
             (0, 1, 1)
         );
+        assert_eq!(first.counts.unverified, 1);
         assert!(t.c.store.get(item).is_none());
 
         // It learns A's key from B, which vouches for it, and then it can.
@@ -609,8 +612,18 @@ mod tests {
         t.b.pull(&mut from_a, t.a.server_id(), t.vault)
             .await
             .expect("pull");
-        // A leaves the set and is unpaired at B, which keeps its key for the vault.
-        t.b.keep_former_key(t.a.server_id()).await.expect("kept");
+        // A unpairs B: B keeps A's key for the vault as it forgets the peer.
+        let notice = crate::forget::ForgetNotice {
+            from: t.a.server_id(),
+            to: t.b.server_id(),
+            issued_at: NOW,
+        }
+        .sign(&t.a.identity().signing)
+        .expect("signed")
+        .encode();
+        t.b.receive_forget(t.a.server_id(), &notice, NOW)
+            .await
+            .expect("forgotten");
         for server in [&t.b, &t.c] {
             let mut vault = server
                 .store
@@ -621,10 +634,7 @@ mod tests {
             vault.replicas.retain(|r| *r != t.a.server_id());
             server.store.put_vault(&vault).await.expect("written");
         }
-        t.b.store
-            .remove_peer(t.a.server_id())
-            .await
-            .expect("unpaired");
+        assert_eq!(t.b.store.get_peer(t.a.server_id()).await, Ok(None));
 
         let mut from_b = Direct {
             remote: &t.b,

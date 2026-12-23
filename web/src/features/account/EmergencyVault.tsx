@@ -14,8 +14,8 @@ import type { AttachedFile } from '@/features/vault/details/files';
 import { Card, Row, SecretRow } from '@/features/vault/details/rows';
 import { readCustomFields } from '@/features/vault/customFields';
 import { kindLabel } from '@/features/vault/kinds';
-import { itemNote } from '@/features/vault/members';
-import { type VaultItem, itemName, loginOf, noteOf } from '@/features/vault/vault';
+import { itemNote, tagsOf } from '@/features/vault/members';
+import { type VaultItem, isTrashed, itemName, loginOf, noteOf } from '@/features/vault/vault';
 import { readWebsites } from '@/features/vault/websites';
 import { type EmergencyVaultCrypto, type GrantorVault, type ReleasedGrant, readGrantorVault } from './emergencyVault';
 
@@ -33,8 +33,14 @@ function EmergencyItem({ item, download }: { item: VaultItem; download: (file: A
   const customRows = custom.length > 0 ? <CustomFieldRows fields={custom} /> : null;
   const notes = item.kind === 'note' ? noteOf(item) : itemNote(item.kind, item.data);
   const websites = login ? readWebsites(item.data).map((rule) => rule.uri).filter((uri) => uri !== '') : [];
+  const tags = tagsOf(item.data);
   return (
     <>
+      {isTrashed(item) ? (
+        <Notice tone="warn">
+          <p>{t('emergency.view.trashedItem')}</p>
+        </Notice>
+      ) : null}
       {login ? (
         <Card id="h-em-signin" title={t('item.signIn')} custom={false}>
           {login.username ? (
@@ -69,6 +75,13 @@ function EmergencyItem({ item, download }: { item: VaultItem; download: (file: A
         <Card id="h-em-notes" title={t('item.notes')} custom={false}>
           <div className="row">
             <p className="grow pre-wrap">{notes}</p>
+          </div>
+        </Card>
+      ) : null}
+      {tags.length > 0 ? (
+        <Card id="h-em-tags" title={t('item.tags')} custom={false}>
+          <div className="row">
+            <p className="grow wrap">{tags.join(', ')}</p>
           </div>
         </Card>
       ) : null}
@@ -134,14 +147,16 @@ export function EmergencyVault({ grant, api, crypto, onClose }: EmergencyVaultPr
           {vault.items.length === 0 ? (
             <p className="empty">{t('emergency.view.empty')}</p>
           ) : (
+            // What they threw away comes last, and says so.
             [...vault.items]
-              .sort((a, b) => itemName(a).localeCompare(itemName(b)))
+              .sort((a, b) => Number(isTrashed(a)) - Number(isTrashed(b)) || itemName(a).localeCompare(itemName(b)))
               .map((item) => (
                 <div className="row" key={item.id}>
                   <div className="grow">
                     <div className="wrap">{itemName(item)}</div>
                     <div className="hint">{t(kindLabel(item.kind))}</div>
                   </div>
+                  {isTrashed(item) ? <span className="tag warn">{t('emergency.view.inTrash')}</span> : null}
                   <Button
                     size="small"
                     aria-label={t('emergency.view.openNamed', { name: itemName(item) })}

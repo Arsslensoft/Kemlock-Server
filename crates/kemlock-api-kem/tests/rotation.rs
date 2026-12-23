@@ -833,6 +833,8 @@ fn the_document_names_every_rotation_route() {
 #[derive(Default)]
 struct FakeFed {
     replica: std::sync::atomic::AtomicBool,
+    /// The copy this server became the home of.
+    adopted: std::sync::atomic::AtomicBool,
     shared: std::sync::atomic::AtomicBool,
 }
 
@@ -879,6 +881,13 @@ impl kemlock_app::federation_view::FederationView for FakeFed {
         _user: UserId,
     ) -> kemlock_app::federation_view::BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async move { Ok(self.replica.load(Ordering::Relaxed)) })
+    }
+
+    fn became_home(
+        &self,
+        _user: UserId,
+    ) -> kemlock_app::federation_view::BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move { Ok(self.adopted.load(Ordering::Relaxed)) })
     }
 }
 
@@ -929,6 +938,18 @@ async fn a_federated_account_is_refused_by_every_rotation_route() {
         assert_eq!(install.problem(), "rotation-federated");
         assert_eq!(rig.app.store.user(sam.id).expect("user").key_version, 1);
     }
+
+    // A copy this server became the home of is its own account: with no other server holding
+    // the vault it rotates again.
+    fed.replica.store(true, Ordering::Relaxed);
+    fed.adopted.store(true, Ordering::Relaxed);
+    fed.shared.store(false, Ordering::Relaxed);
+    let plan = sam.call("GET", "/kem/v1/account/rotation", None).await;
+    assert_eq!(plan.status, StatusCode::OK, "{:?}", plan.body);
+    // While another server still holds it, it doesn't.
+    fed.shared.store(true, Ordering::Relaxed);
+    let plan = sam.call("GET", "/kem/v1/account/rotation", None).await;
+    assert_eq!(plan.problem(), "rotation-federated");
 }
 
 #[tokio::test]

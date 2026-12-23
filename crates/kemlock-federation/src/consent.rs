@@ -1054,14 +1054,17 @@ mod tests {
         a.publish_members(space).await.expect("published");
         assert_eq!(published(&a).await, 0);
 
-        // It is upgraded: the record is made again, with them.
-        a.store.remove_peer(peer).await.expect("removed");
+        // It is upgraded and says so: the record is made again, with them.
+        let upgraded = paired(vec![crate::writes::PAST_BUNDLES_CAPABILITY.to_owned()]);
         a.store
-            .insert_peer(&paired(vec![
-                crate::writes::PAST_BUNDLES_CAPABILITY.to_owned(),
-            ]))
+            .update_peer_descriptor(
+                peer,
+                &upgraded.operator,
+                &upgraded.addresses,
+                &upgraded.suites,
+            )
             .await
-            .expect("a peer");
+            .expect("updated");
         assert_eq!(a.publish_members(space).await.expect("published"), 1);
         assert_eq!(published(&a).await, 1);
     }
@@ -1111,8 +1114,11 @@ mod tests {
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
         let ib = identity(2, NOW, &Suite::IMPLEMENTED);
         let (home, me) = (ia.server, ib.server);
-        let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
+        let third = identity(3, NOW, &Suite::IMPLEMENTED);
+        let other = third.server;
         let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        replica.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        replica.pin_peer(&third.descriptor, NOW).await.expect("pin");
         let vault = Owner::User(UserId::random());
         replica.store.set_owned(vault, false);
         replica
@@ -1161,6 +1167,7 @@ mod tests {
         let (home, me) = (ia.server, ib.server);
         let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
         let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        replica.pin_peer(&ia.descriptor, NOW).await.expect("pin");
         let vault = Owner::User(UserId::random());
         replica.store.set_owned(vault, false);
         replica

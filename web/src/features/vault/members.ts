@@ -13,10 +13,18 @@ function noteKeys(kind: string): [own: string, other: string] {
   return kind === 'file' ? ['notes', 'note'] : ['note', 'notes'];
 }
 
-/** The note of an item, from either spelling; empty when it has none. */
+/**
+ * The note of an item; empty when it has none. An item can hold both spellings with different texts
+ * (an app's `note` beside the `notes` an earlier web vault or an import wrote): they are joined as
+ * core's `readNote` does, so neither is hidden, and saving does not drop one.
+ */
 export function itemNote(kind: string, data: ItemData | null | undefined): string {
   const [own, other] = noteKeys(kind);
-  return text(data, own) || text(data, other);
+  const note = text(data, own);
+  const more = text(data, other);
+  if (more === '') return note;
+  if (note === '') return more;
+  return note.includes(more) ? note : `${note}\n\n${more}`;
 }
 
 /** The fields that write an item's note: its own member, with the other spelling removed. */
@@ -61,8 +69,10 @@ export function previousPasswordsOf(data: ItemData | null | undefined): Previous
     ...entry,
     until: typeof entry['until'] === 'number' ? entry['until'] : 0,
   }));
+  // Dated as core reads them: `until`, else `replacedAt`, else `lastUsedDate`; ISO text or ms.
   const older = records(data?.['passwordHistory']).map((entry) => {
-    const at = typeof entry['replacedAt'] === 'string' ? Date.parse(entry['replacedAt']) : Number.NaN;
+    const time = entry['until'] ?? entry['replacedAt'] ?? entry['lastUsedDate'];
+    const at = typeof time === 'string' ? Date.parse(time) : typeof time === 'number' ? time : Number.NaN;
     return { password: entry.password, until: Number.isNaN(at) ? 0 : at };
   });
   const seen = new Set<string>();

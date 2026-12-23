@@ -42,6 +42,21 @@ describe('readWebsites', () => {
     expect(readWebsites({ websites: ['c.example'] })).toEqual([{ uri: 'c.example', match: 'default' }]);
     expect(readWebsites(null)).toEqual([]);
   });
+
+  it('follows `websites` when the apps changed it and left `urls` or `uris` behind', () => {
+    expect(
+      readWebsites({ urls: ['https://old.example/login', 'https://kept.example/in'], websites: ['kept.example', 'new.example'] }),
+    ).toEqual([
+      { uri: 'https://kept.example/in', match: 'default' },
+      { uri: 'new.example', match: 'default' },
+    ]);
+    expect(
+      readWebsites({
+        uris: [{ uri: 'old.example', match: 1 }, { uri: '^https://x', match: 4 }, { uri: 'wiki.example', match: 5 }],
+        websites: ['new.example'],
+      }).map((rule) => rule.uri),
+    ).toEqual(['^https://x', 'wiki.example', 'new.example']);
+  });
 });
 
 describe('writeWebsites', () => {

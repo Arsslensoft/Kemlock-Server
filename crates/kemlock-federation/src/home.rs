@@ -390,6 +390,20 @@ pub fn apply_promotion(
     })
 }
 
+/// Whether `record` made another server of the set home for the epoch this server already has
+/// under a different one: two replicas promoted themselves before hearing of each other, and the
+/// vault has two homes. Nothing joins them; the admin is told.
+pub fn rivals(current: &VaultFederation, record: &PromotionRecord) -> bool {
+    current.policy == Policy::Federated
+        && record.vault == current.owner
+        && record.epoch == current.epoch
+        && record.new_home != current.home
+        && current.holds(record.new_home)
+        && current.home_history.last().is_none_or(|(epoch, home)| {
+            epoch.checked_add(1) != Some(record.epoch) || *home == record.previous_home
+        })
+}
+
 /// What to do with a home-only write, by its epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fence {

@@ -151,6 +151,13 @@ describe('planMerge', () => {
     expect(plan?.fields).toMatchObject({ name: 'Alarm code', title: 'Alarm code' });
   });
 
+  it('takes a title of address the kept identity lacks from the copy that goes', () => {
+    const a = vaultItem('identity', { name: 'Me', givenName: 'Ada' });
+    const b = vaultItem('identity', { name: 'Me', givenName: 'Ada', title: 'Dr' });
+    const plan = planMerge([a, b], { ...defaultPicks([a, b]), keepId: a.id }, NOW);
+    expect(plan?.fields['title']).toBe('Dr');
+  });
+
   it('needs a kept item among at least two', () => {
     const [a] = pair();
     expect(planMerge([a], defaultPicks([a]), NOW)).toBeNull();
