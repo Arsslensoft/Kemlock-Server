@@ -539,6 +539,11 @@ keeps exactly the servers the peer knows. Two replicas that promote themselves a
 record for the next epoch; the first one a peer takes wins and the other fails the previous-home
 check, which is why an admin does it, with a step-up token.
 
+**Promoting because the old home was broken into.** A promotion moves the vault, not the accounts:
+the old home stays paired, stays a replica, and stays the server that speaks for the accounts that
+began there, so it can still change their keys and devices on the servers that hold copies, through
+any other space it homes. If it can't be trusted any more, unpair it at each server as well.
+
 **Two homes.** When two admins promote before their servers hear of each other, both are home at
 the same epoch, and each refuses the other's home records. A server told of a second home for the
 epoch it has answers as it does for any passed epoch, keeps the record with the held promotions,
