@@ -2,6 +2,7 @@
 // file is parsed by the import worker (kemlock-import as WebAssembly), its items are sealed here and
 // then synced; nothing of it is uploaded in the clear.
 import { useState } from 'react';
+import { NetworkError } from '@/api/errors';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { readBytes } from '@/lib/files';
@@ -608,13 +609,25 @@ export function importIntoVault(
 /** Refusals that leave an item out of the store, or an older version of it in there. */
 const NOT_TAKEN_IN = new Set(['forged', 'unsigned', 'after-removal', 'missing']);
 
-function refusedItems(owners: ReadonlySet<string>): number {
+export function refusedItems(owners: ReadonlySet<string>): number {
   return manifestKeeper.getWarning().items.filter((finding) => {
     if (!owners.has(finding.owner) || !NOT_TAKEN_IN.has(finding.verdict)) return false;
     // Not one a later, accepted copy has since caught up with.
     const held = vaultStore.items.get(finding.id);
     return !held || held.revision < (finding.revision ?? finding.manifestRevision ?? 0);
   }).length;
+}
+
+/**
+ * Takes in what the server holds now, before an export; fails rather than leave the file to be
+ * written from what is held: stale, or, after a lock, empty.
+ */
+export async function refreshForExport(): Promise<void> {
+  const epoch = vaultStore.epoch;
+  await queryClient.refetchQueries({ queryKey: vaultKey }, { throwOnError: true });
+  // Offline the fetch is only held back, and the call returns as if it had run.
+  if (queryClient.getQueryState(vaultKey)?.fetchStatus === 'paused') throw new NetworkError(undefined);
+  if (vaultStore.epoch !== epoch) throw new ImportWorkerError('cancelled');
 }
 
 export default function ImportExport() {
@@ -634,7 +647,7 @@ export default function ImportExport() {
     client: importClient,
     // Read from the store, not from this render: an export refreshes it first.
     items: () => vaultStore.snapshot().filter((item) => !isHiddenKind(item.kind) && !isTrashed(item)),
-    refresh: () => queryClient.refetchQueries({ queryKey: vaultKey }),
+    refresh: refreshForExport,
     refused: refusedItems,
     scopes,
     importInto: importIntoVault,

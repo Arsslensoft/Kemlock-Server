@@ -1,11 +1,22 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { queryClient } from '@/app/services';
+import { vaultKey } from '@/features/vault/hooks';
+import { vaultStore } from '@/features/vault/vault';
 import { createImportClient } from '@/import/client';
+import { manifestKeeper } from '@/manifest/instance';
 import { ME, SPACE, login, vaultItem } from '@/test/tools-fixtures';
 import { createFakeImportWorker, FAKE_EXPORT_PASSWORD } from '@/test/fake-import-worker';
 import { renderWithIntl } from '@/test/render';
-import { ImportExportScreen, type ImportFlowDeps, type Scope, importThenPublish } from './ImportExport';
+import {
+  ImportExportScreen,
+  type ImportFlowDeps,
+  type Scope,
+  importThenPublish,
+  refreshForExport,
+  refusedItems,
+} from './ImportExport';
 
 const BITWARDEN = JSON.stringify({
   items: [
@@ -49,6 +60,40 @@ async function choose(content: string, name = 'export.json') {
   await user.upload(screen.getByLabelText(/Drop a file here/), new File([content], name));
   return user;
 }
+
+describe('what an export reads from the vault', () => {
+  it('counts what was served or listed and not taken in, in the places exported', () => {
+    vaultStore.items.set('caught-up', vaultItem('login', { name: 'x' }, { id: 'caught-up', revision: 4 }));
+    const warning = vi.spyOn(manifestKeeper, 'getWarning').mockReturnValue({
+      items: [
+        { id: 'a', owner: ME, verdict: 'forged', revision: 1 },
+        { id: 'b', owner: ME, verdict: 'unsigned', revision: 1 },
+        { id: 'c', owner: ME, verdict: 'after-removal', revision: 1 },
+        { id: 'd', owner: ME, verdict: 'missing', manifestRevision: 2 },
+        // Caught up with since, another place, and a verdict that leaves the newest copy in.
+        { id: 'caught-up', owner: ME, verdict: 'missing', manifestRevision: 4 },
+        { id: 'e', owner: SPACE, verdict: 'forged', revision: 1 },
+        { id: 'f', owner: ME, verdict: 'conflict', revision: 1 },
+      ],
+    } as never);
+    try {
+      expect(refusedItems(new Set([ME]))).toBe(4);
+    } finally {
+      warning.mockRestore();
+      vaultStore.items.delete('caught-up');
+    }
+  });
+
+  it('fails when the server could not be read, rather than export what is held', async () => {
+    const refetch = vi.spyOn(queryClient, 'refetchQueries').mockRejectedValue(new Error('offline'));
+    try {
+      await expect(refreshForExport()).rejects.toThrow('offline');
+      expect(refetch).toHaveBeenCalledWith({ queryKey: vaultKey }, { throwOnError: true });
+    } finally {
+      refetch.mockRestore();
+    }
+  });
+});
 
 describe('Import', () => {
   it('detects the file, reads it, shows a preview and imports into the chosen place', async () => {
