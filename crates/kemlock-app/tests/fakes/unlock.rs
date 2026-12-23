@@ -30,6 +30,7 @@ struct UnlockInner {
     copies: HashMap<DeviceId, DeviceKeyCopy>,
     grants: HashMap<GrantId, EmergencyGrant>,
     told: HashMap<GrantId, OffsetDateTime>,
+    first_told: HashMap<GrantId, OffsetDateTime>,
 }
 
 /// The maps behind the three repositories.
@@ -310,8 +311,35 @@ impl EmergencyRepo for FakeStore {
         Ok(self.unlock.lock().told.get(&id).copied())
     }
 
-    async fn set_request_told_at(&self, id: GrantId, at: OffsetDateTime) -> Result<(), StoreError> {
+    async fn request_first_told_at(
+        &self,
+        id: GrantId,
+    ) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(self.unlock.lock().first_told.get(&id).copied())
+    }
+
+    async fn note_request_mailed(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.note_request_seen(id, since, at).await?;
         self.unlock.lock().told.insert(id, at);
+        Ok(())
+    }
+
+    async fn note_request_seen(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut g = self.unlock.lock();
+        let first = g.first_told.entry(id).or_insert(at);
+        if *first < since {
+            *first = at;
+        }
         Ok(())
     }
 

@@ -138,6 +138,11 @@ name or a link that opens anything without signing in.
 | `KEMLOCK_SMTP_ACCEPT_INVALID_CERTS` | `false` | accept a certificate that does not check out (a lab, never production) |
 | `KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES` | `false` | accept a certificate for another name |
 
+Without mail, a request for emergency access opens only after one of the account owner's signed-in
+devices has shown it, and 23 hours have passed since, as well as the wait. An owner who uses none of
+their devices is never warned, so their contact gets no access by the timer. Set up mail if
+emergency access has to work for people who are away from their devices.
+
 A bad value stops the start and names the setting. The admin console shows whether mail is set up.
 The Kemlock API mails from a task of its own, so a slow SMTP server does not hold up a sign-in.
 

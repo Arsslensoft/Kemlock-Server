@@ -84,14 +84,18 @@ pub(crate) struct EmergencyGrantDto {
     #[schema(value_type = String)]
     pub(crate) state: EmergencyState,
     pub(crate) recovery_initiated_at: Option<String>,
-    /// While a request runs: when the wait ends and the timer approves.
+    /// While a request runs: when the timer can open access. That is the end of the wait, or
+    /// later when the first warning reached the owner late.
     pub(crate) due_at: Option<String>,
+    /// While a request runs: whether a warning about it has reached the owner. Access doesn't
+    /// open before one has.
+    pub(crate) owner_told: Option<bool>,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
 }
 
 impl EmergencyGrantDto {
-    fn from_grant(g: &EmergencyGrant) -> Self {
+    fn from_grant(g: &EmergencyGrant, warned_at: Option<OffsetDateTime>) -> Self {
         EmergencyGrantDto {
             id: g.id.0,
             grantor_id: g.grantor.0,
@@ -101,7 +105,9 @@ impl EmergencyGrantDto {
             wait_days: g.wait_days,
             state: g.state,
             recovery_initiated_at: g.recovery_initiated_at.map(iso),
-            due_at: g.due_at().map(iso),
+            due_at: g.opens_at(warned_at).map(iso),
+            owner_told: (g.state == EmergencyState::RecoveryInitiated)
+                .then_some(warned_at.is_some()),
             created_at: iso(g.created_at),
             updated_at: iso(g.updated_at),
         }
@@ -141,7 +147,7 @@ pub(crate) struct GrantViewDto {
 impl GrantViewDto {
     fn from_view(v: &GrantView) -> Self {
         GrantViewDto {
-            grant: EmergencyGrantDto::from_grant(&v.grant),
+            grant: EmergencyGrantDto::from_grant(&v.grant, v.warned_at),
             grantor_email: v.grantor_email.as_ref().map(|e| e.as_str().to_owned()),
             contact_keys: v.contact_keys.as_ref().map(ContactKeysDto::from_keys),
         }
@@ -325,7 +331,7 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
         };
         Ok((
             StatusCode::CREATED,
-            Json(EmergencyGrantDto::from_grant(&grant)),
+            Json(EmergencyGrantDto::from_grant(&grant, None)),
         ))
     }
 
@@ -339,7 +345,7 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
             .emergency_access()
             .accept(&authed.actor, grant_id(&id)?)
             .await?;
-        Ok(Json(EmergencyGrantDto::from_grant(&grant)))
+        Ok(Json(EmergencyGrantDto::from_grant(&grant, None)))
     }
 
     /// `POST /kem/v1/emergency/grants/{id}/confirm`: the grantor stores the sealed key.
@@ -360,7 +366,7 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
                 request.key_version,
             )
             .await?;
-        Ok(Json(EmergencyGrantDto::from_grant(&grant)))
+        Ok(Json(EmergencyGrantDto::from_grant(&grant, None)))
     }
 
     /// `POST /kem/v1/emergency/grants/{id}/initiate`: the contact asks; the wait starts.
@@ -386,7 +392,8 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
                 return Err(error.into());
             }
         };
-        Ok(Json(EmergencyGrantDto::from_grant(&grant)))
+        let warned_at = api.emergency_access().warned_at(&grant).await?;
+        Ok(Json(EmergencyGrantDto::from_grant(&grant, warned_at)))
     }
 
     /// `POST /kem/v1/emergency/grants/{id}/approve`: the grantor says yes before the wait ends.
@@ -407,7 +414,7 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
             .await?;
         require_proof_via_api(&api, &authed, authed.actor.user, &request.proof, true).await?;
         let grant = api.emergency_access().approve(&authed.actor, id).await?;
-        Ok(Json(EmergencyGrantDto::from_grant(&grant)))
+        Ok(Json(EmergencyGrantDto::from_grant(&grant, None)))
     }
 
     /// `POST /kem/v1/emergency/grants/{id}/reject`: the grantor refuses.
@@ -420,7 +427,7 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
             .emergency_access()
             .reject(&authed.actor, grant_id(&id)?)
             .await?;
-        Ok(Json(EmergencyGrantDto::from_grant(&grant)))
+        Ok(Json(EmergencyGrantDto::from_grant(&grant, None)))
     }
 
     /// `GET /kem/v1/emergency/grants/{id}/key`: the sealed key, for the contact, once approved.

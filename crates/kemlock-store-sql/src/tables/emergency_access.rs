@@ -29,6 +29,8 @@ pub struct Model {
     pub updated_at: TimeDateTimeWithTimeZone,
     /// When the owner was last mailed about the running request. Not part of the grant.
     pub request_told_at: Option<TimeDateTimeWithTimeZone>,
+    /// When a warning about a request first reached the owner. Not part of the grant.
+    pub request_first_told_at: Option<TimeDateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -70,6 +72,7 @@ pub(crate) fn active(grant: &EmergencyGrant) -> Result<ActiveModel, StoreError> 
         created_at: Set(utc(grant.created_at)),
         updated_at: Set(utc(grant.updated_at)),
         request_told_at: NotSet,
+        request_first_told_at: NotSet,
     })
 }
 
@@ -92,6 +95,7 @@ mod tests {
             created_at: datetime!(2026-01-01 03:04:05 UTC),
             updated_at: datetime!(2026-01-02 03:04:05 UTC),
             request_told_at: None,
+            request_first_told_at: None,
         }
     }
 

@@ -7,7 +7,9 @@
 //!    the box.
 //! 4. Whenever the contact needs the vault they initiate recovery. The grantor is told and can
 //!    refuse until the wait ends; the timer ([`ApproveDue`](super::ApproveDue)) approves when it
-//!    has run out, unless the grantor refused.
+//!    has run out, unless the grantor refused. It never does before a warning (the mail, or the
+//!    request shown on one of the grantor's devices) has been with them for
+//!    [`WARNING_LEAD`](kemlock_domain::unlock::WARNING_LEAD).
 //! 5. Once approved, the contact fetches the box, and reads the sealed items and files of the
 //!    grantor's own vault to open with it. The access is read-only: nothing here writes the
 //!    grantor's account, and a grant of the takeover kind reads as one of the view kind.
@@ -25,6 +27,7 @@ use kemlock_domain::unlock::{
     EmergencyError, EmergencyGrant, EmergencyKind, EmergencyState, GrantId, MAX_GRANTS_PER_GRANTOR,
 };
 use kemlock_domain::{Attachment, AttachmentId, Email, Item, Owner, User, UserId, VersionVector};
+use time::OffsetDateTime;
 
 /// The items of one page of the grantor's vault when the contact asks for no number.
 pub const DEFAULT_ITEMS_PAGE: u32 = 100;
@@ -66,6 +69,9 @@ pub struct GrantView {
     pub grantor_email: Option<Email>,
     /// The contact's keys, on the grantor's side while the grant waits for confirmation.
     pub contact_keys: Option<ContactKeys>,
+    /// When the owner was first warned of the running request; `None` when they weren't, or when
+    /// no request runs.
+    pub warned_at: Option<OffsetDateTime>,
 }
 
 /// Both lists of an account.
@@ -232,9 +238,10 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
                 .await;
             // A mail that didn't go out is tried again by the timer (`ApproveDue`).
             if told
+                && let Some(since) = grant.recovery_initiated_at
                 && let Err(e) = self
                     .grants
-                    .set_request_told_at(grant.id, self.env.now())
+                    .note_request_mailed(grant.id, since, self.env.now())
                     .await
             {
                 tracing::warn!(error = %e, "couldn't note that a grantor was told");
@@ -386,7 +393,44 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         })
     }
 
-    /// Both lists of the signed-in account.
+    /// When the owner was first warned of the grant's running request, if they were.
+    pub async fn warned_at(
+        &self,
+        grant: &EmergencyGrant,
+    ) -> Result<Option<OffsetDateTime>, AppError> {
+        if grant.state != EmergencyState::RecoveryInitiated {
+            return Ok(None);
+        }
+        let first_told = self.grants.request_first_told_at(grant.id).await?;
+        Ok(grant.warned_at(first_told))
+    }
+
+    /// The grantor's device is being shown the grant's running request, which warns them. A note
+    /// that can't be written must not hide the request from them, so it is only logged.
+    async fn shown_to_owner(
+        &self,
+        grant: &EmergencyGrant,
+    ) -> Result<Option<OffsetDateTime>, AppError> {
+        if let Some(at) = self.warned_at(grant).await? {
+            return Ok(Some(at));
+        }
+        let (EmergencyState::RecoveryInitiated, Some(since)) =
+            (grant.state, grant.recovery_initiated_at)
+        else {
+            return Ok(None);
+        };
+        let now = self.env.now();
+        match self.grants.note_request_seen(grant.id, since, now).await {
+            Ok(()) => Ok(Some(now)),
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't note that a grantor was shown a request");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Both lists of the signed-in account. Reading it counts as the warning about a request for
+    /// the account's own vault: the device that reads it shows it.
     pub async fn list(&self, actor: &Actor) -> Result<EmergencyOverview, AppError> {
         let me = self.account(actor.user).await?;
         let mut trusted_contacts = Vec::new();
@@ -402,10 +446,12 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
                 }
                 _ => None,
             };
+            let warned_at = self.shown_to_owner(&grant).await?;
             trusted_contacts.push(GrantView {
                 grant,
                 grantor_email: None,
                 contact_keys,
+                warned_at,
             });
         }
         let mut grantors = Vec::new();
@@ -416,10 +462,13 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
             }
             grant.sealed_key = None;
             let grantor_email = self.users.by_id(grant.grantor).await?.map(|u| u.email);
+            // The contact's reading warns nobody.
+            let warned_at = self.warned_at(&grant).await?;
             grantors.push(GrantView {
                 grant,
                 grantor_email,
                 contact_keys: None,
+                warned_at,
             });
         }
         Ok(EmergencyOverview {

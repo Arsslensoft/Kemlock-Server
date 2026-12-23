@@ -756,6 +756,25 @@ the box. A box opened under another context label fails. Contexts in use:
 | `"emergency-access"` | A root key to an emergency contact; `aad` = the contact's account id (16) |
 | `"account-recovery"` | A member's root key (64 bytes) to a space's recovery key; `aad` = space id (16) ‖ account id (16) ‖ u64be(`seq` of the chain record that set the recovery key), 40 bytes, so a box can't be served for another space, another member or another recovery key |
 
+### Emergency access: when the box is handed out
+
+The server hands the `"emergency-access"` box to the contact only once the grant is approved: by
+the owner, with a fresh proof, or by an hourly timer after the contact asked. The timer approves
+only when both are true:
+
+- the wait has ended, and
+- a warning about this request reached the owner at least 23 hours ago.
+
+A warning is delivered when the mail about the request went out, or when one of the owner's
+signed-in devices read `GET /kem/v1/emergency` while the request ran (that device shows it). The
+contact's reading never counts, a nudge alone never counts, and a warning of an earlier, refused
+request doesn't count for a new one. So a first warning that gets out late still leaves the owner
+about a day to refuse (23 hours, so that a one-day wait mailed at once is not pushed to the next
+run). With nothing delivered the request stays open and the server keeps trying the mail and
+nudging the devices. In the grant, `ownerTold` says whether a warning was delivered and `dueAt` is
+when access can really open. The wait is enforced by the server: it is a rule about when the box is
+handed over, not something the box itself holds.
+
 ### Device-approval phrase
 
 A new device and the device approving it both show five words, so a person can see that the key

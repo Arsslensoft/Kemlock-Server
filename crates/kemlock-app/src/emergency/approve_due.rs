@@ -1,4 +1,5 @@
-//! The emergency-access timer: approves requests whose wait has ended.
+//! The emergency-access timer: approves requests whose wait has ended and whose owner had a
+//! warning in time.
 //!
 //! A job for a tokio interval. Several replicas may run it at once: each approval is a
 //! compare-and-set from `RecoveryInitiated`, so a grant is approved once, and the grantor's
@@ -8,7 +9,7 @@ use super::ports::{EmergencyEvent, EmergencyNotice, EmergencyNotices, EmergencyR
 use crate::error::AppError;
 use crate::platform::Platform;
 use crate::ports::{Event, EventLog, UserRepo};
-use kemlock_domain::unlock::{EmergencyGrant, EmergencyState};
+use kemlock_domain::unlock::{EmergencyGrant, EmergencyState, WARNING_LEAD};
 use time::{Duration, OffsetDateTime};
 
 #[derive(Debug)]
@@ -23,14 +24,15 @@ pub struct ApproveDue<U, R, N, E, V> {
 impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLog>
     ApproveDue<U, R, N, E, V>
 {
-    /// Approves every running request whose wait has ended and tells both parties. Returns how
-    /// many this call approved.
+    /// Approves every running request whose wait has ended, once its owner has had a warning for
+    /// [`WARNING_LEAD`], and tells both parties. Returns how many this call approved.
     pub async fn execute(&self) -> Result<u64, AppError> {
         let now = self.env.now();
         let mut approved = 0;
         for mut grant in self.grants.recovering_grants().await? {
-            if !grant.is_due(now) {
-                if let Err(e) = self.remind(&grant, now).await {
+            let first_told = self.grants.request_first_told_at(grant.id).await?;
+            if !grant.may_open(now, first_told) {
+                if let Err(e) = self.remind(&grant, first_told, now).await {
                     tracing::warn!(error = %e, "couldn't tell a grantor of a running request");
                 }
                 continue;
@@ -44,7 +46,7 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
             {
                 continue;
             }
-            if grant.approve_due(now).is_err() {
+            if grant.approve_due(now, first_told).is_err() {
                 continue;
             }
             if !self
@@ -77,19 +79,26 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         Ok(approved)
     }
 
-    /// Tells the grantor of a running request again when the mail about it didn't go out, and once
-    /// more in the last day of the wait.
-    async fn remind(&self, grant: &EmergencyGrant, now: OffsetDateTime) -> Result<(), AppError> {
+    /// Tells the grantor of a running request again when the mail about it didn't go out or no
+    /// warning is noted for it, and once more in the last day of the wait.
+    async fn remind(
+        &self,
+        grant: &EmergencyGrant,
+        first_told: Option<OffsetDateTime>,
+        now: OffsetDateTime,
+    ) -> Result<(), AppError> {
         let (Some(since), Some(due)) = (grant.recovery_initiated_at, grant.due_at()) else {
             return Ok(());
         };
-        let told = self
+        let mailed_at = self
             .grants
             .request_told_at(grant.id)
             .await?
             .filter(|at| *at >= since);
+        let warned = grant.warned_at(first_told);
         let last_day = due - Duration::days(1);
-        if told.is_some_and(|at| now < last_day || at >= last_day) {
+        // A request mailed before warnings were noted is told again, or it would never open.
+        if warned.is_some() && mailed_at.is_some_and(|at| now < last_day || at >= last_day) {
             return Ok(());
         }
         if self.users.account_disabled(grant.grantor).await?
@@ -100,8 +109,12 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         let Some(grantor) = self.users.by_id(grant.grantor).await? else {
             return Ok(());
         };
-        // The days that are left, a started one counted whole.
-        let left = ((due - now).whole_seconds().max(0) + 86_399) / 86_400;
+        // The days until access can open, a started one counted whole. A first warning sent now
+        // leaves its lead even when the wait has already ended.
+        let opens = grant
+            .opens_at(warned.or(Some(now)))
+            .unwrap_or(now + WARNING_LEAD);
+        let left = ((opens - now).whole_seconds().max(0) + 86_399) / 86_400;
         let notice = EmergencyNotice {
             to: grantor.email,
             grant: grant.id,
@@ -111,9 +124,11 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         };
         let mailed = self.notices.notify_checked(notice).await;
         if mailed {
-            self.grants.set_request_told_at(grant.id, now).await?;
+            self.grants
+                .note_request_mailed(grant.id, since, now)
+                .await?;
         }
-        // In the last day the devices are told every hour until a mail gets out, if one can.
+        // From the last day on, the devices are told every hour until a mail gets out, if one can.
         if mailed || now >= last_day {
             self.notices.nudge(grant.grantor);
         }

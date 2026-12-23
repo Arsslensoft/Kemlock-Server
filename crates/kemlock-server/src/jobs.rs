@@ -624,6 +624,11 @@ mod tests {
         EmergencyRepo::insert_grant(&store, &grant)
             .await
             .expect("insert grant");
+        // The owner was warned in time: without that nothing is approved.
+        let since = now - time::Duration::days(2);
+        EmergencyRepo::note_request_seen(&store, grant.id, since, since)
+            .await
+            .expect("warned");
 
         let approved = approve_due_once(&store, &env, &notices, "me")
             .await

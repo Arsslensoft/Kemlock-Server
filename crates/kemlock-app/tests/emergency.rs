@@ -487,7 +487,9 @@ async fn a_timer_that_read_the_earlier_wait_cannot_approve_the_new_one() {
     access.initiate(&s.kim, grant.id).await.expect("asks again");
 
     let mut approved = read.clone();
-    approved.approve_due(s.world.env.now()).expect("due");
+    approved
+        .approve_due(s.world.env.now(), Some(read.updated_at))
+        .expect("due");
     assert_eq!(
         EmergencyRepo::save_grant_at(
             &s.world.store,
@@ -558,4 +560,148 @@ async fn a_request_nudges_the_owners_devices_with_or_without_mail() {
         .await
         .expect("runs");
     assert_eq!(s.notices.nudged(), [grant.grantor, grant.grantor]);
+}
+
+/// The mails about requests that went out, as the days each said were left.
+fn request_mails(notices: &FakeNotices) -> Vec<u32> {
+    notices
+        .emergency()
+        .into_iter()
+        .filter(|n| n.event == EmergencyEvent::RecoveryInitiated)
+        .map(|n| n.wait_days)
+        .collect()
+}
+
+#[tokio::test]
+async fn with_no_warning_delivered_the_timer_holds_and_keeps_trying() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 1).await;
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    let timer = approve_due(&s.world, &s.notices);
+
+    s.world.env.clock.advance(Duration::days(30));
+    assert_eq!(timer.execute().await, Ok(0));
+    let nudged = s.notices.nudged().len();
+    assert_eq!(timer.execute().await, Ok(0));
+    assert_eq!(
+        s.notices.nudged().len(),
+        nudged + 1,
+        "the devices are told on each run"
+    );
+    assert_eq!(
+        s.world.store.grant_of(grant.id).expect("stored").state,
+        EmergencyState::RecoveryInitiated
+    );
+    assert_eq!(
+        access.release_key(&s.kim, grant.id).await.map(|_| ()),
+        Err(AppError::Forbidden)
+    );
+}
+
+#[tokio::test]
+async fn a_first_mail_that_gets_out_late_leaves_the_owner_23_hours() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 1).await;
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    let timer = approve_due(&s.world, &s.notices);
+    s.world.env.clock.advance(Duration::days(3));
+    s.notices.set_mail_down(false);
+    assert_eq!(timer.execute().await, Ok(0));
+    assert_eq!(
+        request_mails(&s.notices),
+        [1],
+        "the wait is over, yet a day is left"
+    );
+
+    s.world
+        .env
+        .clock
+        .advance(Duration::hours(23) - Duration::seconds(1));
+    assert_eq!(timer.execute().await, Ok(0));
+    assert_eq!(request_mails(&s.notices), [1], "mailed once");
+    s.world.env.clock.advance(Duration::seconds(1));
+    assert_eq!(timer.execute().await, Ok(1));
+}
+
+#[tokio::test]
+async fn a_one_day_wait_whose_mail_went_out_at_once_opens_at_its_end() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 1).await;
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    s.world.env.clock.advance(Duration::days(1));
+    assert_eq!(approve_due(&s.world, &s.notices).execute().await, Ok(1));
+}
+
+#[tokio::test]
+async fn the_owners_device_reading_the_request_counts_and_the_contacts_does_not() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 1).await;
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    let timer = approve_due(&s.world, &s.notices);
+    s.world.env.clock.advance(Duration::days(2));
+
+    let kim = access.list(&s.kim).await.expect("lists");
+    assert_eq!(kim.grantors[0].warned_at, None);
+    s.world.env.clock.advance(Duration::days(2));
+    assert_eq!(timer.execute().await, Ok(0));
+
+    let read_at = s.world.env.now();
+    let sam = access.list(&s.sam).await.expect("lists");
+    assert_eq!(sam.trusted_contacts[0].warned_at, Some(read_at));
+    let kim = access.list(&s.kim).await.expect("lists");
+    assert_eq!(kim.grantors[0].warned_at, Some(read_at));
+
+    // A later reading does not move it, and the mail is still tried.
+    s.world.env.clock.advance(Duration::hours(1));
+    let sam = access.list(&s.sam).await.expect("lists");
+    assert_eq!(sam.trusted_contacts[0].warned_at, Some(read_at));
+    s.notices.set_mail_down(false);
+    assert_eq!(timer.execute().await, Ok(0));
+    assert_eq!(request_mails(&s.notices), [1]);
+
+    s.world.env.clock.advance(Duration::hours(22));
+    assert_eq!(timer.execute().await, Ok(1));
+}
+
+#[tokio::test]
+async fn a_device_that_was_shown_the_request_does_not_stop_the_last_day_reminder() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 7).await;
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    // Shown on a device in the last day: the mail still goes out once the server can send it.
+    s.world.env.clock.advance(Duration::days(6));
+    access.list(&s.sam).await.expect("lists");
+    s.notices.set_mail_down(false);
+    approve_due(&s.world, &s.notices)
+        .execute()
+        .await
+        .expect("runs");
+    assert_eq!(request_mails(&s.notices), [1]);
+}
+
+#[tokio::test]
+async fn a_request_made_again_does_not_inherit_the_old_warning() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 1).await;
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    s.world.env.clock.advance(Duration::hours(2));
+    access.reject(&s.sam, grant.id).await.expect("refuses");
+
+    s.world.env.clock.advance(Duration::days(3));
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks again");
+    s.world.env.clock.advance(Duration::days(2));
+    assert_eq!(approve_due(&s.world, &s.notices).execute().await, Ok(0));
+    let kim = access.list(&s.kim).await.expect("lists");
+    assert_eq!(kim.grantors[0].warned_at, None);
 }

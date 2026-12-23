@@ -56,7 +56,7 @@ pub use approval::{
 };
 pub use emergency::{
     EmergencyError, EmergencyGrant, EmergencyKind, EmergencyState, GrantId, MAX_GRANTS_PER_GRANTOR,
-    MAX_WAIT_DAYS, MIN_WAIT_DAYS,
+    MAX_WAIT_DAYS, MIN_WAIT_DAYS, WARNING_LEAD,
 };
 pub use key_copy::{DeviceKeyCopy, KeyProtection, MAX_WRAPPED_KEY_LEN};
 pub use phrase::{PHRASE_LABEL, PHRASE_WORDS, WORD_COUNT, phrase_from_digest, phrase_input};

@@ -1736,7 +1736,7 @@
             "type": "string"
           },
           "dueAt": {
-            "description": "While a request runs: when the wait ends and the timer approves.",
+            "description": "While a request runs: when the timer can open access. That is the end of the wait, or\nlater when the first warning reached the owner late.",
             "type": [
               "string",
               "null"
@@ -1763,6 +1763,13 @@
           "kind": {
             "description": "`\"view\"` or `\"takeover\"`.",
             "type": "string"
+          },
+          "ownerTold": {
+            "description": "While a request runs: whether a warning about it has reached the owner. Access doesn't\nopen before one has.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "recoveryInitiatedAt": {
             "type": [

@@ -246,12 +246,17 @@ async fn the_whole_path_from_invitation_to_the_sealed_key() {
     let started = started.json();
     assert_eq!(started["state"], "recovery-initiated");
     assert!(started["dueAt"].as_str().is_some());
+    // This server sends no mail, so nothing has warned the owner yet.
+    assert_eq!(started["ownerTold"], false);
     let early = s
         .kim("GET", &format!("/kem/v1/emergency/grants/{id}/key"), None)
         .await;
     assert_eq!(early.status, StatusCode::FORBIDDEN);
 
-    // The wait ends and the timer approves.
+    // The owner's device reads the request, which warns them; the wait ends and the timer
+    // approves.
+    let sam_list = s.sam("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(sam_list["trustedContacts"][0]["grant"]["ownerTold"], true);
     s.app.clock.advance(Duration::days(7));
     assert_eq!(s.run_timer().await, 1);
     s.relogin().await;
@@ -277,6 +282,9 @@ async fn the_grantors_refusal_beats_the_timer() {
         )
         .await;
     assert_eq!(started.status, StatusCode::OK);
+    // Warned, so only the refusal keeps the timer from approving.
+    let seen = s.sam("GET", "/kem/v1/emergency", None).await;
+    assert_eq!(seen.status, StatusCode::OK, "{:?}", seen.json());
 
     let rejected = s
         .sam(
@@ -893,4 +901,40 @@ async fn a_request_nudges_the_owner_and_a_server_without_mail_says_so() {
         nudges.try_recv(),
         Ok(kemlock_domain::Owner::User(kemlock_domain::UserId(owner)))
     );
+}
+
+#[tokio::test]
+async fn access_opens_only_once_the_owner_was_warned() {
+    let mut s = scene().await;
+    let id = s.confirmed("view", 1).await;
+    let asked = s
+        .kim(
+            "POST",
+            &format!("/kem/v1/emergency/grants/{id}/initiate"),
+            None,
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
+    let wait_end = asked.json()["dueAt"].clone();
+
+    // The wait is over and the contact's own reading warns nobody.
+    s.app.clock.advance(Duration::days(2));
+    assert_eq!(s.run_timer().await, 0);
+    s.relogin().await;
+    let kim = s.kim("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(kim["grantors"][0]["grant"]["ownerTold"], false);
+    assert_eq!(kim["grantors"][0]["grant"]["dueAt"], wait_end);
+
+    // The owner's device reads it: access opens 23 hours from then.
+    let sam = s.sam("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(sam["trustedContacts"][0]["grant"]["ownerTold"], true);
+    let kim = s.kim("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(kim["grantors"][0]["grant"]["ownerTold"], true);
+    assert_ne!(kim["grantors"][0]["grant"]["dueAt"], wait_end);
+    assert_eq!(s.run_timer().await, 0);
+    s.app.clock.advance(Duration::hours(23));
+    assert_eq!(s.run_timer().await, 1);
+    s.relogin().await;
+    let kim = s.kim("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(kim["grantors"][0]["grant"]["ownerTold"], Value::Null);
 }

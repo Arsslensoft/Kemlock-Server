@@ -369,7 +369,41 @@ async fn emergency(store: &SqlStore) {
         EmergencyRepo::request_told_at(store, grant.id).await,
         Ok(None)
     );
-    EmergencyRepo::set_request_told_at(store, grant.id, started)
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    // A device that was shown the request sets the first-told time only.
+    EmergencyRepo::note_request_seen(store, grant.id, started, started)
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(Some(started))
+    );
+    // A mail moves the last-mailed time and leaves the first warning of this request.
+    let later = started + Duration::hours(1);
+    EmergencyRepo::note_request_mailed(store, grant.id, started, later)
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(Some(started))
+    );
+    // A warning of a later request replaces one from before it.
+    let again = started + Duration::days(1);
+    EmergencyRepo::note_request_seen(store, grant.id, again, again)
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(Some(again))
+    );
+    EmergencyRepo::note_request_mailed(store, grant.id, started, started)
         .await
         .expect("noted");
     assert!(
@@ -385,7 +419,7 @@ async fn emergency(store: &SqlStore) {
     // The timer and the grantor race: whichever saves first from `RecoveryInitiated` wins.
     let mut approved = grant.clone();
     approved
-        .approve_due(started + Duration::days(7))
+        .approve_due(started + Duration::days(7), Some(started))
         .expect("due");
     let mut rejected = grant.clone();
     rejected
@@ -436,7 +470,10 @@ async fn emergency(store: &SqlStore) {
     // read, `RecoveryInitiated`, and the version it read.
     let mut early = again.clone();
     early
-        .approve_due(started + Duration::days(8) + Duration::days(7))
+        .approve_due(
+            started + Duration::days(8) + Duration::days(7),
+            again.recovery_initiated_at,
+        )
         .expect("due");
     assert!(
         !EmergencyRepo::save_grant_at(
