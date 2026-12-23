@@ -8,6 +8,7 @@ import { Button } from '@/ui/Button';
 import { CodeForm } from '@/ui/CodeForm';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
+import { challengeExpired } from './describeSignIn';
 import type { StepCode } from './signIn';
 
 const NOTES = {
@@ -57,6 +58,7 @@ export function SecondStep({
   onCode,
   onSendMail,
   onSecurityKey,
+  onOver,
 }: {
   methods: string[];
   /** Which sign-in this is: SSO says its provider did not ask for a second step. */
@@ -67,6 +69,8 @@ export function SecondStep({
   /** Mails a code to the address set up for two-step login. */
   onSendMail: () => Promise<void>;
   onSecurityKey: () => void;
+  /** No code can be mailed for this sign-in any more: the caller goes back to its first step. */
+  onOver: (over: Described) => void;
 }) {
   const t = useT();
   const key = methods.includes('webauthn');
@@ -92,9 +96,10 @@ export function SecondStep({
       setWait(RESEND_SECONDS);
     } catch (caught) {
       if (isApiError(caught, 'rate-limited')) setWait(caught.retryAfter ?? RESEND_SECONDS);
-      setSendError(
-        isApiError(caught) && caught.status === 401 ? { id: 'password.stepExpired' } : describeError(caught),
-      );
+      // An older server refuses an expired challenge as credentials.
+      if (challengeExpired(caught) || (isApiError(caught) && caught.status === 401)) {
+        onOver({ id: 'password.stepExpired' });
+      } else setSendError(describeError(caught));
     } finally {
       setSending(false);
     }

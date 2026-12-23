@@ -4,16 +4,23 @@ import { type Described, describeError } from '@/lib/errors';
 import { PasskeyError, SecurityKeyRejectedError } from '@/lib/passkey';
 import { NoSignInWaiting } from './signIn';
 
+/** Whether the server calls the sign-in's challenge too old, or there is none waiting here. */
+export function challengeExpired(error: unknown): boolean {
+  return error instanceof NoSignInWaiting || isApiError(error, 'challenge-expired');
+}
+
 /**
  * Whether a failed second step cannot be tried again and the person has to start from the password:
- * the challenge expired or was used (the server refuses it as credentials), or it is gone here.
+ * the challenge expired, or the server refused the step as credentials (an older server, or a
+ * challenge it takes no longer).
  */
 export function secondStepIsOver(error: unknown, described: Described): boolean {
-  return error instanceof NoSignInWaiting || described.id === 'error.credentials';
+  return challengeExpired(error) || described.id === 'error.credentials';
 }
 
 /** The words for a passkey or key that did not answer; anything else is described as everywhere else. */
 export function describeSignInError(error: unknown): Described {
+  if (error instanceof NoSignInWaiting) return { id: 'password.stepExpired' };
   // Not "wrong password": the password was right, and the key can be tried again from here.
   if (error instanceof SecurityKeyRejectedError) return { id: 'password.keyRejected' };
   if (error instanceof PasskeyError) {

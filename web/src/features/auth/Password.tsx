@@ -89,6 +89,10 @@ export default function Password() {
           onCode={(code, kind) => void run(() => signIn.secondStep(code, kind))}
           onSendMail={() => signIn.sendMailedCode()}
           onSecurityKey={() => void run(() => signIn.securityKey())}
+          onOver={(over) => {
+            setStep('password');
+            setError(over);
+          }}
         />
       )}
     </AuthPage>

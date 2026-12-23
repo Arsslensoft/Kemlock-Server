@@ -92,6 +92,9 @@ export function describeError(error: unknown): Described {
         return { id: 'error.setupComplete' };
       case 'insecure-context':
         return { id: 'error.insecureContext' };
+      // The sign-in took longer than its challenge lives, or the account ended its sessions since.
+      case 'challenge-expired':
+        return { id: 'password.stepExpired' };
       case 'two-step-required':
         return { id: 'error.twoStepRequired' };
       case 'rate-limited':

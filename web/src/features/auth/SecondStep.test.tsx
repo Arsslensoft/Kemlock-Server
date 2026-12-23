@@ -1,13 +1,18 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/errors';
 import { renderWithIntl } from '@/test/render';
 import { SecondStep } from './SecondStep';
 
-function show(methods: string[], source: 'password' | 'sso' = 'password') {
+function show(
+  methods: string[],
+  source: 'password' | 'sso' = 'password',
+  onSendMail = vi.fn(async () => undefined as void),
+) {
   const onCode = vi.fn();
   const onSecurityKey = vi.fn();
-  const onSendMail = vi.fn(async () => undefined);
+  const onOver = vi.fn();
   renderWithIntl(
     <SecondStep
       methods={methods}
@@ -15,9 +20,10 @@ function show(methods: string[], source: 'password' | 'sso' = 'password') {
       onCode={onCode}
       onSendMail={onSendMail}
       onSecurityKey={onSecurityKey}
+      onOver={onOver}
     />,
   );
-  return { onCode, onSecurityKey, onSendMail };
+  return { onCode, onSecurityKey, onSendMail, onOver };
 }
 
 describe('SecondStep', () => {
@@ -59,6 +65,22 @@ describe('SecondStep', () => {
     expect(onSendMail).not.toHaveBeenCalled();
     await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Mail me a code' }));
     expect(onSendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back to the first step when the sign-in has expired before a code could be mailed', async () => {
+    const expired = new ApiError(400, {
+      type: 'urn:kemlock:problem:challenge-expired',
+      title: 'expired',
+      status: 400,
+    });
+    const { onOver } = show(
+      ['email'],
+      'password',
+      vi.fn(async () => {
+        throw expired;
+      }),
+    );
+    await waitFor(() => expect(onOver).toHaveBeenCalledWith({ id: 'password.stepExpired' }));
   });
 
   it('asks for the recovery code when the server can answer no method', () => {
