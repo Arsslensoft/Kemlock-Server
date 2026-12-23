@@ -227,7 +227,18 @@ impl SpaceRepo for SqlStore {
         let outcome = async {
             lock_meta(&txn).await?;
             let mut states = BTreeMap::new();
-            authorize_space_write(&txn, &mut states, actor, space, &draft, collection).await?;
+            let held_in = collections_holding(&txn, &[draft.id.0]).await?;
+            let previous = held_in.get(&draft.id.0).copied();
+            authorize_space_write(
+                &txn,
+                &mut states,
+                actor,
+                space,
+                &draft,
+                collection,
+                previous,
+            )
+            .await?;
             let mut stored = write_in(&txn, self.origin(), vec![draft]).await?;
             let item = stored
                 .pop()
@@ -266,20 +277,33 @@ impl SpaceRepo for SqlStore {
         let outcome = async {
             lock_meta(&txn).await?;
             let mut states = BTreeMap::new();
+            // One query for the whole batch: every other write waits for this transaction.
+            let ids: Vec<Uuid> = drafts.iter().map(|d| d.id.0).collect();
+            let held_in = collections_holding(&txn, &ids).await?;
             for (draft, collection) in drafts.iter().zip(&collection_of) {
                 if let Owner::Space(space) = draft.owner {
                     let collection = collection.ok_or_else(|| {
                         StoreError::Backend("a space item needs a collection".to_owned())
                     })?;
-                    authorize_space_write(&txn, &mut states, actor, space, draft, collection)
-                        .await?;
+                    let previous = held_in.get(&draft.id.0).copied();
+                    authorize_space_write(
+                        &txn,
+                        &mut states,
+                        actor,
+                        space,
+                        draft,
+                        collection,
+                        previous,
+                    )
+                    .await?;
                 }
             }
             let stored = write_in(&txn, self.origin(), drafts).await?;
             drop_requests_of_deleted(&txn, &stored).await?;
             for (item, collection) in stored.iter().zip(collection_of) {
                 if let (Owner::Space(space), Some(collection)) = (item.owner, collection) {
-                    link_item(&txn, item.id, space, collection).await?;
+                    // Just written to this space, into a collection the check above found there.
+                    link_checked(&txn, item.id, space, collection).await?;
                     release_written(&txn, item, Some(collection)).await?;
                 }
             }
@@ -556,6 +580,22 @@ pub(super) async fn load_in<C: ConnectionTrait>(
     }))
 }
 
+/// The space and collection holding each of the items `ids` that is in one.
+async fn collections_holding(
+    txn: &DatabaseTransaction,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, (Uuid, Uuid)>, StoreError> {
+    let rows = item_collections::Entity::find()
+        .filter(item_collections::Column::ItemId.is_in(ids.to_vec()))
+        .all(txn)
+        .await
+        .store()?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.item_id, (row.space_id, row.collection_id)))
+        .collect())
+}
+
 /// Refuses (`StoreError::Space`) unless `actor` may still write `draft`, a space item, into
 /// `collection`, and out of the one that holds it, as the space stands in this transaction. The
 /// caller holds the `server_meta` lock, so no removal or mark lands before the write. `states`
@@ -567,6 +607,7 @@ async fn authorize_space_write(
     space: SpaceId,
     draft: &ItemDraft,
     collection: CollectionId,
+    previous: Option<(Uuid, Uuid)>,
 ) -> Result<(), StoreError> {
     if let std::collections::btree_map::Entry::Vacant(slot) = states.entry(space) {
         slot.insert(load_in(txn, space).await?.ok_or(StoreError::NotFound)?);
@@ -576,16 +617,12 @@ async fn authorize_space_write(
     state
         .authorize_item_write(actor, collection, key_version)
         .map_err(StoreError::Space)?;
-    let held_in = item_collections::Entity::find_by_id(draft.id.0)
-        .one(txn)
-        .await
-        .store()?;
-    if let Some(row) = held_in
-        && row.space_id == space.0
-        && row.collection_id != collection.0
+    if let Some((held_space, held_collection)) = previous
+        && held_space == space.0
+        && held_collection != collection.0
     {
         state
-            .authorize_item_write(actor, CollectionId(row.collection_id), None)
+            .authorize_item_write(actor, CollectionId(held_collection), None)
             .map_err(StoreError::Space)?;
     }
     Ok(())
@@ -714,14 +751,17 @@ pub(super) async fn ensure_items_of<C: ConnectionTrait>(
     // In chunks, so a long list stays within a statement's parameter limit.
     let ids: Vec<Uuid> = wanted.iter().copied().collect();
     for chunk in ids.chunks(500) {
-        owned += item_rows::Entity::find()
+        let found: Vec<Uuid> = item_rows::Entity::find()
+            .select_only()
+            .column(item_rows::Column::Id)
             .filter(item_rows::Column::Id.is_in(chunk.to_vec()))
             .filter(item_rows::Column::OwnerType.eq(owner_type))
             .filter(item_rows::Column::OwnerId.eq(owner_id))
+            .into_tuple()
             .all(db)
             .await
-            .store()?
-            .len();
+            .store()?;
+        owned += found.len();
     }
     if owned == wanted.len() {
         Ok(())
@@ -767,6 +807,16 @@ pub(super) async fn link_item(
     if foreign.is_some() {
         return Err(StoreError::Duplicate);
     }
+    link_checked(txn, item, space, collection).await
+}
+
+/// As `link_item`, for an item of `space` and a collection the caller has found to be its own.
+async fn link_checked(
+    txn: &DatabaseTransaction,
+    item: ItemId,
+    space: SpaceId,
+    collection: CollectionId,
+) -> Result<(), StoreError> {
     item_collections::Entity::delete_many()
         .filter(item_collections::Column::ItemId.eq(item.0))
         .exec(txn)
