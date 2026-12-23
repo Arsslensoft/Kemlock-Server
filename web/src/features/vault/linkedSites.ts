@@ -6,7 +6,7 @@
 import { normaliseWebsite } from '@/features/reports/sites';
 import { hostOfWebsite } from '@/lib/psl';
 import type { ItemData, VaultItem } from './vault';
-import { type WebsiteRule, readWebsites, writeWebsites } from './websites';
+import { type WebsiteRule, isLaterRule, readWebsites, writeWebsites } from './websites';
 
 /** The host of an address: as core spells it, else as this app reads it (a lone label, IPv6). */
 function hostKey(uri: string): string {
@@ -14,7 +14,7 @@ function hostKey(uri: string): string {
 }
 
 function fillsOnHost(rule: WebsiteRule): boolean {
-  return rule.match !== 'regex' && rule.match !== 'never' && hostKey(rule.uri) !== '';
+  return rule.match !== 'regex' && rule.match !== 'never' && !isLaterRule(rule) && hostKey(rule.uri) !== '';
 }
 
 /** The hosts an item's websites fill on, each once, in order. */

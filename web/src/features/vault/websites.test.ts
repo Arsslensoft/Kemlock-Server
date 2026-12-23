@@ -91,6 +91,20 @@ describe('writeWebsites', () => {
     ]);
   });
 
+  it('writes back a later version\'s rule and the members it does not know', () => {
+    const uris = [
+      { uri: 'a.example', match: 9 },
+      { uri: 'b.example', match: 1, label: 'work' },
+    ];
+    const rules = readWebsites({ uris });
+    const out = writeWebsites(rules);
+    expect(out.uris).toEqual(uris);
+    // Core fills nowhere on a rule it doesn't know, so its host is not listed.
+    expect(out.websites).toEqual(['b.example']);
+    // Picking a rule replaces the unknown one.
+    expect(writeWebsites([{ ...rules[0]!, match: 'host' }]).uris).toEqual([{ uri: 'a.example', match: 1 }]);
+  });
+
   it('round-trips through readWebsites', () => {
     const out = writeWebsites(rules);
     expect(readWebsites({ ...out })).toEqual(rules.slice(0, 3).map((r) => ({ ...r, uri: r.uri.trim() })));
