@@ -197,7 +197,8 @@ impl<S: FedStore> Replica<S> {
     /// and the reply is made and the peer's last-seen time written after it is let go. Neither a
     /// slow database nor the signature checks of other hellos can make a hello wait on the lock.
     /// A hello counts against a server only once its signatures held and its nonce was fresh, so
-    /// nobody but that server, and nobody who replays its hello, uses up the server's count.
+    /// nobody but that server, and nobody who replays its hello, uses up the server's count. One
+    /// refused by the count takes no place in the cache, which every peer shares.
     pub async fn accept_shared(
         &self,
         cache: &tokio::sync::Mutex<NonceCache>,
@@ -210,10 +211,13 @@ impl<S: FedStore> Replica<S> {
         let (nonce, timestamp) = opened.nonce();
         {
             let mut cache = cache.lock().await;
-            cache.insert(nonce, timestamp, now)?;
+            if cache.seen(&nonce) {
+                return Err(FedError::Replay);
+            }
             if !cache.admit_hello(opened.initiator(), now) {
                 return Err(FedError::Refused("too many handshakes from this server"));
             }
+            cache.insert(nonce, timestamp, now)?;
         }
         let accepted = handshake::respond_finish(&identity, opened, hello, now, self.padding)?;
         self.store.touch_peer(accepted.session.peer, now).await?;
@@ -374,6 +378,30 @@ mod tests {
         // An attacker plays the recorded frame again into the same session.
         let again = channel.transport.exchange(recorded).await;
         assert!(again.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_hello_over_the_limit_takes_no_place_among_the_nonces() {
+        let w = world().await;
+        let cache = tokio::sync::Mutex::new(NonceCache::new());
+        for _ in 0..NonceCache::HELLOS_PER_MINUTE {
+            assert!(cache.lock().await.admit_hello(w.b.server_id(), NOW));
+        }
+        let (_, hello) = Initiator::start(
+            &w.b.identity(),
+            &w.a.identity().descriptor,
+            &w.a.identity().public,
+            NOW,
+        )
+        .expect("start");
+        let refused = w.a.accept_shared(&cache, &hello, NOW).await;
+        assert!(matches!(refused, Err(FedError::Refused(_))));
+        // The next minute the same hello is still fresh, so it left nothing behind.
+        w.a.accept_shared(&cache, &hello, NOW + 60)
+            .await
+            .expect("taken");
+        let again = w.a.accept_shared(&cache, &hello, NOW + 61).await;
+        assert!(matches!(again, Err(FedError::Replay)));
     }
 
     #[tokio::test(start_paused = true)]

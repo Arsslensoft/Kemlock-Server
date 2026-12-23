@@ -161,7 +161,8 @@ addressed to B; A's descriptor is A's (field 1) and verifies against the identit
 under that key; the timestamp is within 300 seconds of B's clock; field 7 equals B's current list and
 field 6 equals A's descriptor's list; and the chosen suite is what the rule above gives for those two
 lists. Then it decapsulates field 5 with the KEM key field 3 names, and only then records the nonce:
-a nonce seen in the last 5 minutes is a replay.
+a nonce seen in the last 5 minutes is a replay. One server is answered for 300 hellos a
+minute, so it can't fill the cache of nonces, which every peer shares.
 
 ### Reply (B to A)
 
