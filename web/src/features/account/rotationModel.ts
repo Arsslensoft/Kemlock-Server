@@ -120,6 +120,11 @@ export interface RotationDeps {
    * left out, the install carries none.
    */
   manifest?: (rewritten: ItemDto[]) => Promise<Uint8Array | null>;
+  /**
+   * Shows the new Recovery Kit and resolves true once the person has typed a piece back; false
+   * stops the rotation before anything is installed.
+   */
+  confirmKit?: (kit: { kitId: string; pieces: string[] }) => Promise<boolean>;
 }
 
 export interface RotationInput {
@@ -366,6 +371,14 @@ function isStaleManifest(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.slug === 'stale-manifest';
 }
 
+/** The person did not save the new Recovery Kit: nothing was installed. */
+export class RotationCancelled extends Error {
+  constructor() {
+    super('the rotation was cancelled');
+    this.name = 'RotationCancelled';
+  }
+}
+
 /**
  * Rotates the account's root key. Throws {@link RotationBlockedError} for an account that is in a
  * space or whose items can't be moved, {@link RotationPasswordError} for a wrong password, and the
@@ -424,6 +437,11 @@ export async function rotateKeys(
     // An account with no password has the kit and its devices as its ways back in: it always gets
     // a new kit, since the old one's pieces open nothing after the rotation.
     const kit = input.makeKit || !plan.hasPassword ? await deps.crypto.rotationKitMake() : null;
+    // Before the server has it: after the install an answer that is lost, a lock or a reload would
+    // take the only copy of the pieces, and for an account with no password the vault with them.
+    if (kit && deps.confirmKit && !(await deps.confirmKit({ kitId: kit.kitId, pieces: kit.pieces }))) {
+      throw new RotationCancelled();
+    }
     let deviceCopy: InstallRequest['deviceCopy'];
     if (plan.deviceCopies.some((copy) => copy.deviceId === deps.deviceId)) {
       const copy = await deps.crypto.rotationDeviceCopySeal(deps.userId, deps.deviceId, toVersion);

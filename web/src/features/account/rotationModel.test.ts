@@ -10,6 +10,7 @@ import { PasskeyError } from '@/lib/passkey';
 import { registerLocalStore } from '@/local/registry';
 import {
   RotationBlockedError,
+  RotationCancelled,
   RotationPasswordError,
   RotationProofSpentError,
   type RotationDeps,
@@ -190,6 +191,24 @@ describe('rotateKeys', () => {
     ).rejects.toBeInstanceOf(RotationProofSpentError);
     expect(api.install).toHaveBeenCalledTimes(1);
     expect(api.abandon).toHaveBeenCalled();
+  });
+
+  it('installs nothing until the new Recovery Kit is confirmed saved', async () => {
+    const { deps, api } = setup({});
+    const confirmKit = vi.fn(async (_kit: { pieces: string[] }) => false);
+    await expect(
+      rotateKeys({ ...deps, confirmKit }, { email: 'sam@example.org', password: 'pw', makeKit: true }),
+    ).rejects.toBeInstanceOf(RotationCancelled);
+    expect(confirmKit.mock.calls[0]?.[0].pieces.length).toBeGreaterThan(0);
+    expect(api.install).not.toHaveBeenCalled();
+    expect(api.abandon).toHaveBeenCalled();
+
+    const yes = setup({});
+    await rotateKeys(
+      { ...yes.deps, confirmKit: async () => true },
+      { email: 'sam@example.org', password: 'pw', makeKit: true },
+    );
+    expect(yes.api.install).toHaveBeenCalledTimes(1);
   });
 
   it('sends the list of the items it moved with the install, signed by the new keys', async () => {

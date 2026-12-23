@@ -436,6 +436,7 @@
   "security.rotate.kitMake": "Make a new Recovery Kit",
   "security.rotate.kitReplace": "Replace my Recovery Kit with a new one (the old pieces stop working)",
   "security.rotate.password": "Master password",
+  "security.rotate.kitFirst": "Save these new Recovery Kit pieces now, then type one of them back. Your keys are rotated only after that, and the old pieces stop working then.",
   "security.rotate.submit": "Rotate keys now",
   "security.rotate.dismiss": "I have saved it",
   "security.rotate.done": "The keys were rotated. Your new fingerprint is {fingerprint}.",
