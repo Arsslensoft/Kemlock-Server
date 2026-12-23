@@ -1416,6 +1416,10 @@ signature covers those).
   `edit` on the collection, and the writer's bundle is the one the chain records for it. For an
   unchained space it is the server's confirmed member list and the member's confirmed bundle
   ("Member confirmation"). A deletion needs the same edit access as any write.
+- **A writer who may write no more.** A client asks the right of the item's own collection, as the
+  member list stands now. A write signed by a member since taken out of the space, or since left
+  without edit on that collection, is still theirs, but it may have been made after: the client takes
+  it in only as the copy it accepted before, its floor or what the verified manifest lists.
 
 ### Where it travels
 

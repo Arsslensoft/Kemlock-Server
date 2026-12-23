@@ -84,7 +84,7 @@ describe('the verdict on a write signature', () => {
     resetFakeCrypto();
     await crypto.unlock(ACCOUNT, utf8(`wrapped:${ACCOUNT}`), new Uint8Array(), new Uint8Array());
     expect(await checker().verdict(signed)).toBe('signed');
-    expect(spaceSigner).toHaveBeenCalledWith(SPACE_ID, MEMBER, { former: true });
+    expect(spaceSigner).toHaveBeenCalledWith(SPACE_ID, MEMBER, { former: true, collection: signed.collectionId });
     expect(await checker().verdict({ ...signed, revision: 9 })).toBe('invalid');
   });
 

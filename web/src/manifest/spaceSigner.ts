@@ -15,6 +15,11 @@
 // and are held to the bundle they make.
 //
 // A space whose chain is refused, can't be read, or waits for first contact has no signer at all.
+//
+// For a write signature (`former`) a member who may no longer write there also answers: one taken
+// out, or one still confirmed whose edit on the item's collection is gone. What they signed while
+// they could is still theirs, so `standing` says `removed` and the write counts only as what was
+// accepted before (`writes.ts`).
 import type {
   CollectionPermission,
   GrantDto,
@@ -50,7 +55,10 @@ export function canEditSomewhere(
   return editsByGrant(member.user, view);
 }
 
-/** Whether a grant to the account, or to a group it is in, lets it edit a collection that exists. */
+/**
+ * Whether a grant to the account, or to a group it is in, lets it edit a collection that exists:
+ * any of them, or `collection` when one is named.
+ */
 function editsByGrant(
   user: string,
   view: {
@@ -58,9 +66,11 @@ function editsByGrant(
     grants: Array<{ collection: string; grantee: string; permission: string | CollectionPermission }>;
     groups: Array<{ id: string; members: string[] }>;
   },
+  collection?: string,
 ): boolean {
   return view.grants.some((grant) => {
     if (!EDIT.includes(grant.permission)) return false;
+    if (collection !== undefined && grant.collection !== collection) return false;
     if (!view.collections.some((collection) => collection.id === grant.collection)) return false;
     const [kind, id] = grant.grantee.split(':');
     if (kind === 'user') return id === user;
@@ -83,21 +93,32 @@ export interface SpaceSignerDeps {
   trace: { crypto: SpaceCrypto; pins?: PinStore | undefined };
 }
 
-/** A signer's bundle and whether the space has taken them out: a former member's write counts only up to what was accepted before (`writes.ts`). */
+/** What is asked of a signer of one item's write, beyond signing a manifest. */
+interface Asked {
+  former: boolean;
+  /** The collection of the item: the right to edit is asked of it, not of the space. */
+  collection?: string | undefined;
+}
+
+/** A signer's bundle and whether they may write no more: then the write counts only up to what was accepted before (`writes.ts`). */
 interface Standing {
   bundle: Uint8Array;
   removed: boolean;
 }
 
-/** The bundle the chain records for `signer`, null unless it shows them confirmed with `edit`. A write signed before the member was taken out is still theirs (docs/crypto.md, "Signed item writes"), so for `former` a revoked member counts too; whether they could edit then isn't known. */
-function chained(view: ChainView, signer: string, former: boolean): Standing | null {
+/** The bundle the chain records for `signer`, null unless it shows them confirmed with `edit`. A write signed before the member was taken out or lost that right is still theirs (docs/crypto.md, "Signed item writes"), so for `former` they count too; whether they could edit then isn't known. */
+function chained(view: ChainView, signer: string, { former, collection }: Asked): Standing | null {
   const member = view.members.find((candidate) => candidate.id === signer);
   if (!member || !member.bundle) return null;
+  let removed = false;
   if (member.status === 'confirmed') {
-    if (!editsByGrant(signer, view)) return null;
-  } else if (!(former && member.status === 'removed')) {
+    removed = !editsByGrant(signer, view, collection);
+  } else if (member.status === 'removed') {
+    removed = true;
+  } else {
     return null;
   }
+  if (removed && !former) return null;
   let bundle: Uint8Array;
   try {
     bundle = decodeB64(member.bundle);
@@ -106,7 +127,7 @@ function chained(view: ChainView, signer: string, former: boolean): Standing | n
   }
   const parsed = parseBundle(bundle);
   if (!parsed || uuidText(parsed.accountId) !== signer) return null;
-  return { bundle, removed: member.status === 'removed' };
+  return { bundle, removed };
 }
 
 /** The member list's view of who may sign for a space with no chain: the bundle of `signer`, or null. */
@@ -115,7 +136,7 @@ async function unchained(
   space: string,
   signer: string,
   me: string,
-  former: boolean,
+  { former, collection }: Asked,
 ): Promise<Standing | null> {
   const [members, view]: [MemberViewDto[], SpaceViewDto] = await Promise.all([
     deps.spaces.members(space),
@@ -128,7 +149,13 @@ async function unchained(
       candidate.user === signer && (candidate.state === 'confirmed' || (former && candidate.state === 'revoked')),
   );
   if (!member) return null;
-  if (member.state === 'confirmed' && !canEditSomewhere(member, view)) return null;
+  // In a space with no chain an owner or admin edits everything; anyone else by a grant.
+  const edits =
+    collection === undefined || member.role === 'owner' || member.role === 'admin'
+      ? canEditSomewhere(member, view)
+      : editsByGrant(member.user, view, collection);
+  const removed = member.state === 'revoked' || !edits;
+  if (removed && !former) return null;
   let bundle: Uint8Array;
   try {
     bundle = decodeB64(member.publicBundle);
@@ -148,7 +175,7 @@ async function unchained(
     if (error instanceof MemberNotVerified) return null;
     throw error;
   }
-  return { bundle, removed: member.state === 'revoked' };
+  return { bundle, removed };
 }
 
 /** Who may sign for `space`: the bundle of `signer`, or null. */
@@ -156,21 +183,22 @@ async function lookup(
   deps: SpaceSignerDeps,
   space: string,
   signer: string,
-  former: boolean,
+  asked: Asked,
 ): Promise<Standing | null> {
   const me = deps.accountId();
   if (me === null) return null;
   const trust = await deps.chain(space, me);
-  if (trust.kind === 'verified') return chained(trust.view, signer, former);
+  if (trust.kind === 'verified') return chained(trust.view, signer, asked);
   if (trust.kind !== 'unchained') return null;
-  return unchained(deps, space, signer, me, former);
+  return unchained(deps, space, signer, me, asked);
 }
 
 export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
   /** What the last answer for each (space, signer) found: removed, or a member. */
   const standings = new Map<string, 'member' | 'removed'>();
   const answer: SpaceSigner = async (space, signer, options) => {
-    const found = await lookup(deps, space, signer, options?.former === true);
+    const collection = options?.collection;
+    const found = await lookup(deps, space, signer, { former: options?.former === true, collection });
     if (!found) return null;
     const { bundle } = found;
     if (signer === deps.accountId()) {
@@ -178,14 +206,14 @@ export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
       const own = await deps.crypto.ownFingerprint().catch(() => null);
       if (own === null || own !== (await deps.crypto.fingerprint(bundle))) return null;
     }
-    standings.set(`${space}/${signer}`, found.removed ? 'removed' : 'member');
+    standings.set(`${space}/${signer}/${collection ?? ''}`, found.removed ? 'removed' : 'member');
     return bundle;
   };
   // What it answers is the verified chain's, or keys traced to a confirmation this browser can follow:
   // vouched, so the write checker may pin a bundle taken from it (`writes.ts`).
   answer.vouched = true;
-  // Whether the member it last answered for was taken out of the space; a write of theirs counts
+  // Whether the member it last answered for may write there no more; a write of theirs counts
   // only up to what this browser accepted before.
-  answer.standing = (space, signer) => standings.get(`${space}/${signer}`);
+  answer.standing = (space, signer, collection) => standings.get(`${space}/${signer}/${collection ?? ''}`);
   return answer;
 }

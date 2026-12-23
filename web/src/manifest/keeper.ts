@@ -77,8 +77,11 @@ export interface SpaceSigner {
   (
     space: string,
     signer: string,
-    /** For a write signature: a member taken out since signed what they signed before. */
-    options?: { former?: boolean },
+    /**
+     * For a write signature: a member taken out since, or one who has since lost the right to edit
+     * `collection`, signed what they signed before.
+     */
+    options?: { former?: boolean; collection?: string | undefined },
   ): Promise<Uint8Array | null>;
   /**
    * Whether the bundle it answers for a member other than this account is vouched: by the verified
@@ -88,11 +91,12 @@ export interface SpaceSigner {
    */
   vouched?: boolean;
   /**
-   * Whether the signer it last answered for in `space` was a member or had been taken out. A write
-   * signed by a member taken out counts only up to what this browser accepted before their removal
-   * (`writes.ts`, `vault.ts`). Left out, every signer is a member.
+   * Whether the signer it last answered for in `space` (and `collection`) may still write there
+   * (`member`) or not any more (`removed`: taken out, or their edit gone). A write signed by the
+   * latter counts only up to what this browser accepted before (`writes.ts`, `vault.ts`). Left out,
+   * every signer is a member.
    */
-  standing?: (space: string, signer: string) => 'member' | 'removed' | undefined;
+  standing?: (space: string, signer: string, collection?: string) => 'member' | 'removed' | undefined;
 }
 
 export interface KeeperDeps {
