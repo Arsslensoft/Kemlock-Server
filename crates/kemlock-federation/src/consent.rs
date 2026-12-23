@@ -621,8 +621,7 @@ impl<S: FedStore> Replica<S> {
                 }
             }
             for (key, of_user) in &by_user {
-                let (account, mut standing) =
-                    about_member(of_user.iter().copied(), settings.home);
+                let (account, mut standing) = about_member(of_user.iter().copied(), settings.home);
                 standing.retain(|record| record.signer != me);
                 // Every list first, as a replica that had been up to date applied each when it
                 // arrived: however often the space changed homes since, none was passed over.

@@ -950,11 +950,14 @@ impl MemberStore for SqlStore {
             // Only the registration named: one made since, or with another key, signed in again.
             // A signer that had already cleared the key (its sessions were ended, say) names none,
             // and that stands for whatever key is held here.
-            if DeviceRepo::get(self, signed_out.id).await?.is_some_and(|d| {
-                d.user == user
-                    && d.created_at.unix_timestamp() == signed_out.registered_at
-                    && (signed_out.jkt.is_none() || d.dpop_jkt == signed_out.jkt)
-            }) {
+            if DeviceRepo::get(self, signed_out.id)
+                .await?
+                .is_some_and(|d| {
+                    d.user == user
+                        && d.created_at.unix_timestamp() == signed_out.registered_at
+                        && (signed_out.jkt.is_none() || d.dpop_jkt == signed_out.jkt)
+                })
+            {
                 DeviceRepo::remove_signed_out(self, signed_out.id).await?;
                 gone += 1;
             }

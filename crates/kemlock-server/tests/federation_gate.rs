@@ -1910,7 +1910,9 @@ async fn an_erased_copy_returns_only_while_its_owner_has_the_account() {
     let b = Node::new("back-b", &fabric).await;
     pair(&a, &b).await;
     let user = new_user("member@example.org");
-    UserRepo::insert(a.store(), &user).await.expect("an account");
+    UserRepo::insert(a.store(), &user)
+        .await
+        .expect("an account");
     let owner = Owner::User(user.id);
     a.facade
         .set_policy(owner, Policy::Federated, vec![b.id])
