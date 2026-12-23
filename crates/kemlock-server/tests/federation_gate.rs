@@ -765,6 +765,24 @@ async fn three_servers_pair_replicate_fail_over_promote_and_fence() {
     assert_eq!(servers[1]["address"], b.domain.as_str());
     assert_eq!(servers[2]["address"], c.domain.as_str());
     assert_eq!(vaults[0]["epoch"], 1);
+    // A server that is no longer trusted is not one to send the phone to.
+    PeerRepo::set_peer_state(b.store(), c.id, PeerState::Contested)
+        .await
+        .expect("contested");
+    let without = phone_b
+        .send(
+            "GET",
+            &format!("/kem/v1/config?vault=user:{}", user.id.0),
+            None,
+            &[],
+            None,
+        )
+        .await;
+    let listed = without.json()["vaults"][0]["servers"].clone();
+    assert_eq!(listed.as_array().expect("servers").len(), 2);
+    PeerRepo::set_peer_state(b.store(), c.id, PeerState::Paired)
+        .await
+        .expect("trusted");
     // A device that was never registered here signs in with nothing it could present.
     let stranger = Phone::new(&b, &Arc::new(DpopSigner::es256()));
     let refused = stranger

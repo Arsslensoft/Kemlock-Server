@@ -35,7 +35,7 @@ use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
 use kemlock_federation::net::Http;
 use kemlock_federation::outbox::Withholding;
-use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
+use kemlock_federation::ports::{PeerRepo, PeerState, ReplicaStore, VaultRepo};
 use kemlock_federation::sendsync::SendSync;
 use kemlock_federation::{
     Connector, FedAdminRepo, Federation, HealthConfig, HttpLink, MemberStore, PairingLink,
@@ -349,11 +349,17 @@ impl FederationView for View {
                     )
                 } else {
                     match PeerRepo::get_peer(store, server).await? {
-                        Some(peer) => (
-                            peer.addresses.first().cloned().unwrap_or_default(),
-                            peer.identity_key,
-                        ),
-                        None => continue,
+                        // Devices aren't sent to a server this one no longer trusts. The home is
+                        // listed all the same: a list without it is one no app takes.
+                        Some(peer)
+                            if peer.state == PeerState::Paired || server == settings.home =>
+                        {
+                            (
+                                peer.addresses.first().cloned().unwrap_or_default(),
+                                peer.identity_key,
+                            )
+                        }
+                        _ => continue,
                     }
                 };
                 servers.push(ServerEntry {
