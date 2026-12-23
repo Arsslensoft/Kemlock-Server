@@ -65,6 +65,18 @@ describe('signInWithPasskey', () => {
     expect(fakeCalls).toEqual(expect.arrayContaining(['prfOpenRoot', 'unlockWithRoot']));
   });
 
+  it('sends the device id of the account the passkey names, not of the address typed', async () => {
+    const { deps } = setup(true, true);
+    const device = vi.fn(deps.device);
+    const handle = Uint8Array.from({ length: 16 }, () => 0x11);
+    deps.assert.mockResolvedValueOnce({
+      credential: { id: 'cred', response: { userHandle: encodeB64(handle) } } as never,
+      credentialId: utf8('cred'),
+    });
+    await signInWithPasskey({ ...deps, device }, 'someone-else@example.co');
+    expect(device).toHaveBeenCalledWith({ userId: '11111111-1111-1111-1111-111111111111' });
+  });
+
   it('signs in with the vault shut when the passkey has no PRF wrap', async () => {
     const { deps, session } = setup(false, true);
     expect(await signInWithPasskey(deps, 'sam@example.co')).toEqual({

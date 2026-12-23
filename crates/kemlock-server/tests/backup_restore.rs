@@ -12,7 +12,7 @@ use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_server::backups::{layout, run_backup};
 use kemlock_server::restore::{RestoreOptions, restore, restore_check};
 use kemlock_server::{Config, build};
-use kemlock_store_sql::SnapshotTable;
+use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::path::{Path, PathBuf};
 use time::macros::datetime;
 use uuid::Uuid;
@@ -424,8 +424,8 @@ async fn inspecting_an_archive_says_what_it_is_without_changing_anything() {
     assert!(error.contains("server.key"), "{error}");
 }
 
-/// An archive as v0.4.1 wrote it: its table list names `learned_keys`, which is no part of a
-/// snapshot now, with `learned` rows in its file. It has an attachment too.
+/// An archive as v0.4.1 wrote it: it holds `learned_keys` in the shape it had then, with `learned`
+/// rows in its file. It has an attachment too.
 async fn v0_4_1_archive(f: &Fixture, learned: u64) -> PathBuf {
     let layout = layout(&f.config).expect("a layout");
     let attachments = layout
@@ -445,6 +445,7 @@ async fn v0_4_1_archive(f: &Fixture, learned: u64) -> PathBuf {
         table.push_str("[\"00000000-0000-0000-0000-000000000001\"]\n");
     }
     std::fs::write(rows.join("learned_keys.jsonl"), table).expect("the old table");
+    snapshot.tables.retain(|t| t.name != "learned_keys");
     snapshot.tables.push(SnapshotTable {
         name: "learned_keys".to_owned(),
         columns: vec!["owner_id".to_owned()],
@@ -566,4 +567,31 @@ async fn a_server_does_not_start_over_a_restore_that_was_cut_off() {
         .expect("restored");
     assert!(!note.exists());
     build(&target).await.map(drop).expect("starts");
+}
+
+/// Another server on the same database has a data folder of its own, and no note in it.
+#[tokio::test]
+async fn a_server_with_its_own_data_folder_does_not_start_over_an_unfinished_restore() {
+    let f = fixture().await;
+    let target = config(&f.root.path().join("target"));
+    std::fs::create_dir_all(&target.data_folder).expect("the data folder");
+    let rows = f.root.path().join("rows");
+    let store = SqlStore::connect(&target.database_url)
+        .await
+        .expect("a database");
+    let snapshot = store.snapshot_to(&rows).await.expect("a snapshot");
+    // The rows are back and the files are not.
+    store
+        .restore_and_mark(&rows, &snapshot.tables)
+        .await
+        .expect("restored");
+    store.close().await.expect("closed");
+    let mut other = config(&f.root.path().join("other"));
+    other.database_url = target.database_url.clone();
+    std::fs::create_dir_all(&other.data_folder).expect("the data folder");
+
+    let refused = build(&other).await.expect_err("refused").to_string();
+
+    assert!(refused.contains("did not finish"), "{refused}");
+    assert!(!other.data_folder.join("opaque-setup.sealed").exists());
 }

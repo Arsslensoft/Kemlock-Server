@@ -8,7 +8,7 @@ import { forgetEndedSession, lockVault, signOut } from '@/app/actions';
 import { startAutoLock } from '@/app/autoLock';
 import { startOtherSessionsCleanup } from '@/app/otherSessionsCleanup';
 import { createDevicesApi } from '@/api/devices';
-import { getDeviceId } from '@/lib/device';
+import { hasDeviceId } from '@/lib/device';
 import { createPoliciesApi } from '@/api/policies';
 import { hasUnsavedItemForm } from '@/features/vault/forms/unsaved';
 import { sessionEndedTarget } from '@/app/sessionEnded';
@@ -63,7 +63,7 @@ void restored.then(() =>
   startOtherSessionsCleanup({
     session,
     devices: createDevicesApi(api),
-    usedBefore: getDeviceId() !== null,
+    usedBefore: hasDeviceId(),
   }),
 );
 

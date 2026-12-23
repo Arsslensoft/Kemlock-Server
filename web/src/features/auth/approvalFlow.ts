@@ -24,7 +24,7 @@ import type { CryptoPort } from '@/crypto-port';
 import { CryptoError } from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { approvalPhrase } from '@/lib/approvalPhrase';
-import { rememberDeviceId } from '@/lib/device';
+import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
 
 export interface DeviceApprovalDeps {
   approval: NewDeviceApi;
@@ -39,7 +39,7 @@ export interface DeviceApprovalDeps {
    */
   confirmFingerprint: (fingerprint: string, signal: AbortSignal) => Promise<boolean>;
   session: Session;
-  device: () => DeviceDto;
+  device: (account?: DeviceAccount) => DeviceDto;
   now?: () => number;
   /** Resolves after `ms`, or at once when `signal` aborts. */
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -121,7 +121,7 @@ export async function signInWithAnotherDevice(
     const requested = await deps.approval.request({
       email,
       publicKey: encodeB64(made.publicKey),
-      device: deps.device(),
+      device: deps.device({ email }),
     });
     // The words come from our own key. The server's are a cross-check: a request it stored under
     // another key would show up as words that do not match, and nothing is sealed to that key.
@@ -149,7 +149,7 @@ export async function signInWithAnotherDevice(
         const tokens = await deps.approval.verify(challenge);
         if (tokens.userId !== poll.accountId) throw new ApprovalRefused('account');
         deps.session.tokenStore.set(tokensFromResponse(tokens, now()));
-        rememberDeviceId(tokens.deviceId);
+        rememberDeviceId(tokens.deviceId, { userId: tokens.userId, email });
         deps.session.signedIn({
           email,
           userId: tokens.userId,

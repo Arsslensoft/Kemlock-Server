@@ -17,7 +17,11 @@ const profileApi = vi.hoisted(() => ({
   cancelEmailChange: vi.fn(),
   confirmEmailChange: vi.fn(),
 }));
-const session = vi.hoisted(() => ({ renamed: vi.fn(), tokenStore: { set: vi.fn() } }));
+const session = vi.hoisted(() => ({
+  renamed: vi.fn(),
+  tokenStore: { set: vi.fn() },
+  getState: () => ({ userId: 'account-1' }),
+}));
 const model = vi.hoisted(() => ({ changePassword: vi.fn(), requestEmailChange: vi.fn() }));
 const steps = vi.hoisted(() => ({ proofRequest: vi.fn() }));
 

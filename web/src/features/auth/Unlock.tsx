@@ -72,7 +72,15 @@ export default function Unlock() {
   // The kit opens one account's vault: wait until the session knows which, never ask with ''.
   const kitUser = kitAccount(state.userId);
   const signIn = useMemo(
-    () => createSignIn({ api, securityKey, crypto: vaultCrypto, session, device: thisDevice }),
+    () =>
+      createSignIn({
+        api,
+        securityKey,
+        crypto: vaultCrypto,
+        session,
+        // The tab knows which account it holds, whatever address it was reached by.
+        device: () => thisDevice({ userId: session.getState().userId }),
+      }),
     [],
   );
   useEffect(() => () => signIn.abandon(), [signIn]);

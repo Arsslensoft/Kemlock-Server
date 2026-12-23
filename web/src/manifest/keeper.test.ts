@@ -760,8 +760,8 @@ describe('signing the next manifest after this browser writes', () => {
   });
 
   it('makes every deletion of a space again after a restore, however old', async () => {
-    const run = setup();
-    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }));
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }, MEMBER));
     await run.sync([tombstone(A, 4, SPACE)]);
     run.advance(181 * 24 * 3600 * 1000);
     await run.keeper.verify(true);

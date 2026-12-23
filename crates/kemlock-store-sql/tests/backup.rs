@@ -250,8 +250,9 @@ async fn a_postgresql_or_mysql_snapshot_restores_into_sqlite() {
     }
 }
 
+/// A key kept for a server that was unpaired has no visit to come back from.
 #[tokio::test]
-async fn learned_keys_are_no_part_of_a_snapshot_and_an_old_snapshot_of_them_is_passed_over() {
+async fn learned_keys_are_restored_and_an_old_shape_of_them_is_passed_over() {
     let source = memory().await;
     populate(&source).await;
     source
@@ -266,11 +267,18 @@ async fn learned_keys_are_no_part_of_a_snapshot_and_an_old_snapshot_of_them_is_p
         .expect("kept");
     let dir = tempfile::tempdir().expect("a temp dir");
     let mut snapshot = source.snapshot_to(dir.path()).await.expect("the snapshot");
-    assert!(
-        snapshot.tables.iter().all(|t| t.name != "learned_keys"),
-        "peers vouch for them again at the next visit"
+    let target = memory().await;
+    target
+        .restore_and_mark(dir.path(), &snapshot.tables)
+        .await
+        .expect("restored");
+    assert_eq!(
+        target.learned_keys().await.expect("keys"),
+        source.learned_keys().await.expect("keys")
     );
-    assert!(!dir.path().join("learned_keys.jsonl").exists());
+    assert!(target.restore_unfinished().await.expect("read"));
+    target.finish_restore().await.expect("finished");
+    assert!(!target.restore_unfinished().await.expect("read"));
 
     // A snapshot made before the table named a vault lists it, with rows this schema can't take.
     std::fs::write(
@@ -279,6 +287,7 @@ async fn learned_keys_are_no_part_of_a_snapshot_and_an_old_snapshot_of_them_is_p
          [\"00000000-0000-4000-8000-000000000001\",\"AQID\",\"00000000-0000-4000-8000-000000000002\",1]\n",
     )
     .expect("an old file");
+    snapshot.tables.retain(|t| t.name != "learned_keys");
     snapshot.tables.push(SnapshotTable {
         name: "learned_keys".to_owned(),
         columns: ["server", "identity_key", "via", "learned_at"]
@@ -293,10 +302,6 @@ async fn learned_keys_are_no_part_of_a_snapshot_and_an_old_snapshot_of_them_is_p
         .await
         .expect("the restore passes over the old rows");
     assert!(target.learned_keys().await.expect("keys").is_empty());
-    assert_eq!(
-        target.row_counts().await.expect("counts"),
-        source.row_counts().await.expect("counts")
-    );
 }
 
 #[tokio::test]

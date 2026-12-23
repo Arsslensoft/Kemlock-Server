@@ -23,6 +23,19 @@
   overflow-wrap: anywhere;
   margin: 0;
 }
+/* A fingerprint's groups with their numbers, for a new device that asks for some by number. */
+.fp-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 10px 16px;
+  list-style: none;
+  padding: 0;
+}
+.fp-n {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
 .fp {
   font-family: var(--font-mono);
   font-size: 15px;
