@@ -445,7 +445,7 @@ export function useVaultActions() {
   // Several items in one batch, all or none (a dismissal on every member of a reuse group).
   const saveMany = useMutation({
     mutationFn: async (inputs: SaveInput[]) => {
-      for (let i = 0; i < inputs.length; i += 500) await saveBatch(deps, vaultStore, inputs.slice(i, i + 500));
+      await saveBatch(deps, vaultStore, inputs);
     },
     onSuccess: publish,
     onError: afterFailure,

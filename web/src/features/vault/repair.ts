@@ -6,6 +6,7 @@
 // Only what opens here under its own id, revision, kind and owner is offered, and never what a
 // signed list says is older or deleted (the keeper answers that). No React in here.
 import type { ItemDto } from '@/api/types';
+import { inBatches, writeBytes } from '@/import/batches';
 import { encodeB64 } from '@/lib/b64url';
 import { type VaultDeps, type VaultItem, type VaultStore, openDto, sealFor, spaceOf } from './vault';
 
@@ -41,7 +42,7 @@ export async function findUnlisted(deps: FindDeps, store: VaultStore): Promise<V
 /**
  * Writes each item once more as it is, at the next revision: the signed API signs it and the
  * manifest lists it. The body is left alone, so no device takes it for an edit of its content.
- * Each owner's items go in batches of 500, all or none within a batch.
+ * The items go in batches the server reads (500 writes, and by size), all or none within a batch.
  */
 export async function keepUnlisted(
   deps: Pick<VaultDeps, 'api' | 'crypto'>,
@@ -89,8 +90,7 @@ export async function keepUnlisted(
       },
     });
   }
-  for (let i = 0; i < writes.length; i += 500) {
-    const batch = writes.slice(i, i + 500);
+  for (const batch of inBatches(writes.map((write) => [write]), (write) => writeBytes(write.saved.data))) {
     await deps.api.putBatch({
       writes: batch.map(({ expectedRevision, item }) => ({ expectedRevision, item })),
     });

@@ -62,6 +62,27 @@ describe('saveBatch', () => {
     expect(store.items.get(b.id)?.data?.trashedAt).toBe(NOW.toISOString());
   });
 
+  it('splits what one request can not carry, and keeps what was stored when a later part fails', async () => {
+    const { deps, batches, store } = setup();
+    const send = deps.api.putBatch;
+    let calls = 0;
+    deps.api.putBatch = async (request) => {
+      calls += 1;
+      if (calls > 1) throw new Error('offline');
+      return send(request);
+    };
+    const big = 'x'.repeat(1_300_000);
+    await expect(
+      saveBatch(
+        deps,
+        store,
+        ['A', 'B', 'C'].map((name) => ({ kind: 'note', owner: OWNER, fields: { name, text: big } })),
+      ),
+    ).rejects.toThrow('offline');
+    expect(batches[0]?.writes).toHaveLength(2);
+    expect(store.snapshot().map((item) => item.data?.name)).toEqual(['A', 'B']);
+  });
+
   it('seals under the new revision, so each item opens as it was saved', async () => {
     const { deps, store, rows } = setup();
     const [saved] = await saveBatch(deps, store, [
