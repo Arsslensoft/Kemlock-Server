@@ -73,7 +73,7 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
     // The labels whose value is under the new keys, or is being written there.
     const moved = new Set<string>();
     let shut = 0;
-    const open = async (label: string, sealed: string): Promise<void> => {
+    const mustOpen = async (label: string, sealed: string): Promise<void> => {
       try {
         await opens(label, sealed);
       } catch (error) {
@@ -84,7 +84,7 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
     const failed = await resealLocalStores(account, async (label, sealed) => {
       const to = next.get(`${label}\n${sealed}`);
       if (to !== undefined) {
-        await open(label, to);
+        await mustOpen(label, to);
         moved.add(label);
         return to;
       }
@@ -102,7 +102,7 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
         // the kept copy, where it opens, is what can still be had.
         const copy = byLabel.get(label);
         if (copy === undefined) throw error;
-        await open(label, copy);
+        await mustOpen(label, copy);
         moved.add(label);
         return copy;
       }
