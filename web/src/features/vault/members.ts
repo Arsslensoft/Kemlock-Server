@@ -99,3 +99,10 @@ export function previousPasswordFields(
     ...(legacy ? { passwordHistory: undefined } : {}),
   };
 }
+
+/** An item's tags, as the apps keep them. The web vault shows them and writes none. */
+export function tagsOf(data: ItemData | null | undefined): string[] {
+  const tags = data?.['tags'];
+  if (!Array.isArray(tags)) return [];
+  return [...new Set(tags.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== ''))];
+}

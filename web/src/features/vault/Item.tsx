@@ -28,7 +28,7 @@ import { downloadFile } from './details/fileDownload';
 import { otpParamsOf } from './details/otp';
 import { itemFiles, useAdminFields, useCanWrite, useVault, useVaultActions, useVaultItem } from './hooks';
 import { siteInfoOf } from './itemLinks';
-import { itemNote } from './members';
+import { itemNote, tagsOf } from './members';
 import { ItemMenu, type ItemAction } from './ItemMenu';
 import { LinkedItems } from './LinkedItems';
 import { MoveDialog } from './MoveDialog';
@@ -109,6 +109,7 @@ export default function Item() {
   const login = item.kind === 'login' ? loginOf(item) : undefined;
   const notes = item.kind === 'note' ? noteOf(item) : itemNote(item.kind, item.data);
   const ageText = timeAgo(item.data?.updatedAt);
+  const tags = tagsOf(item.data);
   // The admin's fields show under the name and type the admin has for them now.
   const custom = resolveAdminFields(readCustomFields(item.data), adminFields);
   const customRows = custom.length > 0 ? <CustomFieldRows fields={custom} /> : null;
@@ -333,6 +334,17 @@ export default function Item() {
           </div>
           <div className="row">
             <p className="grow pre-wrap">{notes}</p>
+          </div>
+        </section>
+      ) : null}
+
+      {tags.length > 0 ? (
+        <section className="card" aria-labelledby="h-tags">
+          <div className="card-head">
+            <h2 id="h-tags">{t('item.tags')}</h2>
+          </div>
+          <div className="row">
+            <p className="grow wrap">{tags.join(', ')}</p>
           </div>
         </section>
       ) : null}

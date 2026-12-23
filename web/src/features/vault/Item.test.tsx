@@ -321,6 +321,18 @@ describe('every kind renders', () => {
   });
 });
 
+describe('tags', () => {
+  it('are shown, as an import or an app set them', () => {
+    show(make('login', { ...github, tags: ['Work', 'Servers'] }));
+    expect(screen.getByRole('region', { name: 'Tags' })).toHaveTextContent('Work, Servers');
+  });
+
+  it('take no card when there are none', () => {
+    show(make('login', github));
+    expect(screen.queryByRole('region', { name: 'Tags' })).not.toBeInTheDocument();
+  });
+});
+
 describe('a counter code', () => {
   it('moves its counter on for the next code', async () => {
     const code = make('otp', { name: 'Bank code', type: 'hotp', counter: 4, secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' });
