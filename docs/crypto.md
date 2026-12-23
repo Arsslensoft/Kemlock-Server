@@ -1405,7 +1405,10 @@ keeps one of them from freezing it.
   has not signed a manifest since (an app that writes none, for one), and is accepted by the comparison;
   whether it is *taken in* is up to its write signature ("Signed item writes", "What each party
   checks").
-- **Writing.** After its own writes, and only then, a client signs the manifest it last accepted
+- **Writing.** After its own writes, and only then (but for the web vault's first list of the
+  account's own vault: it has none yet, so it signs one before its first signed write, else a tab
+  closed between the two would leave an owner seen to sign with nothing naming its unsigned items,
+  every one held), a client signs the manifest it last accepted
   with items it was served taken in, at a counter one above the highest it knows (above the server's
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so

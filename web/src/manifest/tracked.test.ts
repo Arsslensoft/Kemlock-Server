@@ -25,6 +25,7 @@ function setup() {
   const keeper = {
     reset: vi.fn(),
     wrote: vi.fn(async () => undefined),
+    listFirst: vi.fn(async () => undefined),
   };
   return { api, keeper, tracked: trackedApi(api as unknown as VaultApi, keeper) };
 }
