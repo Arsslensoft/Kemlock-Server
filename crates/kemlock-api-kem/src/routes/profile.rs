@@ -52,7 +52,8 @@ use kemlock_app::profile::{
     ProfileError, ProfileRepo, ProfileView,
 };
 use kemlock_crypto::bundle::Bundle;
-use kemlock_crypto::{first_password, sig1};
+use kemlock_crypto::first_password::{self, FirstPassword};
+use kemlock_crypto::sig1;
 use kemlock_domain::{DeviceId, UserId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -703,7 +704,19 @@ where
         .await
         .map_err(AppError::from)?
         .ok_or(AppError::Unauthorized)?;
-    let message = first_password::message(ticket, &new.upload, &new.wrapped_root_key);
+    let resilience = api.store.resilience(user).await.map_err(AppError::from)?;
+    let (secret_key_version, auth_protocol_version) = new.stored_versions(&resilience);
+    let message = first_password::message(&FirstPassword {
+        ticket,
+        upload: &new.upload,
+        wrapped_root_key: &new.wrapped_root_key,
+        salt: &new.kdf.salt,
+        memory_kib: new.kdf.memory_kib,
+        iterations: new.kdf.iterations,
+        parallelism: new.kdf.parallelism,
+        secret_key_version,
+        auth_protocol_version,
+    });
     let signature = decode("keyProof", signature)?;
     Bundle::from_bytes(&account.public_bundle)
         .and_then(|bundle| {

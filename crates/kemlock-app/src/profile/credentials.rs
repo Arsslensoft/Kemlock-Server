@@ -12,7 +12,7 @@ use crate::notices::{Notice, Notices, PasswordChangedNotice};
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{PasswordAuth, SecretSeal, UserRepo};
 use crate::register::WRAPPED_ROOT_KEY_LEN;
-use kemlock_domain::{KdfParams, User, UserId};
+use kemlock_domain::{KdfParams, User, UserId, UserResilience};
 
 /// What the browser makes with the new master key: the last OPAQUE registration message, the
 /// settings and salt of the master key, and the root key wrapped under it and the record's export
@@ -29,6 +29,23 @@ pub struct NewCredentials {
     /// Optional `authProtocolVersion` (`1` = `opaque1`, `2` = `opaque2`); when `None`, preserves
     /// the account's current version. Downgrading from `2` to `1` is refused.
     pub auth_protocol_version: Option<u8>,
+}
+
+impl NewCredentials {
+    /// The `secretKeyVersion` and `authProtocolVersion` the account has once a first password of
+    /// these is stored: one left out keeps the account's `current` one, and the Secret Key's never
+    /// goes down.
+    pub fn stored_versions(&self, current: &UserResilience) -> (u8, u8) {
+        let secret_key = self
+            .secret_key_version
+            .map_or(current.secret_key_version, |version| {
+                version.max(current.secret_key_version)
+            });
+        let protocol = self
+            .auth_protocol_version
+            .unwrap_or(current.auth_protocol_version.max(1));
+        (secret_key, protocol)
+    }
 }
 
 /// New credentials that passed the checks the server can make: the record, ready to store.
@@ -208,13 +225,13 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
         takes_first_password(&account)?;
         let ticket = self.open_for_password(&account, ticket, jkt)?;
         let mut resilience = self.users.resilience(user).await?;
+        // The same rule the key proof is checked against.
+        let (secret_key_version, _) = new.stored_versions(&resilience);
         let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
         if ticket.protocol != checked.auth_protocol_version {
             return Err(ProfileError::SignInAgain);
         }
-        if let Some(version) = checked.secret_key_version {
-            resilience.secret_key_version = resilience.secret_key_version.max(version);
-        }
+        resilience.secret_key_version = secret_key_version;
         resilience.auth_protocol_version = checked.auth_protocol_version;
         resilience.opaque_epoch = ticket.epoch;
         let after = User {

@@ -367,11 +367,29 @@ its device proves it holds the account's keys: `keyProof` in
 `sig2`, as its bundle says) under context `"first-password"`, over
 
 ```text
-u32be(len(ticket)) ‖ ticket ‖ u32be(len(upload)) ‖ upload ‖ u32be(len(wrappedRootKey)) ‖ wrappedRootKey
+lp(ticket) ‖ lp(upload) ‖ lp(wrappedRootKey) ‖ lp(kdf.salt)
+  ‖ u32be(kdf.memoryKib) ‖ u32be(kdf.iterations) ‖ u32be(kdf.parallelism)
+  ‖ u32be(secretKeyVersion) ‖ u32be(authProtocolVersion)
+
+lp(x) = u32be(len(x)) ‖ x
 ```
 
-of the decoded bytes of that request's `ticket`, `upload` and `wrappedRootKey`. The server verifies
-it under the public bundle it holds for the account.
+of the decoded bytes of that request's `ticket`, `upload`, `wrappedRootKey` and `kdf.salt`, and its
+numbers. The two versions are the ones the server stores: one the request leaves out is signed as
+the account's current one (`secretKeyVersion` 0 and `authProtocolVersion` 1 for an account that has
+never had another, which is what a copy brought from another server starts with), and a
+`secretKeyVersion` never goes down. So nothing the server keeps from the request can be changed
+under the signature. The server verifies it under the public bundle it holds for the account.
+
+Known answer: ticket `"ticket"`, upload `"upload"`, wrappedRootKey `"wrapped"`, salt the bytes `00`
+to `0f`, 65536, 3, 4, versions 0 and 1 make
+
+```text
+000000067469636b65740000000675706c6f6164000000077772617070656400000010
+000102030405060708090a0b0c0d0e0f0001000000000003000000040000000000000001
+```
+
+(one string, cut here to fit).
 
 ### Rotating the root key
 
