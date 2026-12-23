@@ -47,9 +47,9 @@ test('a new browser signs in through an open device, with the phrase matching on
 
   // The new device hides four groups of the account's key fingerprint and opens only when they are
   // typed as the approving device shows them.
-  const fingerprint = page.getByRole('region', { name: "Your account's key fingerprint" }).locator('.phrase');
-  const shown = ((await fingerprint.textContent()) ?? '').trim();
-  const groups = shown.split(/\s+/);
+  const fingerprint = page.getByRole('region', { name: "Your account's key fingerprint" }).locator('.fp-digits');
+  await expect(fingerprint).toHaveCount(12);
+  const groups = await fingerprint.allTextContents();
   await expect(fresh.getByText('Type the hidden groups as your other device shows them')).toBeVisible({ timeout: 60_000 });
   for (const input of await fresh.getByLabel(/^Group \d+$/).all()) {
     const asked = await input.evaluate((element) => (element as HTMLInputElement).labels?.[0]?.textContent ?? '');
