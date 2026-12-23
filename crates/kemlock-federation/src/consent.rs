@@ -11,12 +11,13 @@
 use crate::error::{FedError, Result};
 use crate::extra::{AccountStanding, MemberApply, StoredOffer};
 use crate::home::{HomeRecord, Policy, VaultFederation};
-use crate::members::{self, Inherited, MemberAccount};
+use crate::members::{self, Inherited, MemberAccount, SignedOut};
 use crate::message::{OfferState, Request, Response};
 use crate::ports::{PeerState, StoredHomeRecord};
-use crate::publish::entity_key;
+use crate::publish::{Publisher, entity_key};
 use crate::replicate::{Channel, FedStore, Replica};
-use kemlock_domain::{Owner, ServerId, UserId};
+use kemlock_domain::{DeviceId, Owner, ServerId, UserId};
+use std::collections::BTreeSet;
 
 const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
 
@@ -95,6 +96,38 @@ fn account_predates_member(records: &[StoredHomeRecord], user: UserId) -> bool {
         (Some(account), Some(member)) => account < member,
         _ => false,
     }
+}
+
+/// The devices `user` had in an earlier record of the vault and has not among `held`: signed out
+/// here, or at a home before this one.
+fn signed_out(publisher: &Publisher, user: UserId, held: &[DeviceId]) -> Vec<DeviceId> {
+    let key = user.0.as_bytes();
+    let ids = |account: MemberAccount| account.devices.into_iter().map(|d| d.id);
+    let mut known = BTreeSet::new();
+    if let Some(Ok(account)) = publisher
+        .last(members::KIND, key)
+        .map(MemberAccount::from_payload)
+    {
+        known.extend(ids(account));
+    }
+    if let Some(Ok(heir)) = publisher
+        .last(members::HEIR_KIND, key)
+        .map(Inherited::from_payload)
+    {
+        known.extend(ids(heir.account));
+    }
+    if let Some(Ok(gone)) = publisher
+        .last(members::SIGNED_OUT_KIND, key)
+        .map(SignedOut::from_payload)
+    {
+        known.extend(gone.devices);
+    }
+    for id in held {
+        known.remove(id);
+    }
+    let mut gone: Vec<DeviceId> = known.into_iter().collect();
+    gone.drain(..gone.len().saturating_sub(members::MAX_SIGNED_OUT));
+    gone
 }
 
 impl<S: FedStore> Replica<S> {
@@ -464,6 +497,10 @@ impl<S: FedStore> Replica<S> {
             self.apply_signed_writes_record(record).await;
             return;
         }
+        if record.kind == members::SIGNED_OUT_KIND {
+            self.apply_signed_out_record(record).await;
+            return;
+        }
         if record.kind != members::KIND && record.kind != members::HEIR_KIND {
             tracing::debug!(kind = %record.kind, "a home record of a kind this server doesn't apply");
             return;
@@ -481,6 +518,35 @@ impl<S: FedStore> Replica<S> {
                 .member_ids(vault)
                 .await
                 .is_ok_and(|ids| ids.contains(&user)),
+        }
+    }
+
+    /// Applies a `member-signed-out` home record this server stored as applied.
+    pub(crate) async fn apply_signed_out_record(&self, record: &HomeRecord) {
+        let gone = match SignedOut::from_payload(&record.payload) {
+            Ok(gone) => gone,
+            Err(e) => {
+                tracing::warn!(error = %e, "a signed-out record is not valid");
+                return;
+            }
+        };
+        if !matches!(record.vault, Owner::Space(_))
+            || !self.belongs_to(record.vault, gone.user).await
+        {
+            return;
+        }
+        if let Err(e) = self
+            .store
+            .sign_out_copied_devices(
+                record.vault,
+                record.signer,
+                gone.user,
+                gone.origin,
+                &gone.devices,
+            )
+            .await
+        {
+            tracing::warn!(error = %e, "a member's devices could not be signed out");
         }
     }
 
@@ -590,6 +656,22 @@ impl<S: FedStore> Replica<S> {
                     }
                 }
             };
+            // Before the account: the record made now no longer lists what was signed out.
+            if !former.is_empty()
+                && let Some(from) = self.store.copy_origin(user).await?
+            {
+                let held = self.store.member_device_ids(user).await?;
+                let devices = signed_out(&publisher, user, &held);
+                if !devices.is_empty() || publisher.last(members::SIGNED_OUT_KIND, key).is_some() {
+                    let gone = SignedOut {
+                        user,
+                        origin: from,
+                        devices,
+                    };
+                    self.publish(&mut publisher, members::SIGNED_OUT_KIND, gone.to_payload())
+                        .await?;
+                }
+            }
             let Some(mut account) = account else {
                 continue;
             };

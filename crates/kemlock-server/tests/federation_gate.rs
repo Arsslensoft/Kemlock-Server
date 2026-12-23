@@ -1607,10 +1607,26 @@ async fn after_a_failover_the_old_homes_own_members_keep_their_space() {
     );
 }
 
+/// Whether the server of `phone` refuses the device-key sign-in of `device` outright.
+async fn refuses_device(phone: &Phone, device: DeviceId) -> bool {
+    phone
+        .send(
+            "POST",
+            "/kem/v1/auth/device-key/challenge",
+            None,
+            &[],
+            Some(json!({"deviceId": device.0})),
+        )
+        .await
+        .status
+        == StatusCode::UNAUTHORIZED
+}
+
 /// A space member whose own vault isn't federated is carried on by each new home of the space,
-/// to a replica added after a promotion and through a second promotion.
+/// to a replica added after a promotion and through a second promotion, and a device signed out
+/// at the new home is refused at every replica that holds a copy of the account.
 #[tokio::test]
-async fn a_promoted_space_home_carries_its_members_on() {
+async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_devices() {
     let fabric = Arc::new(Fabric::default());
     let a = Node::new("heir-a", &fabric).await;
     let b = Node::new("heir-b", &fabric).await;
@@ -1620,25 +1636,28 @@ async fn a_promoted_space_home_carries_its_members_on() {
         pair(one, other).await;
     }
 
-    // The member lives at A, with a phone; only the space is federated.
+    // The member lives at A, with a phone and a laptop; only the space is federated.
     let owner = new_user("owner@example.org");
     let member = new_user("member@example.org");
     for user in [&owner, &member] {
         UserRepo::insert(a.store(), user).await.expect("an account");
     }
     let phone_key = Arc::new(DpopSigner::es256());
-    let phone = Device {
+    let laptop_key = Arc::new(DpopSigner::es256());
+    let [phone, laptop] = [&phone_key, &laptop_key].map(|key| Device {
         id: DeviceId::random(),
         user: member.id,
         name: "A device".to_owned(),
         kind: DeviceKind::KemlockAndroid,
-        dpop_jkt: Some(phone_key.thumbprint()),
+        dpop_jkt: Some(key.thumbprint()),
         created_at: OffsetDateTime::now_utc(),
         last_seen_at: OffsetDateTime::now_utc(),
-    };
-    DeviceRepo::upsert(a.store(), &phone)
-        .await
-        .expect("a device");
+    });
+    for device in [&phone, &laptop] {
+        DeviceRepo::upsert(a.store(), device)
+            .await
+            .expect("a device");
+    }
     let (space, _) = make_space(&a, &[&owner, &member], false).await;
     let vault = Owner::Space(space);
     a.facade
@@ -1689,13 +1708,45 @@ async fn a_promoted_space_home_carries_its_members_on() {
 
     // B is lost too and C takes over: the member signs in there.
     fabric.set_down(b.id, true);
+    // One phone for each server: a server takes a proof id only once.
+    let [at_b, at_c, at_d] = [&b, &c, &d].map(|node| Phone::new(node, &phone_key));
     c.facade.promote(vault, unix_now()).await.expect("promoted");
     c.visit(&d).await;
     d.facade
         .accept_demotion(vault)
         .await
         .expect("D's admin accepts C");
-    Phone::new(&c, &phone_key).sign_in(phone.id).await;
+    at_c.sign_in(phone.id).await;
+    fabric.set_down(b.id, false);
+    c.visit(&b).await;
+    b.facade
+        .accept_demotion(vault)
+        .await
+        .expect("B's admin accepts C");
+    c.visit(&b).await;
+    c.visit(&d).await;
+    for server in [&at_b, &at_c, &at_d] {
+        server.sign_in(phone.id).await;
+    }
+
+    // The phone is stolen, and the member signs it out at C.
+    DeviceRepo::remove(c.store(), phone.id)
+        .await
+        .expect("signed out");
+    c.visit(&b).await;
+    c.visit(&d).await;
+    for server in [&at_b, &at_c, &at_d] {
+        assert!(
+            refuses_device(server, phone.id).await,
+            "{} still takes the signed-out phone",
+            server.domain
+        );
+    }
+    for node in [&b, &c, &d] {
+        Phone::new(node, &laptop_key)
+            .sign_in(laptop.id)
+            .await;
+    }
 }
 
 // ---- the event logs: only when the sender's Send and the receiver's Pull are both on ----

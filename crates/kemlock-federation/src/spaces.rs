@@ -870,18 +870,27 @@ impl<S: FedStore> Replica<S> {
             return;
         };
         let key = user.0.as_bytes().to_vec();
-        let latest = records
-            .into_iter()
-            .filter(|r| r.status == crate::ports::HomeStatus::Applied)
-            .filter(|r| {
-                [crate::members::KIND, crate::members::HEIR_KIND].contains(&r.record.kind.as_str())
-            })
-            .filter(|r| {
-                crate::publish::entity_key(&r.record.payload).as_deref() == Some(key.as_slice())
-            })
-            .max_by_key(|r| r.record.index);
-        if let Some(stored) = latest {
-            self.apply_member_record(&stored.record).await;
+        let mut account = None;
+        let mut signed_out = None;
+        // In index order, so the last of each is the newest.
+        for stored in records {
+            if stored.status != crate::ports::HomeStatus::Applied
+                || crate::publish::entity_key(&stored.record.payload).as_deref()
+                    != Some(key.as_slice())
+            {
+                continue;
+            }
+            match stored.record.kind.as_str() {
+                crate::members::KIND | crate::members::HEIR_KIND => account = Some(stored.record),
+                crate::members::SIGNED_OUT_KIND => signed_out = Some(stored.record),
+                _ => {}
+            }
+        }
+        if let Some(record) = account {
+            self.apply_member_record(&record).await;
+        }
+        if let Some(record) = signed_out {
+            self.apply_signed_out_record(&record).await;
         }
     }
 

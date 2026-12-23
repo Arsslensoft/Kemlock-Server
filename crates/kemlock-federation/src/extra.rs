@@ -384,6 +384,34 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(None))
     }
 
+    /// The server the copy `user` came from, `None` for an account that began here.
+    fn copy_origin(&self, _user: UserId) -> impl Future<Output = R<Option<ServerId>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The ids of every device `user` has here.
+    fn member_device_ids(
+        &self,
+        _user: UserId,
+    ) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
+    /// Takes away devices that `home`, the home of the space `vault`, says `user` no longer has,
+    /// from a copy that follows an earlier home of the space, or `origin` where the personal
+    /// vault isn't federated here. It only ever takes away: nothing for an account that began
+    /// here or a copy this server or `home` speaks for. Returns how many devices went.
+    fn sign_out_copied_devices(
+        &self,
+        _vault: Owner,
+        _home: ServerId,
+        _user: UserId,
+        _origin: ServerId,
+        _devices: &[DeviceId],
+    ) -> impl Future<Output = R<u64>> + Send {
+        ready(Ok(0))
+    }
+
     /// [`apply_member_account`](Self::apply_member_account) for an account `home` publishes in
     /// the place of `origin`, which spoke for it before `home` took the space over. It makes a
     /// copy where there is none and updates one that follows `home`, and nothing else; the copy it

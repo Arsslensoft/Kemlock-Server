@@ -849,6 +849,66 @@ impl MemberStore for SqlStore {
             .map(|account| (origin, account)))
     }
 
+    async fn copy_origin(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        Ok(self
+            .copy_row(user)
+            .await?
+            .map(|copy| ServerId(copy.origin.unwrap_or(copy.home))))
+    }
+
+    async fn member_device_ids(&self, user: UserId) -> Result<Vec<DeviceId>, StoreError> {
+        Ok(DeviceRepo::list(self, user)
+            .await?
+            .into_iter()
+            .map(|d| d.id)
+            .collect())
+    }
+
+    async fn sign_out_copied_devices(
+        &self,
+        vault: Owner,
+        home: ServerId,
+        user: UserId,
+        origin: ServerId,
+        devices: &[DeviceId],
+    ) -> Result<u64, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        // Only a copy; not one this server speaks for, and not one `home` speaks for, which
+        // takes the whole list of its devices from the account's record.
+        let Some(copy) = self.copy_row(user).await? else {
+            return Ok(0);
+        };
+        if copy.home == me.0 || copy.home == home.0 {
+            return Ok(0);
+        }
+        // Only for a space that was taken over, and a copy that came from an earlier home of it.
+        // Where this server didn't see that home replaced, the server `home` says the copy came
+        // from will do, unless the personal vault is federated here: its home's word isn't taken
+        // from `home` then.
+        let Some(space) = VaultRepo::get_vault(self, vault).await? else {
+            return Ok(0);
+        };
+        let replaced = space.home_history.iter().any(|(_, was)| was.0 == copy.home);
+        let named = copy.home == origin.0
+            && !VaultRepo::get_vault(self, Owner::User(user))
+                .await?
+                .is_some_and(|v| v.policy == Policy::Federated);
+        if space.epoch <= 1 || !(replaced || named) {
+            return Ok(0);
+        }
+        let mut gone = 0;
+        for id in devices {
+            if DeviceRepo::get(self, *id)
+                .await?
+                .is_some_and(|d| d.user == user)
+            {
+                DeviceRepo::remove(self, *id).await?;
+                gone += 1;
+            }
+        }
+        Ok(gone)
+    }
+
     async fn apply_member_account(
         &self,
         vault: Owner,

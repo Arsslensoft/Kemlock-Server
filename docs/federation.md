@@ -824,7 +824,17 @@ one whose personal vault it federates. A copy made this way remembers where the 
 takes that server's own record when one arrives, and follows it from then on. This carries members
 on to a replica added after a promotion, and through the next one.
 
-A server that predates this kind ignores it.
+The new home also publishes `member-signed-out`: `{0: 1, 1: user id, 2: the server the copy came
+from, 3: up to 1024 device ids}`, the devices an earlier account record of the space listed that the
+home no longer has, kept from one record to the next. A replica of a space that has changed homes
+removes them, with their sessions, from a copy that follows an earlier home of the space, or the
+server the record names where the replica doesn't federate the personal vault. It is a removal only:
+nothing for an account that began there, or for a copy the signing home speaks for, whose account
+record already lists its devices.
+
+A device the new home never had can't be signed out from there. The account's own server, where it
+still runs, keeps the device and lists it again in its next account record, so sign it out there
+too. A server that predates these two kinds ignores them.
 
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's

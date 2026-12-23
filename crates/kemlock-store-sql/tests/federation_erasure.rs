@@ -834,6 +834,7 @@ async fn an_inherited_account_makes_a_copy_that_its_own_server_can_take_back() {
             .await,
         Ok(MemberApply::Applied)
     );
+    assert_eq!(store.copy_origin(id).await, Ok(Some(old_home)));
     assert_eq!(
         store.account_standing(id).await,
         Ok(AccountStanding::Copy(new_home))
@@ -873,6 +874,60 @@ async fn an_inherited_account_makes_a_copy_that_its_own_server_can_take_back() {
         Ok(MemberApply::Unchanged)
     );
     assert_eq!(store.is_replica_account(local.id).await, Ok(false));
+}
+
+/// A space's new home takes signed-out devices away from the copies that follow a former home, and
+/// from no other account.
+#[tokio::test]
+async fn a_new_space_home_only_takes_devices_from_copies_of_the_home_it_replaced() {
+    let store = memory().await;
+    let old_home = ServerId::random();
+    let new_home = ServerId::random();
+    let stranger = ServerId::random();
+    let space = Owner::Space(SpaceId::random());
+    let id = UserId::random();
+    let phone = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("ada"));
+    copy.devices = vec![registration(phone, "phone")];
+    store
+        .apply_member_account(space, old_home, &copy)
+        .await
+        .expect("the copy");
+    let mut settings = VaultFederation::federated(space, new_home, vec![old_home]);
+    settings.epoch = 2;
+    settings.home_history = vec![(1, old_home)];
+    store.put_vault(&settings).await.expect("settings");
+
+    // A copy from a server that never was the space's home, and one named for it wrongly.
+    let other = UserId::random();
+    let tablet = DeviceId::random();
+    let mut theirs = copy_of(other, &unique_email("mo"));
+    theirs.devices = vec![registration(tablet, "tablet")];
+    store
+        .apply_member_account(Owner::Space(SpaceId::random()), stranger, &theirs)
+        .await
+        .expect("another copy");
+    assert_eq!(
+        store
+            .sign_out_copied_devices(space, new_home, other, old_home, &[tablet])
+            .await,
+        Ok(0)
+    );
+    // Another account's device named under this one stays.
+    assert_eq!(
+        store
+            .sign_out_copied_devices(space, new_home, id, old_home, &[tablet])
+            .await,
+        Ok(0)
+    );
+    assert_eq!(
+        store
+            .sign_out_copied_devices(space, new_home, id, old_home, &[phone])
+            .await,
+        Ok(1)
+    );
+    assert_eq!(store.member_device_ids(id).await, Ok(Vec::new()));
+    assert_eq!(store.member_device_ids(other).await, Ok(vec![tablet]));
 }
 
 /// A server that became the home of a copied account speaks for it: its changes go to the others.
