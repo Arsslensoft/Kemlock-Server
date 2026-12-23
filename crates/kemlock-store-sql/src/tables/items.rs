@@ -61,7 +61,7 @@ pub(crate) fn owner_from(owner_type: i16, owner_id: Uuid) -> Result<Owner, Store
     }
 }
 
-fn format_from(s: &str) -> Result<ItemFormat, StoreError> {
+pub(crate) fn format_from(s: &str) -> Result<ItemFormat, StoreError> {
     match s {
         "kem1" => Ok(ItemFormat::Kem1),
         _ => Err(corrupt("item format")),

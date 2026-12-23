@@ -14,7 +14,9 @@ use crate::store::SqlStore;
 use crate::tables::space_chain::held;
 use crate::tables::space_tables::{collections, item_collections};
 use crate::tables::{changes, items, server_meta, signed_writes, sync_horizon};
-use kemlock_app::ports::{ChangePage, EachPage, HeldPage, ItemStore, StoreError};
+use kemlock_app::ports::{
+    ChangePage, EachPage, HeldPage, ItemStore, MAX_PAGE_BYTES, StoreError,
+};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
     ChangeId, Hlc, Item, ItemDraft, ItemId, Owner, Revision, ServerId, VersionVector,
@@ -22,8 +24,8 @@ use kemlock_domain::{
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Select, TransactionTrait,
 };
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
@@ -105,7 +107,6 @@ impl ItemStore for SqlStore {
         }
         // A page of zero items could never make progress.
         let limit = limit.max(1);
-        let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
 
         let mut query = items::Entity::find()
             .filter(owner_condition(owners))
@@ -113,10 +114,13 @@ impl ItemStore for SqlStore {
         if !since.is_empty() {
             query = query.filter(uncovered_condition(since));
         }
+        let query = query
+            .order_by_asc(items::Column::Origin)
+            .order_by_asc(items::Column::Seq);
+        let limit = self.rows_within_budget(query.clone(), limit).await?;
+        let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
         // One row more than the page, to know whether another page follows.
         let mut rows = query
-            .order_by_asc(items::Column::Origin)
-            .order_by_asc(items::Column::Seq)
             .limit(u64::from(limit) + 1)
             .all(self.reader())
             .await
@@ -186,7 +190,6 @@ impl ItemStore for SqlStore {
         limit: u32,
     ) -> Result<EachPage, StoreError> {
         let limit = limit.max(1);
-        let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
         let mut parts = Vec::new();
         for chunk in group_by_cursor(owners).chunks(GROUPS_PER_QUERY) {
             let mut any = Condition::any();
@@ -197,12 +200,15 @@ impl ItemStore for SqlStore {
                 }
                 any = any.add(branch);
             }
-            let mut rows = items::Entity::find()
+            let query = items::Entity::find()
                 .filter(any)
                 .filter(not_held())
                 .order_by_asc(items::Column::Origin)
-                .order_by_asc(items::Column::Seq)
-                .limit(u64::from(limit) + 1)
+                .order_by_asc(items::Column::Seq);
+            let fits = self.rows_within_budget(query.clone(), limit).await?;
+            let page_len = usize::try_from(fits).unwrap_or(usize::MAX);
+            let mut rows = query
+                .limit(u64::from(fits) + 1)
                 .all(self.reader())
                 .await
                 .store()?;
@@ -261,15 +267,18 @@ impl ItemStore for SqlStore {
             if !since.is_empty() {
                 query = query.filter(uncovered_condition(since));
             }
-            let mut rows = query
+            let query = query
                 .order_by_asc(items::Column::Origin)
-                .order_by_asc(items::Column::Seq)
-                .limit(u64::from(limit) + 1)
+                .order_by_asc(items::Column::Seq);
+            let fits = self.rows_within_budget(query.clone(), limit).await?;
+            let part_len = usize::try_from(fits).unwrap_or(usize::MAX);
+            let mut rows = query
+                .limit(u64::from(fits) + 1)
                 .all(self.reader())
                 .await
                 .store()?;
-            more |= rows.len() > page_len;
-            rows.truncate(page_len);
+            more |= rows.len() > part_len;
+            rows.truncate(part_len);
             for row in rows {
                 found.push((*collection, row.into_domain()?));
             }
@@ -405,6 +414,41 @@ impl ItemStore for SqlStore {
 }
 
 impl SqlStore {
+    /// `limit`, or less when the ciphertexts of the first `limit` rows of `query`, in its order,
+    /// pass [`MAX_PAGE_BYTES`]: how many of them stay within it, and at least one. Only the lengths
+    /// are read, so a page is cut before its rows are loaded.
+    async fn rows_within_budget(
+        &self,
+        query: Select<items::Entity>,
+        limit: u32,
+    ) -> Result<u32, StoreError> {
+        // PostgreSQL's LENGTH is a 32-bit integer and MySQL casts to SIGNED, not BIGINT.
+        let size = match self.reader().get_database_backend() {
+            DbBackend::MySql => "CAST(COALESCE(LENGTH(ciphertext), 0) AS SIGNED)",
+            _ => "CAST(COALESCE(LENGTH(ciphertext), 0) AS BIGINT)",
+        };
+        let sizes: Vec<i64> = query
+            .select_only()
+            .column_as(Expr::cust(size), "bytes")
+            .limit(u64::from(limit))
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let mut bytes = 0u64;
+        let fitting = sizes
+            .iter()
+            .take_while(|size| {
+                bytes = bytes.saturating_add(u64::try_from(**size).unwrap_or(0));
+                bytes <= MAX_PAGE_BYTES
+            })
+            .count();
+        if fitting == sizes.len() {
+            return Ok(limit);
+        }
+        Ok(u32::try_from(fitting.max(1)).unwrap_or(limit))
+    }
+
     /// `put` for one or more drafts in one transaction: all are stored or none is.
     async fn write_drafts(&self, drafts: Vec<ItemDraft>) -> Result<Vec<Item>, StoreError> {
         if drafts.is_empty() {

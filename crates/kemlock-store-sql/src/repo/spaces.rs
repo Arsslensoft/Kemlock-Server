@@ -7,6 +7,7 @@
 //! ordinary item's, and its collection is recorded in the same transaction.
 
 use super::items::{lock_meta, release_written, write_in};
+use crate::convert::{from_i64, from_i64_u32};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::change_password_requests as cp_requests;
@@ -27,7 +28,7 @@ use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member,
     MemberState, Space, SpaceRole, SpaceState,
 };
-use kemlock_domain::{Item, ItemDraft, ItemId, Owner, SpaceId, UserId};
+use kemlock_domain::{Item, ItemDraft, ItemId, Owner, Revision, SpaceId, UserId};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
@@ -35,6 +36,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 impl SpaceRepo for SqlStore {
@@ -145,9 +147,17 @@ impl SpaceRepo for SqlStore {
     }
 
     async fn space_items(&self, space: SpaceId) -> Result<Vec<SpaceItemInfo>, StoreError> {
-        let rows = item_rows::Entity::find()
+        // Only the columns answered: a space's ciphertexts needn't be in memory to count them.
+        let rows: Vec<(Uuid, String, i64, i64, Option<OffsetDateTime>)> = item_rows::Entity::find()
+            .select_only()
+            .column(item_rows::Column::Id)
+            .column(item_rows::Column::Format)
+            .column(item_rows::Column::KeyVersion)
+            .column(item_rows::Column::Revision)
+            .column(item_rows::Column::DeletedAt)
             .filter(item_rows::Column::OwnerType.eq(i16::from(Owner::TYPE_SPACE)))
             .filter(item_rows::Column::OwnerId.eq(space.0))
+            .into_tuple()
             .all(self.reader())
             .await
             .store()?;
@@ -160,15 +170,14 @@ impl SpaceRepo for SqlStore {
             .map(|row| (row.item_id, row.collection_id))
             .collect();
         let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let item = row.into_domain()?;
+        for (id, format, key_version, revision, deleted_at) in rows {
             out.push(SpaceItemInfo {
-                id: item.id,
-                collection: links.get(&item.id.0).map(|c| CollectionId(*c)),
-                format: item.format,
-                key_version: item.key_version,
-                revision: item.revision,
-                deleted: item.is_tombstone(),
+                id: ItemId(id),
+                collection: links.get(&id).map(|c| CollectionId(*c)),
+                format: item_rows::format_from(&format)?,
+                key_version: from_i64_u32(key_version, "key version")?,
+                revision: Revision(from_i64(revision, "revision")?),
+                deleted: deleted_at.is_some(),
             });
         }
         Ok(out)

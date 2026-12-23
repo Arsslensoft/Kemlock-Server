@@ -536,6 +536,11 @@ pub struct EachPage {
     pub more: bool,
 }
 
+/// The most ciphertext one page of items carries, so a page of large items neither fills the
+/// server's memory nor passes what a client reads in one answer. A page always holds at least one
+/// item.
+pub const MAX_PAGE_BYTES: u64 = 4 * 1024 * 1024;
+
 /// One page of held items, see [`ItemStore::held_since_each`]: each item comes with the collection it
 /// is held in, whose vector its change id advances.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
