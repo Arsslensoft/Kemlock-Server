@@ -17,7 +17,7 @@ export interface SpaceCopy {
   /** A sync of the vault has finished, and the last one did not fail. */
   synced: boolean;
   store: Pick<VaultStore, 'items' | 'held' | 'unopened' | 'beforeFullSync'>;
-  warning: Pick<ManifestWarning, 'manifests' | 'items'>;
+  warning: Pick<ManifestWarning, 'manifests' | 'items' | 'leftOut'>;
   /** What a restore of the server has still to send back from this browser (vault/restore.ts). */
   unsent: ReadonlyArray<{ owner: string }>;
   /** A restore of the space brought a removed member back, and that is not settled. */
@@ -39,7 +39,7 @@ export function isWholeCopy(spaceId: string, copy: SpaceCopy): boolean {
   for (const had of store.beforeFullSync.values()) {
     if (had.owner === owner && (store.items.get(had.id)?.revision ?? 0) < had.revision) return false;
   }
-  return !warning.manifests.some((m) => m.owner === owner) && !warning.items.some((i) => i.owner === owner);
+  return ![...warning.manifests, ...warning.items, ...(warning.leftOut ?? [])].some((found) => found.owner === owner);
 }
 
 /**
