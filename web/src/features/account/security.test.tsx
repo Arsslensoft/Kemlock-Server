@@ -408,6 +408,16 @@ describe('SecurityView', () => {
 });
 
 describe('EmergencyCard', () => {
+  it('says so where the server can send no mail, and nothing where it does not say', () => {
+    security({}, { mailConfigured: false });
+    expect(screen.getByText(/This server can't send mail, so nothing is sent to you/)).toBeInTheDocument();
+  });
+
+  it('says nothing of mail where the server does not say', () => {
+    security({}, {});
+    expect(screen.queryByText(/This server can't send mail, so nothing/)).not.toBeInTheDocument();
+  });
+
   it('lists contacts with their state and invites a new one', async () => {
     const props = security({}, { trustedContacts: [viewOf({ state: 'confirmed' })] });
     expect(screen.getByText('jordan@example.co')).toBeInTheDocument();

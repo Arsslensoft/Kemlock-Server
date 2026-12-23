@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '@/api/errors';
+import { ApiError, NetworkError } from '@/api/errors';
 import type { InstallRequest, RotationPlanDto, StagedItemDto } from '@/api/rotation';
 import type { ItemDto } from '@/api/types';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
@@ -13,6 +13,7 @@ import {
   RotationCancelled,
   RotationPasswordError,
   RotationProofSpentError,
+  RotationUnknownError,
   type RotationDeps,
   readdPasskeyUnlock,
   rotateKeys,
@@ -60,6 +61,11 @@ const B = '00000000-0000-4000-8000-00000000000b';
 
 function incomplete(): ApiError {
   return new ApiError(409, { type: 'urn:kemlock:problem:rotation-incomplete', title: 'changed' } as never);
+}
+
+/** The server's refusal of a proof that ran out. */
+function refused(): ApiError {
+  return new ApiError(400, { type: 'urn:kemlock:problem:invalid-request', title: 'bad', detail: 'the code is wrong' } as never);
 }
 
 function setup(overrides: { plans?: RotationPlanDto[]; pages?: ItemDto[][]; install?: () => Promise<unknown> } = {}) {
@@ -195,7 +201,7 @@ describe('rotateKeys', () => {
 
   it('installs nothing until the new Recovery Kit is confirmed saved', async () => {
     const { deps, api } = setup({});
-    const confirmKit = vi.fn(async (_kit: { pieces: string[] }) => false);
+    const confirmKit = vi.fn(async (_kit: { pieces: string[] }): Promise<false> => false);
     await expect(
       rotateKeys({ ...deps, confirmKit }, { email: 'sam@example.org', password: 'pw', makeKit: true }),
     ).rejects.toBeInstanceOf(RotationCancelled);
@@ -205,10 +211,50 @@ describe('rotateKeys', () => {
 
     const yes = setup({});
     await rotateKeys(
-      { ...yes.deps, confirmKit: async () => true },
+      { ...yes.deps, confirmKit: async () => ({}) },
       { email: 'sam@example.org', password: 'pw', makeKit: true },
     );
     expect(yes.api.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs with the proof given beside the saved kit, and asks again beside the same kit when it ran out', async () => {
+    let calls = 0;
+    const { deps, installs } = setup({
+      install: async () => {
+        if (calls++ === 0) throw refused();
+        return { keyVersion: 2, tokens: null };
+      },
+    });
+    const proofs = ['111111', '222222'];
+    const seen: Array<{ pieces: string[]; refused?: unknown }> = [];
+    const result = await rotateKeys(
+      {
+        ...deps,
+        confirmKit: async (kit) => {
+          seen.push(kit);
+          return { proof: proofs[seen.length - 1] as string };
+        },
+      },
+      { email: 'sam@example.org', password: 'pw', makeKit: true },
+    );
+    expect(installs.map((request) => request.proof)).toEqual(proofs);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.refused).toBeUndefined();
+    expect(seen[1]?.refused).toBeInstanceOf(ApiError);
+    expect(seen[1]?.pieces).toEqual(seen[0]?.pieces);
+    expect(installs[1]?.kit).toEqual(installs[0]?.kit);
+    expect(result.kit?.pieces).toEqual(seen[0]?.pieces);
+  });
+
+  it('says it is not known whether the keys were rotated when the answer to a new kit\'s install is lost', async () => {
+    const { deps } = setup({
+      install: async () => {
+        throw new NetworkError(new Error('offline'));
+      },
+    });
+    await expect(
+      rotateKeys({ ...deps, confirmKit: async () => ({}) }, { email: 'sam@example.org', password: 'pw', makeKit: true }),
+    ).rejects.toBeInstanceOf(RotationUnknownError);
   });
 
   it('sends the list of the items it moved with the install, signed by the new keys', async () => {

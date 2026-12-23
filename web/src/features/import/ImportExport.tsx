@@ -2,6 +2,7 @@
 // file is parsed by the import worker (kemlock-import as WebAssembly), its items are sealed here and
 // then synced; nothing of it is uploaded in the clear.
 import { useState } from 'react';
+import { NetworkError } from '@/api/errors';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { readBytes } from '@/lib/files';
@@ -11,7 +12,6 @@ import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/tools.css';
-import { NetworkError } from '@/api/errors';
 import { deps as vaultDeps, readBack, useVault, vaultKey } from '@/features/vault/hooks';
 import { isHiddenKind } from '@/features/vault/kinds';
 import { type VaultItem, isTrashed, vaultStore } from '@/features/vault/vault';
@@ -687,6 +687,16 @@ export function refusedItems(owners: ReadonlySet<string>): number {
   }).length;
 }
 
+/**
+ * Takes in what the server holds now, before an export; fails rather than leave the file to be
+ * written from what is held: stale, or, after a lock, empty.
+ */
+export async function refreshForExport(): Promise<void> {
+  const epoch = vaultStore.epoch;
+  if (!(await readBack())) throw new NetworkError('the vault could not be read');
+  if (vaultStore.epoch !== epoch) throw new ImportWorkerError('cancelled');
+}
+
 export default function ImportExport() {
   const t = useT();
   const { active, isLoading } = useVault();
@@ -704,10 +714,7 @@ export default function ImportExport() {
     client: importClient,
     // Read from the store, not from this render: an export refreshes it first.
     items: () => vaultStore.snapshot().filter((item) => !isHiddenKind(item.kind) && !isTrashed(item)),
-    // An export of what the page held before a sync that failed would look complete and not be.
-    refresh: async () => {
-      if (!(await readBack())) throw new NetworkError('the vault could not be read');
-    },
+    refresh: refreshForExport,
     refused: refusedItems,
     scopes,
     importInto: importIntoVault,

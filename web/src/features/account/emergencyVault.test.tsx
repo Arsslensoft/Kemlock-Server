@@ -73,6 +73,24 @@ describe('the grantor’s vault', () => {
     expect(worker.released).toEqual([HANDLE]);
   });
 
+  it('marks what is in the Trash, lists it last and shows an item’s tags', async () => {
+    const worker = fakeWorker();
+    const gone = dto('i5', 'login', JSON.stringify({ name: 'Alpha', username: 'old', trashedAt: 1 }));
+    const kept = dto('i6', 'login', JSON.stringify({ name: 'Zeta', username: 'sam', tags: ['work', 'bank'] }));
+    const api = { items: vi.fn(async () => ({ items: [gone, kept], next: null })), file: vi.fn() };
+    renderWithIntl(<EmergencyVault grant={GRANT} api={api} crypto={worker.crypto} onClose={vi.fn()} />);
+    const user = userEvent.setup();
+    const buttons = await screen.findAllByRole('button', { name: /^Open / });
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['Open Zeta', 'Open Alpha']);
+    expect(screen.getByText('In the Trash')).toBeInTheDocument();
+    await user.click(buttons[0]!);
+    expect(screen.getByText('work, bank')).toBeInTheDocument();
+    expect(screen.queryByText('They had moved this item to the Trash.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All items' }));
+    await user.click(screen.getByRole('button', { name: 'Open Alpha' }));
+    expect(screen.getByText('They had moved this item to the Trash.')).toBeInTheDocument();
+  });
+
   it('shows an item read-only and keeps its password hidden', async () => {
     const worker = fakeWorker();
     const api = { items: vi.fn(async () => ({ items: [login], next: null })), file: vi.fn() };

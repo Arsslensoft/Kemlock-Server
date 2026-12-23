@@ -5,7 +5,7 @@ import { createEmergencyApi, type EmergencyKind, type GrantViewDto } from '@/api
 import { crypto as keyWorker } from '@/crypto';
 import { createPasskeysApi } from '@/api/passkeys';
 import { createProfileApi } from '@/api/profile';
-import { createTwoStepApi, enabledMethods } from '@/api/twoStep';
+import { createSecondStepsApi, createTwoStepApi, enabledMethods } from '@/api/twoStep';
 import { signOut } from '@/app/actions';
 import { api, hostOf, session, configQuery } from '@/app/services';
 import { useSessionState } from '@/app/session';
@@ -35,6 +35,7 @@ import { useCanMail, useWireProof } from './useWireProof';
 const emergencyApi = createEmergencyApi(api);
 const passkeysApi = createPasskeysApi(api);
 const twoStepApi = createTwoStepApi(api);
+const secondStepsApi = createSecondStepsApi(api);
 const profileApi = createProfileApi(api);
 
 /** How long a made passkey is kept for another try: the server's registration lasts five minutes. */
@@ -104,19 +105,27 @@ export default function Security() {
   const accountEmail = profile.data?.email ?? state.email ?? '';
   const usesSecretKey = (profile.data?.secretKeyVersion ?? 0) >= 1;
   const rotation = useRotateKeys(accountEmail, hasSecondStep, usesSecretKey);
+  // A browser with no WebAuthn can use no key and the card of the second steps reads none, but it
+  // must still be known that there is one: else an account whose way in is a security key is sent to
+  // single sign-on, which the server refuses for it.
+  const hiddenKeys = useQuery({
+    queryKey: ['security', 'security-keys'],
+    queryFn: () => secondStepsApi.securityKeys().then((r) => r.keys),
+    enabled:
+      hasPassword === false &&
+      secondSteps.props.securityKeys === undefined &&
+      secondSteps.props.securityKeysAvailable === false,
+  });
+  const securityKeys = secondSteps.props.securityKeys ?? hiddenKeys.data;
   // With no password, deleting the account and clearing signed writes prove by a key, or by a fresh
   // single sign-on where there is none. Both lists have to be read to know which.
-  const passwordless = passwordlessKind(
-    hasPassword,
-    (passkeys.data?.length ?? 0) + (secondSteps.props.securityKeys?.length ?? 0),
-  );
-  // A browser with no WebAuthn is never told the security keys: it can use none anyway.
-  const keysUnknown =
-    hasPassword === false && secondSteps.props.securityKeys === undefined && secondSteps.props.securityKeysAvailable !== false;
+  const passwordless = passwordlessKind(hasPassword, (passkeys.data?.length ?? 0) + (securityKeys?.length ?? 0));
+  const keysUnknown = hasPassword === false && securityKeys === undefined;
   // Only where the server says so, and once the keys are known, so the card can say whether there is one to prove with.
   const firstPassword = useFirstPassword(
     profile.data?.canSetFirstPassword === true && stepsKnown && !keysUnknown ? passwordless : undefined,
     usesSecretKey,
+    accountEmail,
   );
   const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey, passwordless);
   const navigate = useNavigate();
@@ -301,6 +310,7 @@ export default function Security() {
         }
         emergency={{
           trustedContacts: overview.data?.trustedContacts,
+          mailConfigured: overview.data?.mailConfigured,
           grantors: overview.data?.grantors,
           confirming,
           released,

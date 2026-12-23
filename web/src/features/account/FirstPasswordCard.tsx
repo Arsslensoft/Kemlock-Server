@@ -15,30 +15,37 @@ export interface FirstPasswordCardProps {
   /** The account has a passkey or security key to prove itself with. */
   hasKey: boolean;
   usesSecretKey: boolean;
+  /** The account's address: the Secret Key asked for is the one of its Emergency Kit. */
+  email: string;
   /** Undefined where this browser can't use a key. */
   keyProof: KeyProof | undefined;
   busy: boolean;
   set: (password: string, proof: WebauthnProof, secretKey?: string) => Promise<boolean>;
 }
 
-export function FirstPasswordCard({ done, hasKey, usesSecretKey, keyProof, busy, set }: FirstPasswordCardProps) {
+export function FirstPasswordCard({ done, hasKey, usesSecretKey, email, keyProof, busy, set }: FirstPasswordCardProps) {
   const t = useT();
   const ids = { next: useId(), again: useId(), secretKey: useId() };
   const [open, setOpen] = useState(false);
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
   const [secretKey, setSecretKey] = useState('');
+  // Nothing anywhere can say whose a well-formed Secret Key is (this account brought no password
+  // record to try it on), and the one given here is what the root key is wrapped under.
+  const [mine, setMine] = useState(false);
   const [proof, setProof] = useState<StepProof>('');
   const [attempted, setAttempted] = useState(false);
   const problem =
     next.length < MASTER_PASSWORD_MIN ? 'error.passwordShort' : next !== again ? 'error.passwordMismatch' : undefined;
-  const ready = next !== '' && again !== '' && typeof proof === 'object' && (!usesSecretKey || secretKey.trim() !== '');
+  const ready =
+    next !== '' && again !== '' && typeof proof === 'object' && (!usesSecretKey || (secretKey.trim() !== '' && mine));
 
   function close() {
     setOpen(false);
     setNext('');
     setAgain('');
     setSecretKey('');
+    setMine(false);
     setProof('');
     setAttempted(false);
   }
@@ -108,6 +115,11 @@ export function FirstPasswordCard({ done, hasKey, usesSecretKey, keyProof, busy,
                     onChange={(event) => setSecretKey(event.target.value)}
                   />
                   <span className="hint">{t('password.secretKeyHint')}</span>
+                  <p className="hint">{t('security.firstPassword.secretKeyWhose', { email })}</p>
+                  <label className="check">
+                    <input type="checkbox" checked={mine} onChange={(event) => setMine(event.target.checked)} />{' '}
+                    {t('security.firstPassword.secretKeyMine', { email })}
+                  </label>
                 </div>
               ) : null}
               {attempted && problem ? (

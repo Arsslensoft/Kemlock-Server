@@ -105,6 +105,7 @@ const TOKENS_KEY = 'kemlock.session.tokens';
 const ROOT_KEY = 'kemlock.session.root';
 const LEFT_KEY = 'kemlock.session.leftAt';
 const TAB_KEY = 'kemlock.session.tab';
+const PASSWORDLESS_KEY = 'kemlock.session.passwordless';
 
 const SIGNED_OUT: SessionState = {
   status: 'signed-out',
@@ -239,6 +240,20 @@ export function createSession(options: SessionOptions = {}) {
     if (id && seal) void seal.reset(id).catch(() => undefined);
   }
 
+  /**
+   * The profile said this account has no master password. Kept for the unlock screen, which draws
+   * before it can read the profile again, or can't read it at all.
+   */
+  let noPassword = false;
+  const passwordless = {
+    get: (): boolean => noPassword,
+    set(value: boolean): void {
+      noPassword = value && state.status !== 'signed-out';
+      if (noPassword) write(PASSWORDLESS_KEY, true);
+      else remove(PASSWORDLESS_KEY);
+    },
+  };
+
   /** Keeps the tokens for a reload, sealed; the newest write wins. Never writes them in the clear. */
   function persistTokens(next: Tokens): void {
     const { userId, deviceId } = state;
@@ -294,6 +309,7 @@ export function createSession(options: SessionOptions = {}) {
     },
     tokenStore,
     sealedRoot,
+    passwordless,
     /** This tab's id, made on first use; it names the key the reload copy is sealed under. */
     tabId,
     /** The tab's id when it has one, and never makes one. */
@@ -305,6 +321,8 @@ export function createSession(options: SessionOptions = {}) {
       resetTabKey(currentTab());
       tokenWrites += 1;
       remove(ROOT_KEY, TOKENS_KEY, TAB_KEY);
+      // The same account signing in again keeps what is known of it; another starts clean.
+      if (info.userId !== state.userId) passwordless.set(false);
       const next: SessionState = {
         status: 'locked',
         email: info.email,
@@ -369,7 +387,8 @@ export function createSession(options: SessionOptions = {}) {
       resetTabKey(currentTab());
       tokens = undefined;
       tokenWrites += 1;
-      remove(INFO_KEY, TOKENS_KEY, ROOT_KEY, LEFT_KEY, TAB_KEY);
+      remove(INFO_KEY, TOKENS_KEY, ROOT_KEY, LEFT_KEY, TAB_KEY, PASSWORDLESS_KEY);
+      noPassword = false;
       set(SIGNED_OUT);
     },
     /** The page is going away (`pagehide`): a reload within a few seconds may take the session back. */
@@ -394,7 +413,7 @@ export function createSession(options: SessionOptions = {}) {
       remove(LEFT_KEY);
       const away = typeof leftAt === 'number' ? now() - leftAt : Number.POSITIVE_INFINITY;
       if (navigationType() !== 'reload' || away < 0 || away >= RELOAD_WINDOW_MS) {
-        remove(INFO_KEY, TOKENS_KEY, ROOT_KEY, TAB_KEY);
+        remove(INFO_KEY, TOKENS_KEY, ROOT_KEY, TAB_KEY, PASSWORDLESS_KEY);
         return false;
       }
       const info = readInfo(read(INFO_KEY));
@@ -411,10 +430,11 @@ export function createSession(options: SessionOptions = {}) {
       // A sign-in cannot have come in meanwhile (the router waits), but if one did it wins.
       if (state.status !== 'signed-out') return false;
       if (!info || !kept || kept.refreshExpiresAt <= now()) {
-        remove(INFO_KEY, TOKENS_KEY, ROOT_KEY, TAB_KEY);
+        remove(INFO_KEY, TOKENS_KEY, ROOT_KEY, TAB_KEY, PASSWORDLESS_KEY);
         return false;
       }
       tokens = kept;
+      noPassword = read(PASSWORDLESS_KEY) === true;
       set({
         status: 'locked',
         email: info.email,

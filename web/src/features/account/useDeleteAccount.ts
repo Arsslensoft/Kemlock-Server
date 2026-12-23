@@ -1,15 +1,23 @@
+import { isApiError } from '@/api/errors';
 import { createEraseAccountApi } from '@/api/eraseAccount';
 import { signOut } from '@/app/actions';
 import { api } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import type { DeleteAccountProps } from './DeleteAccountCard';
 import { deleteAccount } from './deleteAccountModel';
+import { type Described, describeAccountError } from './errors';
 import type { Passwordless } from './passwordless';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
 import { useCanMail } from './useWireProof';
 
 const eraseApi = createEraseAccountApi(api);
+
+/** `sign-in-again` elsewhere is about a first passkey; here it is the deletion that asks for it. */
+export function describeDeleteError(error: unknown): Described {
+  if (isApiError(error, 'sign-in-again')) return { id: 'security.delete.signInAgain' };
+  return describeAccountError(error);
+}
 
 /**
  * The delete-account card of Account security. `secondStep` is whether a second step is on, which
@@ -23,7 +31,7 @@ export function useDeleteAccount(
   usesSecretKey = false,
   passwordless?: Passwordless,
 ) {
-  const { run, pending, error } = useRun();
+  const { run, pending, error } = useRun(describeDeleteError);
   const keyProof = useKeyProof(run);
   const canMail = useCanMail();
 

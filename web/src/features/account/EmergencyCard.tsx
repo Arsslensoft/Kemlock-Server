@@ -35,6 +35,8 @@ export interface EmergencyActions {
 
 export interface EmergencyCardProps {
   trustedContacts: GrantViewDto[] | undefined;
+  /** `false`: the server sends no mail, so only the owner's signed-in devices learn of a request. */
+  mailConfigured?: boolean | undefined;
   grantors: GrantViewDto[] | undefined;
   confirming: EmergencyConfirmState | null;
   /** The grantor whose vault is open, and what shows it. */
@@ -54,6 +56,7 @@ export interface EmergencyCardProps {
 
 export function EmergencyCard({
   trustedContacts,
+  mailConfigured,
   grantors,
   confirming,
   released,
@@ -109,6 +112,14 @@ export function EmergencyCard({
           {t('emergency.add')}
         </Button>
       </div>
+
+      {mailConfigured === false ? (
+        <div className="panel-body">
+          <Notice tone="warn">
+            <p>{t('emergency.noMail')}</p>
+          </Notice>
+        </div>
+      ) : null}
 
       {confirming ? (
         <div className="panel-body" role="group" aria-label={t('emergency.confirm.title', { name: contactName })}>

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { tokensFromResponse } from '@/api/client';
 import { ApiError, isApiError } from '@/api/errors';
 import { createPasskeysApi } from '@/api/passkeys';
@@ -16,6 +16,7 @@ import { manifestKeeper } from '@/manifest/instance';
 import { parseBundle, uuidBytes } from '@/sharing/bundle';
 import { describeProfileError } from './profileErrors';
 import { useWireProof } from './useWireProof';
+import type { StepProof } from './ProofInput';
 import type { RotateContact, RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
 import {
   type RotationDeps,
@@ -25,6 +26,7 @@ import {
   RotationCancelled,
   RotationPasswordError,
   RotationProofSpentError,
+  RotationUnknownError,
   rotateKeys,
 } from './rotationModel';
 import { useKeyProof } from './useKeyProof';
@@ -38,6 +40,7 @@ const planKey = ['security', 'rotation-plan'] as const;
 
 /** What the person is told of a failure of the rotation: its own cases first. */
 function describeRotation(error: unknown): Described {
+  if (error instanceof RotationUnknownError) return describeProfileError(error.cause);
   if (error instanceof RotationPasswordError) return { id: 'profile.error.wrong' };
   if (error instanceof RotationBlockedError) {
     if (error.reason === 'spaces') return { id: 'security.rotate.blocked.spaces' };
@@ -110,7 +113,32 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
   const [progress, setProgress] = useState<RotationProgress | null>(null);
   const [done, setDone] = useState<RotateDone | null>(null);
   /** The new kit, shown before the install, and what takes the person's answer back to it. */
-  const [confirming, setConfirming] = useState<{ pieces: string[]; answer: (saved: boolean) => void } | null>(null);
+  const [confirming, setConfirming] = useState<{
+    pieces: string[];
+    askProof: boolean;
+    refused?: Described;
+    answer: (given: { proof?: StepProof } | false) => void;
+  } | null>(null);
+  /** A kit was shown and the rotation ended without installing it. */
+  const [kitUnused, setKitUnused] = useState(false);
+  // Its own run: a key's touch on the kit screen must not end the rotation's own `busy`.
+  const kitRun = useRun(describeRotation);
+  const kitKeyProof = useKeyProof(kitRun.run);
+  // Leaving the page answers the kit screen "no", so the rotation ends instead of waiting for ever.
+  const left = useRef(false);
+  const waiting = useRef<((given: false) => void) | null>(null);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      waiting.current?.(false);
+    };
+  }, []);
+  const askProof = () =>
+    api
+      .send({ method: 'POST', path: '/kem/v1/account/two-factor/proof' })
+      .then(() => true)
+      .catch(() => false);
   /** The passkeys whose unlock the last rotation removed, with the credential to touch for each. */
   const [removed, setRemoved] = useState<Array<{ id: string; credentialId: string }>>([]);
 
@@ -142,19 +170,25 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
     busy: pending,
     progress,
     done,
-    confirming: confirming ? { pieces: confirming.pieces } : null,
+    confirming: confirming
+      ? {
+          pieces: confirming.pieces,
+          askProof: confirming.askProof,
+          ...(confirming.refused ? { refused: confirming.refused } : {}),
+          ...(kitKeyProof ? { keyProof: kitKeyProof } : {}),
+          ...(kitRun.error ? { keyError: kitRun.error } : {}),
+          busy: kitRun.pending,
+        }
+      : null,
+    kitUnused,
     actions: {
-      confirmKit: (typed) => {
+      confirmKit: (typed, proof) => {
         if (!confirming || !isOneOf(typed, confirming.pieces)) return false;
-        confirming.answer(true);
+        confirming.answer(proof === undefined ? {} : { proof });
         return true;
       },
       cancelKit: () => confirming?.answer(false),
-      askProof: () =>
-        api
-          .send({ method: 'POST', path: '/kem/v1/account/two-factor/proof' })
-          .then(() => true)
-          .catch(() => false),
+      askProof,
       dismiss: () => setDone(null),
       readdPasskey: async (id, proof) => {
         const target = removed.find((passkey) => passkey.id === id);
@@ -180,6 +214,13 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           kit: null,
           seen: false,
         };
+        // The kit the person was shown and may have saved, installed or not.
+        const shown: { kit: { kitId: string; pieces: string[] } | null; unknown: boolean } = {
+          kit: null,
+          unknown: false,
+        };
+        setKitUnused(false);
+        const needsKey = plan.data?.hasPassword === false;
         const deps: RotationDeps = {
           api: {
             ...rotationApi,
@@ -193,14 +234,27 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           userId,
           deviceId,
           manifest: (items) => manifestKeeper.rotationManifest(items),
-          confirmKit: ({ pieces }) =>
-            new Promise<boolean>((resolve) => {
+          confirmKit: ({ kitId, pieces, refused }) =>
+            new Promise<false | { proof?: StepProof }>((resolve) => {
+              if (left.current) {
+                resolve(false);
+                return;
+              }
+              shown.kit = { kitId, pieces };
+              const answer = (given: { proof?: StepProof } | false) => {
+                waiting.current = null;
+                setConfirming(null);
+                resolve(given);
+              };
+              waiting.current = answer;
+              // The code is mailed once the screen that asks for it is up.
+              if (twoStep && !needsKey) void askProof();
+              kitRun.clearError();
               setConfirming({
                 pieces,
-                answer: (saved) => {
-                  setConfirming(null);
-                  resolve(saved);
-                },
+                askProof: twoStep || needsKey,
+                ...(refused !== undefined ? { refused: describeRotation(refused) } : {}),
+                answer,
               });
             }),
           onInstalled: ({ kit }) => {
@@ -224,6 +278,7 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           ).catch((caught: unknown) => {
             // Cancelled at the kit: nothing was installed, and there is nothing to report.
             if (caught instanceof RotationCancelled) return undefined;
+            if (caught instanceof RotationUnknownError) shown.unknown = true;
             throw caught;
           }),
         );
@@ -239,6 +294,18 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
               removed: { passkeys: [], emergency: 0, recovery: 0 },
               passkeys: [],
             });
+          } else if (shown.kit && shown.unknown) {
+            // The server may have the new keys: the pieces stay on screen beside saying so.
+            setDone({
+              fingerprint: '',
+              failed: true,
+              unknown: true,
+              kit: shown.kit,
+              removed: { passkeys: [], emergency: 0, recovery: 0 },
+              passkeys: [],
+            });
+          } else if (shown.kit) {
+            setKitUnused(true);
           }
           return false;
         }

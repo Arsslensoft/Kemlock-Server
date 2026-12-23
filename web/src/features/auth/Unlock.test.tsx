@@ -82,6 +82,7 @@ describe('Unlock', () => {
       deviceId: 'device-1',
       admin: false,
     });
+    session.passwordless.set(false);
     mocks.api.preloginInfo.mockResolvedValue({
       kdf: {
         memoryKib: 65536,
@@ -115,6 +116,16 @@ describe('Unlock', () => {
     expect(screen.queryByLabelText('Master password', { selector: 'input' })).not.toBeInTheDocument();
     // Nothing opens on its own: the screen is there so that somebody signs in again.
     expect(session.getState().status).toBe('locked');
+  });
+
+  it('asks for no password of an account the tab knows has none, though the profile can’t be read', async () => {
+    session.passwordless.set(true);
+    mocks.api.request.mockRejectedValue(new Error('offline'));
+    mocks.api.methodsInfo.mockResolvedValue({ methods: ['sso'], sso: { providerName: 'Example Co' } });
+    renderWithIntl(<Unlock />);
+    expect(screen.queryByLabelText('Master password', { selector: 'input' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Sign in with Example Co' })).toBeInTheDocument();
+    mocks.api.request.mockReset();
   });
 
   it('asks for the Secret Key and unlocks a locked 2SKD account', async () => {

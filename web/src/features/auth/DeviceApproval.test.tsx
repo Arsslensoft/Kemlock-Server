@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { ApprovalRefused } from './approvalFlow';
-import { DeviceApprovalView, lastGroup } from './DeviceApproval';
+import { DeviceApprovalView } from './DeviceApproval';
 
 // AuthPage reads the server's config through React Query and `Link` needs a router, so the view is
 // rendered with both stubbed out: only what the screen says is under test here.
@@ -22,14 +22,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 }));
 
 const noop = () => undefined;
-
-describe('lastGroup', () => {
-  it('is the last group of digits of a fingerprint', () => {
-    expect(lastGroup('11111 22222 67890')).toBe('67890');
-    expect(lastGroup('  67890 ')).toBe('67890');
-    expect(lastGroup('')).toBe('');
-  });
-});
 
 describe('DeviceApprovalView', () => {
   it('shows the five words and what to do with them, and can be cancelled', async () => {
@@ -49,26 +41,37 @@ describe('DeviceApprovalView', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it("asks the person to compare the account's fingerprint before the vault counts as open", async () => {
+  it('hides two groups of the fingerprint and opens only once both are typed as shown elsewhere', async () => {
     const onCompare = vi.fn();
+    const groups = ['11111', '22222', '33333', '44444', '55555', '66666', '77777', '88888', '99999', '00000', '12345', '67890'];
     renderWithIntl(
       <DeviceApprovalView
         email="sam@example.co"
-        progress={{ step: 'compare', fingerprint: '11111 22222 33333 44444 55555 66666 77777 88888 99999 00000 12345 67890' }}
+        progress={{ step: 'compare', fingerprint: groups.join(' ') }}
         onCancel={noop}
         onRetry={noop}
         onCompare={onCompare}
       />,
     );
-    expect(screen.getByText('11111 22222 33333 44444 55555 66666 77777 88888 99999 00000 12345 67890')).toBeInTheDocument();
+    const inputs = screen.getAllByLabelText(/^Group \d+$/);
+    expect(inputs).toHaveLength(2);
+    const asked = inputs.map((input) => Number((input as HTMLInputElement).labels?.[0]?.textContent?.replace('Group ', '')));
+    expect(screen.getByText(`Type groups ${asked[0]} and ${asked[1]} from your other device`)).toBeInTheDocument();
+    // The asked groups are not on this screen to copy.
+    const shown = groups.map((group, i) => (asked.includes(i + 1) ? '•••••' : group)).join(' ');
+    expect(screen.getByText(shown)).toBeInTheDocument();
+
     const user = userEvent.setup();
-    // "Same" is deliberate: it opens only once the last group of digits has been typed as shown elsewhere.
     const same = screen.getByRole('button', { name: 'They are the same' });
     expect(same).toBeDisabled();
-    await user.type(screen.getByLabelText('Type the last group of digits as the other device shows it'), '67891');
+    await user.type(inputs[0] as HTMLElement, groups[(asked[0] as number) - 1] as string);
     expect(same).toBeDisabled();
-    await user.clear(screen.getByLabelText('Type the last group of digits as the other device shows it'));
-    await user.type(screen.getByLabelText('Type the last group of digits as the other device shows it'), '67890');
+    // The last group, which was once all that was asked, or any other wrong digits, opens nothing.
+    await user.type(inputs[1] as HTMLElement, '01010');
+    expect(same).toBeDisabled();
+    expect(screen.getByText(/not the two hidden groups/)).toBeInTheDocument();
+    await user.clear(inputs[1] as HTMLElement);
+    await user.type(inputs[1] as HTMLElement, groups[(asked[1] as number) - 1] as string);
     expect(same).toBeEnabled();
     await user.click(same);
     expect(onCompare).toHaveBeenLastCalledWith(true);

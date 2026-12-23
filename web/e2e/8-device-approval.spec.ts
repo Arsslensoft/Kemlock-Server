@@ -45,13 +45,16 @@ test('a new browser signs in through an open device, with the phrase matching on
   await expect(approver.first()).toHaveText(words, { timeout: 60_000 });
   await page.getByRole('button', { name: /^Approve / }).first().click();
 
-  // The new device shows the account's key fingerprint and opens only when it is compared with the
-  // one the approving device shows: the last group is typed as that device shows it.
+  // The new device hides two groups of the account's key fingerprint and opens only when they are
+  // typed as the approving device shows them.
   const fingerprint = page.getByRole('region', { name: "Your account's key fingerprint" }).locator('.phrase');
   const shown = ((await fingerprint.textContent()) ?? '').trim();
-  await fresh
-    .getByLabel('Type the last group of digits as the other device shows it')
-    .fill(shown.split(/\s+/).pop() ?? '');
+  const groups = shown.split(/\s+/);
+  await expect(fresh.getByText(/^Type groups \d+ and \d+ from your other device$/)).toBeVisible({ timeout: 60_000 });
+  for (const input of await fresh.getByLabel(/^Group \d+$/).all()) {
+    const asked = await input.evaluate((element) => (element as HTMLInputElement).labels?.[0]?.textContent ?? '');
+    await input.fill(groups[Number(asked.replace('Group ', '')) - 1] ?? '');
+  }
   await fresh.getByRole('button', { name: 'They are the same' }).click();
 
   // The new device signs in with the key it was sent, without the master password.
