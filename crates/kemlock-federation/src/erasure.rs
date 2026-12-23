@@ -46,7 +46,9 @@ impl<S: FedStore> Replica<S> {
         // another, must not make its sender the home of anything here.
         let Some(settings) = self.store.get_vault(vault).await? else {
             // Nothing held, nothing to delete: acknowledged, so the home can stop asking. An offer
-            // it made for the vault is closed, so the admin isn't asked about a vault that's gone.
+            // it made for the vault is closed, so the admin isn't asked about a vault that's gone,
+            // and a copy an admin here erased no longer comes back.
+            self.store.keep_erased(vault, peer).await?;
             if let Some(mut offer) = self.store.offer(vault).await?
                 && offer.home == peer
                 && offer.state != OfferState::Accepted

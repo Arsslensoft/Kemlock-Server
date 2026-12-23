@@ -649,6 +649,43 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
     assert!(found(store, id).await.is_none());
 }
 
+/// The owner erases at home a copy this server holds nothing of, an admin here having erased it:
+/// it no longer comes back. Another server's word changes nothing.
+async fn the_word_of_its_home_ends_a_copys_way_back(store: &SqlStore) {
+    for from_home in [false, true] {
+        let home = ServerId::random();
+        let id = UserId::random();
+        let account = copy_of(id, &unique_email("ended"));
+        store
+            .apply_member_account(a_space(), home, &account)
+            .await
+            .expect("the copy");
+        let here = found(store, id).await.expect("an account");
+        AccountEraser::erase_user(store, &here)
+            .await
+            .expect("erased");
+        store.erased_by_admin(id).await.expect("noted");
+
+        let said_by = if from_home { home } else { ServerId::random() };
+        store
+            .keep_erased(Owner::User(id), said_by)
+            .await
+            .expect("noted");
+
+        accept(store, Owner::User(id), home).await;
+        assert_eq!(
+            store
+                .apply_member_account(Owner::User(id), home, &account)
+                .await,
+            Ok(if from_home {
+                MemberApply::Unchanged
+            } else {
+                MemberApply::Applied
+            })
+        );
+    }
+}
+
 async fn run_all(store: &SqlStore) {
     an_inherited_account_makes_a_copy_that_its_own_server_can_take_back(store).await;
     only_a_real_removal_is_recorded_as_a_sign_out(store).await;
@@ -662,6 +699,7 @@ async fn run_all(store: &SqlStore) {
     the_latest_sign_outs_are_the_ones_passed_on(store).await;
     a_copy_that_moves_forgets_the_origin_said_for_it(store).await;
     a_copy_an_admin_erased_comes_back_with_its_own_vault(store).await;
+    the_word_of_its_home_ends_a_copys_way_back(store).await;
     the_mark_of_the_replayed_records_is_kept(store).await;
 }
 

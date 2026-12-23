@@ -1450,6 +1450,26 @@ impl ErasureOutbox for SqlStore {
 }
 
 impl VaultErasure for SqlStore {
+    async fn keep_erased(&self, vault: Owner, home: ServerId) -> Result<(), StoreError> {
+        let Owner::User(user) = vault else {
+            return Ok(());
+        };
+        // Only the word of a server the account is known to be of.
+        let followed = self.copy_home(user).await? == Some(home);
+        let offered = FedAdminRepo::offer(self, vault)
+            .await?
+            .is_some_and(|offer| offer.home == home);
+        if followed || offered {
+            erased_accounts::Entity::update_many()
+                .col_expr(erased_accounts::Column::Returnable, Expr::value(false))
+                .filter(erased_accounts::Column::UserId.eq(user.0))
+                .exec(self.writer())
+                .await
+                .store()?;
+        }
+        Ok(())
+    }
+
     async fn erase_vault(&self, vault: Owner) -> Result<VaultErased, StoreError> {
         let txn = self.writer().begin().await.store()?;
         match erase_replica_vault(&txn, self.origin(), vault).await {

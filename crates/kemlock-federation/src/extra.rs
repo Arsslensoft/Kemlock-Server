@@ -621,6 +621,13 @@ pub trait VaultErasure: Send + Sync {
     fn erase_vault(&self, _vault: Owner) -> impl Future<Output = R<VaultErased>> + Send {
         ready(Ok(VaultErased::default()))
     }
+
+    /// `home` says it erased `vault`, which this server holds nothing of. An account erased here
+    /// that could still return (an admin erased the copy) stays erased from now on, when it
+    /// followed `home` or `home` offered its vault. A store that keeps no such mark does nothing.
+    fn keep_erased(&self, _vault: Owner, _home: ServerId) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
+    }
 }
 
 /// Named leases, so a job runs on one replica of the server at a time. A holder that lives
