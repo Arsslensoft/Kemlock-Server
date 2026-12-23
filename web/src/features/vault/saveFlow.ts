@@ -251,7 +251,6 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
   const input: SaveInput = {
     ...base,
     existing: request.existing,
-    ...(halfMade ? { completesFirst } : {}),
     fields: already.length > 0 ? { ...result.fields, ...result.withUploaded(already) } : result.fields,
   };
   let item = await (request.existing || request.id === undefined ? deps.save(input) : create(deps, input, request.id));

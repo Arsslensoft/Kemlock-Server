@@ -285,7 +285,8 @@ describe('files are sent after the item is saved', () => {
         kind: 'file',
       },
     );
-    expect(w.inputs.map((input) => input.completesFirst)).toEqual([true, true]);
+    // A phone may hold the half under its first name: only the save that adds the file is no change of it.
+    expect(w.inputs.map((input) => input.completesFirst ?? false)).toEqual([false, true]);
   });
 
   it('removes the upload it started when the bytes could not be sent, keeps the item and does not save it again', async () => {
