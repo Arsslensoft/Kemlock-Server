@@ -24,7 +24,7 @@ use kemlock_crypto::{
 };
 use kemlock_domain::ServerId;
 use kemlock_federation::descriptor::{KEM_ROTATION_SECS, VALIDITY_SECS};
-use kemlock_federation::keyrecs::IdentityRotator;
+use kemlock_federation::keyrecs::{IdentityRotator, Rotation};
 use kemlock_federation::{DescriptorParams, FedError, KemPair, LocalIdentity, Suite};
 use std::path::{Path, PathBuf};
 
@@ -162,28 +162,47 @@ fn crypto(e: impl std::fmt::Display) -> IdentityError {
     IdentityError::Crypto(e.to_string())
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), IdentityError> {
-    let io = |source| IdentityError::Io {
+fn io_at(path: &Path) -> impl Fn(std::io::Error) -> IdentityError + '_ {
+    |source| IdentityError::Io {
         path: path.display().to_string(),
         source,
-    };
+    }
+}
+
+/// Writes the file whole or not at all: beside it, synced, then renamed over it.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), IdentityError> {
+    let staged = path.with_extension("tmp");
+    write_synced(&staged, bytes)?;
+    put_in_place(&staged, path)
+}
+
+/// Writes `bytes` to `path`, readable by this user only, and syncs them to disk.
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), IdentityError> {
+    use std::io::Write as _;
+    let io = io_at(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::io::Write as _;
         use std::os::unix::fs::OpenOptionsExt as _;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(io)?;
-        file.write_all(bytes).map_err(io)
+        options.mode(0o600);
     }
-    #[cfg(not(unix))]
+    let mut file = options.open(path).map_err(&io)?;
+    file.write_all(bytes).map_err(&io)?;
+    file.sync_all().map_err(&io)
+}
+
+/// Renames `staged` over `path`, and syncs the folder so the rename stays.
+fn put_in_place(staged: &Path, path: &Path) -> Result<(), IdentityError> {
+    std::fs::rename(staged, path).map_err(io_at(path))?;
+    #[cfg(unix)]
+    if let Some(folder) = path.parent()
+        && let Ok(folder) = std::fs::File::open(folder)
+        && let Err(e) = folder.sync_all()
     {
-        std::fs::write(path, bytes).map_err(io)
+        tracing::warn!(error = %e, "couldn't sync the federation identity folder");
     }
+    Ok(())
 }
 
 /// Loads this server's federation identity from `folder`, making it on the first start, and
@@ -266,15 +285,16 @@ pub fn load_or_create(
 }
 
 /// Makes a new identity for the server `current` is: a new signing key and a new KEM key, with the
-/// same server id, addresses and operator, written over the sealed file in `folder`. The old key is
-/// gone from disk afterwards; `current` still has it in memory, which is what signs the rotation
-/// record that peers accept the new key through.
+/// same server id, addresses and operator. The sealed file is written beside the one in `folder`
+/// (`federation-identity.next`) and takes its place when the [`Rotation`] is kept, after the record
+/// that peers accept the new key through is stored. The old key is gone from disk then; `current`
+/// still has it in memory, which is what signs that record.
 pub fn rotate_identity(
     folder: &Path,
     seal: &ServerSeal,
     current: &LocalIdentity,
     now: u64,
-) -> Result<LocalIdentity, IdentityError> {
+) -> Result<Rotation, IdentityError> {
     let kem = KemPair::generate().map_err(crypto)?;
     let signing = sig2::SigningKey::generate();
     let stored = Stored {
@@ -285,9 +305,11 @@ pub fn rotate_identity(
     let sealed = seal
         .try_seal(SEAL_PURPOSE, &stored.encode())
         .map_err(crypto)?;
-    write_private(&folder.join(FILE_NAME), &sealed)?;
+    let path = folder.join(FILE_NAME);
+    let staged = path.with_extension("next");
+    write_synced(&staged, &sealed)?;
     let d = &current.descriptor.descriptor;
-    advertising_identity(
+    let identity = advertising_identity(
         current.server,
         signing.into(),
         vec![kem],
@@ -299,7 +321,13 @@ pub fn rotate_identity(
             not_after: now + VALIDITY_SECS,
         },
     )
-    .map_err(crypto)
+    .map_err(crypto)?;
+    Ok(Rotation::new(identity, move || {
+        put_in_place(&staged, &path).map_err(|e| {
+            tracing::error!(error = %e, staged = %staged.display(), "the new identity key was announced but could not replace the old file: move the staged file over it");
+            FedError::Invalid("the new identity key could not be kept")
+        })
+    }))
 }
 
 /// The suites an admin chose, if they chose any: the names of [`SUITES_FILE_NAME`] this build knows,
@@ -438,11 +466,7 @@ impl FileRotator {
 }
 
 impl IdentityRotator for FileRotator {
-    fn rotate(
-        &self,
-        current: &LocalIdentity,
-        now: u64,
-    ) -> kemlock_federation::Result<LocalIdentity> {
+    fn rotate(&self, current: &LocalIdentity, now: u64) -> kemlock_federation::Result<Rotation> {
         rotate_identity(&self.folder, &ServerSeal::new(&self.key), current, now)
             .map_err(|_| FedError::Invalid("the identity key could not be rotated"))
     }
@@ -599,7 +623,10 @@ mod tests {
         let loaded = load_or_create(dir.path(), &seal, server, &params(), NOW + 1).expect("load");
         assert_eq!(loaded.public.suite(), SigSuite::Sig1);
 
-        let rotated = rotate_identity(dir.path(), &seal, &loaded, NOW + 10).expect("rotate");
+        let rotated = rotate_identity(dir.path(), &seal, &loaded, NOW + 10)
+            .expect("rotate")
+            .keep()
+            .expect("kept");
         assert_eq!(rotated.public.suite(), SigSuite::Sig2);
         assert!(
             rotated
@@ -634,7 +661,12 @@ mod tests {
         let seal = ServerSeal::new(&[7; 32]);
         let server = ServerId::random();
         let first = load_or_create(dir.path(), &seal, server, &params(), NOW).expect("first");
-        let rotated = rotate_identity(dir.path(), &seal, &first, NOW + 10).expect("rotated");
+        let rotation = rotate_identity(dir.path(), &seal, &first, NOW + 10).expect("rotated");
+        // Until it is kept, the file holds the old key.
+        let before =
+            load_or_create(dir.path(), &seal, server, &params(), NOW + 11).expect("loaded");
+        assert_eq!(before.public, first.public);
+        let rotated = rotation.keep().expect("kept");
         assert_eq!(rotated.server, server);
         assert_ne!(rotated.public, first.public);
         assert_eq!(
@@ -650,7 +682,11 @@ mod tests {
         assert_eq!(loaded.public, rotated.public, "the file holds the new key");
         // The rotator does the same through the trait.
         let rotator = FileRotator::new(dir.path().to_path_buf(), [7; 32]);
-        let again = rotator.rotate(&loaded, NOW + 30).expect("rotated");
+        let again = rotator
+            .rotate(&loaded, NOW + 30)
+            .expect("rotated")
+            .keep()
+            .expect("kept");
         assert_ne!(again.public, loaded.public);
         assert_eq!(again.server, server);
     }

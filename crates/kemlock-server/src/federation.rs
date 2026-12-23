@@ -129,6 +129,10 @@ fn refresh(
     params: &IdentityParams,
 ) {
     let now = unix_now();
+    // An admin's change of the keys is under way: the next check finds what it kept.
+    let Ok(_turn) = replica.try_identity_turn() else {
+        return;
+    };
     let current = replica.identity();
     if !refresh_due(&current, now) {
         return;

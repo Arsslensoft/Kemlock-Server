@@ -350,10 +350,41 @@ pub trait KeyStore: Send + Sync {
     }
 }
 
+/// The next identity of this server: its new signing key is set aside and is not the one kept
+/// until [`keep`](Self::keep), which comes after the record that announces it is stored.
+pub struct Rotation {
+    pub identity: LocalIdentity,
+    keep: Box<dyn FnOnce() -> Result<()> + Send>,
+}
+
+impl std::fmt::Debug for Rotation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rotation").finish_non_exhaustive()
+    }
+}
+
+impl Rotation {
+    pub fn new(
+        identity: LocalIdentity,
+        keep: impl FnOnce() -> Result<()> + Send + 'static,
+    ) -> Rotation {
+        Rotation {
+            identity,
+            keep: Box::new(keep),
+        }
+    }
+
+    /// Makes the new key the one kept, and hands the identity over.
+    pub fn keep(self) -> Result<LocalIdentity> {
+        (self.keep)()?;
+        Ok(self.identity)
+    }
+}
+
 /// Makes this server's next identity key and keeps it where the identity is kept. The server id and
 /// the identity's addresses and operator stay; the signing key and the KEM keys are new.
 pub trait IdentityRotator: Send + Sync {
-    fn rotate(&self, current: &LocalIdentity, now: u64) -> Result<LocalIdentity>;
+    fn rotate(&self, current: &LocalIdentity, now: u64) -> Result<Rotation>;
 
     /// Makes a new KEM key and keeps it where the identity is kept. The identity key, the server id,
     /// the addresses and the operator stay, and the descriptor is signed afresh; the previous KEM
@@ -775,19 +806,21 @@ impl<S: FedStore> Replica<S> {
         Ok(())
     }
 
-    /// Replaces this server's identity with `identity`, which has a new signing key, and makes the
-    /// signed `record` (made with the old key) ready to deliver to the peers. The server id must
-    /// not change.
+    /// Replaces this server's identity with that of `rotation`, which has a new signing key, and
+    /// makes the signed `record` (made with the old key) ready to deliver to the peers. The server
+    /// id must not change. The record is stored before the new key is kept: a key no record
+    /// announces is one no peer can accept.
     pub async fn install_rotated_identity(
         &self,
-        identity: std::sync::Arc<LocalIdentity>,
+        rotation: Rotation,
         record: &KeyRecord,
         signed: Vec<u8>,
     ) -> Result<()> {
-        if identity.server != self.server_id() || record.server() != self.server_id() {
+        if rotation.identity.server != self.server_id() || record.server() != self.server_id() {
             return Err(FedError::Invalid("a rotation keeps the server id"));
         }
-        self.store
+        let stored = self
+            .store
             .put_key_record(&StoredKeyRecord {
                 server: record.server(),
                 kind: record.kind().to_owned(),
@@ -795,7 +828,13 @@ impl<S: FedStore> Replica<S> {
                 envelope: signed,
             })
             .await?;
-        self.set_identity(identity);
+        if !stored {
+            return Err(FedError::Refused(
+                "a key record as new is kept already: was the server's clock set back?",
+            ));
+        }
+        let identity = rotation.keep()?;
+        self.set_identity(std::sync::Arc::new(identity));
         Ok(())
     }
 }
@@ -1162,6 +1201,35 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_key_is_not_kept_when_its_record_is_not() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let p = pair().await;
+        let kept = Arc::new(AtomicUsize::new(0));
+        let rotation = |identity: LocalIdentity| {
+            let kept = kept.clone();
+            Rotation::new(identity, move || {
+                kept.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        };
+        let first = next(&p.old, 5);
+        let (record, signed) = rotation_record(&p.old, &first, NOW).expect("a record");
+        p.a.install_rotated_identity(rotation(first.clone()), &record, signed.encode())
+            .await
+            .expect("installed");
+        // A second change no newer than the one kept, as when the clock was set back.
+        let second = next(&p.old, 6);
+        let (record, signed) = rotation_record(&first, &second, NOW).expect("a record");
+        assert!(matches!(
+            p.a.install_rotated_identity(rotation(second), &record, signed.encode())
+                .await,
+            Err(FedError::Refused(_))
+        ));
+        assert_eq!(kept.load(Ordering::SeqCst), 1);
+        assert_eq!(p.a.identity().public, first.public);
     }
 
     #[tokio::test]

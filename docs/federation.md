@@ -1091,7 +1091,11 @@ document at `/admin/v1/federation/openapi.json`.
   for the overlap), `POST .../self/identity-rotation` rotates the identity key through a signed
   record, and `PUT .../self/suites` signs the descriptor afresh with the suites turned on, in
   order, at least one of them one this build runs. The choice is written to
-  `federation-suites.txt` beside the identity file, so a restart or a refresh keeps it.
+  `federation-suites.txt` beside the identity file, so a restart or a refresh keeps it. Changes
+  of the keys take turns, and the identity file is replaced whole (written beside it, synced,
+  renamed). A new identity key waits in `federation-identity.next` until the record that announces
+  it is stored; if the server stops between the two steps, the old key is still in use and the
+  `.next` file holds the announced one.
 - **A key that is not the pinned one.** `GET .../mismatches/{peer}` shows the key offered, the
   pinned one, when it was first and last offered, how many attempts met it and the address this
   server dialled (the key is only ever met by this server dialling the peer; a session a peer

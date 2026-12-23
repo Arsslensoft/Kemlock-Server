@@ -525,13 +525,15 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// with a fresh passkey or password.
     pub async fn rotate_identity(&self, now: u64) -> Result<KeyChange> {
         let rotator = self.rotator()?;
+        let turn = self.replica.identity_turn().await;
         let old = self.replica.identity();
-        let new = rotator.rotate(&old, now)?;
-        let (record, signed) = rotation_record(&old, &new, now)?;
-        let key = new.public.as_bytes().to_vec();
+        let rotation = rotator.rotate(&old, now)?;
+        let (record, signed) = rotation_record(&old, &rotation.identity, now)?;
+        let key = rotation.identity.public.as_bytes().to_vec();
         self.replica
-            .install_rotated_identity(Arc::new(new), &record, signed.encode())
+            .install_rotated_identity(rotation, &record, signed.encode())
             .await?;
+        drop(turn);
         Ok(KeyChange {
             kind: "rotation",
             new_identity_key: key,
@@ -545,13 +547,15 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// checked the admin with a fresh passkey or password.
     pub async fn revoke_identity(&self, now: u64) -> Result<KeyChange> {
         let rotator = self.rotator()?;
+        let turn = self.replica.identity_turn().await;
         let old = self.replica.identity();
-        let new = rotator.rotate(&old, now)?;
+        let rotation = rotator.rotate(&old, now)?;
         let (record, signed) = revocation_record(&old, now)?;
-        let key = new.public.as_bytes().to_vec();
+        let key = rotation.identity.public.as_bytes().to_vec();
         self.replica
-            .install_rotated_identity(Arc::new(new), &record, signed.encode())
+            .install_rotated_identity(rotation, &record, signed.encode())
             .await?;
+        drop(turn);
         Ok(KeyChange {
             kind: "revocation",
             new_identity_key: key,
@@ -1357,6 +1361,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// the descriptor is signed afresh, and the old KEM key still opens a hello for the overlap.
     pub fn rotate_kem(&self, now: u64) -> Result<SelfView> {
         let rotator = self.rotator()?;
+        let _turn = self.replica.try_identity_turn()?;
         let current = self.replica.identity();
         let replaced = rotator.rotate_kem(&current, now)?;
         self.replica.replace_identity(Arc::new(replaced))?;
@@ -1376,6 +1381,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             return Err(FedError::Refused("name each suite once"));
         }
         let rotator = self.rotator()?;
+        let _turn = self.replica.try_identity_turn()?;
         let current = self.replica.identity();
         let changed = rotator.set_suites(&current, suites, now)?;
         self.replica.replace_identity(Arc::new(changed))?;

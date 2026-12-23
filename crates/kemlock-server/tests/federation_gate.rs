@@ -41,7 +41,7 @@ use kemlock_federation::extra::Acknowledgement;
 use kemlock_federation::home::Policy;
 use kemlock_federation::hub::Confirmation;
 use kemlock_federation::job::RunOutcome;
-use kemlock_federation::keyrecs::{IdentityRotator, rotation_record};
+use kemlock_federation::keyrecs::{IdentityRotator, Rotation, rotation_record};
 use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::{
     HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore, VaultRepo,
@@ -1766,9 +1766,9 @@ async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it
 struct TestRotator;
 
 impl IdentityRotator for TestRotator {
-    fn rotate(&self, current: &LocalIdentity, now: u64) -> Result<LocalIdentity, FedError> {
+    fn rotate(&self, current: &LocalIdentity, now: u64) -> Result<Rotation, FedError> {
         let d = &current.descriptor.descriptor;
-        LocalIdentity::new(
+        let next = LocalIdentity::new(
             current.server,
             sig1::SigningKey::generate(),
             vec![KemPair::generate()?],
@@ -1779,7 +1779,8 @@ impl IdentityRotator for TestRotator {
                 not_before: now,
                 not_after: now + VALIDITY_SECS,
             },
-        )
+        )?;
+        Ok(Rotation::new(next, || Ok(())))
     }
 }
 

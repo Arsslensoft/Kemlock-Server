@@ -186,6 +186,8 @@ pub struct Served {
 pub struct Replica<S> {
     pub(crate) store: S,
     identity: RwLock<Arc<LocalIdentity>>,
+    /// Held while the identity is changed: each change reads what the last one kept.
+    identity_changes: tokio::sync::Mutex<()>,
     pub(crate) padding: Padding,
     pub(crate) files: Option<Arc<dyn BlobFiles>>,
     quota: Quota,
@@ -244,6 +246,7 @@ impl<S: FedStore> Replica<S> {
         Replica {
             store,
             identity: RwLock::new(identity),
+            identity_changes: tokio::sync::Mutex::new(()),
             padding: Padding::Step4096,
             files: None,
             quota: Quota::default(),
@@ -297,6 +300,18 @@ impl<S: FedStore> Replica<S> {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The turn to change the identity, waited for.
+    pub(crate) async fn identity_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.identity_changes.lock().await
+    }
+
+    /// The turn to change the identity, if nothing else is changing it.
+    pub fn try_identity_turn(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        self.identity_changes.try_lock().map_err(|_| {
+            FedError::Refused("another change of this server's keys is under way")
+        })
     }
 
     /// Swaps in a refreshed identity: a descriptor signed afresh, or a new KEM key. The server id
