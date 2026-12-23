@@ -132,8 +132,8 @@ async fn revoked_refresh_family_sets_invalid_token() {
     let client = app.client();
     let first = register_and_sign_in(&client, "sam@example.org").await;
 
-    // Rotate once, then replay the used refresh token so the family is revoked and the device's
-    // DPoP key binding is cleared.
+    // Rotate twice, then replay the first refresh token past the time a retry is given, so the
+    // family is revoked and the device's DPoP key binding is cleared.
     let rotated = client
         .post(
             "/kem/v1/auth/token",
@@ -142,6 +142,14 @@ async fn revoked_refresh_family_sets_invalid_token() {
         .await;
     assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.json());
     let second = Session::from_tokens(&rotated.json());
+    let next = client
+        .post(
+            "/kem/v1/auth/token",
+            json!({"grantType": "refresh_token", "refreshToken": second.refresh_token}),
+        )
+        .await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.json());
+    app.clock.advance(time::Duration::seconds(61));
 
     let replayed = client
         .post(
