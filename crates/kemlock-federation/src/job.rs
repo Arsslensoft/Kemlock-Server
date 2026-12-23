@@ -457,6 +457,28 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         self.state().dirty.insert(peer);
     }
 
+    /// Forgets the peers that are gone: one that unpaired is removed by the session that carried
+    /// its notice, which holds no runner, and one paired again must be told everything anew.
+    fn forget_removed(&self, peers: &[Peer]) {
+        let gone: HashSet<ServerId> = {
+            let state = self.state();
+            let remembered = state
+                .peers
+                .keys()
+                .copied()
+                .chain(state.told_keys.iter().map(|k| k.0))
+                .chain(state.refused_keys.keys().map(|k| k.0))
+                .chain(state.announced.iter().map(|a| a.0))
+                .chain(state.key_waits.keys().copied());
+            remembered
+                .filter(|id| peers.iter().all(|p| p.id != *id))
+                .collect()
+        };
+        for peer in gone {
+            self.forget(peer);
+        }
+    }
+
     /// Forgets what is known of a peer (after it is removed).
     pub fn forget(&self, peer: ServerId) {
         let mut state = self.state();
@@ -573,6 +595,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                 return Vec::new();
             }
         };
+        self.forget_removed(&peers);
         let mut started = Vec::new();
         for peer in peers.into_iter().filter(|p| p.state == PeerState::Paired) {
             // Read on its own line: in the condition the guard would live across `due`'s await,
@@ -1474,6 +1497,22 @@ mod tests {
         assert_eq!(count(), 1);
         runner.deliver_key_records(&peer, 101).await;
         assert_eq!(count(), 2);
+    }
+
+    /// A peer that unpaired is removed without the runner hearing of it: the next tick forgets it,
+    /// so that pairing again tells it everything.
+    #[tokio::test]
+    async fn a_removed_peer_is_forgotten_at_the_next_tick() {
+        let (runner, peer, sent) = delivering(TURNED_DOWN).await;
+        let runner = Arc::new(runner);
+        let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
+        runner.deliver_key_records(&peer, 100).await;
+        assert_eq!(count(), 2);
+        let store = runner.replica.store();
+        store.remove_peer(peer.id).await.expect("unpaired");
+        runner.tick(101).await;
+        runner.deliver_key_records(&peer, 102).await;
+        assert_eq!(count(), 4);
     }
 
     #[tokio::test]
