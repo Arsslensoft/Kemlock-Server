@@ -22,6 +22,9 @@ use uuid::Uuid;
 
 /// The `settings` key of the mark.
 const MARK_KEY: &str = "sync.restore_mark";
+/// The `settings` key that says a restore has put the rows back and not yet all its files. Every
+/// server on the database sees it, whatever data folder it has.
+const UNFINISHED_KEY: &str = "restore.unfinished";
 /// How far a restore moves the next sequence number: more than a server takes between two backups.
 const SEQUENCE_GAP: i64 = 1 << 32;
 
@@ -44,9 +47,18 @@ pub(crate) async fn mark_in(txn: &DatabaseTransaction) -> Result<(), StoreError>
         .exec(txn)
         .await
         .store()?;
+    put(txn, MARK_KEY, Uuid::new_v4().to_string()).await
+}
+
+/// Says, inside the caller's transaction, that the files of a restore are still to come.
+pub(crate) async fn unfinished_in(txn: &DatabaseTransaction) -> Result<(), StoreError> {
+    put(txn, UNFINISHED_KEY, "1".to_owned()).await
+}
+
+async fn put(txn: &DatabaseTransaction, key: &str, value: String) -> Result<(), StoreError> {
     let stored = settings::Entity::insert(settings::ActiveModel {
-        key: Set(MARK_KEY.to_owned()),
-        value: Set(Uuid::new_v4().to_string()),
+        key: Set(key.to_owned()),
+        value: Set(value),
     })
     .on_conflict(
         OnConflict::column(settings::Column::Key)
@@ -79,6 +91,25 @@ impl SqlStore {
     /// Call after the rows were restored from a backup: see the module comment.
     pub async fn mark_restored(&self) -> Result<(), StoreError> {
         mark(self.writer()).await
+    }
+
+    /// Whether a restore put rows here ([`restore_and_mark`](Self::restore_and_mark)) and has not
+    /// said its files are in place: no server may start on them.
+    pub async fn restore_unfinished(&self) -> Result<bool, StoreError> {
+        Ok(settings::Entity::find_by_id(UNFINISHED_KEY.to_owned())
+            .one(self.reader())
+            .await
+            .store()?
+            .is_some())
+    }
+
+    /// The files of the restore are in their places.
+    pub async fn finish_restore(&self) -> Result<(), StoreError> {
+        settings::Entity::delete_by_id(UNFINISHED_KEY.to_owned())
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
     }
 }
 

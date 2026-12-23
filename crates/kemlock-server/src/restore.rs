@@ -562,6 +562,7 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
 
     // The files take their places.
     let mut files = put_in_place(&staged, &config.data_folder)?;
+    finish_database(config).await?;
     files += restore_config(config, &manifest, &unpacked, &mut notes);
     if manifest.attachments == Attachments::External {
         notes.push("the archive's attachments were in a bucket and are not part of it".to_owned());
@@ -628,6 +629,27 @@ async fn restore_database(
         tracing::warn!(error = %e, "couldn't close the database cleanly");
     }
     restored
+}
+
+/// Lets servers start on the database again: every file is in its place.
+async fn finish_database(config: &Config) -> Result<(), String> {
+    let failed = |e: String| {
+        format!(
+            "everything is restored, but the database couldn't be told ({e}): run the restore \
+             again before starting the server"
+        )
+    };
+    let store = SqlStore::connect(&config.database_url)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    let finished = store
+        .finish_restore()
+        .await
+        .map_err(|e| failed(e.to_string()));
+    if let Err(e) = store.close().await {
+        tracing::warn!(error = %e, "couldn't close the database cleanly");
+    }
+    finished
 }
 
 /// Puts the archive's configuration file where the server reads one, or beside the one that is

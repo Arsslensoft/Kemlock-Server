@@ -696,7 +696,8 @@ impl SqlStore {
 
     /// [`restore_from`](Self::restore_from) for the database a server goes on with: the restore
     /// mark (see [`mark_restored`](Self::mark_restored)) goes in with the rows, so there is never
-    /// one without the other.
+    /// one without the other, and so does the note that the restore's files are still to come
+    /// ([`restore_unfinished`](Self::restore_unfinished)).
     pub async fn restore_and_mark(
         &self,
         dir: &Path,
@@ -732,6 +733,9 @@ impl SqlStore {
         }
         if done.is_ok() && mark {
             done = crate::restore_mark::mark_in(&txn).await;
+        }
+        if done.is_ok() && mark {
+            done = crate::restore_mark::unfinished_in(&txn).await;
         }
         match done {
             // What came back may hold secrets sealed the old way: the server is stopped for a
