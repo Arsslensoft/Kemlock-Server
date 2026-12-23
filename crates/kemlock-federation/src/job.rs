@@ -177,6 +177,16 @@ struct VaultRun {
     pull_retry: usize,
     /// The comparison found items this server holds that the peer lacks: it is nudged to pull.
     push: bool,
+    /// The session was lost while this vault's work ran: nothing more can be asked on it.
+    lost: bool,
+}
+
+/// Fails the visit once its session is gone, so it isn't recorded as a success.
+fn session_held(run: &VaultRun) -> Result<()> {
+    if run.lost {
+        return Err(FedError::Frame("the session was closed"));
+    }
+    Ok(())
 }
 
 /// The note on a vault a visit didn't reach before its time ran out.
@@ -720,10 +730,10 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
 
     /// One visit's work, in the order that matters when time runs out:
     ///
-    /// 1. **Control**, for every vault: the offer, the home's records (members, keys, policies),
-    ///    the erasures owed to the peer, the promotions announced to it, and a nudge when it hasn't
-    ///    been told what this server holds.
-    /// 2. **Items**: pull, duplicate tags and event logs.
+    /// 1. The erasures owed to the peer and the promotions announced to it.
+    /// 2. **Control and items**, vault by vault: the offer, the home's records (members, keys,
+    ///    policies) and a nudge when the peer hasn't been told what this server holds, then pull,
+    ///    duplicate tags and event logs.
     /// 3. **Comparison**: the hash trees.
     /// 4. **Files**, last, with a third of the visit to themselves: attachments and Sends.
     ///
@@ -742,10 +752,6 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         let soft = hard.checked_sub(files_budget).unwrap_or(hard);
         let mut complete = true;
 
-        // 1. Control.
-        for run in runs.iter_mut() {
-            self.control_vault(channel, peer, run, now).await;
-        }
         // Vaults this server erased, whose copies at the peer must go too. A failure leaves the
         // erasure queued for the next session; it never fails the run.
         if let Err(e) = self.replica.forward_erasures(channel, peer.id).await {
@@ -754,17 +760,33 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         if let Err(e) = self.announce_promotions(channel, peer.id).await {
             tracing::info!(peer = %peer.id, error = %e, "couldn't announce a promotion to a peer");
         }
-        for run in runs.iter_mut().filter(|r| r.active) {
-            self.nudge_vault(channel, peer, run, false).await;
-        }
 
-        // 2. Items.
-        for run in runs.iter_mut().filter(|r| r.active) {
+        // Vault by vault, so a visit that stops short has copied the vaults it reached.
+        let mut reached = 0;
+        for run in runs.iter_mut() {
             if Instant::now() >= soft {
                 complete = false;
                 break;
             }
-            self.items_vault(channel, peer, run).await;
+            self.control_vault(channel, peer, run, now).await;
+            session_held(run)?;
+            if run.active {
+                self.nudge_vault(channel, peer, run, false).await;
+            }
+            if run.active {
+                self.items_vault(channel, peer, run).await;
+            }
+            session_held(run)?;
+            reached += 1;
+        }
+        if reached < runs.len() {
+            for run in runs.iter_mut().skip(reached) {
+                run.active = false;
+            }
+            // The next visit starts with the first one left out (it already turns by one).
+            let mut state = self.state();
+            let turn = state.turns.entry(peer.id).or_insert(0);
+            *turn = turn.wrapping_add(reached.saturating_sub(1));
         }
 
         // 3. Comparison.
@@ -775,10 +797,12 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             }
             self.reconcile_vault(channel, peer, run, returned, now)
                 .await;
+            session_held(run)?;
         }
         // What the comparison found that the peer lacks, and what the pull brought in.
         for run in runs.iter_mut().filter(|r| r.active) {
             self.nudge_vault(channel, peer, run, true).await;
+            session_held(run)?;
         }
 
         // 4. Files.
@@ -818,6 +842,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                 active: true,
                 pull_retry: 0,
                 push: false,
+                lost: false,
             })
             .collect())
     }
@@ -832,6 +857,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             run.status.note = Some(error.to_string());
         }
         run.active = false;
+        run.lost |= matches!(error, FedError::Frame(_));
     }
 
     async fn control_vault(

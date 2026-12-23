@@ -15,9 +15,11 @@ use crate::ports::PeerRepo;
 use crate::ports::PeerState;
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::Instant;
 
 /// The wall clock in Unix seconds, for callers that have no better source.
 pub fn unix_now() -> u64 {
@@ -33,11 +35,18 @@ pub trait Transport: Send {
 
 /// The requester's end of an established session: requests go out as sealed frames, responses
 /// come back as sealed frames.
+/// The most frames a client sends in any [`PACE_WINDOW`]: a server drops a session that sends it
+/// more than 1,000 in a minute, so a long visit waits instead.
+const PACE_FRAMES: usize = 900;
+const PACE_WINDOW: Duration = Duration::from_secs(61);
+
 #[derive(Debug)]
 pub struct SecureChannel<T> {
     session: Session,
     transport: T,
     clock: fn() -> u64,
+    /// When each of the last [`PACE_FRAMES`] frames was sent, oldest first.
+    sent: VecDeque<Instant>,
 }
 
 impl<T: Transport> SecureChannel<T> {
@@ -46,6 +55,7 @@ impl<T: Transport> SecureChannel<T> {
             session,
             transport,
             clock: unix_now,
+            sent: VecDeque::new(),
         }
     }
 
@@ -65,7 +75,21 @@ impl<T: Transport> SecureChannel<T> {
         &mut self.transport
     }
 
+    /// Waits until one more frame keeps within the server's limit.
+    async fn pace(&mut self) {
+        if self.sent.len() >= PACE_FRAMES
+            && let Some(oldest) = self.sent.pop_front()
+        {
+            let waited = oldest.elapsed();
+            if waited < PACE_WINDOW {
+                tokio::time::sleep(PACE_WINDOW - waited).await;
+            }
+        }
+        self.sent.push_back(Instant::now());
+    }
+
     async fn round_trip(&mut self, request: &Request, last: bool) -> Result<Response> {
+        self.pace().await;
         let now = (self.clock)();
         let frame = self.session.writer.seal(&request.encode(), last, now)?;
         let reply = self.transport.exchange(frame).await?;
@@ -350,6 +374,28 @@ mod tests {
         // An attacker plays the recorded frame again into the same session.
         let again = channel.transport.exchange(recorded).await;
         assert!(again.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_waits_rather_than_pass_the_servers_frame_limit() {
+        let w = world().await;
+        let mut channel =
+            w.b.connect(
+                w.a.server_id(),
+                &w.a.identity().descriptor,
+                transport(&w.a),
+                NOW,
+            )
+            .await
+            .expect("connect")
+            .with_clock(now);
+        let started = Instant::now();
+        for _ in 0..PACE_FRAMES {
+            w.b.nudge(&mut channel, w.vault).await.expect("nudge");
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        w.b.nudge(&mut channel, w.vault).await.expect("nudge");
+        assert!(started.elapsed() >= Duration::from_secs(60));
     }
 
     #[tokio::test]
