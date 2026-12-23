@@ -66,7 +66,7 @@ fn answer_error(e: ApprovalError) -> AppError {
 }
 
 /// How many of an account's requests in an hour the owner is mailed about, and a locked phone
-/// rings for.
+/// rings for. One from an address approved within the hour is always told.
 pub const NOTICES_PER_HOUR: usize = 3;
 
 /// What a new device says when it asks.
@@ -117,7 +117,8 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
     /// Stores the request and tells the account's owner. The answer for an email with no account
     /// looks the same as for one with an account, so this can't be used to find accounts; the
     /// request just never appears anywhere. An address takes 3 requests an hour for an account and
-    /// all addresses together 30, and the owner is mailed about the first 3 of them: past a limit
+    /// all addresses together 30, and the owner is told (by mail, and by a ring on a locked phone)
+    /// about the first 3 of them and any from an address approved within the hour: past a limit
     /// the answer is still the same one, so no limit shows anything about the account. A request
     /// from an address that has asked before and been answered is not held back by the
     /// all-addresses limit, and the first one that is held back mails the owner once to say
@@ -253,8 +254,9 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         // The person is waiting at the new device: the account's others show the request now, not
         // at their next sync. One held back is found then. Only the first few requests of an hour
         // are mailed and ring a locked phone, or anyone who knows the email could keep it ringing:
-        // the rest are still shown on the account's open devices.
-        if recent.len() >= NOTICES_PER_HOUR {
+        // the rest are still shown on the account's open devices. The owner's own address always
+        // rings: what strangers asked for doesn't silence it.
+        if recent.len() >= NOTICES_PER_HOUR && !known {
             self.notices.nudge_quietly(user.id);
         } else {
             self.notices.nudge_approval(user.id, answer.expires_at);

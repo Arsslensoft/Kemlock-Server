@@ -230,6 +230,10 @@ no email, account id, item or name, and nothing passes through Kemlock. An accou
 request among the changes of one second gets one `approval` push and no `sync` beside it. The admin
 console's Push card shows where each stands.
 
+Only the first three sign-in requests an account gets in an hour ring a locked phone and send a
+mail, and any from an address the account approved within that hour. Later ones ring nothing, so that
+someone who knows an email can't keep that phone ringing. They show as soon as Kemlock is opened.
+
 **iPhone (Apple push), `KEMLOCK_APNS_*`.** Make a key for the Apple Push Notification service in
 your own Apple developer account (Certificates, Identifiers & Profiles, Keys, with "Apple Push
 Notifications service (APNs)" ticked), download the `.p8` file once, and note the key's id and your

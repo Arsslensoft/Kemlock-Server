@@ -335,13 +335,16 @@ async fn past_the_hard_limit_nothing_is_stored_but_the_owners_own_address_still_
     assert_eq!(world.store.auth_request_count(), HARD_HOURLY_REQUEST_LIMIT);
 
     // The owner asks again from the address that was answered: a real request, shown on the open
-    // devices whatever the hour holds.
+    // devices whatever the hour holds, and told: strangers can't silence the owner's own.
+    let (rung, mailed) = (notices.rung(), notices.new_devices().len());
     let again = use_case
         .execute(input_from(EMAIL, public_key(77), 150))
         .await
         .expect("answered");
     let stored = world.store.auth_request(again.id).expect("stored for real");
     assert_eq!(stored.state, ApprovalState::Pending);
+    assert_eq!(notices.rung(), rung + 1);
+    assert_eq!(notices.new_devices().len(), mailed + 1);
 }
 
 #[tokio::test]
