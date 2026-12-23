@@ -54,21 +54,22 @@ export function unnamedFiles(
   now: number,
 ): Array<{ file: SpaceFileDto; item: VaultItem }> {
   if (!isWholeCopy(spaceId, copy)) return [];
+  const candidates: Array<{ file: SpaceFileDto; item: VaultItem }> = [];
+  for (const file of files) {
+    const holder = copy.store.items.get(file.itemId);
+    if (!holder?.data || spaceOf(holder.owner) !== spaceId) continue;
+    const started = file.createdAt ? Date.parse(file.createdAt) : Number.NaN;
+    if (now - started >= SETTLED_AFTER_MS) candidates.push({ file, item: holder });
+  }
+  // The vault is turned into text only where there is a file to judge.
+  if (candidates.length === 0) return [];
   // Anywhere in any item, not only where this app looks for a file: another app may name one in a
   // member of its own, and a file too many is better than one lost.
   const named = [...copy.store.items.values(), ...copy.store.beforeFullSync.values()]
     .map((item) => JSON.stringify(item.data))
     .join('\n')
     .toLowerCase();
-  const out: Array<{ file: SpaceFileDto; item: VaultItem }> = [];
-  for (const file of files) {
-    const holder = copy.store.items.get(file.itemId);
-    if (!holder?.data || spaceOf(holder.owner) !== spaceId) continue;
-    const started = file.createdAt ? Date.parse(file.createdAt) : Number.NaN;
-    if (!(now - started >= SETTLED_AFTER_MS)) continue;
-    if (!named.includes(file.fileId.toLowerCase())) out.push({ file, item: holder });
-  }
-  return out;
+  return candidates.filter(({ file }) => !named.includes(file.fileId.toLowerCase()));
 }
 
 export interface RemoveDeps {
