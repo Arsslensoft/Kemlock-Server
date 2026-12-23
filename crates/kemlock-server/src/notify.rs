@@ -15,10 +15,13 @@
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
 use crate::config::Config;
-use crate::live::{Snapshot, SwitchMailer};
+use crate::live::{self, Snapshot, SwitchMailer};
 use kemlock_api_kem::LiveHub;
-use kemlock_app::admin::PushRelayControl;
+use kemlock_app::admin::settings::KEY_PREFIX;
+use kemlock_app::admin::{PushRelayControl, SettingsRepo};
 use kemlock_app::notices::Notices;
+use kemlock_app::ports::StoreError;
+use kemlock_app::push::PushRepo;
 use kemlock_domain::Owner;
 use kemlock_notify::Notify;
 use kemlock_notify::audience::{Audience, SpaceMembers};
@@ -151,9 +154,7 @@ pub async fn start(
     };
 
     // Kemlock's optional push relay. It does nothing until the server has registered with it.
-    let relay_url = env("KEMLOCK_PUSH_RELAY_URL")
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_RELAY_URL.to_owned());
+    let relay_url = relay_at_start(config, env, store).await?;
     let client = RelayClient::new(&relay_url)
         .map_err(|e| RunError::Config(format!("KEMLOCK_PUSH_RELAY_URL: {e}")))?;
     // Registering with the relay when `KEMLOCK_PUSH_RELAY` is on is the follower's job, so a
@@ -188,6 +189,52 @@ pub async fn start(
         push_relay,
         push_follower,
     })
+}
+
+/// The relay to talk to from the start, before anything is sent. A server that is registered
+/// talks to the relay that issued its installation, whatever is set now: the key never goes to
+/// another. Otherwise, and for an installation whose relay was not recorded, the address that is
+/// set: the environment, the config file, then what the console saved.
+async fn relay_at_start(
+    config: &Config,
+    env: &dyn Fn(&str) -> Option<String>,
+    store: &SqlStore,
+) -> Result<String, RunError> {
+    let failed = |e: StoreError| RunError::Store(e.to_string());
+    let file = live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
+    let relay_setting = format!("{KEY_PREFIX}kemlock_push_relay_url");
+    let saved = store
+        .settings_with_prefix(&relay_setting)
+        .await
+        .map_err(failed)?
+        .into_iter()
+        .find(|(key, _)| *key == relay_setting)
+        .map(|(_, value)| value);
+    let set = env("KEMLOCK_PUSH_RELAY_URL")
+        .into_iter()
+        .chain(file.get("kemlock_push_relay_url").cloned())
+        .chain(saved)
+        .map(|url| url.trim().trim_end_matches('/').to_owned())
+        .find(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_RELAY_URL.to_owned());
+    if store.installation().await.map_err(failed)?.is_none() {
+        return Ok(set);
+    }
+    match store.installation_relay().await.map_err(failed)? {
+        Some(issued_by) => {
+            if issued_by != set {
+                tracing::warn!(
+                    relay = %issued_by,
+                    "the server is registered with this push relay, so it stays; turn the relay off before changing its address"
+                );
+            }
+            Ok(issued_by)
+        }
+        None => {
+            store.set_installation_relay(&set).await.map_err(failed)?;
+            Ok(set)
+        }
+    }
 }
 
 /// What the push relay last followed, so a snapshot that changed something else leaves it be.
@@ -247,7 +294,7 @@ impl PushFollower {
                 // the relay off erases the installation there: another address is taken only by
                 // a server that isn't registered, so the key never reaches a relay that didn't
                 // issue it. Turn the relay off first.
-                match kemlock_app::push::PushRepo::installation(&store).await {
+                match store.installation().await {
                     Ok(None) => {
                         if let Err(error) = client.set_base(&url) {
                             tracing::warn!(%error, "the Kemlock push relay address is unusable; the old one stays");
@@ -277,7 +324,7 @@ impl PushFollower {
 /// a network call. A failure is logged; the next start tries again.
 pub(crate) fn register_with_relay(store: SqlStore, crypto: ServerCrypto, client: RelayClient) {
     tokio::spawn(async move {
-        match kemlock_app::push::PushRepo::installation(&store).await {
+        match store.installation().await {
             Ok(Some(_)) => return,
             Ok(None) => {}
             Err(error) => {

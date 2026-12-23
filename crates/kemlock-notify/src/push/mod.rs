@@ -378,8 +378,11 @@ pub async fn enable_relay<R: PushRepo, S: SecretSeal>(
     seal: &S,
     client: &RelayClient,
 ) -> Result<String, EnableError> {
+    let relay = client.base();
     let installation = client.register_installation().await?;
     let sealed_key = seal.seal(PURPOSE_PUSH_INSTALLATION_KEY, installation.key.as_bytes());
+    // Before the installation: there is never one whose relay a later start could not know.
+    repo.set_installation_relay(&relay).await?;
     repo.set_installation(&PushInstallation {
         id: installation.id.clone(),
         sealed_key,

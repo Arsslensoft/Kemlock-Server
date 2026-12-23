@@ -1,7 +1,8 @@
 //! `PushRepo` on `push_tokens` and `settings`, and `NudgeLog` on `live_nudges`.
 //!
-//! The relay installation is two `settings` rows: `push.installation.id` and
-//! `push.installation.key` (the key sealed under `server.key`, as hex).
+//! The relay installation is three `settings` rows: `push.installation.id`,
+//! `push.installation.key` (the key sealed under `server.key`, as hex) and
+//! `push.installation.relay` (the address of the relay that issued it).
 
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, map_db};
@@ -23,6 +24,7 @@ use time::OffsetDateTime;
 
 const INSTALLATION_ID: &str = "push.installation.id";
 const INSTALLATION_KEY: &str = "push.installation.key";
+const INSTALLATION_RELAY: &str = "push.installation.relay";
 
 fn to_hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
@@ -193,11 +195,27 @@ impl PushRepo for SqlStore {
 
     async fn clear_installation(&self) -> Result<(), StoreError> {
         settings::Entity::delete_many()
-            .filter(settings::Column::Key.is_in([INSTALLATION_ID, INSTALLATION_KEY]))
+            .filter(settings::Column::Key.is_in([
+                INSTALLATION_ID,
+                INSTALLATION_KEY,
+                INSTALLATION_RELAY,
+            ]))
             .exec(self.writer())
             .await
             .store()?;
         Ok(())
+    }
+
+    async fn installation_relay(&self) -> Result<Option<String>, StoreError> {
+        Ok(settings::Entity::find_by_id(INSTALLATION_RELAY.to_owned())
+            .one(self.reader())
+            .await
+            .store()?
+            .map(|row| row.value))
+    }
+
+    async fn set_installation_relay(&self, url: &str) -> Result<(), StoreError> {
+        put_setting(self.writer(), INSTALLATION_RELAY, url.to_owned()).await
     }
 }
 
