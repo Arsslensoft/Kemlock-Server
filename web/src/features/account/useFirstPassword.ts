@@ -24,7 +24,7 @@ export function describeFirstPasswordError(error: unknown): Described {
  * The first master password of an account that has none. `card` is undefined where there is
  * nothing to show: the account has a password and none was just set here.
  */
-export function useFirstPassword(passwordless: Passwordless | undefined, usesSecretKey: boolean) {
+export function useFirstPassword(passwordless: Passwordless | undefined, usesSecretKey: boolean, email: string) {
   const queryClient = useQueryClient();
   const { run, pending, error } = useRun(describeFirstPasswordError);
   const keyProof = useKeyProof(run);
@@ -37,6 +37,7 @@ export function useFirstPassword(passwordless: Passwordless | undefined, usesSec
           done,
           hasKey: passwordless === 'key',
           usesSecretKey,
+          email,
           keyProof,
           busy: pending,
           set: async (password, proof, secretKey) => {

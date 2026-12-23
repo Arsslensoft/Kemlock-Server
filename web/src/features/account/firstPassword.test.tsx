@@ -19,6 +19,7 @@ function card(over: Partial<FirstPasswordCardProps> = {}) {
     done: false,
     hasKey: true,
     usesSecretKey: false,
+    email: 'ada@example.org',
     keyProof: vi.fn(async () => PROOF),
     busy: false,
     set: vi.fn(async () => true),
@@ -71,6 +72,22 @@ describe('the first master password', () => {
     await user.type(screen.getByLabelText('Type it again'), 'a long enough phrase');
     await user.click(confirm);
     expect(props.set).toHaveBeenCalledWith('a long enough phrase', PROOF, undefined);
+  });
+
+  it('takes a Secret Key only once it is said to be of this account\'s Emergency Kit', async () => {
+    const props = card({ usesSecretKey: true });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Set a master password' }));
+    await user.type(screen.getByLabelText('New master password'), 'a long enough phrase');
+    await user.type(screen.getByLabelText('Type it again'), 'a long enough phrase');
+    await user.type(screen.getByLabelText('Secret Key'), 'KL2-AAAAA');
+    await user.click(screen.getByRole('button', { name: 'Use your key' }));
+    expect(screen.getByText(/becomes the Secret Key of ada@example.org/)).toBeInTheDocument();
+    const confirm = screen.getByRole('button', { name: 'Set the password' });
+    expect(confirm).toBeDisabled();
+    await user.click(screen.getByLabelText('I took it from the Emergency Kit of ada@example.org'));
+    await user.click(confirm);
+    expect(props.set).toHaveBeenCalledWith('a long enough phrase', PROOF, 'KL2-AAAAA');
   });
 
   it('asks for a key to be added first when the account has none', () => {

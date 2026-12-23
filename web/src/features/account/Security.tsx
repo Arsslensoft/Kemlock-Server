@@ -117,6 +117,7 @@ export default function Security() {
   const firstPassword = useFirstPassword(
     profile.data?.canSetFirstPassword === true && stepsKnown && !keysUnknown ? passwordless : undefined,
     usesSecretKey,
+    accountEmail,
   );
   const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey, passwordless);
   const navigate = useNavigate();

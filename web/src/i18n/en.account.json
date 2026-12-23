@@ -378,6 +378,8 @@
   "security.firstPassword.confirm": "Set the password",
   "security.firstPassword.needKey": "Add a passkey or security key first: a session alone can't add a password.",
   "security.firstPassword.refused": "This account signs in without a master password, so one can't be set here.",
+  "security.firstPassword.secretKeyWhose": "Nothing here can check that a Secret Key is yours: the one you type becomes the Secret Key of {email}. Take it from the Emergency Kit of that account, not of another.",
+  "security.firstPassword.secretKeyMine": "I took it from the Emergency Kit of {email}",
   "security.firstPassword.done": "Your master password is set. Use it to sign in from now on.",
   "security.noPassword.key": "This account has no master password: confirm with your passkey or security key.",
   "security.noPassword.keyUnavailable": "This account has no master password, so this takes your passkey or security key. Use a browser that supports them.",
