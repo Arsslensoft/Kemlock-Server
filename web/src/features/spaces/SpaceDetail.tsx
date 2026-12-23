@@ -76,6 +76,23 @@ function describeSpaceError(error: unknown): Described {
   return describeAccountError(error);
 }
 
+/**
+ * Whether there may be an item of the space under an older key version, going by the synced vault:
+ * only then is the whole account read from the server to find them. True while nothing is synced.
+ */
+function mayNeedReseal(detail: Detail): boolean {
+  if (detail.trust?.kind !== 'verified') return false;
+  if (vaultStore.cursor === undefined) return true;
+  const versions = new Map(detail.trust.view.collections.map((c) => [c.id, c.keyVersion]));
+  const owner = `space:${detail.view.space.id}`;
+  return vaultStore
+    .snapshot()
+    .some(
+      (item) =>
+        item.owner === owner && item.collectionId !== undefined && item.keyVersion < (versions.get(item.collectionId) ?? 0),
+    );
+}
+
 /** The most names the "these would be held" dialog lists. */
 const HELD_SHOWN = 100;
 
@@ -114,7 +131,7 @@ export default function SpaceDetail() {
   // from the server's sync, so it is the same after a reload or on another device.
   async function recount(current: Detail | undefined): Promise<void> {
     try {
-      setToReseal(current ? (await itemsToReseal(spaceDeps, current)).length : 0);
+      setToReseal(current && mayNeedReseal(current) ? (await itemsToReseal(spaceDeps, current)).length : 0);
     } catch {
       // Not read now: the next load tries again.
     }
@@ -122,7 +139,14 @@ export default function SpaceDetail() {
   useEffect(() => {
     let live = true;
     if (detail?.trust?.kind !== 'verified' || !detail.readable) return undefined;
-    void itemsToReseal(spaceDeps, detail)
+    if (!mayNeedReseal(detail)) {
+      setToReseal(0);
+      return undefined;
+    }
+    // Stops between pages once the page is left or the space changed.
+    void itemsToReseal(spaceDeps, detail, () => {
+      if (!live) throw new Error('stopped');
+    })
       .then((items) => (live ? setToReseal(items.length) : undefined))
       .catch(() => undefined);
     return () => {
