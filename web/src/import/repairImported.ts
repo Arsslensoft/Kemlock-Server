@@ -11,6 +11,7 @@
 // another device, offline or not, is the later change and wins over it. And it waits while the
 // server's copy is not the one this account signed (a restored server's question), and runs in one
 // tab at a time.
+import { ApiError } from '@/api/errors';
 import { saveBatch } from '@/features/vault/batch';
 import { readLinks, writeLinks } from '@/features/vault/links';
 import { PREVIOUS_PASSWORDS_KEPT } from '@/features/vault/members';
@@ -23,6 +24,7 @@ import {
   isTrashed,
 } from '@/features/vault/vault';
 import type { ManifestKeeper } from '@/manifest/keeper';
+import { inBatches, writeBytes } from './batches';
 import { codeMembers, parseOtp } from './otpLink';
 import { readImportedSshKey } from './sshKey';
 import { documentType, passkeyData } from './toItems';
@@ -284,8 +286,10 @@ export async function vaultAsSigned(keeper: RepairKeeper, owner: string): Promis
   );
 }
 
-/** Writes a repair couldn't make, at the revision it failed: not tried again until that changes. */
-const failed = new Set<string>();
+/** Writes the server refused, by item and revision: not tried again until that changes. */
+const refused = new Set<string>();
+/** The answers that say this write will not be taken; anything else is tried again. */
+const REFUSALS = new Set([400, 403, 404, 409, 412, 413, 422]);
 /** The run under way, and how many callers asked for none (`withoutRepairs`). */
 let running: Promise<boolean> | undefined;
 let stopped = 0;
@@ -340,23 +344,48 @@ async function repair(
   const epoch = store.epoch;
   // A lock, a sign-out or a restore ends it.
   const over = () => store.epoch !== epoch || stopped > 0;
-  let changed = false;
+  // One group for each item: what it gives is written together or not at all.
+  const due: SaveInput[][] = [];
   for (const item of [...store.items.values()]) {
-    if (item.owner !== owner || failed.has(`${item.id}:${item.revision}`)) continue;
+    if (item.owner !== owner || refused.has(revisionOf(item))) continue;
     // Not one with a later revision held aside: the server has moved on from this one.
     if (store.unsignedItems.get(owner)?.has(item.id) || store.held.has(item.id)) continue;
     const inputs = await repairOf(item, store);
     if (over()) return false;
-    if (inputs.length === 0) continue;
+    if (inputs.length > 0) due.push(inputs);
+  }
+  let changed = false;
+  for (const batch of inBatches(due, (input) => writeBytes({ ...input.existing?.data, ...input.fields }))) {
     if (!(await asSigned()) || over()) break;
-    // A sync or an edit got there first: what was made of the older copy is dropped.
-    if (store.items.get(item.id) !== item) continue;
-    try {
-      await saveBatch(deps, store, inputs);
-      changed = true;
-    } catch {
-      failed.add(`${item.id}:${item.revision}`);
-    }
+    const inBatch = new Set(batch);
+    // A sync or an edit got to some first: what was made of the older copy is dropped.
+    const groups = due.filter(
+      ([first]) => first?.existing && inBatch.has(first) && store.items.get(first.existing.id) === first.existing,
+    );
+    if (groups.length > 0 && (await write(deps, store, groups))) changed = true;
   }
   return changed && store.epoch === epoch;
+}
+
+function revisionOf(item: VaultItem): string {
+  return `${item.id}:${item.revision}`;
+}
+
+/** Writes the repairs of several items at once, or one item at a time when the server refuses them. */
+async function write(deps: VaultDeps, store: VaultStore, groups: SaveInput[][]): Promise<boolean> {
+  try {
+    await saveBatch(deps, store, groups.flat());
+    return true;
+  } catch (error) {
+    // No answer, a lock or a server error: tried again after the next sync.
+    if (!(error instanceof ApiError) || !REFUSALS.has(error.status)) return false;
+    if (groups.length > 1) {
+      let any = false;
+      for (const group of groups) any = (await write(deps, store, [group])) || any;
+      return any;
+    }
+    const item = groups[0]?.[0]?.existing;
+    if (item) refused.add(revisionOf(item));
+    return false;
+  }
 }

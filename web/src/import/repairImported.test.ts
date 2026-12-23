@@ -284,4 +284,36 @@ describe('repairImportedItems', () => {
       { name: 'Public key', value: 'ssh-ed25519 AAAA ada@host', kind: 'text' },
     ]);
   });
+
+  it('writes in one batch, and one by one around an item the server refuses', async () => {
+    const { deps, store } = setup();
+    const make = (name: string) =>
+      saveItem(deps, store, { kind: 'identity', owner: OWNER, fields: { firstName: name } });
+    const [bad, good] = [await make('Ada'), await make('Grace')];
+    store.signedOwners.add(OWNER);
+    const sizes: number[] = [];
+    let down = true;
+    const picky: VaultDeps = {
+      ...deps,
+      api: {
+        ...deps.api,
+        async putBatch(request) {
+          sizes.push(request.writes.length);
+          if (down) throw new Error('offline');
+          if (request.writes.some((write) => write.item.id === bad.id)) throw new ApiError(409, undefined);
+          return request.writes.map((write) => write.item);
+        },
+      },
+    };
+
+    // No answer is not a refusal: both are tried again.
+    await expect(repairImportedItems(picky, store, OWNER, signed)).resolves.toBe(false);
+    down = false;
+    await expect(repairImportedItems(picky, store, OWNER, signed)).resolves.toBe(true);
+    expect(sizes).toEqual([2, 2, 1, 1]);
+    expect(store.items.get(good.id)?.data).toHaveProperty('givenName', 'Grace');
+    // The refused one is left until it changes.
+    await expect(repairImportedItems(picky, store, OWNER, signed)).resolves.toBe(false);
+    expect(sizes).toHaveLength(4);
+  });
 });
