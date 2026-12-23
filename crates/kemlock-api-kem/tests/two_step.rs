@@ -22,6 +22,7 @@ use kemlock_app::two_step::{
     MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, RecoveryCodeRepo, TwoStepSettings,
 };
 use kemlock_domain::UserId;
+use kemlock_domain::privacy::SignInOutcome;
 use kemlock_domain::unlock::ApprovalId;
 use kemlock_identity::WebAuthnRp;
 use kemlock_identity::authenticator::SoftwareAuthenticator;
@@ -1453,6 +1454,16 @@ async fn the_recovery_code_is_the_way_in_when_only_a_leftover_row_is_on() {
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
     assert!(rig.app.store.two_factor_of(user).is_empty());
+    // Both answers are in the sign-in log, the wrong one and the one that got in.
+    let logged: Vec<_> = rig
+        .app
+        .store
+        .sign_ins()
+        .into_iter()
+        .filter(|row| row.method == "two-factor")
+        .map(|row| row.outcome)
+        .collect();
+    assert_eq!(logged, [SignInOutcome::Failure, SignInOutcome::Success]);
     let again = rig
         .call(
             &device,

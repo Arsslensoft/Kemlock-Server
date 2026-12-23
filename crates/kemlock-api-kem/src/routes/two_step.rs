@@ -269,7 +269,13 @@ where
     attempts::reserve_second_step(&api, user, now).await?;
     let finished = step.recover(&challenge, &request.code, &proof.jkt).await;
     attempts::settle_second_step(&api, user, &finished).await;
-    Ok(Json(token_response(&finished?, now)))
+    // In the sign-in log like the other second steps, wrong codes too: this one switches two-step
+    // login off, so where it came from matters most.
+    api.log_attempt(api.attempt("two-factor", Some(user), &finished, proof.ip, token_ids))
+        .await;
+    let tokens = finished?;
+    announce(&api, &tokens, proof.ip).await;
+    Ok(Json(token_response(&tokens, now)))
 }
 
 /// `GET /kem/v1/account/two-step`: the caller's own second steps. Never shows a secret, only
