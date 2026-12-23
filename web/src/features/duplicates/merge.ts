@@ -11,7 +11,13 @@ import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
 import { isFavorite } from '@/features/vault/favorite';
-import { itemNote, noteMembers, pinMembers } from '@/features/vault/members';
+import {
+  PREVIOUS_PASSWORDS_KEPT,
+  itemNote,
+  noteMembers,
+  pinMembers,
+  previousPasswordsOf,
+} from '@/features/vault/members';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
 import { type AttachmentCopy, attachmentCopies } from './attachmentCopy';
 import {
@@ -252,35 +258,28 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
       if (chosenPassword !== '') fields['passwordChangedAt'] = now.getTime();
       Object.assign(fields, clearPasswordIgnoreFields(kept.data));
     }
-    const history = Array.isArray(kept.data?.['passwordHistory'])
-      ? [...(kept.data?.['passwordHistory'] as unknown[])]
-      : [];
-    const known = new Set(
-      history.map((h) =>
-        h && typeof h === 'object' ? String((h as Record<string, unknown>)['password']) : '',
-      ),
-    );
+    // The password the login ends up with is not one of its earlier ones.
+    const history = previousPasswordsOf(kept.data).filter((entry) => entry.password !== chosenPassword);
+    const known = new Set(history.map((entry) => entry.password));
     known.add(chosenPassword);
     for (const item of items) {
       const password = str(item.data, 'password');
       if (password === '' || known.has(password)) continue;
       known.add(password);
-      history.unshift({ password, replacedAt: now.toISOString() });
+      history.push({ password, until: now.getTime() });
       retired += 1;
     }
     // Earlier passwords the other logins kept come along too.
     for (const item of trashed) {
-      const theirs = item.data?.['passwordHistory'];
-      if (!Array.isArray(theirs)) continue;
-      for (const entry of theirs) {
-        const password =
-          entry && typeof entry === 'object' ? (entry as Record<string, unknown>)['password'] : undefined;
-        if (typeof password !== 'string' || known.has(password)) continue;
-        known.add(password);
+      for (const entry of previousPasswordsOf(item.data)) {
+        if (known.has(entry.password)) continue;
+        known.add(entry.password);
         history.push(entry);
       }
     }
-    fields['passwordHistory'] = history.length > 0 ? history : undefined;
+    history.sort((a, b) => b.until - a.until);
+    fields['previousPasswords'] = history.length > 0 ? history.slice(0, PREVIOUS_PASSWORDS_KEPT) : undefined;
+    fields['passwordHistory'] = undefined;
 
     const websites = allWebsites(items).filter((rule) => picks.websites.includes(websiteKey(rule)));
     Object.assign(fields, writeWebsites(websites));

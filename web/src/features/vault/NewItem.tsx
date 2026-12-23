@@ -48,7 +48,7 @@ export default function NewItem() {
   const search = useSearch({ strict: false }) as { kind?: KnownKind; copyOf?: string };
   const { item, isLoading } = useVaultItem(itemId);
   const copying = useVaultItem(search.copyOf);
-  const { save, remove } = useVaultActions();
+  const { save, remove, readBack } = useVaultActions();
   // Where a new item goes: '' is the account's own vault, otherwise `<space id>/<collection id>`. Until
   // the person picks, a copy goes where its original is, when they may write there.
   const [picked, setWhere] = useState<string | undefined>(undefined);
@@ -106,6 +106,8 @@ export default function NewItem() {
       : undefined;
   const where = picked ?? (sourceHome ? `${sourceHome.spaceId}/${sourceHome.collectionId}` : '');
   const env = useItemFormEnv(existing?.id);
+  /** The id this form's new item is made under, the same for every try. */
+  const formId = useRef<string | undefined>(undefined);
   // What the item had when the form opened: what it links to now is compared with the links, and the
   // files it keeps with the files, so an end or a file that failed once is dealt with by the next Save.
   const opened = useRef<{ links: string[]; files: string[] } | undefined>(undefined);
@@ -190,6 +192,7 @@ export default function NewItem() {
   }
 
   async function submit(result: FormResult) {
+    formId.current ??= globalThis.crypto.randomUUID();
     if (busyRef.current) return;
     busyRef.current = true;
     setPending(true);
@@ -204,6 +207,7 @@ export default function NewItem() {
           lookup: (id) => vaultStore.items.get(id),
           files: itemFiles,
           removeItem: (made) => remove.mutateAsync(made),
+          refresh: readBack,
         },
         {
           existing: writes,
@@ -219,6 +223,7 @@ export default function NewItem() {
           linksBefore: gone ? [] : (opened.current?.links ?? []),
           filesBefore: gone ? [] : (opened.current?.files ?? []),
           uploaded,
+          id: formId.current,
         },
       );
       if (outcome.linkFailures.length > 0) {
@@ -234,6 +239,8 @@ export default function NewItem() {
       if (caught instanceof UploadError) {
         setSavedItem(caught.saved);
         setUploaded(caught.uploaded);
+        // Rolled back: its id is spent.
+        if (!caught.saved) formId.current = undefined;
         if (isApiError(caught.reason, 'stale-revision')) setStaleConflict(true);
         setError(describeError(caught.reason));
       } else {

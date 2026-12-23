@@ -400,7 +400,9 @@ export function findDuplicates(items: VaultItem[], facts?: DerivedFacts): Duplic
   const byKind = new Map<string, VaultItem[]>();
   for (const item of candidates) {
     if (!(item.kind in PRIMARY)) continue;
-    byKind.set(item.kind, [...(byKind.get(item.kind) ?? []), item]);
+    const members = byKind.get(item.kind);
+    if (members) members.push(item);
+    else byKind.set(item.kind, [item]);
   }
   const groups: DuplicateGroup[] = [];
   for (const [kind, members] of byKind) {

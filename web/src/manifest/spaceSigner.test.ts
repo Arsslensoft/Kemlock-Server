@@ -167,6 +167,28 @@ describe('the signer of a space with a chain', () => {
     }
   });
 
+  it('answers for a manifest of a member taken out only as far as the space allows', async () => {
+    const gone = (over: Partial<ChainMember>) =>
+      chained([
+        confirmed(SIGNER, {
+          status: 'removed',
+          formerBundle: encodeB64(bundleOf(SIGNER)),
+          formerWriter: true,
+          ...over,
+        }),
+      ]);
+    const ask = async (trust: SpaceTrust, holdsOne: boolean) =>
+      (await setup([], { trust })).signer(SPACE, SIGNER, { former: true, manifest: { holdsOne } });
+    // Until the space key is replaced, theirs may be the only manifest there is.
+    expect(await ask(gone({}), true)).toEqual(bundleOf(SIGNER));
+    // Replaced once, and after any later removal: only for a browser that holds none.
+    expect(await ask(gone({ formerReplaced: true }), true)).toBeNull();
+    expect(await ask(gone({ formerReplaced: true }), false)).toEqual(bundleOf(SIGNER));
+    // One who could not write when taken out, or is still here and may write no more, signed none.
+    expect(await ask(gone({ formerWriter: false }), false)).toBeNull();
+    expect(await ask(chained([confirmed(SIGNER)]), false)).toBeNull();
+  });
+
   it('is a member the chain shows removed only for a write signed before', async () => {
     const trust = chained([confirmed(SIGNER, { status: 'removed' })]);
     const run = await setup([], { trust });
@@ -184,6 +206,36 @@ describe('the signer of a space with a chain', () => {
     expect(here.signer.standing?.(SPACE, SIGNER)).toBe('member');
     // Nothing said of a signer it was not asked about.
     expect(here.signer.standing?.(SPACE, ME)).toBeUndefined();
+  });
+
+  it('asks a write for edit on its own collection, and counts a lost right like a removal', async () => {
+    const trust = chained([confirmed(SIGNER)], {
+      collections: [
+        { id: 'c1', keyVersion: 1, marked: false, nameHash: 'h', nameVersion: 1 },
+        { id: 'c2', keyVersion: 1, marked: false, nameHash: 'h', nameVersion: 1 },
+      ],
+      grants: [
+        { collection: 'c1', grantee: `user:${SIGNER}`, permission: 'edit' },
+        { collection: 'c2', grantee: `user:${SIGNER}`, permission: 'view' },
+      ],
+    });
+    const run = await setup([], { trust });
+    const ask = (collection: string) => run.signer(SPACE, SIGNER, { former: true, collection });
+    expect(await ask('c1')).toEqual(bundleOf(SIGNER));
+    expect(await ask('c2')).toEqual(bundleOf(SIGNER));
+    expect(run.signer.standing?.(SPACE, SIGNER, 'c1')).toBe('member');
+    expect(run.signer.standing?.(SPACE, SIGNER, 'c2')).toBe('removed');
+    // For a manifest, and with no `former`, a right that is gone answers nothing.
+    expect(await run.signer(SPACE, SIGNER, { collection: 'c2' })).toBeNull();
+    // Changed to view everywhere: still their own earlier writes, never a manifest.
+    const viewer = await setup([], {
+      trust: chained([confirmed(SIGNER)], {
+        grants: [{ collection: 'c1', grantee: `user:${SIGNER}`, permission: 'view' }],
+      }),
+    });
+    expect(await viewer.signer(SPACE, SIGNER)).toBeNull();
+    expect(await viewer.signer(SPACE, SIGNER, { former: true, collection: 'c1' })).toEqual(bundleOf(SIGNER));
+    expect(viewer.signer.standing?.(SPACE, SIGNER, 'c1')).toBe('removed');
   });
 
   it('holds this account to the bundle its own keys make', async () => {

@@ -64,6 +64,9 @@ export function describeError(error: unknown): Described {
         return { id: 'admin.reauth.wrong' };
       case 'already-exists':
         return { id: 'error.exists' };
+      // A space file or item while its collection's key waits to be replaced.
+      case 'space-keys-pending':
+        return { id: 'space.error.keysPending' };
       case 'stale-revision':
         return { id: 'error.stale' };
       case 'forbidden':

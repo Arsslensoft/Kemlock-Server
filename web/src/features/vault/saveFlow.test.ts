@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/errors';
 import { fileKeyText, kma1Length } from '@/lib/kma1';
 import { type AttachmentEntry, copiedEntries, entryBody, readAttachments, storedEntries } from './attachments';
 import { type FormResult, UploadError, saveWithExtras } from './saveFlow';
@@ -107,6 +108,22 @@ describe('saving an item', () => {
     expect(w.inputs[0]).toMatchObject({ kind: 'login', owner: 'space:s', collectionId: 'col-1', entry: true, fields: { name: 'GitHub' } });
     expect(outcome).toMatchObject({ linkFailures: [] });
     expect(w.files.start).not.toHaveBeenCalled();
+  });
+
+  it('does not make a second item when the answer to the first try was lost', async () => {
+    const w = world();
+    // The server holds the form's id already: the first try stored it.
+    const stored = item(C, 'login', { name: 'GitHub' });
+    const save = vi.fn(async (input: SaveInput) => {
+      if (!input.existing) throw new ApiError(412, { type: 'urn:kemlock:problem:stale-revision', title: 'taken' } as never);
+      return w.save(input);
+    });
+    const deps = { ...w.deps, save, refresh: async () => (w.items.set(C, stored), true) };
+    const outcome = await saveWithExtras(deps, { ...request({ result: result() }), id: C });
+    expect(save.mock.calls[0]?.[0].id).toBe(C);
+    expect(save.mock.calls[1]?.[0].existing).toBe(stored);
+    expect(outcome.item.id).toBe(C);
+    expect(w.items.size).toBe(1);
   });
 
   it('edits the item it is given', async () => {
@@ -381,6 +398,52 @@ describe('files are sent after the item is saved', () => {
       )) as UploadError;
       expect(failure.saved).toBeUndefined();
       expect(w.files.remove).toHaveBeenCalledWith(expect.any(String), 'file-first');
+      expect(w.removeItem).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('a save whose answer was lost', () => {
+    /** The second save (the one naming the file) stores it, then loses the answer. */
+    function losing(w: ReturnType<typeof world>, stored: boolean) {
+      let calls = 0;
+      return async (input: SaveInput) => {
+        calls += 1;
+        if (calls === 2) {
+          if (stored) await w.save(input);
+          throw new Error('the connection dropped');
+        }
+        return w.save(input);
+      };
+    }
+
+    it('is a save when the server has it after all', async () => {
+      const w = world();
+      const deps = { ...w.deps, save: losing(w, true), refresh: async () => true };
+      const outcome = await saveWithExtras(deps, request({ result: note([chosen()], { rollbackOnFailure: true }) }));
+      expect(outcome.item.data?.['attachments']).toHaveLength(1);
+      expect(w.files.remove).not.toHaveBeenCalled();
+      expect(w.removeItem).not.toHaveBeenCalled();
+    });
+
+    it('takes nothing off the server when it can not be read back', async () => {
+      const w = world();
+      const deps = { ...w.deps, save: losing(w, true), refresh: async () => false };
+      await expect(
+        saveWithExtras(deps, request({ result: note([chosen()], { rollbackOnFailure: true }) })),
+      ).rejects.toBeInstanceOf(UploadError);
+      expect(w.files.remove).not.toHaveBeenCalled();
+      expect(w.removeItem).not.toHaveBeenCalled();
+    });
+
+    it('takes the files back when the server does not name them', async () => {
+      const w = world();
+      const deps = { ...w.deps, save: losing(w, false), refresh: async () => true };
+      const failure = (await saveWithExtras(
+        deps,
+        request({ result: note([chosen()], { rollbackOnFailure: true }) }),
+      ).catch((e: unknown) => e)) as UploadError;
+      expect(failure.uploaded).toEqual([]);
+      expect(w.files.remove).toHaveBeenCalledOnce();
       expect(w.removeItem).toHaveBeenCalledOnce();
     });
   });

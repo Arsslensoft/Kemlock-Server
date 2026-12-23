@@ -1,0 +1,103 @@
+// The items no signed list names and that carry no write signature: what an import or a merge made
+// before this browser signed them, or a device that stopped between writing and signing its list.
+// The apps don't show them, and a vault that has seen its owner sign holds them aside. With the
+// person's consent they are written once more, signed, which also lists them.
+//
+// Only what opens here under its own id, revision, kind and owner is offered, and never what a
+// signed list says is older or deleted (the keeper answers that). No React in here.
+import type { ItemDto } from '@/api/types';
+import { encodeB64 } from '@/lib/b64url';
+import { type VaultDeps, type VaultItem, type VaultStore, openDto, sealFor, spaceOf } from './vault';
+
+/** Which of these unsigned revisions may be offered; null while the owner's signed list is refused. */
+export type Repairable = (
+  owner: string,
+  items: Array<{ id: string; revision: number }>,
+) => Promise<ReadonlySet<string> | null>;
+
+export type FindDeps = Pick<VaultDeps, 'crypto' | 'ensureSpaceKeys'> & { repairable: Repairable };
+
+/** The opened items the person may be asked to keep. */
+export async function findUnlisted(deps: FindDeps, store: VaultStore): Promise<VaultItem[]> {
+  const epoch = store.epoch;
+  const found = new Map<string, VaultItem>();
+  for (const item of store.items.values()) if (item.unsigned && item.data !== null) found.set(item.id, item);
+  for (const { dto, verdict } of [...store.held.values()]) {
+    if (verdict !== 'unsigned' || dto.deleted) continue;
+    const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys);
+    if (item?.data) found.set(item.id, item);
+  }
+  const owners = new Map<string, VaultItem[]>();
+  for (const item of found.values()) owners.set(item.owner, [...(owners.get(item.owner) ?? []), item]);
+  const out: VaultItem[] = [];
+  for (const [owner, items] of owners) {
+    // A list that can't be read is no answer: nothing of that owner is offered.
+    const ids = await deps.repairable(owner, items).catch(() => null);
+    if (ids) out.push(...items.filter((item) => ids.has(item.id)));
+  }
+  return store.epoch === epoch ? out : [];
+}
+
+/**
+ * Writes each item once more as it is, at the next revision: the signed API signs it and the
+ * manifest lists it. The body is left alone, so no device takes it for an edit of its content.
+ * Each owner's items go in batches of 500, all or none within a batch.
+ */
+export async function keepUnlisted(
+  deps: Pick<VaultDeps, 'api' | 'crypto'>,
+  store: VaultStore,
+  items: VaultItem[],
+): Promise<void> {
+  const epoch = store.epoch;
+  const writes: Array<{ expectedRevision: number; item: ItemDto; saved: VaultItem }> = [];
+  for (const item of items) {
+    const revision = item.revision + 1;
+    const sealed = await sealFor(deps.crypto, {
+      id: item.id,
+      owner: item.owner,
+      kind: item.kind,
+      revision,
+      json: JSON.stringify(item.data),
+      collectionId: item.collectionId,
+    });
+    const inCollection =
+      spaceOf(item.owner) !== null && item.collectionId ? { collectionId: item.collectionId } : {};
+    writes.push({
+      expectedRevision: item.revision,
+      item: {
+        id: item.id,
+        owner: item.owner,
+        kind: item.kind,
+        format: 'kem1',
+        revision,
+        keyVersion: sealed.keyVersion,
+        ciphertext: encodeB64(sealed.ciphertext),
+        itemKey: encodeB64(sealed.itemKey),
+        deleted: false,
+        ...inCollection,
+      },
+      saved: {
+        id: item.id,
+        owner: item.owner,
+        kind: item.kind,
+        format: 'kem1',
+        revision,
+        keyVersion: sealed.keyVersion,
+        ...inCollection,
+        data: item.data,
+        sizes: { ciphertext: sealed.ciphertext.length, itemKey: sealed.itemKey.length },
+      },
+    });
+  }
+  for (let i = 0; i < writes.length; i += 500) {
+    const batch = writes.slice(i, i + 500);
+    await deps.api.putBatch({
+      writes: batch.map(({ expectedRevision, item }) => ({ expectedRevision, item })),
+    });
+    if (store.epoch !== epoch) return;
+    for (const { saved } of batch) {
+      store.items.set(saved.id, saved);
+      store.held.delete(saved.id);
+    }
+  }
+}

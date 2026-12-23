@@ -55,6 +55,10 @@ export interface VaultItem {
    * for writing.
    */
   readOnlyKey?: 'untrusted' | 'former';
+  /** Served with no write signature: what `repair.ts` offers to sign when no list names it. */
+  unsigned?: boolean;
+  /** Served with a write signature this browser had no key to check: not offered to be signed. */
+  unverified?: boolean;
   /** Sizes of what the server holds, for the "What the server holds" card. */
   sizes: { ciphertext: number; itemKey: number };
 }
@@ -79,12 +83,22 @@ export function sealedData(existing: VaultItem | undefined, id: string, fields: 
   return data;
 }
 
+/**
+ * A revision served and not taken in, because it carries no signature that vouches for it and the
+ * signed manifest doesn't list it (yet). Judged again at each sync.
+ */
+export interface HeldRevision {
+  dto: ItemDto;
+  verdict: Exclude<WriteVerdict, 'signed' | 'invalid'>;
+}
+
 export class VaultStore {
   readonly items = new Map<string, VaultItem>();
   /**
    * The owners this session has seen a valid write signature for. Once an owner is here, an
-   * unsigned or unverifiable newer revision of an item this session holds is not taken in
-   * (docs/crypto.md, "Signed item writes"): a server can't turn signing off by leaving it out.
+   * unsigned or unverifiable revision is taken in only when the signed manifest lists exactly it
+   * (docs/crypto.md, "Signed item writes", "What each party checks"): a server can't turn signing
+   * off by leaving it out.
    */
   readonly signedOwners = new Set<string>();
   /**
@@ -96,11 +110,31 @@ export class VaultStore {
   readonly floors = new Map<string, Map<string, FloorEntry>>();
   /** Owners whose floor changed since it was last kept. */
   readonly dirtyFloors = new Set<string>();
+  /** By item id, the newest revision served that is held aside. */
+  readonly held = new Map<string, HeldRevision>();
   /**
-   * Per owner, items accepted without a valid write signature before this browser saw the owner
-   * sign. Evicted if the owner later proves it signs (e.g. on a subsequent sync page).
+   * By item id, the space items taken in that did not open, to be tried again: the server sends a
+   * revision once, and the key may come later.
    */
-  readonly unsignedItems = new Map<string, Map<string, ItemDto>>();
+  readonly unopened = new Map<string, ItemDto>();
+  /**
+   * The items of an owner taken in without a checked signature. A repair that runs unasked leaves
+   * them alone (import/repairImported.ts): its write would sign what nobody vouched for. A write of
+   * this browser's replaces the item, and the mark goes with it.
+   */
+  readonly unsignedItems = {
+    get: (owner: string) => ({
+      has: (id: string): boolean => {
+        const item = this.items.get(id);
+        return item?.owner === owner && (item.unsigned === true || item.unverified === true);
+      },
+    }),
+  };
+  /**
+   * What this page held when the server asked for everything to be read again (410). After a
+   * restore from a backup it is what the page can write back (restore.ts), once the person says so.
+   */
+  readonly beforeFullSync = new Map<string, VaultItem>();
   cursor: string | undefined;
   /** Bumped by `reset`: a sync that began before it keeps nothing more. */
   epoch = 0;
@@ -111,7 +145,9 @@ export class VaultStore {
     this.signedOwners.clear();
     this.floors.clear();
     this.dirtyFloors.clear();
-    this.unsignedItems.clear();
+    this.held.clear();
+    this.unopened.clear();
+    this.beforeFullSync.clear();
     this.cursor = undefined;
   }
 
@@ -135,6 +171,14 @@ export interface VaultDeps {
    */
   ensureSpaceKeys?: (spaceId: string) => Promise<void>;
   /**
+   * Opens them again, for an item that still doesn't open: a key may have been replaced or
+   * granted since. `spaceKeysSync` says a sync begins, which is how often either asks the server.
+   */
+  reloadSpaceKeys?: (spaceId: string) => Promise<void>;
+  spaceKeysSync?: () => void;
+  /** The spaces the account is a confirmed member of now; throws when that can't be read. */
+  memberSpaces?: () => Promise<ReadonlySet<string>>;
+  /**
    * Reports whether the space or collection key used to open an item came from an unsigned box, so
    * the item can be flagged in the UI as opened under an unverified key.
    */
@@ -157,6 +201,13 @@ export interface VaultDeps {
    * came and fails), or `unsigned` and `unknown` for an item of an owner whose writes are signed.
    */
   rejected?: (dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'>) => void;
+  /** Told of a revision that was taken in: what was said of an earlier one no longer holds. */
+  taken?: (dto: ItemDto) => void;
+  /**
+   * Whether the owner takes signed writes only (the person asked for it): then a revision with no
+   * signature is refused, listed or not. Left out, or failing, the manifest rule alone applies.
+   */
+  signedOnly?: (owner: string) => Promise<boolean>;
   /**
    * Keeps, per owner, the highest signed revision of each item across reloads (sealed by the
    * worker, `src/spaces/anchors.ts`). Without it the memory lasts as long as the vault's.
@@ -166,8 +217,9 @@ export interface VaultDeps {
     save(owner: string, floor: SignedFloor): Promise<void>;
   };
   /**
-   * The last verified manifest of an owner (src/manifest/keeper.ts), null when there is none: with the
-   * signed floor, what an item had to be at before a member's removal for their writes to count, and
+   * The last verified manifest of an owner (src/manifest/keeper.ts), null when there is none. It
+   * lists what may be taken in unsigned from an owner whose writes are signed; and, with the signed
+   * floor, what an item had to be at before a member's removal for their writes to count, and
    * before a key was marked for an item under it to open.
    */
   acceptedManifest?: (owner: string) => Promise<Manifest | null>;
@@ -274,6 +326,7 @@ export async function openDto(
    * (docs/crypto.md, "Using the state", Items). Left out, the worker's default stands.
    */
   acceptedBefore?: () => Promise<boolean>,
+  reloadSpaceKeys?: (spaceId: string) => Promise<void>,
 ): Promise<VaultItem | null> {
   if (dto.deleted || !dto.ciphertext || !dto.itemKey) return null;
   const ciphertext = decodeB64(dto.ciphertext);
@@ -289,7 +342,13 @@ export async function openDto(
       const space = spaceOf(dto.owner);
       if (space === null || !ensureSpaceKeys) throw error;
       await ensureSpaceKeys(space);
-      return openJson(crypto, dto, ciphertext, itemKey, accepted);
+      try {
+        return await openJson(crypto, dto, ciphertext, itemKey, accepted);
+      } catch (stillShut) {
+        if (!reloadSpaceKeys) throw stillShut;
+        await reloadSpaceKeys(space);
+        return openJson(crypto, dto, ciphertext, itemKey, accepted);
+      }
     }
   };
   try {
@@ -371,64 +430,106 @@ async function dtoHash(dto: ItemDto): Promise<string | undefined> {
   }
 }
 
+/**
+ * Whether this is the very copy this browser accepted before: the signed floor's revision,
+ * ciphertext hash and deleted state, or the accepted manifest's entry, which may list a sibling of
+ * the floor's copy at the same revision. An older number-only floor without a hash accepts once on
+ * revision match and pins the hash from this copy. What a write by a member taken out of the space,
+ * or an item under a marked key, is held to.
+ */
+async function acceptedBefore(
+  deps: VaultDeps,
+  store: VaultStore,
+  floor: Map<string, FloorEntry>,
+  /** The floor's entry as it was before this revision was served: it must not vouch for itself. */
+  floored: FloorEntry | undefined,
+  dto: ItemDto,
+): Promise<boolean> {
+  const epoch = store.epoch;
+  if (floored) {
+    if (dto.revision < floored.revision) return false;
+    if (floored.revision === dto.revision) {
+      const hash = await dtoHash(dto);
+      if (floored.hash === undefined) {
+        if (hash !== undefined && store.epoch === epoch) {
+          floor.set(dto.id, { revision: floored.revision, hash, deleted: dto.deleted });
+          store.dirtyFloors.add(dto.owner);
+        }
+        return true;
+      }
+      if (hash !== undefined && floored.hash === hash && Boolean(floored.deleted) === dto.deleted) return true;
+    }
+  }
+  return listedExactly(deps, store, dto);
+}
+
+/** Whether the accepted manifest lists exactly this revision: its number, ciphertext and state. */
+async function listedExactly(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<boolean> {
+  const entry = await manifestEntry(deps, store, dto.owner, dto.id);
+  if (!entry || entry.revision !== dto.revision || entry.deleted !== dto.deleted) return false;
+  const hash = await dtoHash(dto);
+  return hash !== undefined && entry.hash === hash;
+}
+
+/** Whether this is the copy the floor pins, hash and all: it was seen signed. */
+async function isFloorCopy(floored: FloorEntry | undefined, dto: ItemDto): Promise<boolean> {
+  if (!floored || floored.hash === undefined || floored.revision !== dto.revision) return false;
+  if (Boolean(floored.deleted) !== dto.deleted) return false;
+  return (await dtoHash(dto)) === floored.hash;
+}
+
+/**
+ * Keeps a revision aside: the one already held stays, this one is shown to the person and judged
+ * again at the next sync, when a newer manifest (or the writer's keys) may vouch for it.
+ */
+async function hold(
+  deps: VaultDeps,
+  store: VaultStore,
+  floor: Map<string, FloorEntry>,
+  dto: ItemDto,
+  verdict: HeldRevision['verdict'],
+): Promise<void> {
+  const epoch = store.epoch;
+  deps.served?.(dto, false, verdict);
+  // Deleting what nothing here holds or lists as live changes nothing: no warning for it (a
+  // tombstone signed under a key that was since replaced, for one), and nothing to keep aside.
+  if (dto.deleted && !store.items.has(dto.id)) {
+    const floored = floor.get(dto.id);
+    const entry = await manifestEntry(deps, store, dto.owner, dto.id);
+    if (store.epoch !== epoch) return;
+    if ((!floored || floored.deleted === true) && (!entry || entry.deleted)) return;
+  }
+  deps.rejected?.(dto, verdict);
+  const current = store.items.get(dto.id);
+  if (!current || dto.revision > current.revision) store.held.set(dto.id, { dto, verdict });
+}
+
+/**
+ * Takes one served revision into the store, or not (docs/crypto.md, "Signed item writes", "What
+ * each party checks"). Nothing already taken in is ever taken away by it.
+ */
 async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
   // A lock or sign-out resets the store while this waits: nothing is kept after that, not an item
   // that did not open for want of the keys, and not a floor.
   const epoch = store.epoch;
   const stale = (): boolean => store.epoch !== epoch;
+  // What is served now stands in for an earlier revision kept aside.
+  const aside = store.held.get(dto.id);
+  if (aside && aside.dto.revision <= dto.revision) store.held.delete(dto.id);
   const current = store.items.get(dto.id);
   let verdict = await deps.writes?.verdict(dto);
   if (stale()) return;
   const floor = await floorOf(deps, store, dto.owner);
   if (stale()) return;
-  let floorBefore = floor.get(dto.id);
-  let cachedHash: Promise<string | undefined> | undefined;
-  const itemHash = (): Promise<string | undefined> => {
-    if (!cachedHash) cachedHash = dtoHash(dto);
-    return cachedHash;
-  };
-  // A write signed by a member taken out of the space, or an item under a marked key: theirs only
-  // when it is the very copy this browser accepted before (matching the signed floor's revision,
-  // ciphertext hash and deleted state, or the accepted manifest's entry, which may list a sibling
-  // of the floor's copy at the same revision). An older number-only floor without a hash accepts
-  // once on revision match and pins the hash from this copy.
-  const matchesAccepted = async (): Promise<boolean> => {
-    if (floorBefore) {
-      if (dto.revision < floorBefore.revision) return false;
-      if (floorBefore.revision === dto.revision) {
-        const hash = await itemHash();
-        if (floorBefore.hash === undefined) {
-          if (hash !== undefined && !stale()) {
-            const pinned: FloorEntry = {
-              revision: floorBefore.revision,
-              hash,
-              deleted: dto.deleted,
-            };
-            floor.set(dto.id, pinned);
-            floorBefore = pinned;
-            store.dirtyFloors.add(dto.owner);
-          }
-          return true;
-        }
-        if (hash !== undefined && floorBefore.hash === hash && Boolean(floorBefore.deleted) === dto.deleted) {
-          return true;
-        }
-      }
-    }
-    const entry = await manifestEntry(deps, store, dto.owner, dto.id);
-    if (!entry || entry.revision !== dto.revision || entry.deleted !== dto.deleted) return false;
-    const hash = await itemHash();
-    return hash !== undefined && entry.hash === hash;
-  };
-  const acceptedBefore = matchesAccepted;
-  const acceptedExactly = matchesAccepted;
+  const before = floor.get(dto.id);
+  // A write signed by a member taken out of the space counts only as the copy accepted before:
+  // anything else may have been made after, by whoever holds their key.
   let former = false;
   if (verdict === 'former') {
-    const accepted = await acceptedExactly();
+    const accepted = await acceptedBefore(deps, store, floor, before, dto);
     if (stale()) return;
     if (!accepted) {
-      deps.served?.(dto, false, verdict);
-      deps.rejected?.(dto, 'former');
+      await hold(deps, store, floor, dto, 'former');
       return;
     }
     verdict = 'signed';
@@ -436,26 +537,15 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   if (verdict === 'signed') {
     store.signedOwners.add(dto.owner);
-    // Evict any unsigned items of this owner accepted earlier (e.g. from an earlier sync page).
-    const priorUnsigned = store.unsignedItems.get(dto.owner);
-    if (priorUnsigned) {
-      priorUnsigned.delete(dto.id);
-      for (const [id, prevDto] of priorUnsigned) {
-        store.items.delete(id);
-        deps.served?.(prevDto, false, 'unsigned');
-        deps.rejected?.(prevDto, 'unsigned');
-      }
-      store.unsignedItems.delete(dto.owner);
-    }
-    const held = floor.get(dto.id);
-    if (!former && (!held || held.revision <= dto.revision)) {
-      const hash = await itemHash();
+    const known = floor.get(dto.id);
+    if (!former && (!known || known.revision <= dto.revision)) {
+      const hash = await dtoHash(dto);
       if (stale()) return;
       // At the same revision the pin moves to a signed sibling: it is the head now, and must
       // still be taken in once its writer has left the space.
       if (
-        held?.revision !== dto.revision ||
-        (hash !== undefined && (held.hash !== hash || Boolean(held.deleted) !== dto.deleted))
+        known?.revision !== dto.revision ||
+        (hash !== undefined && (known.hash !== hash || Boolean(known.deleted) !== dto.deleted))
       ) {
         floor.set(dto.id, {
           revision: dto.revision,
@@ -468,38 +558,60 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   const floored = floor.get(dto.id);
   // At the revision held, only a current member's signed copy replaces it: a sibling the server
-  // now serves as the head.
+  // now serves as the head. A copy that never opened holds nothing, and is tried again.
   if (
     current &&
     (current.revision > dto.revision ||
-      (current.revision === dto.revision && (verdict !== 'signed' || former)))
+      (current.revision === dto.revision && current.opened !== false && (verdict !== 'signed' || former)))
   ) {
     // Not taken in, but the keeper still wants to know what the server served: an older copy is
     // exactly what it watches for.
     deps.served?.(dto, false, verdict);
     return;
   }
-  // A signature that fails is never taken in. Once this browser has seen an item signed (the floor,
-  // kept across reloads) or has seen ANY signed write for this owner (`signedOwners`), no unsigned
-  // or unverifiable item for that owner is taken in, whether or not `current` already exists (so a
-  // server cannot inject newly invented UUIDs into an owner whose writes are signed).
-  const newerThanSigned = floored !== undefined;
-  if (
-    verdict === 'invalid' ||
-    ((verdict === 'unsigned' || verdict === 'unknown') &&
-      (newerThanSigned || store.signedOwners.has(dto.owner)))
-  ) {
+  // A signature that fails is never taken in.
+  if (verdict === 'invalid') {
     deps.served?.(dto, false, verdict);
     deps.rejected?.(dto, verdict);
     return;
   }
+  // Once this browser has seen the owner sign (the floor, kept across reloads, or `signedOwners`),
+  // an unsigned or unverifiable revision is taken in only when something signed names exactly it.
+  // An app that can't sign writes, then signs the manifest that lists what it wrote; a server can
+  // make neither.
+  if (
+    (verdict === 'unsigned' || verdict === 'unknown') &&
+    (floored !== undefined || store.signedOwners.has(dto.owner))
+  ) {
+    let refused = floored !== undefined && dto.revision < floored.revision;
+    if (!refused && verdict === 'unsigned') refused = await signedOnly(deps, store, dto.owner);
+    if (stale()) return;
+    if (refused) {
+      deps.served?.(dto, false, verdict);
+      deps.rejected?.(dto, verdict);
+      return;
+    }
+    const vouched = (await isFloorCopy(floored, dto)) || (await listedExactly(deps, store, dto));
+    if (stale()) return;
+    if (!vouched) {
+      await hold(deps, store, floor, dto, verdict);
+      return;
+    }
+  }
   if (dto.deleted) {
     store.items.delete(dto.id);
-    store.unsignedItems.get(dto.owner)?.delete(dto.id);
+    store.unopened.delete(dto.id);
     deps.served?.(dto, false, verdict);
+    deps.taken?.(dto);
     return;
   }
-  const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys, acceptedBefore);
+  const item = await openDto(
+    deps.crypto,
+    dto,
+    deps.ensureSpaceKeys,
+    () => acceptedBefore(deps, store, floor, before, dto),
+    deps.reloadSpaceKeys,
+  );
   if (stale()) return;
   const space = spaceOf(dto.owner);
   if (item && space !== null && item.opened && deps.isUnsignedKey?.(space, dto.collectionId ?? undefined)) {
@@ -508,26 +620,92 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   const readOnlyKey =
     space !== null && item?.opened ? deps.readOnlyKey?.(space, dto.collectionId ?? undefined) : undefined;
   if (item && readOnlyKey) item.readOnlyKey = readOnlyKey;
+  if (item && verdict === 'unsigned') item.unsigned = true;
+  if (item && verdict === 'unknown') item.unverified = true;
   deps.served?.(dto, item?.opened === true, verdict);
-  if (item) {
-    store.items.set(item.id, item);
-    if (verdict === 'unsigned' || verdict === 'unknown') {
-      let byOwner = store.unsignedItems.get(dto.owner);
-      if (!byOwner) {
-        byOwner = new Map();
-        store.unsignedItems.set(dto.owner, byOwner);
-      }
-      byOwner.set(dto.id, dto);
-    } else if (verdict === 'signed') {
-      store.unsignedItems.get(dto.owner)?.delete(dto.id);
-    }
+  if (item) store.items.set(item.id, item);
+  // What a key replacement left held stays shut until it is written again, as a new revision.
+  if (item && space !== null && !item.opened && !(dto as ItemDto & { held?: boolean }).held) {
+    store.unopened.set(dto.id, dto);
+  } else {
+    store.unopened.delete(dto.id);
   }
+  deps.taken?.(dto);
+}
+
+/**
+ * Judges again what earlier syncs held: a newer manifest, a member list that could be read at
+ * last or a space now trusted may vouch for it. `judged` were served by this sync already.
+ */
+async function judgeHeld(deps: VaultDeps, store: VaultStore, judged: ReadonlySet<string>): Promise<void> {
+  const epoch = store.epoch;
+  for (const [id, { dto }] of [...store.held]) {
+    if (store.epoch !== epoch) return;
+    if (judged.has(id)) continue;
+    const current = store.items.get(id);
+    // This browser has written past it since.
+    if (current && current.revision >= dto.revision) {
+      store.held.delete(id);
+      continue;
+    }
+    await apply(deps, store, dto);
+  }
+}
+
+/** Tries again the space items that did not open, those of this sync apart. */
+async function retryUnopened(deps: VaultDeps, store: VaultStore, judged: ReadonlySet<string>): Promise<void> {
+  const epoch = store.epoch;
+  for (const [id, dto] of [...store.unopened]) {
+    if (store.epoch !== epoch) return;
+    if (judged.has(id)) continue;
+    const current = store.items.get(id);
+    // Gone, opened or written past since.
+    if (!current || current.opened !== false || current.revision > dto.revision) {
+      store.unopened.delete(id);
+      continue;
+    }
+    await apply(deps, store, dto);
+  }
+}
+
+/**
+ * Drops what the store holds of spaces the account has left or was removed from: the server stops
+ * sending them and sends no deletions.
+ */
+async function dropLeftSpaces(deps: VaultDeps, store: VaultStore): Promise<void> {
+  if (!deps.memberSpaces || !store.snapshot().some((item) => spaceOf(item.owner) !== null)) return;
+  const epoch = store.epoch;
+  let member: ReadonlySet<string>;
+  try {
+    member = await deps.memberSpaces();
+  } catch {
+    return;
+  }
+  if (store.epoch !== epoch) return;
+  const left = (owner: string): boolean => {
+    const space = spaceOf(owner);
+    return space !== null && !member.has(space);
+  };
+  for (const [id, item] of store.items) if (left(item.owner)) store.items.delete(id);
+  for (const [id, dto] of store.unopened) if (left(dto.owner)) store.unopened.delete(id);
+  for (const [id, { dto }] of store.held) if (left(dto.owner)) store.held.delete(id);
+}
+
+/** Of items with the same id, the one with the highest revision. */
+export function newestOf(items: readonly VaultItem[]): VaultItem[] {
+  const out = new Map<string, VaultItem>();
+  for (const item of items) if ((out.get(item.id)?.revision ?? 0) < item.revision) out.set(item.id, item);
+  return [...out.values()];
 }
 
 /** Pulls every change since the stored cursor (everything, the first time) into the store. */
 export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<VaultItem[]> {
   deps.writes?.beginSync();
+  deps.spaceKeysSync?.();
   manifests.delete(store);
+  signedOnlyOwners.delete(store);
+  /** The ids this sync served: what was held of others is judged again at the end. */
+  const judged = new Set<string>();
   // A lock or sign-out resets the store: this sync then stops, and leaves the cursor unset so the
   // next one asks for everything.
   let epoch = store.epoch;
@@ -540,7 +718,9 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       result = await deps.api.sync(since, 500);
     } catch (error) {
       if (isApiError(error, 'full-sync-required') && since !== undefined && store.epoch === epoch) {
+        const had = newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
         store.reset();
+        for (const item of had) store.beforeFullSync.set(item.id, item);
         epoch = store.epoch;
         deps.onReset?.();
         deferredSpace.length = 0;
@@ -560,6 +740,7 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     ];
     for (const dto of orderedPersonal) {
       if (store.epoch !== epoch) return store.snapshot();
+      judged.add(dto.id);
       await apply(deps, store, dto);
     }
     for (const dto of result.page.items) {
@@ -581,9 +762,16 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
     ];
     for (const dto of orderedSpace) {
       if (store.epoch !== epoch) return store.snapshot();
+      judged.add(dto.id);
       await apply(deps, store, dto);
     }
   }
+  if (store.epoch !== epoch) return store.snapshot();
+  await judgeHeld(deps, store, judged);
+  if (store.epoch !== epoch) return store.snapshot();
+  await retryUnopened(deps, store, judged);
+  if (store.epoch !== epoch) return store.snapshot();
+  await dropLeftSpaces(deps, store);
   if (store.epoch !== epoch) return store.snapshot();
   await keepFloors(deps, store);
   if (store.epoch !== epoch) return store.snapshot();
@@ -636,6 +824,8 @@ export async function saveItem(
   input: SaveInput,
 ): Promise<VaultItem> {
   const { existing } = input;
+  // A lock or sign-out while this waits empties the store: nothing opened goes back into it.
+  const epoch = store.epoch;
   const id = existing?.id ?? input.id ?? (deps.newId ?? (() => globalThis.crypto.randomUUID()))();
   const revision = existing ? existing.revision + 1 : 1;
   const owner = existing?.owner ?? input.owner;
@@ -679,7 +869,7 @@ export async function saveItem(
     data,
     sizes: { ciphertext: sealed.ciphertext.length, itemKey: sealed.itemKey.length },
   };
-  store.items.set(id, saved);
+  if (store.epoch === epoch) store.items.set(id, saved);
   return saved;
 }
 
@@ -780,6 +970,24 @@ export function noteOf(item: VaultItem): string {
 
 /** The accepted manifests read during one sync, by owner: asked once per owner, however many items. */
 const manifests = new WeakMap<VaultStore, Map<string, Promise<Manifest | null>>>();
+
+/** What `deps.signedOnly` answered during one sync, by owner. */
+const signedOnlyOwners = new WeakMap<VaultStore, Map<string, Promise<boolean>>>();
+
+function signedOnly(deps: VaultDeps, store: VaultStore, owner: string): Promise<boolean> {
+  if (!deps.signedOnly) return Promise.resolve(false);
+  let byOwner = signedOnlyOwners.get(store);
+  if (!byOwner) {
+    byOwner = new Map();
+    signedOnlyOwners.set(store, byOwner);
+  }
+  let asked = byOwner.get(owner);
+  if (!asked) {
+    asked = deps.signedOnly(owner).catch(() => false);
+    byOwner.set(owner, asked);
+  }
+  return asked;
+}
 
 /** The accepted manifest's entry for an item, when there is one. */
 async function manifestEntry(

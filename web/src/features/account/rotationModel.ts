@@ -90,6 +90,7 @@ export interface RotationDeps {
       | 'rotationStart'
       | 'rotationResealItem'
       | 'rotationResealSend'
+      | 'rotationSignManifest'
       | 'rotationWrapPassword'
       | 'rotationKitMake'
       | 'rotationDeviceCopySeal'
@@ -114,6 +115,16 @@ export interface RotationDeps {
    * page shows the new Recovery Kit from this, so that a failure after it does not lose the pieces.
    */
   onInstalled?: (installed: { kit: { kitId: string; pieces: string[] } | null }) => void;
+  /**
+   * The vault's signed list as the install of `rewritten` leaves it (manifest/keeper.ts); null or
+   * left out, the install carries none.
+   */
+  manifest?: (rewritten: ItemDto[]) => Promise<Uint8Array | null>;
+  /**
+   * Shows the new Recovery Kit and resolves true once the person has typed a piece back; false
+   * stops the rotation before anything is installed.
+   */
+  confirmKit?: (kit: { kitId: string; pieces: string[] }) => Promise<boolean>;
 }
 
 export interface RotationInput {
@@ -355,6 +366,19 @@ function isIncomplete(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.slug === 'rotation-incomplete';
 }
 
+/** Another device stored a list while the items moved: build the next one above it. */
+function isStaleManifest(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.slug === 'stale-manifest';
+}
+
+/** The person did not save the new Recovery Kit: nothing was installed. */
+export class RotationCancelled extends Error {
+  constructor() {
+    super('the rotation was cancelled');
+    this.name = 'RotationCancelled';
+  }
+}
+
 /**
  * Rotates the account's root key. Throws {@link RotationBlockedError} for an account that is in a
  * space or whose items can't be moved, {@link RotationPasswordError} for a wrong password, and the
@@ -413,6 +437,11 @@ export async function rotateKeys(
     // An account with no password has the kit and its devices as its ways back in: it always gets
     // a new kit, since the old one's pieces open nothing after the rotation.
     const kit = input.makeKit || !plan.hasPassword ? await deps.crypto.rotationKitMake() : null;
+    // Before the server has it: after the install an answer that is lost, a lock or a reload would
+    // take the only copy of the pieces, and for an account with no password the vault with them.
+    if (kit && deps.confirmKit && !(await deps.confirmKit({ kitId: kit.kitId, pieces: kit.pieces }))) {
+      throw new RotationCancelled();
+    }
     let deviceCopy: InstallRequest['deviceCopy'];
     if (plan.deviceCopies.some((copy) => copy.deviceId === deps.deviceId)) {
       const copy = await deps.crypto.rotationDeviceCopySeal(deps.userId, deps.deviceId, toVersion);
@@ -436,6 +465,14 @@ export async function rotateKeys(
         ? await proveAndWrap(deps, input.email, input.password, input.secretKey)
         : undefined;
       const boxes = await sealBoxes(deps, input, plan);
+      // Signed now and stored with the items: a list the old key signed would stop every app.
+      const list = await deps.manifest?.(items.flatMap((item) => rewritten.get(item.id) ?? []));
+      const manifest = list
+        ? {
+            manifest: encodeB64(list),
+            signature: encodeB64(await deps.crypto.rotationSignManifest(list)),
+          }
+        : undefined;
       const request: InstallRequest = {
         rotationId,
         fromVersion: plan.keyVersion,
@@ -457,6 +494,7 @@ export async function rotateKeys(
         dropRecovery: boxes.dropRecovery,
         sends: sendsNow,
         spacesHandled: false,
+        ...(manifest ? { manifest } : {}),
       };
       dropped = { emergency: boxes.dropEmergency.length, recovery: boxes.dropRecovery.length };
       try {
@@ -465,7 +503,7 @@ export async function rotateKeys(
         if (error instanceof ApiError && error.status === 401) throw new RotationPasswordError();
         // A one-time proof may be spent: ask for a new one, don't retry with it.
         if (isIncomplete(error) && input.proof !== undefined) throw new RotationProofSpentError();
-        if (!isIncomplete(error) || round === MAX_ROUNDS - 1) throw error;
+        if (!(isIncomplete(error) || isStaleManifest(error)) || round === MAX_ROUNDS - 1) throw error;
       }
     }
     if (!rotated) throw new Error('the rotation was not installed');

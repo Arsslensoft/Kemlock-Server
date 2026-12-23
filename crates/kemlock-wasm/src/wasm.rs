@@ -2094,6 +2094,15 @@ impl Vault {
     }
 
     /// Moves one Send's sealed key and meta to the new keys: `{sealedKey, meta}`.
+    /// The `sig1` signature of `manifest`, of the account's own vault, under the key the pending
+    /// rotation brings.
+    #[wasm_bindgen(js_name = rotationSignManifest)]
+    pub fn rotation_sign_manifest(&self, manifest: &str) -> Result<String, JsError> {
+        let manifest = b64::decode(manifest).map_err(fail)?;
+        let signature = self.session.rotation_sign_manifest(&manifest).map_err(fail)?;
+        Ok(b64::encode(&signature))
+    }
+
     #[wasm_bindgen(js_name = rotationResealSend)]
     pub fn rotation_reseal_send(
         &self,

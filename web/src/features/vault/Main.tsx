@@ -12,6 +12,7 @@ import { Notice } from '@/ui/Notice';
 import '@/styles/lists.css';
 import { useVault } from './hooks';
 import { ManifestNotice } from './ManifestNotice';
+import { UnlistedNotice } from './UnlistedNotice';
 import { RowCopy } from './ItemCopy';
 import { detailParts } from './itemDetails';
 import { type KeyFacts, useKeyFacts } from './keyFacts';
@@ -258,6 +259,7 @@ export default function Main() {
   return (
     <>
       <ManifestNotice />
+      <UnlistedNotice />
       <ItemListView
         kind={kind}
         vault={vault}

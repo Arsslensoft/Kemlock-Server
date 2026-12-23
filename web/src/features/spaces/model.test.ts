@@ -57,6 +57,7 @@ import {
   revokeGrant,
   sealPending,
   setGroupMembers,
+  ReplaceCancelled,
 } from './model';
 import { MemberNotVerified } from './verify';
 
@@ -872,6 +873,31 @@ describe('replacing the keys of a space that has a chain', () => {
     expect(phases).toEqual(expect.arrayContaining(['reading', 'sealing', 'sending']));
   });
 
+  it('keeps an unlisted item a current editor signed, and says which would be held before sending', async () => {
+    const { spaceDeps, api, loaded } = await waiting(
+      [served(ITEM, INFRA)],
+      [served(UNLISTED, INFRA, { revision: 2 })],
+    );
+    // Signed by a current editor: sealed again like a listed one, and nothing is asked.
+    const vouched: SpaceDeps = { ...spaceDeps, writeVerdicts: async (items) => items.map(() => 'signed' as const) };
+    const ask = vi.fn(async (_ids: string[]) => true);
+    await expect(replaceKeys(vouched, loaded, () => undefined, ask)).resolves.toEqual({ rewritten: 2, held: 0 });
+    expect(ask).not.toHaveBeenCalled();
+    expect(api.appendChain.mock.calls[0]?.[1].held).toBeUndefined();
+
+    // Signed by someone who may write no more: asked first, and nothing is sent on a no.
+    api.appendChain.mockClear();
+    const former: SpaceDeps = { ...spaceDeps, writeVerdicts: async (items) => items.map(() => 'former' as const) };
+    const no = vi.fn(async (_ids: string[]) => false);
+    await expect(replaceKeys(former, loaded, () => undefined, no)).rejects.toBeInstanceOf(ReplaceCancelled);
+    expect(no).toHaveBeenCalledWith([UNLISTED]);
+    expect(api.appendChain).not.toHaveBeenCalled();
+
+    // Not done while the signed list of what was written isn't stored.
+    const unstored: SpaceDeps = { ...vouched, published: async () => false };
+    await expect(replaceKeys(unstored, loaded)).resolves.toEqual({ rewritten: 2, held: 0, unpublished: true });
+  });
+
   describe('the critical sites of the space', () => {
     const TEXT = '{"format":"kemlock-space-report-v1","criticalSites":["bank.example"],"changedAt":1}';
 
@@ -965,6 +991,30 @@ describe('replacing the keys of a space that has a chain', () => {
     await expect(replaceKeys(spaceDeps, loaded)).rejects.toMatchObject({ reason: 'unreadable', count: 1 });
     expect(api.appendChain).not.toHaveBeenCalled();
     expect(api.putBatch).not.toHaveBeenCalled();
+  });
+
+  it('sets aside only what doesn’t open, and only when the person says so', async () => {
+    const other = '50000000-0000-4000-8000-000000000007';
+    const { spaceDeps, api, crypto, loaded } = await waiting([served(ITEM, INFRA), served(other, INFRA)]);
+    crypto.replaced = {
+      ok: true,
+      records: [{ entry: 'ZW50cnk', signature: 'c2ln' }],
+      seals: [],
+      names: [],
+      held: [ITEM],
+      rotated: [`collection:${INFRA}`],
+    };
+    const no = vi.fn(async (_ids: string[]) => false);
+    await expect(replaceKeys(spaceDeps, loaded, () => undefined, undefined, no)).rejects.toBeInstanceOf(ReplaceCancelled);
+    expect(no).toHaveBeenCalledWith([ITEM]);
+    expect(api.appendChain).not.toHaveBeenCalled();
+
+    const yes = vi.fn(async (_ids: string[]) => true);
+    await expect(replaceKeys(spaceDeps, loaded, () => undefined, undefined, yes)).resolves.toMatchObject({
+      held: 0,
+      setAside: 1,
+    });
+    expect(api.appendChain.mock.calls[0]?.[1].held).toEqual([ITEM]);
   });
 
   it('sends nothing when the request would not fit in what the route reads', async () => {

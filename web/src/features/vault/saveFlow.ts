@@ -14,6 +14,7 @@
 // Links. A link is two-way, so each item the form links to is written to name this one, and each
 // item it no longer links to is written to drop it. An end that is right already is left alone, so
 // a retry only does what is left. A failed end doesn't undo the save: it is reported by name.
+import { isApiError, mayHaveLanded } from '@/api/errors';
 import type { FilesApi } from '@/api/files';
 import type { ItemFiles } from '@/api/itemFiles';
 import { readBytes } from '@/lib/files';
@@ -56,6 +57,8 @@ export interface SaveRequest {
   filesBefore?: string[];
   /** Files an earlier try already sent (an `UploadError` carried them): they are not sent again. */
   uploaded?: AttachmentEntry[];
+  /** The id a new item is made under, chosen once by the form: every try of one form makes one item. */
+  id?: string | undefined;
 }
 
 export interface SaveDeps {
@@ -71,6 +74,11 @@ export interface SaveDeps {
   hash?: (bytes: Uint8Array) => Promise<string>;
   /** Removes an item for good (the rollback of a new File item). */
   removeItem?: (item: VaultItem) => Promise<void>;
+  /**
+   * Reads the vault again after a save whose answer was lost: false when that can't be done, and
+   * then nothing is taken off the server.
+   */
+  refresh?: (() => Promise<boolean>) | undefined;
 }
 
 export interface SaveOutcome {
@@ -144,6 +152,25 @@ async function discard(deps: SaveDeps, itemId: string, sent: readonly Attachment
 }
 
 /**
+ * What became of the save that was to make item `id` name `sent`: 'saved' when the server has it
+ * after all, 'refused' when it does not name them, 'unknown' when that can't be found out, and
+ * then the files stay.
+ */
+async function outcomeOf(
+  deps: SaveDeps,
+  id: string,
+  sent: readonly AttachmentEntry[],
+  error: unknown,
+): Promise<'saved' | 'refused' | 'unknown'> {
+  if (!deps.refresh || !mayHaveLanded(error)) return 'refused';
+  if (!(await deps.refresh())) return 'unknown';
+  const now = deps.lookup(id);
+  if (!now || now.data === null) return 'unknown';
+  const named = new Set(namedEntries(now.data).map((entry) => entry.kemlockFile));
+  return sent.every((entry) => entry.kemlockFile !== undefined && named.has(entry.kemlockFile)) ? 'saved' : 'refused';
+}
+
+/**
  * A new item that is nothing without its file is not kept: the files that went up come off the
  * server and so does the item. If the item can't be removed it stays, and the error says so.
  */
@@ -190,6 +217,22 @@ export function asNewItem(result: FormResult, lost: VaultItem, made?: VaultItem)
   };
 }
 
+/**
+ * Makes the new item under the form's id. The answer to an earlier try may have been lost after the
+ * server stored it: the server then says the id is taken, and what it stored is updated instead.
+ */
+async function create(deps: SaveDeps, input: SaveInput, id: string): Promise<VaultItem> {
+  try {
+    return await deps.save({ ...input, id });
+  } catch (error) {
+    const taken = isApiError(error, 'stale-revision') || isApiError(error, 'already-exists');
+    if (!taken || !deps.refresh || !(await deps.refresh())) throw error;
+    const made = deps.lookup(id);
+    // Taken and not in the vault: deleted since, so this one is a new item.
+    return deps.save(made ? { ...input, existing: made } : input);
+  }
+}
+
 export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Promise<SaveOutcome> {
   const { result } = request;
   const base = { kind: request.kind, owner: request.owner, collectionId: request.collectionId, entry: result.entry };
@@ -202,11 +245,12 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
   const already = result.uploads.map((entry) => held.get(entry.id)).filter((e): e is AttachmentEntry => e !== undefined);
   const todo = result.uploads.filter((entry) => !held.has(entry.id));
 
-  let item = await deps.save({
+  const input: SaveInput = {
     ...base,
     existing: request.existing,
     fields: already.length > 0 ? { ...result.fields, ...result.withUploaded(already) } : result.fields,
-  });
+  };
+  let item = await (request.existing || request.id === undefined ? deps.save(input) : create(deps, input, request.id));
   const sent: AttachmentEntry[] = [];
   let named = already;
 
@@ -220,9 +264,15 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
         try {
           item = await deps.save({ ...base, existing: item, fields: result.withUploaded([...already, ...sent]) });
           named = [...already, ...sent];
-        } catch {
-          // The item can't name them, so they come off the server and the next Save sends them again.
-          await discard(deps, item.id, sent);
+        } catch (failed) {
+          const outcome = await outcomeOf(deps, item.id, sent, failed);
+          if (outcome === 'refused') {
+            // The item can't name them, so they come off the server and the next Save sends them again.
+            await discard(deps, item.id, sent);
+          } else {
+            named = [...already, ...sent];
+            item = deps.lookup(item.id) ?? item;
+          }
         }
       }
       throw new UploadError(error, item, named);
@@ -231,9 +281,17 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
     try {
       item = await deps.save({ ...base, existing: item, fields: result.withUploaded(named) });
     } catch (error) {
-      if (result.rollbackOnFailure && deps.removeItem) throw await rollBack(deps, item, sent, error, named);
-      // The item is saved and the files are on the server: the next Save names them.
-      throw new UploadError(error, item, named);
+      const outcome = await outcomeOf(deps, item.id, sent, error);
+      if (outcome !== 'saved') {
+        // Only a refusal says the item doesn't name them: otherwise neither they nor it are removed.
+        if (outcome === 'refused' && result.rollbackOnFailure && deps.removeItem) {
+          // The files taken back are not handed to the next Save.
+          throw await rollBack(deps, item, sent, error, already);
+        }
+        // The item is saved and the files are on the server: the next Save names them.
+        throw new UploadError(error, deps.lookup(item.id) ?? item, named);
+      }
+      item = deps.lookup(item.id) ?? item;
     }
   }
 

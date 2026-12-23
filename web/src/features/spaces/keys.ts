@@ -59,25 +59,40 @@ export async function openSpaceKeysRead(
 }
 
 /**
- * A loader for `VaultDeps.ensureSpaceKeys`: opens a space's keys at most once while they are
- * held. `forget` drops the memory when the vault locks, because the worker forgets the keys then.
+ * A loader for `VaultDeps.ensureSpaceKeys`: opens a space's keys once while they are held, and
+ * asks for them at most once in a sync, however many items don't open (`newSync` begins one):
+ * a failure is remembered until then, and `reload` reads keys opened by an earlier sync again,
+ * since they may have been replaced or granted since. `forget` drops the memory when the vault
+ * locks, because the worker forgets the keys then.
  */
 export function createSpaceKeyLoader(deps: SpaceDeps) {
   const loaded = new Map<string, Promise<void>>();
   const unsignedKeys = new Map<string, Set<string>>();
+  /** The spaces asked for since the sync began, and those whose keys did not open. */
+  const asked = new Set<string>();
+  const failed = new Set<string>();
+  const open = (spaceId: string): Promise<void> => {
+    const pending = openSpaceKeysRead(deps, spaceId).then(({ readOnly }) => {
+      if (readOnly.length > 0) unsignedKeys.set(spaceId, new Set(readOnly));
+      else unsignedKeys.delete(spaceId);
+    });
+    asked.add(spaceId);
+    pending.catch(() => failed.add(spaceId));
+    loaded.set(spaceId, pending);
+    return pending;
+  };
   return {
     ensure(spaceId: string): Promise<void> {
-      let pending = loaded.get(spaceId);
-      if (!pending) {
-        pending = openSpaceKeysRead(deps, spaceId).then(({ readOnly }) => {
-          if (readOnly.length > 0) unsignedKeys.set(spaceId, new Set(readOnly));
-          else unsignedKeys.delete(spaceId);
-        });
-        // A failure is not remembered: the next item of the space tries again.
-        pending.catch(() => loaded.delete(spaceId));
-        loaded.set(spaceId, pending);
-      }
-      return pending;
+      return loaded.get(spaceId) ?? open(spaceId);
+    },
+    reload(spaceId: string): Promise<void> {
+      const pending = loaded.get(spaceId);
+      return pending && asked.has(spaceId) ? pending : open(spaceId);
+    },
+    newSync(): void {
+      for (const spaceId of failed) loaded.delete(spaceId);
+      failed.clear();
+      asked.clear();
     },
     isUnsignedKey(spaceId: string, collectionId?: string): boolean {
       const keys = unsignedKeys.get(spaceId);
@@ -87,6 +102,8 @@ export function createSpaceKeyLoader(deps: SpaceDeps) {
     forget(): void {
       loaded.clear();
       unsignedKeys.clear();
+      asked.clear();
+      failed.clear();
     },
   };
 }

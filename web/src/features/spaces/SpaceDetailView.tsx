@@ -602,12 +602,15 @@ export function SpaceDetailView({
         <Notice tone="info" live>
           <b>{t('space.reseal.done', { rewritten: resealed.rewritten })}</b>
           {resealed.stuck > 0 ? <p>{t('space.reseal.stuck', { stuck: resealed.stuck })}</p> : null}
+          {resealed.unpublished ? <p>{t('space.keys.unlisted')}</p> : null}
         </Notice>
       ) : null}
       {replaced ? (
         <Notice tone="info" live>
           <b>{t('space.keys.done', { rewritten: replaced.rewritten })}</b>
           {replaced.held > 0 ? <p>{t('space.keys.held', { held: replaced.held })}</p> : null}
+          {replaced.setAside ? <p>{t('space.keys.setAside', { count: replaced.setAside })}</p> : null}
+          {replaced.unpublished ? <p>{t('space.keys.unlisted')}</p> : null}
         </Notice>
       ) : null}
       {offboarded ? (

@@ -81,7 +81,11 @@ function served(manifest: Manifest, signer = ACCOUNT, forged = false): ManifestD
 
 function setup(
   options: {
-    spaceSigner?: (space: string, signer: string) => Promise<Uint8Array | null>;
+    spaceSigner?: (
+      space: string,
+      signer: string,
+      options?: { former?: boolean; manifest?: { holdsOne: boolean } },
+    ) => Promise<Uint8Array | null>;
     spaces?: () => Promise<string[]>;
     maxBytes?: number;
   } = {},
@@ -152,6 +156,23 @@ const putBody = (api: ReturnType<typeof setup>['api'], call = 0) => {
   const [owner, body] = api.put.mock.calls[call] ?? [];
   return { owner, manifest: decodeManifest(decodeB64((body as PutManifestBody).manifest)) };
 };
+
+describe('what the person may be asked to keep', () => {
+  it('is what no signed list names, or lists older, and nothing said to be deleted', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [await listed(A, 2), tomb(C, 3)] }));
+    const ask = (id: string, revision: number) => ({ id, revision });
+    // A is listed at its revision, or higher than it: not offered; above its entry, it is. B is unlisted.
+    expect(await run.keeper.repairable(OWN, [ask(A, 2), ask(C, 5)])).toEqual(new Set());
+    expect(await run.keeper.repairable(OWN, [ask(A, 3), ask(B, 1)])).toEqual(new Set([A, B]));
+  });
+
+  it('is nothing while the signed list is refused', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [] }, ACCOUNT, true));
+    expect(await run.keeper.repairable(OWN, [{ id: A, revision: 1 }])).toBeNull();
+  });
+});
 
 describe('checking what the server serves against the manifest', () => {
   it('has nothing to say when it matches, and when the server has newer or unlisted items', async () => {
@@ -324,6 +345,43 @@ describe('checking what the server serves against the manifest', () => {
 
 describe('a space’s manifest', () => {
   const SPACE_ID = SPACE.slice('space:'.length);
+
+  it('is still read when its signer has since been taken out', async () => {
+    // The member answers only for what they signed before.
+    const run = setup({
+      spaceSigner: async (_space, _signer, options) => (options?.former ? utf8(MEMBER) : null),
+    });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 2, 'one')] }, MEMBER));
+    await run.sync([item(A, 2, 'one', SPACE)]);
+    expect(run.keeper.getWarning().manifests).toEqual([]);
+    expect((await run.records.get(`${ACCOUNT}|${SPACE}`))?.counter).toBe(2);
+    expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+  });
+
+  it('takes a newer one from a signer taken out only with what the space still allows', async () => {
+    const asked = vi.fn(async (_space: string, _signer: string, options?: { manifest?: { holdsOne: boolean } }) =>
+      // The space key was replaced since: a browser that holds a manifest takes none from them.
+      options?.manifest && !options.manifest.holdsOne ? utf8(MEMBER) : null,
+    );
+    const run = setup({ spaceSigner: asked });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
+    // Holding none yet, it is taken.
+    expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }, MEMBER));
+    expect(await run.keeper.acceptedManifest(SPACE)).toBeNull();
+  });
+
+  it('is still read when it is the very bytes accepted before, whoever signed them', async () => {
+    let member = true;
+    const run = setup({ spaceSigner: async () => (member ? utf8(MEMBER) : null) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
+    await run.sync([]);
+    member = false;
+    expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+    // Other bytes from a signer nothing vouches for are refused.
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }, MEMBER));
+    expect(await run.keeper.acceptedManifest(SPACE)).toBeNull();
+  });
 
   it('is checked with the bundle of a signer the space vouches for, and only then', async () => {
     const vouched = vi.fn(async () => utf8(MEMBER));
@@ -535,10 +593,54 @@ describe('signing the next manifest after this browser writes', () => {
     expect(entries).toHaveLength(4);
   });
 
+  it('does not sign over a list it refused until told the server was restored', async () => {
+    const run = setup();
+    await run.records.put(`${ACCOUNT}|${OWN}`, {
+      manifest: encodeB64(encodeManifest({ owner: OWN, counter: 5, entries: [await listed(A, 3)] })),
+      counter: 5,
+      deleted: {},
+    });
+    // A server restored from a backup: an older, genuine list, and A as it was then.
+    run.stored.set(OWN, served({ owner: OWN, counter: 4, entries: [await listed(A, 1)] }));
+    await run.sync([item(A, 1)]);
+    await run.keeper.wrote([item(B, 1)]);
+    expect(await run.keeper.flush()).toBe(false);
+    expect(run.api.put).not.toHaveBeenCalled();
+    expect(run.keeper.getWarning().manifests).toEqual([{ owner: OWN, problem: 'rolled-back' }]);
+
+    await run.keeper.acceptServed(OWN);
+    expect(await run.keeper.republish(OWN)).toBe(true);
+    expect(putBody(run.api).manifest?.counter).toBe(5);
+    expect(putBody(run.api).manifest?.entries.map((entry) => [entry.id, entry.revision])).toEqual([
+      [A, 1],
+      [B, 1],
+    ]);
+  });
+
+  it('signs over a list it can not read only when told so, and above its counter', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 9, entries: [] }, ACCOUNT, true));
+    await run.sync([]);
+    await run.keeper.wrote([item(A, 1)]);
+    await run.keeper.flush();
+    expect(run.api.put).not.toHaveBeenCalled();
+    await run.keeper.acceptServed(OWN);
+    await run.keeper.republish(OWN);
+    expect(putBody(run.api).manifest?.counter).toBe(10);
+    expect(run.stored.get(OWN)?.counter).toBe(10);
+  });
+
   it('goes above the counter the server says it holds when it answers 409', async () => {
     const run = setup();
-    // The server holds a manifest this browser can not verify, at a high counter.
-    run.stored.set(OWN, served({ owner: OWN, counter: 9, entries: [] }, ACCOUNT, true));
+    // Another device wrote first.
+    run.api.put.mockRejectedValueOnce(
+      new ApiError(409, {
+        type: 'urn:kemlock:problem:stale-manifest',
+        title: 'stale',
+        status: 409,
+        currentCounter: 9,
+      }),
+    );
     await run.sync([]);
     await run.keeper.wrote([item(A, 1)]);
     await run.keeper.flush();
@@ -713,6 +815,38 @@ describe('signing the next manifest after this browser writes', () => {
     expect(run.keeper.getWarning()).toBe(NO_WARNING);
   });
 
+  it('keeps an owner it lost the counter race for, and tries again later', async () => {
+    const run = setup();
+    await run.sync([]);
+    let conflicts = 0;
+    run.api.put.mockImplementation(async () => {
+      conflicts += 1;
+      throw new ApiError(409, {
+        type: 'urn:kemlock:problem:stale-manifest',
+        title: 'stale',
+        status: 409,
+        currentCounter: conflicts,
+      });
+    });
+    await run.keeper.wrote([item(A, 1)]);
+    expect(await run.keeper.flush()).toBe(false);
+    expect(run.api.put).toHaveBeenCalledTimes(3);
+    expect(run.keeper.getWarning().publishFailed).toBe(true);
+    expect(run.timers).toHaveLength(2);
+
+    run.api.put.mockImplementation(async (owner) => ({
+      owner,
+      counter: 4,
+      manifest: '',
+      signature: '',
+      signer: ACCOUNT,
+      storedAt: '',
+    }));
+    expect(await run.keeper.flush()).toBe(true);
+    expect(run.api.put).toHaveBeenCalledTimes(4);
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+  });
+
   it("shows a manifest too big for the server, and sends nothing", async () => {
     const run = setup({ maxBytes: 100 });
     await run.sync([]);
@@ -720,6 +854,28 @@ describe('signing the next manifest after this browser writes', () => {
     await run.keeper.flush();
     expect(run.api.put).not.toHaveBeenCalled();
     expect(run.keeper.getWarning().publishFailed).toBe(true);
+  });
+
+  it('has something to wait for only while a write is not listed', async () => {
+    const run = setup();
+    await run.sync([]);
+    expect(run.keeper.publishPending()).toBeUndefined();
+    void run.keeper.wrote([item(A, 1)]);
+    expect(await run.keeper.publishPending()).toBe(true);
+    expect(run.api.put).toHaveBeenCalledTimes(1);
+    expect(run.keeper.publishPending()).toBeUndefined();
+  });
+
+  it('lists at the next sync what the account signed and no manifest has', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
+    run.keeper.served(item(A, 1), true);
+    run.keeper.served({ ...item(B, 1), writer: ACCOUNT }, true, 'signed');
+    run.keeper.markComplete();
+    await run.keeper.verify(true);
+    expect(run.timers).toHaveLength(1);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries.map((entry) => entry.id)).toEqual([A, B]);
   });
 
   it('drops what it planned when the vault locks', async () => {

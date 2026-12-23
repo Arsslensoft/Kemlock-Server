@@ -163,6 +163,54 @@ describe('items of a space', () => {
     expect(items[0]).toMatchObject({ id: made.id, collectionId: COLLECTION, data: { name: 'VPN' } });
   });
 
+  it('tries an item that did not open again at the next sync, when the keys have come', async () => {
+    const { store, deps } = setup();
+    const made = await saveItem(deps, store, {
+      kind: 'login',
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      fields: { name: 'VPN' },
+    });
+    let keysOpen = false;
+    const gated: VaultDeps['crypto'] = {
+      ...crypto,
+      openSpaceItem: async (input) => {
+        if (!keysOpen) throw new Error('no key');
+        return crypto.openSpaceItem(input);
+      },
+    };
+    const fresh = new VaultStore();
+    await syncVault({ ...deps, crypto: gated }, fresh);
+    expect(fresh.items.get(made.id)?.data).toBeNull();
+
+    keysOpen = true;
+    await syncVault({ ...deps, crypto: gated }, fresh);
+    expect(fresh.items.get(made.id)?.data).toMatchObject({ name: 'VPN' });
+    expect(fresh.unopened.size).toBe(0);
+  });
+
+  it('drops the items of a space the account is no longer a member of', async () => {
+    const { store, deps } = setup();
+    const made = await saveItem(deps, store, {
+      kind: 'login',
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      fields: { name: 'VPN' },
+    });
+    const fresh = new VaultStore();
+    await syncVault({ ...deps, memberSpaces: async () => new Set([SPACE]) }, fresh);
+    expect(fresh.items.has(made.id)).toBe(true);
+    // A list that can't be read takes nothing away.
+    const offline = async (): Promise<Set<string>> => {
+      throw new Error('offline');
+    };
+    await syncVault({ ...deps, memberSpaces: offline }, fresh);
+    expect(fresh.items.has(made.id)).toBe(true);
+    fresh.cursor = undefined;
+    await syncVault({ ...deps, api: { ...deps.api, sync: async () => ({ notModified: true }) as never }, memberSpaces: async () => new Set() }, fresh);
+    expect(fresh.items.has(made.id)).toBe(false);
+  });
+
   it('keeps an item it cannot open as unreadable instead of failing the sync', async () => {
     const { rows, store, deps } = setup();
     const made = await saveItem(deps, store, {

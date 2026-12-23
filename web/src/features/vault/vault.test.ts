@@ -228,6 +228,41 @@ describe('sync', () => {
   });
 });
 
+describe('a lock while a save is on its way', () => {
+  it('leaves the emptied store empty', async () => {
+    const { server, store, deps } = setup();
+    const api: VaultDeps['api'] = {
+      ...server.api,
+      async putItem(dto, precondition) {
+        store.reset();
+        return server.api.putItem(dto, precondition);
+      },
+    };
+    await saveItem({ ...deps, api }, store, { kind: 'login', owner: OWNER, fields: { name: 'Mail' } });
+    expect(store.items.size).toBe(0);
+  });
+});
+
+describe('a server that asks for everything again', () => {
+  it('leaves what the page held where a restore can write it back from', async () => {
+    const { server, store, deps } = setup();
+    const made = await saveItem(deps, store, { kind: 'login', owner: OWNER, fields: { name: 'Mail' } });
+    store.cursor = 'before-the-restore';
+    const api: VaultDeps['api'] = {
+      ...server.api,
+      async sync(since) {
+        if (since !== undefined) {
+          throw new ApiError(410, { type: 'urn:kemlock:problem:full-sync-required', title: 'gone' } as never);
+        }
+        return { notModified: false, page: { items: [], cursor: 'c', more: false } };
+      },
+    };
+    await syncVault({ ...deps, api }, store);
+    expect(store.items.size).toBe(0);
+    expect(store.beforeFullSync.get(made.id)?.data).toMatchObject({ name: 'Mail' });
+  });
+});
+
 describe('the Trash', () => {
   it('moves an item to the Trash and back', async () => {
     const { store, deps } = setup();

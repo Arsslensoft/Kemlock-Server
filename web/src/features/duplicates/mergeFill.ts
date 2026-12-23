@@ -44,6 +44,9 @@ const SETTLED = new Set([
   'pinned',
   'password',
   'passwordHistory',
+  'previousPasswords',
+  // A secure note's name, which goes with `name`.
+  'title',
   'passkeys',
   'passwordChangedAt',
   'healthIgnore',

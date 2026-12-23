@@ -153,6 +153,18 @@ describe('recordDeleted', () => {
     const after = recordDeleted(before, undefined, ledger({}), DELETED_RETENTION_MS + 5);
     expect(Object.keys(after)).toEqual([B]);
   });
+
+  it('drops an old tombstone from the next manifest instead of learning it anew', () => {
+    const later = DELETED_RETENTION_MS + 5;
+    const listed = manifest([tomb(A, 3), entry(B, 1)]);
+    const before: DeletedRecord = { [A]: { revision: 3, seenAt: 0 } };
+    // Still listed: it keeps the time it was first seen.
+    const kept = recordDeleted(before, listed, ledger({}), later);
+    expect(kept[A]).toEqual({ revision: 3, seenAt: 0 });
+    const next = mergeEntries(listed.entries, ledger({}), kept, new Set(), later);
+    expect(next).toEqual([entry(B, 1)]);
+    expect(recordDeleted(kept, manifest(next), ledger({}), later)).toEqual({});
+  });
 });
 
 describe('a deletion whose write signature verified', () => {

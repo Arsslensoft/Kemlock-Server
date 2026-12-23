@@ -7,6 +7,7 @@ import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import { spaceCrypto } from '@/spaces/crypto';
 import type { ItemDto } from '@/api/types';
 import type { Manifest } from '@/manifest/format';
+import type { WriteVerdict } from '@/manifest/writes';
 import type { SpaceDeps } from './model';
 
 /** The real clients, for the screens' thin wrappers. Tests build their own `SpaceDeps`. */
@@ -25,6 +26,8 @@ export const bundlePinStore = stores.bundles;
 export const manifestHooks: {
   wrote?: (items: ItemDto[]) => Promise<void>;
   accepted?: (spaceId: string) => Promise<Manifest | null>;
+  published?: () => Promise<boolean>;
+  writeVerdicts?: (items: ItemDto[]) => Promise<Array<WriteVerdict | undefined>>;
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
 } = {};
 
@@ -60,6 +63,8 @@ export const spaceDeps: SpaceDeps = {
   wrote: (items) => manifestHooks.wrote?.(items) ?? Promise.resolve(),
   acceptedManifest: (spaceId) => manifestHooks.accepted?.(spaceId) ?? Promise.resolve(null),
   pastBundle: (account, version) => manifestHooks.pastBundle?.(account, version) ?? Promise.resolve(null),
+  published: () => manifestHooks.published?.() ?? Promise.resolve(true),
+  writeVerdicts: (items) => manifestHooks.writeVerdicts?.(items) ?? Promise.resolve(items.map(() => undefined)),
 };
 
 export { spacesKey } from './refresh';

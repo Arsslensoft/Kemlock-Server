@@ -25,6 +25,7 @@ import type { ItemDto } from '@/api/types';
 import type { ChainBuilt, ChainChange, ChainReplacement, ChainView } from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { type Manifest, ciphertextHash } from '@/manifest/format';
+import type { WriteVerdict } from '@/manifest/writes';
 import { type Fingerprint, fingerprintBytes } from '@/sharing/bundle';
 import type { AnchorStore, PinStore } from '@/spaces/anchors';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
@@ -82,6 +83,16 @@ export interface SpaceDeps {
    */
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
   /**
+   * Stores the signed manifest of what this browser wrote now, rather than a moment later; false
+   * when it couldn't be, and will be tried again. Left out, nothing is waited for.
+   */
+  published?: () => Promise<boolean>;
+  /**
+   * The write signature verdict of each of `items`, in order, against the space as it is now
+   * (src/manifest/writes.ts). Left out, only the manifest vouches for an item.
+   */
+  writeVerdicts?: (items: ItemDto[]) => Promise<Array<WriteVerdict | undefined>>;
+  /**
    * The space report routes: a key replacement seals the space's report data again under the new key
    * with them (docs/security-reports.md of kemlock-core, section 13.4). Left out, nothing is.
    */
@@ -135,6 +146,14 @@ export class ReplaceBlocked extends Error {
     this.name = 'ReplaceBlocked';
     this.reason = reason;
     this.count = count;
+  }
+}
+
+/** The person, told which items a replacement would hold, chose not to go on. Nothing was sent. */
+export class ReplaceCancelled extends Error {
+  constructor() {
+    super("the keys weren't replaced");
+    this.name = 'ReplaceCancelled';
   }
 }
 
@@ -1030,6 +1049,9 @@ export async function offboardMember(
   kind: 'revoke' | 'remove',
 ): Promise<OffboardedDto> {
   const spaceId = detail.view.space.id;
+  // What this browser wrote is listed first: once the removal marks a key, no manifest of the space
+  // can be stored until it is replaced, and an unlisted item can't be sealed again.
+  await deps.published?.();
   if (isChained(detail, false)) {
     const { chain } = await appendChange(deps, detail, { action: 'remove', member: user });
     return {
@@ -1103,6 +1125,10 @@ export interface Replaced {
   rewritten: number;
   /** Items named held: not in the signed manifest, so not taken as accepted. */
   held: number;
+  /** Listed items that didn't open here, named held because the person said to set them aside. */
+  setAside?: number;
+  /** The signed list of what was written isn't stored yet: it is tried again while the page is open. */
+  unpublished?: boolean;
 }
 
 /** The live kem1 items of the space that `wanted` takes, as the server serves them. */
@@ -1111,6 +1137,8 @@ async function scanItems(
   spaceId: string,
   wanted: (dto: ServedItemDto & { collectionId: string }) => boolean,
   progress: (p: ReplaceProgress) => void,
+  /** Filled with each item as it was served, write signature and all. */
+  served: Map<string, ServedItemDto> = new Map(),
 ): Promise<ChainReplacement['items']> {
   const items: ChainReplacement['items'] = [];
   let since: string | undefined;
@@ -1127,6 +1155,7 @@ async function scanItems(
         dto.itemKey &&
         wanted({ ...dto, collectionId: dto.collectionId })
       ) {
+        served.set(dto.id, dto);
         items.push({
           id: dto.id,
           collection: dto.collectionId,
@@ -1170,6 +1199,32 @@ async function acceptedOf(
 }
 
 /**
+ * As `acceptedOf`, and also accepts what a member who may still edit the collection signed and the
+ * manifest doesn't list yet (a page closed before it signed, say): a removed member can't make that
+ * signature. Never at or below what is listed, nor for an item listed as deleted.
+ */
+async function vouchedOf(
+  deps: SpaceDeps,
+  manifest: Manifest | null,
+  items: ChainReplacement['items'],
+  served: ReadonlyMap<string, ServedItemDto>,
+): Promise<{ accepted: ChainReplacement['items']; rest: ChainReplacement['items'] }> {
+  const listed = manifest ? await acceptedOf(manifest, items) : { accepted: [], rest: items };
+  if (!deps.writeVerdicts || listed.rest.length === 0) return listed;
+  const entries = new Map((manifest?.entries ?? []).map((entry) => [entry.id, entry]));
+  const candidates = listed.rest.filter((item) => {
+    const entry = entries.get(item.id);
+    return served.has(item.id) && (!entry || (!entry.deleted && entry.revision < item.revision));
+  });
+  const verdicts = await deps.writeVerdicts(candidates.map((item) => served.get(item.id) as ServedItemDto));
+  const signed = new Set(candidates.filter((_, i) => verdicts[i] === 'signed').map((item) => item.id));
+  return {
+    accepted: [...listed.accepted, ...listed.rest.filter((item) => signed.has(item.id))],
+    rest: listed.rest.filter((item) => !signed.has(item.id)),
+  };
+}
+
+/**
  * Seals the space's report data (its critical sites) again under the space key a replacement just made, while
  * the worker still holds the old key the blob is sealed under: after a reload it holds the current key only,
  * and the blob could not be opened again. Best effort: it never fails the replacement (an admin of the space
@@ -1189,11 +1244,14 @@ async function resealReportData(deps: SpaceDeps, spaceId: string): Promise<void>
 /**
  * Replaces the keys that wait for it ("Removal and replacement"), all or nothing. The worker makes
  * the `keys` record and seals again every item of the replaced collections that the space's last
- * verified manifest lists as it is served; those it doesn't list are named held, which is all the
- * chain allows for an item nobody vouches for. Both go in one request, so the new versions and the
+ * verified manifest lists as it is served, or that a current editor signed; the rest are named held,
+ * which is all the chain allows for an item nobody vouches for, after `confirmHeld` (given their
+ * ids) said to go on. Both go in one request, so the new versions and the
  * items under them land together: once they are in the chain nobody can open an item left under an
  * old version. When that can't be (the request is too large, an item the manifest lists doesn't
- * open here, the space has no manifest) nothing is sent and `ReplaceBlocked` says why. The items
+ * open here, the space has no manifest) nothing is sent and `ReplaceBlocked` says why. An item that
+ * doesn't open is named held instead when `confirmUnreadable` (given the ids) says so: otherwise one
+ * such item would keep a marked key in use for good, since no write is taken under it. The items
  * and the names are read again if the head moved and the records are made again. `progress` says
  * how far it is.
  */
@@ -1201,27 +1259,35 @@ export async function replaceKeys(
   deps: SpaceDeps,
   detail: SpaceDetail,
   progress: (p: ReplaceProgress) => void = () => undefined,
+  confirmHeld?: (ids: string[]) => Promise<boolean>,
+  confirmUnreadable?: (ids: string[]) => Promise<boolean>,
 ): Promise<Replaced> {
   if (!isChained(detail) || !keysAwaitReplacement(detail)) return { rewritten: 0, held: 0 };
   const spaceId = detail.view.space.id;
   const spaceKeyReplaced = detail.trust?.kind === 'verified' && detail.trust.view.space.marked;
   let counts: Replaced = { rewritten: 0, held: 0 };
+  /** The items the person agreed to have held: a retry after a conflict doesn't ask again. */
+  const agreed = new Set<string>();
+  /** As `agreed`, for the listed items that don't open. */
+  const setAside = new Set<string>();
   const sent = await appendBuilt(deps, detail, async () => {
     // Everything this depends on is read now, so a retry after a conflict builds on the new state.
     const trust = await checkSpaceChain(deps, spaceId, detail.view.me.user);
     if (trust.kind !== 'verified') throw new SpaceNotChecked(trust.kind);
     const marked = new Set(trust.view.collections.filter((c) => c.marked).map((c) => c.id));
     const served = await deps.api.get(spaceId);
+    const current = new Map<string, ServedItemDto>();
     const live = await scanItems(
       deps,
       spaceId,
       // Items already held stay held: they aren't live, and the replacement doesn't name them.
       (dto) => marked.has(dto.collectionId) && !dto.held,
       progress,
+      current,
     );
     const manifest = await deps.acceptedManifest?.(spaceId);
     if (!manifest && live.length > 0) throw new ReplaceBlocked('no-manifest', live.length);
-    const { accepted, rest } = manifest ? await acceptedOf(manifest, live) : { accepted: [], rest: [] };
+    const { accepted, rest } = manifest ? await vouchedOf(deps, manifest, live, current) : { accepted: [], rest: [] };
     // What the server holds of each name, to be sealed again when the space key is replaced.
     const names = [
       { target: 'space', sealed: served.space.name },
@@ -1235,20 +1301,34 @@ export async function replaceKeys(
       replacement: { items: accepted, names },
     });
     // An item the manifest lists that this unlock can't open can't be named held: it is the
-    // member's own, and held it would be lost.
-    if (built.ok && (built.held?.length ?? 0) > 0) {
-      throw new ReplaceBlocked('unreadable', built.held?.length ?? 0);
+    // member's own, and held it would be lost. Only the person may say to set it aside; what is
+    // named is what the worker couldn't open in this very attempt.
+    const unreadable = built.ok ? (built.held ?? []) : [];
+    if (unreadable.some((id) => !setAside.has(id))) {
+      if (!confirmUnreadable) throw new ReplaceBlocked('unreadable', unreadable.length);
+      if (!(await confirmUnreadable(unreadable))) throw new ReplaceCancelled();
+      for (const id of unreadable) setAside.add(id);
     }
     // Only items of a collection the record replaces can be named held; the worker leaves a key
     // alone that it doesn't hold or can't edit, and the items of it stay as they are.
     const replaced = new Set(built.ok ? (built.rotated ?? []) : []);
     const unlisted = rest.filter((item) => replaced.has(`collection:${item.collection}`));
-    counts = { rewritten: built.ok ? (built.writes?.length ?? 0) : 0, held: unlisted.length };
-    return { built, held: unlisted.map((item) => item.id) };
+    counts = {
+      rewritten: built.ok ? (built.writes?.length ?? 0) : 0,
+      held: unlisted.length,
+      ...(unreadable.length > 0 ? { setAside: unreadable.length } : {}),
+    };
+    if (confirmHeld && unlisted.some((item) => !agreed.has(item.id))) {
+      if (!(await confirmHeld(unlisted.map((item) => item.id)))) throw new ReplaceCancelled();
+      for (const item of unlisted) agreed.add(item.id);
+    }
+    return { built, held: [...unlisted.map((item) => item.id), ...unreadable] };
   });
   if (!sent.appended) return { rewritten: 0, held: 0 };
   progress({ phase: 'sending', done: counts.rewritten, total: counts.rewritten });
   if (spaceKeyReplaced) await resealReportData(deps, spaceId);
+  // Done only once what was written is listed: unlisted, the apps hold it back.
+  if ((await deps.published?.()) === false) counts.unpublished = true;
   return counts;
 }
 
@@ -1265,6 +1345,7 @@ export async function itemsToReseal(
   deps: SpaceDeps,
   detail: Pick<SpaceDetail, 'view' | 'trust'>,
   progress: (p: ReplaceProgress) => void = () => undefined,
+  served?: Map<string, ServedItemDto>,
 ): Promise<ChainReplacement['items']> {
   const trust = detail.trust;
   if (trust?.kind !== 'verified' || !trust.view.collections.some((c) => c.keyVersion > 1)) return [];
@@ -1274,6 +1355,7 @@ export async function itemsToReseal(
     detail.view.space.id,
     (dto) => !dto.held && dto.keyVersion < (versions.get(dto.collectionId) ?? 0),
     progress,
+    served,
   );
 }
 
@@ -1282,6 +1364,8 @@ export interface Resealed {
   rewritten: number;
   /** Items this browser can't seal again: not in the signed manifest, or it holds no old key. */
   stuck: number;
+  /** As `Replaced.unpublished`. */
+  unpublished?: boolean;
 }
 
 /**
@@ -1299,10 +1383,11 @@ export async function resealItems(
 ): Promise<Resealed> {
   if (!isChained(detail)) return { rewritten: 0, stuck: 0 };
   const spaceId = detail.view.space.id;
-  const found = await itemsToReseal(deps, detail, progress);
+  const current = new Map<string, ServedItemDto>();
+  const found = await itemsToReseal(deps, detail, progress, current);
   if (found.length === 0) return { rewritten: 0, stuck: 0 };
   const manifest = await deps.acceptedManifest?.(spaceId);
-  const { accepted, rest } = manifest ? await acceptedOf(manifest, found) : { accepted: [], rest: found };
+  const { accepted, rest } = await vouchedOf(deps, manifest ?? null, found, current);
   if (accepted.length === 0) return { rewritten: 0, stuck: rest.length };
   progress({ phase: 'sealing', done: 0, total: accepted.length });
   const built = await deps.crypto.buildReseal({ spaceId, items: accepted });
@@ -1322,5 +1407,10 @@ export async function resealItems(
     done += batch.length;
     progress({ phase: 'sending', done, total: writes.length });
   }
-  return { rewritten: writes.length, stuck: (built.held ?? []).length + rest.length };
+  const unpublished = (await deps.published?.()) === false;
+  return {
+    rewritten: writes.length,
+    stuck: (built.held ?? []).length + rest.length,
+    ...(unpublished ? { unpublished } : {}),
+  };
 }

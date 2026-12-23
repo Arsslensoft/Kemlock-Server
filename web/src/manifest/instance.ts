@@ -2,6 +2,7 @@
 import { createBundlesApi } from '@/api/bundles';
 import { createManifestsApi } from '@/api/manifests';
 import { createSpacesApi } from '@/api/spaces';
+import { onLeaving } from '@/app/forget';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { checkSpaceChain } from '@/features/spaces/chain';
@@ -10,7 +11,7 @@ import { createBundleHistory } from './bundleHistory';
 import { type ManifestKeeper, createManifestKeeper } from './keeper';
 import { browserRecordStore } from './records';
 import { createSpaceSigner } from './spaceSigner';
-import { createWriteChecker } from './writes';
+import { type WriteVerdict, createWriteChecker } from './writes';
 
 const accountId = () => session.getState().userId;
 
@@ -54,9 +55,31 @@ export const writeChecker = createWriteChecker({
   history: bundleHistory,
 });
 
+// A lock, a sign-out, a hidden or closed tab: what was written is listed first. A closing page may
+// not finish it; the next sync lists what the account signed and no manifest has.
+onLeaving(() => manifestKeeper.publishPending());
+if (typeof document !== 'undefined') {
+  const publish = () => void manifestKeeper.publishPending();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') publish();
+  });
+  window.addEventListener('pagehide', publish);
+}
+
 // The items a key replacement writes into a space are listed in its manifest like any other write.
 manifestHooks.wrote = (items) => manifestKeeper.wrote(items);
 manifestHooks.accepted = (spaceId) => manifestKeeper.acceptedManifest(`space:${spaceId}`);
+manifestHooks.published = async () => {
+  await manifestKeeper.settled();
+  return manifestKeeper.flush();
+};
+manifestHooks.writeVerdicts = async (items) => {
+  // Looked up afresh: a member taken out a moment ago must not pass on an answer from before.
+  writeChecker.beginSync();
+  const verdicts: Array<WriteVerdict | undefined> = [];
+  for (const item of items) verdicts.push(await writeChecker.verdict(item));
+  return verdicts;
+};
 // A key box its sealer signed under a key version they have since replaced is checked against that
 // version's bundle, the same way a write is.
 manifestHooks.pastBundle = (account, version) => bundleHistory.past(account, version);

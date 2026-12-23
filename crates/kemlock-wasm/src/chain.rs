@@ -158,6 +158,8 @@ pub(crate) struct HeldChain {
     /// The view as JSON, made once when the state changes: the page asks for it on every read of
     /// the space, and the state doesn't change between them.
     json: String,
+    /// What the chain says of the members it took out (`formers`).
+    former: BTreeMap<Id, Former>,
 }
 
 impl HeldChain {
@@ -166,6 +168,59 @@ impl HeldChain {
         self.json = serde_json::to_string(&view_of(self, me)).map_err(|_| Error::Invalid)?;
         Ok(())
     }
+}
+
+/// What the chain says of a member it took out, for their signature on the space's manifest.
+struct Former {
+    /// Their last bundle: it only verifies what they signed before the removal.
+    bundle: Bundle,
+    /// Whether they could edit a collection when they were removed.
+    writer: bool,
+    /// Whether the space key was replaced since. The server takes a manifest again from then on, so
+    /// their signature counts for none a device doesn't hold yet, and a later removal that marks
+    /// the keys again changes nothing of that.
+    replaced: bool,
+}
+
+/// The members taken out, read off the records of a chain `verify_chain` has just accepted.
+fn formers(space: &Id, chain: &[SignedRecord]) -> BTreeMap<Id, Former> {
+    let mut state = State::empty();
+    let mut out: BTreeMap<Id, Former> = BTreeMap::new();
+    for signed in chain {
+        // Every record was checked a moment ago: replaying it costs no signature.
+        let Ok(applied) = state.apply_stored(space, signed) else {
+            break;
+        };
+        let next = applied.state;
+        for (id, before) in &state.members {
+            let removed = next
+                .members
+                .get(id)
+                .is_some_and(|after| after.status == Status::Removed);
+            if before.status == Status::Confirmed
+                && removed
+                && let Some(bundle) = &before.bundle
+            {
+                let writer = state
+                    .collections
+                    .keys()
+                    .any(|c| state.access(id, c).is_some_and(|rights| rights.edit));
+                out.insert(
+                    *id,
+                    Former {
+                        bundle: bundle.clone(),
+                        writer,
+                        replaced: false,
+                    },
+                );
+            }
+        }
+        if state.head.is_some() && next.space.key_version > state.space.key_version {
+            out.values_mut().for_each(|former| former.replaced = true);
+        }
+        state = next;
+    }
+    out
 }
 
 // ---- what the page is told ---------------------------------------------------------------------
@@ -230,6 +285,12 @@ struct MemberOut {
     /// member did not sign for: the page asks for the new fingerprint to be compared.
     #[serde(skip_serializing_if = "Option::is_none")]
     reconfirmed_seq: Option<u64>,
+    /// Of a member taken out (kept if they join again): the bundle they had, whether they could
+    /// edit a collection then, and whether the space key was replaced since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    former_bundle: Option<String>,
+    former_writer: bool,
+    former_replaced: bool,
 }
 
 #[derive(Serialize)]
@@ -376,6 +437,12 @@ fn view_of(held: &HeldChain, me: &Id) -> ChainView {
             confirmed_seq: m.confirmation.as_ref().map(|c| c.seq),
             rekey_seq: m.rekey_seq,
             reconfirmed_seq: m.reconfirmed_seq,
+            former_bundle: held
+                .former
+                .get(id)
+                .map(|f| b64::encode(&f.bundle.to_bytes())),
+            former_writer: held.former.get(id).is_some_and(|f| f.writer),
+            former_replaced: held.former.get(id).is_some_and(|f| f.replaced),
         })
         .collect();
     let keys = state
@@ -781,6 +848,7 @@ impl Session {
             contact,
             divergence: verified.divergence,
             json: String::new(),
+            former: formers(space, &chain),
         };
         held.refresh(&me)?;
         let view = view_of(&held, &me);

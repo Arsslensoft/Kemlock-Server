@@ -13,6 +13,7 @@ import { requestsAfterSave, requestsAfterSync } from '@/features/reports/request
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
 import { repairImportedItems } from '@/import/repairImported';
+import { createOwnerSigningApi } from '@/api/ownerSigning';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
 import { forgetKeyFacts } from './keyFacts';
@@ -25,6 +26,8 @@ import { createItemFilesApi } from '@/api/itemFiles';
 import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
+import { findUnlisted, keepUnlisted } from './repair';
+import { resendNewer } from './restore';
 import {
   type ItemData,
   type SaveInput,
@@ -33,6 +36,7 @@ import {
   deleteForGood,
   emptyTrash,
   isTrashed,
+  newestOf,
   restoreItem,
   saveItem,
   syncVault,
@@ -46,12 +50,19 @@ const spaceKeys = createSpaceKeyLoader(spaceDeps);
 // and the signature of every item the server serves is checked before the item is taken in. The API
 // the vault reads and writes through is also watched by the manifest keeper (src/manifest): what
 // the server serves is checked against the signed manifest, and this browser's writes are signed in.
+const ownerSigning = createOwnerSigningApi(api);
 // Anything that writes to the vault uses these, the import too: a write made through the bare API
 // is unsigned and unlisted, and is refused after the next sync.
 export const deps: VaultDeps = {
   api: trackedApi(signedApi(api, vaultCrypto), manifestKeeper),
   crypto: vaultCrypto,
   ensureSpaceKeys: spaceKeys.ensure,
+  reloadSpaceKeys: spaceKeys.reload,
+  spaceKeysSync: spaceKeys.newSync,
+  memberSpaces: async () =>
+    new Set(
+      (await spaceDeps.api.list()).filter((summary) => summary.member.state === 'confirmed').map((summary) => summary.space.id),
+    ),
   isUnsignedKey: (spaceId, collectionId) =>
     spaceKeys.isUnsignedKey(spaceId, collectionId) || isOpenedUnsigned(spaceId, collectionId),
   readOnlyKey: (spaceId, collectionId) => {
@@ -59,8 +70,8 @@ export const deps: VaultDeps = {
     return reason === 'untrusted' || reason === 'former' ? reason : undefined;
   },
   writes: writeChecker,
-  // What a member taken out of a space could still sign, and what opens under a marked key, is held
-  // to the last manifest this browser accepted.
+  // What may be taken in unsigned, what a member taken out of a space could still sign, and what
+  // opens under a marked key, is held to the last manifest this browser accepted.
   acceptedManifest: (owner) => manifestKeeper.acceptedManifest(owner),
   // What this browser has seen signed is kept across reloads, sealed by the worker.
   floors: {
@@ -75,6 +86,8 @@ export const deps: VaultDeps = {
   },
   served: (dto, opened, verdict) => manifestKeeper.served(dto, opened, verdict),
   rejected: (dto, verdict) => manifestKeeper.rejected(dto, verdict),
+  taken: (dto) => manifestKeeper.taken(dto),
+  signedOnly: (owner) => ownerSigning.required(owner),
 };
 
 /** The files of items on this server: what a move or a copy sends again under another item, and what a download reads. */
@@ -110,6 +123,8 @@ export function useAdminFields(): AdminFieldDef[] {
 export const vaultKey = ['vault'] as const;
 
 function publish(): void {
+  // A write that ends after a lock or sign-out must not bring back the list those removed.
+  if (vaultStore.items.size === 0 && queryClient.getQueryData(vaultKey) === undefined) return;
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
 }
 
@@ -118,7 +133,18 @@ function publish(): void {
 const syncCoordinator = createVaultSyncCoordinator({
   isUnlocked: () => session.getState().status === 'unlocked',
   sync: ({ onReset, onPersonalSynced }) =>
-    syncVault({ ...deps, onReset, onPersonalSynced }, vaultStore),
+    syncVault(
+      {
+        ...deps,
+        onReset,
+        onPersonalSynced: () => {
+          // The first time, the person's own items are shown without waiting for the spaces'.
+          if (queryClient.getQueryData(vaultKey) === undefined && vaultStore.items.size > 0) publish();
+          onPersonalSynced();
+        },
+      },
+      vaultStore,
+    ),
   onAfterSync: () => {
     publish();
     // The open change-password requests of the spaces are read again after every sync.
@@ -158,6 +184,35 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
   },
 });
 
+/**
+ * The person said the server was restored from a backup. What it serves for these owners is taken
+ * as the base, everything is read again, what this page held that is newer is written back, and the
+ * signed lists are made anew.
+ */
+export async function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
+  const account = session.getState().userId;
+  // A restored server answers 410 first: what was held before that counts too.
+  const held = newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]).filter((item) =>
+    owners.includes(item.owner),
+  );
+  for (const owner of owners) {
+    await manifestKeeper.acceptServed(owner);
+    // What this browser saw signed is of the server before the restore.
+    if (account) await floorStore.save(account, owner, {});
+  }
+  syncCoordinator.reset();
+  vaultStore.reset();
+  spaceKeys.forget();
+  manifestKeeper.reset();
+  await syncCoordinator.runSync();
+  const result = await resendNewer(deps, vaultStore, held);
+  publish();
+  await manifestKeeper.settled();
+  for (const owner of owners) await manifestKeeper.republish(owner);
+  void manifestKeeper.verify(true);
+  return result;
+}
+
 /** Forgets the opened items (on lock and sign-out). */
 export function clearVault(): void {
   syncCoordinator.reset();
@@ -169,6 +224,7 @@ export function clearVault(): void {
   vaultFilterStore.reset();
   duplicatesViewStore.reset();
   queryClient.removeQueries({ queryKey: writableCollectionsKey });
+  queryClient.removeQueries({ queryKey: unlistedKey });
   queryClient.removeQueries({ queryKey: vaultKey });
 }
 onForget(clearVault);
@@ -250,6 +306,21 @@ async function afterFailure(): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: vaultKey });
 }
 
+/**
+ * Reads the vault again, after a write whose answer was lost. Twice: the first may join a sync
+ * that began before the write. False when the server can't be read.
+ */
+async function readBack(): Promise<boolean> {
+  try {
+    await syncCoordinator.runSync();
+    await syncCoordinator.runSync();
+    publish();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function useVaultActions() {
   const save = useMutation({
     mutationFn: (input: SaveInput) => saveItem(deps, vaultStore, input),
@@ -303,7 +374,7 @@ export function useVaultActions() {
       writable: boolean;
       /** A passkey of a space whose key this person's grants hide: it can't leave the space. */
       keyHidden?: boolean;
-    }) => moveItem(deps, vaultStore, item, target, { linked, writable, keyHidden, files: itemFiles }),
+    }) => moveItem(deps, vaultStore, item, target, { linked, writable, keyHidden, files: itemFiles, refresh: readBack }),
     onSuccess: publish,
     onError: afterFailure,
   });
@@ -315,7 +386,34 @@ export function useVaultActions() {
     onSuccess: publish,
     onError: afterFailure,
   });
-  return { save, saveMany, trash, restore, remove, empty, link, move };
+  return { save, saveMany, trash, restore, remove, empty, link, move, readBack };
+}
+
+export const unlistedKey = ['vault-unlisted'] as const;
+
+/**
+ * The items the apps can't see because nothing signed names them, and the write that keeps them
+ * (repair.ts). Looked for again after each sync.
+ */
+export function useUnlisted() {
+  const vault = useQuery(vaultQuery);
+  const query = useQuery({
+    queryKey: [...unlistedKey, vault.dataUpdatedAt],
+    queryFn: () =>
+      findUnlisted(
+        { ...deps, repairable: (owner, items) => manifestKeeper.repairable(owner, items) },
+        vaultStore,
+      ),
+    enabled: vault.data !== undefined,
+    placeholderData: (previous: VaultItem[] | undefined) => previous,
+    retry: false,
+  });
+  const keep = useMutation({
+    mutationFn: (items: VaultItem[]) => keepUnlisted(deps, vaultStore, items),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items: query.data ?? [], keep };
 }
 
 /** Stable text fields for a form: only strings the form owns. */

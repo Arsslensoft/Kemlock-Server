@@ -180,6 +180,7 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     rotationWrapPasswordV2: (passwordKey, secretKey, exportKey) =>
       call('rotationWrapPasswordV2', [passwordKey, secretKey, exportKey]),
     rotationPrfWrap: (prfOutput, credentialId) => call('rotationPrfWrap', [prfOutput, credentialId]),
+    rotationSignManifest: (manifest) => call('rotationSignManifest', [manifest]),
     rotationKitMake: () => call('rotationKitMake', []),
     rotationDeviceCopySeal: (accountId, deviceId, keyVersion, tabId) =>
       call('rotationDeviceCopySeal', [accountId, deviceId, keyVersion, tabId]),

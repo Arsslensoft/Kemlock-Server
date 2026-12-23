@@ -3495,6 +3495,58 @@ fn items_left_under_an_old_key_version_are_sealed_again_for_the_batch_route() {
     // A reseal signs its writes too, with the collection bound.
     assert_signed_rewrite(&owner, &space, item_out, &general, &me);
 
+    // The next replacement seals the item two versions up, while this unlock holds its old key,
+    // instead of naming it held: what is held can only be deleted.
+    let nia = [0xD9u8; 16];
+    let (_nia, nia_bundle, nia_signature) = open_signed_account(nia);
+    let nia_text = uuid_text(&nia);
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "invite", "member": nia_text, "role": "member", "custom": [],
+               "grants": [{"collection": general_text, "permission": "view"}]}),
+    );
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "confirm", "member": nia_text,
+               "bundle": b64::encode(&nia_bundle.to_bytes()),
+               "bundleSignature": b64::encode(&nia_signature),
+               "fingerprint": b64::encode(&nia_bundle.fingerprint())}),
+    );
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "remove", "member": nia_text}),
+    );
+    let renamed = |target: &str| {
+        find(&out["names"], "target", target)["name"]
+            .as_str()
+            .expect("name")
+            .to_owned()
+    };
+    let behind: Replacement = serde_json::from_value(json!({
+        "items": [served_item(&item, 1, &sealed.ciphertext, &sealed.item_key)],
+        "names": [
+            {"target": "space", "sealed": renamed("space")},
+            {"target": format!("collection:{general_text}"),
+             "sealed": renamed(&format!("collection:{general_text}"))},
+        ],
+    }))
+    .expect("a replacement");
+    let third = serde_json::to_value(
+        owner
+            .build_key_replacement(&space, AT, &behind)
+            .expect("a build"),
+    )
+    .expect("json");
+    assert_eq!(third["ok"], true, "{third}");
+    assert_eq!(third["held"], json!([]));
+    assert_eq!(third["writes"][0]["item"]["keyVersion"], 3);
+
     // An account that holds no chain of the space builds nothing.
     let (other, _, _) = open_signed_account([0xD8; 16]);
     assert_eq!(
@@ -3562,6 +3614,28 @@ fn a_key_is_replaced_only_by_an_unlock_that_holds_it() {
 }
 
 // ---- rotating the root key ---------------------------------------------------------------------
+
+#[wasm_bindgen_test]
+fn a_rotation_signs_the_accounts_own_manifest_with_the_new_key() {
+    let account = [0xAB; 16];
+    let (mut session, old_bundle) = open_account(account);
+    let own = manifest_bytes(Owner::user(account), 7);
+    assert!(session.rotation_sign_manifest(&own).is_err());
+
+    let started = session.rotation_start().expect("start");
+    let new_bundle = Bundle::from_bytes(&started.public_bundle).expect("bundle");
+    let signature = session.rotation_sign_manifest(&own).expect("sign");
+    Manifest::open_signed(&new_bundle.sig_public, &own, &signature)
+        .expect("the new key signed it");
+    assert!(Manifest::open_signed(&old_bundle.sig_public, &own, &signature).is_err());
+    // Another account's vault is not signed for.
+    assert_eq!(
+        session
+            .rotation_sign_manifest(&manifest_bytes(Owner::user([0x01; 16]), 7))
+            .err(),
+        Some(Error::Invalid)
+    );
+}
 
 #[wasm_bindgen_test]
 fn a_rotation_moves_an_item_and_the_account_to_the_new_keys() {
@@ -4229,4 +4303,81 @@ fn space_report_data_is_sealed_and_opened_through_the_session() {
         Err(Error::Locked)
     );
     assert_eq!(maker.seal_space_report(&space, 1, json), Err(Error::Locked));
+}
+
+#[wasm_bindgen_test]
+fn a_removed_members_former_keys_count_until_the_space_key_is_replaced_once() {
+    let (space, general) = ([0xE1u8; 16], [0xE2u8; 16]);
+    let (me, theo, nia) = ([0xE3u8; 16], [0xE4u8; 16], [0xE5u8; 16]);
+    let (mut owner, _, _) = open_signed_account(me);
+    let (_theo, theo_bundle, theo_signature) = open_signed_account(theo);
+    let (_nia, nia_bundle, nia_signature) = open_signed_account(nia);
+    let (theo_text, nia_text, general_text) =
+        (uuid_text(&theo), uuid_text(&nia), uuid_text(&general));
+    let created = serde_json::to_value(
+        owner
+            .create_chained_space(&space, &general, "Space", "General", AT)
+            .expect("create"),
+    )
+    .expect("json");
+    let mut chain = Vec::new();
+    append(&mut chain, &created);
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["ok"], true);
+    open_own(&mut owner, &space, &me, &created);
+    let join = |owner: &mut Session,
+                    chain: &mut Vec<chain::WireIn>,
+                    who: &str,
+                    bundle: &Bundle,
+                    signature: &[u8],
+                    permission: &str| {
+        make(
+            owner,
+            &space,
+            chain,
+            json!({"action": "invite", "member": who, "role": "member", "custom": [],
+                   "grants": [{"collection": general_text, "permission": permission}]}),
+        );
+        make(
+            owner,
+            &space,
+            chain,
+            json!({"action": "confirm", "member": who,
+                   "bundle": b64::encode(&bundle.to_bytes()),
+                   "bundleSignature": b64::encode(signature),
+                   "fingerprint": b64::encode(&bundle.fingerprint())}),
+        );
+        make(owner, &space, chain, json!({"action": "remove", "member": who}));
+    };
+    join(&mut owner, &mut chain, &theo_text, &theo_bundle, &theo_signature, "edit");
+
+    let view = verdict_json(&mut owner, &space, &chain);
+    let gone = find(&view["members"], "id", &theo_text).clone();
+    assert_eq!(gone["formerBundle"], b64::encode(&theo_bundle.to_bytes()));
+    assert_eq!(gone["formerWriter"], true);
+    assert_eq!(gone["formerReplaced"], false);
+
+    let replacement: Replacement = serde_json::from_value(json!({"items": [], "names": [
+        {"target": "space", "sealed": find(&created["names"], "target", "space")["name"]},
+        {"target": format!("collection:{general_text}"),
+         "sealed": find(&created["names"], "target", &format!("collection:{general_text}"))["name"]},
+    ]}))
+    .expect("a replacement");
+    let out = serde_json::to_value(
+        owner
+            .build_key_replacement(&space, AT, &replacement)
+            .expect("a build"),
+    )
+    .expect("json");
+    append(&mut chain, &out);
+    let view = verdict_json(&mut owner, &space, &chain);
+    assert_eq!(find(&view["members"], "id", &theo_text)["formerReplaced"], true);
+    open_own(&mut owner, &space, &me, &out);
+
+    // Another removal marks the keys again: the first member's signature stays out.
+    join(&mut owner, &mut chain, &nia_text, &nia_bundle, &nia_signature, "view");
+    let view = verdict_json(&mut owner, &space, &chain);
+    assert_eq!(find(&view["members"], "id", &theo_text)["formerReplaced"], true);
+    let viewer = find(&view["members"], "id", &nia_text);
+    assert_eq!(viewer["formerWriter"], false);
+    assert_eq!(viewer["formerReplaced"], false);
 }
