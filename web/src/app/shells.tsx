@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router';
 import { useKindCounts } from '@/features/vault/hooks';
 import { KIND_ORDER, kindIcon, kindPluralLabel } from '@/features/vault/kinds';
+import { RecoveryRequestBanner } from '@/features/account/RecoveryRequestBanner';
 import { FailoverBanner } from '@/features/failover/Banner';
 import { useT } from '@/i18n';
 import { Icon, type IconName, Wordmark } from '@/ui/Icon';
@@ -196,6 +197,7 @@ export function VaultShell() {
         </nav>
         <main id="main" className="page" tabIndex={-1}>
           <FailoverBanner />
+          <RecoveryRequestBanner />
           <Outlet />
         </main>
       </div>

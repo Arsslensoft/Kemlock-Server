@@ -17,6 +17,8 @@ vi.mock('@/features/account/Profile', () => ({ default: () => <p>The profile</p>
 vi.mock('@/features/admin/Overview', () => ({ default: () => <p>The overview</p> }));
 vi.mock('@/features/auth/Unlock', () => ({ default: () => <p>The unlock screen</p> }));
 vi.mock('@/features/auth/SignInScreen', () => ({ default: () => <p>The sign-in screen</p> }));
+// It reads the server itself; its own test covers it.
+vi.mock('@/features/account/RecoveryRequestBanner', () => ({ RecoveryRequestBanner: () => null }));
 // What the real actions do to the session, without the keys and the cache behind them.
 vi.mock('./actions', async () => {
   const { session: current } = await import('./services');
