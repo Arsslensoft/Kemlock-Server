@@ -9,13 +9,14 @@
 //! are its other users. Pairing is in [`crate::hub`].
 
 use crate::addr::{self, Trust};
+use crate::consent::OfferTerms;
 use crate::descriptor::{Descriptor, KEM_ROTATION_SECS, SignedDescriptor, kem_key_id};
 use crate::error::{FedError, Result};
 use crate::eventsync::PeerEvent;
 use crate::extra::{Acknowledgement, Leases, StoredOffer};
 use crate::forget::{CANT_FORCE, PeerReport};
 use crate::health::{HealthStatus, PeerHealth};
-use crate::home::{MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
+use crate::home::{self, MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
 use crate::hub::Pairings;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::job::{Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, lease_name};
@@ -35,6 +36,8 @@ use std::sync::Arc;
 
 /// Who holds the lease while the console compares hash trees by hand.
 const CONSOLE_HOLDER: &str = "admin-console";
+/// How long the console's comparison with one peer may take, under the lease's [`LEASE_SECS`].
+const COMPARE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
 /// The most events read of a vault to see whether a peer sends its logs.
 const EVENTS_LOOKED_AT: u32 = 200;
 
@@ -329,6 +332,31 @@ pub struct Federation<S, C> {
     descriptors: Arc<dyn DescriptorSource>,
 }
 
+/// The promotions that wait at `current` and would still be taken once its settings are `next`.
+/// `Refused` when `next` would drop one that could be accepted now: its admin answers it first.
+fn still_waiting(
+    current: Option<&VaultFederation>,
+    next: &VaultFederation,
+) -> Result<Vec<Vec<u8>>> {
+    let Some(current) = current else {
+        return Ok(Vec::new());
+    };
+    let mut kept = Vec::new();
+    for record in &current.held_demotion {
+        let Ok(promotion) = home::peek_promotion(record) else {
+            continue;
+        };
+        if home::apply_promotion(next, &promotion).is_ok() {
+            kept.push(record.clone());
+        } else if home::apply_promotion(current, &promotion).is_ok() {
+            return Err(FedError::Refused(
+                "another server's request to become this vault's home waits: accept or refuse it first",
+            ));
+        }
+    }
+    Ok(kept)
+}
+
 impl<S, C> std::fmt::Debug for Federation<S, C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Federation").finish_non_exhaustive()
@@ -491,19 +519,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 Err(e) => report.detail = Some(e.to_string()),
             }
         }
-        let me = self.me();
-        for vault in self.replica.store().list_vaults().await? {
-            if vault.home == me && vault.replicas.contains(&peer) {
-                let mut next = vault.clone();
-                next.replicas.retain(|r| *r != peer);
-                if next.replicas.is_empty() {
-                    next.policy = Policy::Local;
-                }
-                self.replica.store().put_vault(&next).await?;
-            }
-        }
-        self.replica.store().remove_peer(peer).await?;
-        self.runner.forget(peer);
+        self.remove_peer(peer).await?;
         Ok(report)
     }
 
@@ -523,13 +539,15 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// with a fresh passkey or password.
     pub async fn rotate_identity(&self, now: u64) -> Result<KeyChange> {
         let rotator = self.rotator()?;
+        let turn = self.replica.identity_turn().await;
         let old = self.replica.identity();
-        let new = rotator.rotate(&old, now)?;
-        let (record, signed) = rotation_record(&old, &new, now)?;
-        let key = new.public.as_bytes().to_vec();
+        let rotation = rotator.rotate(&old, now)?;
+        let (record, signed) = rotation_record(&old, &rotation.identity, now)?;
+        let key = rotation.identity.public.as_bytes().to_vec();
         self.replica
-            .install_rotated_identity(Arc::new(new), &record, signed.encode())
+            .install_rotated_identity(rotation, &record, signed.encode())
             .await?;
+        drop(turn);
         Ok(KeyChange {
             kind: "rotation",
             new_identity_key: key,
@@ -543,13 +561,15 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// checked the admin with a fresh passkey or password.
     pub async fn revoke_identity(&self, now: u64) -> Result<KeyChange> {
         let rotator = self.rotator()?;
+        let turn = self.replica.identity_turn().await;
         let old = self.replica.identity();
-        let new = rotator.rotate(&old, now)?;
+        let rotation = rotator.rotate(&old, now)?;
         let (record, signed) = revocation_record(&old, now)?;
-        let key = new.public.as_bytes().to_vec();
+        let key = rotation.identity.public.as_bytes().to_vec();
         self.replica
-            .install_rotated_identity(Arc::new(new), &record, signed.encode())
+            .install_rotated_identity(rotation, &record, signed.encode())
             .await?;
+        drop(turn);
         Ok(KeyChange {
             kind: "revocation",
             new_identity_key: key,
@@ -575,10 +595,10 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         Ok(told)
     }
 
-    /// Removes a peer with its cursors and switches.
+    /// Forgets a peer and what was kept of it; our vaults lose it from their replica order.
     pub async fn remove_peer(&self, peer: ServerId) -> Result<bool> {
+        self.replica.keep_former_key(peer).await?;
         let removed = self.replica.store().remove_peer(peer).await?;
-        self.replica.store().forget_withheld(peer).await?;
         self.runner.forget(peer);
         Ok(removed)
     }
@@ -734,7 +754,6 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 epoch,
                 replicas: Vec::new(),
                 promotion,
-                // A changed set no longer fits a held demotion's record, so it goes.
                 held_demotion: Vec::new(),
                 home_history,
             },
@@ -768,13 +787,23 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                     epoch,
                     replicas,
                     promotion,
-                    // A changed set no longer fits a held demotion's record, so it goes.
                     held_demotion: Vec::new(),
                     home_history,
                 }
             }
         };
-        self.replica.store().put_vault(&vault).await?;
+        let mut vault = vault;
+        vault.held_demotion = still_waiting(existing.as_ref(), &vault)?;
+        if !self
+            .replica
+            .store()
+            .replace_vault(existing.as_ref(), &vault)
+            .await?
+        {
+            return Err(FedError::Refused(
+                "the vault's settings changed meanwhile: try again",
+            ));
+        }
         for peer in vault.replicas.iter() {
             self.runner.mark_dirty(*peer);
         }
@@ -794,6 +823,22 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         rehome: bool,
     ) -> Result<VaultFederation> {
         let accepted = self.replica.accept_offer_rehoming(vault, rehome).await?;
+        self.runner.mark_dirty(accepted.home);
+        Ok(accepted)
+    }
+
+    /// [`accept_offer_rehoming`](Self::accept_offer_rehoming) for the offer as the admin read it:
+    /// refused when the stored one says something else by now.
+    pub async fn accept_offer_as_seen(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: &OfferTerms,
+    ) -> Result<VaultFederation> {
+        let accepted = self
+            .replica
+            .accept_offer_as_seen(vault, rehome, seen)
+            .await?;
         self.runner.mark_dirty(accepted.home);
         Ok(accepted)
     }
@@ -903,8 +948,8 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
 
     /// Accepts the address change that came with `peer`'s rotation: this server dials the new
     /// addresses from now on. The caller has checked the admin with a step-up token.
-    pub async fn approve_address_change(&self, peer: ServerId) -> Result<()> {
-        self.replica.approve_address_change(peer).await?;
+    pub async fn approve_address_change(&self, peer: ServerId, seen: &[String]) -> Result<()> {
+        self.replica.approve_address_change(peer, seen).await?;
         self.runner.mark_dirty(peer);
         Ok(())
     }
@@ -991,59 +1036,79 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 continue;
             }
             let lease = lease_name(peer.id);
-            if !store
-                .acquire_lease(&lease, CONSOLE_HOLDER, LEASE_SECS)
-                .await?
-            {
+            // Each run holds under its own name, so one that overran can't give back another's.
+            let holder = format!(
+                "{CONSOLE_HOLDER}-{:032x}",
+                u128::from_be_bytes(crate::crypto::random())
+            );
+            if !store.acquire_lease(&lease, &holder, LEASE_SECS).await? {
                 entry.reach = Reach::Busy;
                 out.push(entry);
                 continue;
             }
-            let connector = self.runner.connector();
-            match connector.connect(&peer).await {
-                Ok(mut channel) => {
-                    let mut out_of_step = false;
-                    for owner in shared {
-                        match self.replica.reconcile(&mut channel, peer.id, owner).await {
-                            Ok(report) => {
-                                out_of_step |= !report.in_step;
-                                entry.vaults.push(VaultComparison {
-                                    vault: owner,
-                                    in_step: Some(report.in_step),
-                                    detail: None,
-                                });
-                            }
-                            Err(e) => entry.vaults.push(VaultComparison {
-                                vault: owner,
-                                in_step: None,
-                                detail: Some(reason(&e)),
-                            }),
-                        }
-                    }
-                    if let Err(e) = connector.close(channel).await {
-                        tracing::debug!(error = %e, "a session did not close cleanly after a comparison");
-                    }
-                    if out_of_step {
-                        self.runner.mark_dirty(peer.id);
-                    }
-                }
-                Err(FedError::KeyMismatch { offered }) => {
-                    entry.reach = Reach::KeyMismatch;
-                    if let Err(e) = self.note_mismatch(&peer, &offered, None, now).await {
-                        tracing::warn!(error = %e, "couldn't record a key mismatch");
-                    }
-                }
-                Err(e) => {
-                    entry.reach = Reach::Unreachable;
-                    entry.detail = Some(reason(&e));
-                }
+            // Ends before the lease does: the job waits for it, not behind a stuck comparison.
+            if tokio::time::timeout(COMPARE_DEADLINE, self.compare(&peer, shared, &mut entry, now))
+                .await
+                .is_err()
+            {
+                entry.reach = Reach::Unreachable;
+                entry.detail = Some("the comparison took too long".to_owned());
             }
-            if let Err(e) = store.drop_lease(&lease, CONSOLE_HOLDER).await {
+            if let Err(e) = store.drop_lease(&lease, &holder).await {
                 tracing::warn!(error = %e, "couldn't give back a peer lease");
             }
             out.push(entry);
         }
         Ok(out)
+    }
+
+    /// One peer's part of [`consistency`](Self::consistency), written into `entry`.
+    async fn compare(
+        &self,
+        peer: &Peer,
+        shared: Vec<Owner>,
+        entry: &mut PeerConsistency,
+        now: u64,
+    ) {
+        let connector = self.runner.connector();
+        match connector.connect(peer).await {
+            Ok(mut channel) => {
+                let mut out_of_step = false;
+                for owner in shared {
+                    match self.replica.reconcile(&mut channel, peer.id, owner).await {
+                        Ok(report) => {
+                            out_of_step |= !report.in_step;
+                            entry.vaults.push(VaultComparison {
+                                vault: owner,
+                                in_step: Some(report.in_step),
+                                detail: None,
+                            });
+                        }
+                        Err(e) => entry.vaults.push(VaultComparison {
+                            vault: owner,
+                            in_step: None,
+                            detail: Some(reason(&e)),
+                        }),
+                    }
+                }
+                if let Err(e) = connector.close(channel).await {
+                    tracing::debug!(error = %e, "a session did not close cleanly after a comparison");
+                }
+                if out_of_step {
+                    self.runner.mark_dirty(peer.id);
+                }
+            }
+            Err(FedError::KeyMismatch { offered }) => {
+                entry.reach = Reach::KeyMismatch;
+                if let Err(e) = self.note_mismatch(peer, &offered, None, now).await {
+                    tracing::warn!(error = %e, "couldn't record a key mismatch");
+                }
+            }
+            Err(e) => {
+                entry.reach = Reach::Unreachable;
+                entry.detail = Some(reason(&e));
+            }
+        }
     }
 
     // ---- a peer's keys and descriptor ----
@@ -1338,6 +1403,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
     /// the descriptor is signed afresh, and the old KEM key still opens a hello for the overlap.
     pub fn rotate_kem(&self, now: u64) -> Result<SelfView> {
         let rotator = self.rotator()?;
+        let _turn = self.replica.try_identity_turn()?;
         let current = self.replica.identity();
         let replaced = rotator.rotate_kem(&current, now)?;
         self.replica.replace_identity(Arc::new(replaced))?;
@@ -1357,6 +1423,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             return Err(FedError::Refused("name each suite once"));
         }
         let rotator = self.rotator()?;
+        let _turn = self.replica.try_identity_turn()?;
         let current = self.replica.identity();
         let changed = rotator.set_suites(&current, suites, now)?;
         self.replica.replace_identity(Arc::new(changed))?;

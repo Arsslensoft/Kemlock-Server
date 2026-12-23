@@ -144,3 +144,64 @@ async fn a_visit_that_runs_out_of_time_is_a_partial_success_with_a_note() {
     assert!(status.down_since.is_none() && status.last_error.is_none());
     assert_eq!(status.last_success, Some(NOW));
 }
+
+/// A session served by another replica in this process.
+#[derive(Clone)]
+struct Served {
+    remote: Arc<Replica<MemoryStore>>,
+    caller: ServerId,
+}
+
+impl Channel for Served {
+    async fn call(&mut self, request: &Request) -> Result<Response, FedError> {
+        Ok(self.remote.serve(self.caller, request, NOW).await.response)
+    }
+}
+
+impl Connector for Served {
+    type Chan = Served;
+
+    async fn connect(&self, _peer: &Peer) -> Result<Served, FedError> {
+        Ok(self.clone())
+    }
+
+    async fn close(&self, _channel: Served) -> Result<(), FedError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_offer_nobody_has_answered_does_not_make_the_home_visit_at_every_tick() {
+    let (a, b) = (
+        identity(1, NOW, &Suite::IMPLEMENTED),
+        identity(2, NOW, &Suite::IMPLEMENTED),
+    );
+    let home = Arc::new(Replica::new(
+        MemoryStore::new(a.server),
+        Arc::new(a.clone()),
+    ));
+    let other = Arc::new(Replica::new(
+        MemoryStore::new(b.server),
+        Arc::new(b.clone()),
+    ));
+    home.pin_peer(&b.descriptor, NOW).await.expect("pin");
+    other.pin_peer(&a.descriptor, NOW).await.expect("pin");
+    home.federate(Owner::User(UserId::random()), vec![b.server])
+        .await
+        .expect("federate");
+    let runner = Arc::new(PeerRunner::new(
+        home,
+        Served {
+            remote: other,
+            caller: a.server,
+        },
+        "test".to_owned(),
+    ));
+
+    let outcome = runner.run_peer(b.server, NOW).await.expect("a visit");
+    let RunOutcome::Done(statuses) = outcome else {
+        panic!("the visit ran");
+    };
+    assert!(!statuses[0].active, "the offer waits for the other admin");
+    assert!(runner.tick(NOW + 5).await.is_empty());
+}

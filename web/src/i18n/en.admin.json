@@ -676,6 +676,7 @@
   "admin.peer.revoke": "Revoke and pair again",
   "admin.peer.revokeTitle": "Revoke {name}?",
   "admin.peer.revokeBody": "Stops copying with this server and forgets its pinned key. You then pair again with a new one-time code.",
+  "admin.peer.revokeNamed": "These vaults still list this server: {names}. Apps are no longer sent to it as a replica. To take it off a vault hosted here, change that vault under Federation.",
   "admin.peer.layers": "Sealed twice on the way",
   "admin.peer.layersBody": "TLS outside, and inside it a post-quantum session between the two servers' own keys. A proxy that ends TLS sees only sealed frames.",
   "admin.peer.outside": "Outside",

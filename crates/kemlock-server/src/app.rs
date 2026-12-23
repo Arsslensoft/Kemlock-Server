@@ -461,7 +461,6 @@ where
 
     let (blobs, blob_settings) = files::open_blobs(&config.data_folder)?;
 
-    let (sends_router, spaces_router, send_jobs) = sends::wire(&config.data_folder, &api, &store)?;
     let sso_runtime =
         sso::runtime(store.clone()).map_err(|e| RunError::Config(format!("SSO: {e}")))?;
     let relying_party = passkeys::relying_party(&config.domain)
@@ -489,6 +488,8 @@ where
     )?;
     let (files_router, files) =
         files::wire(&api, &store, blobs, &blob_settings, federated.fetcher())?;
+    let (sends_router, spaces_router, send_jobs) =
+        sends::wire(&config.data_folder, &api, &store, federated.fetcher())?;
     // The security reports: Have I Been Pwned, the lists and the admin's settings for them.
     let reports = crate::reports::runtime(&store, &two_step, api.crypto.clone(), layered.clone())?;
     let router = Router::new()

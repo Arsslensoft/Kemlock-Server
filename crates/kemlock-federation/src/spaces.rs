@@ -782,7 +782,9 @@ impl<S: FedStore> Replica<S> {
         for (_, payload) in current {
             self.publish(publisher, kind, payload).await?;
         }
-        for id in publisher.live_keys(kind) {
+        // Gone ones too: after a change of home a replica that missed the earlier "gone" record
+        // only hears it from a record of the new epoch.
+        for id in publisher.known_keys(kind) {
             if !present.contains(&id) {
                 self.publish(publisher, kind, gone_payload(&id)).await?;
             }

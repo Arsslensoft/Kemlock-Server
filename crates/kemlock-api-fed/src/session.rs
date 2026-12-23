@@ -3,6 +3,7 @@
 //! channels.
 
 use crate::state::{FedEvent, FedState};
+use kemlock_federation::ports::PeerState;
 use kemlock_federation::{FedError, FedStore, SessionServer, unix_now};
 use std::future::Future;
 use std::net::IpAddr;
@@ -135,16 +136,29 @@ pub async fn serve_session_from<S: FedStore, D: Duplex>(
             return refuse(state, error);
         }
     };
+    let mut server = SessionServer::new(state.replica.clone(), session);
+    let Some(_slot) = state.open_session(server.peer()) else {
+        return refuse(
+            state,
+            FedError::Refused("too many sessions open from this server"),
+        );
+    };
     if !io.send(reply).await {
         return SessionEnd::Cut;
     }
 
-    let mut server = SessionServer::new(state.replica.clone(), session);
     let mut window = RateWindow::new(clock());
     loop {
-        let Some(frame) = io.recv().await else {
+        // A peer that went quiet, or vanished without closing, doesn't keep its connection.
+        let Ok(Some(frame)) = tokio::time::timeout(state.idle_timeout, io.recv()).await else {
             return SessionEnd::Cut;
         };
+        // Revoked, contested or removed since the hello: nothing more is served to it.
+        match state.replica.store().get_peer(server.peer()).await {
+            Ok(Some(peer)) if peer.state == PeerState::Paired => {}
+            Ok(_) => return SessionEnd::Refused(FedError::UnknownPeer),
+            Err(error) => return refuse(state, error.into()),
+        }
         let now = clock();
         if !window.allow(now) {
             return refuse(state, FedError::Refused("too many frames from this peer"));

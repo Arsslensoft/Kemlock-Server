@@ -18,6 +18,30 @@ use crate::publish::entity_key;
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId, UserId};
 
+const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
+
+/// What an admin was shown of an offer before accepting it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferTerms {
+    pub home: ServerId,
+    pub epoch: u64,
+    pub replicas: Vec<ServerId>,
+}
+
+impl OfferTerms {
+    /// Whether the stored offer still says this. An accepted one keeps the set the vault was given,
+    /// which holds the servers offered and may hold more.
+    fn matches(&self, offer: &StoredOffer) -> bool {
+        self.home == offer.home
+            && self.epoch == offer.epoch
+            && if offer.state == OfferState::Accepted {
+                self.replicas.iter().all(|r| offer.replicas.contains(r))
+            } else {
+                self.replicas == offer.replicas
+            }
+    }
+}
+
 /// The most offers (not yet accepted) this server keeps from one peer. A paired peer can offer any
 /// vault id it likes; past this its offers are answered as before and not kept, so it can't fill the
 /// table, or the admin's list, with them.
@@ -114,7 +138,7 @@ impl<S: FedStore> Replica<S> {
                 if kept != held.replicas {
                     let mut next = held.clone();
                     next.replicas = kept.clone();
-                    self.store.put_vault(&next).await?;
+                    self.write_over(&held, &next).await?;
                 }
                 if replicas.iter().any(|r| !held.replicas.contains(r)) {
                     // Raised again, in place of one that was waiting for a set the home has since
@@ -139,6 +163,12 @@ impl<S: FedStore> Replica<S> {
             return Ok(OfferState::Pending);
         }
         match self.store.offer(vault).await? {
+            // Another server's offer waits for the admin. It stays: replaced, the admin could
+            // accept this one in its place. Declined, it makes way.
+            Some(existing) if existing.home != home && existing.state == OfferState::Pending => {
+                tracing::warn!(%peer, "ignored an offer of a vault another server has offered and the admin has not answered");
+                Ok(OfferState::Pending)
+            }
             Some(mut existing) if existing.home == home => {
                 if existing.state == OfferState::Pending
                     && (existing.epoch != epoch || existing.replicas != replicas)
@@ -231,6 +261,24 @@ impl<S: FedStore> Replica<S> {
         Ok(())
     }
 
+    /// Settles the vault's offer once a promotion has moved its home: whatever an earlier home
+    /// asked is not asked any more.
+    pub(crate) async fn retire_offer(&self, next: &VaultFederation) -> Result<()> {
+        let Some(offer) = self.store.offer(next.owner).await? else {
+            return Ok(());
+        };
+        self.store
+            .put_offer(&StoredOffer {
+                home: next.home,
+                epoch: next.epoch,
+                replicas: next.replicas.clone(),
+                state: OfferState::Accepted,
+                ..offer
+            })
+            .await?;
+        Ok(())
+    }
+
     /// The admin accepts the offered vault: this server now holds it as a replica. An account that
     /// already lives here as a copy from another server is not taken over this way: see
     /// [`accept_offer_rehoming`](Self::accept_offer_rehoming).
@@ -247,11 +295,34 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         rehome: bool,
     ) -> Result<VaultFederation> {
-        let mut offer = self
+        self.accept_read_offer(vault, rehome, None).await
+    }
+
+    /// [`accept_offer_rehoming`](Self::accept_offer_rehoming) for the offer as the admin read it:
+    /// refused when the stored one says something else by now.
+    pub async fn accept_offer_as_seen(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: &OfferTerms,
+    ) -> Result<VaultFederation> {
+        self.accept_read_offer(vault, rehome, Some(seen)).await
+    }
+
+    async fn accept_read_offer(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: Option<&OfferTerms>,
+    ) -> Result<VaultFederation> {
+        let offer = self
             .store
             .offer(vault)
             .await?
             .ok_or(FedError::UnknownVault)?;
+        if seen.is_some_and(|seen| !seen.matches(&offer)) {
+            return Err(FedError::Refused(OFFER_CHANGED));
+        }
         if offer.state == OfferState::Accepted {
             return self
                 .store
@@ -266,7 +337,19 @@ impl<S: FedStore> Replica<S> {
         {
             return Err(FedError::CopyFromAnotherServer);
         }
-        let held = self.store.get_vault(vault).await?.filter(|v| {
+        let current = self.store.get_vault(vault).await?;
+        // A request left over from before a change of home must not put the old one back.
+        if current.as_ref().is_some_and(|held| {
+            held.supersedes(&VaultFederation {
+                epoch: offer.epoch,
+                ..VaultFederation::federated(vault, offer.home, Vec::new())
+            })
+        }) {
+            return Err(FedError::Refused(
+                "the vault has had another home since this was asked",
+            ));
+        }
+        let held = current.filter(|v| {
             v.policy == Policy::Federated && v.home == offer.home && v.epoch == offer.epoch
         });
         let federation = match held {
@@ -288,10 +371,19 @@ impl<S: FedStore> Replica<S> {
         if !federation.holds(self.server_id()) {
             return Err(FedError::Refused("this server is not in the vault's set"));
         }
-        self.store.put_vault(&federation).await?;
-        offer.state = OfferState::Accepted;
-        offer.replicas = federation.replicas.clone();
-        self.store.put_offer(&offer).await?;
+        let accepted = StoredOffer {
+            state: OfferState::Accepted,
+            replicas: federation.replicas.clone(),
+            ..offer.clone()
+        };
+        // Written only while the offer still reads as it did: another can arrive at any moment.
+        if !self
+            .store
+            .accept_stored_offer(&offer, &accepted, &federation)
+            .await?
+        {
+            return Err(FedError::Refused(OFFER_CHANGED));
+        }
         Ok(federation)
     }
 
@@ -345,6 +437,16 @@ impl<S: FedStore> Replica<S> {
     /// Applies a home record this server stored as applied. A kind this server doesn't know is
     /// kept (for relaying) and otherwise ignored.
     pub(crate) async fn apply_home_record(&self, record: &HomeRecord) {
+        let whole;
+        let record = if record.kind == crate::parts::KIND {
+            let Some(joined) = self.joined_record(record).await else {
+                return;
+            };
+            whole = joined;
+            &whole
+        } else {
+            record
+        };
         if crate::chain::is_chain_kind(&record.kind) {
             self.apply_chain_home_record(record.vault, &record.payload)
                 .await;
@@ -1005,6 +1107,86 @@ mod tests {
         assert_eq!(
             replica.store.list_offers().await.expect("list").len(),
             MAX_OFFERS_PER_PEER
+        );
+    }
+
+    #[tokio::test]
+    async fn an_offer_is_accepted_only_as_it_was_read_and_another_server_cannot_replace_it() {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let vault = Owner::User(UserId::random());
+        replica.store.set_owned(vault, false);
+        replica
+            .receive_offer(home, vault, home, 1, &[me], NOW)
+            .await
+            .expect("offered");
+        let read = OfferTerms {
+            home,
+            epoch: 1,
+            replicas: vec![me],
+        };
+        // Another server's offer of the same vault doesn't take its place.
+        assert_eq!(
+            replica
+                .receive_offer(other, vault, other, 1, &[me], NOW)
+                .await,
+            Ok(OfferState::Pending)
+        );
+        let held = replica.store.offer(vault).await.expect("read");
+        assert_eq!(held.map(|o| o.home), Some(home));
+        // The home widens the set after the admin read it.
+        replica
+            .receive_offer(home, vault, home, 1, &[me, other], NOW)
+            .await
+            .expect("offered again");
+        assert!(matches!(
+            replica.accept_offer_as_seen(vault, false, &read).await,
+            Err(FedError::Refused(_))
+        ));
+        let read = OfferTerms {
+            replicas: vec![me, other],
+            ..read
+        };
+        let held = replica
+            .accept_offer_as_seen(vault, false, &read)
+            .await
+            .expect("accepted as read");
+        assert_eq!(held.home, home);
+    }
+
+    #[tokio::test]
+    async fn a_request_left_over_from_before_a_promotion_does_not_restore_the_old_home() {
+        use crate::ports::VaultRepo as _;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let vault = Owner::User(UserId::random());
+        replica.store.set_owned(vault, false);
+        replica
+            .receive_offer(home, vault, home, 1, &[me, other], NOW)
+            .await
+            .expect("offered");
+        // The vault has moved to another home under the next epoch since.
+        let moved = VaultFederation {
+            epoch: 2,
+            ..VaultFederation::federated(vault, other, vec![me, home])
+        };
+        replica.store.put_vault(&moved).await.expect("moved");
+        assert!(matches!(
+            replica.accept_offer(vault).await,
+            Err(FedError::Refused(_))
+        ));
+        assert_eq!(replica.store.get_vault(vault).await, Ok(Some(moved.clone())));
+        replica.retire_offer(&moved).await.expect("settled");
+        let offer = replica.store.offer(vault).await.expect("read");
+        assert_eq!(
+            offer.map(|o| (o.home, o.state)),
+            Some((other, OfferState::Accepted))
         );
     }
 

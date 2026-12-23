@@ -133,8 +133,9 @@ impl<S: SendRepo, U: UserRepo, B: BlobStore, E: Platform> AccessSend<S, U, B, E>
         let Some(file) = send.file else {
             return Err(SendsError::NotFound);
         };
-        // Opened before the view is counted, so a storage error doesn't use one up. Nothing is
-        // read from it until the count is taken.
+        // Opened before the view is counted: a file that can't be had (a storage error, or a replica
+        // that fetches a large one from its peer at the first download) must not use one up. Nothing
+        // is read from it until the count is taken.
         let read = self.blobs.open(file.blob).await.map_err(|e| {
             tracing::warn!(error = %e, send = %send.id, "a ready Send's blob can't be read");
             SendsError::from(e)

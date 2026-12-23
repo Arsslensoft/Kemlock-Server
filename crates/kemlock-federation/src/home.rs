@@ -80,6 +80,13 @@ pub struct VaultFederation {
 }
 
 impl VaultFederation {
+    /// Whether this is a later state of the vault's home than `other`: a higher epoch, or another
+    /// home under the same one. Nothing but a promotion may move a vault off such a state.
+    pub fn supersedes(&self, other: &VaultFederation) -> bool {
+        self.policy == Policy::Federated
+            && (self.epoch > other.epoch || (self.epoch == other.epoch && self.home != other.home))
+    }
+
     /// A vault that never leaves its server.
     pub fn local(owner: Owner, home: ServerId) -> VaultFederation {
         VaultFederation {
@@ -302,6 +309,29 @@ pub fn open_promotion(envelope: &[u8], keys: &dyn KeyDirectory) -> Result<Promot
     Ok(record)
 }
 
+/// Why a promotion for an epoch the vault is at or past is refused. The server that announces it
+/// reads it back, so the words are part of what older and newer servers agree on.
+pub const ALREADY_PASSED: &str = "the promotion is for an epoch we already passed";
+/// Why a promotion that comes after one the receiver missed is refused; read back likewise.
+pub const SKIPS_AN_EPOCH: &str = "the promotion skips an epoch";
+/// The most earlier promotions of a vault kept for servers that missed them.
+pub const MAX_EARLIER_PROMOTIONS: usize = 8;
+
+/// Keeps the promotion `previous` among a vault's `earlier` ones when `next` takes its place,
+/// oldest first. A vault without a promotion has no earlier one.
+pub fn keep_earlier(earlier: &mut Vec<Vec<u8>>, previous: Option<&[u8]>, next: Option<&[u8]>) {
+    match (previous, next) {
+        (_, None) => earlier.clear(),
+        (Some(previous), Some(next)) if previous != next => {
+            earlier.push(previous.to_vec());
+            if earlier.len() > MAX_EARLIER_PROMOTIONS {
+                earlier.remove(0);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The vault after a promotion, or why this server refuses it.
 ///
 /// The record must be for this vault and the next epoch, name the home we know as the previous
@@ -318,12 +348,10 @@ pub fn apply_promotion(
         ));
     }
     if record.epoch <= current.epoch {
-        return Err(FedError::Refused(
-            "the promotion is for an epoch we already passed",
-        ));
+        return Err(FedError::Refused(ALREADY_PASSED));
     }
     if record.epoch != current.epoch + 1 {
-        return Err(FedError::Refused("the promotion skips an epoch"));
+        return Err(FedError::Refused(SKIPS_AN_EPOCH));
     }
     if record.previous_home != current.home {
         return Err(FedError::Refused(
@@ -463,6 +491,13 @@ impl HomeRecord {
     pub fn sign<K: SignerKey>(&self, key: &K) -> Result<Signed> {
         Signed::sign(key, HOME_RECORD_CONTEXT, self.to_body())
     }
+}
+
+/// The index a signed home record says it has, unchecked: only to page past one that can't be
+/// checked.
+pub(crate) fn claimed_index(envelope: &[u8]) -> Option<u64> {
+    let signed = Signed::decode(envelope).ok()?;
+    HomeRecord::from_body(&signed.body).ok().map(|r| r.index)
 }
 
 /// Parses a signed home record and checks its signer's signature.

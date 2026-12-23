@@ -121,7 +121,7 @@ pub(crate) mod vault_federation {
     use kemlock_app::ports::StoreError;
     use kemlock_domain::ServerId;
     use kemlock_federation::home::{Policy, VaultFederation, pack_held, unpack_held};
-    use sea_orm::ActiveValue::Set;
+    use sea_orm::ActiveValue::{NotSet, Set};
     use sea_orm::entity::prelude::*;
 
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -142,6 +142,9 @@ pub(crate) mod vault_federation {
         pub held_demotion: Option<Vec<u8>>,
         /// The home of each earlier epoch: 24 bytes each, `u64be(epoch) || server id`, oldest first.
         pub home_history: Option<Vec<u8>>,
+        /// The promotions before `promotion`, packed as `held_demotion` is. Written apart from
+        /// the rest of the row, when the promotion changes.
+        pub promotion_chain: Option<Vec<u8>>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -228,6 +231,7 @@ pub(crate) mod vault_federation {
             promotion: Set(vault.promotion.clone()),
             held_demotion: Set(pack_held(&vault.held_demotion)),
             home_history: Set(pack_history(&vault.home_history)),
+            promotion_chain: NotSet,
         })
     }
 
@@ -264,6 +268,7 @@ pub(crate) mod vault_federation {
                 promotion: Some(vec![1, 2, 3]),
                 held_demotion: pack_held(&vault.held_demotion),
                 home_history: None,
+                promotion_chain: None,
             };
             assert_eq!(model.into_domain(), Ok(vault));
         }
@@ -280,6 +285,7 @@ pub(crate) mod vault_federation {
                 promotion: None,
                 held_demotion: None,
                 home_history: None,
+                promotion_chain: None,
             };
             assert!(model.into_domain().is_err());
         }

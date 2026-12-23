@@ -2,6 +2,8 @@
 //! peer.
 
 use crate::convert::{from_i64, to_i64};
+use super::federation::lock_meta;
+use super::federation_wiring::{trust_addresses_in, update_descriptor_in};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::federation::peers;
@@ -12,12 +14,30 @@ use crate::tables::items::{owner_from, owner_parts};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::ServerId;
 use kemlock_federation::keyrecs::{
-    HeldRotation, KeyStore, MAX_HELD_ROTATIONS, PastKey, PendingAddresses, StoredKeyRecord,
+    HeldRotation, KeyStore, MAX_HELD_ROTATIONS, MAX_KEPT_RECORDS, PastKey, PendingAddresses,
+    StoredKeyRecord, still_kept,
 };
 use kemlock_federation::relay::{LearnedKey, OriginKeys};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
+
+/// What the `kind` column of an earlier record starts with: the newest of a kind is under the
+/// kind's own name, and those before it under this and their time.
+fn earlier_prefix(kind: &str) -> &'static str {
+    if kind == "revocation" { "v:" } else { "r:" }
+}
+
+/// The record kind a `kind` column stands for.
+fn whole_kind(stored: String) -> String {
+    if stored.starts_with("r:") {
+        "rotation".to_owned()
+    } else if stored.starts_with("v:") {
+        "revocation".to_owned()
+    } else {
+        stored
+    }
+}
 
 /// One address change as the domain has it.
 fn pending_of(row: peer_pending_addresses::Model) -> Result<PendingAddresses, StoreError> {
@@ -39,39 +59,69 @@ fn pending_of(row: peer_pending_addresses::Model) -> Result<PendingAddresses, St
 impl KeyStore for SqlStore {
     async fn put_key_record(&self, record: &StoredKeyRecord) -> Result<bool, StoreError> {
         let issued_at = to_i64(record.issued_at, "key record time")?;
-        let held = key_records::Entity::find_by_id((record.server.0, record.kind.clone()))
-            .one(self.writer())
+        let server = record.server.0;
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        let held = key_records::Entity::find_by_id((server, record.kind.clone()))
+            .one(&txn)
             .await
             .store()?;
         match held {
-            Some(row) if row.issued_at >= issued_at => Ok(false),
-            Some(_) => {
+            Some(row) if row.issued_at >= issued_at => return Ok(false),
+            Some(row) => {
+                // The one it replaces is kept beside it, under its time.
+                key_records::Entity::insert(key_records::ActiveModel {
+                    server: Set(server),
+                    kind: Set(format!("{}{}", earlier_prefix(&record.kind), row.issued_at)),
+                    issued_at: Set(row.issued_at),
+                    envelope: Set(row.envelope),
+                })
+                .exec(&txn)
+                .await
+                .store()?;
                 key_records::Entity::update_many()
                     .col_expr(key_records::Column::IssuedAt, Expr::value(issued_at))
                     .col_expr(
                         key_records::Column::Envelope,
                         Expr::value(record.envelope.clone()),
                     )
-                    .filter(key_records::Column::Server.eq(record.server.0))
+                    .filter(key_records::Column::Server.eq(server))
                     .filter(key_records::Column::Kind.eq(record.kind.clone()))
-                    .exec(self.writer())
+                    .exec(&txn)
                     .await
                     .store()?;
-                Ok(true)
             }
             None => {
                 key_records::Entity::insert(key_records::ActiveModel {
-                    server: Set(record.server.0),
+                    server: Set(server),
                     kind: Set(record.kind.clone()),
                     issued_at: Set(issued_at),
                     envelope: Set(record.envelope.clone()),
                 })
-                .exec(self.writer())
+                .exec(&txn)
                 .await
                 .store()?;
-                Ok(true)
             }
         }
+        let earlier = key_records::Entity::find()
+            .filter(key_records::Column::Server.eq(server))
+            .filter(key_records::Column::Kind.starts_with(earlier_prefix(&record.kind)))
+            .order_by_desc(key_records::Column::IssuedAt)
+            .all(&txn)
+            .await
+            .store()?;
+        for (newer, row) in earlier.into_iter().enumerate() {
+            let at = from_i64(row.issued_at, "key record time")?;
+            // The newest is one of those counted.
+            if newer + 1 >= MAX_KEPT_RECORDS || !still_kept(at, record.issued_at) {
+                key_records::Entity::delete_by_id((server, row.kind))
+                    .exec(&txn)
+                    .await
+                    .store()?;
+            }
+        }
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn key_records(&self) -> Result<Vec<StoredKeyRecord>, StoreError> {
@@ -85,7 +135,7 @@ impl KeyStore for SqlStore {
             .map(|row| {
                 Ok::<StoredKeyRecord, StoreError>(StoredKeyRecord {
                     server: ServerId(row.server),
-                    kind: row.kind,
+                    kind: whole_kind(row.kind),
                     issued_at: from_i64(row.issued_at, "key record time")?,
                     envelope: row.envelope,
                 })
@@ -187,6 +237,39 @@ impl KeyStore for SqlStore {
             .into_iter()
             .map(pending_of)
             .collect()
+    }
+
+    async fn approve_pending_addresses(
+        &self,
+        pending: &PendingAddresses,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        let held = peer_pending_addresses::Entity::find_by_id(pending.peer.0)
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .store()?
+            .map(pending_of)
+            .transpose()?;
+        if held.as_ref() != Some(pending) {
+            return Ok(false);
+        }
+        update_descriptor_in(
+            &txn,
+            pending.peer,
+            &pending.operator,
+            &pending.addresses,
+            &pending.suites,
+        )
+        .await?;
+        trust_addresses_in(&txn, pending.peer, &pending.addresses).await?;
+        peer_pending_addresses::Entity::delete_by_id(pending.peer.0)
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn clear_pending_addresses(&self, peer: ServerId) -> Result<(), StoreError> {

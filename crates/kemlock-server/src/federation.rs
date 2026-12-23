@@ -32,11 +32,12 @@ use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
 use kemlock_domain::{ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
+use kemlock_federation::extra::AccountStanding;
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
 use kemlock_federation::net::Http;
 use kemlock_federation::outbox::Withholding;
-use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
+use kemlock_federation::ports::{PeerRepo, PeerState, ReplicaStore, VaultRepo};
 use kemlock_federation::sendsync::SendSync;
 use kemlock_federation::{
     Connector, FedAdminRepo, Federation, HealthConfig, HttpLink, MemberStore, PairingLink,
@@ -208,6 +209,10 @@ fn refresh(
     params: &IdentityParams,
 ) {
     let now = unix_now();
+    // An admin's change of the keys is under way: the next check finds what it kept.
+    let Ok(_turn) = replica.try_identity_turn() else {
+        return;
+    };
     let current = replica.identity();
     if !refresh_due(&current, now) {
         return;
@@ -353,7 +358,11 @@ fn database_kind(url: &str) -> Option<String> {
 }
 
 /// This server's file storage as the engine reads and writes it.
-pub fn files_of<B: kemlock_app::files::BlobStore + 'static>(blobs: B) -> Arc<dyn BlobFiles> {
+pub fn files_of<B>(blobs: B) -> Arc<dyn BlobFiles>
+where
+    B: kemlock_app::files::BlobStore + 'static,
+    B::Upload: 'static,
+{
     Arc::new(StoreFiles(blobs))
 }
 
@@ -420,11 +429,17 @@ impl FederationView for View {
                     )
                 } else {
                     match PeerRepo::get_peer(store, server).await? {
-                        Some(peer) => (
-                            peer.addresses.first().cloned().unwrap_or_default(),
-                            peer.identity_key,
-                        ),
-                        None => continue,
+                        // Devices aren't sent to a server this one no longer trusts. The home is
+                        // listed all the same: a list without it is one no app takes.
+                        Some(peer)
+                            if peer.state == PeerState::Paired || server == settings.home =>
+                        {
+                            (
+                                peer.addresses.first().cloned().unwrap_or_default(),
+                                peer.identity_key,
+                            )
+                        }
+                        _ => continue,
                     }
                 };
                 servers.push(ServerEntry {
@@ -469,6 +484,14 @@ impl FederationView for View {
 
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async move { MemberStore::is_replica_account(self.replica.store(), user).await })
+    }
+
+    fn became_home(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let store = self.replica.store();
+            Ok(MemberStore::is_replica_account(store, user).await?
+                && MemberStore::account_standing(store, user).await? == AccountStanding::Local)
+        })
     }
 
     fn peer_health(&self, server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {

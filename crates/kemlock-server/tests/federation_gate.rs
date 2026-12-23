@@ -41,7 +41,7 @@ use kemlock_federation::extra::Acknowledgement;
 use kemlock_federation::home::Policy;
 use kemlock_federation::hub::Confirmation;
 use kemlock_federation::job::RunOutcome;
-use kemlock_federation::keyrecs::{IdentityRotator, rotation_record};
+use kemlock_federation::keyrecs::{IdentityRotator, Rotation, rotation_record};
 use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::{
     HomeStatus, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore, VaultRepo,
@@ -765,6 +765,24 @@ async fn three_servers_pair_replicate_fail_over_promote_and_fence() {
     assert_eq!(servers[1]["address"], b.domain.as_str());
     assert_eq!(servers[2]["address"], c.domain.as_str());
     assert_eq!(vaults[0]["epoch"], 1);
+    // A server that is no longer trusted is not one to send the phone to.
+    PeerRepo::set_peer_state(b.store(), c.id, PeerState::Contested)
+        .await
+        .expect("contested");
+    let without = phone_b
+        .send(
+            "GET",
+            &format!("/kem/v1/config?vault=user:{}", user.id.0),
+            None,
+            &[],
+            None,
+        )
+        .await;
+    let listed = without.json()["vaults"][0]["servers"].clone();
+    assert_eq!(listed.as_array().expect("servers").len(), 2);
+    PeerRepo::set_peer_state(b.store(), c.id, PeerState::Paired)
+        .await
+        .expect("trusted");
     // A device that was never registered here signs in with nothing it could present.
     let stranger = Phone::new(&b, &Arc::new(DpopSigner::es256()));
     let refused = stranger
@@ -910,6 +928,24 @@ async fn three_servers_pair_replicate_fail_over_promote_and_fence() {
         .expect("the vault");
     assert_eq!((at_a.home, at_a.epoch), (a.id, 1), "A waits for its admin");
     assert!(!at_a.held_demotion.is_empty(), "A holds the promotion");
+    // Saving the policy keeps the request: a new order of the same replicas leaves it, and a
+    // change that would lose it is refused.
+    let saved = a
+        .facade
+        .set_policy(owner, Policy::Federated, vec![c.id, b.id])
+        .await
+        .expect("a new order");
+    assert_eq!(saved.held_demotion, at_a.held_demotion);
+    assert!(
+        a.facade
+            .set_policy(owner, Policy::Local, Vec::new())
+            .await
+            .is_err()
+    );
+    a.facade
+        .set_policy(owner, Policy::Federated, vec![b.id, c.id])
+        .await
+        .expect("the order it had");
     // A's admin accepts it (the HTTP route asks for a fresh check).
     let at_a = a
         .facade
@@ -1767,9 +1803,9 @@ async fn unpairing_asks_the_peer_to_delete_and_a_peer_that_is_down_keeps_what_it
 struct TestRotator;
 
 impl IdentityRotator for TestRotator {
-    fn rotate(&self, current: &LocalIdentity, now: u64) -> Result<LocalIdentity, FedError> {
+    fn rotate(&self, current: &LocalIdentity, now: u64) -> Result<Rotation, FedError> {
         let d = &current.descriptor.descriptor;
-        LocalIdentity::new(
+        let next = LocalIdentity::new(
             current.server,
             sig1::SigningKey::generate(),
             vec![KemPair::generate()?],
@@ -1780,7 +1816,8 @@ impl IdentityRotator for TestRotator {
                 not_before: now,
                 not_after: now + VALIDITY_SECS,
             },
-        )
+        )?;
+        Ok(Rotation::new(next, || Ok(())))
     }
 }
 

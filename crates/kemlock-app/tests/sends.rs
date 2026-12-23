@@ -909,30 +909,26 @@ async fn a_file_send_describes_freely_and_counts_the_download() {
 }
 
 #[tokio::test]
-async fn a_file_that_cannot_be_opened_uses_up_no_view() {
+async fn a_file_that_cannot_be_read_uses_up_no_view() {
     let s = Sends::new();
     let sam = s.user("sam@example.org").await;
-    let mut limited = s.file(500, SendFileFormat::Kma1);
+    let mut limited = s.file(120, SendFileFormat::Kma1);
     limited.options.max_access = Some(1);
     let send = s.make(&sam, limited).await;
-    let mut body = VecBody::new(&kma1_bytes(500), 64);
+    let mut body = VecBody::new(&kma1_bytes(120), 64);
     s.upload()
-        .execute(&sam, send.id, 500, &mut body)
+        .execute(&sam, send.id, 120, &mut body)
         .await
         .expect("uploaded");
-    let blob = s
-        .sends
-        .get(send.id)
-        .expect("stored")
-        .file
-        .expect("a file")
-        .blob;
-    BlobStore::delete(&s.blobs, blob)
-        .await
-        .expect("the storage loses it");
+    let file = s.sends.get(send.id).expect("stored").file.expect("a file");
+    s.blobs.lose(file.blob);
 
-    let refused = s.access().download(&access_id(send.id), None).await;
-    assert!(refused.is_err());
+    assert!(
+        s.access()
+            .download(&access_id(send.id), None)
+            .await
+            .is_err()
+    );
     assert_eq!(s.sends.get(send.id).expect("stored").access_count, 0);
 }
 

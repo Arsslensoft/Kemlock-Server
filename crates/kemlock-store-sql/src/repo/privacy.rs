@@ -26,11 +26,12 @@ use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
 use crate::tables::items;
-use crate::tables::items::owner_parts;
+use crate::tables::items::{owner_from, owner_parts};
 use crate::tables::pending_erasures;
 use crate::tables::revoked_families;
 use crate::tables::sends;
 use crate::tables::settings;
+use crate::tables::signed_manifests;
 use crate::tables::sign_in_log;
 use crate::tables::space_recovery;
 use crate::tables::space_report_meta;
@@ -349,7 +350,7 @@ async fn mark_erased(
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
-async fn delete_owner_data(
+pub(super) async fn delete_owner_data(
     txn: &DatabaseTransaction,
     owner_type: i16,
     owner_id: Uuid,
@@ -370,6 +371,11 @@ async fn delete_owner_data(
     attachments::Entity::delete_many()
         .filter(attachments::Column::OwnerType.eq(owner_type))
         .filter(attachments::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+
+    signed_manifests::Entity::delete_by_id(owner_from(owner_type, owner_id)?.to_string())
         .exec(txn)
         .await
         .store()?;
@@ -973,11 +979,12 @@ pub(crate) async fn erase_replica_vault(
     lock_meta(txn).await?;
     let (owner_type, owner_id) = owner_parts(vault);
     let copied = match vault {
+        // A copy this server became the home of is an account of its own.
         Owner::User(user) => replicated_accounts::Entity::find_by_id(user.0)
             .one(txn)
             .await
             .store()?
-            .is_some(),
+            .is_some_and(|copy| copy.home != me.0),
         Owner::Space(_) => false,
     };
     // A personal vault whose account is not a copy is this server's own: its items are the

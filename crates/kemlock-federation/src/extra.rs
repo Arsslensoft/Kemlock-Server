@@ -6,10 +6,13 @@
 //! answers "nothing here", so a store that doesn't do a part (the in-memory fake) needs only an
 //! empty `impl`. `kemlock-store-sql` implements them all on `SqlStore`.
 
+use crate::home::VaultFederation;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::members::MemberAccount;
 use crate::message::OfferState;
+use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::{Attachment, AttachmentId, BlobId, ItemId, Owner, ServerId, UserId};
 use std::future::{Future, ready};
 
@@ -110,6 +113,17 @@ pub trait FedAdminRepo: Send + Sync {
         ready(Ok(()))
     }
 
+    /// Pins a peer whose pairing the admin confirmed, in one step: the row is added, or written
+    /// over the one its id has, and what was held of an earlier pairing (past and waiting keys, a
+    /// mismatch, how far it was read, its log switches and acknowledgement) goes with it.
+    /// `trusted` is the address the admin typed, added to the ones the admin chose.
+    fn pin_pairing(
+        &self,
+        peer: &Peer,
+        trusted: Option<&str>,
+        acknowledgement: Option<&Acknowledgement>,
+    ) -> impl Future<Output = R<()>> + Send;
+
     /// Records (or replaces) the admin's acknowledgements for a peer.
     fn put_acknowledgement(
         &self,
@@ -133,6 +147,32 @@ pub trait FedAdminRepo: Send + Sync {
 
     fn offer(&self, _vault: Owner) -> impl Future<Output = R<Option<StoredOffer>>> + Send {
         ready(Ok(None))
+    }
+
+    /// Writes the vault as `vault` and its offer as `accepted`, in one, and only while the stored
+    /// offer is still `read`. False when it isn't.
+    fn accept_stored_offer(
+        &self,
+        read: &StoredOffer,
+        accepted: &StoredOffer,
+        vault: &VaultFederation,
+    ) -> impl Future<Output = R<bool>> + Send
+    where
+        Self: crate::ports::VaultRepo,
+    {
+        async move {
+            if self.offer(read.vault).await?.as_ref() != Some(read)
+                || self
+                    .get_vault(read.vault)
+                    .await?
+                    .is_some_and(|held| held.supersedes(vault))
+            {
+                return Ok(false);
+            }
+            self.put_vault(vault).await?;
+            self.put_offer(accepted).await?;
+            Ok(true)
+        }
     }
 
     fn list_offers(&self) -> impl Future<Output = R<Vec<StoredOffer>>> + Send {
@@ -226,6 +266,29 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(Vec::new()))
     }
 
+    /// The latest signed manifest of `vault` held here.
+    fn latest_manifest(
+        &self,
+        _vault: Owner,
+    ) -> impl Future<Output = R<Option<SignedManifest>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// The published key bundle of the account `user` held here, which a manifest it signed is
+    /// checked under.
+    fn signer_bundle(&self, _user: UserId) -> impl Future<Output = R<Option<Vec<u8>>>> + Send {
+        ready(Ok(None))
+    }
+
+    /// Stores a manifest another server held, already checked, when its counter is above the
+    /// stored one.
+    fn keep_manifest(
+        &self,
+        _manifest: &SignedManifest,
+    ) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
+    }
+
     /// The accounts that may have written an item of `vault`: its members, and those who were (a
     /// space keeps the row of a member who was taken out). A write is checked by who signed it, so
     /// one made before the account left is still good.
@@ -269,8 +332,9 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(Some(true)))
     }
 
-    /// The public part of an account that lives on this server, with its device registrations.
-    /// `None` when there is no such account or it is a copy from another server.
+    /// The public part of an account this server speaks for, with its device registrations: one
+    /// that lives here, or a copy whose personal vault this server became the home of. `None` when
+    /// there is no such account or another server speaks for it.
     fn member_account(
         &self,
         _user: UserId,
@@ -282,6 +346,10 @@ pub trait MemberStore: Send + Sync {
     /// earlier copy. The home of the account's own personal vault may replace a copy that came
     /// in through a space; the home of a space may not (and creates one only while this server
     /// doesn't federate that personal vault at all).
+    ///
+    /// An account that began here is followed only by the home its own vault was handed to, and
+    /// that home can sign nobody in here: it only takes devices away from an admin's account, adds
+    /// no password record, and changes neither the role nor the email of any.
     fn apply_member_account(
         &self,
         _vault: Owner,
@@ -291,7 +359,8 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(MemberApply::Unchanged))
     }
 
-    /// Whether `user` is a copy from another server.
+    /// Whether `user` came here as a copy from another server, whoever speaks for it now: it
+    /// signs in with its device keys.
     fn is_replica_account(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
     }

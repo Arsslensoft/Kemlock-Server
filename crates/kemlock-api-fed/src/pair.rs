@@ -82,16 +82,14 @@ impl Limits {
             self.by_source
                 .retain(|_, w| now < w.started.saturating_add(60));
         }
-        let everybody = self.all.allow(now, MAX_PER_MINUTE_ALL);
-        let own = if self.by_source.len() < MAX_SOURCES || self.by_source.contains_key(&source) {
-            self.by_source
+        // The source first: what is refused for its source must not use up everybody's count.
+        let own = (self.by_source.len() < MAX_SOURCES || self.by_source.contains_key(&source))
+            && self
+                .by_source
                 .entry(source)
                 .or_default()
-                .allow(now, MAX_PER_MINUTE)
-        } else {
-            false
-        };
-        everybody && own
+                .allow(now, MAX_PER_MINUTE);
+        own && self.all.allow(now, MAX_PER_MINUTE_ALL)
     }
 }
 
@@ -243,6 +241,16 @@ mod tests {
         assert!(limits.allow(ip("198.51.100.4"), 101));
         // A minute later the noisy host may try again.
         assert!(limits.allow(noisy, 161));
+    }
+
+    #[test]
+    fn a_host_over_its_limit_uses_none_of_everybodys() {
+        let mut limits = Limits::default();
+        let noisy = ip("203.0.113.9");
+        for _ in 0..MAX_PER_MINUTE_ALL * 2 {
+            limits.allow(noisy, 100);
+        }
+        assert!(limits.allow(ip("198.51.100.4"), 101));
     }
 
     #[test]

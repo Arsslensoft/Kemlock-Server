@@ -101,6 +101,49 @@ async fn update_row(
     Ok(())
 }
 
+/// Writes an account's row over the one held, on the caller's connection, which must be one
+/// transaction: the bundle replaced and the new one are kept with it.
+pub(super) async fn update_in<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    user: &User,
+) -> Result<(), StoreError> {
+    // The bundle this replaces is kept first, so a key replacement never loses the version
+    // before it: whatever path makes the replacement, it comes through here.
+    if let Some(old) = users::Entity::find_by_id(user.id.0)
+        .one(conn)
+        .await
+        .store()?
+    {
+        account_bundles::record(
+            conn,
+            old.id,
+            old.key_version,
+            &old.public_bundle,
+            &old.bundle_signature,
+            old.updated_at,
+        )
+        .await?;
+    }
+    let row = users::ActiveModel {
+        id: NotSet,
+        secret_key_version: NotSet,
+        opaque_epoch: NotSet,
+        allow_web_vault: NotSet,
+        auth_protocol_version: NotSet,
+        ..users::active(user)
+    };
+    let result = users::Entity::update_many()
+        .set(row)
+        .filter(users::Column::Id.eq(user.id.0))
+        .exec(conn)
+        .await
+        .store()?;
+    if result.rows_affected == 0 {
+        return Err(StoreError::NotFound);
+    }
+    keep_bundle(conn, user).await
+}
+
 impl UserRepo for SqlStore {
     async fn by_id(&self, id: UserId) -> Result<Option<User>, StoreError> {
         users::Entity::find_by_id(id.0)
@@ -190,41 +233,7 @@ impl UserRepo for SqlStore {
 
     async fn update(&self, user: &User) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        // The bundle this replaces is kept first, so a key replacement never loses the version
-        // before it: whatever path makes the replacement, it comes through here.
-        if let Some(old) = users::Entity::find_by_id(user.id.0)
-            .one(&txn)
-            .await
-            .store()?
-        {
-            account_bundles::record(
-                &txn,
-                old.id,
-                old.key_version,
-                &old.public_bundle,
-                &old.bundle_signature,
-                old.updated_at,
-            )
-            .await?;
-        }
-        let row = users::ActiveModel {
-            id: NotSet,
-            secret_key_version: NotSet,
-            opaque_epoch: NotSet,
-            allow_web_vault: NotSet,
-            auth_protocol_version: NotSet,
-            ..users::active(user)
-        };
-        let result = users::Entity::update_many()
-            .set(row)
-            .filter(users::Column::Id.eq(user.id.0))
-            .exec(&txn)
-            .await
-            .store()?;
-        if result.rows_affected == 0 {
-            return Err(StoreError::NotFound);
-        }
-        keep_bundle(&txn, user).await?;
+        update_in(&txn, user).await?;
         txn.commit().await.store()
     }
 

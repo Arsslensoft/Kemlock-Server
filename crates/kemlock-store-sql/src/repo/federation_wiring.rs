@@ -3,13 +3,15 @@
 //! record), attachments as federation moves them, the erasures a home owes its replicas and a
 //! replica's deletion of its copy, and the lease a replication job runs under.
 
+use super::federation::{lock_meta, replace_peer_in, write_vault};
 use super::privacy::erase_replica_vault;
+use super::users::{insert_account, update_in};
 use crate::convert::corrupt;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments::{self, READY};
 use crate::tables::events;
-use crate::tables::federation::{item_siblings, peers};
+use crate::tables::federation::{item_siblings, peers, vault_federation};
 use crate::tables::federation_keys::peer_trusted_addresses;
 use crate::tables::federation_wiring::{
     federation_erasures, peer_acknowledgements, peer_blob_cursors, replicated_accounts,
@@ -17,8 +19,10 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{owner_from, owner_parts};
 use crate::tables::settings;
+use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{
     Attachment, AttachmentId, BlobId, Device, DeviceId, Email, ItemId, Owner, Role, ServerId, User,
@@ -30,11 +34,14 @@ use kemlock_federation::extra::{
 };
 use kemlock_federation::home::Policy;
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use kemlock_federation::members::{MemberAccount, MemberDevice};
-use kemlock_federation::ports::VaultRepo;
+use kemlock_federation::members::{self, MemberAccount, MemberDevice};
+use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
+};
 use std::collections::HashSet;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -51,6 +58,203 @@ fn from_secs(secs: i64, what: &str) -> Result<OffsetDateTime, StoreError> {
     OffsetDateTime::from_unix_timestamp(secs).map_err(|_| corrupt(what))
 }
 
+impl SqlStore {
+    /// The server that speaks for the account `user`, when it is a copy kept here: the home of
+    /// its federated personal vault (a promotion moves it, to this server too), and where there is
+    /// none the server the copy came from. `None` for an account that began here.
+    pub(super) async fn copy_home(&self, user: UserId) -> Result<Option<ServerId>, StoreError> {
+        let Some(copy) = replicated_accounts::Entity::find_by_id(user.0)
+            .one(self.writer())
+            .await
+            .store()?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            match VaultRepo::get_vault(self, Owner::User(user)).await? {
+                Some(vault) if vault.policy == Policy::Federated => vault.home,
+                _ => ServerId(copy.home),
+            },
+        ))
+    }
+
+    /// Whether `user` is a copy another server speaks for. A copy this server became the home of
+    /// is one of its own accounts.
+    pub(super) async fn is_foreign_copy(&self, user: UserId) -> Result<bool, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        Ok(self.copy_home(user).await?.is_some_and(|home| home != me))
+    }
+
+    /// Whether this server's admin handed the personal vault of `user`, an account that began
+    /// here, to `home`: the vault's row says `home` is its home and this server was one before.
+    async fn handed_over(&self, user: UserId, home: ServerId) -> Result<bool, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        Ok(home != me
+            && VaultRepo::get_vault(self, Owner::User(user))
+                .await?
+                .is_some_and(|vault| {
+                    vault.policy == Policy::Federated
+                        && vault.home == home
+                        && vault.home_history.iter().any(|(_, was)| *was == me)
+                }))
+    }
+
+    /// Takes what the new home of its vault says of an account that began here. The account stays
+    /// this server's: its role, email and second step are its own, and nothing the home sends can
+    /// sign anyone in here. A password record is kept only while the password it was made for is
+    /// unchanged, and none is added. A device the home no longer lists goes, with its sessions. An
+    /// admin's account only ever loses devices, so that no other server can become an admin here.
+    async fn follow_home(
+        &self,
+        current: User,
+        account: &MemberAccount,
+    ) -> Result<MemberApply, StoreError> {
+        let admin = current.is_admin();
+        let mut changed = false;
+        // What this server changed since the home last saw it stays.
+        if !admin && account.updated_at >= current.updated_at.unix_timestamp() {
+            let mut next = current.clone();
+            next.name.clone_from(&account.name);
+            next.kdf.clone_from(&account.kdf);
+            next.wrapped_root_key.clone_from(&account.wrapped_root_key);
+            next.public_bundle.clone_from(&account.public_bundle);
+            next.bundle_signature.clone_from(&account.bundle_signature);
+            next.sealed_private_keys
+                .clone_from(&account.sealed_private_keys);
+            next.key_version = account.key_version;
+            next.updated_at = from_secs(account.updated_at, "a copied account's update time")?;
+            if next.kdf != current.kdf
+                || next.wrapped_root_key != current.wrapped_root_key
+                || next.key_version != current.key_version
+            {
+                next.opaque_record = None;
+            }
+            if next != current {
+                UserRepo::update(self, &next).await?;
+                changed = true;
+            }
+        }
+        let held = DeviceRepo::list(self, account.id).await?;
+        let wanted: HashSet<DeviceId> = account.devices.iter().map(|d| d.id).collect();
+        for device in &held {
+            if !wanted.contains(&device.id) {
+                DeviceRepo::remove(self, device.id).await?;
+                changed = true;
+            }
+        }
+        for registration in account.devices.iter().filter(|_| !admin) {
+            if DeviceRepo::get(self, registration.id).await?.is_some() {
+                continue;
+            }
+            let created_at = from_secs(registration.created_at, "a copied device's creation time")?;
+            DeviceRepo::upsert(
+                self,
+                &Device {
+                    id: registration.id,
+                    user: account.id,
+                    name: registration.name.clone(),
+                    kind: registration.kind,
+                    dpop_jkt: registration.dpop_jkt.clone(),
+                    created_at,
+                    last_seen_at: created_at,
+                },
+            )
+            .await?;
+            changed = true;
+        }
+        Ok(if changed {
+            MemberApply::Applied
+        } else {
+            MemberApply::Unchanged
+        })
+    }
+}
+
+/// Adds `addresses` to the ones this server's admin trusts for `peer`.
+pub(super) async fn trust_addresses_in(
+    db: &impl ConnectionTrait,
+    peer: ServerId,
+    addresses: &[String],
+) -> Result<(), StoreError> {
+    for address in addresses {
+        let address = address.trim();
+        // The column is a key, so it has a length; a longer address is never trusted.
+        if address.is_empty() || address.len() > 512 {
+            continue;
+        }
+        let inserted =
+            peer_trusted_addresses::Entity::insert(peer_trusted_addresses::ActiveModel {
+                peer: Set(peer.0),
+                address: Set(address.to_owned()),
+            })
+            // Already trusted: a failed insert would end a PostgreSQL transaction.
+            .on_conflict(
+                OnConflict::columns([
+                    peer_trusted_addresses::Column::Peer,
+                    peer_trusted_addresses::Column::Address,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec(db)
+            .await;
+        match inserted {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
+    Ok(())
+}
+
+/// Replaces what a peer says of itself.
+pub(super) async fn update_descriptor_in(
+    db: &impl ConnectionTrait,
+    peer: ServerId,
+    operator: &str,
+    addresses: &[String],
+    suites: &[String],
+) -> Result<(), StoreError> {
+    peers::Entity::update_many()
+        .col_expr(
+            peers::Column::Operator,
+            Expr::value(operator.chars().take(128).collect::<String>()),
+        )
+        .col_expr(peers::Column::Addresses, Expr::value(addresses.join("\n")))
+        .col_expr(peers::Column::Suites, Expr::value(suites.join("\n")))
+        .filter(peers::Column::Id.eq(peer.0))
+        .exec(db)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Adds or replaces the offer of a vault.
+async fn write_offer(db: &impl ConnectionTrait, offer: &StoredOffer) -> Result<(), StoreError> {
+    let row = vault_offers::active(offer)?;
+    let (owner_type, owner_id) = owner_parts(offer.vault);
+    let exists = vault_offers::Entity::find_by_id((owner_type, owner_id))
+        .one(db)
+        .await
+        .store()?
+        .is_some();
+    if exists {
+        vault_offers::Entity::update_many()
+            .set(vault_offers::ActiveModel {
+                owner_type: NotSet,
+                owner_id: NotSet,
+                ..row
+            })
+            .filter(vault_offers::Column::OwnerType.eq(owner_type))
+            .filter(vault_offers::Column::OwnerId.eq(owner_id))
+            .exec(db)
+            .await
+            .store()?;
+    } else {
+        vault_offers::Entity::insert(row).exec(db).await.store()?;
+    }
+    Ok(())
+}
+
 impl FedAdminRepo for SqlStore {
     async fn trusted_addresses(&self, peer: ServerId) -> Result<Vec<String>, StoreError> {
         Ok(peer_trusted_addresses::Entity::find()
@@ -64,33 +268,64 @@ impl FedAdminRepo for SqlStore {
             .collect())
     }
 
+    async fn pin_pairing(
+        &self,
+        peer: &Peer,
+        trusted: Option<&str>,
+        acknowledgement: Option<&Acknowledgement>,
+    ) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            replace_peer_in(&txn, peer).await?;
+            // The column is a key, so it has a length; a longer address is never trusted.
+            if let Some(address) = trusted
+                .map(str::trim)
+                .filter(|a| !a.is_empty() && a.len() <= 512)
+            {
+                let held = peer_trusted_addresses::Entity::find()
+                    .filter(peer_trusted_addresses::Column::Peer.eq(peer.id.0))
+                    .filter(peer_trusted_addresses::Column::Address.eq(address))
+                    .one(&txn)
+                    .await
+                    .store()?;
+                if held.is_none() {
+                    peer_trusted_addresses::Entity::insert(peer_trusted_addresses::ActiveModel {
+                        peer: Set(peer.id.0),
+                        address: Set(address.to_owned()),
+                    })
+                    .exec(&txn)
+                    .await
+                    .store()?;
+                }
+            }
+            if let Some(ack) = acknowledgement {
+                peer_acknowledgements::Entity::insert(peer_acknowledgements::active(
+                    peer.id.0, ack,
+                )?)
+                .exec(&txn)
+                .await
+                .store()?;
+            }
+            Ok::<(), StoreError>(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => txn.commit().await.store(),
+            Err(err) => {
+                if let Err(rollback) = txn.rollback().await {
+                    tracing::warn!(%rollback, "rollback after a failed pairing write failed");
+                }
+                Err(err)
+            }
+        }
+    }
+
     async fn trust_addresses(
         &self,
         peer: ServerId,
         addresses: &[String],
     ) -> Result<(), StoreError> {
-        let held = self.trusted_addresses(peer).await?;
-        for address in addresses {
-            let address = address.trim();
-            // The column is a key, so it has a length; a longer address is never trusted.
-            if address.is_empty() || address.len() > 512 || held.iter().any(|h| h == address) {
-                continue;
-            }
-            let inserted =
-                peer_trusted_addresses::Entity::insert(peer_trusted_addresses::ActiveModel {
-                    peer: Set(peer.0),
-                    address: Set(address.to_owned()),
-                })
-                .exec(self.writer())
-                .await;
-            match inserted {
-                Ok(_) => {}
-                // Another write put it there between the read and this one.
-                Err(err) if is_unique_violation(&err) => {}
-                Err(err) => return Err(map_db(err)),
-            }
-        }
-        Ok(())
+        trust_addresses_in(self.writer(), peer, addresses).await
     }
 
     async fn promotion_mode(&self) -> Result<PromotionMode, StoreError> {
@@ -118,18 +353,7 @@ impl FedAdminRepo for SqlStore {
         addresses: &[String],
         suites: &[String],
     ) -> Result<(), StoreError> {
-        peers::Entity::update_many()
-            .col_expr(
-                peers::Column::Operator,
-                Expr::value(operator.chars().take(128).collect::<String>()),
-            )
-            .col_expr(peers::Column::Addresses, Expr::value(addresses.join("\n")))
-            .col_expr(peers::Column::Suites, Expr::value(suites.join("\n")))
-            .filter(peers::Column::Id.eq(peer.0))
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
+        update_descriptor_in(self.writer(), peer, operator, addresses, suites).await
     }
 
     async fn put_acknowledgement(
@@ -167,32 +391,42 @@ impl FedAdminRepo for SqlStore {
     }
 
     async fn put_offer(&self, offer: &StoredOffer) -> Result<(), StoreError> {
-        let row = vault_offers::active(offer)?;
-        let (owner_type, owner_id) = owner_parts(offer.vault);
-        let exists = vault_offers::Entity::find_by_id((owner_type, owner_id))
-            .one(self.writer())
+        write_offer(self.writer(), offer).await
+    }
+
+    async fn accept_stored_offer(
+        &self,
+        read: &StoredOffer,
+        accepted: &StoredOffer,
+        vault: &VaultFederation,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        // The row is held until the commit, so another offer can't slip in behind the check.
+        let held = vault_offers::Entity::find_by_id(owner_parts(read.vault))
+            .lock_exclusive()
+            .one(&txn)
             .await
             .store()?
-            .is_some();
-        if exists {
-            vault_offers::Entity::update_many()
-                .set(vault_offers::ActiveModel {
-                    owner_type: NotSet,
-                    owner_id: NotSet,
-                    ..row
-                })
-                .filter(vault_offers::Column::OwnerType.eq(owner_type))
-                .filter(vault_offers::Column::OwnerId.eq(owner_id))
-                .exec(self.writer())
-                .await
-                .store()?;
-        } else {
-            vault_offers::Entity::insert(row)
-                .exec(self.writer())
-                .await
-                .store()?;
+            .map(vault_offers::Model::into_domain)
+            .transpose()?;
+        if held.as_ref() != Some(read) {
+            return Ok(false);
         }
-        Ok(())
+        let now = vault_federation::Entity::find_by_id(owner_parts(read.vault))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .store()?
+            .map(vault_federation::Model::into_domain)
+            .transpose()?;
+        if now.is_some_and(|now| now.supersedes(vault)) {
+            return Ok(false);
+        }
+        write_vault(&txn, vault).await?;
+        write_offer(&txn, accepted).await?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn offer(&self, vault: Owner) -> Result<Option<StoredOffer>, StoreError> {
@@ -223,7 +457,7 @@ impl FedAdminRepo for SqlStore {
                 if UserRepo::by_id(self, user).await?.is_none() {
                     return Ok(false);
                 }
-                Ok(!MemberStore::is_replica_account(self, user).await?)
+                Ok(!self.is_foreign_copy(user).await?)
             }
             Owner::Space(space) => Ok(SpaceRepo::load(self, space).await?.is_some()),
         }
@@ -280,6 +514,52 @@ impl FedAdminRepo for SqlStore {
     }
 }
 
+/// When each past bundle of a copied account began, with when the current one did: a version began
+/// when the one before it ended (the first, when the account was made).
+fn past_bundle_starts(account: &MemberAccount) -> Result<Vec<OffsetDateTime>, StoreError> {
+    let mut began = account.created_at;
+    let mut starts = Vec::with_capacity(account.past_bundles.len() + 1);
+    for past in &account.past_bundles {
+        starts.push(from_secs(began, "a past bundle's start")?);
+        began = past.superseded_at;
+    }
+    if !account.past_bundles.is_empty() {
+        starts.push(from_secs(began, "a bundle's start")?);
+    }
+    Ok(starts)
+}
+
+/// What the account signed under its earlier keys is checked against these, and not after the home
+/// says it replaced them: each is kept as of when it began (`starts`, from
+/// [`past_bundle_starts`]), and the current one too.
+async fn record_past_bundles<C: ConnectionTrait>(
+    conn: &C,
+    account: &MemberAccount,
+    starts: Vec<OffsetDateTime>,
+) -> Result<(), StoreError> {
+    for (past, start) in account.past_bundles.iter().zip(&starts) {
+        crate::tables::account_bundles::record(
+            conn,
+            account.id.0,
+            i64::from(past.key_version),
+            &past.public_bundle,
+            &past.bundle_signature,
+            *start,
+        )
+        .await?;
+    }
+    if let Some(start) = starts.get(account.past_bundles.len()) {
+        crate::tables::account_bundles::set_recorded_at(
+            conn,
+            account.id.0,
+            i64::from(account.key_version),
+            *start,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// The user an account copy describes, given the account it replaces (if any).
 fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, StoreError> {
     Ok(User {
@@ -303,6 +583,21 @@ fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, Sto
 }
 
 impl MemberStore for SqlStore {
+    async fn latest_manifest(&self, vault: Owner) -> Result<Option<SignedManifest>, StoreError> {
+        ManifestRepo::manifest(self, vault).await
+    }
+
+    async fn signer_bundle(&self, user: UserId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(UserRepo::by_id(self, user)
+            .await?
+            .map(|account| account.public_bundle)
+            .filter(|bundle| !bundle.is_empty()))
+    }
+
+    async fn keep_manifest(&self, manifest: &SignedManifest) -> Result<bool, StoreError> {
+        ManifestRepo::put_manifest(self, manifest).await
+    }
+
     async fn member_ids(&self, vault: Owner) -> Result<Vec<UserId>, StoreError> {
         match vault {
             Owner::User(user) => Ok(UserRepo::by_id(self, user)
@@ -423,11 +718,15 @@ impl MemberStore for SqlStore {
         let Some(account) = UserRepo::by_id(self, user).await? else {
             return Ok(None);
         };
-        if MemberStore::is_replica_account(self, user).await? {
+        if self.is_foreign_copy(user).await? {
             return Ok(None);
         }
-        let devices = DeviceRepo::list(self, user)
-            .await?
+        // A copy carries only so many, and a server may allow an account more: the ones used
+        // last go.
+        let mut registered = DeviceRepo::list(self, user).await?;
+        registered.sort_by_key(|d| std::cmp::Reverse((d.last_seen_at, d.id)));
+        registered.truncate(members::MAX_DEVICES);
+        let devices = registered
             .into_iter()
             .map(|d| MemberDevice {
                 id: d.id,
@@ -484,8 +783,25 @@ impl MemberStore for SqlStore {
             .await
             .store()?;
         let replicated = copy.is_some();
-        if existing.is_some() && !replicated {
-            // An account of this server: a copy never replaces it.
+        if let Some(current) = &existing
+            && !replicated
+        {
+            // An account that began here: a copy never replaces it. Only the new home of its own
+            // vault, once this server's admin handed it over, is followed.
+            return match vault {
+                Owner::User(owner)
+                    if owner == account.id && self.handed_over(owner, home).await? =>
+                {
+                    self.follow_home(current.clone(), account).await
+                }
+                _ => Ok(MemberApply::Refused),
+            };
+        }
+        if copy
+            .as_ref()
+            .is_some_and(|c| c.home == ReplicaStore::server_id(self).0)
+        {
+            // This server became the account's home: it is the one that speaks for it.
             return Ok(MemberApply::Refused);
         }
         match vault {
@@ -511,50 +827,35 @@ impl MemberStore for SqlStore {
         {
             return Ok(MemberApply::Refused);
         }
+        // Every time is read before anything is written: a record that can't be stored whole is
+        // refused whole.
+        let past = past_bundle_starts(account)?;
+        for registration in &account.devices {
+            from_secs(registration.created_at, "a copied device's creation time")?;
+        }
         let mut changed = false;
+        // The account and the marker that says it is a copy are written together: an account left
+        // without its marker would be taken for one of this server's own, and never updated again.
+        let txn = self.writer().begin().await.store()?;
         match &existing {
             None => {
-                UserRepo::insert(self, &user).await?;
+                insert_account(&txn, &user).await?;
                 changed = true;
             }
             Some(current) if *current != user => {
-                UserRepo::update(self, &user).await?;
+                update_in(&txn, &user).await?;
                 changed = true;
             }
             Some(_) => {}
         }
-        // What the account signed under its earlier keys is checked against these, and not after the
-        // home says it replaced them: a version began when the one before it ended, so each is kept
-        // as of then (the first, when the account was made), and the current one too.
-        let mut began = account.created_at;
-        for past in &account.past_bundles {
-            crate::tables::account_bundles::record(
-                self.writer(),
-                account.id.0,
-                i64::from(past.key_version),
-                &past.public_bundle,
-                &past.bundle_signature,
-                from_secs(began, "a past bundle's start")?,
-            )
-            .await?;
-            began = past.superseded_at;
-        }
-        if !account.past_bundles.is_empty() {
-            crate::tables::account_bundles::set_recorded_at(
-                self.writer(),
-                account.id.0,
-                i64::from(account.key_version),
-                from_secs(began, "a bundle's start")?,
-            )
-            .await?;
-        }
+        record_past_bundles(&txn, account, past).await?;
         if !replicated {
             replicated_accounts::Entity::insert(replicated_accounts::ActiveModel {
                 user_id: Set(account.id.0),
                 home: Set(home.0),
                 synced_at: Set(now_secs()),
             })
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         } else {
@@ -565,10 +866,11 @@ impl MemberStore for SqlStore {
                     Expr::value(now_secs()),
                 )
                 .filter(replicated_accounts::Column::UserId.eq(account.id.0))
-                .exec(self.writer())
+                .exec(&txn)
                 .await
                 .store()?;
         }
+        txn.commit().await.store()?;
 
         // The registrations: the home's list is the list.
         let current = DeviceRepo::list(self, account.id).await?;
@@ -621,12 +923,11 @@ impl MemberStore for SqlStore {
     }
 
     async fn account_standing(&self, user: UserId) -> Result<AccountStanding, StoreError> {
-        let copy = replicated_accounts::Entity::find_by_id(user.0)
-            .one(self.writer())
-            .await
-            .store()?;
-        if let Some(copy) = copy {
-            return Ok(AccountStanding::Copy(ServerId(copy.home)));
+        let me = ReplicaStore::server_id(self);
+        if let Some(home) = self.copy_home(user).await?
+            && home != me
+        {
+            return Ok(AccountStanding::Copy(home));
         }
         Ok(if UserRepo::by_id(self, user).await?.is_some() {
             AccountStanding::Local

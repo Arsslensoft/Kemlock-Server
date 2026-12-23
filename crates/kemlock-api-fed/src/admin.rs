@@ -22,6 +22,7 @@ use axum::routing::{delete, get, post, put};
 use kemlock_app::b64url;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::{Owner, ServerId, UserId};
+use kemlock_federation::consent::OfferTerms;
 use kemlock_federation::extra::{Acknowledgement, StoredOffer};
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::hub::{AwaitingPeer, Confirmation, Side};
@@ -300,6 +301,22 @@ fn parse_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, ApiErro
 
 // ---------------------------------------------------------------------------------------------
 // Bodies and answers.
+
+/// The offer as the admin read it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeenOfferBody {
+    home: String,
+    epoch: u64,
+    replicas: Vec<String>,
+}
+
+/// The addresses the admin read.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ApproveAddressesBody {
+    addresses: Vec<String>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1540,11 +1557,13 @@ where
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST …/peers/{id}/address-change`: follow the server to its new addresses.
+/// `POST …/peers/{id}/address-change`: follow the server to its new addresses, the ones the admin
+/// was shown.
 async fn approve_address_change<S, C>(
     State(state): State<AdminState<S, C>>,
     Admin(actor): Admin,
     Path(id): Path<String>,
+    body: Bytes,
 ) -> Result<StatusCode, ApiError>
 where
     S: FedStore + Leases + 'static,
@@ -1552,11 +1571,15 @@ where
 {
     let peer = parse_server(&id)?;
     require_step_up(&actor)?;
+    let seen: ApproveAddressesBody = parse_body(&body)?;
     state
         .gate
         .audit(&actor, "federation.admin.address_approve", peer_target(&id))
         .await;
-    state.federation.approve_address_change(peer).await?;
+    state
+        .federation
+        .approve_address_change(peer, &seen.addresses)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1632,19 +1655,31 @@ async fn accept_offer<S, C>(
     Admin(actor): Admin,
     Path(owner): Path<String>,
     Query(accept): Query<AcceptOffer>,
+    body: Bytes,
 ) -> Result<Json<VaultDto>, ApiError>
 where
     S: FedStore + Leases + 'static,
     C: Connector + 'static,
 {
     require_step_up(&actor)?;
+    // What the admin was shown: an offer that says something else by now isn't accepted.
+    let seen: SeenOfferBody = parse_body(&body)?;
+    let terms = OfferTerms {
+        home: parse_server(&seen.home)?,
+        epoch: seen.epoch,
+        replicas: seen
+            .replicas
+            .iter()
+            .map(|r| parse_server(r))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
     state
         .gate
         .audit(&actor, "federation.admin.offer_accept", None)
         .await;
     let settings = state
         .federation
-        .accept_offer_rehoming(parse_owner(&owner)?, accept.rehome)
+        .accept_offer_as_seen(parse_owner(&owner)?, accept.rehome, &terms)
         .await?;
     Ok(Json(settings_dto(&settings, false)))
 }

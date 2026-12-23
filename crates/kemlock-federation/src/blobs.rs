@@ -17,7 +17,7 @@ use crate::message::{MAX_BLOB_ENTRIES, MAX_CHUNK, Request, Response};
 use crate::replicate::{Channel, FedStore, Replica};
 use bytes::Bytes;
 use kemlock_app::federation_view::BoxFut;
-use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUrl};
+use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUrl, range_of};
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, BlobId, Owner, ServerId};
 use std::sync::Arc;
 use std::time::Instant;
@@ -27,6 +27,20 @@ use time::OffsetDateTime;
 pub const ON_DEMAND_THRESHOLD: u64 = 50 * 1024 * 1024;
 /// The largest file a replica fetches into memory in one go.
 pub const MAX_FETCH: u64 = 512 * 1024 * 1024;
+
+/// A file being written piece by piece.
+pub trait BlobSink: Send {
+    fn write(&mut self, chunk: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>>;
+
+    /// Makes the file visible.
+    fn finish(self: Box<Self>) -> BoxFut<'static, std::result::Result<(), BlobError>>;
+
+    /// Throws away what was written.
+    fn abort(self: Box<Self>) -> BoxFut<'static, ()>;
+}
+
+/// What [`BlobFiles::sink`] answers.
+pub type SinkFut<'a> = BoxFut<'a, std::result::Result<Option<Box<dyn BlobSink>>, BlobError>>;
 
 /// How this server's blob storage is read and written by federation.
 pub trait BlobFiles: Send + Sync {
@@ -44,6 +58,12 @@ pub trait BlobFiles: Send + Sync {
     /// Stores a whole file. The blob store checks it is a `KMA1` file.
     fn store(&self, blob: BlobId, data: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>>;
 
+    /// A file of `size` bytes written as its pieces arrive. `None`, the default, when the whole
+    /// of it has to be given to [`store`](Self::store).
+    fn sink(&self, _blob: BlobId, _size: u64) -> SinkFut<'_> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Deletes a file, for a vault its home erased. One that is already gone is not an error. The
     /// default keeps nothing to delete.
     fn delete(&self, _blob: BlobId) -> BoxFut<'_, std::result::Result<(), BlobError>> {
@@ -55,38 +75,27 @@ pub trait BlobFiles: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct StoreFiles<B>(pub B);
 
-async fn read_range(
-    read: BlobRead,
-    offset: u64,
-    len: u32,
-) -> std::result::Result<(u64, Vec<u8>), BlobError> {
-    let size = read.size;
-    // Nothing is there past the end: say so without streaming the whole file to find out.
-    if offset >= size {
-        return Ok((size, Vec::new()));
+struct Upload<U>(U);
+
+impl<U: BlobUpload + 'static> BlobSink for Upload<U> {
+    fn write(&mut self, chunk: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>> {
+        Box::pin(async move { self.0.write(Bytes::from(chunk)).await })
     }
-    let mut body = read.body;
-    let want = len as usize;
-    let mut skipped = 0u64;
-    let mut out: Vec<u8> = Vec::with_capacity(want.min(1 << 20));
-    while out.len() < want {
-        let Some(next) = std::future::poll_fn(|cx| body.as_mut().poll_next(cx)).await else {
-            break;
-        };
-        let chunk = next?;
-        let mut part: &[u8] = &chunk;
-        if skipped < offset {
-            let skip = (offset - skipped).min(part.len() as u64) as usize;
-            skipped += skip as u64;
-            part = &part[skip..];
-        }
-        let take = part.len().min(want - out.len());
-        out.extend_from_slice(&part[..take]);
+
+    fn finish(self: Box<Self>) -> BoxFut<'static, std::result::Result<(), BlobError>> {
+        Box::pin(async move { self.0.finish().await.map(|_| ()) })
     }
-    Ok((size, out))
+
+    fn abort(self: Box<Self>) -> BoxFut<'static, ()> {
+        Box::pin(async move { self.0.abort().await })
+    }
 }
 
-impl<B: BlobStore + 'static> BlobFiles for StoreFiles<B> {
+impl<B> BlobFiles for StoreFiles<B>
+where
+    B: BlobStore + 'static,
+    B::Upload: 'static,
+{
     fn read_chunk(
         &self,
         blob: BlobId,
@@ -94,8 +103,7 @@ impl<B: BlobStore + 'static> BlobFiles for StoreFiles<B> {
         len: u32,
     ) -> BoxFut<'_, std::result::Result<(u64, Vec<u8>), BlobError>> {
         Box::pin(async move {
-            let read = self.0.open(blob).await?;
-            read_range(read, offset, len).await
+            self.0.open_range(blob, offset, len).await
         })
     }
 
@@ -117,6 +125,13 @@ impl<B: BlobStore + 'static> BlobFiles for StoreFiles<B> {
                 return Err(e);
             }
             upload.finish().await.map(|_| ())
+        })
+    }
+
+    fn sink(&self, blob: BlobId, size: u64) -> SinkFut<'_> {
+        Box::pin(async move {
+            let upload = self.0.begin(blob, size).await?;
+            Ok(Some(Box::new(Upload(upload)) as Box<dyn BlobSink>))
         })
     }
 
@@ -291,7 +306,7 @@ impl<S: FedStore> Replica<S> {
                 "an offset past any file this server serves",
             ));
         }
-        let cost = offset.saturating_add(u64::from(len.min(MAX_CHUNK)));
+        let cost = u64::from(len.min(MAX_CHUNK));
         if !self
             .work
             .allow_blob_read(&self.work_limits, peer, cost, now)
@@ -386,12 +401,44 @@ impl<S: FedStore> Replica<S> {
         if size == 0 || size > MAX_FETCH {
             return Err(FedError::Refused("the file is too large to fetch"));
         }
-        let mut data: Vec<u8> = Vec::with_capacity(size.min(64 * 1024 * 1024) as usize);
-        while (data.len() as u64) < size {
+        // Written as it arrives where the storage can, so a large file isn't held in memory.
+        let mut sink = files.sink(blob, size).await.map_err(|e| blob_error(&e))?;
+        let mut data: Vec<u8> = Vec::new();
+        let received = self
+            .receive_file(channel, vault, blob, size, until, &mut sink, &mut data)
+            .await;
+        match (received, sink) {
+            (Ok(true), Some(sink)) => sink.finish().await.map_err(|e| blob_error(&e))?,
+            (Ok(true), None) => files.store(blob, data).await.map_err(|e| blob_error(&e))?,
+            (unfinished, sink) => {
+                if let Some(sink) = sink {
+                    sink.abort().await;
+                }
+                return unfinished;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Asks for the chunks of a file in order, into `sink` or else `data`. False when `until`
+    /// passed first.
+    #[allow(clippy::too_many_arguments)]
+    async fn receive_file<C: Channel>(
+        &self,
+        channel: &mut C,
+        vault: Owner,
+        blob: BlobId,
+        size: u64,
+        until: Option<Instant>,
+        sink: &mut Option<Box<dyn BlobSink>>,
+        data: &mut Vec<u8>,
+    ) -> Result<bool> {
+        let mut received = 0u64;
+        while received < size {
             if until.is_some_and(|until| Instant::now() >= until) {
                 return Ok(false);
             }
-            let offset = data.len() as u64;
+            let offset = received;
             let len = (size - offset).min(u64::from(MAX_CHUNK)) as u32;
             let response = channel
                 .call(&Request::Blob {
@@ -412,13 +459,16 @@ impl<S: FedStore> Replica<S> {
                     if chunk.is_empty() || chunk.len() > len as usize {
                         return Err(FedError::Malformed("a chunk has the wrong length"));
                     }
-                    data.extend_from_slice(&chunk);
+                    received += chunk.len() as u64;
+                    match sink {
+                        Some(sink) => sink.write(chunk).await.map_err(|e| blob_error(&e))?,
+                        None => data.extend_from_slice(&chunk),
+                    }
                 }
                 Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
                 _ => return Err(FedError::Malformed("an unexpected response to a chunk")),
             }
         }
-        files.store(blob, data).await.map_err(|e| blob_error(&e))?;
         Ok(true)
     }
 
@@ -595,7 +645,7 @@ mod tests {
     #[tokio::test]
     async fn a_range_is_cut_across_chunk_boundaries() {
         let read = read_of(vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7], vec![8, 9]]);
-        let (size, data) = read_range(read, 3, 5).await.expect("a range");
+        let (size, data) = range_of(read, 3, 5).await.expect("a range");
         assert_eq!(size, 10);
         assert_eq!(data, vec![3, 4, 5, 6, 7]);
     }
@@ -641,9 +691,10 @@ mod tests {
         let me = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()))
             .with_blob_files(Arc::new(OneFile))
             .with_work_limits(WorkLimits {
-                // Room for the chunks at offsets 0 and 2 MiB (they cost 2 MiB and 4 MiB) and no more.
-                blob_bytes_per_window: 6 * 1024 * 1024,
+                // Room for two chunks of 2 MiB and no more.
+                blob_bytes_per_window: 4 * 1024 * 1024,
                 scans_per_window: 30,
+                ..WorkLimits::default()
             });
         me.pin_peer(&ia.descriptor, NOW).await.expect("pin");
         let vault = Owner::User(UserId::random());
@@ -668,8 +719,8 @@ mod tests {
         let chunk = |offset: u64| me.serve_blob_chunk(peer, vault, blob, offset, MAX_CHUNK, NOW);
         assert!(chunk(0).await.is_ok());
         assert!(chunk(2 * 1024 * 1024).await.is_ok());
-        // The window is used up: the next read, from far into the file, is refused, and so is an
-        // offset no file reaches, however much is left.
+        // The window is used up: the next read is refused, and so is an offset no file reaches,
+        // however much is left.
         assert!(matches!(
             chunk(2 * 1024 * 1024).await,
             Err(FedError::Refused(_))
@@ -680,10 +731,10 @@ mod tests {
     #[tokio::test]
     async fn a_range_past_the_end_is_short_or_empty() {
         let read = read_of(vec![vec![1, 2, 3]]);
-        let (_, data) = read_range(read, 2, 10).await.expect("a range");
+        let (_, data) = range_of(read, 2, 10).await.expect("a range");
         assert_eq!(data, vec![3]);
         let read = read_of(vec![vec![1, 2, 3]]);
-        let (_, data) = read_range(read, 9, 10).await.expect("a range");
+        let (_, data) = range_of(read, 9, 10).await.expect("a range");
         assert!(data.is_empty());
     }
     /// A channel that answers each request with the next canned response.
@@ -693,6 +744,85 @@ mod tests {
         async fn call(&mut self, _request: &Request) -> Result<Response> {
             Ok(self.0.remove(0))
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_is_written_as_it_arrives_and_dropped_if_it_stops() {
+        use crate::memory::MemoryStore;
+        use crate::suite::Suite;
+        use crate::testing::identity;
+        use kemlock_domain::UserId;
+        use std::sync::Mutex;
+
+        /// The chunks a sink took, then how it ended.
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<String>>>);
+        struct Sink(Log);
+        impl BlobSink for Sink {
+            fn write(&mut self, chunk: Vec<u8>) -> BoxFut<'_, std::result::Result<(), BlobError>> {
+                self.0.0.lock().expect("log").push(chunk.len().to_string());
+                Box::pin(async { Ok(()) })
+            }
+            fn finish(self: Box<Self>) -> BoxFut<'static, std::result::Result<(), BlobError>> {
+                self.0.0.lock().expect("log").push("finished".to_owned());
+                Box::pin(async { Ok(()) })
+            }
+            fn abort(self: Box<Self>) -> BoxFut<'static, ()> {
+                self.0.0.lock().expect("log").push("aborted".to_owned());
+                Box::pin(async {})
+            }
+        }
+        struct Streaming(Log);
+        impl BlobFiles for Streaming {
+            fn read_chunk(
+                &self,
+                _blob: BlobId,
+                _offset: u64,
+                _len: u32,
+            ) -> BoxFut<'_, std::result::Result<(u64, Vec<u8>), BlobError>> {
+                Box::pin(async { Err(BlobError::NotFound) })
+            }
+            fn has(&self, _blob: BlobId) -> BoxFut<'_, std::result::Result<bool, BlobError>> {
+                Box::pin(async { Ok(false) })
+            }
+            fn store(
+                &self,
+                _blob: BlobId,
+                _data: Vec<u8>,
+            ) -> BoxFut<'_, std::result::Result<(), BlobError>> {
+                Box::pin(async { Err(BlobError::NotFound) })
+            }
+            fn sink(&self, _blob: BlobId, _size: u64) -> SinkFut<'_> {
+                let sink = Sink(self.0.clone());
+                Box::pin(async move { Ok(Some(Box::new(sink) as Box<dyn BlobSink>)) })
+            }
+        }
+
+        const NOW: u64 = 1_800_000_000;
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let log = Log::default();
+        let me = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()))
+            .with_blob_files(Arc::new(Streaming(log.clone())));
+        let vault = Owner::User(UserId::random());
+        let blob = BlobId::random();
+        let chunk = |offset: u64| Response::BlobChunk {
+            vault,
+            blob,
+            size: 5,
+            offset,
+            data: if offset == 0 { vec![0; 3] } else { vec![0; 2] },
+        };
+
+        let mut whole = Canned(vec![chunk(0), chunk(3)]);
+        me.fetch_blob(&mut whole, vault, blob, 5)
+            .await
+            .expect("fetched");
+        let mut cut = Canned(vec![chunk(0), Response::error(1, "gone")]);
+        assert!(me.fetch_blob(&mut cut, vault, blob, 5).await.is_err());
+        assert_eq!(
+            *log.0.lock().expect("log"),
+            ["3", "2", "finished", "3", "aborted"]
+        );
     }
 
     #[tokio::test]

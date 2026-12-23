@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{MADE_AT, draft, memory, put, tombstone, user};
+use common::{MADE_AT, draft, external, memory, put, tombstone, user};
 use kemlock_app::ports::{ServerInfo, UserRepo};
 use kemlock_domain::{ItemId, Owner, ServerId};
 use kemlock_federation::extra::FedAdminRepo;
@@ -132,4 +132,14 @@ async fn descriptor_and_mismatch_records_are_kept_replaced_and_forgotten_with_th
     assert!(PeerRepo::remove_peer(&store, id).await.expect("removed"));
     assert_eq!(store.peer_security(id).await.expect("gone"), None);
     assert_eq!(store.mismatch(id).await.expect("gone"), None);
+}
+
+/// The size sums are written in each database's own SQL.
+#[tokio::test]
+async fn the_vault_list_reads_on_external_databases() {
+    for var in ["KEMLOCK_TEST_POSTGRES_URL", "KEMLOCK_TEST_MYSQL_URL"] {
+        if let Some(store) = external(var).await {
+            store.local_vaults().await.expect("the vaults");
+        }
+    }
 }
