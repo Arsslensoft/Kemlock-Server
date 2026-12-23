@@ -337,7 +337,7 @@ function ChainNotice({
   };
   const ownerName = (id: string) =>
     known(id) || t('space.chain.contact.ownerNumber', { n: owners.findIndex((o) => o.id === id) + 1 });
-  const name = ask?.kind === 'compare' ? known(ask.person) : chosen ? ownerName(chosen.id) : '';
+  const name = ask?.kind === 'compare' ? known(ask.person ?? '') : chosen ? ownerName(chosen.id) : '';
   return (
     <section className="confirm-panel" aria-labelledby="h-first-contact">
       <h2 id="h-first-contact">{t('space.chain.contact.title')}</h2>

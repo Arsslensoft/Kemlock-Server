@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ManifestDto, PutManifestBody } from '@/api/manifests';
 import type { ItemDto } from '@/api/types';
-import { decodeB64, encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
+import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { TOMBSTONE_HASH, type ManifestEntry, ciphertextHash, encodeManifest } from '@/manifest/format';
 import { createManifestKeeper } from '@/manifest/keeper';
 import { memoryRecordStore } from '@/manifest/records';
