@@ -240,6 +240,17 @@ async fn methods_never_depend_on_the_account() {
 }
 
 #[tokio::test]
+async fn an_address_can_t_ask_for_methods_without_end() {
+    let app = App::new(true);
+    let client = app.client();
+    let ask = || client.post("/kem/v1/auth/methods", json!({"email": "sam@example.org"}));
+    for n in 0..120 {
+        assert_eq!(ask().await.status, StatusCode::OK, "{n}");
+    }
+    assert_eq!(ask().await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn methods_list_sso_when_a_provider_is_set_up_for_the_domain() {
     use kemlock_app::ports::Clock;
     use kemlock_app::sso::SsoSettings;

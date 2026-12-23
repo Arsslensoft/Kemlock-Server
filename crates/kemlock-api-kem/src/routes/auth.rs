@@ -117,8 +117,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// exists.
     pub(crate) async fn handle_methods(
         State(api): State<Self>,
+        ClientIp(ip): ClientIp,
         body: Body,
     ) -> Result<Json<MethodsResponse>, Problem> {
+        // Each call reads the database, and needs no sign-in.
+        guard(&api.limits.proof, &ip_key(ip), api.now())?;
         let request: EmailRequest = body.json()?;
         let mut methods = vec!["password".to_owned()];
         let sso = api
