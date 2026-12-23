@@ -598,14 +598,10 @@ pub fn verify_unpacked(dir: &Path) -> Result<Manifest, BackupError> {
     }
     for table in &manifest.tables {
         let path = dir.join("db").join(format!("{}.jsonl", table.name));
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| BackupError::Verify(format!("db/{}.jsonl: {e}", table.name)))?;
         // The first line names the columns; every other line is a row.
-        let rows = text
-            .lines()
-            .filter(|l| !l.is_empty())
-            .count()
-            .saturating_sub(1) as u64;
+        let rows = count_lines(&path)
+            .map_err(|e| BackupError::Verify(format!("db/{}.jsonl: {e}", table.name)))?
+            .saturating_sub(1);
         if rows != table.rows {
             return Err(BackupError::Verify(format!(
                 "{} holds {rows} rows, the manifest says {}",
@@ -614,6 +610,31 @@ pub fn verify_unpacked(dir: &Path) -> Result<Manifest, BackupError> {
         }
     }
     Ok(manifest)
+}
+
+/// The lines of the file that aren't empty, counted without holding the file (a table can be
+/// larger than the memory of a small server).
+fn count_lines(path: &Path) -> std::io::Result<u64> {
+    let mut reader = std::io::BufReader::new(File::open(path)?);
+    let (mut lines, mut in_line) = (0u64, false);
+    loop {
+        let buffer = std::io::BufRead::fill_buf(&mut reader)?;
+        if buffer.is_empty() {
+            return Ok(lines + u64::from(in_line));
+        }
+        for byte in buffer {
+            match byte {
+                b'\n' => {
+                    lines += u64::from(in_line);
+                    in_line = false;
+                }
+                b'\r' => {}
+                _ => in_line = true,
+            }
+        }
+        let read = buffer.len();
+        std::io::BufRead::consume(&mut reader, read);
+    }
 }
 
 #[cfg(test)]
@@ -956,6 +977,16 @@ mod tests {
             matches!(&err, BackupError::Verify(m) if m.contains("missing")),
             "{err}"
         );
+    }
+
+    #[test]
+    fn lines_are_counted_as_the_text_has_them() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("t.jsonl");
+        for (text, lines) in [("", 0), ("a\n", 1), ("a\r\n\nb", 2), ("\n\n", 0)] {
+            std::fs::write(&path, text).expect("written");
+            assert_eq!(count_lines(&path).expect("counted"), lines, "{text:?}");
+        }
     }
 
     #[test]
