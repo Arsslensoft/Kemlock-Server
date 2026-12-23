@@ -518,7 +518,7 @@ describe('two copies of one item', () => {
   });
 
   it('marks the older one where the run stops before reaching it', async () => {
-    const run = setup([], { b: new NetworkError() });
+    const run = setup([], { b: new NetworkError('offline') });
     const result = await sendUnsent(run.env.deps, run.store, [
       unsent('a', 7, 'newer'),
       unsent('b', 2),
