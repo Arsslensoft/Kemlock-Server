@@ -328,11 +328,20 @@ pub(crate) struct FakeNotices {
     emergency: Arc<Mutex<Vec<EmergencyNotice>>>,
     /// Emergency mails don't go out, as with a mail server that is down.
     mail_down: Arc<AtomicBool>,
+    nudged: Arc<Mutex<Vec<UserId>>>,
 }
 
 impl FakeNotices {
     pub(crate) fn set_mail_down(&self, down: bool) {
         self.mail_down.store(down, Ordering::SeqCst);
+    }
+
+    /// The accounts whose devices were told to look.
+    pub(crate) fn nudged(&self) -> Vec<UserId> {
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .clone()
     }
 
     pub(crate) fn new_devices(&self) -> Vec<NewDeviceNotice> {
@@ -360,6 +369,13 @@ impl DeviceNotices for FakeNotices {
 }
 
 impl EmergencyNotices for FakeNotices {
+    fn nudge(&self, grantor: UserId) {
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .push(grantor);
+    }
+
     async fn notify(&self, notice: EmergencyNotice) {
         self.emergency
             .lock()

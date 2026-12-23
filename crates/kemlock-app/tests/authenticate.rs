@@ -217,9 +217,14 @@ async fn an_access_token_dies_with_a_refresh_token_used_twice() {
         .await
         .expect("the rotated token's access token works");
 
-    // A copy of the first refresh token comes back, after the time a retry is given: the family is
-    // revoked and the device's key no longer vouches for it, so the access token the device holds
-    // stops at once as well.
+    // A copy of the first refresh token comes back after the device moved on and the time a retry
+    // is given: the family is revoked and the device's key no longer vouches for it, so the access
+    // token the device holds stops at once as well.
+    world
+        .refresh()
+        .execute(&second.refresh_token, JKT)
+        .await
+        .expect("the successor works");
     world
         .env
         .clock

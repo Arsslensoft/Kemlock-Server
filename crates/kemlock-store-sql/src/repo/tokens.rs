@@ -12,7 +12,8 @@ use crate::tables::{refresh_tokens, revoked_families};
 use kemlock_app::ports::{RefreshToken, StoreError, TokenRepo};
 use kemlock_domain::DeviceId;
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::sea_query::Expr;
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -26,7 +27,8 @@ async fn is_revoked<C: ConnectionTrait>(db: &C, family: Uuid) -> Result<bool, St
 }
 
 impl TokenRepo for SqlStore {
-    /// `NotFound` when the token's family was revoked (or its device is gone).
+    /// `NotFound` when the token's family was revoked (or its device is gone), `Duplicate` when
+    /// the hash is stored.
     async fn insert(&self, token: &RefreshToken) -> Result<(), StoreError> {
         if is_revoked(self.writer(), token.family).await? {
             return Err(StoreError::NotFound);
@@ -46,6 +48,7 @@ impl TokenRepo for SqlStore {
         &self,
         hash: [u8; 32],
         now: OffsetDateTime,
+        salt: [u8; 32],
     ) -> Result<Option<RefreshToken>, StoreError> {
         let writer = self.writer();
         let Some(before) = refresh_tokens::Entity::find_by_id(hash.to_vec())
@@ -58,6 +61,7 @@ impl TokenRepo for SqlStore {
         if is_revoked(writer, before.family).await? {
             let mut token = before.into_domain()?;
             token.used_at.get_or_insert(now);
+            token.successor_salt = None;
             return Ok(Some(token));
         }
         if before.used_at.is_some() {
@@ -73,6 +77,7 @@ impl TokenRepo for SqlStore {
             expires_at: NotSet,
             security_stamp: NotSet,
             used_at: Set(Some(utc(now))),
+            successor_salt: Set(Some(salt.to_vec())),
         };
         let result = refresh_tokens::Entity::update_many()
             .set(mark)
@@ -92,6 +97,70 @@ impl TokenRepo for SqlStore {
             .store()?
             .map(refresh_tokens::Model::into_domain)
             .transpose()
+    }
+
+    async fn find(&self, hash: [u8; 32]) -> Result<Option<RefreshToken>, StoreError> {
+        refresh_tokens::Entity::find_by_id(hash.to_vec())
+            .one(self.writer())
+            .await
+            .store()?
+            .map(refresh_tokens::Model::into_domain)
+            .transpose()
+    }
+
+    async fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        // Returning early drops the transaction, which rolls it back.
+        let txn = self.writer().begin().await.store()?;
+        // Retired only while unused: a use of it that lands first wins.
+        let marked = refresh_tokens::Entity::update_many()
+            .col_expr(refresh_tokens::Column::UsedAt, Expr::value(utc(now)))
+            .filter(refresh_tokens::Column::Hash.eq(retired.hash.to_vec()))
+            .filter(refresh_tokens::Column::UsedAt.is_null())
+            .exec(&txn)
+            .await
+            .store()?;
+        if marked.rows_affected == 0 {
+            let used = refresh_tokens::Entity::find_by_id(retired.hash.to_vec())
+                .one(&txn)
+                .await
+                .store()?
+                .is_some();
+            if used {
+                return Ok(false);
+            }
+            // The renewal that made it hasn't stored it yet: stored retired, it never goes live.
+            match refresh_tokens::Entity::insert(refresh_tokens::active(retired))
+                .exec(&txn)
+                .await
+            {
+                Ok(_) => {}
+                Err(err) if is_unique_violation(&err) => return Ok(false),
+                Err(err) => return Err(map_db(err)),
+            }
+        }
+        let moved = refresh_tokens::Entity::update_many()
+            .col_expr(
+                refresh_tokens::Column::SuccessorSalt,
+                Expr::value(salt.to_vec()),
+            )
+            .col_expr(refresh_tokens::Column::UsedAt, Expr::value(utc(now)))
+            .filter(refresh_tokens::Column::Hash.eq(hash.to_vec()))
+            .filter(refresh_tokens::Column::SuccessorSalt.eq(was.to_vec()))
+            .exec(&txn)
+            .await
+            .store()?;
+        if moved.rows_affected == 0 {
+            return Ok(false);
+        }
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn revoke_family(&self, family: Uuid) -> Result<(), StoreError> {
@@ -197,6 +266,7 @@ mod tests {
             created_at: datetime!(2026-01-02 03:04:05 UTC),
             expires_at: datetime!(2026-02-02 03:04:05 UTC),
             used_at: None,
+            successor_salt: None,
         };
         TokenRepo::revoke_family(&store, family)
             .await
@@ -213,11 +283,12 @@ mod tests {
             .await
             .expect("a raw insert");
         let taken_at = datetime!(2026-01-03 00:00:00 UTC);
-        let taken = TokenRepo::take(&store, successor.hash, taken_at)
+        let taken = TokenRepo::take(&store, successor.hash, taken_at, [1; 32])
             .await
             .expect("take")
             .expect("the row exists");
         assert_eq!(taken.used_at, Some(taken_at));
+        assert_eq!(taken.successor_salt, None, "nothing to answer it with");
         // Revoking again is harmless.
         TokenRepo::revoke_family(&store, family)
             .await

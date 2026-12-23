@@ -1542,6 +1542,35 @@ async fn a_security_key_answer_is_a_proof_that_works_once() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;
     let mut key = enrol_key(&pk, &d1, &s1, "Yubi").await;
+    // A spare, added with the first key as the proof: there is something to remove, and the key
+    // that answers stays.
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let added = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({
+                "name": "Spare",
+                "credential": authenticator().create(&started.json()["options"]),
+                "proof": { "webauthn": key.get(&options) },
+            })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+    let spare = added.json()["keys"][1]["id"].as_u64().expect("the spare");
 
     let asked = pk.proof_options(&d1, &s1).await;
     assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
@@ -1553,11 +1582,19 @@ async fn a_security_key_answer_is_a_proof_that_works_once() {
     let wrong = pk.remove_key_with(&d1, &s1, json!("000000")).await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
 
-    let removed = pk.remove_key_with(&d1, &s1, answer.clone()).await;
+    let removed = pk
+        .call(
+            &d1,
+            "DELETE",
+            &format!("/kem/v1/account/two-factor/webauthn/{spare}"),
+            token,
+            Some(json!({ "proof": answer.clone() })),
+        )
+        .await;
     assert_eq!(removed.status, StatusCode::OK, "{:?}", removed.json());
-    assert_eq!(removed.json()["enabled"], false);
+    assert_eq!(removed.json()["enabled"], true);
 
-    // The same answer again finds no challenge, whatever it is asked to do.
+    // The same answer again finds no challenge, though the key it came from is still there.
     let replay = pk.remove_key_with(&d1, &s1, answer).await;
     assert_eq!(
         replay.status,
@@ -1565,6 +1602,13 @@ async fn a_security_key_answer_is_a_proof_that_works_once() {
         "{:?}",
         replay.json()
     );
+    // And a new answer of that key removes it.
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let last = pk
+        .remove_key_with(&d1, &s1, json!({ "webauthn": key.get(&options) }))
+        .await;
+    assert_eq!(last.status, StatusCode::OK, "{:?}", last.json());
+    assert_eq!(last.json()["enabled"], false);
 }
 
 #[tokio::test]

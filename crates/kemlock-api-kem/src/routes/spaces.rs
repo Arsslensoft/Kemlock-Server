@@ -1317,7 +1317,7 @@ pub(crate) async fn mail_invitations<S, P, K, R>(
             inviter: inviter.clone(),
             space_id: Some(space),
         };
-        tokio::spawn(async move {
+        env.api.background.spawn(async move {
             notices.send(Notice::Invitation(notice)).await;
         });
     }

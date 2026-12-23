@@ -15,6 +15,15 @@ use std::future::Future;
 
 /// Where Recovery Kit records are kept: one per account.
 pub trait RecoveryKitRepo: Send + Sync {
+    /// `LastWayIn` when [`remove_recovery_kit`](Self::remove_recovery_kit) would refuse to take
+    /// away the last thing that opens the vault, so that it is said before a proof is spent.
+    fn check_vault_without_kit(
+        &self,
+        _user: UserId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async { Ok(()) }
+    }
+
     /// The account's kit.
     fn recovery_kit(
         &self,
@@ -134,6 +143,16 @@ where
     }
 
     /// Removes the account's kit. `NotFound` when it has none.
+    /// Whether [`remove`](Self::remove) would go ahead: asked before a one-time proof is spent
+    /// on it.
+    pub async fn check_remove(&self, user: UserId) -> Result<(), AppError> {
+        if self.kits.recovery_kit(user).await?.is_none() {
+            return Err(AppError::NotFound);
+        }
+        self.kits.check_vault_without_kit(user).await?;
+        Ok(())
+    }
+
     pub async fn remove(&self, user: UserId) -> Result<(), AppError> {
         if !self.kits.remove_recovery_kit(user).await? {
             return Err(AppError::NotFound);

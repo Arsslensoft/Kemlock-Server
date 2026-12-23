@@ -1,6 +1,6 @@
 //! `RecoveryKitRepo` on `recovery_kits`.
 
-use super::passkeys::keep_vault_open;
+use super::passkeys::{check_vault_stays_open, keep_vault_open};
 use crate::error::{StoreResult, map_db};
 use crate::owner_lock::{begin_locked, begin_locked_at};
 use crate::store::SqlStore;
@@ -12,6 +12,10 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 impl RecoveryKitRepo for SqlStore {
+    async fn check_vault_without_kit(&self, user: UserId) -> Result<(), StoreError> {
+        check_vault_stays_open(self, user, None, true).await
+    }
+
     async fn recovery_kit(&self, user: UserId) -> Result<Option<RecoveryKit>, StoreError> {
         recovery_kits::Entity::find_by_id(user.0)
             .one(self.writer())

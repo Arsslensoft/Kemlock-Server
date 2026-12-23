@@ -43,6 +43,34 @@ impl RecoveryCodeRepo for SqlStore {
         }
     }
 
+    async fn replace_recovery_code(
+        &self,
+        user: UserId,
+        was: Option<&[u8]>,
+        sealed: &[u8],
+        at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let txn = begin_locked(self, user).await?;
+        let held = two_factor_recovery::Entity::find_by_id(user.0)
+            .one(&txn)
+            .await
+            .store()?
+            .map(|row| row.sealed_code);
+        if held.as_deref() != was {
+            return Ok(false);
+        }
+        two_factor_recovery::Entity::delete_by_id(user.0)
+            .exec(&txn)
+            .await
+            .store()?;
+        two_factor_recovery::Entity::insert(two_factor_recovery::active(user.0, sealed, at))
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
+    }
+
     async fn remove_recovery_code(&self, user: UserId) -> Result<bool, StoreError> {
         let removed = two_factor_recovery::Entity::delete_many()
             .filter(two_factor_recovery::Column::UserId.eq(user.0))
@@ -167,6 +195,25 @@ mod tests {
             "an account that has a code keeps it"
         );
         assert_eq!(store.recovery_code(user).await, Ok(Some(vec![1, 2, 3])));
+
+        // Replaced only while it is the one that was read.
+        assert_eq!(
+            store
+                .replace_recovery_code(user, Some(&[9]), &[6], AT)
+                .await,
+            Ok(false)
+        );
+        assert_eq!(
+            store.replace_recovery_code(user, None, &[6], AT).await,
+            Ok(false)
+        );
+        assert_eq!(
+            store
+                .replace_recovery_code(user, Some(&[1, 2, 3]), &[6], AT)
+                .await,
+            Ok(true)
+        );
+        assert_eq!(store.recovery_code(user).await, Ok(Some(vec![6])));
 
         assert_eq!(store.remove_recovery_code(user).await, Ok(true));
         assert_eq!(
