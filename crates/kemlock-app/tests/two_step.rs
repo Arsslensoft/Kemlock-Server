@@ -371,7 +371,7 @@ async fn an_emailed_code_answers_the_second_step_once() {
             .verify(fx.input(&step, TwoFactorMethod::Email, &code))
             .await
             .map(|_| ()),
-        Err(AppError::Unauthorized)
+        Err(AppError::CodeWrong)
     );
 }
 

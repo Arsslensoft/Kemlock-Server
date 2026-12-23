@@ -1046,6 +1046,7 @@ fn a_refusal_of_the_credentials_or_the_account_is_a_failed_attempt_and_other_err
     assert_eq!(attempt_outcome(&ok), Some(SignInOutcome::Success));
     for refused in [
         AppError::Unauthorized,
+        AppError::CodeWrong,
         AppError::AccountDisabled,
         AppError::SsoRequired {
             space: SpaceId::random(),

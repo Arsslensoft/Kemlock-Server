@@ -1220,7 +1220,7 @@ fn doc_email_send() {}
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
         (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Wrong, used or expired code", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "`code-wrong`: wrong, used or expired code; `unauthorized`: another device key, or the account has no email method", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong codes", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1234,7 +1234,7 @@ fn doc_email() {}
     responses(
         (status = 200, description = "Signed in; every two-step method of the account is off and the code is spent", body = TokenResponse),
         (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Wrong or spent code, or another device key", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "`code-wrong`: wrong or spent code; `unauthorized`: another device key", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]

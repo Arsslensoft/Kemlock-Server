@@ -259,7 +259,7 @@ async fn challenge_for(world: &World) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn a_wrong_second_step_code_is_unauthorized() {
+async fn a_wrong_second_step_code_is_code_wrong() {
     let (world, user) = two_step_world().await;
     let challenge = challenge_for(&world).await;
     let right = totp_code(&world, user);
@@ -277,7 +277,7 @@ async fn a_wrong_second_step_code_is_unauthorized() {
             jkt: "jkt-1".to_owned(),
         })
         .await;
-    assert_eq!(result.map(|_| ()), Err(AppError::Unauthorized));
+    assert_eq!(result.map(|_| ()), Err(AppError::CodeWrong));
     assert!(world.store.devices_of(user).is_empty());
 }
 
@@ -532,7 +532,7 @@ async fn a_totp_code_signs_in_once_and_is_a_replay_after_that() {
     // The same code, a minute-long window it is still valid in, from a second sign-in: refused,
     // so a code seen over a shoulder or in a proxy log is worthless once it was used.
     let replay = second_step_with(&world, challenge_for(&world).await, code).await;
-    assert_eq!(replay.map(|_| ()), Err(AppError::Unauthorized));
+    assert_eq!(replay.map(|_| ()), Err(AppError::CodeWrong));
     assert_eq!(
         world.store.devices_of(user).len(),
         1,
@@ -543,7 +543,7 @@ async fn a_totp_code_signs_in_once_and_is_a_replay_after_that() {
     let now = unix(world.env.now());
     let older = code_at(&world, user, now - 30);
     let behind = second_step_with(&world, challenge_for(&world).await, older).await;
-    assert_eq!(behind.map(|_| ()), Err(AppError::Unauthorized));
+    assert_eq!(behind.map(|_| ()), Err(AppError::CodeWrong));
 
     // The next step's code is new and works, now and when its time has come.
     let newer = code_at(&world, user, now + 30);

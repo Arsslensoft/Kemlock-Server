@@ -446,11 +446,11 @@ where
                 let step = self
                     .totp
                     .verify_step(&opened.value, input.code.trim(), now)
-                    .ok_or(AppError::Unauthorized)?;
+                    .ok_or(AppError::CodeWrong)?;
                 // The same step can be accepted once: a code seen over a shoulder or in a
                 // proxy log is useless for the rest of its window.
                 if !self.two_factor.accept_totp_step(user.id, step).await? {
-                    return Err(AppError::Unauthorized);
+                    return Err(AppError::CodeWrong);
                 }
                 if opened.legacy {
                     // Stored before secrets were bound to accounts: sealed again, bound, while the

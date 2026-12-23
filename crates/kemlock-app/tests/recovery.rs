@@ -261,7 +261,7 @@ async fn the_code_answers_the_kemlock_second_step_and_signs_the_device_in() {
             .recover(&step.challenge, "wrong", JKT)
             .await
             .map(|_| ()),
-        Err(AppError::Unauthorized)
+        Err(AppError::CodeWrong)
     );
     assert_eq!(world.store.two_factor_of(user).len(), 2);
 
@@ -284,7 +284,7 @@ async fn the_code_answers_the_kemlock_second_step_and_signs_the_device_in() {
             .recover(&step.challenge, &code, JKT)
             .await
             .map(|_| ()),
-        Err(AppError::Unauthorized)
+        Err(AppError::CodeWrong)
     );
     // And the account signs in with the password alone now.
     assert!(matches!(

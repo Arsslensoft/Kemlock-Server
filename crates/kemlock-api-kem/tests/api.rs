@@ -972,7 +972,7 @@ async fn an_account_is_given_only_so_many_second_step_challenges_in_a_while() {
 }
 
 #[tokio::test]
-async fn a_second_step_code_works_once_and_a_replay_is_unauthorized() {
+async fn a_second_step_code_works_once_and_a_replay_is_a_wrong_code() {
     let app = App::new(true);
     let client = app.client();
     let secret = two_step_account(&app, &client, "sam@example.org").await;
@@ -991,7 +991,7 @@ async fn a_second_step_code_works_once_and_a_replay_is_unauthorized() {
         "{:?}",
         replay.json()
     );
-    assert_eq!(replay.problem(), "unauthorized");
+    assert_eq!(replay.problem(), "code-wrong");
 }
 
 #[tokio::test]
