@@ -4,6 +4,7 @@
 // held until then; before that, unsigned items are taken as ever.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncResult } from '@/api/client';
+import { ApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { signedItem } from '@/api/signedWrites';
 import { createWriteChecker } from '@/manifest/writes';
@@ -771,5 +772,109 @@ describe('an item under a marked collection key', () => {
     await second.sync(await sealedSpace(A, 3, 'tampered'));
     expect(second.store.items.get(A)?.opened).toBe(false);
     expect(second.store.items.get(A)?.data).toBeNull();
+  });
+});
+
+describe('what a space serves a browser that never saw it', () => {
+  const SPACE_ID = '33333333-3333-4333-8333-333333333333';
+  const SPACE_OWNER = `space:${SPACE_ID}`;
+  const COLLECTION = '44444444-4444-4444-8444-444444444444';
+
+  async function inSpace(id: string, revision: number, name = `${id}-${revision}`): Promise<ItemDto> {
+    const s = await crypto.sealSpaceItem!({
+      spaceId: SPACE_ID,
+      collectionId: COLLECTION,
+      id,
+      kind: 'login',
+      revision,
+      json: JSON.stringify({ id, name }),
+    });
+    return {
+      id,
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      kind: 'login',
+      format: 'kem1',
+      revision,
+      keyVersion: s.keyVersion,
+      ciphertext: encodeB64(s.ciphertext),
+      itemKey: encodeB64(s.itemKey),
+      deleted: false,
+    };
+  }
+  const hashOf = (dto: ItemDto) => ciphertextHash(decodeB64(dto.ciphertext ?? ''));
+
+  function space(verdict: 'signed' | 'unsigned') {
+    const floors = memoryFloorStore();
+    const run = setup(floors);
+    run.deps.writes = { beginSync: () => undefined, verdict: async () => verdict };
+    const listed: Array<{ id: string; revision: number; hash: string; deleted: boolean }> = [];
+    run.deps.acceptedManifest = async (owner) => ({ owner, counter: 1, entries: listed });
+    return { ...run, floors, listed };
+  }
+
+  it('takes an unsigned item only as the list names it exactly, a blank entry included', async () => {
+    const run = space('unsigned');
+    const one = await inSpace(A, 2);
+    await run.sync(one);
+    expect(run.store.items.has(A)).toBe(false);
+    expect(run.store.held.get(A)?.verdict).toBe('unsigned');
+    run.listed.push({ id: A, revision: 2, hash: TOMBSTONE_HASH, deleted: false });
+    await run.sync(one);
+    expect(run.store.items.has(A)).toBe(false);
+    run.listed[0] = { id: A, revision: 2, hash: await hashOf(one), deleted: false };
+    await run.sync(one);
+    expect(run.store.items.has(A)).toBe(true);
+    // Where it sits is remembered, and says nothing of who signed it.
+    expect((await run.floors.load(ACCOUNT, SPACE_OWNER))[A]).toEqual({
+      revision: 2,
+      collection: COLLECTION,
+      placeOnly: true,
+    });
+  });
+
+  it('holds a second signed copy at the listed revision', async () => {
+    const run = space('signed');
+    const listed = await inSpace(A, 2, 'listed');
+    run.listed.push({ id: A, revision: 2, hash: await hashOf(listed), deleted: false });
+    await run.sync(await inSpace(A, 2, 'other'));
+    expect(run.store.items.has(A)).toBe(false);
+    expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
+    await run.sync(listed);
+    expect(run.store.items.get(A)?.data?.name).toBe('listed');
+  });
+
+  it('takes nothing while a removed member is back, and all of it afterwards', async () => {
+    const run = space('signed');
+    let back = true;
+    run.deps.spaceHeld = async () => back;
+    await run.sync(await inSpace(A, 1), await sealed(B, 1));
+    expect([...run.store.items.keys()]).toEqual([B]);
+    expect(run.store.waiting.size).toBe(1);
+    expect((await run.floors.load(ACCOUNT, SPACE_OWNER))[A]).toBeUndefined();
+    back = false;
+    await run.sync();
+    expect(run.store.items.has(A)).toBe(true);
+    expect(run.store.waiting.size).toBe(0);
+  });
+});
+
+describe('a server that asks for everything again', () => {
+  it('has what the page held put by before the page lets go of it', async () => {
+    const { store, sync, deps } = setup();
+    await sync(await sealed(A, 2));
+    const seen: Array<[string[], number]> = [];
+    deps.putBy = async (items) => void seen.push([items.map((item) => item.id), store.items.size]);
+    const original = deps.api.sync;
+    let asked = false;
+    deps.api.sync = async (since, limit) => {
+      if (!asked) {
+        asked = true;
+        throw new ApiError(410, { type: 'urn:kemlock:problem:full-sync-required', title: 'gone', status: 410 });
+      }
+      return original(since, limit);
+    };
+    await syncVault(deps, store);
+    expect(seen).toEqual([[[A], 1]]);
   });
 });

@@ -90,6 +90,8 @@ export interface SpaceDeps {
   acceptedList?: (spaceId: string) => Promise<AcceptedList>;
   /** The signed revisions of the space this browser accepted (src/spaces/anchors.ts). */
   floorOf?: (spaceId: string) => Promise<SignedFloor>;
+  /** Whether the vault holds the item aside as an older copy of one deleted for good. */
+  heldOldCopy?: (id: string) => boolean;
   /**
    * The bundle `account` had at `version`, from the server's bundle history, when it is the one
    * this browser pinned while it was current (src/manifest/bundleHistory.ts); null for anything else.
@@ -1249,7 +1251,13 @@ async function vouchedOf(
     const hash = await ciphertextHash(decodeB64(item.ciphertext));
     const is = (entry: ManifestEntry | undefined) =>
       entry !== undefined && !entry.deleted && entry.revision === item.revision && entry.hash === hash;
-    const floored = floor[item.id];
+    // An older copy of an item deleted long ago is nobody's to carry, whatever names it.
+    if (deps.heldOldCopy?.(item.id)) {
+      rest.push(item);
+      continue;
+    }
+    // What only remembers a collection is no floor.
+    const floored = floor[item.id]?.placeOnly ? undefined : floor[item.id];
     const held =
       is(vouched.get(item.id)) ||
       (floored !== undefined &&

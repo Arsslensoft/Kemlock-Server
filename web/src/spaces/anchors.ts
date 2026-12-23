@@ -129,6 +129,11 @@ export type FloorEntry = {
   deleted?: boolean;
   /** A space item's collection, where a later writer must have edit too. */
   collection?: string;
+  /**
+   * Nothing signed was seen of this item: only the collection of the unsigned copy accepted is
+   * remembered. It is no floor for anything else.
+   */
+  placeOnly?: boolean;
 };
 
 /**
@@ -179,7 +184,7 @@ export function parseFloor(text: string): SignedFloor {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new Error('the kept floor is damaged');
     }
-    const { revision, hash, deleted, collection } = raw as Record<string, unknown>;
+    const { revision, hash, deleted, collection, placeOnly } = raw as Record<string, unknown>;
     if (!Number.isSafeInteger(revision) || (revision as number) < 1) {
       throw new Error('the kept floor is damaged');
     }
@@ -197,6 +202,7 @@ export function parseFloor(text: string): SignedFloor {
       ...(hash !== undefined ? { hash: hash as string } : {}),
       ...(deleted !== undefined ? { deleted: deleted as boolean } : {}),
       ...(collection !== undefined ? { collection: collection as string } : {}),
+      ...(placeOnly === true ? { placeOnly: true } : {}),
     };
   }
   return floor;

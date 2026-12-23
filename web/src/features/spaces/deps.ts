@@ -1,6 +1,7 @@
 import { createPlacementApi } from '@/api/placement';
 import { api, session } from '@/app/services';
 import { createSpaceReportsApi } from '@/api/spaceReports';
+import { vaultStore } from '@/features/vault/vault';
 import { createSpacesApi } from '@/api/spaces';
 import { defaultStores } from '@/spaces/anchors';
 import { defaultBoxStore } from '@/spaces/boxstore';
@@ -71,6 +72,7 @@ export const spaceDeps: SpaceDeps = {
   wrote: (items) => manifestHooks.wrote?.(items) ?? Promise.resolve(),
   acceptedList: (spaceId) =>
     manifestHooks.list?.(spaceId) ?? Promise.resolve({ manifest: null, byFormer: false, vouched: [], deleted: {} }),
+  heldOldCopy: (id) => vaultStore.held.get(id)?.oldCopy === true,
   floorOf: async (spaceId) => {
     const account = session.getState().userId;
     return account ? floorStore.load(account, `space:${spaceId}`) : {};
