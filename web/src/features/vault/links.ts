@@ -4,9 +4,9 @@
 // no `links` member at all, so existing items stay byte for byte, and an app that doesn't know the
 // member keeps it as it keeps every key it doesn't read (docs/crypto.md, "Item bodies").
 //
-// One older link is read too: a code the importer made from a login's TOTP names that login in
-// `linkedLoginId`. It counts as a link on both sides (the login shows the code), unlinking clears
-// it, and it is never copied into `links`.
+// Two one-way links are read too: a code the importer made from a login's TOTP names that login in
+// `linkedLoginId`, and the apps name a login's code in the login's `accountId`. Each counts as a link
+// on both sides, unlinking clears it, and it is never copied into the `links` of the item naming it.
 //
 // This is the one place the member is read and written: the item forms, the item page and the
 // batch writes all use it. No React in here: the pure steps are tested with plain items.
@@ -39,11 +39,16 @@ export function legacyLink(data: ItemData | null | undefined): string | undefine
   return typeof id === 'string' && UUID.test(id) ? id.toLowerCase() : undefined;
 }
 
-/** Every id the body links to: its `links`, and the login in `linkedLoginId`. Sorted, each once. */
+/** The code a login names in `accountId`, as the apps link the two, when it is an item id. */
+export function accountLink(data: ItemData | null | undefined): string | undefined {
+  const id = data?.['accountId'];
+  return typeof id === 'string' && UUID.test(id) ? id.toLowerCase() : undefined;
+}
+
+/** Every id the body links to: its `links`, `linkedLoginId` and `accountId`. Sorted, each once. */
 export function linksOf(data: ItemData | null | undefined): string[] {
   const ids = new Set(readLinks(data));
-  const legacy = legacyLink(data);
-  if (legacy !== undefined) ids.add(legacy);
+  for (const one of [legacyLink(data), accountLink(data)]) if (one !== undefined) ids.add(one);
   return [...ids].sort();
 }
 
@@ -71,7 +76,7 @@ export function writeLinks(
   return out.length > 0 ? out : undefined;
 }
 
-/** Whether `item` names `other`, in its links or as the login of a code. */
+/** Whether `item` names `other`, in its links, as the login of a code or as a login's code. */
 export function isLinked(item: VaultItem, other: VaultItem): boolean {
   return linksOf(item.data).includes(other.id.toLowerCase());
 }
@@ -94,11 +99,12 @@ function naming(item: VaultItem, other: VaultItem): SaveInput {
   };
 }
 
-/** The save that makes `item` stop naming `other`: out of its links, and out of `linkedLoginId` too. */
+/** The save that makes `item` stop naming `other`: out of its links, `linkedLoginId` and `accountId`. */
 function dropping(item: VaultItem, other: VaultItem): SaveInput {
   const self = other.id.toLowerCase();
   const fields: ItemData = { links: writeLinks(item.data, readLinks(item.data).filter((id) => id !== self)) };
   if (legacyLink(item.data) === self) fields['linkedLoginId'] = undefined;
+  if (accountLink(item.data) === self) fields['accountId'] = undefined;
   return { existing: item, kind: item.kind, owner: item.owner, fields };
 }
 
@@ -218,29 +224,29 @@ export function formLinkCandidates(
 }
 
 /**
- * The ids an item links to as a form shows them: its `links` and the login of a code the importer
- * made (`linkedLoginId`), so that link can be seen and removed too.
+ * The ids an item links to as a form shows them: its `links`, the login of a code the importer made
+ * (`linkedLoginId`) and a login's code (`accountId`), so those links can be seen and removed too.
  */
 export function formLinks(data: ItemData | null | undefined): string[] {
   return linksOf(data);
 }
 
 /**
- * The ids of the items that name `selfId` as the login of a code (`linkedLoginId`). The login's
- * own body doesn't say so, so its form is given these to show the codes linked to it.
+ * The ids of the items that name `selfId` one way, as the login of a code (`linkedLoginId`) or as a
+ * login's code (`accountId`). Its own body doesn't say so, so its form is given these to show them.
  */
 export function incomingLinks(selfId: string, all: readonly VaultItem[]): string[] {
   const self = selfId.toLowerCase();
   return all
-    .filter((other) => other.id.toLowerCase() !== self && legacyLink(other.data) === self)
+    .filter((other) => other.id.toLowerCase() !== self && (legacyLink(other.data) === self || accountLink(other.data) === self))
     .map((other) => other.id.toLowerCase())
     .sort();
 }
 
 /**
  * The fields a form writes for the links it holds: `links` (any entry it can't read kept), and
- * `linkedLoginId` dropped when the person unlinked that login. The login of a code stays in
- * `linkedLoginId` and is not copied into `links`, unless `links` held it already.
+ * `linkedLoginId` or `accountId` dropped when the person unlinked what it names. That item stays
+ * named there and is not copied into `links`, unless `links` held it already.
  *
  * With no links to write the member is cleared (set to undefined, which saving removes) only when
  * the body held one. A body that held none, a new item or a copy of one with no links included, gets
@@ -249,12 +255,14 @@ export function incomingLinks(selfId: string, all: readonly VaultItem[]): string
 export function linksFields(existing: ItemData | null | undefined, ids: readonly string[]): ItemData {
   const kept = new Set(ids.map((id) => id.toLowerCase()));
   const legacy = legacyLink(existing);
+  const account = accountLink(existing);
   const own = new Set(readLinks(existing));
-  const written = [...kept].filter((id) => id !== legacy || own.has(id));
+  const written = [...kept].filter((id) => (id !== legacy && id !== account) || own.has(id));
   const fields: ItemData = {};
   const links = writeLinks(existing, written);
   if (links !== undefined || existing?.['links'] !== undefined) fields['links'] = links;
   if (legacy !== undefined && !kept.has(legacy)) fields['linkedLoginId'] = undefined;
+  if (account !== undefined && !kept.has(account)) fields['accountId'] = undefined;
   return fields;
 }
 
@@ -265,18 +273,21 @@ export interface LinkWrite {
   links: string[];
   /** It names this item in `linkedLoginId`, which goes too. */
   clearLegacy: boolean;
+  /** It names this item in `accountId`, which goes too; absent when it does not. */
+  clearAccount?: true;
 }
 
-/** The fields to save for a planned write: its `links`, and `linkedLoginId` cleared when it must be. */
+/** The fields to save for a planned write: its `links`, and a one-way link cleared when it must be. */
 export function linkWriteFields(write: LinkWrite): ItemData {
   const fields: ItemData = { links: writeLinks(write.item.data, write.links) };
   if (write.clearLegacy) fields['linkedLoginId'] = undefined;
+  if (write.clearAccount) fields['accountId'] = undefined;
   return fields;
 }
 
 /**
  * The writes that make the links of `selfId` two-way: each id it now links to must name it, and each
- * id it linked to when the form opened and no longer does must not (its `linkedLoginId` included).
+ * id it linked to when the form opened and no longer does must not (its one-way links included).
  * An end that is right already is left out, so a retry only does what is left. An item that isn't
  * in the vault (it was deleted) or can't be read is skipped.
  */
@@ -299,7 +310,12 @@ export function planLinkWrites(
     writes.push(
       wanted
         ? { item, links: [...held, self], clearLegacy: false }
-        : { item, links: held.filter((other) => other !== self), clearLegacy: legacyLink(item.data) === self },
+        : {
+            item,
+            links: held.filter((other) => other !== self),
+            clearLegacy: legacyLink(item.data) === self,
+            ...(accountLink(item.data) === self ? { clearAccount: true as const } : {}),
+          },
     );
   };
   for (const id of now) consider(id, true);
