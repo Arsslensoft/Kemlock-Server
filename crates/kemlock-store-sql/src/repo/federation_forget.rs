@@ -7,6 +7,7 @@
 //! another, after a promotion), an account that lives here and is not a copy, and a copy that is a
 //! member of a space homed elsewhere are never touched.
 
+use super::federation::lock_meta;
 use super::privacy::{delete_owner_data, delete_space};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
@@ -76,19 +77,24 @@ impl SqlStore {
             return Ok(false);
         }
         if let Some(home) = self.other_home(user, peer).await? {
+            let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
+            // The marker moves and the vault goes together, or neither: moved alone, a later run
+            // would not find the copy by the peer it came from. Under the lock item writes take,
+            // so none lands in a vault just emptied.
+            let txn = self.writer().begin().await.store()?;
+            lock_meta(&txn).await?;
             replicated_accounts::Entity::update_many()
                 .col_expr(replicated_accounts::Column::Home, Expr::value(home.0))
                 .filter(replicated_accounts::Column::UserId.eq(user.0))
-                .exec(self.writer())
+                .exec(&txn)
                 .await
                 .store()?;
-            let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
             if personal.is_none_or(|v| v.home != peer) {
+                txn.commit().await.store()?;
                 return Ok(false);
             }
             // The vault `peer` homes goes; the account stays for the other server's sake.
             let (owner_type, owner_id) = owner_parts(Owner::User(user));
-            let txn = self.writer().begin().await.store()?;
             let mut rows = ErasedRows::default();
             delete_owner_data(
                 &txn,

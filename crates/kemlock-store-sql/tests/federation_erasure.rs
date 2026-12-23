@@ -993,3 +993,71 @@ async fn a_peers_manifest_is_measured_against_what_is_held_and_who_may_write_it(
         Ok(false)
     );
 }
+
+#[tokio::test]
+async fn an_account_copy_keeps_its_marker_when_the_vault_it_came_with_cannot_be_erased() {
+    use kemlock_federation::forget::Forgetting;
+
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let (old_home, other) = (ServerId::random(), ServerId::random());
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    assert_eq!(
+        store
+            .apply_member_account(vault, old_home, &copy_of(id, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    store
+        .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+        .await
+        .expect("settings");
+    put(&store, draft(ItemId::random(), vault, None, 1)).await;
+    // The account is also a member of a space another server is the home of.
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    let mut member = Member::invited(space, id, SpaceRole::Owner, CustomPermissions::NONE, id, now);
+    member.state = MemberState::Confirmed;
+    changes.members.push(member);
+    SpaceRepo::create(&store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            other,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    sea_orm::ConnectionTrait::execute_unprepared(
+        &db,
+        "CREATE TRIGGER items_stay BEFORE DELETE ON items \
+         BEGIN SELECT RAISE(ABORT, 'kept'); END",
+    )
+    .await
+    .expect("a trigger");
+    db.close().await.expect("closed");
+
+    assert!(store.forget_peer(old_home).await.is_err());
+    // The marker still names the peer, so a later run finds the copy again.
+    let marked = format!(
+        "replicated_accounts WHERE home = X'{}'",
+        old_home.0.simple()
+    );
+    assert_eq!(rows_in(&url, &marked).await, 1);
+}
