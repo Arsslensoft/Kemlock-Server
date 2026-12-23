@@ -1,6 +1,9 @@
 import type { VaultItem } from './vault';
 
-/** Logins and notes keep `favorite`; the app's entries (codes, cards, identities) keep `pinned`. */
+/**
+ * Items keep `pinned`, and a File item `favorite` (members.ts writes them). Either is read, since
+ * earlier web vaults and imports wrote `favorite` on other kinds too.
+ */
 export function isFavorite(item: VaultItem): boolean {
   return item.data?.favorite === true || item.data?.pinned === true;
 }

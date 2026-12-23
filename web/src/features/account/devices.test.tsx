@@ -10,6 +10,7 @@ import { renderWithIntl } from '@/test/render';
 import { fakeSharingCrypto } from '@/test/fake-space-crypto';
 import { DevicesView, type DevicesViewProps } from './DevicesView';
 import {
+  keptElsewhere,
   type ApprovalRow,
   approveRequest,
   deviceKindLabelId,
@@ -318,6 +319,24 @@ const ROW: ApprovalRow = {
   publicKey: KEY,
 };
 
+describe('keptElsewhere', () => {
+  const server = { id: 'a', name: 'Home', role: 'home' as const, status: 'online' as const, inUse: true };
+  const placement = (servers: number) => ({
+    vaults: [{ id: 'me', name: 'Mine', servers: Array.from({ length: servers }, () => server) }],
+    apps: [],
+  });
+
+  it('takes a list that isn’t there yet, or couldn’t be read, for another server', () => {
+    expect(keptElsewhere(undefined)).toBe(true);
+  });
+
+  it('says no for one server, and yes for two', () => {
+    expect(keptElsewhere(null)).toBe(false);
+    expect(keptElsewhere(placement(1))).toBe(false);
+    expect(keptElsewhere(placement(2))).toBe(true);
+  });
+});
+
 describe('DevicesView', () => {
   it('shows this browser and the title', () => {
     view();
@@ -340,14 +359,22 @@ describe('DevicesView', () => {
     const fingerprint = '12345 67890 11111 22222 33333 44444 55555 66666 77777 88888 99999 00000';
     view({ approvals: [], ownFingerprint: fingerprint });
     expect(screen.getByRole('heading', { name: "Your account's key fingerprint" })).toBeInTheDocument();
-    expect(screen.getByText(fingerprint)).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: "Your account's key fingerprint" });
+    const groups = within(region).getAllByRole('listitem');
+    expect(groups.map((group) => group.querySelector('.fp-digits')?.textContent)).toEqual(fingerprint.split(' '));
+    // Numbered for the eye and for a screen reader: the new device asks for groups by number.
+    expect(groups.map((group) => group.querySelector('.fp-n')?.textContent)).toEqual(
+      Array.from({ length: 12 }, (_, i) => String(i + 1)),
+    );
+    expect(groups[1]).toHaveTextContent('Group 2: 67890');
   });
 
   it("keeps the fingerprint on the page while a request is pending, once and only once", () => {
     const fingerprint = '11111 22222 33333 44444 55555 66666 77777 88888 99999 00000 12345 67890';
     view({ approvals: [ROW], ownFingerprint: fingerprint });
-    expect(screen.getAllByText(fingerprint)).toHaveLength(1);
-    expect(screen.getByText(/compare it with the one at the top of this page/)).toBeInTheDocument();
+    expect(screen.getAllByRole('region', { name: "Your account's key fingerprint" })).toHaveLength(1);
+    expect(screen.getAllByText(fingerprint.split(' ')[0] ?? '')).toHaveLength(1);
+    expect(screen.getByText(/at the top of this page/)).toBeInTheDocument();
   });
 
   it("says so when this browser can not show the fingerprint", () => {
@@ -446,6 +473,32 @@ describe('the header buttons', () => {
     expect(within(dialog).getByText(/1 other device or app is signed out/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Sign out everyone else' }));
     expect(props.onSignOutOthers).toHaveBeenCalled();
+  });
+
+  it('warns about other servers only where the vault is kept on one', async () => {
+    const warning = /kept on another server/;
+    const props = view({ others: [device({ name: 'Pixel 9' })] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Sign out everyone else' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out every other device?' });
+    expect(within(dialog).queryByText(warning)).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    // One server: signing one device out asks nothing.
+    await openMenu(user, 'Pixel 9');
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(props.onSignOut).toHaveBeenCalled();
+  });
+
+  it('asks before signing out one device of a vault kept on another server', async () => {
+    const props = view({ others: [device({ name: 'Pixel 9' })], elsewhere: true });
+    const user = userEvent.setup();
+    await openMenu(user, 'Pixel 9');
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(props.onSignOut).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out Pixel 9?' });
+    expect(within(dialog).getByText(/kept on another server/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    expect(props.onSignOut).toHaveBeenCalledWith(expect.objectContaining({ name: 'Pixel 9' }));
   });
 
   it('keep Sign out everyone else off when this browser is alone', () => {

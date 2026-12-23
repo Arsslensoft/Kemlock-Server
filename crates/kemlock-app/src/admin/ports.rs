@@ -330,6 +330,24 @@ pub trait SettingsRepo: Send + Sync {
         value: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
     fn delete_setting(&self, key: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Stores each value, and removes the key of each `None`: all of them or, when the store
+    /// fails, none. The provided method writes one after the other, which only a store that
+    /// can't fail half way may use.
+    fn write_settings(
+        &self,
+        writes: &[(String, Option<String>)],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            for (key, value) in writes {
+                match value {
+                    Some(value) => self.put_setting(key, value).await?,
+                    None => self.delete_setting(key).await?,
+                }
+            }
+            Ok(())
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

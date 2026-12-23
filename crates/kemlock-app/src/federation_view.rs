@@ -12,7 +12,7 @@
 
 use crate::ports::StoreError;
 use kemlock_domain::sends::SendId;
-use kemlock_domain::{Item, ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{DeviceId, Item, ItemId, Owner, ServerId, UserId};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -176,6 +176,27 @@ pub trait FederationView: Send + Sync {
     /// Whether `user`'s account on this server was copied from its home (a federated vault's
     /// member), so that it has no OPAQUE record here and signs in with its device key.
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>>;
+
+    /// Whether this server became the home of `user`'s account and holds no password record of
+    /// it: it came here as a copy, or began here and was away under another home, and this
+    /// server speaks for it now. Such an account signs in with its device key and may be given
+    /// a password.
+    fn became_home(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// For an account that began here and came back ([`FederationView::became_home`]): whether
+    /// `device` may sign in with the key `jkt`. It registered here with that key, so no other
+    /// server put it on the account, and the account has no single sign-on a device key would go
+    /// past.
+    fn may_sign_in_by_key<'a>(
+        &'a self,
+        _user: UserId,
+        _device: DeviceId,
+        _jkt: &'a str,
+    ) -> BoxFut<'a, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
 
     /// How a server answers this server's probes. Nothing is known of a server that isn't a paired
     /// peer, nor before the first probe.

@@ -61,6 +61,7 @@ impl SecretSeal for TaggedSeal {
 pub(crate) struct MemoryPush {
     pub(crate) registrations: Arc<Mutex<HashMap<DeviceId, PushRegistration>>>,
     pub(crate) installation: Arc<Mutex<Option<PushInstallation>>>,
+    pub(crate) relay: Arc<Mutex<Option<String>>>,
 }
 
 impl MemoryPush {
@@ -83,10 +84,18 @@ impl MemoryPush {
                 user,
                 kind,
                 token: token.to_owned(),
+                keys: None,
                 updated_at: time::macros::datetime!(2026-11-23 12:00 UTC),
             },
         );
         device
+    }
+
+    /// Gives the device the keys of its endpoint.
+    pub(crate) fn set_keys(&self, device: DeviceId, keys: kemlock_app::push::PushKeys) {
+        if let Some(registration) = self.registrations.lock().expect("lock").get_mut(&device) {
+            registration.keys = Some(keys);
+        }
     }
 
     pub(crate) fn tokens(&self) -> Vec<String> {
@@ -141,6 +150,16 @@ impl PushRepo for MemoryPush {
 
     async fn clear_installation(&self) -> Result<(), StoreError> {
         *self.installation.lock().expect("lock") = None;
+        *self.relay.lock().expect("lock") = None;
+        Ok(())
+    }
+
+    async fn installation_relay(&self) -> Result<Option<String>, StoreError> {
+        Ok(self.relay.lock().expect("lock").clone())
+    }
+
+    async fn set_installation_relay(&self, url: &str) -> Result<(), StoreError> {
+        *self.relay.lock().expect("lock") = Some(url.to_owned());
         Ok(())
     }
 }

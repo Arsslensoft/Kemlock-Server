@@ -76,6 +76,8 @@ export interface ApiDeps {
   dpop: (htm: string, htu: string, nonce?: string, accessToken?: string) => Promise<string>;
   fetch?: typeof fetch;
   now?: () => number;
+  /** Waits between the tries of a renewal. */
+  wait?: (ms: number) => Promise<void>;
   /** Called when the refresh token no longer works: the person has to sign in again. */
   onSessionEnded?: () => void;
 }
@@ -92,6 +94,8 @@ export interface Call {
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   headers?: Record<string, string>;
+  /** Gives up after this long, as a network error. Without it the browser decides. */
+  timeoutMs?: number;
   /** A 304 is an answer, not an error (sync). */
   allowNotModified?: boolean;
 }
@@ -115,6 +119,9 @@ export function tokensFromResponse(response: TokenResponse, now: number): Tokens
     refreshExpiresAt: now + response.refreshExpiresIn * 1000,
   };
 }
+
+/** How long to wait before each further try of a renewal that got no answer or a server error. */
+const RENEW_AGAIN_MS = [500, 2_000];
 
 const ONE_SHOT_BODY_KEYS = new Set(['loginState', 'proof', 'code', 'credential']);
 
@@ -146,8 +153,17 @@ async function readProblem(res: Response): Promise<ApiError> {
 export function createApi(deps: ApiDeps) {
   const doFetch = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const now = deps.now ?? (() => Date.now());
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let nonce: string | undefined;
   let refreshing: Promise<Tokens> | undefined;
+  /** Key replacements and password changes at work (`holdSession`): meanwhile a refused renewal ends nothing. */
+  let held = 0;
+
+  function end(): void {
+    if (held > 0) return;
+    deps.tokens.clear();
+    deps.onSessionEnded?.();
+  }
 
   async function once(call: Call): Promise<Response> {
     const htu = `${deps.origin}${call.path}`;
@@ -183,6 +199,7 @@ export function createApi(deps: ApiDeps) {
         cache: 'no-store',
         credentials: 'same-origin',
         referrerPolicy: 'no-referrer',
+        ...(call.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(call.timeoutMs) }),
       });
     } catch (cause) {
       throw new NetworkError(cause);
@@ -191,23 +208,40 @@ export function createApi(deps: ApiDeps) {
     return res;
   }
 
-  async function refresh(): Promise<Tokens> {
-    refreshing ??= (async () => {
-      const current = deps.tokens.get();
-      if (!current || current.refreshExpiresAt <= now()) {
-        if (deps.tokens.get() === current) {
-          deps.tokens.clear();
-          deps.onSessionEnded?.();
-        }
-        throw new ApiError(401, undefined, 'The session has ended');
-      }
+  /**
+   * Asks for new tokens. A lost answer or a server error is tried again with the same token: the
+   * server answers a used token while its successor was never used, and the old one is kept here
+   * until the new one is saved.
+   */
+  async function renewal(current: Tokens): Promise<Response> {
+    for (let attempt = 0; ; attempt += 1) {
       try {
-        const res = await run({
+        return await run({
           method: 'POST',
           path: `${BASE}/auth/token`,
           mode: 'proof',
           body: { grantType: 'refresh_token', refreshToken: current.refresh },
         });
+      } catch (error) {
+        const pause = RENEW_AGAIN_MS[attempt];
+        const lost = error instanceof NetworkError || (error instanceof ApiError && error.status >= 500);
+        if (!lost || pause === undefined) throw error;
+        await wait(pause);
+        // Signed out or signed in anew meanwhile.
+        if (deps.tokens.get() !== current) throw error;
+      }
+    }
+  }
+
+  async function refresh(): Promise<Tokens> {
+    refreshing ??= (async () => {
+      const current = deps.tokens.get();
+      if (!current || current.refreshExpiresAt <= now()) {
+        if (deps.tokens.get() === current) end();
+        throw new ApiError(401, undefined, 'The session has ended');
+      }
+      try {
+        const res = await renewal(current);
         const tokens = tokensFromResponse((await res.json()) as TokenResponse, now());
         // If another session replaced or cleared the tokens while this refresh was in flight,
         // never clobber the newer session with stale tokens.
@@ -217,10 +251,7 @@ export function createApi(deps: ApiDeps) {
         deps.tokens.set(tokens);
         return tokens;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401 && deps.tokens.get() === current) {
-          deps.tokens.clear();
-          deps.onSessionEnded?.();
-        }
+        if (error instanceof ApiError && error.status === 401 && deps.tokens.get() === current) end();
         throw error;
       }
     })().finally(() => {
@@ -247,11 +278,12 @@ export function createApi(deps: ApiDeps) {
       }
       // Renew only when the server refuses the access token via
       // WWW-Authenticate: DPoP error="invalid_token", and replay the call unless its body
-      // carries a one-shot proof or challenge (loginState, proof, code, credential).
+      // carries a one-shot proof or challenge (loginState, proof, code, credential). A device
+      // signed out from elsewhere is told `session-ended`: the refresh, refused too, ends it here.
       if (
         call.mode === 'auth' &&
         error.status === 401 &&
-        error.slug === 'unauthorized' &&
+        (error.slug === 'unauthorized' || error.slug === 'session-ended') &&
         isInvalidTokenResponse(res) &&
         !refreshed &&
         deps.tokens.get()
@@ -289,6 +321,20 @@ export function createApi(deps: ApiDeps) {
      * own clients on: `request` reads a JSON answer, `send` ignores the body (a 204), `raw` hands
      * back the Response (a file). Every one carries the DPoP proof and the refresh described above.
      */
+    /**
+     * For a step that ends this session's tokens and hands out others (a key replacement, a new password):
+     * until the returned function is called, a refused renewal does not end the session. Calls
+     * still fail meanwhile. A session that really ended is found by the next call after.
+     */
+    holdSession(): () => void {
+      held += 1;
+      let done = false;
+      return () => {
+        if (!done) held -= 1;
+        done = true;
+      };
+    },
+
     request: <T>(call: FeatureCall) => json<T>({ mode: 'auth', ...call }),
     send: (call: FeatureCall) => none({ mode: 'auth', ...call }),
     raw: (call: FeatureCall) => run({ mode: 'auth', ...call }),
@@ -375,6 +421,14 @@ export function createApi(deps: ApiDeps) {
         mode: 'proof',
         body,
       }),
+    /** Mails a code to the address set up for two-step login, during a sign-in. */
+    sendEmailStep: (body: { challenge: string }) =>
+      none({ method: 'POST', path: `${BASE}/auth/two-factor/email/send`, mode: 'proof', body }),
+    emailStep: (body: { challenge: string; code: string }) =>
+      json<TokenResponse>({ method: 'POST', path: `${BASE}/auth/two-factor/email`, mode: 'proof', body }),
+    /** The recovery code as the second step: it turns every two-step method off. */
+    recoveryStep: (body: { challenge: string; code: string }) =>
+      json<TokenResponse>({ method: 'POST', path: `${BASE}/auth/two-factor/recovery`, mode: 'proof', body }),
     refresh,
 
     totpEnrol: () =>

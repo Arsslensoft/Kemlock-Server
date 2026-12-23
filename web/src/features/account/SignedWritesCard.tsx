@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type StepProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { type Passwordless, passwordlessReady } from './passwordless';
+import { PasswordlessProof } from './PasswordlessProof';
 import { ProofAgain, ProofHint } from './proofMail';
 
 export interface SignedWritesProps {
@@ -13,6 +16,8 @@ export interface SignedWritesProps {
   secondStep: boolean;
   /** Whether the account uses a 2SKD Secret Key beside its master password. */
   usesSecretKey?: boolean;
+  /** Set for an account with no master password: how it proves itself instead. */
+  passwordless?: Passwordless | undefined;
   /** Answers the second step's proof with a security key or passkey; undefined when the account has none. */
   keyProof?: KeyProof | undefined;
   busy: boolean;
@@ -21,7 +26,7 @@ export interface SignedWritesProps {
     turnOn: () => Promise<boolean>;
     /** Mails the one-time code that proves the owner. */
     askProof: () => Promise<boolean>;
-    /** Turns it off with the password; true when it is done. `proof` only with a second step. */
+    /** Turns it off with the password; true when it is done. `proof` only with a second step or a key. */
     turnOff: (password: string, proof?: StepProof, secretKey?: string) => Promise<boolean>;
   };
 }
@@ -29,12 +34,14 @@ export interface SignedWritesProps {
 /**
  * Signed writes only: once it is on, the server and every server that holds the vault refuse an
  * item that is not signed by this account (docs/crypto.md, "The signed-only flag"). Turning it on
- * is one press; turning it off asks the password again, since it lets unsigned writes back in.
+ * asks once, saying what turning it off takes; turning it off proves the owner again, since it lets
+ * unsigned writes back in.
  */
 export function SignedWritesCard({
   required,
   secondStep,
   usesSecretKey = false,
+  passwordless,
   busy,
   keyProof,
   actions,
@@ -44,10 +51,11 @@ export function SignedWritesCard({
   const [password, setPassword] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [proof, setProof] = useState<StepProof>('');
-  const ready =
-    password !== '' &&
-    (!usesSecretKey || secretKey.trim() !== '') &&
-    (!secondStep || !proofBlank(proof));
+  const [turningOn, setTurningOn] = useState(false);
+  const mails = secondStep && !passwordless;
+  const ready = passwordless
+    ? passwordlessReady(passwordless, proof)
+    : password !== '' && (!usesSecretKey || secretKey.trim() !== '') && (!secondStep || !proofBlank(proof));
 
   return (
     <section className="card" aria-labelledby="h-signed">
@@ -60,7 +68,7 @@ export function SignedWritesCard({
           <span className={required ? 'tag ok' : 'tag off'}>{required ? t('security.on') : t('security.off')}</span>
         )}
         {required === false ? (
-          <Button size="small" isDisabled={busy} onPress={() => void actions.turnOn()}>
+          <Button size="small" isDisabled={busy} onPress={() => setTurningOn(true)}>
             {t('security.signed.turnOn')}
           </Button>
         ) : null}
@@ -73,7 +81,7 @@ export function SignedWritesCard({
               setSecretKey('');
               setProof('');
               setOpen(true);
-              if (secondStep) void actions.askProof();
+              if (mails) void actions.askProof();
             }}
           >
             {t('security.signed.turnOff')}
@@ -87,9 +95,11 @@ export function SignedWritesCard({
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready) return;
-            const submitted = usesSecretKey
-              ? actions.turnOff(password, secondStep ? proofValue(proof) : undefined, secretKey)
-              : actions.turnOff(password, secondStep ? proofValue(proof) : undefined);
+            const given = passwordless === 'key' || mails ? proofValue(proof) : undefined;
+            const submitted =
+              usesSecretKey && !passwordless
+                ? actions.turnOff(password, given, secretKey)
+                : actions.turnOff(passwordless ? '' : password, given);
             void submitted.then((done) => {
               if (done) {
                 setOpen(false);
@@ -104,8 +114,12 @@ export function SignedWritesCard({
           }}
         >
           <Notice tone="warn">{t('security.signed.warnOff')}</Notice>
-          <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
-          {usesSecretKey ? (
+          {passwordless ? (
+            <PasswordlessProof kind={passwordless} value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
+          ) : (
+            <TextInput label={t('security.delete.password')} type="password" value={password} onChange={setPassword} required />
+          )}
+          {usesSecretKey && !passwordless ? (
             <TextInput
               label={t('password.secretKeyLabel')}
               hint={t('password.secretKeyHint')}
@@ -115,7 +129,7 @@ export function SignedWritesCard({
               required
             />
           ) : null}
-          {secondStep ? (
+          {mails ? (
             <>
               <ProofHint sent="security.kit.proofSent" />
               <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
@@ -125,7 +139,7 @@ export function SignedWritesCard({
             <Button type="submit" isDisabled={busy || !ready}>
               {t('security.signed.confirmOff')}
             </Button>
-            {secondStep ? (
+            {mails ? (
               <ProofAgain busy={busy} onPress={() => void actions.askProof()} />
             ) : null}
             <Button
@@ -142,6 +156,19 @@ export function SignedWritesCard({
           </div>
         </form>
       ) : null}
+      <ConfirmDialog
+        isOpen={turningOn}
+        onOpenChange={setTurningOn}
+        title={t('security.signed.turnOn.title')}
+        confirmLabel={t('security.signed.turnOn')}
+        onConfirm={() => {
+          setTurningOn(false);
+          void actions.turnOn();
+        }}
+      >
+        <p>{t('security.signed.warnOn')}</p>
+        <p>{t(`security.signed.turnOn.undo.${passwordless ?? 'password'}`)}</p>
+      </ConfirmDialog>
     </section>
   );
 }

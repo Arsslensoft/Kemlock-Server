@@ -17,9 +17,11 @@ function memoryStore() {
       calls.load++;
       return pair;
     },
-    async save(p) {
+    async add(p) {
+      if (pair) return false;
       calls.save++;
       pair = p;
+      return true;
     },
     async clear() {
       calls.clear++;
@@ -131,6 +133,15 @@ describe('DPoP proofs', () => {
     expect(calls.save).toBe(1);
     const jwks = await Promise.all(proofs.map(async (p) => (await verify(p)).header.jwk));
     expect(new Set(jwks.map((j) => JSON.stringify(j))).size).toBe(1);
+  });
+
+  it('end with one key when two tabs make their first at once', async () => {
+    const { store, calls } = memoryStore();
+    const [a, b] = await Promise.all(
+      [createDpop({ store }), createDpop({ store })].map((tab) => tab.proof('GET', 'https://v.test/a')),
+    );
+    expect((await verify(a ?? '')).header.jwk).toEqual((await verify(b ?? '')).header.jwk);
+    expect(calls.save).toBe(1);
   });
 
   it('are signed by the stored key after a restart', async () => {

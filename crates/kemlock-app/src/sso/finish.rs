@@ -75,12 +75,27 @@ pub struct SsoSignedIn {
     pub mfa_via_sso: bool,
 }
 
-fn constant_time_eq(a: &str, b: &str) -> bool {
-    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+/// The link from a provider's subject to `user`, made now.
+fn identity_of(
+    user: &User,
+    claims: &IdentityClaims,
+    email: &Email,
+    now: OffsetDateTime,
+    confirmed: bool,
+) -> SsoIdentity {
+    SsoIdentity {
+        issuer: claims.issuer.clone(),
+        subject: claims.subject.clone(),
+        user: user.id,
+        email: email.as_str().to_owned(),
+        linked_at: now,
+        last_login_at: now,
+        confirmed,
+    }
 }
 
-fn same_issuer(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 
 impl<U, F, R, O, G, S, D, T, K, E, V, W> SsoFinish<U, F, R, O, G, S, D, T, K, E, V, W>
@@ -140,7 +155,7 @@ where
                 },
             )
             .await?;
-        if !same_issuer(&claims.issuer, &settings.issuer) {
+        if !settings.is_issuer(&claims.issuer) {
             return Err(SsoError::Token(
                 "the ID token's issuer isn't the configured one".to_owned(),
             ));
@@ -205,13 +220,18 @@ where
         if !rows.is_empty() && !provider_did_mfa {
             // The device is registered only after the second step, as after a password.
             let device = input.device.resolve(&self.sessions.env);
+            let methods = self.steps.methods(&self.seal, &rows);
+            let ttl = self
+                .steps
+                .challenge_ttl(&methods, self.sessions.config.challenge_ttl);
             let challenge = Challenge {
-                expires_at: (now + self.sessions.config.challenge_ttl).unix_timestamp(),
+                expires_at: (now + ttl).unix_timestamp(),
                 user: user.id,
                 device,
                 device_name: input.device.name,
                 device_kind: input.device.kind,
                 jkt: input.jkt,
+                stamp: user.security_stamp,
                 via_sso: true,
                 // The second step that finishes this sign-in records the session under this
                 // identity, so a logout for it ends the device.
@@ -224,7 +244,7 @@ where
             return Ok(SsoSignedIn {
                 outcome: SignedIn::SecondStep(SecondStep {
                     challenge: self.seal.seal(PURPOSE_CHALLENGE, &challenge.encode()),
-                    methods: self.steps.methods(&self.seal, &rows),
+                    methods,
                 }),
                 user: user.id,
                 new_account,
@@ -390,8 +410,12 @@ where
             return Err(SsoError::NoAccount);
         }
         let user = self.new_account(claims, email, now);
-        self.users.insert(&user).await?;
-        self.link(&user, claims, email, now, true).await?;
+        // Together: without its identity the account has no way in, and the next sign-in would
+        // find only an address it may not link.
+        let identity = identity_of(&user, claims, email, now, true);
+        self.repos
+            .insert_account_with_identity(&self.users, &user, &identity)
+            .await?;
         Ok((user, true, true))
     }
 
@@ -403,15 +427,7 @@ where
         now: OffsetDateTime,
         confirmed: bool,
     ) -> Result<bool, SsoError> {
-        let identity = SsoIdentity {
-            issuer: claims.issuer.clone(),
-            subject: claims.subject.clone(),
-            user: user.id,
-            email: email.as_str().to_owned(),
-            linked_at: now,
-            last_login_at: now,
-            confirmed,
-        };
+        let identity = identity_of(user, claims, email, now, confirmed);
         match self.repos.insert_identity(&identity).await {
             Ok(()) => Ok(confirmed),
             // Another sign-in linked this subject a moment ago: fine if it was to this account.

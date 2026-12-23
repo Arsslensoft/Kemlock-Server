@@ -4,7 +4,7 @@
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useCallback, useMemo } from 'react';
 import { useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button, buttonClass } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { LockBadge } from '@/ui/LockBadge';
@@ -12,6 +12,7 @@ import { Notice } from '@/ui/Notice';
 import '@/styles/lists.css';
 import { useVault } from './hooks';
 import { ManifestNotice } from './ManifestNotice';
+import { UnlistedNotice } from './UnlistedNotice';
 import { RowCopy } from './ItemCopy';
 import { detailParts } from './itemDetails';
 import { type KeyFacts, useKeyFacts } from './keyFacts';
@@ -121,7 +122,9 @@ export function ItemListView({
 
       {error ? (
         <Notice tone="error" live>
-          <p>{t(describeError(error).id)}</p>
+          <p>
+            <ErrorText error={error} />
+          </p>
           {onRetry ? (
             <div>
               <Button size="small" onPress={onRetry}>
@@ -194,6 +197,12 @@ export function ItemListView({
                               <span className="tag warn">{t('item.unsignedKey.tag')}</span>
                             </>
                           ) : null}
+                          {item.held ? (
+                            <>
+                              {' '}
+                              <span className="tag warn">{t('item.held.tag')}</span>
+                            </>
+                          ) : null}
                           {item.readOnlyKey ? (
                             <>
                               {' '}
@@ -258,6 +267,7 @@ export default function Main() {
   return (
     <>
       <ManifestNotice />
+      <UnlistedNotice />
       <ItemListView
         kind={kind}
         vault={vault}

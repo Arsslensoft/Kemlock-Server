@@ -1,13 +1,15 @@
 //! The state every handler shares: the ports, the settings and the in-memory guards (DPoP replay
 //! cache, rate limits, setup state).
 
+use crate::background::Background;
 use crate::dpop::DpopVerifier;
 use crate::live::LiveHub;
 use crate::ratelimit::{Limiter, Proxy};
 use crate::replay::{Full, TimedSet};
-use kemlock_app::admin::{InviteGate, InviteTicket, Live};
+use kemlock_app::admin::{AccountErasure, AdminError, InviteGate, InviteTicket, Live};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::devices::{DeviceUseRepo, RecordDeviceUse, USE_GRANULARITY};
+use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{
     DeviceRepo, EventLog, ItemStore, PasswordAuth, SecretSeal, ServerInfo, TokenRepo, TokenSigner,
     Totp, TwoFactorRepo, UserRepo,
@@ -83,6 +85,51 @@ impl<T> Store for T where
 pub trait Crypto: PasswordAuth + SecretSeal + Totp + Platform + Clone + 'static {}
 
 impl<T> Crypto for T where T: PasswordAuth + SecretSeal + Totp + Platform + Clone + 'static {}
+
+/// [`Api::background_notices`]'s outbox.
+struct Behind<S, P, K> {
+    api: Api<S, P, K>,
+    notices: Notices,
+}
+
+impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Outbox for Behind<S, P, K> {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        let notices = self.notices.clone();
+        self.api
+            .background
+            .spawn(async move { notices.send(notice).await });
+        Box::pin(async {})
+    }
+
+    fn sends_mail(&self) -> bool {
+        self.notices.mails()
+    }
+}
+
+/// [`Api::erasing_to_its_end`]'s erasure.
+struct ToItsEnd<S, P, K> {
+    api: Api<S, P, K>,
+    erasure: Arc<dyn AccountErasure>,
+}
+
+impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> AccountErasure for ToItsEnd<S, P, K> {
+    fn erase(&self, user: UserId, admin: UserId) -> BoxFuture<'_, Result<(), AdminError>> {
+        let erasure = self.erasure.clone();
+        Box::pin(async move {
+            self.api
+                .background
+                .finish("account erasure", async move {
+                    erasure.erase(user, admin).await
+                })
+                .await
+                .unwrap_or_else(|| {
+                    Err(AdminError::App(AppError::Store(
+                        "the erasure stopped".to_owned(),
+                    )))
+                })
+        })
+    }
+}
 
 /// The most spent login states remembered at once, like the DPoP proof ids.
 const MAX_USED_STATES: usize = 100_000;
@@ -178,8 +225,9 @@ pub struct Limits {
     pub setup: Limiter,
     /// Registration: 10 an hour.
     pub register: Limiter,
-    /// Second-step challenges made per account: 10 in 5 minutes (as long as a challenge lives),
-    /// so someone who holds the password can't pile up open challenges to guess codes on.
+    /// Second-step challenges made per account: 10 in 5 minutes, so someone who holds the password
+    /// can't pile up open challenges to guess codes on (one that lists mailed codes lives as long
+    /// as the code; the guesses are counted per account whatever the number open).
     pub challenges: Limiter,
     /// Authenticated requests per device: 240 a minute, then a refusal until the minute ends
     /// (flat; counted once the session is found good, see `Authed`). Anyone who can
@@ -278,6 +326,8 @@ pub struct Inner<S, P, K> {
     pub crypto: P,
     pub signer: K,
     pub hub: LiveHub,
+    /// Mail and other work that outlives its request; the server drains it as it stops.
+    pub background: Background,
     pub config: ApiConfig,
     pub secrets: ApiSecrets,
     pub setup: Arc<SetupState>,
@@ -395,6 +445,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             crypto,
             signer,
             hub,
+            background: Background::default(),
             config,
             secrets,
             setup: SetupState::new(),
@@ -411,6 +462,30 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             assertions: std::sync::OnceLock::new(),
             two_step_settings: std::sync::OnceLock::new(),
         })))
+    }
+
+    /// The server's notices, sent behind whatever asks for one: nothing waits for the mail
+    /// server, and a request that is dropped doesn't take its mail with it. For a mail nobody's
+    /// answer depends on.
+    pub fn background_notices(&self) -> Notices {
+        Notices::with_outbox(Arc::new(Behind {
+            api: self.clone(),
+            notices: self.hub.notices(),
+        }))
+    }
+
+    /// `erasure`, run in the server's background tasks and only waited for: a request that is
+    /// dropped (the console closed) doesn't stop it between its rows and its mail.
+    pub fn erasing_to_its_end(&self, erasure: Arc<dyn AccountErasure>) -> Arc<dyn AccountErasure>
+    where
+        S: Send + Sync,
+        P: Send + Sync,
+        K: Send + Sync,
+    {
+        Arc::new(ToItsEnd {
+            api: self.clone(),
+            erasure,
+        })
     }
 
     /// Tells the sign-in use cases what this server can answer as a second step, so the methods

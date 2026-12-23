@@ -1,9 +1,11 @@
+import { sealedData } from '../vault/vault';
 import { describe, expect, it } from 'vitest';
 import type { VaultItem } from '@/features/vault/vault';
 import { login, vaultItem } from '@/test/tools-fixtures';
 import {
   allWebsites,
   defaultPicks,
+  keepInVault,
   mergeWrites,
   planMerge,
   undoWrites,
@@ -49,9 +51,7 @@ describe('planMerge', () => {
     expect(plan?.trashed.map((i) => i.id)).toEqual([b.id]);
     expect(plan?.fields['name']).toBe('Proton Mail');
     expect(plan?.fields['password']).toBe('new-pass');
-    expect(plan?.fields['passwordHistory']).toEqual([
-      { password: 'old-pass', replacedAt: NOW.toISOString() },
-    ]);
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'old-pass', until: NOW.getTime() }]);
     expect(plan?.retired).toBe(1);
     expect(plan?.fields['websites']).toEqual(['proton.me', 'account.proton.me', 'mail.proton.me']);
     expect(plan?.fields['passkeys']).toEqual([{ credentialId: 'pk1', rpId: 'proton.me' }]);
@@ -67,9 +67,7 @@ describe('planMerge', () => {
     picks.passkeys = [];
     const plan = planMerge([a, b], picks, NOW);
     expect(plan?.fields['password']).toBe('old-pass');
-    expect(plan?.fields['passwordHistory']).toEqual([
-      { password: 'new-pass', replacedAt: NOW.toISOString() },
-    ]);
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'new-pass', until: NOW.getTime() }]);
     expect(plan?.fields['websites']).toEqual(['proton.me', 'account.proton.me']);
     expect(plan?.fields['passkeys']).toBeUndefined();
   });
@@ -131,7 +129,9 @@ describe('planMerge', () => {
     const plan = planMerge([a, b], picks, NOW);
     expect(plan?.kept.id).toBe(b.id);
     expect(plan?.trashed.map((i) => i.id)).toEqual([a.id]);
-    expect(plan?.fields['notes']).toBe('Old account');
+    // Written to the member the apps read, the older spelling removed.
+    expect(plan?.fields['note']).toBe('Old account');
+    expect(plan?.fields['notes']).toBeUndefined();
     expect(plan?.fields['folder']).toBeUndefined();
   });
 
@@ -140,7 +140,23 @@ describe('planMerge', () => {
     const withHistory = { ...a, data: { ...a.data, passwordHistory: [{ password: 'old-pass', replacedAt: 'x' }] } };
     const plan = planMerge([withHistory, b], defaultPicks([withHistory, b]), NOW);
     expect(plan?.retired).toBe(0);
-    expect((plan?.fields['passwordHistory'] as unknown[]).length).toBe(1);
+    // Read from the old member once, and written under the one every client reads.
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'old-pass', until: 0 }]);
+    expect(plan?.fields['passwordHistory']).toBeUndefined();
+  });
+
+  it('names a merged note in the member the apps read', () => {
+    const a = vaultItem('note', { title: 'Alarm', text: 'x' });
+    const b = vaultItem('note', { name: 'Alarm code', text: 'x' });
+    const plan = planMerge([a, b], { ...defaultPicks([a, b]), nameFrom: b.id }, NOW);
+    expect(plan?.fields).toMatchObject({ name: 'Alarm code', title: 'Alarm code' });
+  });
+
+  it('takes a title of address the kept identity lacks from the copy that goes', () => {
+    const a = vaultItem('identity', { name: 'Me', givenName: 'Ada' });
+    const b = vaultItem('identity', { name: 'Me', givenName: 'Ada', title: 'Dr' });
+    const plan = planMerge([a, b], { ...defaultPicks([a, b]), keepId: a.id }, NOW);
+    expect(plan?.fields['title']).toBe('Dr');
   });
 
   it('needs a kept item among at least two', () => {
@@ -160,6 +176,19 @@ describe('planMerge', () => {
 });
 
 describe('mergeWrites and undoWrites', () => {
+  it('leaves no version of what was merged in once it is undone', () => {
+    const [a, b] = pair();
+    const picks = defaultPicks([a, b]);
+    picks.passwordFrom = b.id;
+    const plan = planMerge([a, b], picks, NOW);
+    if (!plan) throw new Error('no plan');
+    const merged = sealedData(a, a.id, plan.fields, NOW);
+    expect(merged['history']).toHaveLength(1);
+    const undone = sealedData({ ...a, data: merged }, a.id, plan.before, NOW);
+    expect(undone).not.toHaveProperty('history');
+    expect(JSON.stringify(undone)).not.toContain('old-pass');
+  });
+
   it('writes the kept item and trashes the others, then reverses both', () => {
     const [a, b] = pair();
     const plan = planMerge([a, b], defaultPicks([a, b]), NOW);
@@ -181,5 +210,64 @@ describe('mergeWrites and undoWrites', () => {
     expect('passkeys' in (undo[0]?.fields ?? {})).toBe(true);
     expect(undo[0]?.fields['passkeys']).toBeUndefined();
     expect(undo[1]?.fields).toEqual({ trashedAt: undefined });
+  });
+});
+
+describe('a merge into a space’s item', () => {
+  const SPACE = 'space:00000000-0000-4000-8000-0000000000bb';
+  const shared = () => login('Router', 'admin', 'team-pass', ['router.lan'], { updatedAt: 1 }, { owner: SPACE });
+  const own = () =>
+    login('Router', 'admin', 'my-pass', ['my.example'], {
+      updatedAt: 2,
+      notes: 'my PIN is 4321',
+      folder: 'Private',
+      tags: ['mine'],
+      history: [{ password: 'older' }],
+      previousPasswords: [{ password: 'oldest', until: 5 }],
+      passkeys: [{ credentialId: 'pk-mine', rpId: 'router.lan' }],
+      attachments: [{ id: 'att', serverId: 'file-1', name: 'scan.pdf' }],
+      fields: [{ name: 'Answer', value: 'blue', kind: 'hidden' }],
+      recovery: 'codes in the drawer',
+    });
+
+  it('takes nothing from a personal copy that the person did not pick, and says what was left out', () => {
+    const mine = own();
+    const team = shared();
+    const items = [mine, team];
+    const picks = { ...keepInVault(items, defaultPicks(items), '00000000-0000-4000-8000-0000000000bb'), passwordFrom: team.id };
+    const plan = planMerge(items, picks, NOW);
+    expect(plan?.kept.id).toBe(team.id);
+    const written = { ...team.data, ...plan?.fields };
+    const text = JSON.stringify(written);
+    for (const secret of ['my-pass', '4321', 'Private', 'mine', 'older', 'oldest', 'pk-mine', 'scan.pdf', 'blue', 'drawer', 'my.example']) {
+      expect(text).not.toContain(secret);
+    }
+    expect(plan?.copies).toEqual([]);
+    expect(plan?.leftOut).toEqual({
+      details: 3,
+      tags: 1,
+      websites: 1,
+      attachments: 1,
+      passwords: 2,
+      passkeys: 1,
+      customFields: 1,
+    });
+  });
+
+  it('takes what the person picks, the password and the note', () => {
+    const mine = own();
+    const team = shared();
+    const items = [mine, team];
+    const picks = { ...defaultPicks(items), keepId: team.id, passwordFrom: mine.id, notesFrom: mine.id };
+    const plan = planMerge(items, picks, NOW);
+    expect(plan?.fields['password']).toBe('my-pass');
+    expect(JSON.stringify(plan?.fields)).toContain('4321');
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'team-pass', until: NOW.getTime() }]);
+  });
+
+  it('keeps an item’s earlier versions on it, inside one vault too', () => {
+    const a = vaultItem('note', { title: 'A', text: 'x' });
+    const b = vaultItem('note', { title: 'B', text: 'x', history: [{ text: 'was' }] });
+    expect(planMerge([a, b], defaultPicks([a, b]), NOW)?.fields['history']).toBeUndefined();
   });
 });

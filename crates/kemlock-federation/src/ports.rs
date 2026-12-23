@@ -176,9 +176,33 @@ pub trait VaultRepo: Send + Sync {
         &self,
         vault: &VaultFederation,
     ) -> impl Future<Output = std::result::Result<(), StoreError>> + Send;
+    /// [`put_vault`](Self::put_vault) only while the stored row is still `expected` (`None`: there
+    /// is none), so that a change made between the read and the write isn't undone. False when
+    /// it had changed and nothing was written. A store does both in one transaction.
+    fn replace_vault(
+        &self,
+        expected: Option<&VaultFederation>,
+        next: &VaultFederation,
+    ) -> impl Future<Output = std::result::Result<bool, StoreError>> + Send {
+        async move {
+            if self.get_vault(next.owner).await?.as_ref() != expected {
+                return Ok(false);
+            }
+            self.put_vault(next).await?;
+            Ok(true)
+        }
+    }
     fn list_vaults(
         &self,
     ) -> impl Future<Output = std::result::Result<Vec<VaultFederation>, StoreError>> + Send;
+    /// The promotions before the one the vault holds now, oldest first
+    /// ([`keep_earlier`](crate::home::keep_earlier)).
+    fn earlier_promotions(
+        &self,
+        _owner: Owner,
+    ) -> impl Future<Output = std::result::Result<Vec<Vec<u8>>, StoreError>> + Send {
+        std::future::ready(Ok(Vec::new()))
+    }
     /// What we have pulled from `peer` for `vault`: empty before the first pull.
     fn peer_cursor(
         &self,
@@ -270,6 +294,16 @@ pub trait ReplicaStore: Send + Sync {
     /// This server's id.
     fn server_id(&self) -> ServerId;
 
+    /// Stores the copy of the data folder's file `name` that every replica takes, replacing what
+    /// is there. A store no replicas share has none.
+    fn share_file(
+        &self,
+        _name: &str,
+        _bytes: &[u8],
+    ) -> impl Future<Output = std::result::Result<(), StoreError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     /// The versions (heads and siblings) of `owner`'s items that `since` doesn't cover, at most
     /// `limit`, with the lineage of each.
     fn export_since(
@@ -278,6 +312,49 @@ pub trait ReplicaStore: Send + Sync {
         since: &VersionVector,
         limit: u32,
     ) -> impl Future<Output = std::result::Result<ExportPage, StoreError>> + Send;
+
+    /// How many versions of `owner`'s items `since` doesn't cover, counted to one past `limit`,
+    /// and the oldest time one of them was written, Unix seconds. A store that can counts them
+    /// without reading what they hold, and without holding up writes.
+    fn count_uncovered(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+    ) -> impl Future<Output = std::result::Result<(u64, Option<u64>), StoreError>> + Send {
+        let page = self.export_since(owner, since, limit.saturating_add(1));
+        async move {
+            let page = page.await?;
+            let oldest = page
+                .entries
+                .iter()
+                .filter_map(|e| u64::try_from(e.item.updated_at.unix_timestamp()).ok())
+                .min();
+            Ok((page.entries.len() as u64, oldest))
+        }
+    }
+
+    /// [`export_since`](Self::export_since), stopping once the ciphertext read passes
+    /// `max_bytes`, so a page of large items isn't loaded whole to send a part of it.
+    fn export_since_within(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+        _max_bytes: usize,
+    ) -> impl Future<Output = std::result::Result<ExportPage, StoreError>> + Send {
+        self.export_since(owner, since, limit)
+    }
+
+    /// [`export_items`](Self::export_items) with the same stop. True when items were left out.
+    fn export_items_within(
+        &self,
+        owner: Owner,
+        items: &[ItemId],
+        _max_bytes: usize,
+    ) -> impl Future<Output = std::result::Result<(Vec<Exported>, bool), StoreError>> + Send {
+        async move { Ok((self.export_items(owner, items).await?, false)) }
+    }
 
     /// Every version held of these items of `owner`.
     fn export_items(

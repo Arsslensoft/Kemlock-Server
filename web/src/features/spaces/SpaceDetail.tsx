@@ -1,9 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '@/i18n';
+import { itemName, vaultStore } from '@/features/vault/vault';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 // The manifest keeper plugs into the space deps here: what a key replacement writes is listed in
 // the space's signed manifest.
-import '@/manifest/instance';
+import { manifestKeeper } from '@/manifest/instance';
 import type { MemberViewDto, OffboardedDto } from '@/api/spaces';
 import { decodeB64 } from '@/lib/b64url';
 import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
@@ -14,12 +17,17 @@ import { signedInAccount } from './boxes';
 import { resealKeys } from './reseal';
 import { spaceDeps } from './deps';
 import { acceptFirstContact } from './chain';
+import { acceptRestored, putHeldBy } from '@/features/vault/hooks';
+import { NotStored } from '@/lib/errors';
+import { createRestoreSteps } from './restoreSteps';
+import { RestoreRefused, type RestorePreview, acceptRestoredChain, keepReturned, restorePreview } from './restore';
 import { refreshSpaces } from './refresh';
 import {
   type SpaceDetail as Detail,
   ChainConflict,
   ChainRefused,
   ReplaceBlocked,
+  ReplaceCancelled,
   SpaceNotChecked,
   acceptUnsignedSpace,
   changeRole,
@@ -45,6 +53,7 @@ import {
   setGroupMembers,
 } from './model';
 import { type ConfirmState, SpaceDetailView } from './SpaceDetailView';
+import { SpaceFiles } from './SpaceFiles';
 import { MemberNotVerified } from './verify';
 
 /** A member whose keys weren't sealed to gets words of their own; everything else the account screens'. */
@@ -55,6 +64,8 @@ function describeSpaceError(error: unknown): Described {
       values: { name: error.member.name || error.member.email },
     };
   }
+  if (error instanceof RestoreRefused) return { id: `space.restore.refused.${error.reason}` };
+  if (error instanceof NotStored) return { id: 'manifest.restore.notStored' };
   if (error instanceof SpaceNotChecked) {
     return { id: error.kind === 'verified' ? 'space.error.chained' : 'space.error.unchecked' };
   }
@@ -67,21 +78,60 @@ function describeSpaceError(error: unknown): Described {
       ? { id: 'space.error.replaceTooLarge' }
       : error.reason === 'no-manifest'
         ? { id: 'space.error.replaceNoManifest' }
-        : { id: 'space.error.replaceUnreadable', values: { count: error.count } };
+        : error.reason === 'former-signer'
+          ? { id: 'space.error.replaceFormerSigner' }
+          : { id: 'space.error.replaceUnreadable', values: { count: error.count } };
   }
   return describeAccountError(error);
 }
 
+/**
+ * Whether there may be an item of the space under an older key version, going by the synced vault:
+ * only then is the whole account read from the server to find them. True while nothing is synced.
+ */
+function mayNeedReseal(detail: Detail): boolean {
+  if (detail.trust?.kind !== 'verified') return false;
+  if (vaultStore.cursor === undefined) return true;
+  const versions = new Map(detail.trust.view.collections.map((c) => [c.id, c.keyVersion]));
+  const owner = `space:${detail.view.space.id}`;
+  return vaultStore
+    .snapshot()
+    .some(
+      (item) =>
+        item.owner === owner && item.collectionId !== undefined && item.keyVersion < (versions.get(item.collectionId) ?? 0),
+    );
+}
+
+/** The most names the "these would be held" dialog lists. */
+const HELD_SHOWN = 100;
+
 export default function SpaceDetail() {
+  const t = useT();
   const { spaceId = '' } = useParams({ strict: false }) as { spaceId?: string };
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const key = ['spaces', spaceId] as const;
   const query = useQuery({ queryKey: key, queryFn: () => loadSpaceDetail(spaceDeps, spaceId) });
   const { run, pending, error } = useRun(describeSpaceError);
+  const [restoreSteps] = useState(() => createRestoreSteps({ putHeldBy, acceptRestored }));
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
   const [replacing, setReplacing] = useState<ReplaceProgress | null>(null);
+  // The items a replacement would hold, and what takes the person's answer back to it.
+  // `unreadable`: they are listed but don't open here, rather than not listed.
+  const [holding, setHolding] = useState<{ ids: string[]; unreadable: boolean; answer: (go: boolean) => void } | null>(null);
+  const confirmHeld = (unreadable: boolean) => (ids: string[]) =>
+    new Promise<boolean>((resolve) => {
+      setHolding({
+        ids,
+        unreadable,
+        answer: (go) => {
+          setHolding(null);
+          resolve(go);
+        },
+      });
+    });
   const [replaced, setReplaced] = useState<Replaced | null>(null);
+  const [review, setReview] = useState<RestorePreview | null>(null);
   const [toReseal, setToReseal] = useState(0);
   const [resealed, setResealed] = useState<Resealed | null>(null);
   const [offboarded, setOffboarded] = useState<{ name: string; outcome: OffboardedDto } | null>(null);
@@ -92,7 +142,7 @@ export default function SpaceDetail() {
   // from the server's sync, so it is the same after a reload or on another device.
   async function recount(current: Detail | undefined): Promise<void> {
     try {
-      setToReseal(current ? (await itemsToReseal(spaceDeps, current)).length : 0);
+      setToReseal(current && mayNeedReseal(current) ? (await itemsToReseal(spaceDeps, current)).length : 0);
     } catch {
       // Not read now: the next load tries again.
     }
@@ -100,7 +150,14 @@ export default function SpaceDetail() {
   useEffect(() => {
     let live = true;
     if (detail?.trust?.kind !== 'verified' || !detail.readable) return undefined;
-    void itemsToReseal(spaceDeps, detail)
+    if (!mayNeedReseal(detail)) {
+      setToReseal(0);
+      return undefined;
+    }
+    // Stops between pages once the page is left or the space changed.
+    void itemsToReseal(spaceDeps, detail, () => {
+      if (!live) throw new Error('stopped');
+    })
       .then((items) => (live ? setToReseal(items.length) : undefined))
       .catch(() => undefined);
     return () => {
@@ -123,12 +180,21 @@ export default function SpaceDetail() {
       .catch(() => undefined);
   }, [detail, spaceId, queryClient]);
 
+  // A restore waits for the members it brought back: once none is left, what was put by is sent.
+  useEffect(() => {
+    if (restoreSteps.settled(spaceId, detail?.trust)) void run(() => restoreSteps.send(spaceId));
+    // `run` is new at every render and only reports what failed.
+  }, [detail, spaceId, restoreSteps]);
+
   /**
    * Runs a change, then reads the space again. A member the browser wouldn't seal to is asked to
    * be confirmed again, when the server lets them be.
    */
   async function change<T>(action: () => Promise<T>): Promise<T | undefined> {
     const result = await run(async () => {
+      // The space's list is read while whoever signed it can still write: a change of roles or
+      // members then has nothing of theirs left to take on trust when it is signed again below.
+      await manifestKeeper.acceptedManifest(`space:${spaceId}`).catch(() => null);
       try {
         return await action();
       } catch (caught) {
@@ -143,9 +209,15 @@ export default function SpaceDetail() {
     });
     if (result !== undefined) {
       await refreshSpaces(queryClient);
+      void manifestKeeper.verify(true);
     }
     return result;
   }
+
+  const meIn = (current: Detail) => signedInAccount(spaceDeps, current.view.me.user);
+
+  // `refetchType: 'all'`: the vault query has no observer while this page is shown.
+  const retakeVault = () => void queryClient.invalidateQueries({ queryKey: ['vault'], refetchType: 'all' });
 
   /** Runs a change and says whether it worked, so a form can keep its input when it didn't. */
   async function worked(action: () => Promise<unknown>): Promise<boolean> {
@@ -154,6 +226,7 @@ export default function SpaceDetail() {
 
   function nameOf(user: string): string {
     const member = detail?.members.find((m) => m.user === user);
+    if (member?.erased) return t('space.members.erased', { id: user.slice(0, 8) });
     return member ? member.name || member.email : user;
   }
 
@@ -171,8 +244,35 @@ export default function SpaceDetail() {
   }
 
   return (
+    <>
+      <ConfirmDialog
+        isOpen={holding !== null}
+        onOpenChange={(open) => {
+          if (!open) holding?.answer(false);
+        }}
+        title={t(holding?.unreadable ? 'space.keys.unreadable.title' : 'space.keys.hold.title')}
+        confirmLabel={t('space.keys.hold.confirm')}
+        onConfirm={() => holding?.answer(true)}
+      >
+        <p>
+          {t(holding?.unreadable ? 'space.keys.unreadable.body' : 'space.keys.hold.body', {
+            count: holding?.ids.length ?? 0,
+          })}
+        </p>
+        <ul>
+          {(holding?.ids ?? []).slice(0, HELD_SHOWN).map((id) => {
+            const item = vaultStore.items.get(id);
+            // The start of its id tells one unreadable item from another.
+            return <li key={id}>{item && item.data ? itemName(item) : `${t('space.keys.hold.unnamed')} (${id.slice(0, 8)})`}</li>;
+          })}
+        </ul>
+        {(holding?.ids.length ?? 0) > HELD_SHOWN ? (
+          <p>{t('repair.more', { count: (holding?.ids.length ?? 0) - HELD_SHOWN })}</p>
+        ) : null}
+      </ConfirmDialog>
     <SpaceDetailView
       detail={detail}
+      review={review}
       loading={query.isPending}
       loadError={query.error ? describeAccountError(query.error) : undefined}
       confirming={confirming}
@@ -190,19 +290,59 @@ export default function SpaceDetail() {
         invite: (input) => worked(() => inviteMember(spaceDeps, spaceId, input, detail)),
         acceptFirstContact: () => {
           if (!detail) return;
-          void change(() => acceptFirstContact(spaceDeps, spaceId, signedInAccount(spaceDeps, detail.view.me.user)));
+          const restored = detail.trust?.kind === 'first-contact' && detail.trust.restored === true;
+          void change(async () => {
+            if (restored) await restoreSteps.putBy();
+            return acceptFirstContact(spaceDeps, spaceId, meIn(detail));
+          }).then((trust) => {
+            // Its items open now that the space is trusted: sync at once, which tries them again
+            // and checks the signed list against what is then held.
+            retakeVault();
+            // What this page holds that is newer goes back to the restored server, and the signed
+            // list it serves is taken as the base.
+            if (restored && trust?.kind === 'verified') {
+              // Refused where it can't be stored and that wasn't said: the vault page offers it again.
+              void run(() => restoreSteps.send(spaceId));
+            }
+          });
+        },
+        reviewRestore: () => {
+          if (!detail) return;
+          void run(() => restorePreview(spaceDeps, spaceId, meIn(detail))).then((found) => setReview(found ?? null));
+        },
+        acceptRestore: () => {
+          if (!detail || !review) return;
+          void change(async () => {
+            await restoreSteps.putBy();
+            await acceptRestoredChain(spaceDeps, spaceId, meIn(detail), review);
+            return true;
+          }).then(() => setReview(null));
+        },
+        dismissRestore: () => setReview(null),
+        keepReturned: (members) => {
+          if (!detail) return;
+          void change(async () => {
+            await keepReturned(spaceDeps, spaceId, meIn(detail), members);
+            return true;
+          });
         },
         acceptUnsigned: () => {
           if (!detail) return;
           void change(() => acceptUnsignedSpace(spaceDeps, spaceId)).then((done) => {
-            if (done !== undefined) void queryClient.invalidateQueries({ queryKey: ['vault'] });
+            if (done !== undefined) retakeVault();
           });
         },
         replaceKeys: () => {
           if (!detail) return;
           setReplaced(null);
           setReplacing({ phase: 'reading', done: 0, total: 0 });
-          void change(() => replaceKeys(spaceDeps, detail, setReplacing))
+          void change(() =>
+            replaceKeys(spaceDeps, detail, setReplacing, confirmHeld(false), confirmHeld(true)).catch((caught: unknown) => {
+              // The person said no: nothing was sent, and there is nothing to report.
+              if (caught instanceof ReplaceCancelled) return undefined;
+              throw caught;
+            }),
+          )
             .then((result) => {
               if (result) setReplaced(result);
             })
@@ -240,7 +380,9 @@ export default function SpaceDetail() {
               ? pinMember(spaceDeps, signedInAccount(spaceDeps, detail.view.me.user), member, fingerprint).then(() => true)
               : confirmMember(spaceDeps, detail, member, fingerprint);
           void change(act).then((done) => {
-            if (done) setConfirming(null);
+            if (!done) return;
+            setConfirming(null);
+            retakeVault();
           });
         },
         changeRole: async (user, role, custom) =>
@@ -282,5 +424,9 @@ export default function SpaceDetail() {
         },
       }}
     />
+    {detail && (detail.view.me.role === 'owner' || detail.view.me.role === 'admin') ? (
+      <SpaceFiles spaceId={spaceId} />
+    ) : null}
+    </>
   );
 }

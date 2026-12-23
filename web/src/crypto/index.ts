@@ -180,6 +180,7 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     rotationWrapPasswordV2: (passwordKey, secretKey, exportKey) =>
       call('rotationWrapPasswordV2', [passwordKey, secretKey, exportKey]),
     rotationPrfWrap: (prfOutput, credentialId) => call('rotationPrfWrap', [prfOutput, credentialId]),
+    rotationSignManifest: (manifest) => call('rotationSignManifest', [manifest]),
     rotationKitMake: () => call('rotationKitMake', []),
     rotationDeviceCopySeal: (accountId, deviceId, keyVersion, tabId) =>
       call('rotationDeviceCopySeal', [accountId, deviceId, keyVersion, tabId]),
@@ -214,6 +215,7 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     openLocal: (label, sealed) => call('openLocal', [label, sealed]),
     spaceChainView: (spaceId) => call('spaceChainView', [spaceId]),
     acceptFirstContact: (spaceId) => call('acceptFirstContact', [spaceId]),
+    forgetSpaceChain: (spaceId) => call('forgetSpaceChain', [spaceId]),
     openChainKey: (input) => call('openChainKey', [input]),
   };
 }

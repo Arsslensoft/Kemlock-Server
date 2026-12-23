@@ -235,6 +235,7 @@ export interface WasmVault {
   sealLocal(label: string, text: string): string;
   openLocal(label: string, sealed: string): string;
   acceptFirstContact(spaceId: string): void;
+  forgetSpaceChain(spaceId: string): void;
   openChainKey(
     spaceId: string,
     key: string,
@@ -263,6 +264,7 @@ export interface WasmVault {
   /** `{wrappedKey, keyVersion}` for the new root key. */
   rotationPrfWrap(prfOutput: string, credentialId: string): string;
   /** `{kitId, pieces, wrappedKey, keyVersion}` for the new root key. */
+  rotationSignManifest(manifest: string): string;
   rotationKitMake(): string;
   /** The new root key, base64url: for the worker to seal under the device's key. */
   rotationExportRoot(): string;

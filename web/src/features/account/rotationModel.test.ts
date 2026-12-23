@@ -1,20 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '@/api/errors';
+import { createApi } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/errors';
 import type { InstallRequest, RotationPlanDto, StagedItemDto } from '@/api/rotation';
 import type { ItemDto } from '@/api/types';
+import { createSession } from '@/app/session';
+import { startSessionCheck } from '@/app/sessionCheck';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { makeBundleB64 } from '@/test/bundles';
+import { problem } from '@/test/render';
 import { crypto as fakeCrypto, fakeCalls, resetFakeCrypto } from '@/test/fake-crypto';
 import { SecretKeyRequiredError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
 import { registerLocalStore } from '@/local/registry';
 import {
   RotationBlockedError,
+  RotationCancelled,
   RotationPasswordError,
   RotationProofSpentError,
+  RotationUnknownError,
   type RotationDeps,
   readdPasskeyUnlock,
   rotateKeys,
+  rotationSession,
 } from './rotationModel';
 import { verifiedRotationContacts } from './useRotateKeys';
 
@@ -59,6 +66,11 @@ const B = '00000000-0000-4000-8000-00000000000b';
 
 function incomplete(): ApiError {
   return new ApiError(409, { type: 'urn:kemlock:problem:rotation-incomplete', title: 'changed' } as never);
+}
+
+/** The server's refusal of a proof that ran out. */
+function refused(): ApiError {
+  return new ApiError(400, { type: 'urn:kemlock:problem:invalid-request', title: 'bad', detail: 'the code is wrong' } as never);
 }
 
 function setup(overrides: { plans?: RotationPlanDto[]; pages?: ItemDto[][]; install?: () => Promise<unknown> } = {}) {
@@ -192,6 +204,75 @@ describe('rotateKeys', () => {
     expect(api.abandon).toHaveBeenCalled();
   });
 
+  it('installs nothing until the new Recovery Kit is confirmed saved', async () => {
+    const { deps, api } = setup({});
+    const confirmKit = vi.fn(async (_kit: { pieces: string[] }): Promise<false> => false);
+    await expect(
+      rotateKeys({ ...deps, confirmKit }, { email: 'sam@example.org', password: 'pw', makeKit: true }),
+    ).rejects.toBeInstanceOf(RotationCancelled);
+    expect(confirmKit.mock.calls[0]?.[0].pieces.length).toBeGreaterThan(0);
+    expect(api.install).not.toHaveBeenCalled();
+    expect(api.abandon).toHaveBeenCalled();
+
+    const yes = setup({});
+    await rotateKeys(
+      { ...yes.deps, confirmKit: async () => ({}) },
+      { email: 'sam@example.org', password: 'pw', makeKit: true },
+    );
+    expect(yes.api.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs with the proof given beside the saved kit, and asks again beside the same kit when it ran out', async () => {
+    let calls = 0;
+    const { deps, installs } = setup({
+      install: async () => {
+        if (calls++ === 0) throw refused();
+        return { keyVersion: 2, tokens: null };
+      },
+    });
+    const proofs = ['111111', '222222'];
+    const seen: Array<{ pieces: string[]; refused?: unknown }> = [];
+    const result = await rotateKeys(
+      {
+        ...deps,
+        confirmKit: async (kit) => {
+          seen.push(kit);
+          return { proof: proofs[seen.length - 1] as string };
+        },
+      },
+      { email: 'sam@example.org', password: 'pw', makeKit: true },
+    );
+    expect(installs.map((request) => request.proof)).toEqual(proofs);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.refused).toBeUndefined();
+    expect(seen[1]?.refused).toBeInstanceOf(ApiError);
+    expect(seen[1]?.pieces).toEqual(seen[0]?.pieces);
+    expect(installs[1]?.kit).toEqual(installs[0]?.kit);
+    expect(result.kit?.pieces).toEqual(seen[0]?.pieces);
+  });
+
+  it('says it is not known whether the keys were rotated when the answer to a new kit\'s install is lost', async () => {
+    const { deps } = setup({
+      install: async () => {
+        throw new NetworkError(new Error('offline'));
+      },
+    });
+    await expect(
+      rotateKeys({ ...deps, confirmKit: async () => ({}) }, { email: 'sam@example.org', password: 'pw', makeKit: true }),
+    ).rejects.toBeInstanceOf(RotationUnknownError);
+  });
+
+  it('sends the list of the items it moved with the install, signed by the new keys', async () => {
+    const { deps, api } = setup({});
+    const manifest = vi.fn(async (_items: ItemDto[]) => new Uint8Array([1, 2, 3]));
+    await rotateKeys({ ...deps, manifest }, { email: 'sam@example.org', password: 'pw', makeKit: false });
+
+    expect(manifest.mock.calls[0]?.[0].length).toBeGreaterThan(0);
+    const request = api.install.mock.calls[0]?.[0];
+    expect(request?.manifest?.manifest).toBe(encodeB64(new Uint8Array([1, 2, 3])));
+    expect(request?.manifest?.signature).toBeTruthy();
+  });
+
   it('hands the new kit over as soon as the server has the keys, before they are made the account\'s', async () => {
     const seen: Array<string | undefined> = [];
     const failing = {
@@ -294,6 +375,80 @@ describe('rotateKeys', () => {
       await expect(rotateKeys(deps, { email: 'sam@example.org', password: 'pw', makeKit: false })).rejects.toBeInstanceOf(ApiError);
       expect(reseal).not.toHaveBeenCalled();
     } finally {
+      remove();
+    }
+  });
+
+  it('keeps the session through a check and a refused renewal between the install and the new keys', async () => {
+    const soon = Date.now() + 600_000;
+    const answered = { userId: USER, deviceId: DEVICE, admin: false } as const;
+    const stored = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    };
+    const seal = {
+      seal: async (_tab: string, _account: string, _device: string, text: string) => text,
+      open: async (_tab: string, _account: string, _device: string, text: string) => text,
+      reset: async () => undefined,
+    };
+    const page = createSession({ storage, seal });
+    page.signedIn({ email: 'sam@example.org', ...answered });
+    page.unlocked();
+    page.tokenStore.set({ access: 'old', refresh: 'old-refresh', accessExpiresAt: soon, refreshExpiresAt: soon });
+
+    // The server has the new keys: it refuses the old access token and the old refresh token.
+    const ended = vi.fn(() => page.end());
+    const client = createApi({
+      origin: 'https://vault.example.org',
+      tokens: page.tokenStore,
+      dpop: async () => 'proof',
+      fetch: async () => problem(401, 'session-ended', {}, { 'WWW-Authenticate': 'DPoP error="invalid_token"' }),
+      onSessionEnded: ended,
+    });
+    const stop = startSessionCheck({ open: () => true, ping: () => client.accountKeys() });
+    let reloaded: string | undefined;
+    const remove = registerLocalStore({
+      name: 'test-store',
+      resealAll: async () => {
+        // Inside the gap: the minute's check, and another call, both refused.
+        window.dispatchEvent(new Event('focus'));
+        await expect(client.accountKeys()).rejects.toBeInstanceOf(ApiError);
+        expect(page.tokenStore.get()?.access).toBe('old');
+        // And what a reload here takes back.
+        page.leaving();
+        const next = createSession({ storage: { ...storage, removeItem: () => undefined }, seal, navigationType: () => 'reload' });
+        await next.restore();
+        reloaded = next.tokenStore.get()?.access;
+      },
+    });
+    try {
+      const { api, deps } = setup();
+      api.install.mockImplementation(async () => ({
+        keyVersion: 2,
+        tokens: {
+          accessToken: 'new',
+          refreshToken: 'new-refresh',
+          tokenType: 'DPoP',
+          expiresIn: 600,
+          refreshExpiresIn: 600,
+          ...answered,
+        },
+      }) as never);
+      await rotateKeys(
+        { ...deps, session: rotationSession(client, page) },
+        { email: 'sam@example.org', password: 'pw', makeKit: false },
+      );
+      expect(ended).not.toHaveBeenCalled();
+      expect(page.getState().status).toBe('unlocked');
+      expect(reloaded).toBe('new');
+      expect(page.tokenStore.get()?.access).toBe('new');
+      // The hold is let go: a session ended later is ended.
+      await expect(client.accountKeys()).rejects.toBeInstanceOf(ApiError);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally {
+      stop();
       remove();
     }
   });

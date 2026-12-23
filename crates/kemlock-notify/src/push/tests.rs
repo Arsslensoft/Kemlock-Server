@@ -1,4 +1,5 @@
 use super::dispatch::{DirectSenders, PushDispatcher};
+use super::webpush::phone::Phone;
 use super::*;
 use crate::audience::UserOnly;
 use crate::testing::{MemoryPush, TaggedSeal, eventually, serve};
@@ -7,6 +8,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, post};
 use axum::{Json, Router};
+use kemlock_app::push::Nudge;
 use kemlock_domain::{Owner, SpaceId, UserId};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -480,12 +482,21 @@ fn a_new_relay_address_reaches_every_clone_and_a_bad_one_changes_nothing() {
 #[derive(Default)]
 struct Pushed {
     apple: Mutex<Vec<String>>,
+    /// The body of each push to Apple, in the order of `apple`.
+    apple_bodies: Mutex<Vec<Value>>,
     distributor: Mutex<Vec<String>>,
+    /// The body of each push to the distributor, in the order of `distributor`.
+    distributor_bodies: Mutex<Vec<Vec<u8>>>,
     /// Set when the distributor has answered `/slow`.
     slow_answered: AtomicBool,
 }
 
-async fn apple(State(pushed): State<Arc<Pushed>>, Path(token): Path<String>) -> Response {
+async fn apple(
+    State(pushed): State<Arc<Pushed>>,
+    Path(token): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    pushed.apple_bodies.lock().expect("lock").push(body);
     pushed.apple.lock().expect("lock").push(token.clone());
     if token == "dead0410" {
         return (StatusCode::GONE, Json(json!({"reason": "Unregistered"}))).into_response();
@@ -493,7 +504,16 @@ async fn apple(State(pushed): State<Arc<Pushed>>, Path(token): Path<String>) -> 
     StatusCode::OK.into_response()
 }
 
-async fn distributor(State(pushed): State<Arc<Pushed>>, uri: axum::http::Uri) -> Response {
+async fn distributor(
+    State(pushed): State<Arc<Pushed>>,
+    uri: axum::http::Uri,
+    body: axum::body::Bytes,
+) -> Response {
+    pushed
+        .distributor_bodies
+        .lock()
+        .expect("lock")
+        .push(body.to_vec());
     pushed
         .distributor
         .lock()
@@ -677,4 +697,69 @@ async fn a_slow_unifiedpush_endpoint_holds_up_no_other_push() {
         ["c0ffee01", "c0ffee01"],
         "the second flush wasn't held up by the slow endpoint"
     );
+}
+
+#[tokio::test]
+async fn a_sign_in_request_is_one_approval_push_with_no_sync_beside_it() {
+    let (pushed, _, base, repo, dispatcher) = everything(true, false).await;
+    let ada = UserId::random();
+    let phone = Phone::new();
+    repo.add(ada, "c0ffee01");
+    let device = repo.add_kind(ada, PushKind::UnifiedPush, &format!("{base}/up1"));
+    repo.set_keys(device, phone.keys.clone());
+    // Another account in the same flush still only syncs.
+    let bob = UserId::random();
+    repo.add(bob, "c0ffee02");
+    let expires_at = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("a time");
+    dispatcher.nudge(Owner::User(ada));
+    dispatcher.nudge_for(Owner::User(ada), Nudge::Approval { expires_at });
+    dispatcher.nudge(Owner::User(ada));
+    dispatcher.nudge(Owner::User(bob));
+    eventually(|| {
+        pushed.apple.lock().expect("lock").len() == 2
+            && pushed.distributor.lock().expect("lock").len() == 1
+    })
+    .await;
+    tokio::time::sleep(WINDOW * 3).await;
+    let tokens = pushed.apple.lock().expect("lock").clone();
+    let bodies = pushed.apple_bodies.lock().expect("lock").clone();
+    assert_eq!(tokens, ["c0ffee01", "c0ffee02"], "the request first");
+    assert_eq!(bodies[0]["type"], "approval");
+    assert_eq!(bodies[1]["type"], "sync");
+    let sealed = pushed.distributor_bodies.lock().expect("lock").clone();
+    assert_eq!(sealed.len(), 1);
+    assert_eq!(
+        phone.open(&sealed[0]),
+        r#"{"type":"approval","exp":1800000000}"#
+    );
+}
+
+#[tokio::test]
+async fn an_endpoint_with_no_keys_gets_an_empty_body_for_a_sign_in_request_too() {
+    let (pushed, _, base, repo, dispatcher) = everything(false, false).await;
+    let ada = UserId::random();
+    repo.add_kind(ada, PushKind::UnifiedPush, &format!("{base}/old"));
+    dispatcher.nudge_for(
+        Owner::User(ada),
+        Nudge::Approval {
+            expires_at: time::OffsetDateTime::now_utc(),
+        },
+    );
+    eventually(|| pushed.distributor.lock().expect("lock").len() == 1).await;
+    assert!(pushed.distributor_bodies.lock().expect("lock")[0].is_empty());
+}
+
+#[tokio::test]
+async fn the_relay_is_told_of_a_sync_for_a_sign_in_request() {
+    let (state, repo, dispatcher) = opted_in().await;
+    let ada = UserId::random();
+    repo.add(ada, "c0ffee01");
+    dispatcher.nudge_for(
+        Owner::User(ada),
+        Nudge::Approval {
+            expires_at: time::OffsetDateTime::now_utc(),
+        },
+    );
+    eventually(|| !state.pushes.lock().expect("lock").is_empty()).await;
+    assert_eq!(state.pushes.lock().expect("lock")[0]["type"], "sync");
 }

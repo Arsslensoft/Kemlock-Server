@@ -133,7 +133,7 @@ where
             env: api.crypto.clone(),
             events: api.store.clone(),
             two_factor: api.store.clone(),
-            config: api.config.auth,
+            config: api.auth_config(),
         },
     }
 }
@@ -269,7 +269,13 @@ where
     attempts::reserve_second_step(&api, user, now).await?;
     let finished = step.recover(&challenge, &request.code, &proof.jkt).await;
     attempts::settle_second_step(&api, user, &finished).await;
-    Ok(Json(token_response(&finished?, now)))
+    // In the sign-in log like the other second steps, wrong codes too: this one switches two-step
+    // login off, so where it came from matters most.
+    api.log_attempt(api.attempt("two-factor", Some(user), &finished, proof.ip, token_ids))
+        .await;
+    let tokens = finished?;
+    announce(&api, &tokens, proof.ip).await;
+    Ok(Json(token_response(&tokens, now)))
 }
 
 /// `GET /kem/v1/account/two-step`: the caller's own second steps. Never shows a secret, only
@@ -459,7 +465,7 @@ where
 /// Whether the account has a password or a second step ([`has_password_or_step`]) or a security
 /// key or passkey. One that single sign-on made has none until it registers its first passkey,
 /// and asking a proof of it would make that impossible.
-async fn can_prove<S, P, K>(
+pub(crate) async fn can_prove<S, P, K>(
     api: &Api<S, P, K>,
     user: kemlock_domain::UserId,
     on: &[TwoFactorMethod],
@@ -1061,7 +1067,8 @@ where
     let steps = two_step_of(&api, &runtime);
     let checked = steps
         .email_check(authed.actor.user, &request.address, &request.code)
-        .await?;
+        .await
+        .map_err(Problem::from_code_check)?;
     if let Err(refused) = require_proof_to_add(
         &api,
         &authed,
@@ -1076,11 +1083,10 @@ where
         steps.email_retry(authed.actor.user, &checked).await?;
         return Err(refused);
     }
-    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-    steps.email_store(authed.actor.user, checked).await?;
     api.recovery_codes()
-        .ensure_for_first_step(authed.actor.user, had_step)
+        .ensure_for_first_step(authed.actor.user)
         .await?;
+    steps.email_store(authed.actor.user, checked).await?;
     announce_change(&api, &authed, "email", true).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1199,7 +1205,7 @@ where
     request_body = StepChallengeRequest,
     responses(
         (status = 204, description = "A code was mailed to the address the account set up"),
-        (status = 400, description = "The server can't mail codes", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, or has less time left than a mailed code lives, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Another device key, or the account has no email method", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many codes asked for", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -1213,7 +1219,8 @@ fn doc_email_send() {}
     request_body = StepCodeRequest,
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
-        (status = 401, description = "Wrong, used or expired code", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "`code-wrong`: wrong, used or expired code; `unauthorized`: another device key, or the account has no email method", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong codes", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1226,7 +1233,8 @@ fn doc_email() {}
     request_body = StepCodeRequest,
     responses(
         (status = 200, description = "Signed in; every two-step method of the account is off and the code is spent", body = TokenResponse),
-        (status = 401, description = "Wrong or spent code, or another device key", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "`code-wrong`: wrong or spent code; `unauthorized`: another device key", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1275,9 +1283,9 @@ fn doc_email_begin() {}
     request_body = EmailConfirmRequest,
     responses(
         (status = 204, description = "The method is on. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, or the recovery code"),
-        (status = 400, description = "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`code-wrong`: wrong address or code. Or no proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "The email method is on already", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Wrong address or code", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "No session", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

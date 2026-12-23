@@ -539,8 +539,17 @@ export interface Peer extends ServerView {
   signedWrites: boolean;
   /** The peer reads the past bundles of a member account. */
   pastBundles: boolean;
+  /** Items the peer gave that no key held here verifies: this server does not have them. */
+  unverified: number;
   /** Set while a key mismatch against this peer is unresolved. */
   mismatch: boolean;
+}
+
+/** What a pending offer says: accepting sends it back, so a different offer is never accepted unread. */
+export interface OfferTerms {
+  home: string;
+  epoch: number;
+  replicas: string[];
 }
 
 export interface FedVault {
@@ -559,14 +568,20 @@ export interface FedVault {
   sizeBytes: number | null;
   waitingChanges: number;
   waitingNote: string | null;
-  request: { by: string; at: number } | null;
+  /** An offer that waits. `newVault`: this server does not hold the vault yet. */
+  request: { by: string; at: number; terms?: OfferTerms; newVault?: boolean } | null;
   /**
    * Another server signed a promotion that would make it this vault's home. It waits for this
    * server's admin, and the vault doesn't sync until then (absent from servers that predate it).
    */
-  heldDemotion?: { newHomeId: string; epoch: number; at: number } | null;
-  /** Every promotion that waits, one for each server that would become the home. */
-  heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number }>;
+  heldDemotion?: { newHomeId: string; epoch: number; at: number; split?: boolean } | null;
+  /**
+   * Every promotion that waits, one for each server that would become the home. `split`: the vault
+   * has two homes and the promotion can't be accepted (absent from servers that predate it).
+   */
+  heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number; split?: boolean }>;
+  /** Nobody could sign in to the account on this server, were it the vault's home. */
+  noWayIn?: boolean;
 }
 
 export interface ConsistencyEntry {
@@ -1088,9 +1103,13 @@ export function createAdminApi(api: AdminTransport) {
       get<Array<Omit<AddressChange, 'peerId'> & { peer: string }>>('/federation/address-changes').then((all) =>
         all.map(({ peer, ...rest }): AddressChange => ({ peerId: peer, ...rest })),
       ),
-    /** `POST /admin/v1/federation/peers/{id}/address-change`: follow the peer to its new addresses. Needs a step-up token. */
-    approveAddressChange: (peerId: string, grant?: string) =>
-      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/address-change`, undefined, grant),
+    /**
+     * `POST /admin/v1/federation/peers/{id}/address-change { addresses }`: follow the peer to its new
+     * addresses, the ones shown: the server answers 409 when others have taken their place. Needs a
+     * step-up token.
+     */
+    approveAddressChange: (peerId: string, addresses: string[], grant?: string) =>
+      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/address-change`, { addresses }, grant),
     /** `DELETE /admin/v1/federation/peers/{id}/address-change`: keep the addresses this server knew. Needs a step-up token. */
     refuseAddressChange: (peerId: string, grant?: string) =>
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/address-change`, undefined, grant),
@@ -1109,10 +1128,11 @@ export function createAdminApi(api: AdminTransport) {
      * `POST /admin/v1/federation/offers/{owner}/accept`: copy a vault its home offered. With
      * `rehome` it is `?rehome=true`: the account is a copy from another server, and this server
      * takes over as the vault's home. The plain accept answers 409 `account-copy-from-another-server` when that is the case (see
-     * `isCopyFromAnotherServer`).
+     * `isCopyFromAnotherServer`). `terms` is the offer the admin read: the server answers 409 when the
+     * stored offer is no longer that one.
      */
-    federate: (owner: string, token?: string, rehome = false) =>
-      post<unknown>(`/federation/offers/${encodeURIComponent(owner)}/accept${rehome ? '?rehome=true' : ''}`, undefined, token),
+    federate: (owner: string, token?: string, rehome = false, terms?: OfferTerms) =>
+      post<unknown>(`/federation/offers/${encodeURIComponent(owner)}/accept${rehome ? '?rehome=true' : ''}`, terms, token),
     /** `POST /admin/v1/federation/offers/{owner}/decline` */
     declineFederation: (owner: string, token?: string) =>
       act('POST', `/federation/offers/${encodeURIComponent(owner)}/decline`, undefined, token),
@@ -1122,8 +1142,10 @@ export function createAdminApi(api: AdminTransport) {
      * vaults this server could offer the new peer (`GET .../shareable`).
      */
     pairing: async (): Promise<PairingState> => {
+      // The page reads this every few seconds: the waiting pairings are all it needs until one waits.
+      const waiting = await get<WireAwaiting[]>('/federation/pairings');
+      if (waiting.length === 0) return { code: null, session: null };
       const overview = await get<WireOverview>('/federation');
-      if (overview.pairings.length === 0) return pairingOf(overview);
       return pairingOf(overview, await get<WireShareable[]>('/federation/shareable'));
     },
     /**

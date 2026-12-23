@@ -297,6 +297,29 @@ impl Pk {
 // Signing in with a passkey
 
 #[tokio::test]
+async fn a_passkey_does_not_sign_in_to_a_web_vault_the_admin_turned_off() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let (_, mut authenticator) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+    pk.app.api.live.set_allow_web_vault(false);
+
+    let web = pk.device();
+    let mut body = pk.passkey_answer(&web, &mut authenticator).await;
+    body["device"] = json!({"name": "Browser", "kind": "kemlock-web"});
+    let refused = pk.verify(&web, body).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "{:?}",
+        refused.json()
+    );
+    assert_eq!(
+        refused.json()["type"],
+        "urn:kemlock:problem:web-vault-disabled"
+    );
+}
+
+#[tokio::test]
 async fn a_passkey_with_prf_signs_in_a_new_device_and_hands_back_its_copy() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;
@@ -477,11 +500,13 @@ async fn a_challenge_that_is_not_ours_or_is_old_is_refused() {
     body["challenge"] = json!(b64(&[1, 2, 3]));
     let forged = pk.verify(&client, body).await;
     assert_eq!(forged.status, StatusCode::BAD_REQUEST);
+    assert_eq!(forged.problem(), "invalid-request");
 
     let body = pk.passkey_answer(&client, &mut authenticator).await;
     pk.app.clock.advance(Duration::minutes(6));
     let late = pk.verify(&client, body).await;
     assert_eq!(late.status, StatusCode::BAD_REQUEST, "{:?}", late.json());
+    assert_eq!(late.problem(), "challenge-expired", "{:?}", late.json());
 
     // Not an object, and a member that isn't ours.
     let mut body = pk.passkey_answer(&client, &mut authenticator).await;
@@ -1519,6 +1544,35 @@ async fn a_security_key_answer_is_a_proof_that_works_once() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;
     let mut key = enrol_key(&pk, &d1, &s1, "Yubi").await;
+    // A spare, added with the first key as the proof: there is something to remove, and the key
+    // that answers stays.
+    let token = Some(s1.access_token.as_str());
+    let started = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn",
+            token,
+            None,
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let added = pk
+        .call(
+            &d1,
+            "POST",
+            "/kem/v1/account/two-factor/webauthn/confirm",
+            token,
+            Some(json!({
+                "name": "Spare",
+                "credential": authenticator().create(&started.json()["options"]),
+                "proof": { "webauthn": key.get(&options) },
+            })),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{:?}", added.json());
+    let spare = added.json()["keys"][1]["id"].as_u64().expect("the spare");
 
     let asked = pk.proof_options(&d1, &s1).await;
     assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
@@ -1530,11 +1584,19 @@ async fn a_security_key_answer_is_a_proof_that_works_once() {
     let wrong = pk.remove_key_with(&d1, &s1, json!("000000")).await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
 
-    let removed = pk.remove_key_with(&d1, &s1, answer.clone()).await;
+    let removed = pk
+        .call(
+            &d1,
+            "DELETE",
+            &format!("/kem/v1/account/two-factor/webauthn/{spare}"),
+            token,
+            Some(json!({ "proof": answer.clone() })),
+        )
+        .await;
     assert_eq!(removed.status, StatusCode::OK, "{:?}", removed.json());
-    assert_eq!(removed.json()["enabled"], false);
+    assert_eq!(removed.json()["enabled"], true);
 
-    // The same answer again finds no challenge, whatever it is asked to do.
+    // The same answer again finds no challenge, though the key it came from is still there.
     let replay = pk.remove_key_with(&d1, &s1, answer).await;
     assert_eq!(
         replay.status,
@@ -1542,6 +1604,13 @@ async fn a_security_key_answer_is_a_proof_that_works_once() {
         "{:?}",
         replay.json()
     );
+    // And a new answer of that key removes it.
+    let options = pk.proof_options(&d1, &s1).await.json()["options"].clone();
+    let last = pk
+        .remove_key_with(&d1, &s1, json!({ "webauthn": key.get(&options) }))
+        .await;
+    assert_eq!(last.status, StatusCode::OK, "{:?}", last.json());
+    assert_eq!(last.json()["enabled"], false);
 }
 
 #[tokio::test]
@@ -1838,6 +1907,43 @@ fn the_openapi_document_names_the_routes() {
 }
 
 #[tokio::test]
+async fn a_passkey_that_is_not_there_costs_no_proof() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let token = Some(s1.access_token.as_str());
+    let (id, _) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+
+    let proof = pk.password_proof(&d1, &s1).await;
+    let unknown = format!("/kem/v1/account/passkeys/{}", uuid::Uuid::new_v4());
+    let missing = pk
+        .call(
+            &d1,
+            "DELETE",
+            &unknown,
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    // The same one-time proof still works.
+    let deleted = pk
+        .call(
+            &d1,
+            "DELETE",
+            &format!("/kem/v1/account/passkeys/{id}"),
+            token,
+            Some(json!({"proof": proof})),
+        )
+        .await;
+    assert_eq!(
+        deleted.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        deleted.json()
+    );
+}
+
+#[tokio::test]
 async fn deleting_the_last_passkey_of_a_passwordless_non_sso_account_answers_409_last_way_in() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("last-way@example.org").await;
@@ -1875,4 +1981,34 @@ async fn deleting_the_last_passkey_of_a_passwordless_non_sso_account_answers_409
         allowed.json()
     );
     assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
+}
+
+#[tokio::test]
+async fn an_account_with_no_password_turns_signed_only_writes_off_with_its_passkey() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let (_, mut authenticator) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+    let flag = format!("/kem/v1/owners/user:{}/signed-writes", s1.user_id);
+    let token = Some(s1.access_token.as_str());
+    let on = pk.call(&d1, "PUT", &flag, token, None).await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
+    make_unprovable(&pk, &s1);
+
+    // There is no password to give, and a session alone is not enough.
+    let bare = pk.call(&d1, "DELETE", &flag, token, Some(json!({}))).await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+
+    let asked = pk.proof_options(&d1, &s1).await;
+    assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
+    let answer = authenticator.get(&asked.json()["options"]);
+    let off = pk
+        .call(
+            &d1,
+            "DELETE",
+            &flag,
+            token,
+            Some(json!({"proof": {"webauthn": answer}})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.body);
 }

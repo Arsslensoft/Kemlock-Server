@@ -16,6 +16,7 @@ import { type Vaults, useVaults } from '@/features/vault/vaults';
 import { type VaultItem, itemName, loginOf } from '@/features/vault/vault';
 import { readWebsites, ruleLabel } from '@/features/vault/websites';
 import { canWriteItem } from '@/features/vault/writeAccess';
+import { itemNote } from '@/features/vault/members';
 import { type DuplicateGroup, WHY_LABEL, findDuplicates } from './detect';
 import { dismissedGroups } from './dismissed';
 import { ownerName } from './Duplicates';
@@ -23,6 +24,8 @@ import {
   type MergeContext,
   type MergePicks,
   defaultPicks,
+  joins,
+  keeping,
   hasUnionMembers,
   passkeyId,
   passkeysOf,
@@ -32,11 +35,11 @@ import {
 } from './merge';
 import { FIELD_LABELS, chosenFrom, fieldConflicts, showValue } from './mergeFill';
 import { sameLabel } from './sameLabel';
+import { LeftOutList } from './LeftOutList';
 import { type Merged, useMergeActions } from './useMerge';
 
 function note(item: VaultItem): string {
-  const value = item.data?.['notes'];
-  return typeof value === 'string' ? value : '';
+  return itemNote(item.kind, item.data);
 }
 
 function folder(item: VaultItem): string {
@@ -100,6 +103,10 @@ export function MergeView({
       if (!siteOwner.has(key)) siteOwner.set(key, item.id);
     }
   }
+  // A space's item takes no website or passkey from elsewhere, so those can't be ticked.
+  const carried = plan ? items.filter((item) => joins(plan.kept, item)) : items;
+  const carriedSites = new Set(carried.flatMap((item) => readWebsites(item.data).map(websiteKey)));
+  const carriedPasskeys = new Set(carried.flatMap((item) => passkeysOf(item).map(passkeyId)));
   const toggle = (list: string[], key: string): string[] =>
     list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
 
@@ -109,7 +116,7 @@ export function MergeView({
   ) => {
     switch (field) {
       case 'nameFrom':
-        setPicks(namePicksItem ? { ...picks, nameFrom: id, keepId: id } : { ...picks, nameFrom: id });
+        setPicks(namePicksItem ? keeping(items, { ...picks, nameFrom: id }, id) : { ...picks, nameFrom: id });
         break;
       case 'passwordFrom':
         setPicks({ ...picks, passwordFrom: id });
@@ -220,7 +227,7 @@ export function MergeView({
                             type="radio"
                             name="m-keepIn"
                             checked={picks.keepId === item.id}
-                            onChange={() => setPicks({ ...picks, keepId: item.id })}
+                            onChange={() => setPicks(keeping(items, picks, item.id))}
                           />
                           <span>{ownerName(item.owner, vaults, mine)}</span>
                         </label>
@@ -240,7 +247,8 @@ export function MergeView({
                   const label = FIELD_LABELS[conflict.key];
                   if (!label) return null;
                   // The first holder of the chosen value carries the radio when several hold it.
-                  const chosen = chosenFrom(conflict, picks.valuesFrom, picks.keepId);
+                  const givers = new Set(carried.map((item) => item.id));
+                  const chosen = chosenFrom(conflict, picks.valuesFrom, picks.keepId, givers);
                   const holder = conflict.options.find((option) => option.from.includes(chosen))?.from[0];
                   return (
                     <tr key={conflict.key}>
@@ -315,7 +323,8 @@ export function MergeView({
                               <label className="pick-opt" key={websiteKey(rule)}>
                                 <input
                                   type="checkbox"
-                                  checked={picks.websites.includes(websiteKey(rule))}
+                                  checked={picks.websites.includes(websiteKey(rule)) && carriedSites.has(websiteKey(rule))}
+                                  disabled={!carriedSites.has(websiteKey(rule))}
                                   onChange={() =>
                                     setPicks({ ...picks, websites: toggle(picks.websites, websiteKey(rule)) })
                                   }
@@ -346,7 +355,8 @@ export function MergeView({
                                   <label className="pick-opt" key={id}>
                                     <input
                                       type="checkbox"
-                                      checked={picks.passkeys.includes(id)}
+                                      checked={picks.passkeys.includes(id) && carriedPasskeys.has(id)}
+                                      disabled={!carriedPasskeys.has(id)}
                                       onChange={() =>
                                         setPicks({ ...picks, passkeys: toggle(picks.passkeys, id) })
                                       }
@@ -422,6 +432,7 @@ export function MergeView({
                 <div className="lbl">{t('merge.trash')}</div>
                 <div>{t('merge.trashBody', { names: plan.trashed.map(itemName).join(', ') })}</div>
               </div>
+              <LeftOutList leftOut={plan.leftOut} />
               {plan.relinks.length > 0 ? (
                 <p>{t('dup.preview.relinked', { count: plan.relinks.length, name: keptName })}</p>
               ) : null}

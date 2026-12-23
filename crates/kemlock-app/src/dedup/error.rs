@@ -42,11 +42,14 @@ impl From<StoreError> for DedupError {
         match e {
             StoreError::Conflict { item, current } => DedupError::StaleItem { item, current },
             StoreError::NotFound => DedupError::NotFound,
-            StoreError::Duplicate => DedupError::Invalid("that already exists"),
+            StoreError::Duplicate | StoreError::ItemTaken { .. } => {
+                DedupError::Invalid("that already exists")
+            }
             StoreError::StaleKeyVersion { current } => DedupError::StaleAccountKeys { current },
             StoreError::EmailChangeStale
             | StoreError::LastWayIn
             | StoreError::PasswordlessNotReady => DedupError::Store(e.to_string()),
+            StoreError::Space(rule) => rule.into(),
             StoreError::Backend(message) => DedupError::Store(message),
         }
     }
@@ -77,7 +80,9 @@ impl From<SpacesError> for DedupError {
         match e {
             SpacesError::Rule(rule) => rule.into(),
             SpacesError::NotFound => DedupError::NotFound,
-            SpacesError::Duplicate => DedupError::Invalid("that already exists"),
+            SpacesError::Duplicate | SpacesError::ItemTaken { .. } => {
+                DedupError::Invalid("that already exists")
+            }
             SpacesError::StaleAccountKeys { current } => DedupError::StaleAccountKeys { current },
             SpacesError::StaleItem { item, current } => DedupError::StaleItem { item, current },
             SpacesError::Item(_) => DedupError::Invalid("the item write was refused"),

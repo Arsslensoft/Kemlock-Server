@@ -396,6 +396,8 @@ export interface PeerSecurityViewProps extends Omit<SelfSectionProps, 'self'> {
   onNavigate: (nav: AdminNav) => void;
   onDownloadPeer: () => void;
   onRevoke: () => void;
+  /** The names of the vaults whose server list has this peer; absent while that could not be read. */
+  namedIn?: string[] | undefined;
   error?: unknown;
 }
 
@@ -460,6 +462,8 @@ export function PeerSecurityView(props: PeerSecurityViewProps) {
         }}
       >
         <p>{t('admin.peer.revokeBody')}</p>
+        {props.namedIn === undefined ? <p>{t('admin.peer.revokeUnknown')}</p> : null}
+        {props.namedIn?.length ? <p>{t('admin.peer.revokeNamed', { names: props.namedIn.join(', ') })}</p> : null}
       </ConfirmDialog>
     </>
   );
@@ -490,6 +494,15 @@ export default function PeerSecurityPage() {
     refetchInterval: 15_000,
   });
   const self = useQuery({ queryKey: ['admin', 'self-security'], queryFn: () => admin.selfSecurity() });
+  const federation = useQuery({
+    queryKey: ['admin', 'federation'],
+    queryFn: () => admin.federation(),
+    enabled: peerId !== undefined,
+  });
+  // Revoking leaves each vault's server list as it is: the admin is told which still name the peer.
+  const namedIn = federation.data?.vaults
+    .filter((v) => v.federated && peerId !== undefined && (v.homeId === peerId || v.replicas.includes(peerId)))
+    .map((v) => v.name ?? v.id);
   const refreshSelf = () => queryClient.invalidateQueries({ queryKey: ['admin', 'self-security'] });
   const rotateKem = useMutation({ mutationFn: () => guard((grant) => admin.rotateKem(grant)), onSuccess: refreshSelf });
   const rotateIdentity = useMutation({
@@ -524,6 +537,7 @@ export default function PeerSecurityPage() {
         onDownload={() => download.mutate('self')}
         onDownloadPeer={() => download.mutate('peer')}
         onRevoke={() => revoke.mutate()}
+        namedIn={namedIn}
         onRotateKem={() => rotateKem.mutate()}
         onRotateIdentity={() => rotateIdentity.mutate()}
         onSaveSuites={(suites, holding) => saveSuites.mutate({ suites, holding })}

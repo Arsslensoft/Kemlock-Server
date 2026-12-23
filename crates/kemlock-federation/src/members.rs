@@ -31,11 +31,18 @@
 
 use crate::cbor::Value;
 use crate::error::{FedError, Result};
-use kemlock_domain::{DeviceId, DeviceKind, KdfParams, UserId};
+use kemlock_domain::{DeviceId, DeviceKind, KdfParams, ServerId, UserId};
 use uuid::Uuid;
 
 /// The home-record kind that carries one member account.
 pub const KIND: &str = "member-account";
+/// The kind a space's new home carries an account under when a former home spoke for it
+/// ([`Inherited`]). A server that predates it keeps it, and applies it once it is updated.
+pub const HEIR_KIND: &str = "member-heir";
+/// The kind that says which devices a member signed out ([`SignedOut`]).
+pub const SIGNED_OUT_KIND: &str = "member-signed-out";
+/// The most signed-out devices one record names; past it those signed out longest ago are left out.
+pub const MAX_SIGNED_OUT: usize = 1024;
 /// The payload format version.
 pub const VERSION: u64 = 1;
 /// The most device registrations one account copy carries.
@@ -283,6 +290,123 @@ impl MemberAccount {
     }
 }
 
+/// A [`HEIR_KIND`] record: `{0: 1, 1: user id, 2: the server the copy came from, 3: the payload of
+/// its member account}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inherited {
+    pub origin: ServerId,
+    pub account: MemberAccount,
+}
+
+impl Inherited {
+    pub fn to_payload(&self) -> Vec<u8> {
+        Value::map(vec![
+            (0, Value::Uint(VERSION)),
+            (1, Value::bytes(self.account.id.as_bytes())),
+            (2, Value::bytes(self.origin.as_bytes())),
+            (3, Value::bytes(&self.account.to_payload())),
+        ])
+        .encode()
+    }
+
+    pub fn from_payload(payload: &[u8]) -> Result<Inherited> {
+        let value = Value::decode(payload)?;
+        let f = value.as_fields()?;
+        f.only(&[0, 1, 2, 3])?;
+        if f.uint(0)? != VERSION {
+            return Err(FedError::Malformed("an unknown inherited account version"));
+        }
+        let account = MemberAccount::from_payload(f.bytes(3)?)?;
+        if f.fixed::<16>(1)? != *account.id.as_bytes() {
+            return Err(FedError::Malformed("an inherited account of another user"));
+        }
+        Ok(Inherited {
+            origin: ServerId(uuid16(f.fixed::<16>(2)?)),
+            account,
+        })
+    }
+}
+
+/// One registration of a device that was signed out. The time it was made and its key tell it
+/// from a later registration of the same device, so no server takes away a device that signed in
+/// again since, whatever order the records arrive in. An entry with no key, from a server that had
+/// cleared it before the sign-out, stands for the registration of that time under any key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedOutDevice {
+    pub id: DeviceId,
+    /// When the registration was made (Unix seconds), as the account's records carry it.
+    pub registered_at: i64,
+    /// The thumbprint of its DPoP key, where it had one.
+    pub jkt: Option<String>,
+}
+
+/// A [`SIGNED_OUT_KIND`] record: `{0: 1, 1: user id, 2: array of {0: device id (16), 1:
+/// registered at (Unix seconds), 2: DPoP thumbprint (absent when none)}}`. It names the account's
+/// registrations that were really removed (signed out), never devices merely missing from a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedOut {
+    pub user: UserId,
+    /// In id order, so one list always encodes to the same bytes.
+    pub devices: Vec<SignedOutDevice>,
+}
+
+impl SignedOut {
+    pub fn to_payload(&self) -> Vec<u8> {
+        let devices = self
+            .devices
+            .iter()
+            .map(|d| {
+                let mut entry = vec![
+                    (0, Value::bytes(d.id.as_bytes())),
+                    (1, secs(d.registered_at)),
+                ];
+                if let Some(jkt) = &d.jkt {
+                    entry.push((2, Value::text(jkt)));
+                }
+                Value::map(entry)
+            })
+            .collect();
+        Value::map(vec![
+            (0, Value::Uint(VERSION)),
+            (1, Value::bytes(self.user.as_bytes())),
+            (2, Value::Array(devices)),
+        ])
+        .encode()
+    }
+
+    pub fn from_payload(payload: &[u8]) -> Result<SignedOut> {
+        let value = Value::decode(payload)?;
+        let f = value.as_fields()?;
+        f.only(&[0, 1, 2])?;
+        if f.uint(0)? != VERSION {
+            return Err(FedError::Malformed("an unknown signed-out version"));
+        }
+        let list = f.array(2)?;
+        if list.len() > MAX_SIGNED_OUT {
+            return Err(FedError::Malformed("too many signed-out devices"));
+        }
+        let devices = list
+            .iter()
+            .map(|v| {
+                let d = v.as_fields()?;
+                d.only(&[0, 1, 2])?;
+                Ok(SignedOutDevice {
+                    id: DeviceId(uuid16(d.fixed::<16>(0)?)),
+                    registered_at: from_secs(d.uint(1)?)?,
+                    jkt: d
+                        .get(2)
+                        .map(|v| v.as_text().map(str::to_owned))
+                        .transpose()?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(SignedOut {
+            user: UserId(uuid16(f.fixed::<16>(1)?)),
+            devices,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +549,23 @@ mod tests {
         let value = Value::decode(&payload).expect("decode");
         let f = value.as_fields().expect("a map");
         assert!(f.get(14).is_none());
+    }
+    #[test]
+    fn a_signed_out_list_reads_back_as_written() {
+        let list = SignedOut {
+            user: UserId::random(),
+            devices: [Some("thumbprint".to_owned()), None]
+                .into_iter()
+                .map(|jkt| SignedOutDevice {
+                    id: DeviceId::random(),
+                    registered_at: 1_700_000_000,
+                    jkt,
+                })
+                .collect(),
+        };
+        assert_eq!(
+            SignedOut::from_payload(&list.to_payload()).expect("a list"),
+            list
+        );
     }
 }

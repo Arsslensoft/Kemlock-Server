@@ -6,10 +6,17 @@ mod common;
 
 use common::{MADE_AT, draft, memory, put, unique_email, user};
 use kemlock_app::dedup::TagStore;
-use kemlock_app::ports::{DeviceRepo, ItemStore, ServerInfo, UserRepo};
+use kemlock_app::devices::ApprovalRepo;
+use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
+use kemlock_app::profile::ProfileRepo;
+use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
+use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo, SsoSettings, SsoSettingsRepo};
+use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
+use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
 use kemlock_domain::{
-    DedupTag, DeviceId, DeviceKind, ItemId, Owner, Revision, ServerId, TagSet, User, UserId,
+    DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Revision, Role, ServerId,
+    SpaceId, TagSet, User, UserId,
 };
 use kemlock_federation::eventsync::{EventSync, LogEntry};
 use kemlock_federation::extra::{
@@ -683,5 +690,945 @@ async fn an_account_id_is_unknown_local_or_a_copy_from_one_server() {
     assert_eq!(
         store.account_standing(copied).await,
         Ok(AccountStanding::Copy(home))
+    );
+}
+
+/// The old home of a vault, unpaired after another server took it over, takes nothing with it:
+/// neither here as the new home nor at a third server.
+#[tokio::test]
+async fn forgetting_the_old_home_keeps_a_vault_another_server_took_over() {
+    use kemlock_federation::forget::Forgetting;
+
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let (old_home, new_home) = (ServerId::random(), ServerId::random());
+    let mut kept = Vec::new();
+    // Ada's vault was promoted to this server, Bob's to a third one.
+    for (name, home) in [("ada", me), ("bob", new_home)] {
+        let id = UserId::random();
+        let vault = Owner::User(id);
+        store
+            .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+            .await
+            .expect("settings");
+        assert_eq!(
+            store
+                .apply_member_account(vault, old_home, &copy_of(id, &unique_email(name)))
+                .await,
+            Ok(MemberApply::Applied)
+        );
+        let item = ItemId::random();
+        put(&store, draft(item, vault, None, 1)).await;
+        let mut promoted = VaultFederation::federated(vault, home, vec![old_home]);
+        promoted.epoch = 2;
+        store.put_vault(&promoted).await.expect("the promotion");
+        kept.push((id, item));
+    }
+
+    let forgotten = store
+        .forget_peer(old_home)
+        .await
+        .expect("the old home is forgotten");
+
+    assert_eq!(forgotten.accounts, 0);
+    assert_eq!(forgotten.vaults, 0);
+    for (id, item) in kept {
+        assert!(UserRepo::by_id(&store, id).await.expect("read").is_some());
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+    }
+    assert!(
+        store
+            .pending_erasures(old_home)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+}
+
+/// A copy that can't be stored whole leaves nothing behind: an account without its marker would be
+/// taken for one of this server's own and refused for good.
+#[tokio::test]
+async fn an_account_copy_that_fails_leaves_no_half_account() {
+    let store = memory().await;
+    let home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    let good = copy_of(id, &unique_email("ada"));
+    let mut bad = good.clone();
+    bad.key_version = 2;
+    bad.past_bundles = vec![kemlock_federation::members::PastBundle {
+        key_version: 1,
+        public_bundle: vec![1; 10],
+        bundle_signature: vec![2; 10],
+        superseded_at: i64::MAX,
+    }];
+    assert!(store.apply_member_account(vault, home, &bad).await.is_err());
+    assert_eq!(UserRepo::by_id(&store, id).await, Ok(None));
+    assert_eq!(
+        store.apply_member_account(vault, home, &good).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(
+        store.account_standing(id).await,
+        Ok(AccountStanding::Copy(home))
+    );
+}
+
+#[tokio::test]
+async fn an_account_copy_carries_the_devices_used_last() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let most = kemlock_federation::members::MAX_DEVICES;
+    let mut ids = Vec::new();
+    for n in 0..=most {
+        let device = kemlock_domain::Device {
+            id: DeviceId::random(),
+            user: account.id,
+            name: format!("device {n}"),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: None,
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT + time::Duration::minutes(n as i64),
+        };
+        DeviceRepo::upsert(&store, &device).await.expect("a device");
+        ids.push(device.id);
+    }
+    let copy = store
+        .member_account(account.id)
+        .await
+        .expect("read")
+        .expect("the account");
+    assert_eq!(copy.devices.len(), most);
+    assert!(
+        copy.devices.iter().all(|d| d.id != ids[0]),
+        "the oldest stays"
+    );
+}
+
+fn registration(id: DeviceId, name: &str) -> MemberDevice {
+    MemberDevice {
+        id,
+        name: name.to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(format!("{name}-jkt")),
+        created_at: MADE_AT.unix_timestamp(),
+    }
+}
+
+/// A server that became the home of a copied account speaks for it: its changes go to the others.
+#[tokio::test]
+async fn a_promoted_copy_is_an_account_of_the_new_home() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let old_home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+        .await
+        .expect("settings");
+    let copy = copy_of(id, &unique_email("ada"));
+    store
+        .apply_member_account(vault, old_home, &copy)
+        .await
+        .expect("the copy");
+    assert_eq!(store.member_account(id).await, Ok(None));
+
+    let mut promoted = VaultFederation::federated(vault, me, vec![old_home]);
+    promoted.epoch = 2;
+    store.put_vault(&promoted).await.expect("the promotion");
+
+    assert!(store.member_account(id).await.expect("read").is_some());
+    assert_eq!(store.account_standing(id).await, Ok(AccountStanding::Local));
+    // Its devices still sign in with their keys here: it has no password record.
+    assert_eq!(store.is_replica_account(id).await, Ok(true));
+    assert_eq!(
+        store.apply_member_account(vault, old_home, &copy).await,
+        Ok(MemberApply::Refused)
+    );
+}
+
+/// The old home follows the new one for its own account: a device removed there goes here, and
+/// nothing the new home sends can make it sign in here or change what the account is here.
+#[tokio::test]
+async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let new_home = ServerId::random();
+    for role in [Role::User, Role::Admin] {
+        let mut account = user(&unique_email("ada"));
+        account.role = role;
+        UserRepo::insert(&store, &account).await.expect("account");
+        let vault = Owner::User(account.id);
+        let kept = kemlock_domain::Device {
+            id: DeviceId::random(),
+            user: account.id,
+            name: "kept".to_owned(),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: Some("kept-jkt".to_owned()),
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT,
+        };
+        let stolen = kemlock_domain::Device {
+            id: DeviceId::random(),
+            name: "stolen".to_owned(),
+            ..kept.clone()
+        };
+        DeviceRepo::register(&store, &kept).await.expect("a device");
+        DeviceRepo::register(&store, &stolen)
+            .await
+            .expect("a device");
+
+        let mut record = copy_of(account.id, "someone-else@example.org");
+        record.updated_at = account.updated_at.unix_timestamp() + 10;
+        record.wrapped_root_key = vec![0x77; 100];
+        // The new home lists a device of its own too, with a key it holds.
+        let added = DeviceId::random();
+        record.devices = vec![registration(kept.id, "kept"), registration(added, "added")];
+        let added_jkt = record.devices[1].dpop_jkt.clone().expect("a key");
+        // Nobody handed the vault over yet.
+        store
+            .put_vault(&VaultFederation::federated(vault, me, vec![new_home]))
+            .await
+            .expect("settings");
+        assert_eq!(
+            store.apply_member_account(vault, new_home, &record).await,
+            Ok(MemberApply::Refused)
+        );
+
+        assert_eq!(store.became_home(account.id).await, Ok(false));
+
+        let mut handed = VaultFederation::federated(vault, new_home, vec![me]);
+        handed.epoch = 2;
+        handed.home_history = vec![(1, me)];
+        store.put_vault(&handed).await.expect("the promotion");
+        assert_eq!(
+            store.apply_member_account(vault, new_home, &record).await,
+            Ok(MemberApply::Applied)
+        );
+
+        let devices = DeviceRepo::list(&store, account.id).await.expect("devices");
+        let ids: std::collections::HashSet<DeviceId> = devices.iter().map(|d| d.id).collect();
+        let expected = if role == Role::Admin {
+            vec![kept.id]
+        } else {
+            vec![kept.id, added]
+        };
+        assert_eq!(ids, expected.into_iter().collect());
+        let after = UserRepo::by_id(&store, account.id)
+            .await
+            .expect("read")
+            .expect("the account");
+        assert_eq!((after.role, &after.email), (role, &account.email));
+        if role == Role::Admin {
+            assert_eq!(after.opaque_record, account.opaque_record);
+            assert_eq!(after.wrapped_root_key, account.wrapped_root_key);
+        } else {
+            // The password changed at the new home, so the old one no longer signs in here.
+            assert_eq!(after.opaque_record, None);
+            assert_eq!(after.wrapped_root_key, record.wrapped_root_key);
+        }
+        assert_eq!(store.is_replica_account(account.id).await, Ok(false));
+        // While the other server is the home, it gives the password, not this one.
+        assert_eq!(store.became_home(account.id).await, Ok(false));
+        let mut back = VaultFederation::federated(vault, me, vec![new_home]);
+        back.epoch = 3;
+        back.home_history = vec![(1, me), (2, new_home)];
+        store.put_vault(&back).await.expect("home again");
+        // The account signs in with its device key and is given a password again; an admin,
+        // who kept theirs, is not.
+        assert_eq!(store.became_home(account.id).await, Ok(role == Role::User));
+        // Only the device that registered here signs in by its key, and with the key it had here:
+        // never one the other home listed, renamed here or not.
+        let may = async |device, jkt: &str| {
+            store
+                .may_sign_in_by_key(account.id, device, jkt)
+                .await
+                .expect("read")
+        };
+        assert!(may(kept.id, "kept-jkt").await);
+        assert!(!may(kept.id, "another-jkt").await);
+        assert!(!may(added, &added_jkt).await);
+        if role == Role::User {
+            let mut renamed = DeviceRepo::get(&store, added)
+                .await
+                .expect("read")
+                .expect("the added device");
+            renamed.name = "renamed".to_owned();
+            DeviceRepo::upsert(&store, &renamed).await.expect("renamed");
+            assert!(!may(added, &added_jkt).await);
+        }
+        // With single sign-on linked, a device key would go past the identity provider.
+        SsoIdentityRepo::insert_identity(
+            &store,
+            &SsoIdentity {
+                issuer: "https://idp.example.org".to_owned(),
+                subject: account.id.0.to_string(),
+                user: account.id,
+                email: account.email.as_str().to_owned(),
+                linked_at: MADE_AT,
+                last_login_at: MADE_AT,
+                confirmed: true,
+            },
+        )
+        .await
+        .expect("linked");
+        assert!(!may(kept.id, "kept-jkt").await);
+    }
+}
+
+#[tokio::test]
+async fn an_account_copy_stays_with_this_server_once_its_vault_is_homed_here() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let old_home = ServerId::random();
+    let owner = UserId::random();
+    let vault = Owner::User(owner);
+    assert_eq!(
+        store
+            .apply_member_account(vault, old_home, &copy_of(owner, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    // This server took the vault over and the old home was unpaired: a local row, homed here.
+    store
+        .put_vault(&VaultFederation::local(vault, me))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store.account_standing(owner).await,
+        Ok(AccountStanding::Local)
+    );
+    store.close().await.expect("closed");
+
+    // A marker an earlier version left behind is put right by the migration.
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    for sql in [
+        format!(
+            "UPDATE replicated_accounts SET home = X'{}'",
+            old_home.0.simple()
+        ),
+        "DELETE FROM seaql_migrations WHERE version = 'm20261222_040002_s4_account_copy_home'"
+            .to_owned(),
+    ] {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, &sql)
+            .await
+            .expect("the old state is put back");
+    }
+    db.close().await.expect("closed");
+    let store = SqlStore::connect(&url).await.expect("the migration runs");
+    assert_eq!(
+        store.account_standing(owner).await,
+        Ok(AccountStanding::Local)
+    );
+}
+
+#[tokio::test]
+async fn a_peers_manifest_is_measured_against_what_is_held_and_who_may_write_it() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let vault = Owner::User(account.id);
+    let item = ItemId::random();
+    put(&store, draft(item, vault, None, 1)).await;
+    put(&store, draft(item, vault, Some(1), 2)).await;
+    let held = store.item_revisions(vault).await.expect("revisions");
+    assert_eq!(held.get(&item), Some(&2));
+    assert_eq!(held.len(), 1);
+    assert_eq!(store.may_sign_manifest(vault, account.id).await, Ok(true));
+    assert_eq!(
+        store.may_sign_manifest(vault, UserId::random()).await,
+        Ok(false)
+    );
+}
+
+#[tokio::test]
+async fn an_account_copy_keeps_its_marker_when_the_vault_it_came_with_cannot_be_erased() {
+    use kemlock_federation::forget::Forgetting;
+
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let (old_home, other) = (ServerId::random(), ServerId::random());
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    assert_eq!(
+        store
+            .apply_member_account(vault, old_home, &copy_of(id, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    store
+        .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+        .await
+        .expect("settings");
+    put(&store, draft(ItemId::random(), vault, None, 1)).await;
+    // The account is also a member of a space another server is the home of.
+    let space = SpaceId::random();
+    let now = datetime!(2026-06-01 12:00 UTC);
+    let mut changes = SpaceChanges::new(space);
+    changes.space = Some(Space {
+        id: space,
+        name: vec![1; 40],
+        key_version: 1,
+        keys_pending_since: None,
+        created_at: now,
+        updated_at: now,
+    });
+    let mut member = Member::invited(
+        space,
+        id,
+        SpaceRole::Owner,
+        CustomPermissions::NONE,
+        id,
+        now,
+    );
+    member.state = MemberState::Confirmed;
+    changes.members.push(member);
+    SpaceRepo::create(&store, changes).await.expect("a space");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::Space(space),
+            other,
+            vec![me],
+        ))
+        .await
+        .expect("settings");
+
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    sea_orm::ConnectionTrait::execute_unprepared(
+        &db,
+        "CREATE TRIGGER items_stay BEFORE DELETE ON items \
+         BEGIN SELECT RAISE(ABORT, 'kept'); END",
+    )
+    .await
+    .expect("a trigger");
+    db.close().await.expect("closed");
+
+    assert!(store.forget_peer(old_home).await.is_err());
+    // The marker still names the peer, so a later run finds the copy again.
+    let marked = format!(
+        "replicated_accounts WHERE home = X'{}'",
+        old_home.0.simple()
+    );
+    assert_eq!(rows_in(&url, &marked).await, 1);
+}
+
+/// A device as a sign-in at this server writes it, with the refresh token it got.
+async fn signed_in(store: &SqlStore, account: &User, id: DeviceId, jkt: &str) {
+    DeviceRepo::register(
+        store,
+        &kemlock_domain::Device {
+            id,
+            user: account.id,
+            name: jkt.to_owned(),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: Some(jkt.to_owned()),
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT,
+        },
+    )
+    .await
+    .expect("registered");
+    let mut hash = [0; 32];
+    hash[..16].copy_from_slice(id.0.as_bytes());
+    TokenRepo::insert(
+        store,
+        &RefreshToken {
+            hash,
+            family: id.0,
+            user: account.id,
+            device: id,
+            security_stamp: account.security_stamp,
+            created_at: MADE_AT,
+            expires_at: datetime!(2100-01-01 0:00 UTC),
+            used_at: None,
+            successor_salt: None,
+        },
+    )
+    .await
+    .expect("a refresh token");
+}
+
+/// The key the device's access tokens are checked against, and how many refresh tokens it has.
+async fn session_of(store: &SqlStore, id: DeviceId) -> (Option<String>, usize) {
+    let device = DeviceRepo::get(store, id)
+        .await
+        .expect("read")
+        .expect("the device");
+    let tokens = TokenRepo::device_tokens(store, id).await.expect("tokens");
+    (device.dpop_jkt, tokens.len())
+}
+
+/// The vault of `account`, which began here, handed to `home` and then taken back.
+fn handed_and_back(
+    account: &User,
+    me: ServerId,
+    home: ServerId,
+) -> (VaultFederation, VaultFederation) {
+    let vault = Owner::User(account.id);
+    let mut handed = VaultFederation::federated(vault, home, vec![me]);
+    handed.epoch = 2;
+    handed.home_history = vec![(1, me)];
+    let mut back = VaultFederation::federated(vault, me, vec![home]);
+    back.epoch = 3;
+    back.home_history = vec![(1, me), (2, home)];
+    (handed, back)
+}
+
+#[tokio::test]
+async fn only_what_registered_here_keeps_its_session_when_an_account_comes_back() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let former = ServerId::random();
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let vault = Owner::User(account.id);
+    let (kept, listed, approved) = (DeviceId::random(), DeviceId::random(), DeviceId::random());
+    signed_in(&store, &account, kept, "kept-jkt").await;
+    let (handed, back) = handed_and_back(&account, me, former);
+    store.put_vault(&handed).await.expect("handed over");
+
+    // The other home changes the password, so the record here is dropped, and lists a device of
+    // its own. That device, and one approved from it, sign in here while it speaks for the
+    // account; so does the person's own device once more.
+    let mut record = copy_of(account.id, account.email.as_str());
+    record.updated_at = account.updated_at.unix_timestamp() + 10;
+    record.wrapped_root_key = vec![0x77; 100];
+    record.devices = vec![registration(kept, "kept"), registration(listed, "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    signed_in(&store, &account, listed, "listed-jkt").await;
+    signed_in(&store, &account, approved, "approved-jkt").await;
+    DeviceRepo::register(
+        &store,
+        &DeviceRepo::get(&store, kept)
+            .await
+            .expect("read")
+            .expect("the device"),
+    )
+    .await
+    .expect("registered again");
+    let request = AuthRequest {
+        id: ApprovalId::random(),
+        user: account.id,
+        device: DeviceId::random(),
+        device_name: "another".to_owned(),
+        device_kind: DeviceKind::KemlockWeb,
+        public_key: vec![7; 1600],
+        jkt: "another-jkt".to_owned(),
+        ip: "203.0.113.0/24".to_owned(),
+        state: ApprovalState::Pending,
+        sealed_key: None,
+        answered_at: None,
+        approver_auth_time: None,
+        approver_device: None,
+        approver_stamp: None,
+        created_at: MADE_AT,
+        expires_at: datetime!(2100-01-01 0:00 UTC),
+    };
+    ApprovalRepo::insert_request(&store, &request)
+        .await
+        .expect("an approval request");
+    ProfileRepo::put_email_change(
+        &store,
+        &EmailChange {
+            user: account.id,
+            email: Email::parse(&unique_email("new")).expect("an address"),
+            token_hash: [9; 32],
+            opaque_record: vec![1; 192],
+            kdf: account.kdf.clone(),
+            wrapped_root_key: account.wrapped_root_key.clone(),
+            key_version: account.key_version,
+            opaque_epoch: Some(1),
+            auth_protocol_version: Some(1),
+            secret_key_version: Some(0),
+            requested_at: MADE_AT,
+            expires_at: datetime!(2100-01-01 0:00 UTC),
+        },
+    )
+    .await
+    .expect("a pending address");
+
+    store.put_vault(&back).await.expect("home again");
+
+    let after = UserRepo::by_id(&store, account.id)
+        .await
+        .expect("read")
+        .expect("the account");
+    assert_eq!(after.opaque_record, None);
+    assert_eq!(
+        session_of(&store, kept).await,
+        (Some("kept-jkt".to_owned()), 1)
+    );
+    assert_eq!(session_of(&store, listed).await, (None, 0));
+    assert_eq!(session_of(&store, approved).await, (None, 0));
+    for (device, jkt, may) in [
+        (kept, "kept-jkt", true),
+        (listed, "listed-jkt", false),
+        (approved, "approved-jkt", false),
+    ] {
+        assert_eq!(
+            store.may_sign_in_by_key(account.id, device, jkt).await,
+            Ok(may),
+            "{jkt}"
+        );
+    }
+    assert_eq!(
+        ApprovalRepo::request(&store, request.id).await,
+        Ok(None),
+        "an approval asked for meanwhile is gone"
+    );
+    assert_eq!(
+        ProfileRepo::email_change_of(&store, account.id).await,
+        Ok(None)
+    );
+}
+
+#[tokio::test]
+async fn a_device_listed_again_with_another_key_loses_its_registration() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let id = DeviceId::random();
+    signed_in(&store, &account, id, "first-jkt").await;
+    assert_eq!(
+        store.may_sign_in_by_key(account.id, id, "first-jkt").await,
+        Ok(true)
+    );
+    let mut device = DeviceRepo::get(&store, id)
+        .await
+        .expect("read")
+        .expect("the device");
+    for jkt in ["another-jkt", "first-jkt"] {
+        device.dpop_jkt = Some(jkt.to_owned());
+        DeviceRepo::upsert(&store, &device).await.expect("listed");
+        assert_eq!(
+            store.may_sign_in_by_key(account.id, id, jkt).await,
+            Ok(false),
+            "{jkt}"
+        );
+    }
+}
+
+/// An account that began on another server: that server was its authority until the promotion, so
+/// the devices it had listed by then keep signing in, and nothing it sends later counts.
+#[tokio::test]
+async fn a_promoted_copy_keeps_the_devices_its_home_had_listed() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let old_home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+        .await
+        .expect("settings");
+    let listed = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("ada"));
+    copy.devices = vec![registration(listed, "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, old_home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    let account = UserRepo::by_id(&store, id)
+        .await
+        .expect("read")
+        .expect("the copy");
+    signed_in(&store, &account, listed, "listed-jkt").await;
+
+    let mut promoted = VaultFederation::federated(vault, me, vec![old_home]);
+    promoted.epoch = 2;
+    promoted.home_history = vec![(1, old_home)];
+    store.put_vault(&promoted).await.expect("promoted");
+
+    assert_eq!(store.is_replica_account(id).await, Ok(true));
+    assert_eq!(store.became_home(id).await, Ok(true));
+    assert_eq!(
+        session_of(&store, listed).await,
+        (Some("listed-jkt".to_owned()), 1)
+    );
+    copy.updated_at += 10;
+    copy.devices
+        .push(registration(DeviceId::random(), "planted"));
+    assert_eq!(
+        store.apply_member_account(vault, old_home, &copy).await,
+        Ok(MemberApply::Refused)
+    );
+    assert_eq!(
+        DeviceRepo::list(&store, id).await.expect("devices").len(),
+        1
+    );
+}
+
+/// What the console warns about before a vault is made home here: an account nobody could then
+/// sign in to.
+#[tokio::test]
+async fn an_account_with_no_way_in_here_is_told_apart() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let former = ServerId::random();
+    assert_eq!(
+        store.no_way_in(UserId::random()).await,
+        Ok(true),
+        "not here"
+    );
+
+    // It began here: the password lets it in.
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let kept = DeviceId::random();
+    signed_in(&store, &account, kept, "kept-jkt").await;
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+
+    // Handed over, the password changed there: the device that registered here still lets it in.
+    let vault = Owner::User(account.id);
+    let (handed, _) = handed_and_back(&account, me, former);
+    store.put_vault(&handed).await.expect("handed over");
+    let mut record = copy_of(account.id, account.email.as_str());
+    record.updated_at = account.updated_at.unix_timestamp() + 10;
+    record.wrapped_root_key = vec![0x77; 100];
+    record.devices = vec![registration(kept, "kept")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+
+    // That device replaced by one that registered there only.
+    record.updated_at += 10;
+    record.devices = vec![registration(DeviceId::random(), "new")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(account.id).await, Ok(true));
+
+    // A copy has no password here, and the devices its home lists let it in once it is promoted.
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, former, vec![me]))
+        .await
+        .expect("settings");
+    let mut copy = copy_of(id, &unique_email("kim"));
+    assert_eq!(
+        store.apply_member_account(vault, former, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(id).await, Ok(true));
+    copy.updated_at += 10;
+    copy.devices = vec![registration(DeviceId::random(), "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(id).await, Ok(false));
+}
+
+/// A link to single sign-on lets an account in only while its provider can: set up, switched on,
+/// the same issuer, and offered for the address.
+#[tokio::test]
+async fn a_single_sign_on_link_counts_only_while_the_provider_can_be_used() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    let mut without_password = account.clone();
+    without_password.opaque_record = None;
+    UserRepo::insert(&store, &without_password)
+        .await
+        .expect("account");
+    // A device that registered here: with a link its key signs nobody in.
+    signed_in(&store, &without_password, DeviceId::random(), "kept-jkt").await;
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+    SsoIdentityRepo::insert_identity(
+        &store,
+        &SsoIdentity {
+            issuer: "https://idp.example.org".to_owned(),
+            subject: account.id.0.to_string(),
+            user: account.id,
+            email: account.email.as_str().to_owned(),
+            linked_at: MADE_AT,
+            last_login_at: MADE_AT,
+            confirmed: true,
+        },
+    )
+    .await
+    .expect("linked");
+    assert_eq!(store.no_way_in(account.id).await, Ok(true), "no provider");
+
+    let mut provider = SsoSettings::new("https://idp.example.org/", "kemlock", MADE_AT);
+    provider.require_verified_domain = false;
+    let put = async |provider: &SsoSettings| {
+        SsoSettingsRepo::put_sso_settings(&store, provider)
+            .await
+            .expect("saved");
+        store.no_way_in(account.id).await
+    };
+    assert_eq!(put(&provider).await, Ok(false));
+    provider.enabled = false;
+    assert_eq!(put(&provider).await, Ok(true), "switched off");
+    provider.enabled = true;
+    provider.require_verified_domain = true;
+    assert_eq!(
+        put(&provider).await,
+        Ok(true),
+        "not offered for this domain"
+    );
+    provider.require_verified_domain = false;
+    provider.issuer = "https://other.example.org".to_owned();
+    assert_eq!(put(&provider).await, Ok(true), "another provider");
+}
+
+/// The rows that were there before registrations were recorded: a vault promoted away before its
+/// homes were remembered has no history, and its devices are not taken for this server's own.
+#[tokio::test]
+async fn a_vault_that_moved_before_its_history_was_kept_leaves_its_devices_unmarked() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let other = ServerId::random();
+
+    let mut accounts = Vec::new();
+    for (name, home, epoch) in [("stayed", me, 1), ("away", other, 1), ("back", me, 3)] {
+        let account = user(&unique_email(name));
+        UserRepo::insert(&store, &account).await.expect("account");
+        let device = DeviceId::random();
+        signed_in(&store, &account, device, name).await;
+        let replica = if home == me { other } else { me };
+        let mut settings = VaultFederation::federated(Owner::User(account.id), home, vec![replica]);
+        settings.epoch = epoch;
+        store.put_vault(&settings).await.expect("settings");
+        accounts.push((account.id, device, name));
+    }
+    store.close().await.expect("closed");
+
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    for sql in [
+        "UPDATE devices SET registered_jkt = NULL",
+        "DELETE FROM seaql_migrations WHERE version = 'm20261222_040003_s4_device_registered_jkt'",
+    ] {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, sql)
+            .await
+            .expect("the old state is put back");
+    }
+    db.close().await.expect("closed");
+
+    let store = SqlStore::connect(&url).await.expect("the migration runs");
+    for (user, device, name) in accounts {
+        assert_eq!(
+            store.may_sign_in_by_key(user, device, name).await,
+            Ok(name == "stayed"),
+            "{name}"
+        );
+    }
+}
+
+/// Has the next write lock move every vault homed at `from` to `to`, as a promotion committed just
+/// before the lock was taken would. The writers of a home take that lock too, so what was read
+/// before it may be out of date, and what is read under it is not.
+async fn moved_as_the_lock_is_taken(url: &str, from: ServerId, to: ServerId) {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let sql = format!(
+        "CREATE TRIGGER promoted AFTER UPDATE ON server_meta BEGIN \
+         UPDATE vault_federation SET home = x'{}' WHERE home = x'{}'; END",
+        to.0.simple(),
+        from.0.simple()
+    );
+    sea_orm::ConnectionTrait::execute_unprepared(&db, &sql)
+        .await
+        .expect("the trigger is made");
+    db.close().await.expect("closed");
+}
+
+#[tokio::test]
+async fn unpairing_keeps_what_was_promoted_before_the_erasing_lock() {
+    use kemlock_federation::forget::Forgetting;
+
+    for space in [false, true] {
+        let (store, dir) = common::file().await;
+        let url = common::file_url(&dir.path().join("kemlock.db"));
+        let me = ServerInfo::server_id(&store);
+        let (peer, third) = (ServerId::random(), ServerId::random());
+        let id = UserId::random();
+        let vault = if space {
+            Owner::Space(SpaceId::random())
+        } else {
+            Owner::User(id)
+        };
+        store
+            .put_vault(&VaultFederation::federated(vault, peer, vec![me]))
+            .await
+            .expect("settings");
+        if !space {
+            assert_eq!(
+                store
+                    .apply_member_account(vault, peer, &copy_of(id, &unique_email("ada")))
+                    .await,
+                Ok(MemberApply::Applied)
+            );
+        }
+        let item = ItemId::random();
+        put(&store, draft(item, vault, None, 1)).await;
+        moved_as_the_lock_is_taken(&url, peer, third).await;
+
+        let forgotten = store.forget_peer(peer).await.expect("forgotten");
+
+        let home = store.get_vault(vault).await.expect("read").map(|v| v.home);
+        assert_eq!(home, Some(third), "the promotion landed");
+        assert_eq!((forgotten.accounts, forgotten.vaults), (0, 0), "{vault:?}");
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+        if !space {
+            assert!(UserRepo::by_id(&store, id).await.expect("read").is_some());
+        }
+    }
+}
+
+/// Registering decides under the lock whether this server speaks for the account, so a promotion
+/// that lands as the lock is taken leaves the device unmarked.
+#[tokio::test]
+async fn a_device_registered_as_the_vault_moves_away_is_not_marked() {
+    let (store, dir) = common::file().await;
+    let url = common::file_url(&dir.path().join("kemlock.db"));
+    let me = ServerInfo::server_id(&store);
+    let (replica, third) = (ServerId::random(), ServerId::random());
+    let ada = user(&unique_email("ada"));
+    UserRepo::insert(&store, &ada).await.expect("account");
+    store
+        .put_vault(&VaultFederation::federated(
+            Owner::User(ada.id),
+            me,
+            vec![replica],
+        ))
+        .await
+        .expect("settings");
+    moved_as_the_lock_is_taken(&url, me, third).await;
+
+    signed_in(&store, &ada, DeviceId::random(), "jkt").await;
+
+    let home = store
+        .get_vault(Owner::User(ada.id))
+        .await
+        .expect("read")
+        .map(|v| v.home);
+    assert_eq!(home, Some(third), "the promotion landed");
+    assert_eq!(rows_in(&url, "devices").await, 1);
+    assert_eq!(
+        rows_in(&url, "devices WHERE registered_jkt IS NOT NULL").await,
+        0
     );
 }

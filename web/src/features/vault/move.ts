@@ -19,7 +19,10 @@
 // (`keyHidden`) stays in its space: moving it out would hand over the key.
 //
 // No React in here: it is tested with fakes.
+import { mayHaveLanded } from '@/api/errors';
 import type { ItemFiles } from '@/api/itemFiles';
+import { SpaceWritesHeldError } from '@/lib/errors';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { saveBatch } from './batch';
 import { filesOf, fileOf } from './details/files';
 import { copyFiles, removeFiles, serverFileIds, withoutServerFiles } from './fileCopy';
@@ -129,6 +132,11 @@ export interface MoveOptions {
   writable?: boolean | undefined;
   /** Whether this person's grants hide the item's passwords (a passkey's private key): see `targetRefusal`. */
   keyHidden?: boolean | undefined;
+  /**
+   * Reads the vault again after a write whose answer was lost: false when that can't be done, and
+   * then nothing is taken off the server.
+   */
+  refresh?: (() => Promise<boolean>) | undefined;
 }
 
 /**
@@ -144,6 +152,9 @@ export async function moveItem(
 ): Promise<VaultItem> {
   const refusal = moveRefusal(item, options.writable ?? true) ?? targetRefusal(item, target, options.keyHidden ?? false);
   if (refusal) throw new MoveError(refusal);
+  // A move out deletes what is here: nothing is copied first while that can't be done.
+  const from = spaceOf(item.owner);
+  if (from !== null && spaceWritesHeld(from)) throw new SpaceWritesHeldError();
 
   if (item.owner === target.owner) {
     return saveItem(deps, store, {
@@ -159,14 +170,17 @@ export async function moveItem(
   const moveDeps: VaultDeps = { ...deps, newId: () => newId };
   const relinks: SaveInput[] = [];
   for (const other of options.linked ?? []) {
-    if (other.id === item.id || other.data === null) continue;
+    if (other.id === item.id || other.data === null || other.held) continue;
     const fields = renamedLinkFields(other, item.id, newId);
     if (fields) relinks.push({ existing: other, kind: other.kind, owner: other.owner, fields });
   }
   if (relinks.length > MAX_RELINKS) throw new MoveError('too-many-links');
 
-  // The body is kept as it is; its own id is dropped so the new one is stamped in.
+  // The body is kept as it is; its own id is dropped so the new one is stamped in. Into a space the
+  // item wasn't in it goes without its earlier versions: the members could read what it held before
+  // (kemlock-core docs/item-history.md, section 6).
   const body: ItemData = { ...item.data, id: undefined };
+  if (spaceOf(target.owner) !== null) delete body['history'];
   const oldFiles = serverFileIds(item.data);
   if (oldFiles.length === 0) {
     const [moved] = await saveBatch(
@@ -181,21 +195,27 @@ export async function moveItem(
 
   const files = options.files;
   if (!files) throw new Error('moving an item that holds files needs the files client');
-  // The stub: the item where it is going, naming no file yet, so the server takes its files.
+  // The stub: the item where it is going, naming no file yet, so the server takes its files. It
+  // waits in the Trash: a tab closed before the files are over leaves no copy that looks whole.
   const stub = await saveItem(moveDeps, store, {
     kind: item.kind,
     owner: target.owner,
     collectionId: target.collectionId,
-    fields: withoutServerFiles(body),
+    fields: { ...withoutServerFiles(body), trashedAt: (deps.now?.() ?? new Date()).toISOString() },
   });
   let sent: string[] = [];
+  let batched = false;
   try {
-    const copied = await copyFiles(files, item.id, stub.id, item.data as ItemData);
+    const copied = await copyFiles(files, item.id, stub.id, body);
     sent = copied.uploaded;
+    batched = true;
     const [moved] = await saveBatch(
       moveDeps,
       store,
-      [{ existing: stub, kind: stub.kind, owner: stub.owner, fields: { ...copied.data, id: undefined } }, ...relinks],
+      [
+        { existing: stub, kind: stub.kind, owner: stub.owner, fields: { ...copied.data, id: undefined, trashedAt: undefined } },
+        ...relinks,
+      ],
       [item],
     );
     if (!moved) throw new Error('the move wrote nothing');
@@ -203,6 +223,17 @@ export async function moveItem(
     await removeFiles(files, item.id, oldFiles);
     return moved;
   } catch (error) {
+    // The batch that names the new files and deletes the old item may have been stored: the files
+    // come off only once the server is seen not to name them.
+    if (batched && options.refresh && mayHaveLanded(error)) {
+      if (!(await options.refresh())) throw error;
+      const now = store.items.get(stub.id);
+      if (!now || now.data === null) throw error;
+      if (now.revision > stub.revision) {
+        await removeFiles(files, item.id, oldFiles);
+        return now;
+      }
+    }
     await removeFiles(files, stub.id, sent);
     try {
       await deleteForGood(deps, store, stub);

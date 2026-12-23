@@ -15,7 +15,7 @@ use kemlock_app::federation_view::{
 };
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{
-    ChangeId, Hlc, Item, ItemFormat, ItemId, ItemKind, Owner, Revision, ServerId, UserId,
+    ChangeId, DeviceId, Hlc, Item, ItemFormat, ItemId, ItemKind, Owner, Revision, ServerId, UserId,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,10 @@ struct FakeView {
     late_vaults: Mutex<HashMap<Owner, VaultServers>>,
     siblings: Mutex<HashMap<Owner, Vec<SiblingSet>>>,
     replica_accounts: Mutex<HashSet<UserId>>,
+    /// Accounts that began here and came back without a password record.
+    returned_accounts: Mutex<HashSet<UserId>>,
+    /// The devices of those that registered here.
+    registered_here: Mutex<HashSet<String>>,
     resolved: Mutex<Vec<(Owner, ItemId)>>,
     /// Makes `resolve_siblings` fail the way the store does for a head already sent to a peer.
     refuse_resolve: bool,
@@ -86,6 +90,22 @@ impl FederationView for FakeView {
 
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async move { Ok(self.replica_accounts.lock().expect("lock").contains(&user)) })
+    }
+
+    fn became_home(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move { Ok(self.returned_accounts.lock().expect("lock").contains(&user)) })
+    }
+
+    fn may_sign_in_by_key<'a>(
+        &'a self,
+        _user: UserId,
+        device: DeviceId,
+        _jkt: &'a str,
+    ) -> BoxFut<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let here = self.registered_here.lock().expect("lock");
+            Ok(here.contains(&device.0.to_string()))
+        })
     }
 
     fn peer_health(&self, server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {
@@ -533,6 +553,33 @@ async fn a_copied_accounts_device_signs_in_with_its_key_and_no_password() {
         .get_authed("/kem/v1/sync", &tokens.access_token)
         .await;
     assert_eq!(synced.status, StatusCode::OK, "{:?}", synced.json());
+}
+
+#[tokio::test]
+async fn an_account_taken_back_without_its_password_signs_in_with_its_device_key() {
+    let view = Arc::new(FakeView::default());
+    let (_app, client) = with_view(view.clone());
+    let registered = register_and_sign_in(&client, "sam@example.org").await;
+    // It began here, so it has no copy marker; only its password record is gone.
+    view.returned_accounts
+        .lock()
+        .expect("lock")
+        .insert(user_of(&registered));
+
+    // A device that didn't register here, which the former home put on the account, is refused.
+    let refused = client
+        .post(CHALLENGE, json!({"deviceId": registered.device_id}))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+
+    view.registered_here
+        .lock()
+        .expect("lock")
+        .insert(registered.device_id.clone());
+    let challenge = client
+        .post(CHALLENGE, json!({"deviceId": registered.device_id}))
+        .await;
+    assert_eq!(challenge.status, StatusCode::OK, "{:?}", challenge.json());
 }
 
 #[tokio::test]

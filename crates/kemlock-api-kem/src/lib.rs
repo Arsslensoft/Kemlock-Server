@@ -8,6 +8,7 @@
 
 #![allow(clippy::result_large_err)]
 
+pub mod background;
 pub mod dpop;
 pub mod dto;
 pub mod extract;
@@ -39,7 +40,8 @@ pub use routes::duplicates::{
     DedupRepo, openapi as duplicates_openapi, router as duplicates_router,
 };
 pub use routes::files::{
-    DownloadLinkDto, FileDto, FilesApi, FilesDoc, StartFileRequest, StartFileResponse, files_router,
+    DownloadLinkDto, FileDto, FilesApi, FilesDoc, SpaceFileDto, SpaceFilesDto, StartFileRequest,
+    StartFileResponse, files_router,
 };
 pub use routes::large_bodies::LargeBodies as ChainLargeBodies;
 pub use routes::passkeys::{PasskeyRuntime, PasskeysApiDoc, passkeys_router};

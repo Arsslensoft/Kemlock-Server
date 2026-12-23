@@ -5,8 +5,14 @@
 use crate::authenticate::Actor;
 use crate::config::AuthConfig;
 use crate::error::AppError;
-use crate::ports::{Clock, Event, EventLog, ItemStore, Notifier, UserRepo};
+use crate::ports::{Clock, Event, EventLog, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_domain::{Item, ItemError, ItemFormat, ItemWrite, Owner, UserId};
+
+/// Whether [`check_key_version`] has something to check: a sealed `kem1` write to the actor's own
+/// vault. Writes of a batch that name the same key version need only one check.
+pub(crate) fn names_account_key(actor: UserId, write: &ItemWrite) -> bool {
+    write.sealed.is_some() && write.format == ItemFormat::Kem1 && write.owner == Owner::User(actor)
+}
 
 /// A sealed write to the account's own vault must name the account's current key version.
 ///
@@ -20,20 +26,27 @@ pub(crate) async fn check_key_version<U: UserRepo>(
     actor: UserId,
     write: &ItemWrite,
 ) -> Result<(), AppError> {
-    if write.sealed.is_none()
-        || write.format != ItemFormat::Kem1
-        || write.owner != Owner::User(actor)
-    {
+    if !names_account_key(actor, write) {
         return Ok(());
     }
     let account = users.by_id(actor).await?.ok_or(AppError::Unauthorized)?;
     // An account with no keys yet (key version 0) has nothing to be stale against.
     if account.key_version != 0 && write.key_version != account.key_version {
-        return Err(AppError::Invalid(
-            "the item is sealed under another key version than the account's current one",
-        ));
+        return Err(AppError::Invalid(STALE_KEY));
     }
     Ok(())
+}
+
+const STALE_KEY: &str =
+    "the item is sealed under another key version than the account's current one";
+
+/// What the store refused a write with. The store reads the key version again under its lock,
+/// after [`check_key_version`], and a refusal there answers as one here does.
+pub(crate) fn write_refused(e: StoreError) -> AppError {
+    match e {
+        StoreError::StaleKeyVersion { .. } => AppError::Invalid(STALE_KEY),
+        other => other.into(),
+    }
 }
 
 #[derive(Debug)]
@@ -63,7 +76,7 @@ impl<I: ItemStore, V: EventLog, N: Notifier, C: Clock, U: UserRepo> PutItem<I, V
             return Err(AppError::from_item(id, ItemError::SignatureRequired));
         }
         let deleted = draft.deleted_at.is_some();
-        let item = self.items.put(draft).await?;
+        let item = self.items.put(draft).await.map_err(write_refused)?;
 
         let event = Event {
             actor: Some(actor.user),

@@ -196,6 +196,28 @@ describe('linkedLoginId as a link', () => {
   });
 });
 
+describe('accountId as a link', () => {
+  const login = item(A, 'login', { name: 'GitHub', accountId: B });
+  const code = item(B, 'otp', { issuer: 'GitHub' });
+
+  it('is read as a link by both ends, as the apps write it', () => {
+    expect(linksOf(login.data)).toEqual([B]);
+    expect(linkedItems(login, [login, code]).map((other) => other.id)).toEqual([B]);
+    expect(linkedItems(code, [login, code]).map((other) => other.id)).toEqual([A]);
+    expect(incomingLinks(B, [login, code])).toEqual([A]);
+  });
+
+  it('is cleared from the login when the two are unlinked, and stays out of its links while kept', () => {
+    const written = unlinkInputs(code, login).find((input) => input.existing?.id === A);
+    expect('accountId' in (written?.fields ?? {})).toBe(true);
+    expect(written?.fields['accountId']).toBeUndefined();
+    expect(linksFields(login.data, [B])).toEqual({});
+    expect(linksFields(login.data, [])).toEqual({ accountId: undefined });
+    const [removal] = planLinkWrites(B, [A], [], (id) => [login, code].find((other) => other.id === id));
+    expect(linkWriteFields(removal as NonNullable<typeof removal>)).toEqual({ links: undefined, accountId: undefined });
+  });
+});
+
 describe('planLinkWrites', () => {
   const lookupIn = (items: VaultItem[]) => (id: string) => items.find((other) => other.id === id);
 

@@ -31,12 +31,24 @@ impl DeviceInfo {
     }
 }
 
-/// A rotation the new tokens continue: the family of the refresh token that was just used, and
-/// when the sign-in that family descends from happened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A rotation the new tokens continue: the family of the refresh token that was just used, when
+/// the sign-in that family descends from happened, and the token's successor.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Continued {
     pub family: Uuid,
     pub signed_in_at: OffsetDateTime,
+    /// The refresh token to issue. The same one may be issued again, see `Refresh`.
+    pub token: [u8; 32],
+}
+
+impl std::fmt::Debug for Continued {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Not the token.
+        f.debug_struct("Continued")
+            .field("family", &self.family)
+            .field("signed_in_at", &self.signed_in_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A signed-in session: the tokens and who they are for.
@@ -97,7 +109,8 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
     }
 
     /// Registers a new device or updates a known one. A device id that belongs to another
-    /// account is refused. A changed DPoP key ends the device's old refresh tokens.
+    /// account is not used: that row is left alone and this account gets a device with a new id,
+    /// which the tokens name. A changed DPoP key ends the device's old refresh tokens.
     pub async fn register_device(
         &self,
         user: UserId,
@@ -105,10 +118,16 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         jkt: &str,
     ) -> Result<Device, AppError> {
         let now = self.env.now();
-        let id = info.resolve(&self.env);
-        let known = self.devices.get(id).await?;
+        let mut id = info.resolve(&self.env);
+        let mut known = self.devices.get(id).await?;
+        // A browser or app that another account has used may send that account's id. Refusing
+        // it would shut this account out of that browser for good, and after a second step the
+        // code or the approval is already spent.
+        if known.as_ref().is_some_and(|d| d.user != user) {
+            id = DeviceId(random_uuid(&self.env));
+            known = None;
+        }
         let device = match known {
-            Some(d) if d.user != user => return Err(AppError::Duplicate),
             Some(d) => {
                 // A key that replaces another ends the old key's tokens.
                 if d.dpop_jkt.as_deref().is_some_and(|old| old != jkt) {
@@ -138,7 +157,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
                 }
             }
         };
-        self.devices.upsert(&device).await?;
+        self.devices.register(&device).await?;
         // However this device was signed in before, this sign-in is a new one: it is an SSO session
         // only when [`Sessions::start_sso_session`] says so after.
         self.devices.forget_sso_session(id).await?;
@@ -208,11 +227,24 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         continuing: Option<Continued>,
     ) -> Result<TokenPair, AppError> {
         let now = self.env.now();
-        let (family, signed_in_at) = match continuing {
-            Some(c) => (Some(c.family), c.signed_in_at),
-            None => (None, now),
-        };
-        self.issue_with(user, device, jkt, family, signed_in_at, now)
+        let signed_in_at = continuing.map_or(now, |c| c.signed_in_at);
+        self.issue_with(user, device, jkt, continuing, signed_in_at, now)
+            .await?
+            .ok_or(AppError::SessionEnded("refresh-token-reuse"))
+    }
+
+    /// [`issue`](Sessions::issue) for a rotation. `None`: another renewal retired this successor
+    /// after it was chosen, and put its own in its place.
+    pub(crate) async fn issue_successor(
+        &self,
+        user: &User,
+        device: &Device,
+        jkt: &str,
+        continuing: Continued,
+    ) -> Result<Option<TokenPair>, AppError> {
+        let now = self.env.now();
+        let signed_in_at = continuing.signed_in_at;
+        self.issue_with(user, device, jkt, Some(continuing), signed_in_at, now)
             .await
     }
 
@@ -229,7 +261,8 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
     ) -> Result<TokenPair, AppError> {
         let now = self.env.now();
         self.issue_with(user, device, jkt, None, signed_in_at, now)
-            .await
+            .await?
+            .ok_or(AppError::SessionEnded("refresh-token-reuse"))
     }
 
     async fn issue_with(
@@ -237,12 +270,12 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         user: &User,
         device: &Device,
         jkt: &str,
-        continuing_family: Option<Uuid>,
+        continuing: Option<Continued>,
         signed_in_at: OffsetDateTime,
         now: OffsetDateTime,
-    ) -> Result<TokenPair, AppError> {
+    ) -> Result<Option<TokenPair>, AppError> {
         let admin = is_effective_admin(user, &self.two_factor).await?;
-        let family = continuing_family.unwrap_or_else(|| random_uuid(&self.env));
+        let family = continuing.map_or_else(|| random_uuid(&self.env), |c| c.family);
         let claims = AccessClaims {
             user: user.id,
             device: device.id,
@@ -255,12 +288,13 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             expires_at: now + self.config.access_ttl,
         };
         let access_token = self.signer.sign(&claims);
-        let raw = self.env.bytes::<32>();
-        let refresh_expires_at = now + self.config.refresh_ttl;
+        let raw = continuing.map_or_else(|| self.env.bytes::<32>(), |c| c.token);
+        let hash = self.env.sha256(&raw);
+        let mut refresh_expires_at = now + self.config.refresh_ttl;
         let inserted = self
             .tokens
             .insert(&RefreshToken {
-                hash: self.env.sha256(&raw),
+                hash,
                 family,
                 user: user.id,
                 device: device.id,
@@ -268,18 +302,34 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
                 created_at: signed_in_at,
                 expires_at: refresh_expires_at,
                 used_at: None,
+                successor_salt: None,
             })
             .await;
         match inserted {
             Ok(()) => {}
             // The family was revoked while this rotation ran: the same token was used twice, and
             // the other use was caught. This rotation was the racing half; its session is over.
-            Err(StoreError::NotFound) if continuing_family.is_some() => {
+            Err(StoreError::NotFound) if continuing.is_some() => {
                 return Err(AppError::SessionEnded("refresh-token-reuse"));
+            }
+            // The successor asked for again, or by two renewals at once: it is stored already,
+            // and what is stored stays as it is.
+            Err(StoreError::Duplicate) if continuing.is_some() => {
+                let stored = self
+                    .tokens
+                    .find(hash)
+                    .await?
+                    .ok_or(AppError::SessionEnded("refresh-token-reuse"))?;
+                // Used and with no successor of its own: it was retired. Handing it out would
+                // make its first use reuse.
+                if stored.used_at.is_some() && stored.successor_salt.is_none() {
+                    return Ok(None);
+                }
+                refresh_expires_at = stored.expires_at;
             }
             Err(e) => return Err(e.into()),
         }
-        Ok(TokenPair {
+        Ok(Some(TokenPair {
             access_token,
             access_expires_at: claims.expires_at,
             refresh_token: b64url::encode(&raw),
@@ -287,7 +337,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             user: user.id,
             device: device.id,
             admin,
-        })
+        }))
     }
 
     /// Writes an event; a failure is logged, never raised, because what the event describes has

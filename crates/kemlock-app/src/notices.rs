@@ -6,7 +6,8 @@
 
 use crate::devices::{DeviceNotices, NewDeviceNotice};
 use crate::emergency::{EmergencyNotice, EmergencyNotices};
-use kemlock_domain::{Email, SpaceId};
+use crate::push::Nudge;
+use kemlock_domain::{Email, SpaceId, UserId};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -208,6 +209,13 @@ pub struct EmergencyContactRekeyedNotice {
     pub at: OffsetDateTime,
 }
 
+/// The account was deleted, mailed to the address it had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountDeletedNotice {
+    pub to: Email,
+    pub at: OffsetDateTime,
+}
+
 /// Everything the server emails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -243,6 +251,8 @@ pub enum Notice {
     EmergencyContactRekeyed(EmergencyContactRekeyedNotice),
     /// The link that confirms the address of a new account, mailed to that address.
     SignupVerify(SignupVerifyNotice),
+    /// The account and its data were deleted, mailed to the address it had.
+    AccountDeleted(AccountDeletedNotice),
 }
 
 impl Notice {
@@ -267,6 +277,7 @@ impl Notice {
             Notice::KeysRotated(_) => "keys-rotated",
             Notice::EmergencyContactRekeyed(_) => "emergency-contact-rekeyed",
             Notice::SignupVerify(_) => "signup-verify",
+            Notice::AccountDeleted(_) => "account-deleted",
         }
     }
 }
@@ -298,6 +309,7 @@ pub trait Outbox: Send + Sync {
 #[derive(Clone, Default)]
 pub struct Notices {
     outbox: Option<Arc<dyn Outbox>>,
+    nudger: Option<Arc<dyn Fn(UserId, Nudge) + Send + Sync>>,
 }
 
 impl fmt::Debug for Notices {
@@ -311,14 +323,25 @@ impl fmt::Debug for Notices {
 impl Notices {
     /// A sender that only writes log lines, for a server with no mail configured.
     pub fn logging() -> Self {
-        Notices { outbox: None }
+        Notices {
+            outbox: None,
+            nudger: None,
+        }
     }
 
     /// A sender that hands every notice to `outbox`.
     pub fn with_outbox(outbox: Arc<dyn Outbox>) -> Self {
         Notices {
             outbox: Some(outbox),
+            nudger: None,
         }
+    }
+
+    /// Sets what tells an account's open devices to look.
+    #[must_use]
+    pub fn with_nudge(mut self, nudge: impl Fn(UserId, Nudge) + Send + Sync + 'static) -> Self {
+        self.nudger = Some(Arc::new(nudge));
+        self
     }
 
     /// Whether notices are really mailed: an outbox is set and it sends (SMTP is configured, now,
@@ -356,14 +379,47 @@ impl Notices {
 }
 
 impl DeviceNotices for Notices {
+    fn nudge_approval(&self, user: UserId, expires_at: OffsetDateTime) {
+        if let Some(nudge) = &self.nudger {
+            nudge(user, Nudge::Approval { expires_at });
+        }
+    }
+
+    fn nudge_quietly(&self, user: UserId) {
+        if let Some(nudge) = &self.nudger {
+            nudge(user, Nudge::Sync);
+        }
+    }
+
     async fn new_device(&self, notice: NewDeviceNotice) {
         self.send(Notice::ApprovalRequest(notice)).await;
     }
 }
 
 impl EmergencyNotices for Notices {
+    fn nudge(&self, grantor: UserId) {
+        if let Some(nudge) = &self.nudger {
+            nudge(grantor, Nudge::Sync);
+        }
+    }
+
     async fn notify(&self, notice: EmergencyNotice) {
         self.send(Notice::Emergency(notice)).await;
+    }
+
+    async fn notify_checked(&self, notice: EmergencyNotice) -> bool {
+        // With no mail server nothing goes out; one set up later gets the next try.
+        if !self.mails() {
+            self.send(Notice::Emergency(notice)).await;
+            return false;
+        }
+        match self.send_checked(Notice::Emergency(notice)).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "an emergency-access mail was not sent");
+                false
+            }
+        }
     }
 }
 

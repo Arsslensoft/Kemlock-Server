@@ -228,6 +228,29 @@ describe('Make a copy', () => {
 });
 
 describe('Edit', () => {
+  it('keeps what was typed when the item is deleted elsewhere, and saves it as a new one', async () => {
+    state.item = source('note', { id: SOURCE, name: 'Door', title: 'Door', text: '1234', tags: ['home'] });
+    state.itemId = SOURCE;
+    const view = renderWithIntl(<NewItem />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Name', { exact: true }), ' code');
+    state.item = undefined;
+    view.rerender(
+      <I18nProvider>
+        <NewItem />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/deleted elsewhere/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Name', { exact: true })).toHaveValue('Door code');
+    await save();
+    await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+    const [input] = state.save.mock.calls[0] ?? [];
+    expect(input.existing).toBeUndefined();
+    expect(input).toMatchObject({ kind: 'note', owner: `user:${ME}` });
+    expect(input.fields).toMatchObject({ title: 'Door code', tags: ['home'] });
+    expect(input.fields.id).toBeUndefined();
+  });
+
   it('refuses an item that could not be read, with the reason, and offers no form', () => {
     state.item = source('login', null);
     state.itemId = SOURCE;

@@ -27,13 +27,14 @@ use axum::{Json, Router};
 use kemlock_app::notices::{InvitationNotice, Notice};
 use kemlock_app::ports::{TokenSigner, UserRepo};
 use kemlock_app::spaces::{
-    AcceptInvitation, BundleFingerprints, ChangeRole, CollectionRekey, ConfirmInput, ConfirmMember,
-    ConfirmationFacts, CreateCollection, CreateCollectionInput, CreateGroup, CreateGroupInput,
-    CreateSpace, CreateSpaceInput, DeleteCollection, DeleteGroup, EditCollection,
-    EditCollectionInput, EditGroup, EditGroupInput, GetSpace, GrantAccess, InviteInput,
-    InviteMember, KeyBoxFacts, KeyBoxKey, KeyBoxVerifier, ListMembers, ListSpaces, LookupAccount,
-    NewCollection, Offboard, ReplaceKeys, ReplacementInput, ResealKeys, ResealMember,
-    ResendInvitation, RevokeGrant, SealedCollectionKey, SealedSpaceKey, SpaceRepo, SpacesError,
+    AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangeRole, CollectionRekey,
+    ConfirmInput, ConfirmMember, ConfirmationFacts, CreateCollection, CreateCollectionInput,
+    CreateGroup, CreateGroupInput, CreateSpace, CreateSpaceInput, DeleteCollection, DeleteGroup,
+    EditCollection, EditCollectionInput, EditGroup, EditGroupInput, GetSpace, GrantAccess,
+    InviteInput, InviteMember, KeyBoxFacts, KeyBoxKey, KeyBoxVerifier, ListMembers, ListSpaces,
+    LookupAccount, NewCollection, Offboard, ReplaceKeys, ReplacementInput, ResealKeys,
+    ResealMember, ResendInvitation, RevokeGrant, SealedCollectionKey, SealedSpaceKey, SpaceRepo,
+    SpacesError,
 };
 use kemlock_app::{Actor, AppError, b64url};
 use kemlock_domain::spaces::{
@@ -200,6 +201,13 @@ impl From<SpacesError> for Problem {
             SpacesError::Rule(SpaceError::Forbidden(why)) => {
                 Problem::new(StatusCode::FORBIDDEN, "forbidden", "This isn't allowed").detail(why)
             }
+            SpacesError::Rule(SpaceError::Invalid(why)) if why == COLLECTION_HOLDS_ITEMS => {
+                Problem::new(
+                    StatusCode::BAD_REQUEST,
+                    "collection-not-empty",
+                    "The collection still holds items",
+                )
+            }
             SpacesError::Rule(SpaceError::Invalid(why)) => Problem::bad_request(why),
             SpacesError::Rule(SpaceError::State(why)) => Problem::new(
                 StatusCode::CONFLICT,
@@ -230,6 +238,7 @@ impl From<SpacesError> for Problem {
                 "A space needs at least one confirmed owner",
             ),
             SpacesError::Duplicate => Problem::from(AppError::Duplicate),
+            SpacesError::ItemTaken { item } => Problem::from(AppError::ItemTaken { item }),
             SpacesError::StaleAccountKeys { current } => {
                 Problem::from(AppError::StaleKeyVersion { current })
             }
@@ -1309,7 +1318,7 @@ pub(crate) async fn mail_invitations<S, P, K, R>(
             inviter: inviter.clone(),
             space_id: Some(space),
         };
-        tokio::spawn(async move {
+        env.api.background.spawn(async move {
             notices.send(Notice::Invitation(notice)).await;
         });
     }

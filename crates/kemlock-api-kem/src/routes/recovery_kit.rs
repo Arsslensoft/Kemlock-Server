@@ -235,9 +235,8 @@ where
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: ProofRequest = body.json()?;
-    if kits(&api, &repos).show(authed.actor.user).await?.is_none() {
-        return Err(AppError::NotFound.into());
-    }
+    // No kit, or the only thing that opens the vault: said before the proof is spent.
+    kits(&api, &repos).check_remove(authed.actor.user).await?;
     require_proof(
         &api,
         &authed,
@@ -334,6 +333,7 @@ fn doc_replace() {}
         (status = 204, description = "The kit is gone"),
         (status = 400, description = "The proof is wrong or spent", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "The account has no kit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`last-way-in`: the account has no password, and no passkey of it would open the vault", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

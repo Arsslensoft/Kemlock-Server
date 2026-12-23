@@ -11,12 +11,37 @@
 use crate::error::{FedError, Result};
 use crate::extra::{AccountStanding, MemberApply, StoredOffer};
 use crate::home::{HomeRecord, Policy, VaultFederation};
-use crate::members::{self, MemberAccount};
+use crate::members::{self, Inherited, MemberAccount, SignedOut};
 use crate::message::{OfferState, Request, Response};
 use crate::ports::{PeerState, StoredHomeRecord};
-use crate::publish::entity_key;
+use crate::publish::{entity_key, whole_records};
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId, UserId};
+use std::collections::HashMap;
+
+const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
+
+/// What an admin was shown of an offer before accepting it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferTerms {
+    pub home: ServerId,
+    pub epoch: u64,
+    pub replicas: Vec<ServerId>,
+}
+
+impl OfferTerms {
+    /// Whether the stored offer still says this. An accepted one keeps the set the vault was given,
+    /// which holds the servers offered and may hold more.
+    fn matches(&self, offer: &StoredOffer) -> bool {
+        self.home == offer.home
+            && self.epoch == offer.epoch
+            && if offer.state == OfferState::Accepted {
+                self.replicas.iter().all(|r| offer.replicas.contains(r))
+            } else {
+                self.replicas == offer.replicas
+            }
+    }
+}
 
 /// The most offers (not yet accepted) this server keeps from one peer. A paired peer can offer any
 /// vault id it likes; past this its offers are answered as before and not kept, so it can't fill the
@@ -62,12 +87,62 @@ fn account_predates_member(records: &[StoredHomeRecord], user: UserId) -> bool {
             .collect()
     };
     match (
-        indexes(members::KIND).into_iter().max(),
+        indexes(members::KIND)
+            .into_iter()
+            .chain(indexes(members::HEIR_KIND))
+            .max(),
         indexes(crate::spaces::KIND_MEMBER).into_iter().min(),
     ) {
         (Some(account), Some(member)) => account < member,
         _ => false,
     }
+}
+
+/// The account `record` carries in a `member-account` record, or in a `member-heir` one.
+fn carried_account(record: &HomeRecord) -> Option<MemberAccount> {
+    match record.kind.as_str() {
+        members::KIND => MemberAccount::from_payload(&record.payload).ok(),
+        members::HEIR_KIND => Inherited::from_payload(&record.payload)
+            .ok()
+            .map(|heir| heir.account),
+        _ => None,
+    }
+}
+
+/// Of a space's records about one user, in index order: the newest account record, and the
+/// signed-out lists that still say something. A list `home`, the space's home now, signed always
+/// does. One a former home signed is overtaken by an account record made after it, which names
+/// the devices the account had then.
+pub(crate) fn about_member<'a>(
+    records: impl Iterator<Item = &'a HomeRecord>,
+    home: ServerId,
+) -> (Option<&'a HomeRecord>, Vec<&'a HomeRecord>) {
+    let mut account: Option<&HomeRecord> = None;
+    let mut signed_out = Vec::new();
+    for record in records {
+        match record.kind.as_str() {
+            members::KIND | members::HEIR_KIND => account = Some(record),
+            members::SIGNED_OUT_KIND => signed_out.push(record),
+            _ => {}
+        }
+    }
+    if let Some(account) = account {
+        signed_out.retain(|list| list.signer == home || list.index > account.index);
+    }
+    (account, signed_out)
+}
+
+/// Whether `records`, a space's own, hold the word of `server` itself that `account` is its
+/// member's: a `member-account` record it signed with the same sealed keys. No other server can
+/// make that up, and whoever has the word was told those keys by it.
+fn told_by(records: &[HomeRecord], server: ServerId, account: &MemberAccount) -> bool {
+    records
+        .iter()
+        .filter(|r| r.signer == server && r.kind == members::KIND)
+        .filter_map(carried_account)
+        .any(|said| {
+            said.id == account.id && said.sealed_private_keys == account.sealed_private_keys
+        })
 }
 
 impl<S: FedStore> Replica<S> {
@@ -114,7 +189,7 @@ impl<S: FedStore> Replica<S> {
                 if kept != held.replicas {
                     let mut next = held.clone();
                     next.replicas = kept.clone();
-                    self.store.put_vault(&next).await?;
+                    self.write_over(&held, &next).await?;
                 }
                 if replicas.iter().any(|r| !held.replicas.contains(r)) {
                     // Raised again, in place of one that was waiting for a set the home has since
@@ -139,6 +214,12 @@ impl<S: FedStore> Replica<S> {
             return Ok(OfferState::Pending);
         }
         match self.store.offer(vault).await? {
+            // Another server's offer waits for the admin. It stays: replaced, the admin could
+            // accept this one in its place. Declined, it makes way.
+            Some(existing) if existing.home != home && existing.state == OfferState::Pending => {
+                tracing::warn!(%peer, "ignored an offer of a vault another server has offered and the admin has not answered");
+                Ok(OfferState::Pending)
+            }
             Some(mut existing) if existing.home == home => {
                 if existing.state == OfferState::Pending
                     && (existing.epoch != epoch || existing.replicas != replicas)
@@ -231,6 +312,24 @@ impl<S: FedStore> Replica<S> {
         Ok(())
     }
 
+    /// Settles the vault's offer once a promotion has moved its home: whatever an earlier home
+    /// asked is not asked any more.
+    pub(crate) async fn retire_offer(&self, next: &VaultFederation) -> Result<()> {
+        let Some(offer) = self.store.offer(next.owner).await? else {
+            return Ok(());
+        };
+        self.store
+            .put_offer(&StoredOffer {
+                home: next.home,
+                epoch: next.epoch,
+                replicas: next.replicas.clone(),
+                state: OfferState::Accepted,
+                ..offer
+            })
+            .await?;
+        Ok(())
+    }
+
     /// The admin accepts the offered vault: this server now holds it as a replica. An account that
     /// already lives here as a copy from another server is not taken over this way: see
     /// [`accept_offer_rehoming`](Self::accept_offer_rehoming).
@@ -247,11 +346,34 @@ impl<S: FedStore> Replica<S> {
         vault: Owner,
         rehome: bool,
     ) -> Result<VaultFederation> {
-        let mut offer = self
+        self.accept_read_offer(vault, rehome, None).await
+    }
+
+    /// [`accept_offer_rehoming`](Self::accept_offer_rehoming) for the offer as the admin read it:
+    /// refused when the stored one says something else by now.
+    pub async fn accept_offer_as_seen(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: &OfferTerms,
+    ) -> Result<VaultFederation> {
+        self.accept_read_offer(vault, rehome, Some(seen)).await
+    }
+
+    async fn accept_read_offer(
+        &self,
+        vault: Owner,
+        rehome: bool,
+        seen: Option<&OfferTerms>,
+    ) -> Result<VaultFederation> {
+        let offer = self
             .store
             .offer(vault)
             .await?
             .ok_or(FedError::UnknownVault)?;
+        if seen.is_some_and(|seen| !seen.matches(&offer)) {
+            return Err(FedError::Refused(OFFER_CHANGED));
+        }
         if offer.state == OfferState::Accepted {
             return self
                 .store
@@ -266,7 +388,19 @@ impl<S: FedStore> Replica<S> {
         {
             return Err(FedError::CopyFromAnotherServer);
         }
-        let held = self.store.get_vault(vault).await?.filter(|v| {
+        let current = self.store.get_vault(vault).await?;
+        // A request left over from before a change of home must not put the old one back.
+        if current.as_ref().is_some_and(|held| {
+            held.supersedes(&VaultFederation {
+                epoch: offer.epoch,
+                ..VaultFederation::federated(vault, offer.home, Vec::new())
+            })
+        }) {
+            return Err(FedError::Refused(
+                "the vault has had another home since this was asked",
+            ));
+        }
+        let held = current.filter(|v| {
             v.policy == Policy::Federated && v.home == offer.home && v.epoch == offer.epoch
         });
         let federation = match held {
@@ -288,10 +422,19 @@ impl<S: FedStore> Replica<S> {
         if !federation.holds(self.server_id()) {
             return Err(FedError::Refused("this server is not in the vault's set"));
         }
-        self.store.put_vault(&federation).await?;
-        offer.state = OfferState::Accepted;
-        offer.replicas = federation.replicas.clone();
-        self.store.put_offer(&offer).await?;
+        let accepted = StoredOffer {
+            state: OfferState::Accepted,
+            replicas: federation.replicas.clone(),
+            ..offer.clone()
+        };
+        // Written only while the offer still reads as it did: another can arrive at any moment.
+        if !self
+            .store
+            .accept_stored_offer(&offer, &accepted, &federation)
+            .await?
+        {
+            return Err(FedError::Refused(OFFER_CHANGED));
+        }
         Ok(federation)
     }
 
@@ -345,6 +488,16 @@ impl<S: FedStore> Replica<S> {
     /// Applies a home record this server stored as applied. A kind this server doesn't know is
     /// kept (for relaying) and otherwise ignored.
     pub(crate) async fn apply_home_record(&self, record: &HomeRecord) {
+        let whole;
+        let record = if record.kind == crate::parts::KIND {
+            let Some(joined) = self.joined_record(record).await else {
+                return;
+            };
+            whole = joined;
+            &whole
+        } else {
+            record
+        };
         if crate::chain::is_chain_kind(&record.kind) {
             self.apply_chain_home_record(record.vault, &record.payload)
                 .await;
@@ -359,41 +512,209 @@ impl<S: FedStore> Replica<S> {
             self.apply_signed_writes_record(record).await;
             return;
         }
-        if record.kind != members::KIND {
+        if record.kind == members::SIGNED_OUT_KIND {
+            self.apply_signed_out_record(record).await;
+            return;
+        }
+        if record.kind != members::KIND && record.kind != members::HEIR_KIND {
             tracing::debug!(kind = %record.kind, "a home record of a kind this server doesn't apply");
             return;
         }
         self.apply_member_record(record).await;
     }
 
-    /// Applies a `member-account` home record this server stored as applied.
-    pub(crate) async fn apply_member_record(&self, record: &HomeRecord) {
-        let account = match MemberAccount::from_payload(&record.payload) {
-            Ok(account) => account,
+    /// Whether `user` belongs to `vault` as this server knows it: the owner of a personal vault,
+    /// or a confirmed member of a space.
+    async fn belongs_to(&self, vault: Owner, user: UserId) -> bool {
+        match vault {
+            Owner::User(owner) => user == owner,
+            Owner::Space(_) => self
+                .store
+                .member_ids(vault)
+                .await
+                .is_ok_and(|ids| ids.contains(&user)),
+        }
+    }
+
+    /// Applies a `member-signed-out` home record this server stored as applied. `false` when the
+    /// store failed, so it is worth doing again.
+    pub(crate) async fn apply_signed_out_record(&self, record: &HomeRecord) -> bool {
+        let gone = match SignedOut::from_payload(&record.payload) {
+            Ok(gone) => gone,
             Err(e) => {
-                tracing::warn!(error = %e, "a member account record is not valid");
-                return;
+                tracing::warn!(error = %e, "a signed-out record is not valid");
+                return true;
             }
         };
+        if !matches!(record.vault, Owner::Space(_))
+            || !self.belongs_to(record.vault, gone.user).await
+        {
+            return true;
+        }
+        // The servers this space has a record of the account by. A space whose home was never
+        // that of the member has none, so it can't touch the copy.
+        let records = match self.held_home_records(record.vault).await {
+            Ok(records) => whole_records(&records),
+            Err(e) => {
+                tracing::warn!(error = %e, "the records of a space could not be read");
+                return false;
+            }
+        };
+        let vouched: Vec<ServerId> = records
+            .iter()
+            .filter(|r| carried_account(r).is_some_and(|a| a.id == gone.user))
+            .map(|r| r.signer)
+            .collect();
+        if let Err(e) = self
+            .store
+            .sign_out_copied_devices(record.signer, gone.user, &vouched, &gone.devices)
+            .await
+        {
+            tracing::warn!(error = %e, "a member's devices could not be signed out");
+            return false;
+        }
+        true
+    }
+
+    /// Whether a stored account record may be applied again, long after it arrived: where no
+    /// account is held yet, or over a copy only when `home`, the space's home now, signed it and
+    /// the copy is not newer by the account's own versions. A former home's record can be older
+    /// than what the account has since become: applied again it would bring back replaced keys,
+    /// and the devices signed out with them.
+    pub(crate) async fn may_apply_again(
+        &self,
+        record: &HomeRecord,
+        home: ServerId,
+    ) -> Result<bool> {
+        let Some(account) = carried_account(record) else {
+            return Ok(false);
+        };
+        Ok(match self.store.account_standing(account.id).await? {
+            AccountStanding::Unknown => true,
+            AccountStanding::Copy(_) if record.signer == home => self
+                .store
+                .copied_account(account.id)
+                .await?
+                .is_none_or(|(_, held)| {
+                    (held.key_version, held.updated_at) <= (account.key_version, account.updated_at)
+                }),
+            _ => false,
+        })
+    }
+
+    /// Whether the account copy a record's entity key names follows `server`.
+    async fn follows(&self, key: &[u8], server: ServerId) -> bool {
+        let Ok(id) = <[u8; 16]>::try_from(key) else {
+            return false;
+        };
+        let user = UserId(uuid::Uuid::from_bytes(id));
+        matches!(
+            self.store.account_standing(user).await,
+            Ok(AccountStanding::Copy(home)) if home == server
+        )
+    }
+
+    /// Applies, once, the member records of the kinds a server stored before it knew them: a
+    /// replica updated after they arrived keeps them as applied, and is not sent them again.
+    pub async fn replay_member_records(&self) -> Result<()> {
+        if self.store.member_records_replayed().await? {
+            return Ok(());
+        }
+        // What this server signed itself it has nothing to learn from.
+        let me = self.server_id();
+        let mut complete = true;
+        for settings in self.store.list_vaults().await? {
+            if !matches!(settings.owner, Owner::Space(_)) || settings.policy != Policy::Federated {
+                continue;
+            }
+            let records = match self.held_home_records(settings.owner).await {
+                Ok(records) => whole_records(&records),
+                // One space that can't be read doesn't hold back the others.
+                Err(e) => {
+                    tracing::warn!(error = %e, "the records of a space could not be read");
+                    complete = false;
+                    continue;
+                }
+            };
+            let mut by_user: HashMap<Vec<u8>, Vec<&HomeRecord>> = HashMap::new();
+            for record in &records {
+                if matches!(
+                    record.kind.as_str(),
+                    members::KIND | members::HEIR_KIND | members::SIGNED_OUT_KIND
+                ) && let Some(key) = entity_key(&record.payload)
+                {
+                    by_user.entry(key).or_default().push(record);
+                }
+            }
+            for (key, of_user) in &by_user {
+                let (account, mut standing) = about_member(of_user.iter().copied(), settings.home);
+                standing.retain(|record| record.signer != me);
+                // Every list first, as a replica that had been up to date applied each when it
+                // arrived: however often the space changed homes since, none was passed over.
+                let lists: Vec<&HomeRecord> = of_user
+                    .iter()
+                    .copied()
+                    .filter(|r| r.kind == members::SIGNED_OUT_KIND && r.signer != me)
+                    .collect();
+                for record in &lists {
+                    complete &= self.apply_signed_out_record(record).await;
+                }
+                // Then the newest account record, which gives back what it names: an heir's
+                // was never applied, and a home's is applied again for the copy that follows it.
+                if let Some(record) = account.filter(|r| r.signer != me) {
+                    let wanted = record.kind == members::HEIR_KIND
+                        || (!lists.is_empty() && self.follows(key, record.signer).await);
+                    if wanted {
+                        complete &= match self.may_apply_again(record, settings.home).await {
+                            Ok(true) => self.apply_member_record(record).await,
+                            Ok(false) => true,
+                            // Not known is not "no": looked at again at the next start.
+                            Err(_) => false,
+                        };
+                    }
+                }
+                // And the lists that still stand after it.
+                for record in &standing {
+                    complete &= self.apply_signed_out_record(record).await;
+                }
+            }
+        }
+        // What the store failed to take is tried again at the next start.
+        if complete {
+            self.store.mark_member_records_replayed().await?;
+        }
+        Ok(())
+    }
+
+    /// Applies a `member-account` or `member-heir` home record this server stored as applied.
+    /// `false` when the store failed, so it is worth doing again.
+    pub(crate) async fn apply_member_record(&self, record: &HomeRecord) -> bool {
+        let parsed = if record.kind == members::HEIR_KIND {
+            Inherited::from_payload(&record.payload).map(|h| (Some(h.origin), h.account))
+        } else {
+            MemberAccount::from_payload(&record.payload).map(|account| (None, account))
+        };
+        let (origin, account) = match parsed {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                tracing::warn!(error = %e, "a member account record is not valid");
+                return true;
+            }
+        };
+        if origin.is_some() && !matches!(record.vault, Owner::Space(_)) {
+            return true;
+        }
         // The home may only publish accounts that belong to its vault: the owner of a personal
         // vault, or a confirmed member of a space as this server knows it. Otherwise the home of
         // any vault this server replicates could replace the copy of a user who belongs to
         // another vault, devices and keys included.
-        let belongs = match record.vault {
-            Owner::User(owner) => account.id == owner,
-            Owner::Space(_) => self
-                .store
-                .member_ids(record.vault)
-                .await
-                .is_ok_and(|ids| ids.contains(&account.id)),
-        };
-        if !belongs {
+        if !self.belongs_to(record.vault, account.id).await {
             tracing::warn!(
                 user = %account.id,
                 vault = ?record.vault,
                 "a member account record for an account that is not in the vault was refused"
             );
-            return;
+            return true;
         }
         // The server keeps only a public-key bundle whose own signature verifies (docs/crypto.md),
         // and a peer's copy is no exception. An account with no keys yet has an empty bundle.
@@ -402,27 +723,39 @@ impl<S: FedStore> Replica<S> {
                 user = %account.id,
                 "a member account record whose public-key bundle does not verify was refused"
             );
-            return;
+            return true;
         }
         if !past_bundles_are_signed(&account) {
             tracing::warn!(
                 user = %account.id,
                 "a member account record whose past bundles do not verify was refused"
             );
-            return;
+            return true;
         }
-        match self
-            .store
-            .apply_member_account(record.vault, record.signer, &account)
-            .await
-        {
+        let applied = match origin {
+            Some(origin) => {
+                self.store
+                    .apply_inherited_account(record.vault, record.signer, origin, &account)
+                    .await
+            }
+            None => {
+                self.store
+                    .apply_member_account(record.vault, record.signer, &account)
+                    .await
+            }
+        };
+        match applied {
             Ok(MemberApply::Refused) => tracing::warn!(
                 user = %account.id,
                 "a member's account was not copied: this server has an account with that id or email"
             ),
             Ok(MemberApply::Applied | MemberApply::Unchanged) => {}
-            Err(e) => tracing::warn!(error = %e, "a member account could not be stored"),
+            Err(e) => {
+                tracing::warn!(error = %e, "a member account could not be stored");
+                return false;
+            }
         }
+        true
     }
 
     /// At the home: publishes a home record for every member account of `vault` that changed since
@@ -438,24 +771,67 @@ impl<S: FedStore> Replica<S> {
             Owner::Space(_) => self.store.home_records(vault, 0, u32::MAX).await?,
             Owner::User(_) => Vec::new(),
         };
+        // A space that was taken over from another home has members whose accounts that home
+        // spoke for, and its replicas may hold copies that follow it.
+        let taken_over = matches!(vault, Owner::Space(_)) && publisher.taken_over();
+        let told = if taken_over {
+            whole_records(&existing)
+        } else {
+            Vec::new()
+        };
         for user in self.store.member_ids(vault).await? {
-            let Some(account) = self.store.member_account(user).await? else {
+            let key = user.0.as_bytes();
+            let (origin, account) = match self.store.member_account(user).await? {
+                Some(account) => (None, Some(account)),
+                None if !taken_over => (None, None),
+                // This server's copy, only where the space has the word of the server it
+                // follows: what a former home alone says of a member is published by no one.
+                None => match self.store.copied_account(user).await? {
+                    Some((follows, account)) if told_by(&told, follows, &account) => {
+                        (Some(follows), Some(account))
+                    }
+                    _ => (None, None),
+                },
+            };
+            // Before the account: the record made now no longer lists what was signed out.
+            if taken_over {
+                let mut devices = self
+                    .store
+                    .signed_out_devices(user, members::MAX_SIGNED_OUT)
+                    .await?;
+                devices.sort_by_key(|device| device.id);
+                if !devices.is_empty() || publisher.last(members::SIGNED_OUT_KIND, key).is_some() {
+                    let gone = SignedOut { user, devices };
+                    self.publish(&mut publisher, members::SIGNED_OUT_KIND, gone.to_payload())
+                        .await?;
+                }
+            }
+            let Some(mut account) = account else {
                 continue;
             };
             if account_predates_member(&existing, user) {
-                publisher.forget(members::KIND, user.0.as_bytes().to_vec());
+                publisher.forget(members::KIND, key.to_vec());
+                publisher.forget(members::HEIR_KIND, key.to_vec());
             }
             // A replica that doesn't read past bundles refuses the whole record, so they go only
             // when every server of the vault says it does. The record is made again when they do.
-            let mut account = account;
             if !self
                 .vault_advertises(vault, crate::writes::PAST_BUNDLES_CAPABILITY)
                 .await?
             {
                 account.past_bundles.clear();
             }
-            self.publish(&mut publisher, members::KIND, account.to_payload())
-                .await?;
+            match origin {
+                Some(origin) => {
+                    let heir = Inherited { origin, account };
+                    self.publish(&mut publisher, members::HEIR_KIND, heir.to_payload())
+                        .await?;
+                }
+                None => {
+                    self.publish(&mut publisher, members::KIND, account.to_payload())
+                        .await?;
+                }
+            }
         }
         Ok(publisher.made)
     }
@@ -464,6 +840,7 @@ impl<S: FedStore> Replica<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extra::FedAdminRepo as _;
     use crate::memory::MemoryStore;
     use crate::ports::VaultRepo;
     use crate::suite::Suite;
@@ -617,7 +994,6 @@ mod tests {
         assert_eq!(answer, Ok(OfferState::Accepted));
         let held = replica.store.get_vault(vault).await.expect("read");
         assert_eq!(held.expect("held").replicas, accepted.replicas);
-        use crate::extra::FedAdminRepo as _;
         let waiting = replica.store.offer(vault).await.expect("read");
         assert_eq!(
             waiting.expect("kept for the admin").state,
@@ -668,7 +1044,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_home_that_removes_one_server_and_adds_another_has_the_removal_at_once() {
-        use crate::extra::FedAdminRepo as _;
         use crate::ports::VaultRepo as _;
         let (x, y) = (ServerId::random(), ServerId::random());
         let (replica, home, me, vault, accepted) = holding(&[x]).await;
@@ -694,7 +1069,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_offer_waiting_for_servers_the_home_has_since_taken_away_is_dropped_or_refreshed() {
-        use crate::extra::FedAdminRepo as _;
         use crate::ports::VaultRepo as _;
         let (x, y) = (ServerId::random(), ServerId::random());
         let (replica, home, me, vault, accepted) = holding(&[x]).await;
@@ -737,7 +1111,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_offer_gets_the_same_answer_whether_or_not_the_vault_lives_here() {
-        use crate::extra::FedAdminRepo as _;
         use crate::ports::VaultRepo as _;
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
         let ib = identity(2, NOW, &Suite::IMPLEMENTED);
@@ -784,6 +1157,14 @@ mod tests {
         let space = Owner::Space(snapshot.state.space.id);
         let member = snapshot.state.members[0].clone();
         let acct = account(member.user);
+        r.store
+            .put_vault(&VaultFederation::federated(
+                space,
+                home,
+                vec![ServerId::random()],
+            ))
+            .await
+            .expect("a vault");
 
         // The home made the account record first (as homes did before this change), and the
         // replica refused it for want of the member record. It is stored as applied all the same.
@@ -955,21 +1336,23 @@ mod tests {
         a.publish_members(space).await.expect("published");
         assert_eq!(published(&a).await, 0);
 
-        // It is upgraded: the record is made again, with them.
-        a.store.remove_peer(peer).await.expect("removed");
+        // It is upgraded and says so: the record is made again, with them.
+        let upgraded = paired(vec![crate::writes::PAST_BUNDLES_CAPABILITY.to_owned()]);
         a.store
-            .insert_peer(&paired(vec![
-                crate::writes::PAST_BUNDLES_CAPABILITY.to_owned(),
-            ]))
+            .update_peer_descriptor(
+                peer,
+                &upgraded.operator,
+                &upgraded.addresses,
+                &upgraded.suites,
+            )
             .await
-            .expect("a peer");
+            .expect("updated");
         assert_eq!(a.publish_members(space).await.expect("published"), 1);
         assert_eq!(published(&a).await, 1);
     }
 
     #[tokio::test]
     async fn a_peer_cannot_fill_the_list_of_offers() {
-        use crate::extra::FedAdminRepo as _;
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
         let ib = identity(2, NOW, &Suite::IMPLEMENTED);
         let (home, me) = (ia.server, ib.server);
@@ -1005,6 +1388,93 @@ mod tests {
         assert_eq!(
             replica.store.list_offers().await.expect("list").len(),
             MAX_OFFERS_PER_PEER
+        );
+    }
+
+    #[tokio::test]
+    async fn an_offer_is_accepted_only_as_it_was_read_and_another_server_cannot_replace_it() {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let third = identity(3, NOW, &Suite::IMPLEMENTED);
+        let other = third.server;
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        replica.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        replica.pin_peer(&third.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        replica.store.set_owned(vault, false);
+        replica
+            .receive_offer(home, vault, home, 1, &[me], NOW)
+            .await
+            .expect("offered");
+        let read = OfferTerms {
+            home,
+            epoch: 1,
+            replicas: vec![me],
+        };
+        // Another server's offer of the same vault doesn't take its place.
+        assert_eq!(
+            replica
+                .receive_offer(other, vault, other, 1, &[me], NOW)
+                .await,
+            Ok(OfferState::Pending)
+        );
+        let held = replica.store.offer(vault).await.expect("read");
+        assert_eq!(held.map(|o| o.home), Some(home));
+        // The home widens the set after the admin read it.
+        replica
+            .receive_offer(home, vault, home, 1, &[me, other], NOW)
+            .await
+            .expect("offered again");
+        assert!(matches!(
+            replica.accept_offer_as_seen(vault, false, &read).await,
+            Err(FedError::Refused(_))
+        ));
+        let read = OfferTerms {
+            replicas: vec![me, other],
+            ..read
+        };
+        let held = replica
+            .accept_offer_as_seen(vault, false, &read)
+            .await
+            .expect("accepted as read");
+        assert_eq!(held.home, home);
+    }
+
+    #[tokio::test]
+    async fn a_request_left_over_from_before_a_promotion_does_not_restore_the_old_home() {
+        use crate::ports::VaultRepo as _;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let other = identity(3, NOW, &Suite::IMPLEMENTED).server;
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        replica.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        replica.store.set_owned(vault, false);
+        replica
+            .receive_offer(home, vault, home, 1, &[me, other], NOW)
+            .await
+            .expect("offered");
+        // The vault has moved to another home under the next epoch since.
+        let moved = VaultFederation {
+            epoch: 2,
+            ..VaultFederation::federated(vault, other, vec![me, home])
+        };
+        replica.store.put_vault(&moved).await.expect("moved");
+        assert!(matches!(
+            replica.accept_offer(vault).await,
+            Err(FedError::Refused(_))
+        ));
+        assert_eq!(
+            replica.store.get_vault(vault).await,
+            Ok(Some(moved.clone()))
+        );
+        replica.retire_offer(&moved).await.expect("settled");
+        let offer = replica.store.offer(vault).await.expect("read");
+        assert_eq!(
+            offer.map(|o| (o.home, o.state)),
+            Some((other, OfferState::Accepted))
         );
     }
 
@@ -1070,5 +1540,136 @@ mod tests {
                 .expect("read")
                 .is_some()
         );
+    }
+    #[test]
+    fn a_former_homes_sign_outs_are_overtaken_by_a_later_account_record() {
+        let vault = Owner::Space(SpaceId::random());
+        let (former, current) = (ServerId::random(), ServerId::random());
+        let at = |signer, epoch, n, kind: &str| HomeRecord {
+            vault,
+            index: crate::home::home_index(epoch, n),
+            epoch,
+            kind: kind.to_owned(),
+            payload: Vec::new(),
+            signer,
+        };
+        let lists = |records: &[HomeRecord], home| -> Vec<u64> {
+            let (_, signed_out) = about_member(records.iter(), home);
+            signed_out.iter().map(|record| record.index).collect()
+        };
+        let old = at(former, 2, 1, members::SIGNED_OUT_KIND);
+        let own = at(current, 3, 1, members::SIGNED_OUT_KIND);
+        let account = at(current, 3, 2, members::KIND);
+
+        // Alone it stands; an account record made after it overtakes it, and the home's own
+        // list stands whichever came first.
+        let alone = [old.clone()];
+        assert_eq!(lists(&alone, current), [old.index]);
+        let all = [old.clone(), own.clone(), account.clone()];
+        assert_eq!(lists(&all, current), [own.index]);
+        // Nothing newer than it: it stands, though its signer is home no more.
+        let later = at(former, 2, 2, members::SIGNED_OUT_KIND);
+        let inherited = at(former, 2, 1, members::HEIR_KIND);
+        assert_eq!(lists(&[inherited, later.clone()], current), [later.index]);
+    }
+
+    /// The records of one space that can't be read don't hold back the other spaces'.
+    #[tokio::test]
+    async fn one_unreadable_space_does_not_stop_the_replay_of_the_others() {
+        use crate::ports::HomeStatus;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let user = UserId::random();
+        let spaces = [(); 2].map(|()| Owner::Space(SpaceId::random()));
+        for vault in spaces {
+            replica
+                .store
+                .put_vault(&VaultFederation::federated(vault, home, vec![me]))
+                .await
+                .expect("a vault");
+            replica.store.set_members(vault, vec![user]);
+            let claim = Inherited {
+                origin: ServerId::random(),
+                account: account(user),
+            };
+            let held = StoredHomeRecord {
+                signed: Vec::new(),
+                record: HomeRecord {
+                    kind: members::HEIR_KIND.to_owned(),
+                    payload: claim.to_payload(),
+                    ..record(vault, home, &claim.account)
+                },
+                status: HomeStatus::Applied,
+            };
+            replica
+                .store
+                .put_home_record(&held)
+                .await
+                .expect("a record");
+        }
+        replica.store.set_unreadable(spaces[0]);
+
+        assert_eq!(replica.replay_member_records().await, Ok(()));
+        assert_eq!(replica.store.applied_accounts(), [(home, user)]);
+    }
+    /// The replay is the first time a replica hears these records: a former home's sign-out is
+    /// applied though that home's own account record followed it and the space has moved on.
+    #[tokio::test]
+    async fn the_replay_applies_a_former_homes_sign_out() {
+        use crate::ports::HomeStatus;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (former, me) = (ia.server, ib.server);
+        let current = ServerId::random();
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let user = UserId::random();
+        let vault = Owner::Space(SpaceId::random());
+        let settings = VaultFederation {
+            epoch: 2,
+            ..VaultFederation::federated(vault, current, vec![me])
+        };
+        replica.store.put_vault(&settings).await.expect("a vault");
+        replica.store.set_members(vault, vec![user]);
+        let account = account(user);
+        let gone = SignedOut {
+            user,
+            devices: vec![members::SignedOutDevice {
+                id: kemlock_domain::DeviceId::random(),
+                registered_at: 1_700_000_000,
+                jkt: None,
+            }],
+        };
+        let records = [
+            (1, members::SIGNED_OUT_KIND, gone.to_payload()),
+            (2, members::KIND, account.to_payload()),
+        ];
+        for (n, kind, payload) in records {
+            let held = StoredHomeRecord {
+                signed: Vec::new(),
+                record: HomeRecord {
+                    index: crate::home::home_index(1, n),
+                    kind: kind.to_owned(),
+                    payload,
+                    ..record(vault, former, &account)
+                },
+                status: HomeStatus::Applied,
+            };
+            replica
+                .store
+                .put_home_record(&held)
+                .await
+                .expect("a record");
+        }
+
+        replica
+            .store
+            .set_account_standing(user, AccountStanding::Copy(former));
+
+        assert_eq!(replica.replay_member_records().await, Ok(()));
+        assert_eq!(replica.store.applied_sign_outs(), [(former, user)]);
+        // The former home's account record is not put over the copy held.
+        assert!(replica.store.applied_accounts().is_empty());
     }
 }

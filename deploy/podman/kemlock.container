@@ -31,6 +31,8 @@ Environment=KEMLOCK_SIGNUPS_ALLOWED=false
 # Secret=kemlock-server-key,type=env,target=KEMLOCK_SERVER_KEY
 
 ReadOnly=true
+# A stop waits for the requests in flight and for the mail still to send; Podman's default is 10 s.
+PodmanArgs=--stop-timeout=70
 DropCapability=ALL
 NoNewPrivileges=true
 
@@ -44,7 +46,8 @@ Notify=healthy
 
 [Service]
 Restart=always
-TimeoutStartSec=300
+# The server is healthy only once an upgrade's migrations are done: don't stop it in the middle.
+TimeoutStartSec=3600
 
 [Install]
 WantedBy=default.target

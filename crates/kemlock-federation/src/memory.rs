@@ -7,9 +7,9 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::{VaultFederation, home_index};
+use crate::home::{Policy, VaultFederation, home_index, keep_earlier, peek_promotion};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::keyrecs::{KeyStore, StoredKeyRecord};
+use crate::keyrecs::{self, KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
 use crate::ports::{
     ApplyOutcome, ExportPage, Exported, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState,
@@ -57,6 +57,7 @@ struct State {
     switches: HashMap<ServerId, LogSwitches>,
     cursors: HashMap<(ServerId, Owner), VersionVector>,
     vaults: HashMap<Owner, VaultFederation>,
+    earlier_promotions: HashMap<Owner, Vec<Vec<u8>>>,
     home_records: Vec<StoredHomeRecord>,
     /// The collection of each item of a space, as the newest version applied names it.
     collections: HashMap<ItemId, kemlock_domain::spaces::CollectionId>,
@@ -154,6 +155,7 @@ pub struct MemoryStore {
 /// What the in-memory store keeps beside the items and the peers.
 #[derive(Debug, Default)]
 struct Extras {
+    shared_files: HashMap<String, Vec<u8>>,
     snapshots: HashMap<SpaceId, SpaceSnapshot>,
     space_applied: Vec<SpaceRecord>,
     vault_events: HashMap<Owner, Vec<LogEntry>>,
@@ -169,6 +171,8 @@ struct Extras {
     withheld: HashMap<(ServerId, Owner), Withheld>,
     /// The members `member_ids` answers with, by vault.
     members: HashMap<Owner, Vec<UserId>>,
+    /// The members who may only view: they sign no manifest.
+    view_only: HashSet<(Owner, UserId)>,
     /// The members `writer_ids` adds to them: those who left.
     former_members: HashMap<Owner, Vec<UserId>>,
     /// What `space_has_collection` answers, where a test says: absent means yes.
@@ -177,6 +181,10 @@ struct Extras {
     edits: HashMap<(Owner, UserId, kemlock_domain::spaces::CollectionId), Option<bool>>,
     /// The account copies applied: the home that signed and the user.
     accounts_applied: Vec<(ServerId, UserId)>,
+    /// The signed-out lists applied, as (the home that signed them, the user).
+    sign_outs_applied: Vec<(ServerId, UserId)>,
+    /// The vaults whose home records can't be read, as a corrupt row leaves them.
+    unreadable: HashSet<Owner>,
     /// The accounts that live here, for `member_account`.
     accounts_held: HashMap<UserId, crate::members::MemberAccount>,
     /// What `account_standing` answers, where a test says: absent means nothing is held.
@@ -195,6 +203,8 @@ struct Extras {
     unowned: HashSet<Owner>,
     /// Personal vaults whose account lives on this store (not a copy), for `erase_vault`.
     local_accounts: HashSet<Owner>,
+    manifests: HashMap<Owner, kemlock_domain::manifest::SignedManifest>,
+    signer_bundles: HashMap<UserId, Vec<u8>>,
     /// The attachment rows, for `BlobSync`.
     attachments: Vec<kemlock_domain::Attachment>,
     /// Where each peer's list of a vault's attachments stopped.
@@ -225,6 +235,7 @@ impl MemoryStore {
                 switches: HashMap::new(),
                 cursors: HashMap::new(),
                 vaults: HashMap::new(),
+                earlier_promotions: HashMap::new(),
                 home_records: Vec::new(),
                 collections: HashMap::new(),
             })),
@@ -306,8 +317,18 @@ impl MemoryStore {
         self.len() == 0
     }
 
+    /// The shared copy of a file, as [`ReplicaStore::share_file`] left it.
+    pub fn shared_file_of(&self, name: &str) -> Option<Vec<u8>> {
+        self.extras().shared_files.get(name).cloned()
+    }
+
     fn extras(&self) -> MutexGuard<'_, Extras> {
         self.extras.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes reading `vault`'s home records fail.
+    pub fn set_unreadable(&self, vault: Owner) {
+        self.extras().unreadable.insert(vault);
     }
 
     /// Sets what the home's store would read of a space, for publishing.
@@ -352,6 +373,11 @@ impl MemoryStore {
         self.extras().members.insert(vault, members);
     }
 
+    /// Makes `user` a member of `vault` who may only view it.
+    pub fn set_view_only(&self, vault: Owner, user: UserId) {
+        self.extras().view_only.insert((vault, user));
+    }
+
     /// Sets what `space_has_collection` answers for `collection` of `vault`.
     pub fn set_has_collection(
         &self,
@@ -394,6 +420,10 @@ impl MemoryStore {
     }
 
     /// An account that lives on this store, as `member_account` answers for it.
+    pub fn set_signer_bundle(&self, user: UserId, bundle: Vec<u8>) {
+        self.extras().signer_bundles.insert(user, bundle);
+    }
+
     pub fn set_member_account(&self, account: crate::members::MemberAccount) {
         self.extras().accounts_held.insert(account.id, account);
     }
@@ -406,6 +436,11 @@ impl MemoryStore {
     /// The account copies applied so far, as (the home that signed them, the user).
     pub fn applied_accounts(&self) -> Vec<(ServerId, UserId)> {
         self.extras().accounts_applied.clone()
+    }
+
+    /// The signed-out lists applied so far, as (the home that signed them, the user).
+    pub fn applied_sign_outs(&self) -> Vec<(ServerId, UserId)> {
+        self.extras().sign_outs_applied.clone()
     }
 
     /// The space records applied at this replica, in order.
@@ -489,8 +524,24 @@ impl PeerRepo for MemoryStore {
             extras.pending_addresses.retain(|p| p.peer != id);
             extras.held_rotations.retain(|h| h.server != id);
             extras.trusted_addresses.remove(&id);
+            extras.offers.retain(|_, offer| offer.home != id);
+            extras.peer_events.retain(|e| e.from != id);
+            extras.withheld.retain(|(peer, _), _| *peer != id);
         }
         let mut st = self.lock();
+        let me = st.server;
+        for vault in st.vaults.values_mut() {
+            // Nothing a server that is no longer a peer signed waits to be accepted.
+            vault
+                .held_demotion
+                .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
+            if vault.home == me && vault.replicas.contains(&id) {
+                vault.replicas.retain(|r| *r != id);
+                if vault.replicas.is_empty() {
+                    vault.policy = Policy::Local;
+                }
+            }
+        }
         st.switches.remove(&id);
         st.cursors.retain(|(peer, _), _| *peer != id);
         Ok(st.peers.remove(&id).is_some())
@@ -516,8 +567,27 @@ impl VaultRepo for MemoryStore {
     }
 
     async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {
-        self.lock().vaults.insert(vault.owner, vault.clone());
+        let mut state = self.lock();
+        let previous = state
+            .vaults
+            .get(&vault.owner)
+            .and_then(|v| v.promotion.clone());
+        keep_earlier(
+            state.earlier_promotions.entry(vault.owner).or_default(),
+            previous.as_deref(),
+            vault.promotion.as_deref(),
+        );
+        state.vaults.insert(vault.owner, vault.clone());
         Ok(())
+    }
+
+    async fn earlier_promotions(&self, owner: Owner) -> Result<Vec<Vec<u8>>, StoreError> {
+        Ok(self
+            .lock()
+            .earlier_promotions
+            .get(&owner)
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn list_vaults(&self) -> Result<Vec<VaultFederation>, StoreError> {
@@ -561,6 +631,9 @@ impl VaultRepo for MemoryStore {
         after: u64,
         limit: u32,
     ) -> Result<Vec<StoredHomeRecord>, StoreError> {
+        if self.extras().unreadable.contains(&vault) {
+            return Err(StoreError::Backend("a record can't be read".to_owned()));
+        }
         let st = self.lock();
         let mut out: Vec<StoredHomeRecord> = st
             .home_records
@@ -623,6 +696,13 @@ impl VaultRepo for MemoryStore {
 impl ReplicaStore for MemoryStore {
     fn server_id(&self) -> ServerId {
         self.lock().server
+    }
+
+    async fn share_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.extras()
+            .shared_files
+            .insert(name.to_owned(), bytes.to_vec());
+        Ok(())
     }
 
     async fn export_since(
@@ -965,6 +1045,34 @@ impl crate::extra::FedAdminRepo for MemoryStore {
         Ok(())
     }
 
+    async fn pin_pairing(
+        &self,
+        peer: &Peer,
+        trusted: Option<&str>,
+        _acknowledgement: Option<&crate::extra::Acknowledgement>,
+    ) -> Result<(), StoreError> {
+        {
+            let mut extras = self.extras();
+            extras.past_keys.remove(&peer.id);
+            extras.pending_addresses.retain(|p| p.peer != peer.id);
+            extras.held_rotations.retain(|h| h.server != peer.id);
+            extras.mismatches.remove(&peer.id);
+            extras.peer_security.remove(&peer.id);
+            extras.blob_cursors.retain(|(id, _), _| *id != peer.id);
+            if let Some(address) = trusted {
+                let held = extras.trusted_addresses.entry(peer.id).or_default();
+                if !held.iter().any(|a| a == address) {
+                    held.push(address.to_owned());
+                }
+            }
+        }
+        let mut st = self.lock();
+        st.switches.remove(&peer.id);
+        st.cursors.retain(|(id, _), _| *id != peer.id);
+        st.peers.insert(peer.id, peer.clone());
+        Ok(())
+    }
+
     async fn update_peer_descriptor(
         &self,
         peer: ServerId,
@@ -1031,6 +1139,52 @@ impl crate::extra::FedAdminRepo for MemoryStore {
     }
 }
 impl crate::extra::MemberStore for MemoryStore {
+    async fn may_sign_manifest(&self, vault: Owner, user: UserId) -> Result<bool, StoreError> {
+        let extras = self.extras();
+        Ok(extras
+            .members
+            .get(&vault)
+            .is_some_and(|m| m.contains(&user))
+            && !extras.view_only.contains(&(vault, user)))
+    }
+
+    async fn item_revisions(&self, vault: Owner) -> Result<HashMap<ItemId, u64>, StoreError> {
+        let st = self.lock();
+        let mut revisions = HashMap::new();
+        for head in st.heads.values().filter(|i| i.owner == vault) {
+            let newest = st.versions_of(head.id).iter().map(|v| v.revision.0).max();
+            revisions.insert(head.id, newest.unwrap_or(head.revision.0));
+        }
+        Ok(revisions)
+    }
+
+    async fn latest_manifest(
+        &self,
+        vault: Owner,
+    ) -> Result<Option<kemlock_domain::manifest::SignedManifest>, StoreError> {
+        Ok(self.extras().manifests.get(&vault).cloned())
+    }
+
+    async fn signer_bundle(&self, user: UserId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self.extras().signer_bundles.get(&user).cloned())
+    }
+
+    async fn keep_manifest(
+        &self,
+        manifest: &kemlock_domain::manifest::SignedManifest,
+    ) -> Result<bool, StoreError> {
+        let mut extras = self.extras();
+        if extras
+            .manifests
+            .get(&manifest.owner)
+            .is_some_and(|held| held.counter >= manifest.counter)
+        {
+            return Ok(false);
+        }
+        extras.manifests.insert(manifest.owner, manifest.clone());
+        Ok(true)
+    }
+
     async fn member_ids(&self, vault: Owner) -> Result<Vec<UserId>, StoreError> {
         Ok(self
             .extras()
@@ -1122,6 +1276,28 @@ impl crate::extra::MemberStore for MemoryStore {
         &self,
         _vault: Owner,
         home: ServerId,
+        account: &crate::members::MemberAccount,
+    ) -> Result<crate::extra::MemberApply, StoreError> {
+        self.extras().accounts_applied.push((home, account.id));
+        Ok(crate::extra::MemberApply::Applied)
+    }
+
+    async fn sign_out_copied_devices(
+        &self,
+        signer: ServerId,
+        user: UserId,
+        _vouched: &[ServerId],
+        _devices: &[crate::members::SignedOutDevice],
+    ) -> Result<u64, StoreError> {
+        self.extras().sign_outs_applied.push((signer, user));
+        Ok(0)
+    }
+
+    async fn apply_inherited_account(
+        &self,
+        _vault: Owner,
+        home: ServerId,
+        _origin: ServerId,
         account: &crate::members::MemberAccount,
     ) -> Result<crate::extra::MemberApply, StoreError> {
         self.extras().accounts_applied.push((home, account.id));
@@ -1356,18 +1532,30 @@ impl crate::forget::Forgetting for MemoryStore {}
 impl KeyStore for MemoryStore {
     async fn put_key_record(&self, record: &StoredKeyRecord) -> Result<bool, StoreError> {
         let mut extras = self.extras();
-        if let Some(held) = extras
+        let same = |r: &StoredKeyRecord| r.server == record.server && r.kind == record.kind;
+        if extras
             .key_records
-            .iter_mut()
-            .find(|r| r.server == record.server && r.kind == record.kind)
+            .iter()
+            .any(|r| same(r) && r.issued_at >= record.issued_at)
         {
-            if held.issued_at >= record.issued_at {
-                return Ok(false);
-            }
-            *held = record.clone();
-            return Ok(true);
+            return Ok(false);
         }
+        extras
+            .key_records
+            .retain(|r| !same(r) || keyrecs::still_kept(r.issued_at, record.issued_at));
         extras.key_records.push(record.clone());
+        // Oldest first, so the ones over the count are the oldest.
+        let mut over = extras
+            .key_records
+            .iter()
+            .filter(|r| same(r))
+            .count()
+            .saturating_sub(keyrecs::MAX_KEPT_RECORDS);
+        extras.key_records.retain(|r| {
+            let drop = over > 0 && same(r);
+            over -= usize::from(drop);
+            !drop
+        });
         Ok(true)
     }
 
@@ -1701,7 +1889,7 @@ impl SendSync for MemoryStore {
             .lock()
             .vaults
             .get(&Owner::User(send.owner))
-            .is_some_and(|v| v.policy == crate::home::Policy::Federated && v.home == from);
+            .is_some_and(|v| v.policy == Policy::Federated && v.home == from);
         let mut extras = self.extras();
         let copied_from = extras.send_marks.get(&send.id).copied();
         let Some(held) = extras.sends.get_mut(&send.id) else {

@@ -858,3 +858,348 @@ async fn a_learned_key_is_kept_for_each_vault_and_replaced_only_in_its_own() {
         .expect("removed");
     assert!(store.learned_keys().await.expect("keys").is_empty());
 }
+
+#[tokio::test]
+async fn pairing_again_writes_over_a_revoked_peer_and_forgets_its_old_key() {
+    use kemlock_federation::extra::FedAdminRepo;
+    use kemlock_federation::keyrecs::{KeyStore, PendingAddresses};
+    let store = memory().await;
+    let old = peer(1);
+    store.insert_peer(&old).await.expect("insert");
+    store
+        .set_peer_state(old.id, PeerState::Revoked)
+        .await
+        .expect("revoked");
+    store
+        .trust_addresses(old.id, &["http://192.168.1.5".to_owned()])
+        .await
+        .expect("trusted");
+    store
+        .put_pending_addresses(&PendingAddresses {
+            peer: old.id,
+            operator: old.operator.clone(),
+            addresses: vec!["https://moved.example.org".to_owned()],
+            suites: old.suites.clone(),
+            received_at: 5,
+        })
+        .await
+        .expect("waiting");
+
+    let mut again = peer(2);
+    again.id = old.id;
+    store
+        .pin_pairing(&again, Some("http://192.168.1.5"), None)
+        .await
+        .expect("paired again");
+
+    assert_eq!(
+        store.get_peer(old.id).await.expect("get"),
+        Some(again.clone())
+    );
+    assert_eq!(store.pending_addresses(old.id).await.expect("read"), None);
+    assert_eq!(
+        store.trusted_addresses(old.id).await.expect("trusted"),
+        vec!["http://192.168.1.5".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn an_approval_is_written_only_while_what_was_read_still_waits() {
+    use kemlock_federation::extra::{FedAdminRepo, StoredOffer};
+    use kemlock_federation::keyrecs::{KeyStore, PendingAddresses};
+    use kemlock_federation::message::OfferState;
+    let store = memory().await;
+    let p = peer(1);
+    store.insert_peer(&p).await.expect("insert");
+
+    let waiting = PendingAddresses {
+        peer: p.id,
+        operator: p.operator.clone(),
+        addresses: vec!["https://moved.example.org".to_owned()],
+        suites: p.suites.clone(),
+        received_at: 5,
+    };
+    store
+        .put_pending_addresses(&waiting)
+        .await
+        .expect("waiting");
+    let mut other = waiting.clone();
+    other.addresses = vec!["https://other.example.org".to_owned()];
+    assert!(
+        !store
+            .approve_pending_addresses(&other)
+            .await
+            .expect("answered")
+    );
+    assert!(
+        store
+            .approve_pending_addresses(&waiting)
+            .await
+            .expect("approved")
+    );
+    let moved = store.get_peer(p.id).await.expect("get").expect("peer");
+    assert_eq!(moved.addresses, waiting.addresses);
+    assert_eq!(
+        store.trusted_addresses(p.id).await.expect("trusted"),
+        waiting.addresses
+    );
+    assert_eq!(store.pending_addresses(p.id).await.expect("read"), None);
+
+    let vault = user_owner();
+    let offer = StoredOffer {
+        vault,
+        home: p.id,
+        epoch: 1,
+        replicas: vec![ServerId::random()],
+        state: OfferState::Pending,
+        received_at: 5,
+    };
+    store.put_offer(&offer).await.expect("offered");
+    let accepted = StoredOffer {
+        state: OfferState::Accepted,
+        ..offer.clone()
+    };
+    let settings = VaultFederation::federated(vault, p.id, offer.replicas.clone());
+    let stale = StoredOffer {
+        epoch: 2,
+        ..offer.clone()
+    };
+    assert!(
+        !store
+            .accept_stored_offer(&stale, &accepted, &settings)
+            .await
+            .expect("answered")
+    );
+    assert_eq!(store.get_vault(vault).await.expect("read"), None);
+    assert!(
+        store
+            .accept_stored_offer(&offer, &accepted, &settings)
+            .await
+            .expect("accepted")
+    );
+    assert_eq!(store.get_vault(vault).await.expect("read"), Some(settings));
+    assert_eq!(store.offer(vault).await.expect("read"), Some(accepted));
+}
+
+#[tokio::test]
+async fn the_promotions_before_the_current_one_are_kept_in_order() {
+    let store = memory().await;
+    let vault = user_owner();
+    let mut settings = VaultFederation::federated(vault, peer(1).id, vec![peer(2).id]);
+    store.put_vault(&settings).await.expect("put");
+    for promotion in [1u8, 2, 2, 3] {
+        settings.promotion = Some(vec![promotion; 3]);
+        store.put_vault(&settings).await.expect("put");
+    }
+    assert_eq!(
+        store.earlier_promotions(vault).await.expect("read"),
+        vec![vec![1; 3], vec![2; 3]]
+    );
+}
+
+#[tokio::test]
+async fn an_export_stops_at_its_byte_limit_and_goes_on_from_there() {
+    let store = memory().await;
+    let owner = user_owner();
+    for _ in 0..70 {
+        put(&store, draft(ItemId::random(), owner, None, 1)).await;
+    }
+    // Lineage is fixed by the first export; the second reads it.
+    for _ in 0..2 {
+        let mut since = VersionVector::new();
+        let mut seen = 0;
+        loop {
+            let page = ReplicaStore::export_since_within(&store, owner, &since, 500, 1)
+                .await
+                .expect("a page");
+            assert!(page.entries.len() <= 32, "{}", page.entries.len());
+            seen += page.entries.len();
+            since = page.next;
+            if !page.more {
+                break;
+            }
+        }
+        assert_eq!(seen, 70);
+    }
+}
+
+#[tokio::test]
+async fn the_rotations_before_the_newest_are_kept_to_pass_on() {
+    use kemlock_federation::descriptor::VALIDITY_SECS;
+    use kemlock_federation::keyrecs::{KeyStore, StoredKeyRecord};
+    let store = memory().await;
+    let server = ServerId::random();
+    let record = |kind: &str, issued_at: u64| StoredKeyRecord {
+        server,
+        kind: kind.to_owned(),
+        issued_at,
+        envelope: issued_at.to_be_bytes().to_vec(),
+    };
+    let start = 1_800_000_000;
+    for issued_at in [start, start + 10, start + 20] {
+        assert_eq!(
+            store.put_key_record(&record("rotation", issued_at)).await,
+            Ok(true)
+        );
+    }
+    assert_eq!(
+        store.put_key_record(&record("rotation", start + 20)).await,
+        Ok(false)
+    );
+    store
+        .put_key_record(&record("revocation", start + 30))
+        .await
+        .expect("kept");
+    let mut kept = store.key_records().await.expect("records");
+    kept.sort_by_key(|r| r.issued_at);
+    assert_eq!(
+        kept,
+        [
+            record("rotation", start),
+            record("rotation", start + 10),
+            record("rotation", start + 20),
+            record("revocation", start + 30),
+        ]
+    );
+
+    // One so old that nothing would take it goes when a newer one comes.
+    let late = start + 10 + VALIDITY_SECS;
+    store
+        .put_key_record(&record("rotation", late))
+        .await
+        .expect("kept");
+    let mut kept = store.key_records().await.expect("records");
+    kept.sort_by_key(|r| r.issued_at);
+    assert_eq!(
+        kept,
+        [
+            record("rotation", start + 10),
+            record("rotation", start + 20),
+            record("revocation", start + 30),
+            record("rotation", late),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn waiting_versions_are_counted_by_what_the_vector_leaves_out() {
+    let store = memory().await;
+    let owner = user_owner();
+    for _ in 0..3 {
+        put(&store, draft(ItemId::random(), owner, None, 1)).await;
+    }
+    let none = VersionVector::new();
+    let (count, oldest) = ReplicaStore::count_uncovered(&store, owner, &none, 100)
+        .await
+        .expect("counted");
+    assert_eq!(count, 3);
+    assert!(oldest.is_some());
+    // Counted to one past the limit, which says there are more.
+    let (count, _) = ReplicaStore::count_uncovered(&store, owner, &none, 1)
+        .await
+        .expect("counted");
+    assert_eq!(count, 2);
+    let latest = ReplicaStore::latest(&store, owner).await.expect("latest");
+    assert_eq!(
+        ReplicaStore::count_uncovered(&store, owner, &latest, 100).await,
+        Ok((0, None))
+    );
+}
+
+#[tokio::test]
+async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it() {
+    use kemlock_app::ports::ServerInfo;
+    use kemlock_federation::extra::{FedAdminRepo, StoredOffer};
+    use kemlock_federation::message::OfferState;
+    use kemlock_federation::ports::VaultRepo;
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let (gone, stays) = (peer(1), peer(2));
+    store.insert_peer(&gone).await.expect("insert");
+    store.insert_peer(&stays).await.expect("insert");
+    let (shared, only) = (user_owner(), user_owner());
+    store
+        .put_vault(&VaultFederation::federated(
+            shared,
+            me,
+            vec![gone.id, stays.id],
+        ))
+        .await
+        .expect("settings");
+    store
+        .put_vault(&VaultFederation::federated(only, me, vec![gone.id]))
+        .await
+        .expect("settings");
+    // A vault homed here that does not list the peer, with the peer's own claim on it waiting.
+    let claimed = user_owner();
+    let claim = kemlock_federation::home::PromotionRecord {
+        vault: claimed,
+        epoch: 1,
+        new_home: gone.id,
+        previous_home: stays.id,
+        issued_at: 5,
+        replicas: vec![me],
+    }
+    .sign(
+        &kemlock_federation::testing::identity(
+            1,
+            5,
+            &kemlock_federation::suite::Suite::IMPLEMENTED,
+        )
+        .signing,
+    );
+    // Only the record's fields are read here, so which key signed it does not matter.
+    let claim = claim.expect("signed").encode();
+    store
+        .put_vault(&VaultFederation {
+            held_demotion: vec![claim],
+            ..VaultFederation::federated(claimed, me, vec![stays.id])
+        })
+        .await
+        .expect("settings");
+    let theirs = user_owner();
+    store
+        .put_offer(&StoredOffer {
+            vault: theirs,
+            home: gone.id,
+            epoch: 1,
+            replicas: vec![me],
+            state: OfferState::Pending,
+            received_at: 5,
+        })
+        .await
+        .expect("offered");
+
+    assert!(store.remove_peer(gone.id).await.expect("remove"));
+    let shared = store.get_vault(shared).await.expect("read").expect("kept");
+    assert_eq!(shared.replicas, vec![stays.id]);
+    let only = store.get_vault(only).await.expect("read").expect("kept");
+    assert!(only.replicas.is_empty());
+    assert_eq!(only.policy, kemlock_federation::home::Policy::Local);
+    let claimed = store.get_vault(claimed).await.expect("read").expect("kept");
+    assert!(claimed.held_demotion.is_empty());
+    assert_eq!(claimed.replicas, vec![stays.id]);
+    assert_eq!(store.offer(theirs).await.expect("read"), None);
+}
+
+#[tokio::test]
+async fn settings_are_written_only_over_the_ones_that_were_read() {
+    use kemlock_federation::ports::VaultRepo;
+    let store = memory().await;
+    let vault = user_owner();
+    let (home, other) = (ServerId::random(), ServerId::random());
+    let read = VaultFederation::federated(vault, home, vec![other]);
+    assert_eq!(store.replace_vault(None, &read).await, Ok(true));
+    assert_eq!(store.replace_vault(None, &read).await, Ok(false));
+
+    // A promotion lands between a read and a write made from it.
+    let mut promoted = read.clone();
+    promoted.home = other;
+    promoted.epoch = read.epoch + 1;
+    promoted.replicas = vec![home];
+    assert_eq!(store.replace_vault(Some(&read), &promoted).await, Ok(true));
+    let mut late = read.clone();
+    late.held_demotion = vec![vec![1, 2, 3]];
+    assert_eq!(store.replace_vault(Some(&read), &late).await, Ok(false));
+    assert_eq!(store.get_vault(vault).await, Ok(Some(promoted)));
+}

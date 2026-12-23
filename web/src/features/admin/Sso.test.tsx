@@ -120,9 +120,20 @@ describe('SsoView', () => {
     expect(screen.getByLabelText('Name people see')).toHaveValue('Example Co');
   });
 
+  it('keeps the group box of a rule in focus while its name is typed', async () => {
+    view();
+    const box = screen.getByLabelText('Provider group');
+    const user = userEvent.setup();
+    await user.clear(box);
+    await user.type(box, 'design');
+    expect(screen.getByLabelText('Provider group')).toBe(box);
+    expect(box).toHaveValue('design');
+  });
+
   it('lists the email domains, and claims, checks and removes them at once', async () => {
     const { onAddDomain, onVerifyDomain, onRemoveDomain } = view();
-    expect(screen.getByText('Verified by DNS')).toBeInTheDocument();
+    // The record must stay, so a verified domain still says which it is.
+    expect(screen.getByText('Verified by DNS. Keep the TXT record kemlock-verify=abc123')).toBeInTheDocument();
     expect(screen.getByText('Add the TXT record kemlock-verify=def456')).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Check the DNS record of example.dev' }));

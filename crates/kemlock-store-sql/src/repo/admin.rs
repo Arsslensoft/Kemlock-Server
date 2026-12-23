@@ -4,11 +4,13 @@
 //! Lists the console shows are read as a few small columns and put together here, so a page of
 //! accounts never loads a sealed private key and the code is the same on every backend.
 
+use super::privacy::{let_copy_return, mark_account_erased};
 use crate::convert::utc;
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
 use crate::tables::admin::{event_rows, invites, requests, user_state};
 use crate::tables::federation::item_siblings;
+use crate::tables::federation_wiring::signed_out_devices;
 use crate::tables::space_recovery;
 use crate::tables::space_tables::collection_grants::GRANTEE_MEMBER;
 use crate::tables::space_tables::{
@@ -299,8 +301,16 @@ impl AdminUserRepo for SqlStore {
     }
 
     async fn erase_user(&self, user: UserId) -> Result<(), StoreError> {
+        let me = self.origin().0;
         let txn = self.writer().begin().await.store()?;
-        let outcome = erase_in(&txn, user).await;
+        let outcome = match erase_in(&txn, user).await {
+            Ok(()) => match mark_account_erased(&txn, user.0, me).await {
+                // This path leaves the vault's settings as they are.
+                Ok(_) => let_copy_return(&txn, user.0, false).await,
+                Err(err) => Err(err),
+            },
+            refused => refused,
+        };
         finish(txn, outcome, "erasing an account").await
     }
 
@@ -513,6 +523,11 @@ async fn erase_in(txn: &DatabaseTransaction, user: UserId) -> Result<(), StoreEr
         .store()?;
     refresh_tokens::Entity::delete_many()
         .filter(refresh_tokens::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    signed_out_devices::Entity::delete_many()
+        .filter(signed_out_devices::Column::UserId.eq(user.0))
         .exec(txn)
         .await
         .store()?;
@@ -900,6 +915,29 @@ impl AdminEventRepo for SqlStore {
 // ---------------------------------------------------------------------------------------------
 // Settings
 
+async fn upsert_setting<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    key: &str,
+    value: &str,
+) -> Result<(), StoreError> {
+    let conflict = OnConflict::column(settings::Column::Key)
+        .update_column(settings::Column::Value)
+        .to_owned();
+    let inserted = settings::Entity::insert(settings::ActiveModel {
+        key: Set(key.to_owned()),
+        value: Set(value.to_owned()),
+    })
+    .on_conflict(conflict)
+    .exec(db)
+    .await;
+    match inserted {
+        Ok(_) => Ok(()),
+        // MySQL counts a replaced row with identical values as zero rows affected.
+        Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+        Err(err) => Err(map_db(err)),
+    }
+}
+
 impl SettingsRepo for SqlStore {
     async fn settings_with_prefix(
         &self,
@@ -917,22 +955,24 @@ impl SettingsRepo for SqlStore {
     }
 
     async fn put_setting(&self, key: &str, value: &str) -> Result<(), StoreError> {
-        let conflict = OnConflict::column(settings::Column::Key)
-            .update_column(settings::Column::Value)
-            .to_owned();
-        let inserted = settings::Entity::insert(settings::ActiveModel {
-            key: Set(key.to_owned()),
-            value: Set(value.to_owned()),
-        })
-        .on_conflict(conflict)
-        .exec(self.writer())
-        .await;
-        match inserted {
-            Ok(_) => Ok(()),
-            // MySQL counts a replaced row with identical values as zero rows affected.
-            Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
-            Err(err) => Err(map_db(err)),
+        upsert_setting(self.writer(), key, value).await
+    }
+
+    async fn write_settings(&self, writes: &[(String, Option<String>)]) -> Result<(), StoreError> {
+        // Dropping the transaction on an error rolls it back.
+        let txn = self.writer().begin().await.store()?;
+        for (key, value) in writes {
+            match value {
+                Some(value) => upsert_setting(&txn, key, value).await?,
+                None => {
+                    settings::Entity::delete_by_id(key.clone())
+                        .exec(&txn)
+                        .await
+                        .store()?;
+                }
+            }
         }
+        txn.commit().await.store()
     }
 
     async fn delete_setting(&self, key: &str) -> Result<(), StoreError> {
@@ -1020,5 +1060,36 @@ impl ComplianceRepo for SqlStore {
             .await
             .store()?;
         Ok(ComplianceCounts { open, overdue })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::ConnectionTrait;
+
+    #[tokio::test]
+    async fn settings_are_written_all_or_none() {
+        let store = SqlStore::connect("sqlite::memory:")
+            .await
+            .expect("an in-memory database");
+        store.put_setting("setting.a", "old").await.expect("saved");
+        // The database refuses the second of the two.
+        store
+            .writer()
+            .execute_unprepared(
+                "CREATE TRIGGER refuse_b BEFORE INSERT ON settings WHEN NEW.key = 'setting.b' \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+            .await
+            .expect("the trigger");
+
+        let writes = [
+            ("setting.a".to_owned(), Some("new".to_owned())),
+            ("setting.b".to_owned(), Some("new".to_owned())),
+        ];
+        assert!(store.write_settings(&writes).await.is_err());
+
+        assert_eq!(store.setting("setting.a").await, Ok(Some("old".to_owned())));
     }
 }

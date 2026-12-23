@@ -48,6 +48,15 @@ fn unreachable_peer(what: &'static str) -> FedError {
     FedError::Remote(what.to_owned())
 }
 
+/// What a status that is not a success says. Only an answer about the request itself is a refusal:
+/// a busy peer says 429, and a proxy in front of one says 404 or 502 while it restarts.
+fn error_of(status: u16) -> &'static str {
+    match status {
+        400 | 413 | 415 | 422 => crate::job::TURNED_DOWN,
+        _ => crate::job::ANSWERED_WITH_ERROR,
+    }
+}
+
 /// `address` and `path` joined: `https://a.example.org/` and `/fed/v1/x` give
 /// `https://a.example.org/fed/v1/x`. The address is a plain `http` or `https` base URL with no
 /// user name, query or fragment, and the path is joined as a path.
@@ -110,7 +119,7 @@ impl Http {
     /// peer that sends more is cut off, not buffered.
     async fn read(mut response: reqwest::Response) -> Result<Vec<u8>> {
         if !response.status().is_success() {
-            return Err(unreachable_peer("the peer answered with an error status"));
+            return Err(unreachable_peer(error_of(response.status().as_u16())));
         }
         if response
             .content_length()
@@ -324,6 +333,23 @@ impl<S: FedStore> WsConnector<S> {
     }
 }
 
+/// The addresses to keep for a peer whose descriptor lists `listed`: those this server dials now
+/// (`held`) that its admin typed or confirmed (`trusted`) stay, in front. The peer's own list need
+/// not have the address that works from here, such as one on a private network.
+fn admins_first(held: &[String], trusted: &[String], listed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = held
+        .iter()
+        .filter(|h| trusted.iter().any(|t| addr::same_address(t, h)))
+        .cloned()
+        .collect();
+    for address in listed {
+        if !out.iter().any(|kept| addr::same_address(kept, address)) {
+            out.push(address.clone());
+        }
+    }
+    out
+}
+
 impl<S: FedStore> Connector for WsConnector<S> {
     type Chan = SecureChannel<WsTransport>;
 
@@ -344,10 +370,17 @@ impl<S: FedStore> Connector for WsConnector<S> {
             // A key that isn't the pinned one is not "try the next address": it is the alert.
             descriptor.verify(now, Some(&pinned))?;
             let d = &descriptor.descriptor;
+            let trusted = self
+                .replica
+                .store()
+                .trusted_addresses(peer.id)
+                .await
+                .unwrap_or_default();
+            let addresses = admins_first(&peer.addresses, &trusted, &d.addresses);
             if let Err(e) = self
                 .replica
                 .store()
-                .update_peer_descriptor(peer.id, &d.operator, &d.addresses, &d.suites)
+                .update_peer_descriptor(peer.id, &d.operator, &addresses, &d.suites)
                 .await
             {
                 tracing::debug!(error = %e, "couldn't refresh what a peer's descriptor says");
@@ -418,6 +451,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_address_the_admin_typed_outlasts_the_peers_own_list() {
+        let text = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let held = text(&["http://10.0.0.5:8080", "https://old.example.org"]);
+        let listed = text(&["https://a.example.org"]);
+        assert_eq!(
+            admins_first(&held, &text(&["http://10.0.0.5:8080"]), &listed),
+            text(&["http://10.0.0.5:8080", "https://a.example.org"])
+        );
+        assert_eq!(admins_first(&held, &[], &listed), listed);
+        // Listed by both: once.
+        assert_eq!(admins_first(&listed, &listed, &listed), listed);
+    }
+
+    #[test]
     fn addresses_become_urls() {
         assert_eq!(
             http_url("https://a.example.org/", DESCRIPTOR_PATH).expect("a url"),
@@ -461,6 +508,20 @@ mod tests {
             ws_url("http://10.0.0.5:8080/").expect("a url"),
             "ws://10.0.0.5:8080/fed/v1/session"
         );
+    }
+
+    #[test]
+    fn only_an_answer_about_the_request_is_a_refusal() {
+        for status in [400, 413, 415, 422] {
+            assert_eq!(error_of(status), crate::job::TURNED_DOWN, "{status}");
+        }
+        for status in [302, 401, 403, 404, 405, 408, 429, 500, 502, 503, 504] {
+            assert_eq!(
+                error_of(status),
+                crate::job::ANSWERED_WITH_ERROR,
+                "{status}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -573,7 +634,7 @@ mod tests {
         // The admin approves it: it is trusted, and the probe is now a real attempt that fails
         // for another reason (nothing listens there).
         replica
-            .approve_address_change(peer.id)
+            .approve_address_change(peer.id, &peer.addresses)
             .await
             .expect("approved");
         assert!(

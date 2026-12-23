@@ -6,7 +6,8 @@
 //! - [`fanout`]: tells every replica's open sockets that an owner's vault changed (PostgreSQL
 //!   `NOTIFY` with the owner id only, MySQL polling a small table each second, in process on
 //!   SQLite).
-//! - [`push`]: the server wakes the mobile apps itself, with "sync now" and nothing else: iPhones
+//! - [`push`]: the server wakes the mobile apps itself, with the push's type and nothing else
+//!   (`sync`, or `approval` for a sign-in request): iPhones
 //!   through Apple's push service with the operator's own key, Android phones through
 //!   UnifiedPush. Kemlock's hosted relay is an optional fallback for iPhones on a server with no
 //!   Apple key; its HTTP contract is `docs/push-relay.md`.
@@ -22,6 +23,7 @@ pub mod push;
 #[cfg(test)]
 mod testing;
 
+use kemlock_app::push::Nudge;
 use kemlock_domain::Owner;
 
 /// What a commit calls: nudges every replica's sockets, and wakes the owner's phones through the
@@ -37,11 +39,11 @@ impl Notify {
         Notify { fanout, push }
     }
 
-    /// An owner's vault changed. Never waits.
-    pub fn nudge(&self, owner: Owner) {
+    /// An owner's vault changed, or a new device asks to sign in to it. Never waits.
+    pub fn nudge(&self, owner: Owner, nudge: Nudge) {
         self.fanout.nudge(owner);
         if let Some(push) = &self.push {
-            push.nudge(owner);
+            push.nudge_for(owner, nudge);
         }
     }
 }
@@ -75,7 +77,7 @@ mod tests {
         );
         let notify = Notify::new(Fanout::in_process(sink), Some(dispatcher));
         let owner = Owner::User(UserId::random());
-        notify.clone().nudge(owner);
+        notify.clone().nudge(owner, Nudge::Sync);
         assert_eq!(*heard.lock().expect("lock"), vec![owner]);
     }
 
@@ -88,7 +90,7 @@ mod tests {
         };
         let notify = Notify::new(Fanout::in_process(sink), None);
         let owner = Owner::User(UserId::random());
-        notify.nudge(owner);
+        notify.nudge(owner, Nudge::Sync);
         assert_eq!(*heard.lock().expect("lock"), vec![owner]);
     }
 }

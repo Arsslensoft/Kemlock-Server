@@ -10,10 +10,12 @@
 use crate::app::RunError;
 use crate::config::Config;
 use crate::jobs::holder_name;
+use crate::shared_keys::{self, Settled};
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{Request, StatusCode, header};
+use kemlock_api_fed::identity::{FILE_NAME, SUITES_FILE_NAME};
 use kemlock_api_fed::{
     AdminActor, AdminGate, AdminState, FedEvent, FedState, FileRotator, GateRefusal, HomeGate,
     IdentityParams, admin_router, default_suites, load_or_create, pair_router, refresh_due,
@@ -28,13 +30,13 @@ use kemlock_app::federation_view::{
 use kemlock_app::ports::{Event, EventLog, ServerInfo, StoreError, Zeroizing};
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
-use kemlock_domain::{ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{DeviceId, ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
 use kemlock_federation::net::Http;
 use kemlock_federation::outbox::Withholding;
-use kemlock_federation::ports::{PeerRepo, ReplicaStore, VaultRepo};
+use kemlock_federation::ports::{PeerRepo, PeerState, ReplicaStore, VaultRepo};
 use kemlock_federation::sendsync::SendSync;
 use kemlock_federation::{
     Connector, FedAdminRepo, Federation, HealthConfig, HttpLink, MemberStore, PairingLink,
@@ -51,6 +53,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 const DEFAULT_OPERATOR: &str = "Kemlock Server";
 /// How often the running server checks whether its descriptor is due for a refresh.
 const REFRESH_CHECK: Duration = Duration::from_secs(60 * 60);
+/// How often the identity files and their database copies are compared: short, so a key the
+/// console just rotated is stored before the server can be stopped.
+const SHARE_CHECK: Duration = Duration::from_secs(2);
 /// How recently an admin must have signed in (not merely refreshed) to count as fresh: a recent
 /// sign-in stands in for a step-up check where one is not asked for outright.
 const FRESH_SECS: i64 = 300;
@@ -105,6 +110,12 @@ impl<C: Connector + 'static> Replication for Running<C> {
                 }
             }));
         }
+        handles.push(tokio::spawn(share(
+            self.replica.clone(),
+            self.folder.clone(),
+            self.key.clone(),
+            self.params.clone(),
+        )));
         let replica = self.replica.clone();
         let folder = self.folder.clone();
         let key = *self.key;
@@ -120,6 +131,80 @@ impl<C: Connector + 'static> Replication for Running<C> {
     }
 }
 
+/// Before [`wire`]: the federation identity as every replica has it, made by the first one that
+/// starts, so peers see one identity key.
+pub(crate) async fn share_identity(
+    config: &Config,
+    server_key: &[u8; 32],
+    store: &SqlStore,
+) -> Result<(), RunError> {
+    let params = IdentityParams {
+        address: config.domain.clone(),
+        operator: DEFAULT_OPERATOR.to_owned(),
+        suites: default_suites(),
+    };
+    shared_keys::shared(store, &config.data_folder, FILE_NAME, || {
+        load_or_create(
+            &config.data_folder,
+            &ServerSeal::new(server_key),
+            ServerInfo::server_id(store),
+            &params,
+            unix_now(),
+        )
+        .map(drop)
+        .map_err(|e| RunError::Config(format!("the federation identity: {e}")))
+    })
+    .await
+}
+
+/// Keeps the identity files and their copies in the database the same while the server runs: a key
+/// rotated here is stored, and what another replica stored is taken up.
+async fn share(
+    replica: Arc<Replica<SqlStore>>,
+    folder: PathBuf,
+    key: Zeroizing<[u8; 32]>,
+    params: IdentityParams,
+) {
+    let mut every = tokio::time::interval(SHARE_CHECK);
+    let (mut identity, mut suites) = (None, None);
+    loop {
+        every.tick().await;
+        // Not while an admin's change of the keys is under way: the next tick finds it.
+        let Ok(turn) = replica.try_identity_turn() else {
+            continue;
+        };
+        let mut taken = false;
+        for (name, last) in [(FILE_NAME, &mut identity), (SUITES_FILE_NAME, &mut suites)] {
+            match shared_keys::settle(replica.store(), &folder, name, last).await {
+                Ok(settled) => taken |= settled == Settled::Taken,
+                Err(error) => tracing::warn!(%error, "couldn't share the federation identity"),
+            }
+        }
+        drop(turn);
+        if !taken {
+            continue;
+        }
+        let current = replica.identity();
+        match load_or_create(
+            &folder,
+            &ServerSeal::new(&key),
+            current.server,
+            &params,
+            unix_now(),
+        ) {
+            Ok(identity) => {
+                if let Err(error) = replica.replace_identity(Arc::new(identity)) {
+                    tracing::error!(
+                        %error,
+                        "another replica changed the federation identity key: restart this server"
+                    );
+                }
+            }
+            Err(error) => tracing::warn!(%error, "couldn't load the shared federation identity"),
+        }
+    }
+}
+
 /// Signs the descriptor afresh (and rotates the KEM key at 30 days) when it is due.
 fn refresh(
     replica: &Replica<SqlStore>,
@@ -128,6 +213,10 @@ fn refresh(
     params: &IdentityParams,
 ) {
     let now = unix_now();
+    // An admin's change of the keys is under way: the next check finds what it kept.
+    let Ok(_turn) = replica.try_identity_turn() else {
+        return;
+    };
     let current = replica.identity();
     if !refresh_due(&current, now) {
         return;
@@ -273,7 +362,11 @@ fn database_kind(url: &str) -> Option<String> {
 }
 
 /// This server's file storage as the engine reads and writes it.
-pub fn files_of<B: kemlock_app::files::BlobStore + 'static>(blobs: B) -> Arc<dyn BlobFiles> {
+pub fn files_of<B>(blobs: B) -> Arc<dyn BlobFiles>
+where
+    B: kemlock_app::files::BlobStore + 'static,
+    B::Upload: 'static,
+{
     Arc::new(StoreFiles(blobs))
 }
 
@@ -340,11 +433,17 @@ impl FederationView for View {
                     )
                 } else {
                     match PeerRepo::get_peer(store, server).await? {
-                        Some(peer) => (
-                            peer.addresses.first().cloned().unwrap_or_default(),
-                            peer.identity_key,
-                        ),
-                        None => continue,
+                        // Devices aren't sent to a server this one no longer trusts. The home is
+                        // listed all the same: a list without it is one no app takes.
+                        Some(peer)
+                            if peer.state == PeerState::Paired || server == settings.home =>
+                        {
+                            (
+                                peer.addresses.first().cloned().unwrap_or_default(),
+                                peer.identity_key,
+                            )
+                        }
+                        _ => continue,
                     }
                 };
                 servers.push(ServerEntry {
@@ -389,6 +488,21 @@ impl FederationView for View {
 
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async move { MemberStore::is_replica_account(self.replica.store(), user).await })
+    }
+
+    fn became_home(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move { MemberStore::became_home(self.replica.store(), user).await })
+    }
+
+    fn may_sign_in_by_key<'a>(
+        &'a self,
+        user: UserId,
+        device: DeviceId,
+        jkt: &'a str,
+    ) -> BoxFut<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            MemberStore::may_sign_in_by_key(self.replica.store(), user, device, jkt).await
+        })
     }
 
     fn peer_health(&self, server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {

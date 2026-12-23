@@ -11,11 +11,14 @@ use crate::tables::{
     users,
 };
 use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, UserRepo};
-use kemlock_domain::{Email, User, UserId, UserResilience};
+use kemlock_domain::{Email, Role, User, UserId, UserResilience};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait,
+};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 /// Keeps the account's current bundle in its history.
 async fn keep_bundle<C: sea_orm::ConnectionTrait>(conn: &C, user: &User) -> Result<(), StoreError> {
@@ -28,6 +31,117 @@ async fn keep_bundle<C: sea_orm::ConnectionTrait>(conn: &C, user: &User) -> Resu
         user.updated_at,
     )
     .await
+}
+
+/// The account's row and its first bundle, in the caller's transaction.
+pub(crate) async fn insert_account(
+    txn: &DatabaseTransaction,
+    user: &User,
+) -> Result<(), StoreError> {
+    users::Entity::insert(users::active(user))
+        .exec(txn)
+        .await
+        .store()?;
+    keep_bundle(txn, user).await
+}
+
+/// An account's first keys, in the caller's transaction. One conditional UPDATE: it matches only
+/// while the account has no keys, so of two enrolments at once the database lets one through, and
+/// only these columns change.
+pub(crate) async fn write_first_keys(
+    txn: &DatabaseTransaction,
+    user: &User,
+) -> Result<(), StoreError> {
+    let row = users::ActiveModel {
+        public_bundle: Set(user.public_bundle.clone()),
+        bundle_signature: Set(user.bundle_signature.clone()),
+        sealed_private_keys: Set(user.sealed_private_keys.clone()),
+        key_version: Set(i64::from(user.key_version)),
+        updated_at: Set(utc(user.updated_at)),
+        ..Default::default()
+    };
+    let result = users::Entity::update_many()
+        .set(row)
+        .filter(users::Column::Id.eq(user.id.0))
+        .filter(users::Column::KeyVersion.eq(0))
+        .exec(txn)
+        .await
+        .store()?;
+    if result.rows_affected > 0 {
+        return keep_bundle(txn, user).await;
+    }
+    // Nothing matched: no such account, or it has keys already.
+    let exists = users::Entity::find_by_id(user.id.0)
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
+    Err(if exists {
+        StoreError::Duplicate
+    } else {
+        StoreError::NotFound
+    })
+}
+
+/// Writes the columns `row` sets, and no other, to the account `id`.
+async fn update_row(
+    store: &SqlStore,
+    id: UserId,
+    row: users::ActiveModel,
+) -> Result<(), StoreError> {
+    let result = users::Entity::update_many()
+        .set(row)
+        .filter(users::Column::Id.eq(id.0))
+        .exec(store.writer())
+        .await
+        .store()?;
+    if result.rows_affected == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
+/// Writes an account's row over the one held, on the caller's connection, which must be one
+/// transaction: the bundle replaced and the new one are kept with it.
+pub(super) async fn update_in<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    user: &User,
+) -> Result<(), StoreError> {
+    // The bundle this replaces is kept first, so a key replacement never loses the version
+    // before it: whatever path makes the replacement, it comes through here.
+    if let Some(old) = users::Entity::find_by_id(user.id.0)
+        .one(conn)
+        .await
+        .store()?
+    {
+        account_bundles::record(
+            conn,
+            old.id,
+            old.key_version,
+            &old.public_bundle,
+            &old.bundle_signature,
+            old.updated_at,
+        )
+        .await?;
+    }
+    let row = users::ActiveModel {
+        id: NotSet,
+        secret_key_version: NotSet,
+        opaque_epoch: NotSet,
+        allow_web_vault: NotSet,
+        auth_protocol_version: NotSet,
+        ..users::active(user)
+    };
+    let result = users::Entity::update_many()
+        .set(row)
+        .filter(users::Column::Id.eq(user.id.0))
+        .exec(conn)
+        .await
+        .store()?;
+    if result.rows_affected == 0 {
+        return Err(StoreError::NotFound);
+    }
+    keep_bundle(conn, user).await
 }
 
 impl UserRepo for SqlStore {
@@ -98,11 +212,7 @@ impl UserRepo for SqlStore {
 
     async fn insert(&self, user: &User) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        users::Entity::insert(users::active(user))
-            .exec(&txn)
-            .await
-            .store()?;
-        keep_bundle(&txn, user).await?;
+        insert_account(&txn, user).await?;
         // A failure above drops the transaction, which rolls it back.
         txn.commit().await.store()
     }
@@ -123,78 +233,37 @@ impl UserRepo for SqlStore {
 
     async fn update(&self, user: &User) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        // The bundle this replaces is kept first, so a key replacement never loses the version
-        // before it: whatever path makes the replacement, it comes through here.
-        if let Some(old) = users::Entity::find_by_id(user.id.0)
-            .one(&txn)
-            .await
-            .store()?
-        {
-            account_bundles::record(
-                &txn,
-                old.id,
-                old.key_version,
-                &old.public_bundle,
-                &old.bundle_signature,
-                old.updated_at,
-            )
-            .await?;
-        }
-        let row = users::ActiveModel {
-            id: NotSet,
-            secret_key_version: NotSet,
-            opaque_epoch: NotSet,
-            allow_web_vault: NotSet,
-            auth_protocol_version: NotSet,
-            ..users::active(user)
-        };
-        let result = users::Entity::update_many()
-            .set(row)
-            .filter(users::Column::Id.eq(user.id.0))
-            .exec(&txn)
-            .await
-            .store()?;
-        if result.rows_affected == 0 {
-            return Err(StoreError::NotFound);
-        }
-        keep_bundle(&txn, user).await?;
+        update_in(&txn, user).await?;
         txn.commit().await.store()
     }
 
-    async fn set_first_keys(&self, user: &User) -> Result<(), StoreError> {
-        // One conditional UPDATE: it matches only while the account has no keys, so of two
-        // enrolments at once the database lets one through, and only these columns change.
-        let txn = self.writer().begin().await.store()?;
+    async fn set_security_stamp(
+        &self,
+        id: UserId,
+        stamp: Uuid,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
         let row = users::ActiveModel {
-            public_bundle: Set(user.public_bundle.clone()),
-            bundle_signature: Set(user.bundle_signature.clone()),
-            sealed_private_keys: Set(user.sealed_private_keys.clone()),
-            key_version: Set(i64::from(user.key_version)),
-            updated_at: Set(crate::convert::utc(user.updated_at)),
+            security_stamp: Set(stamp),
+            updated_at: Set(utc(at)),
             ..Default::default()
         };
-        let result = users::Entity::update_many()
-            .set(row)
-            .filter(users::Column::Id.eq(user.id.0))
-            .filter(users::Column::KeyVersion.eq(0))
-            .exec(&txn)
-            .await
-            .store()?;
-        if result.rows_affected > 0 {
-            keep_bundle(&txn, user).await?;
-            return txn.commit().await.store();
-        }
-        // Nothing matched: no such account, or it has keys already.
-        let exists = users::Entity::find_by_id(user.id.0)
-            .one(&txn)
-            .await
-            .store()?
-            .is_some();
-        Err(if exists {
-            StoreError::Duplicate
-        } else {
-            StoreError::NotFound
-        })
+        update_row(self, id, row).await
+    }
+
+    async fn set_role(&self, id: UserId, role: Role, at: OffsetDateTime) -> Result<(), StoreError> {
+        let row = users::ActiveModel {
+            role: Set(users::role_str(role).to_owned()),
+            updated_at: Set(utc(at)),
+            ..Default::default()
+        };
+        update_row(self, id, row).await
+    }
+
+    async fn set_first_keys(&self, user: &User) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        write_first_keys(&txn, user).await?;
+        txn.commit().await.store()
     }
 
     async fn count_admins(&self) -> Result<u64, StoreError> {

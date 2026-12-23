@@ -63,10 +63,13 @@ pub use chain::{
     AppendOutcome, CHAIN_REQUIRED, ChainAppend, ChainHead, ChainUsage, ExternalChangeMode,
     ExternalSource, HomeGate, PendingChange, PendingExternal, SpaceChainRepo, StoredName,
     StoredRecord, StoredSeal, chain_confirmed, chain_required, confirmed_of, ensure_unchained,
-    pending_from_changes, replay_state,
+    pending_from_changes, replay_records, replay_state,
 };
 pub use chain_append::{AppendChain, AppendError, AppendRequest, NameIn, SealIn, invitees};
-pub use chain_read::{ChainReadError, GetChain, GetChainSeals, PendingChanges};
+pub use chain_read::{
+    ChainPage, ChainReadError, GetChain, GetChainSeals, MAX_CHAIN_PAGE_BYTES,
+    MAX_CHAIN_PAGE_RECORDS, PendingChanges,
+};
 pub use change_password::{
     ChangePasswordError, ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests,
     MAX_OPEN_REQUESTS, Requested,
@@ -85,8 +88,8 @@ pub use key_boxes::{KeyBoxFacts, KeyBoxKey, KeyBoxVerifier};
 pub use lookup::{AccountLookup, LookupAccount};
 pub use members::{ChangeRole, Exposure, Offboard, Offboarded};
 pub use ports::{
-    BundleFingerprints, ConfirmationFacts, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED,
-    SpaceChanges, SpaceItemInfo, SpaceRepo,
+    BundleFingerprints, COLLECTION_HOLDS_ITEMS, ConfirmationFacts, KeyReplacement, MEMBER_CHANGED,
+    OWNER_REQUIRED, SPACE_CHANGED, SpaceChanges, SpaceItemInfo, SpaceRepo,
 };
 pub use put_batch::PutSpaceBatch;
 pub use put_item::PutSpaceItem;

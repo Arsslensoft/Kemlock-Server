@@ -16,6 +16,10 @@ pub const TXT_PREFIX: &str = "kemlock-verification=";
 /// The longest a domain name can be (RFC 1035).
 const MAX_DOMAIN_LEN: usize = 253;
 
+/// How long a proven domain whose record stopped answering still counts, from the first check that
+/// missed it: a mistake in the DNS zone can be put right before anyone is locked out.
+pub const MISSING_RECORD_GRACE: time::Duration = time::Duration::days(3);
+
 /// A domain in the form the store keys it by: lower-case, no trailing dot, letters, digits and
 /// hyphens in labels of 1 to 63 characters, at least two labels. Internationalised names come in
 /// as punycode (`xn--...`).
@@ -70,12 +74,15 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// What [`DomainProofs::recheck_stale`] found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rechecked {
     /// Claims whose record is still there.
     pub kept: u64,
-    /// Claims whose record is gone: pending again.
-    pub dropped: u64,
+    /// Claims whose record was missed for the first time: they still count, for
+    /// [`MISSING_RECORD_GRACE`].
+    pub missing: Vec<VerifiedDomain>,
+    /// Claims whose record stayed away: pending again.
+    pub dropped: Vec<VerifiedDomain>,
     /// Claims whose lookup failed: left as they were.
     pub unreachable: u64,
 }
@@ -122,7 +129,13 @@ impl<R: VerifiedDomainRepo, T: TxtLookup, E: Platform> DomainProofs<R, T, E> {
             return Err(SsoError::DomainProofMissing);
         }
         claim.verified_at = Some(self.env.now());
-        self.repos.put_domain_claim(&claim).await?;
+        // Not an insert: a claim removed while DNS was asked stays removed.
+        if !self.repos.update_domain_claim(&claim).await? {
+            return Err(SsoError::App(AppError::NotFound));
+        }
+        self.repos
+            .set_domain_proof_missing_since(&claim.token, None)
+            .await?;
         Ok(claim)
     }
 
@@ -138,9 +151,10 @@ impl<R: VerifiedDomainRepo, T: TxtLookup, E: Platform> DomainProofs<R, T, E> {
 
     /// Looks again for the record of every claim verified `max_age` ago or longer. A claim whose
     /// record is still there is verified afresh (so it is looked at again `max_age` later); one
-    /// whose record is gone goes back to pending, and the rules that need a verified domain stop
-    /// applying to it: a domain that was let go or changed hands must not stay proven for good. A
-    /// lookup that fails says nothing, so the claim is left as it is for the next run.
+    /// whose record stays gone for [`MISSING_RECORD_GRACE`] goes back to pending, and the rules
+    /// that need a verified domain stop applying to it: a domain that was let go or changed hands
+    /// must not stay proven for good. A lookup that fails says nothing, so the claim is left as it
+    /// is for the next run. A claim removed while its record was looked up stays removed.
     pub async fn recheck_stale(&self, max_age: time::Duration) -> Result<Rechecked, SsoError> {
         let now = self.env.now();
         let mut done = Rechecked::default();
@@ -154,19 +168,36 @@ impl<R: VerifiedDomainRepo, T: TxtLookup, E: Platform> DomainProofs<R, T, E> {
             match self.dns.txt_records(&claim.domain).await {
                 Ok(records) if records_prove(&records, &claim.token) => {
                     claim.verified_at = Some(now);
-                    done.kept += 1;
+                    if self.repos.update_domain_claim(&claim).await? {
+                        self.repos
+                            .set_domain_proof_missing_since(&claim.token, None)
+                            .await?;
+                        done.kept += 1;
+                    }
                 }
-                Ok(_) => {
-                    claim.verified_at = None;
-                    done.dropped += 1;
-                }
+                Ok(_) => match self.repos.domain_proof_missing_since(&claim.token).await? {
+                    None => {
+                        self.repos
+                            .set_domain_proof_missing_since(&claim.token, Some(now))
+                            .await?;
+                        done.missing.push(claim);
+                    }
+                    Some(first) if now < first + MISSING_RECORD_GRACE => {}
+                    Some(_) => {
+                        claim.verified_at = None;
+                        if self.repos.update_domain_claim(&claim).await? {
+                            self.repos
+                                .set_domain_proof_missing_since(&claim.token, None)
+                                .await?;
+                            done.dropped.push(claim);
+                        }
+                    }
+                },
                 Err(error) => {
                     tracing::warn!(domain = %claim.domain, %error, "couldn't look up a domain's proof again");
                     done.unreachable += 1;
-                    continue;
                 }
             }
-            self.repos.put_domain_claim(&claim).await?;
         }
         Ok(done)
     }

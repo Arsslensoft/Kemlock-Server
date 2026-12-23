@@ -515,6 +515,21 @@ pub struct SpaceState {
     pub grants: Vec<CollectionGrant>,
 }
 
+impl SpaceState {
+    /// Whether the two hold the same rows, in whatever order they were read.
+    pub fn same_rows(&self, other: &SpaceState) -> bool {
+        fn sorted(state: &SpaceState) -> SpaceState {
+            let mut state = state.clone();
+            state.members.sort_by_key(|m| m.user);
+            state.groups.sort_by_key(|g| g.id);
+            state.collections.sort_by_key(|c| c.id);
+            state.grants.sort_by_key(|g| (g.collection, g.grantee));
+            state
+        }
+        sorted(self) == sorted(other)
+    }
+}
+
 /// Whether `actor` may manage `target` (invite them, confirm, revoke, change their role): an owner
 /// manages anyone, an admin anyone but an owner, and a Custom member with `MANAGE_USERS` other
 /// Custom members and members.

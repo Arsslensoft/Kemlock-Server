@@ -68,19 +68,31 @@ async fn replicas(url: &str, expected: Transport) {
     }
 }
 
+/// The URL the variable holds, or `None` with a note; with
+/// `KEMLOCK_TEST_REQUIRE_EXTERNAL_DB=1` an unset variable fails the test instead.
+fn configured(var: &str) -> Option<String> {
+    let url = std::env::var(var).ok().filter(|url| !url.is_empty());
+    if url.is_none() {
+        assert!(
+            std::env::var("KEMLOCK_TEST_REQUIRE_EXTERNAL_DB").as_deref() != Ok("1"),
+            "{var} is not set, and KEMLOCK_TEST_REQUIRE_EXTERNAL_DB=1 asks for it"
+        );
+        eprintln!("{var} is not set; skipping");
+    }
+    url
+}
+
 #[tokio::test]
 async fn postgres_replicas_hear_each_other_through_notify() {
-    match std::env::var("KEMLOCK_TEST_POSTGRES_URL") {
-        Ok(url) if !url.is_empty() => replicas(&url, Transport::Postgres).await,
-        _ => eprintln!("KEMLOCK_TEST_POSTGRES_URL is not set; skipping"),
+    if let Some(url) = configured("KEMLOCK_TEST_POSTGRES_URL") {
+        replicas(&url, Transport::Postgres).await;
     }
 }
 
 #[tokio::test]
 async fn mysql_replicas_hear_each_other_by_polling() {
-    match std::env::var("KEMLOCK_TEST_MYSQL_URL") {
-        Ok(url) if !url.is_empty() => replicas(&url, Transport::Polling).await,
-        _ => eprintln!("KEMLOCK_TEST_MYSQL_URL is not set; skipping"),
+    if let Some(url) = configured("KEMLOCK_TEST_MYSQL_URL") {
+        replicas(&url, Transport::Polling).await;
     }
 }
 

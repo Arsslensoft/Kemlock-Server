@@ -28,6 +28,8 @@ import {
   type MergePicks,
   allWebsites,
   defaultPicks,
+  joins,
+  keeping,
   hasUnionMembers,
   keepInVault,
   planMerge,
@@ -38,6 +40,7 @@ import {
 } from './merge';
 import { FIELD_LABELS, chosenFrom, fieldConflicts, showValue } from './mergeFill';
 import { sameLabel } from './sameLabel';
+import { LeftOutList } from './LeftOutList';
 import { type Merged, useMergeActions } from './useMerge';
 import { type DuplicateFilter, duplicatesViewStore } from './viewState';
 
@@ -111,7 +114,12 @@ function Preview({
   const mayWrite = (item: VaultItem) => context?.canWrite?.(item) ?? true;
   const trashedNames = plan ? plan.trashed.map(itemName).join(', ') : '';
   const keptName = plan ? resultName(plan) || itemName(plan.kept) : '';
-  const siteChecked = (rule: WebsiteRule) => picks.websites.includes(websiteKey(rule));
+  // A space's item takes no website from elsewhere, so those can't be ticked.
+  const carriedSites = new Set(
+    allWebsites(plan ? group.items.filter((item) => joins(plan.kept, item)) : group.items).map(websiteKey),
+  );
+  const siteChecked = (rule: WebsiteRule) =>
+    picks.websites.includes(websiteKey(rule)) && carriedSites.has(websiteKey(rule));
   const toggleSite = (rule: WebsiteRule) => {
     const key = websiteKey(rule);
     setPicks({
@@ -159,7 +167,7 @@ function Preview({
             () =>
               setPicks(
                 keepPicksItem
-                  ? { ...picks, keepId: item.id, nameFrom: item.id }
+                  ? keeping(group.items, { ...picks, nameFrom: item.id }, item.id)
                   : { ...picks, nameFrom: item.id },
               ),
             <>
@@ -201,7 +209,8 @@ function Preview({
       {conflicts.map((conflict) => {
         const label = FIELD_LABELS[conflict.key];
         if (!label) return null;
-        const from = chosenFrom(conflict, picks.valuesFrom, picks.keepId);
+        const givers = new Set(group.items.filter((item) => !plan || joins(plan.kept, item)).map((item) => item.id));
+        const from = chosenFrom(conflict, picks.valuesFrom, picks.keepId, givers);
         return (
           <fieldset className="pick" key={conflict.key}>
             <legend>{t(label)}</legend>
@@ -239,7 +248,12 @@ function Preview({
           <legend>{t('dup.pick.websites')}</legend>
           {sites.map((rule) => (
             <label className="pick-opt" key={websiteKey(rule)}>
-              <input type="checkbox" checked={siteChecked(rule)} onChange={() => toggleSite(rule)} />
+              <input
+                type="checkbox"
+                checked={siteChecked(rule)}
+                disabled={!carriedSites.has(websiteKey(rule))}
+                onChange={() => toggleSite(rule)}
+              />
               <span className="mono">{rule.uri}</span>
               <span className="tag">{t(ruleLabel(rule.match))}</span>
             </label>
@@ -284,6 +298,7 @@ function Preview({
       ) : null}
 
       <p>{t('dup.preview.result', { name: keptName, trashed: trashedNames })}</p>
+      {plan ? <LeftOutList leftOut={plan.leftOut} /> : null}
       {plan && plan.relinks.length > 0 ? (
         <p>{t('dup.preview.relinked', { count: plan.relinks.length, name: keptName })}</p>
       ) : null}

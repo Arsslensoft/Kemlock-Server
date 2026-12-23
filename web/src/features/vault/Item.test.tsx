@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   adminFields: [] as Array<{ id: string; name: string; type: string; kinds: string | string[] }>,
   canWrite: (_item: VaultItem): boolean => true,
   trashing: false,
+  save: vi.fn(),
   trash: vi.fn(),
   restore: vi.fn(),
   link: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('./hooks', () => ({
   itemFiles: { download: vi.fn() },
   useWritableCollections: () => ({ data: state.collections, isPending: false }),
   useVaultActions: () => ({
+    save: { mutate: state.save, isPending: false, error: null },
     trash: { mutate: state.trash, isPending: state.trashing, error: null },
     restore: { mutate: state.restore, isPending: false, error: null },
     link: { mutateAsync: state.link },
@@ -316,6 +318,27 @@ describe('every kind renders', () => {
     expect(screen.getByRole('region', { name: card })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Linked items' })).toBeInTheDocument();
     expect(moreButton()).toBeInTheDocument();
+  });
+});
+
+describe('tags', () => {
+  it('are shown, as an import or an app set them', () => {
+    show(make('login', { ...github, tags: ['Work', 'Servers'] }));
+    expect(screen.getByRole('region', { name: 'Tags' })).toHaveTextContent('Work, Servers');
+  });
+
+  it('take no card when there are none', () => {
+    show(make('login', github));
+    expect(screen.queryByRole('region', { name: 'Tags' })).not.toBeInTheDocument();
+  });
+});
+
+describe('a counter code', () => {
+  it('moves its counter on for the next code', async () => {
+    const code = make('otp', { name: 'Bank code', type: 'hotp', counter: 4, secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' });
+    show(code);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next code' }));
+    expect(state.save).toHaveBeenCalledWith({ existing: code, kind: 'otp', owner: code.owner, fields: { counter: 5 } });
   });
 });
 

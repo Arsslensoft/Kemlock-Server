@@ -69,22 +69,22 @@ where
             if Some(admin.id) == keep {
                 continue;
             }
-            let Some(mut user) = self.users.by_id(admin.id).await? else {
+            let Some(user) = self.users.by_id(admin.id).await? else {
                 continue;
             };
             if user.role == Role::Admin {
-                user.role = Role::User;
-                user.updated_at = self.clock.now();
-                self.users.update(&user).await?;
+                self.users
+                    .set_role(user.id, Role::User, self.clock.now())
+                    .await?;
                 demoted.push(admin.email.as_str().to_owned());
             }
         }
-        if let Some(mut user) = target.clone()
+        if let Some(user) = &target
             && user.role != Role::Admin
         {
-            user.role = Role::Admin;
-            user.updated_at = self.clock.now();
-            self.users.update(&user).await?;
+            self.users
+                .set_role(user.id, Role::Admin, self.clock.now())
+                .await?;
         }
         // After the role changes: if the process dies in between, the next run finds the marker
         // and finishes the job.

@@ -11,10 +11,10 @@ import { thisDevice } from '@/lib/device';
 import { AuthPage } from '@/ui/AuthPage';
 import { Notice } from '@/ui/Notice';
 import { afterSignIn } from './afterSignIn';
-import { describeSignInError, describeSsoError } from './describeSignIn';
+import { challengeExpired, describeSignInError, describeSsoError, secondStepIsOver } from './describeSignIn';
 import { enrolNewAccountKeys } from './enrolKeys';
 import { SecondStep } from './SecondStep';
-import { type SsoDeps, type SsoOutcome, completeSso, secondSsoKeyStep, secondSsoStep } from './ssoFlow';
+import { type SsoDeps, type SsoOutcome, completeSso, secondSsoKeyStep, secondSsoStep, sendSsoMailedCode } from './ssoFlow';
 import { unlockWithTrustedDevice } from './trustedDevice';
 
 const route = getRouteApi('/sign-in/sso');
@@ -65,13 +65,22 @@ export default function SsoReturn() {
     }
   }
 
-  /** A second step, with a code or a key. A failure leaves the step open to try again. */
+  /**
+   * A second step, with a code or a key. A failure leaves the step open to try again, unless the
+   * sign-in has expired: then it starts again at the provider.
+   */
   function runStep(attempt: Promise<SsoOutcome>) {
     setPending(true);
     setError(undefined);
     attempt
       .then(proceed)
-      .catch((caught: unknown) => setError(describeSignInError(caught)))
+      .catch((caught: unknown) => {
+        const described = describeSignInError(caught);
+        const over = secondStepIsOver(caught, described);
+        // A plain 401 ends the step too, and there is no password here for it to be about.
+        setError(over && !challengeExpired(caught) ? { id: 'password.stepExpired' } : described);
+        if (over) setOutcome({ status: 'lost' });
+      })
       .finally(() => setPending(false));
   }
 
@@ -125,8 +134,13 @@ export default function SsoReturn() {
           source="sso"
           pending={pending}
           error={error}
-          onCode={(value) => void runStep(secondSsoStep(deps(), email, value))}
+          onCode={(value, kind) => void runStep(secondSsoStep(deps(), email, value, kind))}
+          onSendMail={() => sendSsoMailedCode(deps())}
           onSecurityKey={() => void runStep(secondSsoKeyStep(deps(), email))}
+          onOver={(over) => {
+            setError(over);
+            setOutcome({ status: 'lost' });
+          }}
         />
       ) : null}
       {outcome !== 'working' && !second && !(typeof outcome === 'object' && outcome.status === 'new-account') ? (

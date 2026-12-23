@@ -3,9 +3,9 @@
 //! Method names are distinct from the other repositories' (`get`, `put`, `remove`), so one store
 //! type can implement all of them and callers needn't spell out which trait they mean.
 
-use crate::ports::StoreError;
+use crate::ports::{StoreError, UserRepo};
 use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest, DeviceKeyCopy};
-use kemlock_domain::{DeviceId, DeviceKind, Email, UserId};
+use kemlock_domain::{DeviceId, DeviceKind, Email, User, UserId};
 use std::future::Future;
 use time::OffsetDateTime;
 
@@ -93,6 +93,22 @@ pub trait KeyCopyRepo: Send + Sync {
         key_version: Option<u32>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
+    /// Stores an account's first keys ([`UserRepo::set_first_keys`]) and the enrolling device's
+    /// copy of the root key, both or neither: keys without the copy are keys nobody can open.
+    /// `users` is the account store. The default writes the two one after the other; a store that
+    /// holds both overrides it with one transaction.
+    fn enrol_first_keys<U: UserRepo>(
+        &self,
+        users: &U,
+        user: &User,
+        copy: &DeviceKeyCopy,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            users.set_first_keys(user).await?;
+            self.put_key_copy(copy).await
+        }
+    }
+
     /// Deletes the device's copy, if it has one.
     fn remove_key_copy(
         &self,
@@ -120,6 +136,14 @@ pub struct NewDeviceNotice {
 /// Tells an account's owner a new device asked to sign in. Best effort: a failure to send is the
 /// sender's to log, never a reason to refuse the request.
 pub trait DeviceNotices: Send + Sync {
+    /// Tells the account's signed-in devices to look, beside any mail: they read the requests
+    /// that wait whenever they sync. A phone's push says only that a request waits until
+    /// `expires_at`, so it can show a notification while locked.
+    fn nudge_approval(&self, _user: UserId, _expires_at: OffsetDateTime) {}
+
+    /// Tells the account's signed-in devices to look, and no locked phone to ring.
+    fn nudge_quietly(&self, _user: UserId) {}
+
     fn new_device(&self, notice: NewDeviceNotice) -> impl Future<Output = ()> + Send;
 }
 

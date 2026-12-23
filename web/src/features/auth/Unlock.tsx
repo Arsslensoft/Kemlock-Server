@@ -1,6 +1,7 @@
 import { Link, getRouteApi, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 import { createSecurityKeyStepApi } from '@/api/passkeys';
+import { createProfileApi } from '@/api/profile';
 import { signOut } from '@/app/actions';
 import { api, session } from '@/app/services';
 import { useSessionState } from '@/app/session';
@@ -14,6 +15,7 @@ import { Icon, type IconName } from '@/ui/Icon';
 import { afterSignIn } from './afterSignIn';
 import { describeSignInError, secondStepIsOver } from './describeSignIn';
 import { PasswordForm } from './PasswordForm';
+import { PasswordlessUnlock } from './PasswordlessUnlock';
 import { kitAccount } from './kitUnlock';
 import { RecoveryKitUnlock } from './RecoveryKitUnlock';
 import { SecondStep } from './SecondStep';
@@ -21,6 +23,13 @@ import { type SignInStatus, createSignIn } from './signIn';
 
 const route = getRouteApi('/unlock');
 const securityKey = createSecurityKeyStepApi(api);
+const profiles = createProfileApi(api);
+
+/** Set for an account with no master password: what it signs in with. */
+interface NoPassword {
+  email: string;
+  provider: string | undefined;
+}
 
 /** One of the other ways to open the vault; with no `onPress` it is drawn but off. */
 export function Way({
@@ -50,7 +59,8 @@ export function Way({
 /**
  * The keys are gone (a lock, or this tab was reloaded with tokens kept) but the account is still
  * known: the master password opens the vault again by signing in once more, because OPAQUE's
- * export key only comes out of a sign-in.
+ * export key only comes out of a sign-in. An account with no master password signs in again with
+ * single sign-on or a passkey instead.
  */
 export default function Unlock() {
   const t = useT();
@@ -62,7 +72,15 @@ export default function Unlock() {
   // The kit opens one account's vault: wait until the session knows which, never ask with ''.
   const kitUser = kitAccount(state.userId);
   const signIn = useMemo(
-    () => createSignIn({ api, securityKey, crypto: vaultCrypto, session, device: thisDevice }),
+    () =>
+      createSignIn({
+        api,
+        securityKey,
+        crypto: vaultCrypto,
+        session,
+        // The tab knows which account it holds, whatever address it was reached by.
+        device: () => thisDevice({ userId: session.getState().userId }),
+      }),
     [],
   );
   useEffect(() => () => signIn.abandon(), [signIn]);
@@ -72,6 +90,29 @@ export default function Unlock() {
   const [useKit, setUseKit] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ReturnType<typeof describeSignInError>>();
+  // What the tab already knows, so the form of a password that does not exist is never shown first.
+  const [noPassword, setNoPassword] = useState<NoPassword | undefined>(() =>
+    session.passwordless.get() ? { email, provider: undefined } : undefined,
+  );
+
+  // The kept tokens still read the profile. If that fails, what the tab knows stands.
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const profile = await profiles.get().catch(() => undefined);
+      if (profile) session.passwordless.set(profile.hasPassword === false);
+      if (!(profile ? profile.hasPassword === false : session.passwordless.get())) {
+        if (live) setNoPassword(undefined);
+        return;
+      }
+      const address = profile?.email || email;
+      const info = await api.methodsInfo(address).catch(() => undefined);
+      if (live) setNoPassword({ email: address, provider: info?.sso?.providerName });
+    })().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [email]);
 
   async function run(attempt: () => Promise<SignInStatus>) {
     setPending(true);
@@ -99,7 +140,7 @@ export default function Unlock() {
     <AuthPage width={560}>
       <div>
         <h1>{t('unlock.title')}</h1>
-        <p className="lede">{t('unlock.lede', { email })}</p>
+        <p className="lede">{t(noPassword ? 'unlock.lede.noPassword' : 'unlock.lede', { email })}</p>
       </div>
       {useKit && kitUser ? (
         <RecoveryKitUnlock
@@ -111,6 +152,8 @@ export default function Unlock() {
             else void navigate({ to: '/vault', replace: true });
           }}
         />
+      ) : noPassword ? (
+        <PasswordlessUnlock email={noPassword.email} provider={noPassword.provider} next={next} />
       ) : step === 'password' ? (
         <section className="stack" aria-labelledby="h-pw">
           <h2 id="h-pw">{t('unlock.password')}</h2>
@@ -130,8 +173,13 @@ export default function Unlock() {
           source="password"
           pending={pending}
           error={error}
-          onCode={(code) => void run(() => signIn.secondStep(code))}
+          onCode={(code, kind) => void run(() => signIn.secondStep(code, kind))}
+          onSendMail={() => signIn.sendMailedCode()}
           onSecurityKey={() => void run(() => signIn.securityKey())}
+          onOver={(over) => {
+            setStep('password');
+            setError(over);
+          }}
         />
       )}
       <div className="stack">

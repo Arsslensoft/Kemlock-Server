@@ -1,17 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '@/api/errors';
-import {
-  CredentialsError,
-  SecretKeyInvalidError,
-  SecretKeyRequiredError,
-  describeError,
-} from '@/lib/errors';
+import { CredentialsError, SecretKeyInvalidError, SecretKeyRequiredError, describeError, WrongCodeError } from '@/lib/errors';
 import type { AccountKeysResponse, SignInResponse, TokenResponse } from '@/api/types';
 import { createSession } from '@/app/session';
 import { encodeB64 } from '@/lib/b64url';
 import { PasskeyError, SecurityKeyRejectedError } from '@/lib/passkey';
 import { crypto, fakeCalls, isFakeLocked, resetFakeCrypto } from '@/test/fake-crypto';
-import { type SignInDeps, createSignIn } from './signIn';
+import { answerStep, type SignInDeps, createSignIn } from './signIn';
 
 const tokens: TokenResponse = {
   tokenType: 'DPoP',
@@ -163,6 +158,21 @@ describe('password sign-in', () => {
     await expect(signIn.secondStep('000000')).rejects.toBeInstanceOf(ApiError);
     await expect(signIn.secondStep('123456')).resolves.toMatchObject({ status: 'signed-in' });
     await expect(signIn.secondStep('123456')).rejects.toThrow('no sign-in waiting');
+  });
+
+  it('takes only a wrong code as a code to type again, not a plain 401', async () => {
+    const refused = (slug: string) =>
+      new ApiError(401, { type: `urn:kemlock:problem:${slug}`, title: 'no', status: 401 });
+    for (const kind of ['email', 'recovery'] as const) {
+      const answer = (slug: string) => {
+        const call = vi.fn(async () => Promise.reject(refused(slug)));
+        const api = { twoFactor: vi.fn(), emailStep: call, recoveryStep: call };
+        return answerStep(api, 'chal', '000000', kind).catch((error: unknown) => error);
+      };
+      expect(await answer('code-wrong')).toBeInstanceOf(WrongCodeError);
+      expect(await answer('unauthorized')).toMatchObject({ slug: 'unauthorized' });
+      expect(await answer('session-ended')).toMatchObject({ slug: 'session-ended' });
+    }
   });
 
   it('keeps the methods the account asks for, so a security key is not asked for a code', async () => {

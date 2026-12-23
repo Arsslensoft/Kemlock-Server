@@ -180,12 +180,57 @@ describe('loginFields', () => {
     expect(defaults.websites.map((row) => row.uri)).toEqual(['https://a.example', 'https://b.example']);
     const websites = [{ ...defaults.websites[0]!, uri: 'https://c.example' }, defaults.websites[1]!];
     const fields = loginFields({ ...defaults, websites, notes: '' }, existing);
+    expect(fields['note']).toBeUndefined();
     expect(fields['urls']).toEqual(['https://c.example', 'https://b.example']);
     // The login was kept as urls alone and its websites are still on the default rule: no uris.
     expect('uris' in fields).toBe(false);
     expect(fields['websites']).toBeUndefined();
     expect(fields['notes']).toBeUndefined();
-    expect('passwordHistory' in fields).toBe(false);
+    // What an earlier web vault or an import kept as `passwordHistory` moves to the member the apps read.
+    expect(fields['previousPasswords']).toEqual([{ password: 'x', until: Date.parse('2026-01-01T00:00:00Z') }]);
+    expect('passwordHistory' in fields && fields['passwordHistory'] === undefined).toBe(true);
+  });
+
+  it('keeps the password it replaces, newest first and at most five', () => {
+    const previous = [1, 2, 3, 4, 5].map((n) => ({ password: `old${n}`, until: n }));
+    const existing = login({ name: 'A', password: 'now', previousPasswords: previous });
+    const before = Date.now();
+    const fields = loginFields({ ...loginDefaults(existing), password: 'next' }, existing);
+    const kept = fields['previousPasswords'] as Array<{ password: string; until: number }>;
+    expect(kept.map((entry) => entry.password)).toEqual(['now', 'old5', 'old4', 'old3', 'old2']);
+    expect(kept[0]?.until).toBeGreaterThanOrEqual(before);
+    // A password taken back leaves the list it is in.
+    const back = loginFields({ ...loginDefaults(existing), password: 'old3' }, existing);
+    expect((back['previousPasswords'] as Array<{ password: string }>).map((entry) => entry.password)).toEqual([
+      'now',
+      'old5',
+      'old4',
+      'old2',
+      'old1',
+    ]);
+    expect('previousPasswords' in loginFields(loginDefaults(existing), existing)).toBe(false);
+  });
+
+  it('reads the favourite mark from either member, writes pinned, and takes it off both', () => {
+    const fromApp = login({ name: 'A', password: 'p', pinned: true });
+    expect(loginDefaults(fromApp).favorite).toBe(true);
+    const off = loginFields({ ...loginDefaults(fromApp), favorite: false }, fromApp);
+    expect(off['pinned']).toBeUndefined();
+    expect('pinned' in off).toBe(true);
+    const older = login({ name: 'B', password: 'p', favorite: true });
+    const kept = loginFields(loginDefaults(older), older);
+    expect(kept['pinned']).toBe(true);
+    expect('favorite' in kept && kept['favorite'] === undefined).toBe(true);
+  });
+
+  it('keeps the note where the apps keep it, and moves over one written as notes', () => {
+    const fromApp = login({ name: 'A', password: 'p', note: 'from the phone' });
+    expect(loginDefaults(fromApp).notes).toBe('from the phone');
+    const older = login({ name: 'B', password: 'p', notes: 'from an older web vault' });
+    expect(loginDefaults(older).notes).toBe('from an older web vault');
+    const fields = loginFields(loginDefaults(older), older);
+    expect(fields['note']).toBe('from an older web vault');
+    expect('notes' in fields && fields['notes'] === undefined).toBe(true);
   });
 
   it('writes uris once a website has a rule of its own, and websites when the body had them', () => {

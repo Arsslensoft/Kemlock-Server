@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router';
 import { useKindCounts } from '@/features/vault/hooks';
 import { KIND_ORDER, kindIcon, kindPluralLabel } from '@/features/vault/kinds';
+import { RecoveryRequestBanner } from '@/features/account/RecoveryRequestBanner';
 import { FailoverBanner } from '@/features/failover/Banner';
 import { useT } from '@/i18n';
 import { Icon, type IconName, Wordmark } from '@/ui/Icon';
@@ -20,6 +21,7 @@ import { lockVault, signOut } from './actions';
 import { session } from './services';
 import { initials, isKindActive, withQuery } from './shellNav';
 import { useSessionState } from './session';
+import { PendingScreen } from './states';
 import { useAccountName } from './useAccountName';
 
 /** The icon, label and optional count inside a nav link. */
@@ -67,6 +69,8 @@ export function VaultShell() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { total, byKind, trashed } = useKindCounts();
   const name = state.name?.trim() || state.email || '';
+  // Locked, and still waiting for a last write: nothing of the vault stays on screen.
+  if (state.status === 'locked') return <PendingScreen />;
   return (
     <div className="shell">
       <a className="sr" href="#main">
@@ -196,6 +200,7 @@ export function VaultShell() {
         </nav>
         <main id="main" className="page" tabIndex={-1}>
           <FailoverBanner />
+          <RecoveryRequestBanner />
           <Outlet />
         </main>
       </div>

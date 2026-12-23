@@ -181,6 +181,13 @@ async fn get_mode_for_the_apps_callback_is_refused_and_no_assertion_is_sent_ther
     assert!(script.contains(
         "if (delivery.redirect === APP_REDIRECT && carriesAssertion(payload)) payload = { error: 'invalid' };"
     ));
+    // A new credential carries authenticatorData too, so that says nothing about which it is.
+    assert!(
+        script.contains(
+            "response.signature !== undefined || response.attestationObject === undefined"
+        )
+    );
+    assert!(!script.contains("response.authenticatorData !== undefined"));
     // Creating is still allowed there, and an extension's address still gets both modes.
     assert!(script.contains("payload = creating ? await make(options, withPrf)"));
     assert!(!script.contains("APP_REDIRECT && creating"));

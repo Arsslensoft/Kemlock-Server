@@ -5,12 +5,13 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { hostsText, websiteFields } from '../linkedSites';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { WebsiteField, useLinkedWebsites } from './WebsiteField';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
-import { Actions, type FormProps, entryBase, orUndefined, str } from './parts';
+import { Actions, type FormProps, entryBase, isPinned, orUndefined, str } from './parts';
 
 /** One code per line; blank lines go. */
 export function parseCodes(text: string): string[] {
@@ -54,8 +55,8 @@ export function backupCodesDefaults(item?: VaultItem): BackupCodesValues {
     codes: codesOf(item)
       .map((entry) => entry.code)
       .join('\n'),
-    note: str(item?.data, 'note'),
-    pinned: item?.data?.['pinned'] === true,
+    note: itemNote('backup-codes', item?.data),
+    pinned: isPinned(item),
     ...extrasDefaults(item),
   };
 }
@@ -73,8 +74,8 @@ export function backupCodesFields(values: BackupCodesValues, existing?: VaultIte
     codes: parseCodes(values.codes).map((code) => known.get(code) ?? { code, used: false }),
     // The websites of a linked item are not these codes' to write.
     ...(values.website === undefined ? {} : websiteFields(values.website, existing?.data)),
-    note: orUndefined(values.note),
-    pinned: values.pinned ? true : undefined,
+    ...noteMembers('backup-codes', orUndefined(values.note)),
+    ...pinMembers('backup-codes', values.pinned),
     ...extrasFields(values, existing),
   };
 }

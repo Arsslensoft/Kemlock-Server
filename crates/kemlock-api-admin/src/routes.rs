@@ -5,7 +5,7 @@ use crate::dto::*;
 use crate::error::ApiError;
 use crate::extract::{Caller, Writer};
 use crate::state::{AdminRuntime, Env};
-use axum::body::Body as HttpBody;
+use axum::body::{Body as HttpBody, Bytes};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, RawQuery, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
@@ -34,7 +34,7 @@ use kemlock_app::sso::{SsoRepos, TxtLookup};
 use kemlock_domain::{CustomFieldId, FieldType, SpaceId, UserId};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -1231,7 +1231,12 @@ where
 
 /// `GET /admin/v1/openapi.json`: the contract, public like `/kem/v1/openapi.json`.
 async fn openapi_json() -> Response {
-    Json(crate::openapi::openapi()).into_response()
+    // Anyone may ask, so the document is put together once and served from then on.
+    static DOCUMENT: OnceLock<Bytes> = OnceLock::new();
+    let json = DOCUMENT.get_or_init(|| {
+        Bytes::from(serde_json::to_vec(&crate::openapi::openapi()).unwrap_or_default())
+    });
+    ([(header::CONTENT_TYPE, "application/json")], json.clone()).into_response()
 }
 
 /// The `/admin/v1` router. Merge it into the server's router beside `/kem/v1`:

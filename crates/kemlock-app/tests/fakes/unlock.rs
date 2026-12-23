@@ -20,6 +20,7 @@ use kemlock_domain::unlock::{
 };
 use kemlock_domain::{DeviceId, Email, UserId};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 
@@ -28,6 +29,26 @@ struct UnlockInner {
     requests: HashMap<ApprovalId, AuthRequest>,
     copies: HashMap<DeviceId, DeviceKeyCopy>,
     grants: HashMap<GrantId, EmergencyGrant>,
+    told: HashMap<GrantId, OffsetDateTime>,
+    first_told: HashMap<GrantId, OffsetDateTime>,
+}
+
+impl UnlockInner {
+    /// A request that begins has had no warning yet.
+    fn forget_warnings(&mut self, grant: &EmergencyGrant, from: EmergencyState) {
+        if grant.state == EmergencyState::RecoveryInitiated && from != grant.state {
+            self.told.remove(&grant.id);
+            self.first_told.remove(&grant.id);
+        }
+    }
+
+    /// Whether the request that began at `since` is the one running.
+    fn request_runs(&self, id: GrantId, since: OffsetDateTime) -> bool {
+        self.grants.get(&id).is_some_and(|g| {
+            g.state == EmergencyState::RecoveryInitiated
+                && g.recovery_initiated_at.is_some_and(|at| at <= since)
+        })
+    }
 }
 
 /// The maps behind the three repositories.
@@ -266,6 +287,7 @@ impl EmergencyRepo for FakeStore {
         match g.grants.get_mut(&grant.id) {
             Some(stored) if stored.state == from => {
                 *stored = grant.clone();
+                g.forget_warnings(grant, from);
                 Ok(true)
             }
             _ => Ok(false),
@@ -287,6 +309,7 @@ impl EmergencyRepo for FakeStore {
                     && version.is_none_or(|version| stored.updated_at == version) =>
             {
                 *stored = grant.clone();
+                g.forget_warnings(grant, from);
                 Ok(true)
             }
             _ => Ok(false),
@@ -304,6 +327,49 @@ impl EmergencyRepo for FakeStore {
             .collect())
     }
 
+    async fn request_told_at(&self, id: GrantId) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(self.unlock.lock().told.get(&id).copied())
+    }
+
+    async fn request_first_told_at(
+        &self,
+        id: GrantId,
+    ) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(self.unlock.lock().first_told.get(&id).copied())
+    }
+
+    async fn note_request_mailed(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.note_request_seen(id, since, at).await?;
+        let mut g = self.unlock.lock();
+        if g.request_runs(id, since) {
+            g.told.insert(id, at.max(since));
+        }
+        Ok(())
+    }
+
+    async fn note_request_seen(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut g = self.unlock.lock();
+        if !g.request_runs(id, since) {
+            return Ok(());
+        }
+        let at = at.max(since);
+        let first = g.first_told.entry(id).or_insert(at);
+        if *first < since {
+            *first = at;
+        }
+        Ok(())
+    }
+
     async fn remove_grant(&self, id: GrantId) -> Result<(), StoreError> {
         self.unlock.lock().grants.remove(&id);
         Ok(())
@@ -315,9 +381,31 @@ impl EmergencyRepo for FakeStore {
 pub(crate) struct FakeNotices {
     devices: Arc<Mutex<Vec<NewDeviceNotice>>>,
     emergency: Arc<Mutex<Vec<EmergencyNotice>>>,
+    /// Emergency mails don't go out, as with a mail server that is down.
+    mail_down: Arc<AtomicBool>,
+    nudged: Arc<Mutex<Vec<UserId>>>,
+    /// How many of those ring a locked phone.
+    rung: Arc<AtomicUsize>,
 }
 
 impl FakeNotices {
+    pub(crate) fn set_mail_down(&self, down: bool) {
+        self.mail_down.store(down, Ordering::SeqCst);
+    }
+
+    /// The accounts whose devices were told to look.
+    pub(crate) fn nudged(&self) -> Vec<UserId> {
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .clone()
+    }
+
+    /// How many times a locked phone was told that a device asks to sign in.
+    pub(crate) fn rung(&self) -> usize {
+        self.rung.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn new_devices(&self) -> Vec<NewDeviceNotice> {
         self.devices
             .lock()
@@ -334,6 +422,21 @@ impl FakeNotices {
 }
 
 impl DeviceNotices for FakeNotices {
+    fn nudge_approval(&self, user: UserId, _expires_at: OffsetDateTime) {
+        self.rung.fetch_add(1, Ordering::SeqCst);
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .push(user);
+    }
+
+    fn nudge_quietly(&self, user: UserId) {
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .push(user);
+    }
+
     async fn new_device(&self, notice: NewDeviceNotice) {
         self.devices
             .lock()
@@ -343,11 +446,26 @@ impl DeviceNotices for FakeNotices {
 }
 
 impl EmergencyNotices for FakeNotices {
+    fn nudge(&self, grantor: UserId) {
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .push(grantor);
+    }
+
     async fn notify(&self, notice: EmergencyNotice) {
         self.emergency
             .lock()
             .expect("the notices lock isn't poisoned")
             .push(notice);
+    }
+
+    async fn notify_checked(&self, notice: EmergencyNotice) -> bool {
+        if self.mail_down.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.notify(notice).await;
+        true
     }
 }
 
@@ -373,8 +491,11 @@ pub(crate) fn list_approvals(world: &World) -> ListApprovals<FakeStore, FakeEnv>
     }
 }
 
-pub(crate) fn answer_approval(world: &World) -> AnswerApproval<FakeStore, FakeEnv, FakeStore> {
+pub(crate) fn answer_approval(
+    world: &World,
+) -> AnswerApproval<FakeStore, FakeStore, FakeEnv, FakeStore> {
     AnswerApproval {
+        users: world.store.clone(),
         approvals: world.store.clone(),
         env: world.env.clone(),
         events: world.store.clone(),

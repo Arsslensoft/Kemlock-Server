@@ -6,9 +6,11 @@
 
 use crate::adapters::ServerCrypto;
 use crate::app::RunError;
+use crate::privacy::ServerFiles;
 use axum::Router;
 use kemlock_api_kem::{Api, JwsTokenSigner, files_router};
 use kemlock_app::files::{FileError, FilesConfig, PurgeOrphans};
+use kemlock_app::privacy::delete_queued_files;
 use kemlock_blob::{BlobConfig, ObjectBlobStore};
 use kemlock_domain::AttachmentLimits;
 use kemlock_federation::blobs::{BlobFetcher, OnDemandBlobs};
@@ -21,6 +23,8 @@ type Purge = PurgeOrphans<SqlStore, ObjectBlobStore, ServerCrypto>;
 /// What the server keeps to run the attachment job.
 pub struct Files {
     purge: Purge,
+    store: SqlStore,
+    erased: ServerFiles,
 }
 
 impl std::fmt::Debug for Files {
@@ -55,20 +59,27 @@ pub fn wire(
         ..FilesConfig::default()
     };
     let served = OnDemandBlobs::new(blobs.clone(), fetcher);
-    let router = files_router(api.clone(), served, store.clone(), config);
+    let router = files_router(api.clone(), store.clone(), served, store.clone(), config);
     let purge = PurgeOrphans {
         attachments: store.clone(),
         blobs: blobs.clone(),
         clock: api.crypto.clone(),
         config,
     };
-    Ok((router, Files { purge }))
+    let files = Files {
+        purge,
+        store: store.clone(),
+        erased: ServerFiles::new(blobs, Path::new("")),
+    };
+    Ok((router, files))
 }
 
 impl Files {
-    /// Deletes the files of purged items and the uploads that never finished, and says how many
-    /// went. `jobs::purge_files_once` runs it hourly, under a lease.
+    /// Deletes the files of purged items, the uploads that never finished and the files erasures
+    /// left queued, and says how many went. `jobs::purge_files_once` runs it hourly, under a lease.
     pub async fn purge_once(&self) -> Result<u64, FileError> {
-        self.purge.execute().await
+        let purged = self.purge.execute().await?;
+        let erased = delete_queued_files(&self.store, &self.erased).await?;
+        Ok(purged + erased)
     }
 }

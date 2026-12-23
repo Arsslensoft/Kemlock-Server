@@ -13,8 +13,8 @@ use crate::ports::{
 };
 use crate::privacy::ensure_not_pending;
 use crate::sealed::{
-    Challenge, LoginState, PURPOSE_CHALLENGE, PURPOSE_LOGIN, PURPOSE_LOGIN_V2, PURPOSE_TOTP,
-    open_bound, seal_bound,
+    Challenge, LoginState, NO_ACCOUNT_MARK, PURPOSE_CHALLENGE, PURPOSE_LOGIN, PURPOSE_LOGIN_V2,
+    PURPOSE_TOTP, account_mark, open_bound, seal_bound,
 };
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
@@ -136,6 +136,7 @@ where
             }
             None => (None, self.auth.active_epoch()),
         };
+        let account = user.as_ref().map_or(NO_ACCOUNT_MARK, account_mark);
         let (state, response) =
             self.auth
                 .login_start_at(epoch, credential.as_bytes(), record, &input.request)?;
@@ -147,6 +148,7 @@ where
                 expires_at,
                 credential_id: credential,
                 jkt: input.jkt,
+                account,
                 opaque: Zeroizing::new(state),
             }
             .encode(),
@@ -189,6 +191,7 @@ where
             }
             None => (None, fallback_epoch),
         };
+        let account = user.as_ref().map_or(NO_ACCOUNT_MARK, account_mark);
         let (state, response) = self.auth.opaque2_login_start_at(
             epoch,
             credential.as_bytes(),
@@ -203,6 +206,7 @@ where
                 expires_at,
                 credential_id: credential,
                 jkt: input.jkt,
+                account,
                 opaque: Zeroizing::new(state),
             }
             .encode(),
@@ -263,6 +267,11 @@ where
         if resilience.auth_protocol_version.max(1) != protocol {
             return Err(AppError::Unauthorized);
         }
+        // The password proved is the one the login was started with: it, or the account's
+        // sessions, may have been replaced since.
+        if state.account != account_mark(&user) {
+            return Err(AppError::Unauthorized);
+        }
         // Also only now: an account that is disabled says so to whoever holds its password, and
         // to nobody else.
         if self.users.account_disabled(user.id).await? {
@@ -305,20 +314,24 @@ where
         // The device is registered only after the second step, so a stolen password alone
         // leaves no trace on the account's device list.
         let id = input.device.resolve(&self.sessions.env);
+        let methods = self.steps.methods(&self.seal, &rows);
+        let ttl = self
+            .steps
+            .challenge_ttl(&methods, self.sessions.config.challenge_ttl);
         let challenge = Challenge {
-            expires_at: (self.sessions.env.now() + self.sessions.config.challenge_ttl)
-                .unix_timestamp(),
+            expires_at: (self.sessions.env.now() + ttl).unix_timestamp(),
             user: user.id,
             device: id,
             device_name: input.device.name,
             device_kind: input.device.kind,
             jkt: input.jkt,
+            stamp: user.security_stamp,
             via_sso: false,
             sso: None,
         };
         Ok(SignedIn::SecondStep(SecondStep {
             challenge: self.seal.seal(PURPOSE_CHALLENGE, &challenge.encode()),
-            methods: self.steps.methods(&self.seal, &rows),
+            methods,
         }))
     }
 
@@ -340,6 +353,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         if self.users.account_disabled(user.id).await? {
             return Err(AppError::AccountDisabled);
         }
@@ -378,7 +392,7 @@ where
         let challenge =
             Challenge::decode(&plain).ok_or(AppError::Invalid("the challenge is invalid"))?;
         if self.sessions.env.now().unix_timestamp() >= challenge.expires_at {
-            return Err(AppError::Invalid("the challenge has expired"));
+            return Err(AppError::ChallengeExpired);
         }
         Ok(challenge)
     }
@@ -395,6 +409,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         // The password was proved with the challenge, so saying why is safe; an account disabled
         // since then gets no code looked at.
         if self.users.account_disabled(user.id).await? {
@@ -431,11 +446,11 @@ where
                 let step = self
                     .totp
                     .verify_step(&opened.value, input.code.trim(), now)
-                    .ok_or(AppError::Unauthorized)?;
+                    .ok_or(AppError::CodeWrong)?;
                 // The same step can be accepted once: a code seen over a shoulder or in a
                 // proxy log is useless for the rest of its window.
                 if !self.two_factor.accept_totp_step(user.id, step).await? {
-                    return Err(AppError::Unauthorized);
+                    return Err(AppError::CodeWrong);
                 }
                 if opened.legacy {
                     // Stored before secrets were bound to accounts: sealed again, bound, while the

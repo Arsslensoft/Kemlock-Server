@@ -292,9 +292,11 @@ describe('overviewOf', () => {
       }),
     );
     expect(view.vaults).toHaveLength(2);
-    expect(view.vaults[0]?.request).toEqual({ by: 'home.example.co', at: 5_000 });
+    // The request carries the offer's own terms, which accepting sends back.
+    expect(view.vaults[0]?.request).toEqual({ by: 'home.example.co', at: 5_000, terms: { home: HOME, epoch: 2, replicas: [SELF] } });
     expect(view.vaults[1]).toMatchObject({ id: SIDE, federated: true, homeId: HOME, epoch: 4 });
-    expect(view.vaults[1]?.request).toEqual({ by: 'home.example.co', at: 6_000 });
+    const offered = { by: 'home.example.co', at: 6_000, terms: { home: HOME, epoch: 4, replicas: [SELF] }, newVault: true };
+    expect(view.vaults[1]?.request).toEqual(offered);
   });
 
   it('turns the hash-tree comparisons of the last runs into one line per peer, newest first', () => {
@@ -399,6 +401,12 @@ describe('the calls', () => {
     const view = await admin.federation();
     expect(calls).toHaveLength(1);
     expect(view.peers[0]?.serverId).toBe(HOME);
+  });
+
+  it('polls only the waiting pairings while none waits', async () => {
+    const { admin, calls } = transport({ [`GET ${BASE}/pairings`]: [] });
+    expect(await admin.pairing()).toEqual({ code: null, session: null });
+    expect(calls).toHaveLength(1);
   });
 
   it('connects with POST /pairing and reads this server for the other half of the session', async () => {

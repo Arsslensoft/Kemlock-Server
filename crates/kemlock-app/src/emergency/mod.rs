@@ -5,6 +5,9 @@ mod access;
 mod approve_due;
 pub mod ports;
 
-pub use access::{ContactKeys, EmergencyAccess, EmergencyOverview, GrantView, KeyRelease};
+pub use access::{
+    ContactKeys, DEFAULT_ITEMS_PAGE, EmergencyAccess, EmergencyOverview, GrantView, KeyRelease,
+    MAX_ITEMS_PAGE, ReleasedItems,
+};
 pub use approve_due::ApproveDue;
 pub use ports::{EmergencyEvent, EmergencyNotice, EmergencyNotices, EmergencyRepo};

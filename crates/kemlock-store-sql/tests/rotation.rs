@@ -6,9 +6,10 @@
 
 mod common;
 
-use common::{draft, external, file, memory, put, unique_email, user};
+use common::{draft, external, file, memory, put, put_err, tombstone, unique_email, user};
 use kemlock_app::devices::{ApprovalRepo, KeyCopyRepo};
 use kemlock_app::emergency::EmergencyRepo;
+use kemlock_app::manifests::ManifestRepo;
 use kemlock_app::passkeys::PasskeyRepo;
 use kemlock_app::ports::{DeviceRepo, ItemStore, StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
@@ -19,13 +20,14 @@ use kemlock_app::rotation::{
 use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{RecoveryBox, SpaceRecoveryRepo};
 use kemlock_domain::DeviceKind;
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::unlock::{
     ApprovalId, ApprovalState, AuthRequest, DeviceKeyCopy, EmergencyGrant, EmergencyKind,
     EmergencyState, GrantId, KeyProtection, SEALED_BOX_OVERHEAD,
 };
 use kemlock_domain::{
-    DeviceId, Email, EmailChange, ItemId, KdfParams, Owner, Passkey, PasskeyId, PrfWrap,
+    DeviceId, Email, EmailChange, ItemDraft, ItemId, KdfParams, Owner, Passkey, PasskeyId, PrfWrap,
     RecoveryKit, Revision, SpaceId, User,
 };
 use kemlock_store_sql::SqlStore;
@@ -57,6 +59,7 @@ fn request() -> InstallRequest {
         drop_recovery: Vec::new(),
         sends: Vec::new(),
         spaces_handled: false,
+        manifest: None,
     }
 }
 
@@ -78,6 +81,7 @@ fn install_of(before: &User, request: InstallRequest) -> Install {
         device: DeviceId::random(),
         now: T0,
         staged_since: T0 - time::Duration::hours(2),
+        manifest: None,
     }
 }
 
@@ -385,6 +389,8 @@ async fn an_approval_that_holds_the_old_root_key_does_not_survive_the_install(st
         sealed_key: Some(vec![5; 1700]),
         answered_at: Some(T0),
         approver_auth_time: Some(T0),
+        approver_device: None,
+        approver_stamp: None,
         created_at: T0,
         expires_at: T0 + time::Duration::minutes(15),
     };
@@ -394,6 +400,8 @@ async fn an_approval_that_holds_the_old_root_key_does_not_survive_the_install(st
         sealed_key: None,
         answered_at: None,
         approver_auth_time: None,
+        approver_device: None,
+        approver_stamp: None,
         ..answered.clone()
     };
     for request in [&answered, &waiting] {
@@ -569,6 +577,83 @@ async fn a_writer_that_waited_for_the_install_is_refused(store: &SqlStore) {
     PasskeyRepo::insert_passkey(store, &current)
         .await
         .expect("a wrap for the new version");
+}
+
+/// A new item has no revision a rotation could make it conflict with, so the write itself reads
+/// the key version under its lock: a save that passed the use case's check and then waited for an
+/// install stores nothing.
+async fn an_item_under_the_old_key_version_is_not_stored(store: &SqlStore) {
+    let sam = account(store).await;
+    let owner = Owner::User(sam.id);
+    let id = ItemId::random();
+    let hold = kemlock_store_sql::AccountHold::take(store, sam.id, 2)
+        .await
+        .expect("the lock and the new version");
+
+    let writer = {
+        let store = store.clone();
+        tokio::spawn(async move { ItemStore::put(&store, draft(id, owner, None, 1)).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!writer.is_finished(), "the writer must wait for the lock");
+
+    hold.commit().await.expect("the commit");
+    let stale = StoreError::StaleKeyVersion { current: 2 };
+    assert_eq!(writer.await.expect("the writer ran"), Err(stale.clone()));
+    assert_eq!(ItemStore::get(store, id).await, Ok(None));
+
+    // A batch is refused whole.
+    let current = ItemDraft {
+        key_version: 2,
+        ..draft(ItemId::random(), owner, None, 1)
+    };
+    let batch = vec![current.clone(), draft(id, owner, None, 1)];
+    assert_eq!(ItemStore::put_batch(store, batch).await, Err(stale.clone()));
+    assert_eq!(ItemStore::get(store, current.id).await, Ok(None));
+
+    let kept = current.id;
+    put(store, current).await;
+    assert_eq!(put_err(store, draft(kept, owner, Some(1), 2)).await, stale);
+    // A deletion carries nothing sealed.
+    put(store, tombstone(kept, owner, Some(1), 2, T0)).await;
+}
+
+/// The manifest an install brings is stored with it, and only when its counter follows the stored
+/// one: otherwise nothing at all is written.
+async fn an_install_stores_the_manifest_it_brings(store: &SqlStore) {
+    let sam = account(store).await;
+    let owner = Owner::User(sam.id);
+    let manifest = |counter: u64, byte: u8| SignedManifest {
+        owner,
+        counter,
+        bytes: vec![byte; 64],
+        signature: vec![byte; 3373],
+        signer: sam.id,
+        stored_at: T0,
+    };
+    assert_eq!(store.put_manifest(&manifest(5, 1)).await, Ok(true));
+
+    let stale = Install {
+        manifest: Some(manifest(5, 2)),
+        ..install_of(&sam, request())
+    };
+    let refused = RotationStore::install(store, stale).await;
+    assert!(
+        matches!(refused, Err(RotationError::Incomplete(_))),
+        "{refused:?}"
+    );
+    let account = UserRepo::by_id(store, sam.id).await.expect("read");
+    assert_eq!(account.map(|a| a.key_version), Some(1), "nothing written");
+    assert_eq!(store.manifest(owner).await, Ok(Some(manifest(5, 1))));
+
+    let next = Install {
+        manifest: Some(manifest(6, 2)),
+        ..install_of(&sam, request())
+    };
+    RotationStore::install(store, next)
+        .await
+        .expect("the install");
+    assert_eq!(store.manifest(owner).await, Ok(Some(manifest(6, 2))));
 }
 
 /// The writer wins the race, deterministically: its wrap is committed before the install reads,
@@ -863,6 +948,8 @@ async fn all(store: &SqlStore) {
     an_approval_that_holds_the_old_root_key_does_not_survive_the_install(store).await;
     a_grant_that_names_the_account_as_contact_goes_back_to_waiting(store).await;
     a_writer_that_waited_for_the_install_is_refused(store).await;
+    an_item_under_the_old_key_version_is_not_stored(store).await;
+    an_install_stores_the_manifest_it_brings(store).await;
     an_install_after_a_writer_is_refused_until_it_names_the_wrap(store).await;
     a_wrap_for_the_old_key_version_is_refused_after_the_install(store).await;
     an_install_keeps_both_bundles_and_when_the_old_one_was_retired(store).await;

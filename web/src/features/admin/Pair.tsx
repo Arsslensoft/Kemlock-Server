@@ -139,7 +139,19 @@ export function PairView({
   const [pullLogs, setPullLogs] = useState(false);
   const [comparison, setComparison] = useState<Comparison | undefined>();
 
-  const sessionKey = session ? `${session.id}` : '';
+  // Which server, and which keys, the words on screen are for. What the admin ticked and chose was
+  // about that one: another peer, or the same one with another key, starts from nothing.
+  const sessionKey = session ? `${session.id}:${session.peer.identityKey}:${session.self.identityKey}` : '';
+  const [shownKey, setShownKey] = useState(sessionKey);
+  if (shownKey !== sessionKey) {
+    setShownKey(sessionKey);
+    setWordsMatch(false);
+    setAcks([]);
+    setOffer([]);
+    setSendLogs(false);
+    setPullLogs(false);
+    setComparison(undefined);
+  }
   useEffect(() => {
     if (!session) {
       setComparison(undefined);
@@ -164,7 +176,7 @@ export function PairView({
     return () => {
       live = false;
     };
-    // The comparison depends on the session's keys, which its id names.
+    // The comparison depends on the session's keys, which the session key names.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey, compare]);
 
@@ -353,6 +365,9 @@ export function PairView({
                   />
                 ))
               )}
+              {session.shareable.some((vault) => vault.kind !== 'personal' && offer.includes(vault.id)) ? (
+                <p className="hint">{t('admin.pair.shareSpace')}</p>
+              ) : null}
               <fieldset className="stack">
                 <legend>{t('admin.pair.logs')}</legend>
                 <Toggle

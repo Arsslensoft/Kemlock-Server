@@ -330,7 +330,7 @@ where
         env: api.crypto.clone(),
         events: api.store.clone(),
         two_factor: api.store.clone(),
-        config: api.config.auth,
+        config: api.auth_config(),
     }
 }
 
@@ -352,7 +352,7 @@ where
         webauthn: runtime.webauthn.clone(),
         env: api.crypto.clone(),
         events: api.store.clone(),
-        config: api.config.auth,
+        config: api.auth_config(),
     }
 }
 
@@ -398,7 +398,7 @@ where
         webauthn: runtime.webauthn.clone(),
         seal: api.crypto.clone(),
         env: api.crypto.clone(),
-        config: api.config.auth,
+        config: api.auth_config(),
     }
 }
 
@@ -657,6 +657,10 @@ where
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: ProofRequest = body.json()?;
     let id = passkey_id(&id)?;
+    // Refusals known beforehand come first, so none of them costs the one-time proof.
+    manage(&api, &runtime)
+        .check_delete(authed.actor.user, id)
+        .await?;
     // A passkey is a way in that a stolen session could take away from the owner, so it goes only
     // on a fresh proof, as a security key does.
     require_proof(
@@ -715,6 +719,10 @@ where
         return Ok(StatusCode::NO_CONTENT);
     }
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+    // A stale or malformed copy, or a passkey that isn't there, is refused before the proof.
+    manage(&api, &runtime)
+        .check_wrap(authed.actor.user, id, &wrap)
+        .await?;
     let proof = request
         .proof
         .as_ref()
@@ -807,16 +815,15 @@ where
         keys.retry_registration(authed.actor.user, &checked).await?;
         return Err(refused);
     }
-    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
+    // The first second step an account turns on gives it a recovery code; a
+    // code made before then (with the master password alone) is replaced.
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user)
+        .await?;
     let list = keys
         .store_registration(authed.actor.user, checked)
         .await
         .map_err(AppError::from)?;
-    // The first second step an account turns on gives it a recovery code; a
-    // code made before then (with the master password alone) is replaced.
-    api.recovery_codes()
-        .ensure_for_first_step(authed.actor.user, had_step)
-        .await?;
     announce_change(&api, &authed, "security-key", true).await;
     Ok(Json(SecurityKeysResponse::from_list(list)))
 }
@@ -863,6 +870,9 @@ where
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: ProofRequest = body.json()?;
+    security_keys(&api, &runtime)
+        .check_remove(authed.actor.user, slot)
+        .await?;
     require_proof(
         &api,
         &authed,
@@ -997,7 +1007,7 @@ where
                 webauthn: self.webauthn.clone(),
                 seal: api.crypto.clone(),
                 env: api.crypto.clone(),
-                config: api.config.auth,
+                config: api.auth_config(),
             },
             passkeys: self.repos.clone(),
         }
@@ -1197,6 +1207,7 @@ fn doc_passkey_options() {}
     request_body = PasskeyVerifyRequest,
     responses(
         (status = 200, description = "Signed in. `prf` is the root key wrapped under the PRF output, when the passkey has a copy for the account's key version", body = PasskeySignInResponse),
+        (status = 400, description = "`challenge-expired`: the options are too old, ask for new ones; `invalid-request`: not a challenge this server made, or one already used", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "The challenge, key, credential, signature or counter is wrong", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "A space the account belongs to requires single sign-on (`sso-required`)", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -1340,6 +1351,7 @@ fn doc_proof_options() {}
     request_body = KeyStepOptionsRequest,
     responses(
         (status = 200, description = "Options for `navigator.credentials.get`; asking again replaces the challenge", body = RequestOptionsResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Another device key, or the account has no security key", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1352,6 +1364,7 @@ fn doc_key_step_options() {}
     request_body = KeyStepRequest,
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong, repeated or stale answer: a wrong one uses its challenge up", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
     )

@@ -10,7 +10,7 @@ use crate::ports::UserRepo;
 use kemlock_domain::SpaceId;
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CustomPermissions, Group, KeyCopy, Member, MemberState, Space,
-    SpaceError, SpaceRole,
+    SpaceRole,
 };
 
 #[derive(Debug)]
@@ -170,11 +170,11 @@ impl<R: SpaceRepo, U: UserRepo> ListMembers<R, U> {
             .iter()
             .filter(|m| sees_all || m.is_confirmed())
         {
-            let user = self
-                .users
-                .by_id(member.user)
-                .await?
-                .ok_or(SpaceError::Invalid("a member's account is gone"))?;
+            // An account erased while a space's chain still lists it: left out here, so the list
+            // still reads. Clients show such a member from the chain, for an Admin to remove.
+            let Some(user) = self.users.by_id(member.user).await? else {
+                continue;
+            };
             let needs_reconfirmation = member
                 .confirmation
                 .as_ref()

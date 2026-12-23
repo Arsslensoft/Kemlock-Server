@@ -9,12 +9,19 @@
 // go to the Trash for 30 days.
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
-import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
+import { type ItemData, type SaveInput, type VaultItem, itemName, spaceOf } from '@/features/vault/vault';
+import { isFavorite } from '@/features/vault/favorite';
+import {
+  PREVIOUS_PASSWORDS_KEPT,
+  itemNote,
+  noteMembers,
+  pinMembers,
+  previousPasswordsOf,
+} from '@/features/vault/members';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
 import { type AttachmentCopy, attachmentCopies } from './attachmentCopy';
 import {
   GOES_WITH,
-  anyFlag,
   chosenFrom,
   fieldConflicts,
   fillMissing,
@@ -23,6 +30,7 @@ import {
   stable,
   unionDocuments,
 } from './mergeFill';
+import { type LeftOut, leftOutOf } from './leftOut';
 import { type MergeContext, type Relink, itemsNaming, planRelinks, undoFields } from './relink';
 
 export type { MergeContext, Relink } from './relink';
@@ -106,13 +114,39 @@ export function vaultsOf(items: VaultItem[]): string[] {
 export function keepInVault(items: VaultItem[], picks: MergePicks, vault: string): MergePicks {
   const there = items.filter((item) => vaultIdOf(item.owner) === vault);
   const keep = there.find((item) => item.id === picks.nameFrom) ?? there[0];
-  return keep ? { ...picks, keepId: keep.id } : picks;
+  return keep ? keeping(items, picks, keep.id) : picks;
+}
+
+/**
+ * Whether the kept item takes what `other` holds without the person picking it: an item of a space
+ * takes only from items of its own space, which its members read already.
+ */
+export function joins(kept: VaultItem, other: VaultItem): boolean {
+  return spaceOf(kept.owner) === null || other.owner === kept.owner;
+}
+
+const hasFolder = (item: VaultItem): boolean => !lacks(item.data?.['folder']);
+const hasNote = (item: VaultItem): boolean => itemNote(item.kind, item.data) !== '';
+
+/**
+ * `picks` with `keepId` as the item that stays. A folder or note pick from an item the new one does
+ * not take from goes back to the default.
+ */
+export function keeping(items: VaultItem[], picks: MergePicks, keepId: string): MergePicks {
+  const kept = items.find((item) => item.id === keepId);
+  if (!kept) return picks;
+  const from = (id: string, has: (item: VaultItem) => boolean): string => {
+    const source = items.find((item) => item.id === id);
+    if (source && joins(kept, source)) return id;
+    return items.find((item) => joins(kept, item) && has(item))?.id ?? keepId;
+  };
+  return { ...picks, keepId, folderFrom: from(picks.folderFrom, hasFolder), notesFrom: from(picks.notesFrom, hasNote) };
 }
 
 /**
  * The first pick of every field: the most recently changed item (the group is sorted that way), or
  * for a password, folder or note the first that has one, so the default never drops what only a
- * later copy held.
+ * later copy held. A folder or note does not default to one the kept item does not take from.
  */
 export function defaultPicks(items: VaultItem[]): MergePicks {
   const first = items[0];
@@ -120,16 +154,17 @@ export function defaultPicks(items: VaultItem[]): MergePicks {
   const firstWith = (key: string): string => items.find((item) => !lacks(item.data?.[key]))?.id ?? id;
   const passkeys: string[] = [];
   for (const item of items) for (const p of passkeysOf(item)) passkeys.push(passkeyId(p));
-  return {
+  const picks: MergePicks = {
     keepId: id,
     nameFrom: id,
     passwordFrom: firstWith('password'),
-    folderFrom: firstWith('folder'),
-    notesFrom: firstWith('notes'),
+    folderFrom: items.find(hasFolder)?.id ?? id,
+    notesFrom: items.find(hasNote)?.id ?? id,
     websites: allWebsites(items).map(websiteKey),
     passkeys: [...new Set(passkeys)],
     valuesFrom: {},
   };
+  return keeping(items, picks, id);
 }
 
 export interface MergePlan {
@@ -145,6 +180,8 @@ export interface MergePlan {
   copies: AttachmentCopy[];
   /** The other items the merge rewrites: the ones that pointed at an item that goes. */
   relinks: Relink[];
+  /** What stays only on the copies in the Trash, so a space's members don't come to read it. */
+  leftOut: LeftOut;
 }
 
 const pick = (items: VaultItem[], id: string): VaultItem | undefined =>
@@ -199,7 +236,8 @@ function unionOf(
 /** The name a picked item gives the merged one: its own, else the one its issuer and label make. */
 function nameOf(picked: VaultItem | undefined, kept: VaultItem): string {
   if (!picked) return '';
-  const own = str(picked.data, 'name');
+  // A note is named by `title`, which the apps write; `name` alone is an older web note.
+  const own = (picked.kind === 'note' ? str(picked.data, 'title') : '') || str(picked.data, 'name');
   if (own !== '') return own;
   // An item of the app with no `name` is known by its issuer and account: picking it names the
   // merged item that, rather than leaving the name it had.
@@ -216,12 +254,17 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   if (!kept || items.length < 2) return null;
   const trashed = items.filter((item) => item.id !== kept.id);
   const fields: ItemData = {};
+  // What is taken unasked comes from `from` only: a space's item takes nothing from elsewhere.
+  const from = items.filter((item) => joins(kept, item));
+  const joined = from.filter((item) => item.id !== kept.id);
+  const elsewhere = trashed.filter((item) => !joins(kept, item));
+  const givers = new Set(from.map((item) => item.id));
 
   // What the kept item lacks, from the newest copy that has it; then what the person picked for the
   // fields the copies disagree on.
-  Object.assign(fields, fillMissing(kept, trashed));
+  Object.assign(fields, fillMissing(kept, joined));
   for (const conflict of fieldConflicts(items)) {
-    const donor = pick(items, chosenFrom(conflict, picks.valuesFrom, kept.id));
+    const donor = pick(items, chosenFrom(conflict, picks.valuesFrom, kept.id, givers));
     const value = donor?.data?.[conflict.key];
     if (!donor || donor.id === kept.id || lacks(value)) continue;
     fields[conflict.key] = value;
@@ -229,14 +272,16 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   }
 
   const name = nameOf(pick(items, picks.nameFrom), kept);
-  if (name !== '') fields['name'] = name;
+  if (name !== '') {
+    fields['name'] = name;
+    if (kept.kind === 'note') fields['title'] = name;
+  }
 
   const folder = pick(items, picks.folderFrom)?.data?.['folder'];
   fields['folder'] = typeof folder === 'string' && folder !== '' ? folder : undefined;
 
   const notesSource = pick(items, picks.notesFrom);
-  const notes = notesSource?.data?.['notes'];
-  fields['notes'] = typeof notes === 'string' && notes !== '' ? notes : undefined;
+  Object.assign(fields, noteMembers(kept.kind, itemNote(kept.kind, notesSource?.data)));
 
   let retired = 0;
   if (kept.kind === 'login') {
@@ -248,42 +293,35 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
       if (chosenPassword !== '') fields['passwordChangedAt'] = now.getTime();
       Object.assign(fields, clearPasswordIgnoreFields(kept.data));
     }
-    const history = Array.isArray(kept.data?.['passwordHistory'])
-      ? [...(kept.data?.['passwordHistory'] as unknown[])]
-      : [];
-    const known = new Set(
-      history.map((h) =>
-        h && typeof h === 'object' ? String((h as Record<string, unknown>)['password']) : '',
-      ),
-    );
+    // The password the login ends up with is not one of its earlier ones.
+    const history = previousPasswordsOf(kept.data).filter((entry) => entry.password !== chosenPassword);
+    const known = new Set(history.map((entry) => entry.password));
     known.add(chosenPassword);
-    for (const item of items) {
+    for (const item of from) {
       const password = str(item.data, 'password');
       if (password === '' || known.has(password)) continue;
       known.add(password);
-      history.unshift({ password, replacedAt: now.toISOString() });
+      history.push({ password, until: now.getTime() });
       retired += 1;
     }
     // Earlier passwords the other logins kept come along too.
-    for (const item of trashed) {
-      const theirs = item.data?.['passwordHistory'];
-      if (!Array.isArray(theirs)) continue;
-      for (const entry of theirs) {
-        const password =
-          entry && typeof entry === 'object' ? (entry as Record<string, unknown>)['password'] : undefined;
-        if (typeof password !== 'string' || known.has(password)) continue;
-        known.add(password);
+    for (const item of joined) {
+      for (const entry of previousPasswordsOf(item.data)) {
+        if (known.has(entry.password)) continue;
+        known.add(entry.password);
         history.push(entry);
       }
     }
-    fields['passwordHistory'] = history.length > 0 ? history : undefined;
+    history.sort((a, b) => b.until - a.until);
+    fields['previousPasswords'] = history.length > 0 ? history.slice(0, PREVIOUS_PASSWORDS_KEPT) : undefined;
+    fields['passwordHistory'] = undefined;
 
-    const websites = allWebsites(items).filter((rule) => picks.websites.includes(websiteKey(rule)));
+    const websites = allWebsites(from).filter((rule) => picks.websites.includes(websiteKey(rule)));
     Object.assign(fields, writeWebsites(websites));
 
     const passkeys: Array<Record<string, unknown>> = [];
     const seen = new Set<string>();
-    for (const item of items) {
+    for (const item of from) {
       for (const passkey of passkeysOf(item)) {
         const id = passkeyId(passkey);
         if (seen.has(id) || !picks.passkeys.includes(id)) continue;
@@ -295,29 +333,28 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   }
 
   if (kept.kind === 'identity') {
-    const documents = unionDocuments(kept, trashed);
+    const documents = unionDocuments(kept, joined);
     if (documents) fields['documents'] = documents;
   }
   if (kept.kind === 'backup-codes') {
     // A code used in any copy stays used: a merge never offers it again.
-    const codes = mergeCodes(kept, trashed);
+    const codes = mergeCodes(kept, joined, elsewhere);
     if (codes) fields['codes'] = codes;
   }
-  for (const flag of ['favorite', 'pinned'] as const) {
-    if (anyFlag(items, flag) && kept.data?.[flag] !== true) fields[flag] = true;
-  }
+  if (from.some(isFavorite) && !isFavorite(kept)) Object.assign(fields, pinMembers(kept.kind, true));
 
   const members = new Set(items.map((item) => item.id.toLowerCase()));
   const naming = itemsNaming(members, ctx);
   for (const member of UNION_MEMBERS) {
     const held = items.some((item) => Array.isArray(item.data?.[member]));
     if (!held && !(member === 'links' && naming.length > 0)) continue;
-    const union = unionOf(member, kept, items, members, member === 'links' ? naming.map((item) => item.id) : []);
+    // A link is an id and nothing else, so links are kept from every copy.
+    const union = unionOf(member, kept, member === 'links' ? items : from, members, member === 'links' ? naming.map((item) => item.id) : []);
     fields[member] = union.length > 0 ? union : undefined;
   }
 
   const tags = new Set<string>();
-  for (const item of items) {
+  for (const item of from) {
     const list = item.data?.['tags'];
     if (Array.isArray(list)) for (const tag of list) if (typeof tag === 'string') tags.add(tag);
   }
@@ -333,7 +370,18 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
 
   const before: ItemData = {};
   for (const key of Object.keys(fields)) before[key] = kept.data?.[key];
-  return { kept, trashed, fields, before, retired, copies: attachmentCopies(kept, trashed), relinks };
+  // Undo sets the versions back too, so what was merged in, a password from another vault say, isn't kept as one.
+  before['history'] = kept.data?.['history'];
+  return {
+    kept,
+    trashed,
+    fields,
+    before,
+    retired,
+    copies: attachmentCopies(kept, joined),
+    relinks,
+    leftOut: leftOutOf(kept, fields, elsewhere),
+  };
 }
 
 /**

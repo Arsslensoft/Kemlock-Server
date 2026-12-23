@@ -11,12 +11,15 @@ use crate::problem::Problem;
 use crate::ratelimit::ip_key;
 use crate::state::{Api, Crypto, Store};
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use kemlock_app::admin::{FnEnv, Settings, SettingsRepo};
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::{AppError, SetupPhase, record_domain, save_basics, without_env_set};
 use kemlock_domain::Owner;
+use std::sync::OnceLock;
 use utoipa::{Modify, OpenApi};
 
 /// The licence the server is under, as an SPDX identifier.
@@ -87,7 +90,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             server_id: api.store.server_id().0,
             domain: api.config.domain.clone(),
             setup: setup.to_owned(),
-            signups_allowed: api.live.signups_allowed(),
+            signups_allowed: api.live.signups_offered(),
             features: {
                 vec![
                     "opaque".to_owned(),
@@ -120,33 +123,38 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// single sign-on, spaces, your data, the profile, push tokens, custom fields, passkeys, Sends,
     /// policies, the Recovery Kit, the security reports, the change-password requests, the spaces' report data and
     /// the duplicate cleaner. `tests/openapi.rs` checks that every routed path is in it.
-    pub(crate) async fn handle_openapi() -> Json<utoipa::openapi::OpenApi> {
-        let mut document = ApiDoc::openapi()
-            .merge_from(super::devices::document())
-            .merge_from(super::files::FilesDoc::openapi())
-            .merge_from(super::sso::SsoApiDoc::openapi())
-            .merge_from(super::spaces::openapi())
-            .merge_from(super::space_chain::openapi())
-            .merge_from(super::space_recovery::openapi())
-            .merge_from(super::account::document())
-            .merge_from(super::profile::ProfileApiDoc::openapi())
-            .merge_from(super::resilience::ResilienceApiDoc::openapi())
-            .merge_from(super::rotation::RotationApiDoc::openapi())
-            .merge_from(super::push::document())
-            .merge_from(super::custom_fields::document())
-            .merge_from(super::passkeys::PasskeysApiDoc::openapi())
-            .merge_from(super::sends::SendsDoc::openapi())
-            .merge_from(super::policies::PoliciesDoc::openapi())
-            .merge_from(super::duplicates::openapi())
-            .merge_from(super::placement::document())
-            .merge_from(super::two_step::TwoStepApiDoc::openapi())
-            .merge_from(super::recovery_kit::RecoveryKitApiDoc::openapi())
-            .merge_from(super::reports::ReportsApiDoc::openapi())
-            .merge_from(super::change_password::ChangePasswordApiDoc::openapi())
-            .merge_from(super::report_meta::ReportMetaApiDoc::openapi());
-        // The answers every route can give, over the whole merged document.
-        CommonAnswers.modify(&mut document);
-        Json(document)
+    pub(crate) async fn handle_openapi() -> impl IntoResponse {
+        // Anyone may ask, so the document is put together once and served from then on.
+        static DOCUMENT: OnceLock<Bytes> = OnceLock::new();
+        let json = DOCUMENT.get_or_init(|| {
+            let mut document = ApiDoc::openapi()
+                .merge_from(super::devices::document())
+                .merge_from(super::files::FilesDoc::openapi())
+                .merge_from(super::sso::SsoApiDoc::openapi())
+                .merge_from(super::spaces::openapi())
+                .merge_from(super::space_chain::openapi())
+                .merge_from(super::space_recovery::openapi())
+                .merge_from(super::account::document())
+                .merge_from(super::profile::ProfileApiDoc::openapi())
+                .merge_from(super::resilience::ResilienceApiDoc::openapi())
+                .merge_from(super::rotation::RotationApiDoc::openapi())
+                .merge_from(super::push::document())
+                .merge_from(super::custom_fields::document())
+                .merge_from(super::passkeys::PasskeysApiDoc::openapi())
+                .merge_from(super::sends::SendsDoc::openapi())
+                .merge_from(super::policies::PoliciesDoc::openapi())
+                .merge_from(super::duplicates::openapi())
+                .merge_from(super::placement::document())
+                .merge_from(super::two_step::TwoStepApiDoc::openapi())
+                .merge_from(super::recovery_kit::RecoveryKitApiDoc::openapi())
+                .merge_from(super::reports::ReportsApiDoc::openapi())
+                .merge_from(super::change_password::ChangePasswordApiDoc::openapi())
+                .merge_from(super::report_meta::ReportMetaApiDoc::openapi());
+            // The answers every route can give, over the whole merged document.
+            CommonAnswers.modify(&mut document);
+            Bytes::from(serde_json::to_vec(&document).unwrap_or_default())
+        });
+        ([(header::CONTENT_TYPE, "application/json")], json.clone())
     }
 
     /// `POST /kem/v1/setup/verify`: trades the setup code from the log for a grant.

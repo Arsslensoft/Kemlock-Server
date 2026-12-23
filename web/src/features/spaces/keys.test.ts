@@ -128,12 +128,29 @@ describe('createSpaceKeyLoader', () => {
     expect(d.api.get).toHaveBeenCalledTimes(2);
   });
 
-  it('does not remember a failure', async () => {
+  it('asks once in a sync for keys that do not open, and again in the next', async () => {
     const d = deps(view('member', []));
     vi.mocked(d.api.get).mockRejectedValueOnce(new Error('offline'));
     const loader = createSpaceKeyLoader(d);
     await expect(loader.ensure(SPACE)).rejects.toThrow('offline');
+    await expect(loader.ensure(SPACE)).rejects.toThrow('offline');
+    await expect(loader.reload(SPACE)).rejects.toThrow('offline');
+    expect(d.api.get).toHaveBeenCalledTimes(1);
+    loader.newSync();
     await loader.ensure(SPACE);
+    expect(d.api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads keys an earlier sync opened again, once, when an item does not open', async () => {
+    const d = deps(view('member', []));
+    const loader = createSpaceKeyLoader(d);
+    await loader.ensure(SPACE);
+    // Opened in this sync: nothing newer to read.
+    await loader.reload(SPACE);
+    expect(d.api.get).toHaveBeenCalledTimes(1);
+    loader.newSync();
+    await loader.ensure(SPACE);
+    await Promise.all([loader.reload(SPACE), loader.reload(SPACE)]);
     expect(d.api.get).toHaveBeenCalledTimes(2);
   });
 

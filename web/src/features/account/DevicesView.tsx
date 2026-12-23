@@ -10,6 +10,7 @@ import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
+import { FingerprintCard } from './FingerprintCard';
 import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp } from './devicesModel';
 import type { Described } from './errors';
 
@@ -44,6 +45,8 @@ export interface DevicesViewProps {
   onDeny: (id: string) => void;
   /** Signs another device out. */
   onSignOut: (device: DeviceEntryDto) => void;
+  /** A vault of the account may be kept on another server too, where a sign-out here may not reach. */
+  elsewhere?: boolean | undefined;
   onSignOutOthers: () => void;
   /** Signs this browser out. */
   onSignOutThisBrowser: () => void;
@@ -196,6 +199,7 @@ export function DevicesView({
   onApprove,
   onDeny,
   onSignOut,
+  elsewhere,
   onSignOutOthers,
   onSignOutThisBrowser,
   onTrust,
@@ -205,6 +209,8 @@ export function DevicesView({
   const t = useT();
   const [connectOpen, setConnectOpen] = useState(false);
   const [signingOutOthers, setSigningOutOthers] = useState(false);
+  /** The device about to be signed out, where other servers have to be told apart. */
+  const [signingOut, setSigningOut] = useState<DeviceEntryDto | null>(null);
   const [untrusting, setUntrusting] = useState<DeviceEntryDto | null>(null);
   const ago = (seconds: number) => timeAgo(new Date(now.getTime() - seconds * 1000).toISOString(), now);
 
@@ -261,19 +267,7 @@ export function DevicesView({
       ) : null}
 
       {ownFingerprint !== undefined ? (
-        <section className="card" aria-labelledby="h-fp">
-          <div className="card-head">
-            <h2 id="h-fp">{t('devices.fingerprint.title')}</h2>
-          </div>
-          {ownFingerprint ? (
-            <p className="phrase">{ownFingerprint}</p>
-          ) : (
-            <Notice tone="warn">
-              <p>{t('devices.approval.noFingerprint')}</p>
-            </Notice>
-          )}
-          <p className="hint">{t('devices.fingerprint.hint')}</p>
-        </section>
+        <FingerprintCard fingerprint={ownFingerprint} hint={t('devices.fingerprint.hint')} />
       ) : null}
 
       {(approvals ?? []).map((row) => (
@@ -388,7 +382,9 @@ export function DevicesView({
                     onAction: () => undefined,
                   };
                 case 'sign-out':
-                  return signOutItem(t('action.signOut'), () => onSignOut(device));
+                  return signOutItem(t('action.signOut'), () =>
+                    elsewhere ? setSigningOut(device) : onSignOut(device),
+                  );
               }
             });
             return (
@@ -429,6 +425,23 @@ export function DevicesView({
         }}
       >
         <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+        {elsewhere ? <p>{t('devices.signOutOthers.otherServers')}</p> : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={signingOut !== null}
+        onOpenChange={(open) => {
+          if (!open) setSigningOut(null);
+        }}
+        title={t('devices.signOut.title', { name: signingOut?.name ?? '' })}
+        confirmLabel={t('action.signOut')}
+        onConfirm={() => {
+          const device = signingOut;
+          setSigningOut(null);
+          if (device) onSignOut(device);
+        }}
+      >
+        <p>{t('devices.signOutOthers.otherServers')}</p>
       </ConfirmDialog>
 
       {/* Another device can't make its copy again from here, so taking it off is asked first. */}

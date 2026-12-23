@@ -60,6 +60,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> CreateGroup<R, V, C> {
         };
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 groups: vec![group.clone()],
                 ..SpaceChanges::new(space)
             })
@@ -128,7 +129,10 @@ impl<R: SpaceRepo, V: EventLog, C: Clock, K: KeyBoxVerifier> EditGroup<R, V, C, 
             state.ensure_keys_open()?;
             edited.name = name;
         }
-        let mut changes = SpaceChanges::new(space);
+        let mut changes = SpaceChanges {
+            base: Some(Box::new(state.clone())),
+            ..SpaceChanges::new(space)
+        };
         let now = self.clock.now();
         if let Some(members) = &input.members {
             edited.members = check_members(&state, members)?;
@@ -197,6 +201,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> DeleteGroup<R, V, C> {
         let keys = key_removals(&after, &delta, now)?;
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 groups_removed: vec![group],
                 collections: keys.collections,
                 key_copies_removed: keys.key_copies_removed,

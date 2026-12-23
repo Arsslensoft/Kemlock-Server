@@ -20,7 +20,8 @@ use kemlock_domain::{Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ColumnTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use std::collections::{HashMap, HashSet};
 use time::OffsetDateTime;
@@ -39,13 +40,21 @@ impl SqlStore {
     async fn vault_sizes(&self, only: Option<Owner>) -> Result<HashMap<OwnerKey, u64>, StoreError> {
         let db = self.reader();
         let mut sizes: HashMap<OwnerKey, u64> = HashMap::new();
+        // MySQL casts to SIGNED and rejects BIGINT; the others are the other way round.
+        let integer = if db.get_database_backend() == DbBackend::MySql {
+            "SIGNED"
+        } else {
+            "BIGINT"
+        };
 
         let mut items_query = items::Entity::find()
             .select_only()
             .column(items::Column::OwnerType)
             .column(items::Column::OwnerId)
             .expr_as(
-                Expr::cust("CAST(COALESCE(SUM(LENGTH(ciphertext)), 0) AS BIGINT)"),
+                Expr::cust(format!(
+                    "CAST(COALESCE(SUM(LENGTH(ciphertext)), 0) AS {integer})"
+                )),
                 "bytes",
             )
             .filter(items::Column::DeletedAt.is_null())
@@ -56,7 +65,7 @@ impl SqlStore {
             .column(attachments::Column::OwnerType)
             .column(attachments::Column::OwnerId)
             .expr_as(
-                Expr::cust("CAST(COALESCE(SUM(size), 0) AS BIGINT)"),
+                Expr::cust(format!("CAST(COALESCE(SUM(size), 0) AS {integer})")),
                 "bytes",
             )
             .filter(attachments::Column::Status.eq(READY))
@@ -88,7 +97,7 @@ impl SqlStore {
         Ok(sizes)
     }
 
-    /// Every account that is not a copy of another server's, and every space, with what the
+    /// Every account that is not a copy another server speaks for, and every space, with what the
     /// console lists of them. A space has no email and its name is ciphertext, so it carries
     /// neither.
     pub(super) async fn insight_local_vaults(&self) -> Result<Vec<VaultInfo>, StoreError> {
@@ -96,6 +105,7 @@ impl SqlStore {
         let copies: HashSet<Uuid> = replicated_accounts::Entity::find()
             .select_only()
             .column(replicated_accounts::Column::UserId)
+            .filter(replicated_accounts::Column::Home.ne(self.origin().0))
             .into_tuple::<Uuid>()
             .all(db)
             .await
@@ -308,18 +318,5 @@ impl SqlStore {
             .store()?
             .map(peer_mismatches::Model::into_domain)
             .transpose()
-    }
-
-    /// Forgets what is kept of a peer's descriptor and mismatch: called when the peer is removed.
-    pub(super) async fn insight_forget(&self, peer: ServerId) -> Result<(), StoreError> {
-        peer_security::Entity::delete_by_id(peer.0)
-            .exec(self.writer())
-            .await
-            .store()?;
-        peer_mismatches::Entity::delete_by_id(peer.0)
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
     }
 }

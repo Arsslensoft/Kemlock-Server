@@ -9,7 +9,7 @@ use kemlock_app::ports::StoreError;
 use kemlock_domain::Owner;
 use kemlock_domain::manifest::SignedManifest;
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 
 impl ManifestRepo for SqlStore {
     async fn manifest(&self, owner: Owner) -> Result<Option<SignedManifest>, StoreError> {
@@ -25,33 +25,60 @@ impl ManifestRepo for SqlStore {
     /// writers racing on one counter, the statement that finds the lower stored counter (or no
     /// row) wins and the other changes nothing.
     async fn put_manifest(&self, manifest: &SignedManifest) -> Result<bool, StoreError> {
-        let counter = to_i64(manifest.counter, "manifest counter")?;
-        let replacement = signed_manifests::ActiveModel {
-            owner: NotSet,
-            counter: Set(counter),
-            manifest: Set(manifest.bytes.clone()),
-            signature: Set(manifest.signature.clone()),
-            signer_id: Set(manifest.signer.0),
-            stored_at: Set(utc(manifest.stored_at)),
-        };
-        let updated = signed_manifests::Entity::update_many()
-            .set(replacement)
-            .filter(signed_manifests::Column::Owner.eq(manifest.owner.to_string()))
-            .filter(signed_manifests::Column::Counter.lt(counter))
-            .exec(self.writer())
-            .await
-            .store()?;
-        if updated.rows_affected > 0 {
-            return Ok(true);
-        }
-        match signed_manifests::Entity::insert(signed_manifests::active(manifest)?)
-            .exec(self.writer())
-            .await
-        {
-            Ok(_) => Ok(true),
-            // A row is there already, and its counter is not below this one.
-            Err(err) if is_unique_violation(&err) => Ok(false),
-            Err(err) => Err(map_db(err)),
-        }
+        put_on(self.writer(), manifest).await
+    }
+}
+
+/// [`ManifestRepo::put_manifest`] inside the transaction of a writer that moves the owner to new
+/// keys. `false` when the counter doesn't follow the stored one: not above it, or more than
+/// [`SignedManifest::MAX_STEP`] above it.
+pub(super) async fn follow_in(
+    txn: &DatabaseTransaction,
+    manifest: &SignedManifest,
+) -> Result<bool, StoreError> {
+    let stored = signed_manifests::Entity::find_by_id(manifest.owner.to_string())
+        .one(txn)
+        .await
+        .store()?
+        .map(signed_manifests::Model::into_domain)
+        .transpose()?
+        .map_or(0, |stored| stored.counter);
+    if manifest.counter > stored.saturating_add(SignedManifest::MAX_STEP) {
+        return Ok(false);
+    }
+    put_on(txn, manifest).await
+}
+
+async fn put_on<C: ConnectionTrait>(
+    conn: &C,
+    manifest: &SignedManifest,
+) -> Result<bool, StoreError> {
+    let counter = to_i64(manifest.counter, "manifest counter")?;
+    let replacement = signed_manifests::ActiveModel {
+        owner: NotSet,
+        counter: Set(counter),
+        manifest: Set(manifest.bytes.clone()),
+        signature: Set(manifest.signature.clone()),
+        signer_id: Set(manifest.signer.0),
+        stored_at: Set(utc(manifest.stored_at)),
+    };
+    let updated = signed_manifests::Entity::update_many()
+        .set(replacement)
+        .filter(signed_manifests::Column::Owner.eq(manifest.owner.to_string()))
+        .filter(signed_manifests::Column::Counter.lt(counter))
+        .exec(conn)
+        .await
+        .store()?;
+    if updated.rows_affected > 0 {
+        return Ok(true);
+    }
+    match signed_manifests::Entity::insert(signed_manifests::active(manifest)?)
+        .exec(conn)
+        .await
+    {
+        Ok(_) => Ok(true),
+        // A row is there already, and its counter is not below this one.
+        Err(err) if is_unique_violation(&err) => Ok(false),
+        Err(err) => Err(map_db(err)),
     }
 }

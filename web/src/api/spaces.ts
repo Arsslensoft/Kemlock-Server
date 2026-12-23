@@ -79,6 +79,8 @@ export interface MemberViewDto extends MemberDto {
   bundleSignature: string;
   userKeyVersion: number;
   needsReconfirmation: boolean;
+  /** Set by the client: the chain lists the member and the account is gone (`overlayChain`). */
+  erased?: boolean;
 }
 
 export interface CollectionDto {

@@ -11,6 +11,14 @@ export class CredentialsError extends Error {
   }
 }
 
+/** A mailed, recovery or set-up code the server did not take. */
+export class WrongCodeError extends Error {
+  constructor() {
+    super('the code is wrong or has expired');
+    this.name = 'WrongCodeError';
+  }
+}
+
 /** Prelogin reported `secretKeyVersion >= 1` (2SKD), and no `KL1-...` Secret Key was given yet. */
 export class SecretKeyRequiredError extends Error {
   constructor() {
@@ -29,6 +37,38 @@ export class SecretKeyInvalidError extends Error {
   }
 }
 
+/** More items than one all-or-none write can carry. */
+export class TooMuchAtOnceError extends Error {
+  constructor() {
+    super('Too much to write in one step');
+    this.name = 'TooMuchAtOnceError';
+  }
+}
+
+/** A write into a space a restored server brought a removed member back to. */
+export class SpaceWritesHeldError extends Error {
+  constructor() {
+    super('Nothing is written to this space for now');
+    this.name = 'SpaceWritesHeldError';
+  }
+}
+
+/** An edit of an item whose newest revision is held: the person settles the held one first. */
+export class ItemHeldError extends Error {
+  constructor() {
+    super('This item is held');
+    this.name = 'ItemHeldError';
+  }
+}
+
+/** The browser's storage didn't take what a restore must put by: only this page holds it. */
+export class NotStored extends Error {
+  constructor() {
+    super('this browser could not store what it holds');
+    this.name = 'NotStored';
+  }
+}
+
 export interface Described {
   id: MessageId;
   values?: Values;
@@ -37,7 +77,12 @@ export interface Described {
 export function describeError(error: unknown): Described {
   if (error instanceof NetworkError) return { id: 'error.network' };
   if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
+  if (error instanceof TooMuchAtOnceError) return { id: 'error.tooMuchAtOnce' };
+  if (error instanceof SpaceWritesHeldError) return { id: 'error.spaceWritesHeld' };
+  if (error instanceof ItemHeldError) return { id: 'error.itemHeld' };
+  if (error instanceof NotStored) return { id: 'manifest.restore.notStored' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
+  if (error instanceof WrongCodeError) return { id: 'error.codeWrong' };
   if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
   if (error instanceof SecretKeyInvalidError) {
     return { id: error.reason === 'checksum' ? 'password.secretKeyChecksum' : 'password.secretKeyFormat' };
@@ -47,12 +92,19 @@ export function describeError(error: unknown): Described {
   if (error instanceof CryptoError && error.code === 'locked') return { id: 'error.needsFullUnlock' };
   if (error instanceof ApiError) {
     switch (error.slug) {
+      // A wrong code: typed while setting up a second step, or as the second step of a sign-in
+      // (401 there, from a server that says so; crates/kemlock-api-kem/src/problem.rs).
+      case 'code-wrong':
+        return { id: 'error.codeWrong' };
       case 'setup-code-wrong':
         return { id: 'error.setupCodeWrong' };
       case 'setup-complete':
         return { id: 'error.setupComplete' };
       case 'insecure-context':
         return { id: 'error.insecureContext' };
+      // The sign-in took longer than its challenge lives, or the account ended its sessions since.
+      case 'challenge-expired':
+        return { id: 'password.stepExpired' };
       case 'two-step-required':
         return { id: 'error.twoStepRequired' };
       case 'rate-limited':
@@ -64,6 +116,9 @@ export function describeError(error: unknown): Described {
         return { id: 'admin.reauth.wrong' };
       case 'already-exists':
         return { id: 'error.exists' };
+      // A space file or item while its collection's key waits to be replaced.
+      case 'space-keys-pending':
+        return { id: 'space.error.keysPending' };
       case 'stale-revision':
         return { id: 'error.stale' };
       case 'forbidden':
@@ -86,6 +141,9 @@ export function describeError(error: unknown): Described {
       // "Verify the email of a new account" is on and the link in the mail hasn't been opened.
       case 'email-not-confirmed':
         return { id: 'error.emailNotConfirmed' };
+      // Deleting a collection (crates/kemlock-api-kem/src/routes/spaces.rs, space_chain.rs).
+      case 'collection-not-empty':
+        return { id: 'space.collections.notEmpty' };
       // The attachment quota (crates/kemlock-api-kem/src/routes/files.rs).
       case 'storage-disabled':
         return { id: 'error.storageDisabled' };

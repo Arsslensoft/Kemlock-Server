@@ -30,8 +30,9 @@
 //! now).
 
 use crate::cbor::{Fields, Value};
+use crate::consent::about_member;
 use crate::error::{FedError, Result};
-use crate::publish::{GONE_KEY, Publisher};
+use crate::publish::{GONE_KEY, Publisher, whole_records};
 use crate::replicate::{FedStore, Replica};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::policies::{MasterPasswordPolicy, SpacePolicies, TimeoutAction};
@@ -782,7 +783,9 @@ impl<S: FedStore> Replica<S> {
         for (_, payload) in current {
             self.publish(publisher, kind, payload).await?;
         }
-        for id in publisher.live_keys(kind) {
+        // Gone ones too: after a change of home a replica that missed the earlier "gone" record
+        // only hears it from a record of the new epoch.
+        for id in publisher.known_keys(kind) {
             if !present.contains(&id) {
                 self.publish(publisher, kind, gone_payload(&id)).await?;
             }
@@ -864,20 +867,33 @@ impl<S: FedStore> Replica<S> {
 
     /// Applies the latest `member-account` home record stored for `user` in `vault` again.
     async fn reapply_member_account(&self, vault: Owner, user: UserId) {
-        let Ok(records) = self.store.home_records(vault, 0, u32::MAX).await else {
+        let (Ok(Some(settings)), Ok(records)) = (
+            self.store.get_vault(vault).await,
+            self.store.home_records(vault, 0, u32::MAX).await,
+        ) else {
             return;
         };
-        let key = user.0.as_bytes().to_vec();
-        let latest = records
-            .into_iter()
-            .filter(|r| r.status == crate::ports::HomeStatus::Applied)
-            .filter(|r| r.record.kind == crate::members::KIND)
-            .filter(|r| {
-                crate::publish::entity_key(&r.record.payload).as_deref() == Some(key.as_slice())
-            })
-            .max_by_key(|r| r.record.index);
-        if let Some(stored) = latest {
-            self.apply_member_record(&stored.record).await;
+        let key = user.0.as_bytes();
+        let records = whole_records(&records);
+        let (account, signed_out) = about_member(
+            records.iter().filter(|record| {
+                crate::publish::entity_key(&record.payload).as_deref() == Some(key.as_slice())
+            }),
+            settings.home,
+        );
+        // The sign-outs go on both sides of the account: before, so a removal is recorded while
+        // the device is still listed, and after, so no older list brings a device back.
+        for record in &signed_out {
+            self.apply_signed_out_record(record).await;
+        }
+        // Never an old record over a newer copy.
+        if let Some(record) = account
+            && matches!(self.may_apply_again(record, settings.home).await, Ok(true))
+        {
+            self.apply_member_record(record).await;
+        }
+        for record in &signed_out {
+            self.apply_signed_out_record(record).await;
         }
     }
 

@@ -5,8 +5,12 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
+use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_domain::DeviceId;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 const EMAIL: &str = "sam@example.org";
 const PHRASE_WORDS: usize = 5;
@@ -238,6 +242,58 @@ async fn an_unknown_email_gets_the_same_answer_and_shows_nowhere() {
     assert_eq!(listed["approvals"], json!([]));
 }
 
+/// An outbox whose mail server takes an approval request only once the test lets it.
+struct SlowMail {
+    open: Semaphore,
+    sent: Mutex<Vec<&'static str>>,
+}
+
+impl Outbox for SlowMail {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            // Only this one waits: the rest of the test's mail goes through.
+            let _turn = match notice {
+                Notice::ApprovalRequest(_) => Some(self.open.acquire().await.expect("open")),
+                _ => None,
+            };
+            self.sent.lock().expect("the lock").push(notice.kind());
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_approval_request_is_answered_before_its_mail_goes() {
+    let mail = Arc::new(SlowMail {
+        open: Semaphore::new(0),
+        sent: Mutex::new(Vec::new()),
+    });
+    let app = App::mailing(true, mail.clone());
+    register_and_sign_in(&app.client(), EMAIL).await;
+
+    // The mail server says nothing: the answer comes all the same, as for a stranger's email.
+    let asked = tokio::time::timeout(Duration::from_secs(5), ask(&app.client(), EMAIL))
+        .await
+        .expect("answered without waiting for the mail");
+    assert_eq!(asked.status, StatusCode::CREATED, "{:?}", asked.json());
+    assert!(
+        !mail
+            .sent
+            .lock()
+            .expect("the lock")
+            .contains(&"approval-request")
+    );
+
+    // A server that stops waits for it.
+    mail.open.add_permits(10);
+    app.api.background.drain().await;
+    assert!(
+        mail.sent
+            .lock()
+            .expect("the lock")
+            .contains(&"approval-request")
+    );
+}
+
 /// A new device that asks from its own address.
 fn from(app: &App, n: u8) -> Client {
     let mut client = app.client();
@@ -263,7 +319,7 @@ async fn one_address_asks_three_times_an_hour_for_one_email_whether_or_not_it_ha
 }
 
 #[tokio::test]
-async fn an_account_takes_thirty_requests_an_hour_and_past_them_the_new_device_is_told() {
+async fn an_account_takes_thirty_requests_an_hour_and_past_them_still_lists_them() {
     let (app, open, session) = open_device().await;
     // Thirty requests from ten addresses (each in a network of its own), so no address is over
     // its own limit of three.
@@ -273,11 +329,11 @@ async fn an_account_takes_thirty_requests_an_hour_and_past_them_the_new_device_i
         assert!(asked.json().get("heldBack").is_none(), "{n}");
     }
     // The next, from an address that has asked nothing, is not refused: it is stored and shown
-    // on the account's open devices like the rest, and its device is told it was held back
-    // among many. An email with no account is answered without that.
+    // on the account's open devices like the rest. Its device is told nothing of it: the answer
+    // is the one an email with no account gets.
     let held = ask(&from(&app, 99), EMAIL).await;
     assert_eq!(held.status, StatusCode::CREATED, "{:?}", held.json());
-    assert_eq!(held.json()["heldBack"], json!(true));
+    assert!(held.json().get("heldBack").is_none());
     let stranger = ask(&from(&app, 99), "nobody@example.org").await;
     assert_eq!(stranger.status, StatusCode::CREATED);
     assert!(stranger.json().get("heldBack").is_none());

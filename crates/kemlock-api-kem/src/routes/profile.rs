@@ -29,9 +29,11 @@
 //! [`profile_router`].
 
 use super::devices::token_response;
+use super::failover::may_use_device_key;
 use super::guard;
 use super::reauth::reauthenticate;
-use super::two_step::{nonce_header, require_proof_via_api};
+use super::two_step::{can_prove, methods_on, nonce_header, require_proof_via_api};
+use super::view::MaybeView;
 use crate::dto::{FreshProof, KdfDto, TokenResponse, decode};
 use crate::extract::{Authed, Body, ClientIp};
 use crate::openapi::ProblemDoc;
@@ -49,6 +51,9 @@ use kemlock_app::profile::{
     ConfirmEmailChange, Credentials, EmailChanges, NewCredentials, OtherDevices, Profile,
     ProfileError, ProfileRepo, ProfileView,
 };
+use kemlock_crypto::bundle::Bundle;
+use kemlock_crypto::first_password::{self, FirstPassword};
+use kemlock_crypto::sig1;
 use kemlock_domain::{DeviceId, UserId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -134,6 +139,9 @@ pub(crate) struct ProfileDto {
     sso: bool,
     /// The account has a master password to change.
     has_password: bool,
+    /// The account has none and may be given its first: this server took it over from another one
+    /// (`POST /account/password/first/start`).
+    can_set_first_password: bool,
     /// The address a link was mailed to, while it can still be opened.
     pending_email: Option<String>,
     /// The account has a second step on: changing the master password or the address asks a fresh
@@ -153,13 +161,14 @@ pub(crate) struct ProfileDto {
 }
 
 impl ProfileDto {
-    fn of(view: &ProfileView, two_step: bool, mail: bool) -> Self {
+    fn of(view: &ProfileView, first_password: bool, two_step: bool, mail: bool) -> Self {
         Self {
             user_id: view.user.0,
             email: view.email.as_str().to_owned(),
             name: view.name.clone(),
             sso: view.sso,
             has_password: view.has_password,
+            can_set_first_password: first_password,
             pending_email: view.pending_email.as_ref().map(|e| e.as_str().to_owned()),
             two_step,
             mail,
@@ -242,6 +251,41 @@ pub(crate) struct ChangePasswordRequest {
 /// What `signOutOthers` is when the request leaves it out.
 fn sign_out_others_by_default() -> bool {
     true
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FirstPasswordStartRequest {
+    /// OPAQUE's `RegistrationRequest`, base64url.
+    request: String,
+    /// Target `authProtocolVersion` (`1` or `2`).
+    #[serde(default)]
+    auth_protocol_version: Option<u8>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FirstPasswordRequest {
+    /// OPAQUE's `RegistrationUpload` for the password, base64url.
+    upload: String,
+    /// The settings and salt of the master key: the defaults and a new 16-byte salt.
+    kdf: KdfDto,
+    /// The root key wrapped under that master key and the export key, base64url.
+    wrapped_root_key: String,
+    /// What `POST /account/password/first/start` answered as `ticket`, unread.
+    ticket: String,
+    /// A fresh answer of a passkey or security key. Left out with `keyProof`.
+    #[serde(default)]
+    proof: Option<FreshProof>,
+    /// For an account with nothing to prove who it is with, instead of `proof`: the signature of
+    /// this request by the account's signing key, base64url (docs/crypto.md, "Proof for a first
+    /// password").
+    #[serde(default)]
+    key_proof: Option<String>,
+    #[serde(default)]
+    secret_key_version: Option<u8>,
+    #[serde(default)]
+    auth_protocol_version: Option<u8>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -498,6 +542,7 @@ async fn handle_show<S, P, K, R>(
     State(api): State<Api<S, P, K>>,
     Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
+    adoption: MaybeView,
 ) -> Result<Json<ProfileDto>, Problem>
 where
     S: Store + KeyCopyRepo,
@@ -508,8 +553,10 @@ where
     guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
     let view = profile(&api, &repos).show(authed.actor.user).await?;
     let two_step = second_step_on(&api, authed.actor.user).await?;
+    let first_password = !view.has_password && adopted(&adoption, authed.actor.user).await?;
     Ok(Json(ProfileDto::of(
         &view,
+        first_password,
         two_step,
         api.hub.notices().mails(),
     )))
@@ -519,6 +566,7 @@ async fn handle_rename<S, P, K, R>(
     State(api): State<Api<S, P, K>>,
     Extension(repos): Extension<Arc<Repos<R>>>,
     authed: Authed,
+    adoption: MaybeView,
     body: Body,
 ) -> Result<Json<ProfileDto>, Problem>
 where
@@ -563,8 +611,10 @@ where
         None => prof.show(authed.actor.user).await?,
     };
     let two_step = second_step_on(&api, authed.actor.user).await?;
+    let first_password = !view.has_password && adopted(&adoption, authed.actor.user).await?;
     Ok(Json(ProfileDto::of(
         &view,
+        first_password,
         two_step,
         api.hub.notices().mails(),
     )))
@@ -597,6 +647,171 @@ where
         response: kemlock_app::b64url::encode(&started.response),
         ticket: kemlock_app::b64url::encode(&started.ticket),
     }))
+}
+
+/// Whether this server became the home of the account, taking it over from another one.
+async fn adopted(view: &MaybeView, user: UserId) -> Result<bool, Problem> {
+    match &view.0 {
+        Some(view) => Ok(view.became_home(user).await.map_err(AppError::from)?),
+        None => Ok(false),
+    }
+}
+
+/// Refuses unless this server became the home of the account: the one case where an account with
+/// a root key and no password record may be given a password.
+async fn require_adopted(view: &MaybeView, user: UserId) -> Result<(), Problem> {
+    if adopted(view, user).await? {
+        Ok(())
+    } else {
+        Err(ProfileError::NoPassword.into())
+    }
+}
+
+/// The proof of an account that has no passkey, security key or second step to answer with: the
+/// call comes from a device that may sign in by its key ([`may_use_device_key`]), so not one a
+/// former home put on the account, and the account's signing key signed this request.
+async fn require_key_proof<S, P, K>(
+    api: &Api<S, P, K>,
+    authed: &Authed,
+    view: &MaybeView,
+    ticket: &[u8],
+    new: &NewCredentials,
+    signature: &str,
+) -> Result<(), Problem>
+where
+    S: Store,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+{
+    let user = authed.actor.user;
+    let allowed = match &view.0 {
+        Some(view) => may_use_device_key(view, user, authed.actor.device, &authed.jkt).await?,
+        None => false,
+    };
+    if !allowed {
+        return Err(ProfileError::NoPassword.into());
+    }
+    let on = methods_on(api, user).await?;
+    if can_prove(api, user, &on).await? {
+        return Err(AppError::Invalid(
+            "this account proves who it is with its passkey, security key or second step",
+        )
+        .into());
+    }
+    let account = api
+        .store
+        .by_id(user)
+        .await
+        .map_err(AppError::from)?
+        .ok_or(AppError::Unauthorized)?;
+    let resilience = api.store.resilience(user).await.map_err(AppError::from)?;
+    let (secret_key_version, auth_protocol_version) = new.stored_versions(&resilience);
+    let message = first_password::message(&FirstPassword {
+        ticket,
+        upload: &new.upload,
+        wrapped_root_key: &new.wrapped_root_key,
+        salt: &new.kdf.salt,
+        memory_kib: new.kdf.memory_kib,
+        iterations: new.kdf.iterations,
+        parallelism: new.kdf.parallelism,
+        secret_key_version,
+        auth_protocol_version,
+    });
+    let signature = decode("keyProof", signature)?;
+    Bundle::from_bytes(&account.public_bundle)
+        .and_then(|bundle| {
+            bundle
+                .sig_public
+                .verify(sig1::context::FIRST_PASSWORD, &message, &signature)
+        })
+        .map_err(|_| AppError::Invalid("the key proof does not verify").into())
+}
+
+async fn handle_first_password_start<S, P, K, R>(
+    State(api): State<Api<S, P, K>>,
+    Extension(repos): Extension<Arc<Repos<R>>>,
+    authed: Authed,
+    view: MaybeView,
+    body: Body,
+) -> Result<Json<CredentialsStartResponse>, Problem>
+where
+    S: Store + KeyCopyRepo,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    R: ProfileRepo + Clone + 'static,
+{
+    let user = authed.actor.user;
+    guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
+    require_adopted(&view, user).await?;
+    let request: FirstPasswordStartRequest = body.json()?;
+    let started = credentials(&api, &repos)
+        .start_first_password(
+            user,
+            &decode("request", &request.request)?,
+            &authed.jkt,
+            request.auth_protocol_version,
+        )
+        .await?;
+    Ok(Json(CredentialsStartResponse {
+        response: kemlock_app::b64url::encode(&started.response),
+        ticket: kemlock_app::b64url::encode(&started.ticket),
+    }))
+}
+
+async fn handle_first_password<S, P, K, R>(
+    State(api): State<Api<S, P, K>>,
+    Extension(repos): Extension<Arc<Repos<R>>>,
+    authed: Authed,
+    view: MaybeView,
+    body: Body,
+) -> Result<StatusCode, Problem>
+where
+    S: Store + KeyCopyRepo,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    R: ProfileRepo + Clone + 'static,
+{
+    let user = authed.actor.user;
+    guard(&api.limits.proof, &ip_key(authed.ip), api.now())?;
+    require_adopted(&view, user).await?;
+    let request: FirstPasswordRequest = body.json()?;
+    // There is no password to ask for, so only a key in the person's hand will do, or the
+    // account's own keys where it has no such key.
+    let proof = request.proof.as_ref().filter(|p| !p.is_blank());
+    match (proof, &request.key_proof) {
+        (Some(FreshProof::Assertion(_)), None) | (None, Some(_)) => {}
+        _ => {
+            return Err(AppError::Invalid(
+                "an account with no password needs a fresh answer of a passkey or security key",
+            )
+            .into());
+        }
+    }
+    let new = new_credentials(
+        &request.upload,
+        &request.kdf,
+        &request.wrapped_root_key,
+        request.secret_key_version,
+        request.auth_protocol_version,
+    )?;
+    let ticket = decode("ticket", &request.ticket)?;
+    if let Some(proof) = proof {
+        require_proof_via_api(&api, &authed, user, proof, false).await?;
+    } else if let Some(signature) = &request.key_proof {
+        require_key_proof(&api, &authed, &view, &ticket, &new, signature).await?;
+    }
+    credentials(&api, &repos)
+        .set_first_password(user, new, &ticket, &authed.jkt)
+        .await?;
+    record(
+        &api,
+        user,
+        Some(authed.actor.device),
+        "account.password_changed",
+        None,
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn handle_change_password<S, P, K, R>(
@@ -800,6 +1015,14 @@ where
             put(handle_change_password::<S, P, K, R>),
         )
         .route(
+            "/kem/v1/account/password/first/start",
+            post(handle_first_password_start::<S, P, K, R>),
+        )
+        .route(
+            "/kem/v1/account/password/first",
+            post(handle_first_password::<S, P, K, R>),
+        )
+        .route(
             "/kem/v1/account/email",
             post(handle_request_email::<S, P, K, R>).delete(handle_cancel_email::<S, P, K, R>),
         )
@@ -908,6 +1131,33 @@ fn doc_cancel_email() {}
 #[allow(dead_code)]
 fn doc_confirm_email() {}
 
+#[utoipa::path(
+    post, path = "/kem/v1/account/password/first/start", tag = "account",
+    security(("dpop" = [])),
+    request_body = FirstPasswordStartRequest,
+    responses(
+        (status = 200, description = "OPAQUE's registration response and its ticket, for an account this server became the home of, which has no password here", body = CredentialsStartResponse),
+        (status = 403, description = "`no-password`: not such an account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`account-changed`: the account has a password", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_first_password_start() {}
+
+#[utoipa::path(
+    post, path = "/kem/v1/account/password/first", tag = "account",
+    security(("dpop" = [])),
+    request_body = FirstPasswordRequest,
+    responses(
+        (status = 204, description = "The account has a password on this server from now on; its root key stays"),
+        (status = 400, description = "Neither or both of `proof` and `keyProof`; the proof is not a passkey's or security key's answer, or is wrong or spent; `keyProof` does not verify, or the account has a passkey, security key or second step to use instead; the ticket or the records are not valid", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "`no-password`: not an account this server became the home of, or, with `keyProof`, a device that may not sign in by its key", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "`account-changed`: the account has a password, or was written meanwhile", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_first_password() {}
+
 /// The profile routes' part of `/kem/v1/openapi.json`.
 #[derive(Debug, OpenApi)]
 #[openapi(
@@ -916,6 +1166,8 @@ fn doc_confirm_email() {}
         doc_profile_rename,
         doc_credentials_start,
         doc_change_password,
+        doc_first_password_start,
+        doc_first_password,
         doc_request_email,
         doc_cancel_email,
         doc_confirm_email
@@ -926,6 +1178,8 @@ fn doc_confirm_email() {}
         CredentialsStartRequest,
         CredentialsStartResponse,
         ChangePasswordRequest,
+        FirstPasswordStartRequest,
+        FirstPasswordRequest,
         ChangedPasswordDto,
         ChangeEmailRequest,
         EmailChangeAskedDto,

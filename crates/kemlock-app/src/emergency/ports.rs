@@ -65,6 +65,37 @@ pub trait EmergencyRepo: Send + Sync {
         &self,
     ) -> impl Future<Output = Result<Vec<EmergencyGrant>, StoreError>> + Send;
 
+    /// When the grantor was last mailed about the grant's request, if ever.
+    fn request_told_at(
+        &self,
+        id: GrantId,
+    ) -> impl Future<Output = Result<Option<OffsetDateTime>, StoreError>> + Send;
+
+    /// When a warning about a request of the grant first reached the grantor, by mail or on one of
+    /// their devices. It may be of an earlier request: see [`EmergencyGrant::warned_at`].
+    fn request_first_told_at(
+        &self,
+        id: GrantId,
+    ) -> impl Future<Output = Result<Option<OffsetDateTime>, StoreError>> + Send;
+
+    /// Notes that the mail about the request that began at `since` went out at `at`: the
+    /// last-mailed time moves, and the first-told time is set when this request has none yet.
+    fn note_request_mailed(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// Notes that one of the grantor's devices was shown the request: only the first-told time, so
+    /// a mail that didn't go out is still tried and the last-day reminder still goes out.
+    fn note_request_seen(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     fn remove_grant(&self, id: GrantId) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
@@ -96,7 +127,20 @@ pub struct EmergencyNotice {
 }
 
 pub trait EmergencyNotices: Send + Sync {
+    /// Tells the grantor's signed-in devices to look, beside any mail: a server may have no way
+    /// to send one. The nudge itself says nothing.
+    fn nudge(&self, _grantor: UserId) {}
+
     fn notify(&self, notice: EmergencyNotice) -> impl Future<Output = ()> + Send;
+
+    /// [`notify`](EmergencyNotices::notify), and whether the mail went out, so the owner's notice
+    /// of a request can be tried again. The default can't tell, so it says yes.
+    fn notify_checked(&self, notice: EmergencyNotice) -> impl Future<Output = bool> + Send {
+        async move {
+            self.notify(notice).await;
+            true
+        }
+    }
 }
 
 impl EmergencyNotices for crate::devices::LogNotices {
@@ -106,5 +150,11 @@ impl EmergencyNotices for crate::devices::LogNotices {
             event = ?notice.event,
             "an emergency-access notice (no mail sender is configured)"
         );
+    }
+
+    /// Nothing is sent, so it doesn't count as a warning.
+    async fn notify_checked(&self, notice: EmergencyNotice) -> bool {
+        self.notify(notice).await;
+        false
     }
 }

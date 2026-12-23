@@ -2,6 +2,8 @@
 //! `/kem/v1/spaces` against the in-memory fakes of `kemlock-app`.
 
 mod common;
+#[path = "../../kemlock-app/tests/file_fakes/mod.rs"]
+mod file_fakes;
 /// `space_fakes` names the fakes by their path at a test crate's root.
 mod fakes {
     pub(crate) use super::common::fakes::*;
@@ -1196,6 +1198,91 @@ async fn a_member_with_edit_writes_a_space_item_and_syncs_it_with_its_collection
 }
 
 #[tokio::test]
+async fn a_spaces_files_are_listed_to_its_owner_and_admins_only() {
+    let app = App::new(true);
+    let spaces = FakeSpaces::new(app.store.clone());
+    let router = app
+        .router_with(spaces.clone())
+        .merge(spaces_router(app.api.clone(), spaces.clone()))
+        .merge(kemlock_api_kem::files_router(
+            app.api.clone(),
+            spaces,
+            kemlock_blob::ObjectBlobStore::memory(),
+            file_fakes::FakeAttachments::new(),
+            kemlock_app::files::FilesConfig::default(),
+        ));
+    let rig = Rig { app, router };
+    let sam = rig.person("sam@example.org").await;
+    let ana = rig.person("ana@example.org").await;
+    let eve = rig.person("eve@example.org").await;
+    let (space, collection) = make_space(&sam).await;
+    join(&sam, &ana, space, collection).await;
+    let item = Uuid::new_v4();
+    let created = ana
+        .put_new(item, space_item(space, Some(collection), item, 1))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json());
+    // A file whose item write never came.
+    let started = ana
+        .post(
+            &format!("/kem/v1/items/{item}/files"),
+            json!({ "size": 64 }),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED, "{:?}", started.json());
+
+    let uri = format!("/kem/v1/spaces/{space}/files");
+    let listed = sam.get(&uri).await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.json());
+    let files = listed.json()["files"].clone();
+    assert_eq!(files.as_array().map(Vec::len), Some(1));
+    assert_eq!(files[0]["fileId"], started.json()["fileId"]);
+    assert_eq!(files[0]["itemId"], item.to_string());
+    assert_eq!(files[0]["size"], 64);
+
+    assert_eq!(ana.get(&uri).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(eve.get(&uri).await.status, StatusCode::NOT_FOUND);
+
+    // An admin who may only view the collection sees the file and can't remove it.
+    let bo = rig.person("bo@example.org").await;
+    let invited = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members"),
+            json!({
+                "email": bo.email,
+                "role": "member",
+                "grants": [{"collection": collection.to_string(), "permission": "view"}],
+            }),
+        )
+        .await;
+    assert_eq!(invited.status, StatusCode::CREATED, "{:?}", invited.json());
+    bo.post(
+        &format!("/kem/v1/spaces/{space}/members/me/accept"),
+        json!({}),
+    )
+    .await;
+    let confirmed = sam
+        .post(
+            &format!("/kem/v1/spaces/{space}/members/{}/confirm", bo.id),
+            confirm_body(&sam, &bo, space, collection, 6),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{:?}", confirmed.json());
+    assert_eq!(ana_as_admin(&sam, space, bo.id).await, StatusCode::OK);
+    assert_eq!(bo.get(&uri).await.status, StatusCode::OK);
+    let file = files[0]["fileId"].as_str().expect("an id");
+    let refused = bo
+        .delete(&format!("/kem/v1/items/{item}/files/{file}"))
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "{:?}",
+        refused.json()
+    );
+}
+
+#[tokio::test]
 async fn a_space_item_is_refused_without_a_collection_or_to_an_outsider() {
     let rig = Rig::new();
     let sam = rig.person("sam@example.org").await;
@@ -1297,6 +1384,64 @@ async fn a_batch_stores_vault_and_space_items_together() {
         .collect();
     assert!(ids.contains(&own.to_string().as_str()));
     assert!(!ids.contains(&first.to_string().as_str()));
+}
+
+/// A client gives an item whose id is taken a new one, so the answer names the write, in a batch
+/// of several, and says nothing of the item that holds the id.
+#[tokio::test]
+async fn a_batch_names_the_write_whose_id_another_owner_holds() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org").await;
+    let zed = rig.person("zed@example.org").await;
+    let (space, collection) = make_space(&sam).await;
+
+    // Sam's own vault item: taken for Zed's vault, and for the space Sam moves it to.
+    let held = Uuid::new_v4();
+    let made = sam
+        .put_new(
+            held,
+            common::item_json(&sam.id.to_string(), &held.to_string(), 1),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+
+    let (first, last) = (Uuid::new_v4(), Uuid::new_v4());
+    let refused_to_zed = zed
+        .post(
+            "/kem/v1/items:batch",
+            json!({"writes": [
+                {"item": common::item_json(&zed.id.to_string(), &first.to_string(), 1)},
+                {"item": common::item_json(&zed.id.to_string(), &held.to_string(), 1)},
+                {"item": common::item_json(&zed.id.to_string(), &last.to_string(), 1)},
+            ]}),
+        )
+        .await;
+    let refused_in_space = sam
+        .post(
+            "/kem/v1/items:batch",
+            json!({"writes": [
+                {"item": space_item(space, Some(collection), first, 1)},
+                {"item": space_item(space, Some(collection), held, 1)},
+                {"item": space_item(space, Some(collection), last, 1)},
+            ]}),
+        )
+        .await;
+    let refused_alone = sam
+        .put_new(held, space_item(space, Some(collection), held, 1))
+        .await;
+    for refused in [refused_to_zed, refused_in_space, refused_alone] {
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+        let problem = refused.json();
+        assert_eq!(problem["type"], "urn:kemlock:problem:already-exists");
+        assert_eq!(problem["itemId"], held.to_string());
+        assert!(problem.get("currentRevision").is_none(), "{problem}");
+        assert!(!problem.to_string().contains(&sam.id.to_string()));
+    }
+    for person in [&sam, &zed] {
+        let synced = person.get("/kem/v1/sync").await.json().to_string();
+        assert!(!synced.contains(&first.to_string()), "nothing was stored");
+        assert!(!synced.contains(&last.to_string()), "nothing was stored");
+    }
 }
 
 #[tokio::test]

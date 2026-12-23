@@ -12,7 +12,7 @@ use crate::error::{ImportError, Result};
 use crate::limits::Limits;
 use crate::model::{Format, ImportBatch};
 use crate::protonpass::looks_like_pgp;
-use crate::util::{decode_text, jarr, jbool};
+use crate::util::{decode_text_lossy, jarr, jbool};
 use crate::zip::{Zip, looks_like_zip};
 
 /// The format found, and whether opening it takes a password.
@@ -53,7 +53,7 @@ pub fn detect(bytes: &[u8], limits: &Limits) -> Result<Detected> {
     {
         return found(Format::ProtonPassPgp, true);
     }
-    let text = decode_text(bytes);
+    let text = decode_text_lossy(bytes);
     let trimmed = text.trim_start();
     if trimmed.starts_with('{') {
         return detect_json(trimmed);

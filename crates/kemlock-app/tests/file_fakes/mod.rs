@@ -248,6 +248,18 @@ impl AttachmentRepo for FakeAttachments {
         Ok(())
     }
 
+    async fn of_owner(&self, owner: Owner) -> Result<Vec<Attachment>, StoreError> {
+        let mut found: Vec<Attachment> = self
+            .lock()
+            .rows
+            .values()
+            .filter(|a| a.owner == owner)
+            .cloned()
+            .collect();
+        found.sort_by_key(|a| a.created_at);
+        Ok(found)
+    }
+
     async fn attachment_bytes(&self, owner: Owner) -> Result<u64, StoreError> {
         Ok(self
             .lock()

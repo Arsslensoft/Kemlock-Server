@@ -12,7 +12,13 @@ label="${1:?usage: audit-issues.sh <ref label>}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 
 report="$(mktemp)"
+# cargo-audit also exits non-zero when it finds something, so its status says nothing: what says it
+# ran is a report. jq takes empty input for "no rows", which would read as "no advisories".
 cargo audit --json >"$report" || true
+if ! jq -e '.vulnerabilities.list | type == "array"' "$report" >/dev/null 2>&1; then
+  echo "::error::cargo-audit wrote no report for $label, so nothing was checked" >&2
+  exit 2
+fi
 
 # Vulnerabilities and warnings (unmaintained, unsound) that carry an advisory; a bare yanked
 # warning has none and is left to cargo-deny.

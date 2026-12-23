@@ -145,7 +145,7 @@ test('a new SSO user gets keys, opens the vault with no password, and opens it a
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Master password' }).getByText(/no master password/)).toBeVisible();
   await chooseFromAccountMenu(page, 'Devices & apps');
-  await expect(page.getByText('Trusted', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Trusted device' }).first()).toBeVisible();
 
   // A new page load has no session and no keys in memory. Signing in with SSO again in this
   // browser opens the vault from the copy the server returns, which only this browser can open:
@@ -207,7 +207,18 @@ test('an SSO user signs in from the web vault and another device opens the vault
   await chooseFromAccountMenu(page, 'Devices & apps');
   const approver = page.getByLabel("The phrase worked out from the request's key");
   await expect(approver.first()).toHaveText(words, { timeout: 60_000 });
+  // The fingerprint this device shows, which the new browser asks some groups of before it opens
+  const shown = page.getByRole('region', { name: "Your account's key fingerprint" }).locator('.fp-digits');
+  await expect(shown).toHaveCount(12);
+  const groups = await shown.allTextContents();
   await page.getByRole('button', { name: /^Approve / }).first().click();
+
+  await expect(fresh.getByText('Type the hidden groups as your other device shows them')).toBeVisible({ timeout: 60_000 });
+  for (const input of await fresh.getByLabel(/^Group \d+$/).all()) {
+    const asked = await input.evaluate((element) => (element as HTMLInputElement).labels?.[0]?.textContent ?? '');
+    await input.fill(groups[Number(asked.replace('Group ', '')) - 1] ?? '');
+  }
+  await fresh.getByRole('button', { name: 'They are the same' }).click();
 
   await expect(fresh).toHaveURL(/\/vault$/, { timeout: 90_000 });
   await expect(fresh.getByRole('button', { name: 'New item' })).toBeVisible();

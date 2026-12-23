@@ -220,12 +220,6 @@
               "null"
             ]
           },
-          "expiresAt": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "sealedKey": {
             "description": "With `approved`: the root key sealed to the device's one-time key, base64url.",
             "type": [
@@ -269,10 +263,6 @@
         "properties": {
           "expiresAt": {
             "type": "string"
-          },
-          "heldBack": {
-            "description": "`true` when the account was getting so many requests that this one was held back among\nthem: it is stored and shown on the account's open devices like the rest, but its owner\nmay be slow to find it. Left out otherwise.",
-            "type": "boolean"
           },
           "phrase": {
             "description": "Five words, shown beside the ones the approving device shows.",
@@ -641,18 +631,24 @@
         "description": "Takes an owner off the signed-only list (docs/crypto.md, \"The signed-only flag\"): the password\nagain, as erasing the account asks for it, because turning the flag off lets unsigned writes in.",
         "properties": {
           "finalization": {
-            "description": "The client's OPAQUE `CredentialFinalization`.",
-            "type": "string"
+            "description": "The client's OPAQUE `CredentialFinalization`. Needed when the account has a password.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "loginState": {
-            "description": "What `POST /auth/opaque/start` answered, unread.",
-            "type": "string"
+            "description": "What `POST /auth/opaque/start` answered, unread. Needed when the account has a password.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "proof": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, needed beside the password when the account has a second step on."
+                "description": "A fresh proof: beside the password, needed when the account has a second step on; with no\npassword, the answer of a passkey or security key (an account with neither needs a single\nsign-on of the last 10 minutes instead)."
               },
               {
                 "type": "null"
@@ -660,10 +656,6 @@
             ]
           }
         },
-        "required": [
-          "loginState",
-          "finalization"
-        ],
         "type": "object"
       },
       "CollectionDto": {
@@ -781,6 +773,7 @@
             "type": "string"
           },
           "signupsAllowed": {
+            "description": "Whether someone without an invitation may register: sign-ups are on, or a domain\nwhitelist lists domains (which addresses those are isn't said here).",
             "type": "boolean"
           },
           "sourceUrl": {
@@ -1743,7 +1736,7 @@
             "type": "string"
           },
           "dueAt": {
-            "description": "While a request runs: when the wait ends and the timer approves.",
+            "description": "While a request runs: when the timer can open access. That is the end of the wait, or\nlater when the first warning reached the owner late.",
             "type": [
               "string",
               "null"
@@ -1770,6 +1763,13 @@
           "kind": {
             "description": "`\"view\"` or `\"takeover\"`.",
             "type": "string"
+          },
+          "ownerTold": {
+            "description": "While a request runs: whether a warning about it has reached the owner. Access doesn't\nopen before one has.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "recoveryInitiatedAt": {
             "type": [
@@ -1824,6 +1824,70 @@
           "email",
           "kind",
           "waitDays"
+        ],
+        "type": "object"
+      },
+      "EmergencyItemDto": {
+        "description": "A live item of the grantor's own vault, sealed.",
+        "properties": {
+          "ciphertext": {
+            "description": "`nonce ‖ ciphertext ‖ tag`, base64url.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "itemKey": {
+            "description": "The wrapped item key, base64url.",
+            "type": "string"
+          },
+          "keyVersion": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "revision",
+          "keyVersion",
+          "ciphertext",
+          "itemKey",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "EmergencyItemsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EmergencyItemDto"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The `cursor` of the next page; null after the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -1932,18 +1996,24 @@
         "additionalProperties": false,
         "properties": {
           "finalization": {
-            "description": "The client's OPAQUE `CredentialFinalization`.",
-            "type": "string"
+            "description": "The client's OPAQUE `CredentialFinalization`. Needed when the account has a password.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "loginState": {
-            "description": "What `POST /auth/opaque/start` answered, unread.",
-            "type": "string"
+            "description": "What `POST /auth/opaque/start` answered, unread. Needed when the account has a password.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "proof": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreshProof",
-                "description": "A fresh proof, needed beside the password when the account has a second step on: the code\nmailed by `POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app,\nthe recovery code, or a security key's or passkey's answer. A code works once."
+                "description": "A fresh proof. With a password, needed beside it when a second step is on: the code mailed\nby `POST /kem/v1/account/two-factor/proof`, a current code of the authenticator app, the\nrecovery code, or a security key's or passkey's answer; a code works once. With no\npassword, the answer of a passkey or security key; an account with neither needs none, but\na single sign-on of the last 10 minutes (else `sign-in-again`)."
               },
               {
                 "type": "null"
@@ -1951,10 +2021,6 @@
             ]
           }
         },
-        "required": [
-          "loginState",
-          "finalization"
-        ],
         "type": "object"
       },
       "ExposureDto": {
@@ -2103,6 +2169,90 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "FirstPasswordRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "authProtocolVersion": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kdf": {
+            "$ref": "#/components/schemas/KdfDto",
+            "description": "The settings and salt of the master key: the defaults and a new 16-byte salt."
+          },
+          "keyProof": {
+            "description": "For an account with nothing to prove who it is with, instead of `proof`: the signature of\nthis request by the account's signing key, base64url (docs/crypto.md, \"Proof for a first\npassword\").",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FreshProof",
+                "description": "A fresh answer of a passkey or security key. Left out with `keyProof`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secretKeyVersion": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ticket": {
+            "description": "What `POST /account/password/first/start` answered as `ticket`, unread.",
+            "type": "string"
+          },
+          "upload": {
+            "description": "OPAQUE's `RegistrationUpload` for the password, base64url.",
+            "type": "string"
+          },
+          "wrappedRootKey": {
+            "description": "The root key wrapped under that master key and the export key, base64url.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload",
+          "kdf",
+          "wrappedRootKey",
+          "ticket"
+        ],
+        "type": "object"
+      },
+      "FirstPasswordStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "authProtocolVersion": {
+            "description": "Target `authProtocolVersion` (`1` or `2`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "request": {
+            "description": "OPAQUE's `RegistrationRequest`, base64url.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request"
+        ],
         "type": "object"
       },
       "FreshProof": {
@@ -2397,6 +2547,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "manifest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ManifestRequest",
+                "description": "The signed manifest of the account's own vault as the install leaves it, in the form\n`PUT /manifests/{owner}` takes, signed by the new keys: stored in the same transaction."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "passkeys": {
@@ -3567,6 +3728,15 @@
               "null"
             ]
           },
+          "opaqueEpoch": {
+            "description": "`epoch` of the start's answer. The finish is refused when it is no longer the server's.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "publicBundle": {
             "type": "string"
           },
@@ -3850,6 +4020,10 @@
             },
             "type": "array"
           },
+          "mailConfigured": {
+            "description": "Whether this server can send email. When it can't, only the account's signed-in devices\nlearn that a contact asked for access, so say so where a contact is set up.",
+            "type": "boolean"
+          },
           "trustedContacts": {
             "description": "Grants where the signed-in account is the grantor.",
             "items": {
@@ -3860,7 +4034,8 @@
         },
         "required": [
           "trustedContacts",
-          "grantors"
+          "grantors",
+          "mailConfigured"
         ],
         "type": "object"
       },
@@ -4783,7 +4958,7 @@
             ]
           },
           "itemId": {
-            "description": "`stale-revision` (409): the item whose write was stale; in a batch, the write that failed.",
+            "description": "`stale-revision` (409): the item whose write was stale; in a batch, the write that failed.\n`already-exists` (409) of an item write: the id sent that another owner holds.",
             "format": "uuid",
             "type": [
               "string",
@@ -4865,6 +5040,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "canSetFirstPassword": {
+            "description": "The account has none and may be given its first: this server took it over from another one\n(`POST /account/password/first/start`).",
+            "type": "boolean"
+          },
           "email": {
             "description": "The address the account signs in with.",
             "type": "string"
@@ -4921,6 +5100,7 @@
           "email",
           "sso",
           "hasPassword",
+          "canSetFirstPassword",
           "twoStep",
           "mail",
           "secretKeyVersion",
@@ -4948,12 +5128,26 @@
         "additionalProperties": false,
         "description": "The body of `POST /kem/v1/devices/push-token`.",
         "properties": {
+          "auth": {
+            "description": "The endpoint's Web Push authentication secret, 16 bytes in base64url without padding.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "description": "`\"apns\"` (iOS) or `\"unifiedpush\"` (Android). `\"fcm\"` is no longer accepted.",
             "type": "string"
           },
+          "p256dh": {
+            "description": "The endpoint's Web Push public key (RFC 8291): an uncompressed P-256 point, 65 bytes, in\nbase64url without padding. With `auth`, only for `\"unifiedpush\"`; both or neither.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "token": {
-            "description": "The token the push service gave the app, 1 to 512 characters with no whitespace. For\n`\"unifiedpush\"` it is the endpoint URL the distributor gave: `https` on port 443 or 8443,\nno user name or password. The server sends \"sync now\" to it itself.",
+            "description": "The token the push service gave the app, 1 to 512 characters with no whitespace. For\n`\"unifiedpush\"` it is the endpoint URL the distributor gave: `https` on port 443 or 8443,\nno user name or password. The server pushes to it itself.",
             "type": "string"
           }
         },
@@ -5108,6 +5302,15 @@
               "null"
             ]
           },
+          "opaqueEpoch": {
+            "description": "`opaqueEpoch` of the start's answer. The finish is refused when it is no longer the\nserver's.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "publicBundle": {
             "type": "string"
           },
@@ -5244,13 +5447,20 @@
       },
       "RegisterStartResponse": {
         "properties": {
+          "opaqueEpoch": {
+            "description": "The server OPRF epoch this answer was made under: send it back with the finish.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "response": {
             "description": "OPAQUE's `RegistrationResponse`, base64url.",
             "type": "string"
           }
         },
         "required": [
-          "response"
+          "response",
+          "opaqueEpoch"
         ],
         "type": "object"
       },
@@ -6233,6 +6443,57 @@
         ],
         "type": "object"
       },
+      "SpaceFileDto": {
+        "description": "One file of a space, for its admins.",
+        "properties": {
+          "createdAt": {
+            "description": "When the upload started (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "itemId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "description": "`pending` or `ready`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "itemId",
+          "size",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SpaceFilesDto": {
+        "description": "`GET /spaces/{id}/files`: every file the space holds, oldest first.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceFileDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
       "SpacePoliciesDto": {
         "description": "A space's policies as stored.",
         "properties": {
@@ -7101,7 +7362,7 @@
                 }
               }
             },
-            "description": "The login state was used before, or isn't well formed; a second step is on and the proof is missing, wrong or spent; or the account is the only owner of a space with other members"
+            "description": "The login state was used before, or isn't well formed; the password or the fresh proof is missing, wrong or spent; `sign-in-again` for an account with no password and no passkey whose single sign-on isn't of the last 10 minutes; or the account is the last admin or the only owner of a space with other members"
           },
           "401": {
             "content": {
@@ -8776,6 +9037,223 @@
         ]
       }
     },
+    "/kem/v1/account/password/first": {
+      "post": {
+        "operationId": "doc_first_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The account has a password on this server from now on; its root key stays"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Neither or both of `proof` and `keyProof`; the proof is not a passkey's or security key's answer, or is wrong or spent; `keyProof` does not verify, or the account has a passkey, security key or second step to use instead; the ticket or the records are not valid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`no-password`: not an account this server became the home of, or, with `keyProof`, a device that may not sign in by its key"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`account-changed`: the account has a password, or was written meanwhile"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/kem/v1/account/password/first/start": {
+      "post": {
+        "operationId": "doc_first_password_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstPasswordStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsStartResponse"
+                }
+              }
+            },
+            "description": "OPAQUE's registration response and its ticket, for an account this server became the home of, which has no password here"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`no-password`: not such an account"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`account-changed`: the account has a password"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/kem/v1/account/profile": {
       "get": {
         "operationId": "doc_profile_show",
@@ -9018,6 +9496,16 @@
               }
             },
             "description": "The account has no kit"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`last-way-in`: the account has no password, and no passkey of it would open the vault"
           },
           "429": {
             "content": {
@@ -9995,7 +10483,7 @@
                 }
               }
             },
-            "description": "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
+            "description": "`code-wrong`: wrong address or code. Or no proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
           },
           "401": {
             "content": {
@@ -10005,7 +10493,7 @@
                 }
               }
             },
-            "description": "Wrong address or code"
+            "description": "No session"
           },
           "409": {
             "content": {
@@ -10510,7 +10998,7 @@
                 }
               }
             },
-            "description": "The proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
+            "description": "`code-wrong`: wrong code. Or the proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
           },
           "401": {
             "content": {
@@ -10520,7 +11008,7 @@
                 }
               }
             },
-            "description": "Wrong code"
+            "description": "No session"
           },
           "429": {
             "content": {
@@ -12052,15 +12540,7 @@
                 }
               }
             },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Too many tries for the account: wait Retry-After seconds, then begin again at `opaque/start`. The login state sent is used up"
           },
           "500": {
             "content": {
@@ -12237,6 +12717,16 @@
               }
             },
             "description": "Signed in. `prf` is the root key wrapped under the PRF output, when the passkey has a copy for the account's key version"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the options are too old, ask for new ones; `invalid-request`: not a challenge this server made, or one already used"
           },
           "401": {
             "content": {
@@ -12880,6 +13370,16 @@
             },
             "description": "Signed in"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -12888,7 +13388,7 @@
                 }
               }
             },
-            "description": "Wrong code"
+            "description": "`code-wrong`: wrong or used code; `unauthorized`: another device key, or the account has no authenticator app"
           },
           "429": {
             "content": {
@@ -12959,6 +13459,16 @@
             },
             "description": "Signed in"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -12967,7 +13477,7 @@
                 }
               }
             },
-            "description": "Wrong, used or expired code"
+            "description": "`code-wrong`: wrong, used or expired code; `unauthorized`: another device key, or the account has no email method"
           },
           "429": {
             "content": {
@@ -13031,7 +13541,7 @@
                 }
               }
             },
-            "description": "The server can't mail codes"
+            "description": "`challenge-expired`: the sign-in took too long, or has less time left than a mailed code lives, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes"
           },
           "401": {
             "content": {
@@ -13104,6 +13614,16 @@
             },
             "description": "Signed in; every two-step method of the account is off and the code is spent"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -13112,7 +13632,7 @@
                 }
               }
             },
-            "description": "Wrong or spent code, or another device key"
+            "description": "`code-wrong`: wrong or spent code; `unauthorized`: another device key"
           },
           "429": {
             "content": {
@@ -13174,6 +13694,16 @@
               }
             },
             "description": "Signed in"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
           },
           "401": {
             "content": {
@@ -13245,6 +13775,16 @@
               }
             },
             "description": "Options for `navigator.credentials.get`; asking again replaces the challenge"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made"
           },
           "401": {
             "content": {
@@ -13993,7 +14533,7 @@
                 }
               }
             },
-            "description": "Not apns or unifiedpush (fcm is no longer accepted), a token that isn't 1 to 512 characters with no whitespace, or a UnifiedPush endpoint that isn't an https URL on port 443 or 8443 (or the account already has 20)"
+            "description": "Not apns or unifiedpush (fcm is no longer accepted), a token that isn't 1 to 512 characters with no whitespace, a UnifiedPush endpoint that isn't an https URL on port 443 or 8443 (or the account already has 20), or p256dh and auth that aren't both given, aren't for a UnifiedPush endpoint or aren't a 65-byte point and 16 bytes in base64url"
           },
           "401": {
             "content": {
@@ -15120,6 +15660,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProofRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -15130,6 +15680,16 @@
               }
             },
             "description": "Approved before the wait ended"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "No fresh proof, or a wrong one"
           },
           "401": {
             "content": {
@@ -15302,6 +15862,119 @@
         ]
       }
     },
+    "/kem/v1/emergency/grants/{id}/files/{file}": {
+      "get": {
+        "operationId": "doc_file",
+        "parameters": [
+          {
+            "description": "The grant id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file's id",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The file's sealed bytes"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The grant's key isn't released"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "No such file in the grantor's own vault"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "emergency-access"
+        ]
+      }
+    },
     "/kem/v1/emergency/grants/{id}/initiate": {
       "post": {
         "operationId": "doc_initiate",
@@ -15350,6 +16023,124 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "tags": [
+          "emergency-access"
+        ]
+      }
+    },
+    "/kem/v1/emergency/grants/{id}/items": {
+      "get": {
+        "operationId": "doc_items",
+        "parameters": [
+          {
+            "description": "The grant id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next` of the page before",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items in the page: 100, at most 200",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyItemsResponse"
+                }
+              }
+            },
+            "description": "Live items of the grantor's own vault"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The grant's key isn't released"
           },
           "429": {
             "content": {
@@ -15697,7 +16488,7 @@
                 }
               }
             },
-            "description": "Stale write: the current revision is in `currentRevision`; or a space item sealed under a replaced collection key"
+            "description": "Stale write: the current revision is in `currentRevision`; or `already-exists`: another owner holds the id, which is in `itemId`, so give the item a new one; or a space item sealed under a replaced collection key"
           },
           "422": {
             "content": {
@@ -15835,7 +16626,17 @@
                 }
               }
             },
-            "description": "Another account's item"
+            "description": "Another account's item, or a space item the caller may not edit"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A space item of a space or collection the caller can't see"
           },
           "413": {
             "content": {
@@ -15846,6 +16647,16 @@
               }
             },
             "description": "Larger than the server's limit (`maxSize`)"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The item's space or collection waits for new keys"
           },
           "429": {
             "content": {
@@ -15937,6 +16748,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A space item the caller may not edit"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -15945,7 +16766,17 @@
                 }
               }
             },
-            "description": "No such file of this account"
+            "description": "No such file the caller may see"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The item's space or collection waits for new keys"
           },
           "429": {
             "content": {
@@ -16052,7 +16883,17 @@
                 }
               }
             },
-            "description": "No such ready file of this account"
+            "description": "No such ready file the caller may read"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The item's space or collection waits for new keys"
           },
           "429": {
             "content": {
@@ -16186,6 +17027,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A space item the caller may no longer edit"
+          },
           "409": {
             "content": {
               "application/problem+json": {
@@ -16215,6 +17066,16 @@
               }
             },
             "description": "Not a KMA1 file"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The item's space or collection waits for new keys"
           },
           "429": {
             "content": {
@@ -16322,6 +17183,26 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A space item the caller may no longer edit"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The item's space or collection waits for new keys"
           },
           "429": {
             "content": {
@@ -16655,7 +17536,7 @@
                 }
               }
             },
-            "description": "A write was stale; nothing was stored. `itemId` names it"
+            "description": "A write was stale, or `already-exists`: another owner holds its id, so give the item a new one; nothing was stored. `itemId` names the write"
           },
           "422": {
             "content": {
@@ -17061,7 +17942,7 @@
         },
         "responses": {
           "204": {
-            "description": "Unsigned writes are accepted again (docs/crypto.md, \"The signed-only flag\"). Idempotent. Needs the password, and a fresh proof when a second step is on"
+            "description": "Unsigned writes are accepted again (docs/crypto.md, \"The signed-only flag\"). Idempotent. Needs the password, and a fresh proof when a second step is on; with no password, what deleting the account takes"
           },
           "400": {
             "content": {
@@ -17071,7 +17952,7 @@
                 }
               }
             },
-            "description": "The login state was used before, or isn't well formed; or a second step is on and the proof is missing, wrong or spent"
+            "description": "The login state was used before, or isn't well formed; the password or the fresh proof is missing, wrong or spent; or `sign-in-again` for an account with no password and no passkey whose single sign-on isn't of the last 10 minutes"
           },
           "401": {
             "content": {
@@ -19550,6 +20431,17 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Ask for one page of at most this many records (and about 4 MiB)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -19564,10 +20456,10 @@
                 }
               }
             },
-            "description": "The records with seq >= from, in ascending seq, as signed wire forms"
+            "description": "The records with seq >= from, in ascending seq, as signed wire forms. With limit, {records, more}: one page of them, and whether more follow"
           },
           "400": {
-            "description": "from isn't an integer from 0"
+            "description": "from isn't an integer from 0, or limit one from 1"
           },
           "401": {
             "content": {
@@ -20628,6 +21520,115 @@
         ],
         "tags": [
           "spaces"
+        ]
+      }
+    },
+    "/kem/v1/spaces/{id}/files": {
+      "get": {
+        "operationId": "doc_space_files",
+        "parameters": [
+          {
+            "description": "The space's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceFilesDto"
+                }
+              }
+            },
+            "description": "The space's files, oldest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "The access token or the DPoP proof is wrong or expired, or the session ended. A `use-dpop-nonce` problem (`error` is `use_dpop_nonce`) carries the server's nonce in `DPoP-Nonce`: sign the proof again with it",
+            "headers": {
+              "DPoP-Nonce": {
+                "description": "The nonce to put in the next proof, on a `use-dpop-nonce` problem",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "WWW-Authenticate": {
+                "description": "`DPoP error=\"invalid_dpop_proof\"` or `DPoP error=\"use_dpop_nonce\"`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "A member who is neither owner nor admin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Not a space the caller is in"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Too many tries: wait `retryAfter` seconds",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDoc"
+                }
+              }
+            },
+            "description": "Something went wrong on the server"
+          }
+        },
+        "security": [
+          {
+            "dpop": []
+          }
+        ],
+        "summary": "The file routes' part of the OpenAPI document. The API's own document\n(`crate::openapi::ApiDoc`) doesn't list them, because the file routes need ports it doesn't\nhave; a server that serves them can `merge` this into it.",
+        "tags": [
+          "files"
         ]
       }
     },
@@ -23966,15 +24967,7 @@
                 }
               }
             },
-            "description": "Too many tries: wait `retryAfter` seconds",
-            "headers": {
-              "Retry-After": {
-                "description": "The seconds to wait",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
+            "description": "Too many tries for the account: wait Retry-After seconds, then begin again at `login/start`. The login state sent is used up"
           },
           "500": {
             "content": {

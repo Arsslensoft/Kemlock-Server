@@ -25,6 +25,7 @@
 //! file), and every other file is kept as an [`ImportFile`](crate::model::ImportFile), attached to
 //! the item whose id is one of the folders in the file's path, when there is one.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read as _;
 
@@ -35,10 +36,12 @@ use serde_json::Value;
 use crate::builder::Builder;
 use crate::context::Context;
 use crate::error::{ImportError, Result};
+use crate::limits::Limits;
 use crate::model::{
     Address, Card, CustomField, DocumentKind, FieldKind, Format, IdDocument, Identity, ImportBatch,
     ItemRef, Login, Meta, Note, SkipReason, SshKey,
 };
+use crate::passkey::decode_base64_any;
 use crate::util::{
     card_brand, card_number, clean_name, clean_notes, decode_text, jarr, jbool, jint, jstr, kvp,
     make_uris, nonblank, parse_month, parse_year, scalar_text, split_name_words,
@@ -90,12 +93,135 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     reader.b.finish()
 }
 
+/// The message as binary packets: `bytes`, or what their ASCII armor holds.
+fn dearmor(bytes: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let text = bytes.trim_ascii_start();
+    if !text.starts_with(PGP_ARMOR) {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    let damaged = || ImportError::malformed("not an OpenPGP message");
+    let mut body = String::new();
+    for line in text.split(|&b| b == b'\n').skip(1) {
+        let line = line.trim_ascii();
+        // The CRC line or the end of the armor.
+        if line.starts_with(b"=") || line.starts_with(b"-----") {
+            break;
+        }
+        // Blank lines and `Key: value` headers: base64 has no colon.
+        if line.contains(&b':') {
+            continue;
+        }
+        body.push_str(std::str::from_utf8(line).map_err(|_| damaged())?);
+    }
+    decode_base64_any(&body).map(Cow::Owned).ok_or_else(damaged)
+}
+
+/// The most passphrase packets a message may have. A key is derived for every one of them.
+const MAX_PASSPHRASE_PACKETS: usize = 2;
+
+/// Refuses a message whose passphrase packets ask for more key derivation than an import does.
+/// The OpenPGP reader derives a key for each, with whatever it asks for, so the packets before the
+/// encrypted data are read here first.
+fn check_key_derivation(mut rest: &[u8], limits: &Limits) -> Result<()> {
+    let damaged = || ImportError::malformed("the OpenPGP message is damaged");
+    let mut passphrases = 0;
+    loop {
+        let (&first, after) = rest.split_first().ok_or_else(damaged)?;
+        if first & 0x80 == 0 {
+            return Err(damaged());
+        }
+        let new_format = first & 0x40 != 0;
+        let tag = if new_format {
+            first & 0x3F
+        } else {
+            (first >> 2) & 0x0F
+        };
+        // The encrypted data: every session key comes before it.
+        if tag == 18 || tag == 20 {
+            return Ok(());
+        }
+        // A passphrase (3), a public key (1), a marker (10) or padding (21); nothing else.
+        if !matches!(tag, 1 | 3 | 10 | 21) {
+            return Err(damaged());
+        }
+        let number = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .fold(0usize, |n, &byte| (n << 8) | usize::from(byte))
+        };
+        let (size, header) = if new_format {
+            match *after.first().ok_or_else(damaged)? {
+                n @ 0..=191 => (usize::from(n), 1),
+                n @ 192..=223 => {
+                    let next = *after.get(1).ok_or_else(damaged)?;
+                    (((usize::from(n) - 192) << 8) + usize::from(next) + 192, 2)
+                }
+                255 => (number(after.get(1..5).ok_or_else(damaged)?), 5),
+                // A length in parts: not for a packet this small.
+                _ => return Err(damaged()),
+            }
+        } else {
+            let octets = match first & 0x03 {
+                0 => 1,
+                1 => 2,
+                2 => 4,
+                _ => return Err(damaged()),
+            };
+            (number(after.get(..octets).ok_or_else(damaged)?), octets)
+        };
+        let after = after.get(header..).ok_or_else(damaged)?;
+        if after.len() < size {
+            return Err(damaged());
+        }
+        let (body, next) = after.split_at(size);
+        if tag == 3 {
+            passphrases += 1;
+            if passphrases > MAX_PASSPHRASE_PACKETS {
+                return Err(ImportError::KdfOutOfBounds);
+            }
+            check_specifier(body, limits)?;
+        }
+        rest = next;
+    }
+}
+
+/// The string-to-key specifier of a passphrase packet (RFC 9580, 5.3 and 3.7).
+fn check_specifier(body: &[u8], limits: &Limits) -> Result<()> {
+    let at = match body.first() {
+        Some(4) => 2,
+        Some(5) => 3,
+        Some(6) => 5,
+        _ => return Err(ImportError::KdfOutOfBounds),
+    };
+    let specifier = body.get(at..).unwrap_or(&[]);
+    match specifier.first() {
+        // Simple, salted and iterated: the iteration count is one byte, so its work is bounded.
+        Some(0 | 1 | 3) => Ok(()),
+        // Argon2: 16 bytes of salt, the passes, the lanes and the memory as a power of two of KiB.
+        Some(4) => match specifier.get(17..20) {
+            Some(&[passes, lanes, power])
+                if u32::from(passes) <= limits.max_argon2_iterations
+                    && u32::from(lanes) <= limits.max_argon2_parallelism
+                    && power < 32
+                    && 1u32 << power <= limits.max_argon2_memory_kib =>
+            {
+                Ok(())
+            }
+            _ => Err(ImportError::KdfOutOfBounds),
+        },
+        _ => Err(ImportError::KdfOutOfBounds),
+    }
+}
+
 /// Decrypts a symmetric OpenPGP message with `ctx.password`.
 fn decrypt(bytes: &[u8], ctx: &Context<'_>) -> Result<Vec<u8>> {
     let Some(password) = ctx.password else {
         return Err(ImportError::PasswordRequired);
     };
-    let (message, _headers) = Message::from_reader(bytes)
+    // What is checked is what is read: the reader is given the same binary packets.
+    let binary = dearmor(bytes)?;
+    check_key_derivation(&binary, ctx.limits)?;
+    let (message, _headers) = Message::from_reader(&binary[..])
         .map_err(|_| ImportError::malformed("not an OpenPGP message"))?;
     if !message.is_encrypted() {
         return Err(ImportError::malformed(
@@ -195,7 +321,7 @@ impl<'a> Reader<'a> {
     }
 
     fn read_json(&mut self, bytes: &[u8]) -> Result<()> {
-        let text = decode_text(bytes);
+        let text = decode_text(bytes)?;
         let root: Value = serde_json::from_str(&text)
             .map_err(|_| ImportError::malformed("the export is not valid JSON"))?;
         if !root.is_object() {
@@ -900,6 +1026,24 @@ mod tests {
                 PASSWORD
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_message_asking_for_too_much_key_derivation_is_refused() {
+        // A version 4 passphrase packet: AES-256, Argon2, one pass, one lane, 4 GiB.
+        let mut huge = vec![0xC3, 22, 4, 9, 4];
+        huge.extend([0; 16]);
+        huge.extend([1, 1, 22]);
+        assert_eq!(
+            read_with(&huge, PASSWORD).err(),
+            Some(ImportError::KdfOutOfBounds)
+        );
+        // Many cheap ones add up too: an iterated SHA-256 one, three times.
+        let one = [0xC3, 13, 4, 9, 3, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF];
+        assert_eq!(
+            read_with(&one.repeat(3), PASSWORD).err(),
+            Some(ImportError::KdfOutOfBounds)
         );
     }
 

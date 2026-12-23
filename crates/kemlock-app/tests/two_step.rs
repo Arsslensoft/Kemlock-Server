@@ -7,7 +7,9 @@ mod passkey_fakes;
 
 use fakes::*;
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
-use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
+use kemlock_app::ports::{
+    Clock, SecretSeal, StoreError, TwoFactor, TwoFactorMethod, TwoFactorRepo, TwoFactorWrite,
+};
 use kemlock_app::two_step::{
     PROTECTED_REQUEST_DELAY_SECS, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, ProtectedError,
     StepFilter, TwoStep, TwoStepInput, TwoStepSettings, TwoStepSignIn, obscure_email,
@@ -369,8 +371,78 @@ async fn an_emailed_code_answers_the_second_step_once() {
             .verify(fx.input(&step, TwoFactorMethod::Email, &code))
             .await
             .map(|_| ()),
+        Err(AppError::CodeWrong)
+    );
+}
+
+/// A store where the method is turned off right after a plain read of it, and just before any
+/// locked edit: what a removal or a recovery racing a send or a check looks like.
+#[derive(Clone)]
+struct TurnedOff(FakeStore);
+
+impl TwoFactorRepo for TurnedOff {
+    async fn list(&self, user: UserId) -> Result<Vec<TwoFactor>, StoreError> {
+        let read = self.0.list(user).await?;
+        self.0.remove(user, TwoFactorMethod::Email).await?;
+        Ok(read)
+    }
+
+    async fn put(&self, two_factor: &TwoFactor) -> Result<(), StoreError> {
+        self.0.put(two_factor).await
+    }
+
+    async fn update_method<R, E, F>(
+        &self,
+        user: UserId,
+        method: TwoFactorMethod,
+        edit: F,
+    ) -> Result<R, E>
+    where
+        F: FnOnce(Option<TwoFactor>) -> Result<(TwoFactorWrite, R), E> + Send,
+        R: Send,
+        E: From<StoreError> + Send,
+    {
+        self.0.remove(user, method).await.map_err(E::from)?;
+        self.0.update_method(user, method, edit).await
+    }
+
+    async fn accept_totp_step(&self, user: UserId, step: u64) -> Result<bool, StoreError> {
+        self.0.accept_totp_step(user, step).await
+    }
+
+    async fn remove(&self, user: UserId, method: TwoFactorMethod) -> Result<(), StoreError> {
+        self.0.remove(user, method).await
+    }
+}
+
+#[tokio::test]
+async fn a_method_turned_off_meanwhile_is_not_written_back() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    let racing = || TwoStep {
+        two_factor: TurnedOff(fx.world.store.clone()),
+        seal: fx.world.seal.clone(),
+        env: fx.world.env.clone(),
+        challenges: fx.passkeys.clone(),
+        notices: Notices::with_outbox(Arc::new(fx.mailbox.clone())),
+        settings: fx.settings.clone(),
+    };
+
+    fx.enable_email(user.id).await;
+    assert_eq!(
+        racing().email_send_login_code(&user).await,
+        Err(AppError::NotFound)
+    );
+    assert!(fx.world.store.two_factor_of(user.id).is_empty());
+
+    fx.enable_email(user.id).await;
+    fx.steps().email_send_login_code(&user).await.expect("sent");
+    let code = fx.mailbox.last_code();
+    assert_eq!(
+        racing().email_verify(user.id, &code).await,
         Err(AppError::Unauthorized)
     );
+    assert!(fx.world.store.two_factor_of(user.id).is_empty());
 }
 
 #[tokio::test]
@@ -403,6 +475,36 @@ async fn a_code_survives_two_wrong_entries_and_is_gone_after_the_third() {
         );
     }
     assert_eq!(fx.steps().email_verify(user.id, &code).await, Ok(()));
+}
+
+#[tokio::test]
+async fn a_code_asked_for_again_late_still_has_its_whole_time() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.enable_email(user.id).await;
+    let step = fx.password_step().await;
+    let late = fx.password_step().await;
+
+    // Asked for at the last moment that leaves it its ten minutes, and entered at their end.
+    fx.world.env.clock.advance(Duration::seconds(600));
+    fx.step()
+        .send_email_code(&step.challenge, JKT)
+        .await
+        .expect("a code is sent");
+    let code = fx.mailbox.last_code();
+    fx.world.env.clock.advance(Duration::seconds(599));
+    fx.step()
+        .verify(fx.input(&step, TwoFactorMethod::Email, &code))
+        .await
+        .expect("signed in");
+
+    // Later than that no code is mailed, since it would die before its time.
+    let mailed = fx.mailbox.codes().len();
+    assert_eq!(
+        fx.step().send_email_code(&late.challenge, JKT).await,
+        Err(AppError::ChallengeExpired)
+    );
+    assert_eq!(fx.mailbox.codes().len(), mailed);
 }
 
 #[tokio::test]

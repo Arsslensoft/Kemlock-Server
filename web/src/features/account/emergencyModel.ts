@@ -6,7 +6,7 @@ import { type Fingerprint, parseBundle, uuidBytes } from '@/sharing/bundle';
 import type { SharingCrypto } from '@/sharing/crypto';
 
 export function confirmEmergencyContact(
-  deps: { api: Pick<EmergencyApi, 'confirm'>; crypto: SharingCrypto },
+  deps: { api: Pick<EmergencyApi, 'confirm'>; crypto: SharingCrypto; keyVersion: () => Promise<number> },
   view: GrantViewDto,
   fingerprint: Fingerprint,
 ): Promise<EmergencyGrantDto> {
@@ -27,8 +27,10 @@ export function confirmEmergencyContact(
     }
     // The worker checks the bundle's own signature and the account again before it seals: it seals
     // to no key the page chose.
+    // Which root key the box holds, so one sealed by a tab left open across a key rotation is refused.
+    const keyVersion = await deps.keyVersion();
     const sealed = await deps.crypto.sealEmergencyKey(bundle, decodeB64(view.contactKeys.bundleSignature), granteeId);
-    return deps.api.confirm(view.grant.id, encodeB64(sealed));
+    return deps.api.confirm(view.grant.id, encodeB64(sealed), keyVersion);
   })();
 }
 
@@ -43,6 +45,15 @@ export function daysLeft(dueAt: string | null, now: Date): number | null {
   const due = new Date(dueAt).getTime();
   if (Number.isNaN(due)) return null;
   return Math.max(0, Math.ceil((due - now.getTime()) / 86_400_000));
+}
+
+/**
+ * The wait is over, or in its last day, and no warning has reached the owner: access opens a day after one does,
+ * not when the wait ends. A server that says nothing of it
+ * counts as told.
+ */
+export function awaitsWarning(grant: Pick<EmergencyGrantDto, 'dueAt' | 'ownerTold'>, now: Date): boolean {
+  return grant.ownerTold === false && (daysLeft(grant.dueAt, now) ?? 2) <= 1;
 }
 
 /** Whether the bundle the server holds for a contact is the grantee's: the account id in it is the grant's. */

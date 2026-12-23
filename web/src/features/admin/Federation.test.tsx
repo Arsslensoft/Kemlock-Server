@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { FedVault, FederationOverview } from '@/api/admin';
@@ -6,7 +6,7 @@ import { renderWithIntl } from '@/test/render';
 import { FederationView } from './Federation';
 import { NOW, OVERVIEW, fakeLabels, peer } from './fixtures';
 
-function view(overview: FederationOverview = OVERVIEW) {
+function view(overview: FederationOverview = OVERVIEW, more: { onUnpair?: (peer: unknown) => void } = {}) {
   const handlers = {
     onNavigate: vi.fn(),
     onSetLogs: vi.fn(),
@@ -16,7 +16,7 @@ function view(overview: FederationOverview = OVERVIEW) {
     onAccept: vi.fn(),
     onDecline: vi.fn(),
   };
-  renderWithIntl(<FederationView overview={overview} labelsOf={fakeLabels} now={NOW} {...handlers} />);
+  renderWithIntl(<FederationView overview={overview} labelsOf={fakeLabels} now={NOW} {...handlers} {...more} />);
   return handlers;
 }
 
@@ -73,6 +73,12 @@ describe('FederationView', () => {
     expect(screen.queryByText('Upgrade needed')).toBeNull();
   });
 
+  it('says how many of a peer’s items could not be checked, and nothing when all could', () => {
+    view({ ...OVERVIEW, peers: [peer({ unverified: 3 })] });
+    expect(screen.getByText('Items left out')).toBeInTheDocument();
+    expect(screen.getByText(/could not be checked, and are not here: 3\./)).toBeInTheDocument();
+  });
+
   it('says when a peer sends its logs and this server does not pull them', () => {
     view({ ...OVERVIEW, peers: [peer({ theySendLogs: true, pullLogs: false })] });
     expect(screen.getByText('It sends, but Pull is off here')).toBeInTheDocument();
@@ -91,6 +97,38 @@ describe('FederationView', () => {
     expect(onPromote).toHaveBeenCalledWith(expect.objectContaining({ id: 'v1' }), true);
   });
 
+  it('says what a space’s new home can’t carry on to servers added later', async () => {
+    const held = OVERVIEW.vaults[0]!;
+    view({ ...OVERVIEW, vaults: [{ ...held, kind: 'space', epoch: 2 }] });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    const region = screen.getByRole('region', { name: 'Make VPS the home of Family?' });
+    expect(within(region).getByText(/may not hear of a sign-out/)).toBeInTheDocument();
+    expect(within(region).getByText(/changed homes before/)).toBeInTheDocument();
+  });
+
+  it('says nothing of them for a personal vault', async () => {
+    const held = OVERVIEW.vaults[0]!;
+    view({ ...OVERVIEW, vaults: [{ ...held, kind: 'personal', epoch: 2 }] });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    expect(screen.queryByText(/may not hear of a sign-out/)).toBeNull();
+    expect(screen.queryByText(/changed homes before/)).toBeNull();
+  });
+
+  it('warns before a promotion after which nobody could sign in', async () => {
+    const held = OVERVIEW.vaults[0]!;
+    view({ ...OVERVIEW, vaults: [{ ...held, noWayIn: true }] });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    const region = screen.getByRole('region', { name: 'Make VPS the home of Family?' });
+    expect(within(region).getByRole('alert')).toHaveTextContent(/Nobody can sign in to this account on VPS/);
+  });
+
+  it('gives no such warning when there is a way in', async () => {
+    view();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    expect(screen.queryByText(/Nobody can sign in/)).toBeNull();
+  });
+
   it('does not offer a promotion for a vault already homed here', () => {
     view();
     expect(screen.queryByRole('button', { name: 'Promote to home: this server for Side projects' })).not.toBeInTheDocument();
@@ -105,6 +143,86 @@ describe('FederationView', () => {
     expect(onDecline).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }));
   });
 
+  it('still offers a promotion beside a request to change the servers of a vault held here', () => {
+    const asked = { ...OVERVIEW.vaults[0], request: { by: 'Home server', at: NOW - 60 } } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByRole('button', { name: 'Promote to home: this server for Family' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept request to federate Family' })).toBeInTheDocument();
+  });
+
+  it('names the servers an offer for a vault held here adds and removes, before it is accepted', () => {
+    const added = 'e'.repeat(32);
+    const held = OVERVIEW.vaults[0]!;
+    const asked = {
+      ...held,
+      replicas: [OVERVIEW.self.serverId, 'd'.repeat(32)],
+      request: { by: 'Home server', at: NOW - 60, terms: { home: held.homeId, epoch: 1, replicas: [OVERVIEW.self.serverId, added] } },
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByText('Asks to change its servers')).toBeInTheDocument();
+    expect(screen.getByText('Adds: eeeeeeee (eeeeeeee)')).toBeInTheDocument();
+    expect(screen.getByText('Removes: dddddddd (dddddddd)')).toBeInTheDocument();
+  });
+
+  it('says what an offer that adds and removes nothing changes', () => {
+    const held = OVERVIEW.vaults[0]!;
+    const other = 'd'.repeat(32);
+    const asked = (replicas: string[]) =>
+      ({
+        ...held,
+        replicas: [OVERVIEW.self.serverId, other],
+        request: { by: 'Home server', at: NOW - 60, terms: { home: held.homeId, epoch: 2, replicas } },
+      }) as FedVault;
+    view({ ...OVERVIEW, vaults: [asked([other, OVERVIEW.self.serverId])] });
+    expect(screen.getByText(/^New order: /)).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [asked([OVERVIEW.self.serverId, other])] });
+    expect(screen.getByText('The same servers, in the same order')).toBeInTheDocument();
+  });
+
+  it('says why both buttons are there when a promotion and an offer wait on one vault', () => {
+    const asked = {
+      ...OVERVIEW.vaults[0]!,
+      heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: 2, at: NOW - 60 }],
+      request: { by: 'Home server', at: NOW - 60 },
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByText('Asks to be federated')).toBeInTheDocument();
+    expect(screen.getByText(/^Home server ·/)).toBeInTheDocument();
+  });
+
+  it('says a vault has two homes, and offers nothing to accept for that', () => {
+    const held = OVERVIEW.vaults[0]!;
+    const split = { ...held, heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: held.epoch, at: NOW - 60 }] } as FedVault;
+    view({ ...OVERVIEW, vaults: [split] });
+    expect(screen.getByText('Two homes')).toBeInTheDocument();
+    expect(screen.getByText(/^ffffffff is also the home of this vault\./)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /as the home of|Hand over|Refuse the promotion/ })).not.toBeInTheDocument();
+  });
+
+  it('takes the server’s word that a later promotion is a second home', () => {
+    const held = OVERVIEW.vaults[0]!;
+    const split = {
+      ...held,
+      heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: held.epoch + 1, at: NOW - 60, split: true }],
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [split] });
+    expect(screen.getByText('Two homes')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /as the home of|Hand over|Refuse the promotion/ })).not.toBeInTheDocument();
+  });
+
+  it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {
+    const onUnpair = vi.fn();
+    view({ ...OVERVIEW, peers: [peer({ state: 'revoked', name: 'Old box' })] }, { onUnpair });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Unpair Old box to pair it again with a new code' }));
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
+    expect(within(dialog).getByText(/isn't asked to delete anything/)).toBeInTheDocument();
+    expect(onUnpair).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
+    expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
+  });
+
   it('shows a revoked peer as revoked', () => {
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked' })] });
     expect(screen.getByText('Revoked')).toBeInTheDocument();
@@ -116,7 +234,7 @@ describe('FederationView', () => {
       id: 'space:44444444-4444-4444-8444-444444444444',
       name: null,
       sizeBytes: null,
-      request: { by: 'Home server', at: NOW - 60 },
+      request: { by: 'Home server', at: NOW - 60, newVault: true },
     } as FedVault;
     view({ ...OVERVIEW, vaults: [offered] });
     expect(screen.getByText('44444444')).toBeInTheDocument();

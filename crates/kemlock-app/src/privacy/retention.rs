@@ -4,6 +4,7 @@
 //! - the event log after `event_log_days`, the sign-in log after `sign_in_log_days`;
 //! - full addresses after `full_ip_days` (at once when full addresses are off);
 //! - tombstones after 180 days, device approvals once they have expired for a day;
+//! - refresh tokens once they have expired, and revoked families a token lifetime after;
 //! - the email log after `email_log_days`;
 //! - accounts still held for an unconfirmed address once their link has run out (nobody owned the
 //!   address, and the hold would otherwise keep it from its owner for good).
@@ -21,6 +22,7 @@
 //! grace period are erased by [`EraseAccount::erase_due`](super::EraseAccount::erase_due).
 
 use super::ports::{PrivacySettings, RetentionStore};
+use crate::config::AuthConfig;
 use crate::devices::ApprovalRepo;
 use crate::error::AppError;
 use crate::ports::{Clock, ItemStore};
@@ -35,6 +37,7 @@ pub struct RetentionReport {
     pub full_ips_dropped: u64,
     pub tombstones: u64,
     pub approvals: u64,
+    pub refresh_tokens: u64,
     pub email_log: u64,
     /// Held signups whose link ran out, erased.
     pub held_signups: u64,
@@ -91,6 +94,11 @@ where
         report.approvals = self
             .approvals
             .purge_requests(now - Duration::days(1))
+            .await?;
+        // Every refresh adds a row, so a device that stays in use adds thousands a month.
+        report.refresh_tokens = self
+            .store
+            .purge_refresh_tokens(now, now - AuthConfig::default().refresh_ttl)
             .await?;
 
         report.email_log = self

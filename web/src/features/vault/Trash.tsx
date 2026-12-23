@@ -2,11 +2,12 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import '@/styles/lists.css';
-import { useVault, useVaultActions } from './hooks';
+import { useCanWrite, useVault, useVaultActions } from './hooks';
 import { kindLabel, shortDate, tileLetter, timeAgo } from './kinds';
 import { inVault, knownVault } from './listFilters';
 import { VaultPill, VaultSelect } from './VaultSelect';
@@ -16,17 +17,22 @@ import { type VaultItem, goneOn, itemName } from './vault';
 
 type Pending = { type: 'empty' } | { type: 'one'; item: VaultItem } | null;
 
+const PAGE_SIZE = 25;
+
 /** The Trash's rows: what was deleted, from which vault, when, and when it goes for good. */
 export function TrashTable({
   rows,
   vaults,
   restoring = false,
+  canWrite = () => true,
   onRestore,
   onDelete,
 }: {
   rows: VaultItem[];
   vaults: Vaults;
   restoring?: boolean;
+  /** An item of a space the person only views can be neither restored nor deleted. */
+  canWrite?: (item: VaultItem) => boolean;
   onRestore: (item: VaultItem) => void;
   onDelete: (item: VaultItem) => void;
 }) {
@@ -70,13 +76,18 @@ export function TrashTable({
                   <div className="actions">
                     <Button
                       size="small"
-                      isDisabled={restoring}
+                      isDisabled={restoring || !canWrite(item)}
                       aria-label={t('trash.restoreItem', { name })}
                       onPress={() => onRestore(item)}
                     >
                       {t('action.restore')}
                     </Button>
-                    <Button size="small" aria-label={t('trash.deleteItem', { name })} onPress={() => onDelete(item)}>
+                    <Button
+                      size="small"
+                      isDisabled={!canWrite(item)}
+                      aria-label={t('trash.deleteItem', { name })}
+                      onPress={() => onDelete(item)}
+                    >
                       {t('trash.deleteNow')}
                     </Button>
                   </div>
@@ -98,6 +109,8 @@ export default function Trash() {
   const vaults = useVaults(trashed);
   const [chosen, setVault] = useVaultFilter('trash');
   const vault = knownVault(chosen, vaults.options);
+  const canWrite = useCanWrite();
+  const [page, setPage] = useState(1);
   const failure = restore.error ?? remove.error ?? empty.error;
   const confirmFailure = remove.error ?? empty.error;
   const confirmError = confirmFailure ? describeError(confirmFailure) : null;
@@ -107,10 +120,15 @@ export default function Trash() {
     empty.reset();
     setConfirm(next);
   }
-  // Newest first, within the vault the filter picks. "Empty trash" empties what is shown.
+  // Newest first, within the vault the filter picks. "Empty trash" empties what the filter shows,
+  // every page of it, less what the person may not delete: one refused item would fail its batch.
   const sorted = trashed
     .filter((item) => inVault(item, vault))
     .sort((a, b) => String(b.data?.trashedAt ?? '').localeCompare(String(a.data?.trashedAt ?? '')));
+  const deletable = sorted.filter(canWrite);
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const rows = sorted.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
   return (
     <>
@@ -121,7 +139,7 @@ export default function Trash() {
         </div>
         <Button
           variant="danger"
-          isDisabled={sorted.length === 0}
+          isDisabled={deletable.length === 0}
           onPress={() => ask({ type: 'empty' })}
         >
           {t('trash.empty')}
@@ -130,11 +148,20 @@ export default function Trash() {
 
       {failure && confirm === null ? (
         <Notice tone="error" live>
-          <p>{t(describeError(failure).id)}</p>
+          <p>
+            <ErrorText error={failure} />
+          </p>
         </Notice>
       ) : null}
 
-      <VaultSelect value={vault} options={vaults.options} onChange={setVault} />
+      <VaultSelect
+        value={vault}
+        options={vaults.options}
+        onChange={(next) => {
+          setVault(next);
+          setPage(1);
+        }}
+      />
 
       <div className="card">
         {isLoading ? (
@@ -147,13 +174,29 @@ export default function Trash() {
             <p>{trashed.length > 0 ? t('lists.trash.vaultNone.body') : t('trash.none.body')}</p>
           </div>
         ) : (
-          <TrashTable
-            rows={sorted}
-            vaults={vaults}
-            restoring={restore.isPending}
-            onRestore={(item) => restore.mutate(item)}
-            onDelete={(item) => ask({ type: 'one', item })}
-          />
+          <>
+            <TrashTable
+              rows={rows}
+              vaults={vaults}
+              restoring={restore.isPending}
+              canWrite={canWrite}
+              onRestore={(item) => restore.mutate(item)}
+              onDelete={(item) => ask({ type: 'one', item })}
+            />
+            {pages > 1 ? (
+              <div className="pager">
+                <span>{t('main.showing', { shown: rows.length, total: sorted.length })}</span>
+                <div className="btns">
+                  <Button size="small" isDisabled={current <= 1} onPress={() => setPage(current - 1)}>
+                    {t('action.previous')}
+                  </Button>
+                  <Button size="small" isDisabled={current >= pages} onPress={() => setPage(current + 1)}>
+                    {t('action.next')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
 
@@ -171,7 +214,7 @@ export default function Trash() {
         error={confirmError ? t(confirmError.id, confirmError.values) : undefined}
         onConfirm={() => {
           if (confirm?.type === 'empty') {
-            empty.mutate(sorted, { onSuccess: () => setConfirm(null) });
+            empty.mutate(deletable, { onSuccess: () => setConfirm(null) });
           } else if (confirm?.type === 'one') {
             remove.mutate(confirm.item, { onSuccess: () => setConfirm(null) });
           }
@@ -179,7 +222,7 @@ export default function Trash() {
       >
         <p>
           {confirm?.type === 'empty'
-            ? t('trash.confirmEmpty.body', { count: sorted.length })
+            ? t('trash.confirmEmpty.body', { count: deletable.length })
             : t('trash.confirmOne.body')}
         </p>
       </ConfirmDialog>

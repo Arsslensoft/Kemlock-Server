@@ -9,7 +9,7 @@ use crate::error::AppError;
 use crate::notices::{Notice, TwoStepCodeNotice};
 use crate::passkeys::{ChallengeKind, ChallengeRepo};
 use crate::platform::Platform;
-use crate::ports::{SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
+use crate::ports::{SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo, TwoFactorWrite};
 use kemlock_domain::{Email, User, UserId};
 use time::{Duration, OffsetDateTime};
 
@@ -52,8 +52,7 @@ where
         else {
             return Ok(None);
         };
-        let data = open_row::<EmailData, _>(&self.seal, PURPOSE_EMAIL, user, &row.sealed_secret)
-            .ok_or_else(|| AppError::Store("a stored email setup doesn't open".to_owned()))?;
+        let data = open_email(&self.seal, user, &row)?;
         Ok(Some((row, data)))
     }
 
@@ -200,21 +199,30 @@ where
     /// `NotFound` when the account hasn't the method on.
     pub async fn email_send_login_code(&self, user: &User) -> Result<(), AppError> {
         self.email_allowed()?;
-        let (row, mut data) = self
-            .email_row(user.id)
-            .await?
-            .filter(|(row, _)| row.enabled)
-            .ok_or(AppError::NotFound)?;
         let code = numeric_code(&self.env, self.settings.email_token_size);
-        data.set_token(code.clone(), self.env.now().unix_timestamp());
-        let to = Email::parse(&data.email)
-            .map_err(|_| AppError::Invalid("the address set up for email codes isn't valid"))?;
-        self.two_factor
-            .put(&TwoFactor {
-                sealed_secret: sealed_row(&self.seal, PURPOSE_EMAIL, user.id, &data),
-                ..row
+        let issued = code.clone();
+        let at = self.env.now().unix_timestamp();
+        let (seal, id) = (&self.seal, user.id);
+        // Read and written under the account's lock: a method removed meanwhile stays removed.
+        let to = self
+            .two_factor
+            .update_method(id, TwoFactorMethod::Email, move |row| {
+                let Some(row) = row.filter(|row| row.enabled) else {
+                    return Ok::<_, AppError>((TwoFactorWrite::Keep, None));
+                };
+                let mut data = open_email(seal, id, &row)?;
+                data.set_token(issued, at);
+                let to = Email::parse(&data.email).map_err(|_| {
+                    AppError::Invalid("the address set up for email codes isn't valid")
+                })?;
+                let row = TwoFactor {
+                    sealed_secret: sealed_row(seal, PURPOSE_EMAIL, id, &data),
+                    ..row
+                };
+                Ok((TwoFactorWrite::Put(row), Some(to)))
             })
-            .await?;
+            .await?
+            .ok_or(AppError::NotFound)?;
         self.notices
             .send(Notice::TwoStepCode(TwoStepCodeNotice { to, code }))
             .await;
@@ -225,37 +233,55 @@ where
     /// is entered, right or too late. A wrong entry counts, and the code is gone after
     /// the attempts limit of them.
     pub async fn email_verify(&self, user: UserId, code: &str) -> Result<(), AppError> {
-        let (row, mut data) = self
-            .email_row(user)
-            .await?
-            .filter(|(row, _)| row.enabled)
-            .ok_or(AppError::Unauthorized)?;
-        let Some(issued) = data.last_token.clone() else {
-            return Err(AppError::Unauthorized);
-        };
-        let right = same(&issued, code.trim());
-        if !right {
-            data.attempts = data.attempts.saturating_add(1);
-            if data.attempts >= u64::from(self.settings.email_attempts_limit) {
-                data.reset_token();
-            }
-        } else {
-            data.reset_token();
-        }
-        let sent = data.token_sent;
-        self.two_factor
-            .put(&TwoFactor {
-                sealed_secret: sealed_row(&self.seal, PURPOSE_EMAIL, user, &data),
-                ..row
+        let limit = u64::from(self.settings.email_attempts_limit);
+        let entered = code.trim();
+        let seal = &self.seal;
+        // Checked and spent in one step under the account's lock, so of two sign-ins entering the
+        // same code one finds it gone.
+        let checked = self
+            .two_factor
+            .update_method(user, TwoFactorMethod::Email, move |row| {
+                let Some(row) = row.filter(|row| row.enabled) else {
+                    return Ok::<_, AppError>((TwoFactorWrite::Keep, None));
+                };
+                let mut data = open_email(seal, user, &row)?;
+                let Some(issued) = data.last_token.clone() else {
+                    return Ok((TwoFactorWrite::Keep, None));
+                };
+                let right = same(&issued, entered);
+                if !right {
+                    data.attempts = data.attempts.saturating_add(1);
+                    if data.attempts >= limit {
+                        data.reset_token();
+                    }
+                } else {
+                    data.reset_token();
+                }
+                let sent = data.token_sent;
+                let row = TwoFactor {
+                    sealed_secret: sealed_row(seal, PURPOSE_EMAIL, user, &data),
+                    ..row
+                };
+                Ok((TwoFactorWrite::Put(row), Some((right, sent))))
             })
             .await?;
-        if !right {
+        let Some((true, sent)) = checked else {
             return Err(AppError::Unauthorized);
-        }
+        };
         let deadline = sent.saturating_add(i64::from(self.settings.email_expiration_secs));
         if deadline < self.env.now().unix_timestamp() {
             return Err(AppError::Unauthorized);
         }
         Ok(())
     }
+}
+
+/// What an account's email row holds.
+fn open_email<S: SecretSeal>(
+    seal: &S,
+    user: UserId,
+    row: &TwoFactor,
+) -> Result<EmailData, AppError> {
+    open_row::<EmailData, _>(seal, PURPOSE_EMAIL, user, &row.sealed_secret)
+        .ok_or_else(|| AppError::Store("a stored email setup doesn't open".to_owned()))
 }

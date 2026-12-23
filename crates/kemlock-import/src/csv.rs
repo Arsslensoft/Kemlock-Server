@@ -124,7 +124,7 @@ impl<'a> Record<'a> {
 /// [`ImportError::Unsupported`].
 pub fn read_table(bytes: &[u8], ctx: &Context<'_>, options: CsvOptions) -> Result<Table> {
     ctx.limits.check_input(bytes)?;
-    let text = decode_text(bytes);
+    let text = decode_text(bytes)?;
     let table = Table::parse(&text, options, ctx.limits.max_entries);
     if table.headers.is_empty() {
         return Err(ImportError::Unsupported);

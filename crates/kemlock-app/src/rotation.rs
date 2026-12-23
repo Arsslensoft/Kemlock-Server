@@ -24,6 +24,7 @@ use crate::register::{WRAPPED_ROOT_KEY_LEN, check_bundle_and_signature};
 use kemlock_crypto::private_keys::SEALED_LEN as SEALED_PRIVATE_KEYS_LEN;
 use kemlock_crypto::recovery_kit::{WRAPPED_LEN as KIT_WRAP_LEN, is_kit_id};
 use kemlock_domain::item::{ITEM_KEY_LEN, MIN_SEALED_LEN};
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::sends::SendId;
 use kemlock_domain::unlock::{
     DeviceKeyCopy, EmergencyState, GrantId, KeyProtection, MAX_WRAPPED_KEY_LEN,
@@ -148,6 +149,23 @@ pub struct InstallRequest {
     pub sends: Vec<(SendId, Vec<u8>, Vec<u8>)>,
     /// The client moves the account's spaces to the new keys itself.
     pub spaces_handled: bool,
+    /// The signed manifest of the vault as the install leaves it, when the client sends it.
+    pub manifest: Option<RotationManifest>,
+}
+
+/// The manifest of the account's own vault as a rotation sends it: what `PUT /manifests/{owner}`
+/// takes, signed by the keys the rotation installs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RotationManifest {
+    pub bytes: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+/// Never the bytes: a manifest says how many items the vault holds.
+impl std::fmt::Debug for RotationManifest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RotationManifest").finish_non_exhaustive()
+    }
 }
 
 impl std::fmt::Debug for InstallRequest {
@@ -172,6 +190,8 @@ pub struct Install {
     pub now: OffsetDateTime,
     /// Staged rows older than this are ignored.
     pub staged_since: OffsetDateTime,
+    /// The request's manifest, checked under the new bundle: stored in the same transaction.
+    pub manifest: Option<SignedManifest>,
 }
 
 impl std::fmt::Debug for Install {
@@ -466,6 +486,14 @@ pub fn check_install(
         }
         _ => {}
     }
+    // An account with no password keeps a kit or a passkey that opens its vault.
+    if request.wrapped_root_key.is_none()
+        && (holdings.kit.is_some() || !holdings.passkeys.is_empty())
+        && request.kit.is_none()
+        && request.passkeys.is_empty()
+    {
+        return Err(AppError::LastWayIn.into());
+    }
 
     if holdings
         .live_items
@@ -637,6 +665,7 @@ where
             return Err(RotationError::StaleVersion);
         }
         check_shapes(&account, request)?;
+        signed_manifest(&account, request, self.env.now())?;
         Ok(account)
     }
 
@@ -662,6 +691,7 @@ where
             device: actor.device,
             now,
             staged_since: now - STAGING_TTL,
+            manifest: None,
         };
         check_install(&install, &holdings, &staged)
     }
@@ -674,6 +704,7 @@ where
     ) -> Result<User, RotationError> {
         let before = self.check(actor.user, &request).await?;
         let now = self.env.now();
+        let manifest = signed_manifest(&before, &request, now)?;
         let after = User {
             public_bundle: request.public_bundle.clone(),
             bundle_signature: request.bundle_signature.clone(),
@@ -693,6 +724,7 @@ where
                 device: actor.device,
                 now,
                 staged_since: now - STAGING_TTL,
+                manifest,
             })
             .await?;
         // The keys are rotated: nothing from here on can say they were not. The mail is best
@@ -729,6 +761,51 @@ where
         }
         Ok(after)
     }
+}
+
+/// The request's manifest as the install stores it, checked as `PUT /manifests/{owner}` checks
+/// one, under the bundle the install brings. The store checks its counter against the stored one.
+fn signed_manifest(
+    account: &User,
+    request: &InstallRequest,
+    now: OffsetDateTime,
+) -> Result<Option<SignedManifest>, RotationError> {
+    let Some(sent) = &request.manifest else {
+        return Ok(None);
+    };
+    let bad = || {
+        RotationError::from(AppError::Invalid(
+            "the manifest or its signature is invalid",
+        ))
+    };
+    if sent.bytes.is_empty()
+        || sent.bytes.len() > SignedManifest::MAX_BYTES
+        || !SignedManifest::is_signature_len(sent.signature.len())
+    {
+        return Err(bad());
+    }
+    let bundle =
+        kemlock_crypto::bundle::Bundle::from_bytes(&request.public_bundle).map_err(|_| bad())?;
+    let opened = kemlock_crypto::manifest::Manifest::open_signed(
+        &bundle.sig_public,
+        &sent.bytes,
+        &sent.signature,
+    )
+    .map_err(|_| bad())?;
+    let owner = Owner::User(account.id);
+    if Owner::from_bytes(&opened.owner.to_bytes()) != Some(owner)
+        || opened.counter > SignedManifest::MAX_COUNTER
+    {
+        return Err(bad());
+    }
+    Ok(Some(SignedManifest {
+        owner,
+        counter: opened.counter,
+        bytes: sent.bytes.clone(),
+        signature: sent.signature.clone(),
+        signer: account.id,
+        stored_at: now,
+    }))
 }
 
 /// The shape of everything the client sent, against the account as it is.
@@ -854,6 +931,7 @@ mod tests {
             drop_recovery: Vec::new(),
             sends: Vec::new(),
             spaces_handled: false,
+            manifest: None,
         }
     }
 
@@ -886,6 +964,7 @@ mod tests {
             device: DeviceId::random(),
             now,
             staged_since: now,
+            manifest: None,
         }
     }
 
@@ -1073,12 +1152,20 @@ mod tests {
             ..Holdings::default()
         };
         let mut r = request();
+        r.wrapped_root_key = Some(vec![0; 92]);
         assert!(matches!(
             check_install(&install(r.clone()), &holdings, &[]),
             Err(RotationError::Incomplete(_))
         ));
         r.drop_kit = true;
         assert_eq!(check_install(&install(r.clone()), &holdings, &[]), Ok(()));
+        // With no password, the kit can't be dropped unless a passkey opens the new key.
+        let mut passwordless = r.clone();
+        passwordless.wrapped_root_key = None;
+        assert_eq!(
+            check_install(&install(passwordless), &holdings, &[]),
+            Err(RotationError::App(AppError::LastWayIn))
+        );
         r.kit = Some(("ABCDEFGH".to_owned(), vec![0; 92]));
         assert!(matches!(
             check_install(&install(r), &holdings, &[]),

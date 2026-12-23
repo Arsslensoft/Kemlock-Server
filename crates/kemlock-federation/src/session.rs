@@ -7,16 +7,19 @@
 
 use crate::descriptor::SignedDescriptor;
 use crate::error::{FedError, Result};
+use crate::frame::MAX_PAYLOAD;
 use crate::handshake::{self, Initiator, NonceCache, Session};
-use crate::message::{Request, Response};
+use crate::message::{Request, Response, code};
 #[cfg(test)]
 use crate::ports::PeerRepo;
 use crate::ports::PeerState;
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::Instant;
 
 /// The wall clock in Unix seconds, for callers that have no better source.
 pub fn unix_now() -> u64 {
@@ -32,11 +35,18 @@ pub trait Transport: Send {
 
 /// The requester's end of an established session: requests go out as sealed frames, responses
 /// come back as sealed frames.
+/// The most frames a client sends in any [`PACE_WINDOW`]: a server drops a session that sends it
+/// more than 1,000 in a minute, so a long visit waits instead.
+const PACE_FRAMES: usize = 900;
+const PACE_WINDOW: Duration = Duration::from_secs(61);
+
 #[derive(Debug)]
 pub struct SecureChannel<T> {
     session: Session,
     transport: T,
     clock: fn() -> u64,
+    /// When each of the last [`PACE_FRAMES`] frames was sent, oldest first.
+    sent: VecDeque<Instant>,
 }
 
 impl<T: Transport> SecureChannel<T> {
@@ -45,6 +55,7 @@ impl<T: Transport> SecureChannel<T> {
             session,
             transport,
             clock: unix_now,
+            sent: VecDeque::new(),
         }
     }
 
@@ -64,7 +75,21 @@ impl<T: Transport> SecureChannel<T> {
         &mut self.transport
     }
 
+    /// Waits until one more frame keeps within the server's limit.
+    async fn pace(&mut self) {
+        if self.sent.len() >= PACE_FRAMES
+            && let Some(oldest) = self.sent.pop_front()
+        {
+            let waited = oldest.elapsed();
+            if waited < PACE_WINDOW {
+                tokio::time::sleep(PACE_WINDOW - waited).await;
+            }
+        }
+        self.sent.push_back(Instant::now());
+    }
+
     async fn round_trip(&mut self, request: &Request, last: bool) -> Result<Response> {
+        self.pace().await;
         let now = (self.clock)();
         let frame = self.session.writer.seal(&request.encode(), last, now)?;
         let reply = self.transport.exchange(frame).await?;
@@ -127,10 +152,14 @@ impl<S: FedStore> SessionServer<S> {
         let opened = self.session.reader.open(frame)?;
         let request = Request::decode(&opened.payload)?;
         let served = self.replica.serve(self.session.peer, &request, now).await;
-        let reply = self
-            .session
-            .writer
-            .seal(&served.response.encode(), opened.last, now)?;
+        let mut payload = served.response.encode();
+        if payload.len() > MAX_PAYLOAD {
+            // One answer too large to carry fails that request, not the session and every
+            // vault after it.
+            tracing::warn!(bytes = payload.len(), "an answer is too large for a frame");
+            payload = Response::error(code::INTERNAL, "the answer is too large").encode();
+        }
+        let reply = self.session.writer.seal(&payload, opened.last, now)?;
         Ok(Handled {
             reply,
             pull: served.pull,
@@ -168,7 +197,8 @@ impl<S: FedStore> Replica<S> {
     /// and the reply is made and the peer's last-seen time written after it is let go. Neither a
     /// slow database nor the signature checks of other hellos can make a hello wait on the lock.
     /// A hello counts against a server only once its signatures held and its nonce was fresh, so
-    /// nobody but that server, and nobody who replays its hello, uses up the server's count.
+    /// nobody but that server, and nobody who replays its hello, uses up the server's count. One
+    /// refused by the count takes no place in the cache, which every peer shares.
     pub async fn accept_shared(
         &self,
         cache: &tokio::sync::Mutex<NonceCache>,
@@ -181,10 +211,13 @@ impl<S: FedStore> Replica<S> {
         let (nonce, timestamp) = opened.nonce();
         {
             let mut cache = cache.lock().await;
-            cache.insert(nonce, timestamp, now)?;
+            if cache.seen(&nonce) {
+                return Err(FedError::Replay);
+            }
             if !cache.admit_hello(opened.initiator(), now) {
                 return Err(FedError::Refused("too many handshakes from this server"));
             }
+            cache.insert(nonce, timestamp, now)?;
         }
         let accepted = handshake::respond_finish(&identity, opened, hello, now, self.padding)?;
         self.store.touch_peer(accepted.session.peer, now).await?;
@@ -345,6 +378,52 @@ mod tests {
         // An attacker plays the recorded frame again into the same session.
         let again = channel.transport.exchange(recorded).await;
         assert!(again.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_hello_over_the_limit_takes_no_place_among_the_nonces() {
+        let w = world().await;
+        let cache = tokio::sync::Mutex::new(NonceCache::new());
+        for _ in 0..NonceCache::HELLOS_PER_MINUTE {
+            assert!(cache.lock().await.admit_hello(w.b.server_id(), NOW));
+        }
+        let (_, hello) = Initiator::start(
+            &w.b.identity(),
+            &w.a.identity().descriptor,
+            &w.a.identity().public,
+            NOW,
+        )
+        .expect("start");
+        let refused = w.a.accept_shared(&cache, &hello, NOW).await;
+        assert!(matches!(refused, Err(FedError::Refused(_))));
+        // The next minute the same hello is still fresh, so it left nothing behind.
+        w.a.accept_shared(&cache, &hello, NOW + 60)
+            .await
+            .expect("taken");
+        let again = w.a.accept_shared(&cache, &hello, NOW + 61).await;
+        assert!(matches!(again, Err(FedError::Replay)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_waits_rather_than_pass_the_servers_frame_limit() {
+        let w = world().await;
+        let mut channel =
+            w.b.connect(
+                w.a.server_id(),
+                &w.a.identity().descriptor,
+                transport(&w.a),
+                NOW,
+            )
+            .await
+            .expect("connect")
+            .with_clock(now);
+        let started = Instant::now();
+        for _ in 0..PACE_FRAMES {
+            w.b.nudge(&mut channel, w.vault).await.expect("nudge");
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        w.b.nudge(&mut channel, w.vault).await.expect("nudge");
+        assert!(started.elapsed() >= Duration::from_secs(60));
     }
 
     #[tokio::test]

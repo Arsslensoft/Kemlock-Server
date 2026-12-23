@@ -10,7 +10,12 @@ import { SpaceListView } from './SpaceListView';
 export default function SpaceList() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const list = useQuery({ queryKey: spacesKey, queryFn: () => loadSpaceList(spaceDeps) });
+  // Read again while it is open: an invitation may be what the person waits for here
+  const list = useQuery({
+    queryKey: spacesKey,
+    queryFn: () => loadSpaceList(spaceDeps),
+    refetchInterval: 30_000,
+  });
   const create = useRun();
 
   return (

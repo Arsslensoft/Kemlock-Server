@@ -12,7 +12,7 @@
 import { z } from 'zod';
 import { ApiError } from '@/api/errors';
 import type { Api } from '@/api/client';
-import type { Proof } from '@/api/twoStep';
+import type { Proof, WebauthnProof } from '@/api/twoStep';
 import type { EmailChangeRequested, NewCredential, PasswordChanged, ProfileApi } from '@/api/profile';
 import type { CryptoPort } from '@/crypto-port';
 import {
@@ -182,6 +182,23 @@ export async function changePassword(deps: ProfileDeps, input: PasswordChangeInp
     if (error instanceof ApiError && error.status === 401) throw new WrongPasswordError();
     throw error;
   }
+}
+
+export type FirstPasswordDeps = Omit<ProfileDeps, 'api'> & {
+  api: ProfileDeps['api'] & Pick<ProfileApi, 'firstPasswordStart' | 'firstPassword'>;
+};
+
+/**
+ * Gives an account that has no password record its first one. There is no password to prove, so
+ * the proof is a passkey's or security key's answer. `secretKey` for an account that uses one.
+ */
+export async function setFirstPassword(
+  deps: FirstPasswordDeps,
+  input: { password: string; secretKey?: string; proof: WebauthnProof },
+): Promise<void> {
+  const registering = { ...deps, api: { ...deps.api, credentialsStart: deps.api.firstPasswordStart } };
+  const credential = await makeCredential(registering, input.password, undefined, input.secretKey);
+  await deps.api.firstPassword({ ...credential, proof: input.proof });
 }
 
 export interface EmailChangeInput {

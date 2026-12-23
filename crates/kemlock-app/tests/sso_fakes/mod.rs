@@ -26,6 +26,8 @@ struct ReposInner {
     settings: Option<SsoSettings>,
     identities: Vec<SsoIdentity>,
     domains: HashMap<String, VerifiedDomain>,
+    /// By claim token: when a re-check first missed the record.
+    proofs_missing: HashMap<String, time::OffsetDateTime>,
     sessions: Vec<SsoSession>,
 }
 
@@ -193,6 +195,37 @@ impl VerifiedDomainRepo for FakeSsoRepos {
         self.lock()
             .domains
             .insert(claim.domain.clone(), claim.clone());
+        Ok(())
+    }
+
+    async fn update_domain_claim(&self, claim: &VerifiedDomain) -> Result<bool, StoreError> {
+        let mut inner = self.lock();
+        match inner.domains.get_mut(&claim.domain) {
+            Some(stored) if stored.token == claim.token => {
+                stored.verified_at = claim.verified_at;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    async fn domain_proof_missing_since(
+        &self,
+        token: &str,
+    ) -> Result<Option<time::OffsetDateTime>, StoreError> {
+        Ok(self.lock().proofs_missing.get(token).copied())
+    }
+
+    async fn set_domain_proof_missing_since(
+        &self,
+        token: &str,
+        since: Option<time::OffsetDateTime>,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        match since {
+            Some(since) => inner.proofs_missing.insert(token.to_owned(), since),
+            None => inner.proofs_missing.remove(token),
+        };
         Ok(())
     }
 

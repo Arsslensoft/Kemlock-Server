@@ -89,44 +89,116 @@ impl Mapped {
 
 /// `parseSecureNoteMapping`: the `key:value` lines, keeping the values of `known` keys, putting the
 /// other keys into custom fields (or the note, as `kvp` does) and everything from a `Notes:` line
-/// on into the note.
+/// on into the note. A line with no `:` carries on the value above it: a private key is written
+/// over many lines.
 fn map_note(lines: &[&str], known: &[&str]) -> Mapped {
-    let mut out = Mapped::default();
-    let mut in_notes = false;
+    let mut pairs: Vec<(&str, String)> = Vec::new();
+    // What stands before any `key:value` line.
+    let mut lead: Vec<&str> = Vec::new();
+    let mut notes: Option<String> = None;
+    let mut blank = 0usize;
     for line in lines {
-        if in_notes {
-            let notes = out.notes.get_or_insert_with(String::new);
+        if let Some(notes) = notes.as_mut() {
             notes.push('\n');
             notes.push_str(line);
             continue;
         }
         if is_blank(line) {
+            blank += 1;
             continue;
         }
-        let (key, value) = match line.find(':') {
-            Some(at) => (&line[..at], &line[at + 1..]),
-            None => (*line, ""),
-        };
-        if is_blank(key) || is_blank(value) || key == "NoteType" {
-            continue;
-        }
-        if key == "Notes" {
-            if out.notes.as_deref().is_some_and(|n| !is_blank(n)) {
-                if let Some(notes) = out.notes.as_mut() {
-                    notes.push('\n');
-                    notes.push_str(value);
+        match line.split_once(':') {
+            Some(("NoteType", _)) => {}
+            Some(("Notes", value)) => notes = Some(value.to_string()),
+            Some((key, value)) if !is_blank(key) => pairs.push((key, value.to_string())),
+            _ => match pairs.last_mut() {
+                Some((_, value)) => {
+                    for _ in 0..=blank {
+                        value.push('\n');
+                    }
+                    value.push_str(line);
                 }
-            } else {
-                out.notes = Some(value.to_string());
-            }
-            in_notes = true;
-        } else if known.contains(&key) {
+                None => lead.push(line),
+            },
+        }
+        blank = 0;
+    }
+
+    let mut out = Mapped::default();
+    for (key, value) in pairs {
+        // A value that starts on the line below its key.
+        let value = value.trim_start_matches('\n');
+        if is_blank(value) {
+            continue;
+        }
+        if known.contains(&key) {
             out.values.insert(key.to_string(), value.to_string());
         } else {
             kvp(&mut out.fields, &mut out.notes, key, value, FieldKind::Text);
         }
     }
+    let rest = (!lead.is_empty()).then(|| lead.join("\n"));
+    let notes = notes.map(|text| text.trim_start_matches('\n').to_string());
+    for text in [rest, notes].into_iter().flatten().filter(|t| !is_blank(t)) {
+        match out.notes.as_mut().filter(|n| !is_blank(n)) {
+            Some(out) => {
+                out.push('\n');
+                out.push_str(&text);
+            }
+            None => out.notes = Some(text),
+        }
+    }
     out
+}
+
+/// The columns of a form-fill export that a card or an identity is made from.
+const FORM_COLUMNS: [&str; 18] = [
+    "profilename",
+    "profilelanguage",
+    "notes",
+    "title",
+    "firstname",
+    "middlename",
+    "lastname",
+    "address1",
+    "address2",
+    "address3",
+    "city",
+    "state",
+    "zip",
+    "country",
+    "phone",
+    "email",
+    "username",
+    "company",
+];
+
+/// Keeps what a form-fill row holds that nothing above takes: other columns, the card columns of a
+/// row that makes no card, and a card number or expiry that doesn't read as one.
+fn keep_unread(
+    record: &Record<'_>,
+    card: Option<&Card>,
+    identity: bool,
+    fields: &mut Vec<CustomField>,
+    notes: &mut Option<String>,
+) {
+    for (key, value) in record.pairs() {
+        let taken = match key {
+            "ssn" => identity,
+            "ccname" | "cccsc" => card.is_some(),
+            "ccnum" => card.is_some_and(|c| c.number.is_some()),
+            "ccexp" => card.is_some_and(|c| c.exp_month.is_some() && c.exp_year.is_some()),
+            _ => FORM_COLUMNS.contains(&key),
+        };
+        if !taken {
+            let kind = if matches!(key, "ssn" | "ccnum" | "cccsc") {
+                FieldKind::Hidden
+            } else {
+                FieldKind::Text
+            };
+            kvp(fields, notes, key, value, kind);
+        }
+    }
 }
 
 fn card_from_record(record: &Record<'_>) -> Card {
@@ -239,26 +311,41 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
             .iter()
             .any(|k| nonblank(record.get(k)).is_some());
             if is_identity {
-                if nonblank(record.get("ccnum")).is_some() {
-                    b.card(Card {
-                        name: name.clone(),
-                        meta: meta.clone(),
-                        ..card_from_record(&record)
-                    });
-                }
-                b.identity(Identity {
+                let has_card = nonblank(record.get("ccnum")).is_some();
+                let card = has_card.then(|| Card {
+                    name: name.clone(),
+                    meta: meta.clone(),
+                    ..card_from_record(&record)
+                });
+                let mut identity = Identity {
                     name,
                     notes,
                     meta,
                     ..identity_from_record(&record)
-                });
+                };
+                keep_unread(
+                    &record,
+                    card.as_ref(),
+                    true,
+                    &mut identity.fields,
+                    &mut identity.notes,
+                );
+                if let Some(card) = card {
+                    b.card(card);
+                }
+                b.identity(identity);
             } else {
-                b.card(Card {
+                let mut card = Card {
                     name,
                     notes,
                     meta,
                     ..card_from_record(&record)
-                });
+                };
+                let (mut fields, mut notes) = (Vec::new(), card.notes.take());
+                keep_unread(&record, Some(&card), false, &mut fields, &mut notes);
+                card.fields = fields;
+                card.notes = notes;
+                b.card(card);
             }
             continue;
         }
@@ -283,6 +370,20 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     }
     b.note_unread(table.unread);
     b.finish()
+}
+
+/// Keeps, as it was written, a value of a typed note that didn't read as the date it should be.
+fn keep_unparsed(fields: &mut Vec<CustomField>, m: &Mapped, key: &str, parsed: bool) {
+    if let Some(value) = m.get(key)
+        && !parsed
+        && value.trim() != ","
+    {
+        fields.push(CustomField {
+            name: key.to_string(),
+            value,
+            kind: FieldKind::Text,
+        });
+    }
 }
 
 fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
@@ -320,6 +421,8 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                 card.exp_month = month_from_name(month);
                 card.exp_year = parse_year(year);
             }
+            let read = card.exp_month.is_some() && card.exp_year.is_some();
+            keep_unparsed(&mut card.fields, &m, "Expiration Date", read);
             b.card(card);
         }
         Some("Address") => {
@@ -413,6 +516,30 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                     });
                 }
             }
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Date of Birth",
+                m.get("Date of Birth")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
+            );
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Issued Date",
+                m.get("Issued Date")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
+            );
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Expiration Date",
+                m.get("Expiration Date")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
+            );
             b.identity(Identity {
                 name,
                 given_name: given,
@@ -458,6 +585,22 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                     kind: FieldKind::Text,
                 });
             }
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Date of Birth",
+                m.get("Date of Birth")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
+            );
+            keep_unparsed(
+                &mut fields,
+                &m,
+                "Expiration Date",
+                m.get("Expiration Date")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
+            );
             b.identity(Identity {
                 name,
                 given_name: given,
@@ -649,6 +792,37 @@ mod tests {
     }
 
     #[test]
+    fn a_form_fill_keeps_what_neither_a_card_nor_an_identity_takes() {
+        let text = "profilename,profilelanguage,firstname,gender,ccname,ccexp\n\
+                    Me,en-US,Ada,f,Ada L,soon\n";
+        let batch = read(text).expect("batch");
+        assert!(batch.cards.is_empty());
+        let fields: Vec<(&str, &str)> = batch.identities[0]
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [("gender", "f"), ("ccname", "Ada L"), ("ccexp", "soon")]
+        );
+    }
+
+    #[test]
+    fn a_date_that_does_not_read_is_kept_as_written() {
+        let text = "url,extra,name,grouping\n\
+                    http://sn,\"NoteType:Passport\nNumber:P1\nExpiration Date:next spring\",P,\n";
+        let batch = read(text).expect("batch");
+        let fields = &batch.identities[0].fields;
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.name == "Expiration Date" && f.value == "next spring"),
+            "{fields:?}"
+        );
+    }
+
+    #[test]
     fn dates_and_months() {
         assert_eq!(month_from_name("June"), Some(6));
         assert_eq!(month_from_name("sept"), Some(9));
@@ -670,8 +844,10 @@ mod tests {
                 "NoteType:X",
                 "Known:1",
                 "Other:2",
+                "Key:-----BEGIN",
+                "abc",
                 "",
-                "bad",
+                "-----END",
                 "Empty:",
                 "Notes:first",
                 "Notes:later",
@@ -682,7 +858,13 @@ mod tests {
         assert_eq!(m.get("Known").as_deref(), Some("1"));
         assert_eq!(m.fields.len(), 1);
         assert_eq!(m.fields[0].name, "Other");
-        assert_eq!(m.notes.as_deref(), Some("first\nNotes:later\ntail"));
+        // Every line of a value written over several is kept.
+        let notes = m.notes.expect("notes");
+        assert!(
+            notes.starts_with("Key: -----BEGIN\nabc\n\n-----END\n"),
+            "{notes}"
+        );
+        assert!(notes.ends_with("first\nNotes:later\ntail"), "{notes}");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 // purpose: a rollback is a comparison with what was seen before. The in-memory fallback is cleared
 // on lock and sign-out (`onForget`).
 import { onForget } from '@/app/forget';
+import { withKeys } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 import type { LocalSeal } from '@/spaces/anchors';
 import type { DeletedRecord } from './compare';
@@ -14,6 +15,10 @@ export interface ManifestRecord {
   manifest: string;
   counter: number;
   deleted: DeletedRecord;
+  /** The manifest was signed by a member who may no longer write: it vouches for nothing by itself. */
+  byFormer?: boolean;
+  /** With `byFormer`: the last manifest accepted before it that was not so signed, base64url. */
+  trusted?: string;
 }
 
 export interface RecordStore {
@@ -24,6 +29,8 @@ export interface RecordStore {
    * write are atomic against concurrent tabs.
    */
   put(key: string, record: ManifestRecord): Promise<void>;
+  /** Forgets the record, so a lower counter is taken: only on the person's word (a restore). */
+  remove(key: string): Promise<void>;
 }
 
 export interface MemoryRecordStore extends RecordStore {
@@ -37,6 +44,9 @@ export function memoryRecordStore(): MemoryRecordStore {
     put: async (key, record) => {
       const held = records.get(key);
       if (!held || held.counter <= record.counter) records.set(key, record);
+    },
+    remove: async (key) => {
+      records.delete(key);
     },
     clear: () => records.clear(),
   };
@@ -66,7 +76,13 @@ function isManifestRecord(value: unknown): value is ManifestRecord {
 export function parseManifestRecord(text: string): ManifestRecord {
   const value: unknown = JSON.parse(text);
   if (!isManifestRecord(value)) throw new Error('the kept manifest record is damaged');
-  return { manifest: value.manifest, counter: value.counter, deleted: value.deleted };
+  return {
+    manifest: value.manifest,
+    counter: value.counter,
+    deleted: value.deleted,
+    ...(value.byFormer === true ? { byFormer: true } : {}),
+    ...(typeof value.trusted === 'string' ? { trusted: value.trusted } : {}),
+  };
 }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
@@ -115,54 +131,65 @@ export function indexedDbRecordStore(factory: IDBFactory, seal: LocalSeal): Reco
     throw new Error('the kept manifest record is damaged');
   }
 
-  return {
-    async get(key) {
-      const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
-      const record = await decodeRaw(key, raw);
-      if (record && typeof raw !== 'string') {
-        // Best-effort in-place migration from legacy plaintext to sealed storage.
-        void this.put(key, record).catch(() => undefined);
-      }
-      return record;
-    },
-    async put(key, record) {
-      const sealed = await seal.sealLocal(labelOf(key), JSON.stringify(record));
-      // Compare-and-swap loop: never hold an IndexedDB transaction open across worker crypto calls,
-      // while ensuring a concurrent higher-counter write from another tab is never overwritten.
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const rawBefore: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
-        let held: ManifestRecord | undefined;
-        try {
-          held = await decodeRaw(key, rawBefore);
-        } catch {
-          // A record sealed under old keys after rotation on another device is replaced by the new one.
-          held = undefined;
-        }
-        if (held && held.counter > record.counter) return;
+  async function getNow(key: string): Promise<ManifestRecord | undefined> {
+    const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+    const record = await decodeRaw(key, raw);
+    if (record && typeof raw !== 'string') {
+      // Best-effort in-place migration from legacy plaintext to sealed storage. Not waited for:
+      // it takes the lock this read holds.
+      void put(key, record).catch(() => undefined);
+    }
+    return record;
+  }
 
-        const db = await open(factory);
-        let written = false;
-        try {
-          await new Promise<void>((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const store = tx.objectStore(STORE);
-            const read = store.get(key);
-            read.onsuccess = () => {
-              if (read.result === rawBefore) {
-                store.put(sealed, key);
-                written = true;
-              }
-            };
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
-            tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
-          });
-        } finally {
-          db.close();
-        }
-        if (written) return;
+  async function putNow(key: string, record: ManifestRecord): Promise<void> {
+    const sealed = await seal.sealLocal(labelOf(key), JSON.stringify(record));
+    // Compare-and-swap loop: never hold an IndexedDB transaction open across worker crypto calls,
+    // while ensuring a concurrent higher-counter write from another tab is never overwritten.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const rawBefore: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+      let held: ManifestRecord | undefined;
+      try {
+        held = await decodeRaw(key, rawBefore);
+      } catch {
+        // A record sealed under old keys after rotation on another device is replaced by the new one.
+        held = undefined;
       }
+      if (held && held.counter > record.counter) return;
+
+      const db = await open(factory);
+      let written = false;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          const store = tx.objectStore(STORE);
+          const read = store.get(key);
+          read.onsuccess = () => {
+            if (read.result === rawBefore) {
+              store.put(sealed, key);
+              written = true;
+            }
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
+          tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
+        });
+      } finally {
+        db.close();
+      }
+      if (written) return;
+    }
+  }
+
+  const put = (key: string, record: ManifestRecord): Promise<void> =>
+    withKeys(accountOf(key), () => putNow(key, record));
+
+  return {
+    async remove(key) {
+      await withKeys(accountOf(key), () => withStore(factory, 'readwrite', (s) => s.delete(key)));
     },
+    get: (key) => withKeys(accountOf(key), () => getNow(key)),
+    put,
   };
 }
 
@@ -237,6 +264,11 @@ export function browserRecordStore(factory: IDBFactory | undefined, seal: LocalS
       } catch {
         // Storage that is blocked or full leaves only this page's memory.
       }
+    },
+    async remove(key) {
+      await memory.remove(key);
+      // A record left behind would refuse the server again: the caller is told.
+      await persistent.remove(key);
     },
   };
 }

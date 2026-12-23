@@ -12,40 +12,44 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
+use crate::error::{ImportError, Result};
 use crate::model::{Card, CustomField, FieldKind, Login, UriRule};
 
 // ---------------------------------------------------------------------------------------------
 // Text
 // ---------------------------------------------------------------------------------------------
 
-/// The text of a file: UTF-8 (lossy), or UTF-16 with a byte-order mark; a UTF-8 mark is dropped.
-pub fn decode_text(bytes: &[u8]) -> Cow<'_, str> {
-    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(rest);
-    }
+/// The text of a file: UTF-8, or UTF-16 with a byte-order mark; a UTF-8 mark is dropped. Any other
+/// bytes are [`ImportError::NotUtf8`]: replacing them would store passwords that are wrong, with
+/// nothing to show it.
+pub fn decode_text(bytes: &[u8]) -> Result<Cow<'_, str>> {
     let little = bytes.starts_with(&[0xFF, 0xFE]);
     let big = bytes.starts_with(&[0xFE, 0xFF]);
     if little || big {
-        let units = bytes
-            .get(2..)
-            .unwrap_or(&[])
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| {
-                let (a, b) = (pair[0], pair[1]);
-                if little {
-                    u16::from_le_bytes([a, b])
-                } else {
-                    u16::from_be_bytes([a, b])
-                }
-            });
-        let text: String = char::decode_utf16(units)
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
-        return Cow::Owned(text);
+        let (pairs, odd) = bytes.get(2..).unwrap_or(&[]).as_chunks::<2>();
+        let units = pairs.iter().map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            if little {
+                u16::from_le_bytes([a, b])
+            } else {
+                u16::from_be_bytes([a, b])
+            }
+        });
+        return match char::decode_utf16(units).collect::<std::result::Result<String, _>>() {
+            Ok(text) if odd.is_empty() => Ok(Cow::Owned(text)),
+            _ => Err(ImportError::NotUtf8),
+        };
     }
-    String::from_utf8_lossy(bytes)
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    std::str::from_utf8(bytes)
+        .map(Cow::Borrowed)
+        .map_err(|_| ImportError::NotUtf8)
+}
+
+/// [`decode_text`] for telling formats apart, where a wrong byte changes nothing: a file that is
+/// not UTF-8 is still recognised, and then refused by its reader.
+pub fn decode_text_lossy(bytes: &[u8]) -> Cow<'_, str> {
+    decode_text(bytes).unwrap_or_else(|_| String::from_utf8_lossy(bytes))
 }
 
 /// `Utils.isNullOrWhitespace`.
@@ -500,20 +504,25 @@ mod tests {
 
     #[test]
     fn decodes_utf8_with_and_without_a_mark_and_utf16() {
-        assert_eq!(decode_text(b"\xEF\xBB\xBFabc"), "abc");
-        assert_eq!(decode_text("héllo".as_bytes()), "héllo");
+        assert_eq!(decode_text(b"\xEF\xBB\xBFabc").expect("utf-8"), "abc");
+        assert_eq!(decode_text("héllo".as_bytes()).expect("utf-8"), "héllo");
         let le: Vec<u8> = [0xFF, 0xFE]
             .into_iter()
             .chain("hi é".encode_utf16().flat_map(u16::to_le_bytes))
             .collect();
-        assert_eq!(decode_text(&le), "hi é");
+        assert_eq!(decode_text(&le).expect("utf-16"), "hi é");
         let be: Vec<u8> = [0xFE, 0xFF]
             .into_iter()
             .chain("hi".encode_utf16().flat_map(u16::to_be_bytes))
             .collect();
-        assert_eq!(decode_text(&be), "hi");
-        // Invalid bytes don't fail the read.
-        assert!(decode_text(&[b'a', 0xFF, b'b']).contains('a'));
+        assert_eq!(decode_text(&be).expect("utf-16"), "hi");
+        // Bytes that aren't the text's are refused, never replaced.
+        assert_eq!(decode_text(b"M\xFCller"), Err(ImportError::NotUtf8));
+        assert_eq!(
+            decode_text(&[0xFF, 0xFE, 0x00, 0xD8]),
+            Err(ImportError::NotUtf8)
+        );
+        assert!(decode_text_lossy(b"name,M\xFCller").starts_with("name,M"));
     }
 
     #[test]

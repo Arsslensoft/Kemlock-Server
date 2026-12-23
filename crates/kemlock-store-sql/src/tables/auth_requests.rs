@@ -27,6 +27,8 @@ pub struct Model {
     pub sealed_key: Option<Vec<u8>>,
     pub answered_at: Option<TimeDateTimeWithTimeZone>,
     pub approver_auth_time: Option<TimeDateTimeWithTimeZone>,
+    pub approver_device: Option<Uuid>,
+    pub approver_stamp: Option<Uuid>,
     pub created_at: TimeDateTimeWithTimeZone,
     pub expires_at: TimeDateTimeWithTimeZone,
 }
@@ -95,6 +97,8 @@ impl Model {
             sealed_key: self.sealed_key,
             answered_at: self.answered_at,
             approver_auth_time: self.approver_auth_time,
+            approver_device: self.approver_device.map(DeviceId),
+            approver_stamp: self.approver_stamp,
             created_at: self.created_at,
             expires_at: self.expires_at,
         })
@@ -116,6 +120,8 @@ pub(crate) fn active(request: &AuthRequest) -> ActiveModel {
         sealed_key: Set(request.sealed_key.clone()),
         answered_at: Set(request.answered_at.map(utc)),
         approver_auth_time: Set(request.approver_auth_time.map(utc)),
+        approver_device: Set(request.approver_device.map(|device| device.0)),
+        approver_stamp: Set(request.approver_stamp),
         created_at: Set(utc(request.created_at)),
         expires_at: Set(utc(request.expires_at)),
     }
@@ -176,6 +182,8 @@ mod tests {
             sealed_key: Some(vec![1, 2, 3]),
             answered_at: Some(datetime!(2026-01-02 03:05:05 UTC)),
             approver_auth_time: Some(datetime!(2026-01-02 02:50:00 UTC)),
+            approver_device: Some(Uuid::new_v4()),
+            approver_stamp: Some(Uuid::new_v4()),
             created_at: datetime!(2026-01-02 03:04:05 UTC),
             expires_at: datetime!(2026-01-02 03:19:05 UTC),
         };

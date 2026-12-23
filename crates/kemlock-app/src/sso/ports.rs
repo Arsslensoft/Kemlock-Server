@@ -3,13 +3,13 @@
 //! space ports. Methods have distinct names (`find_identity`, `sso_settings`, ...) so a store that
 //! implements every port needs no disambiguation.
 
-use crate::ports::StoreError;
+use crate::ports::{StoreError, UserRepo};
 use crate::sso::error::SsoError;
 use crate::sso::model::{
     AuthorizationRequest, ClientConfig, CodeExchange, GroupAssignment, IdentityClaims,
     LogoutClaims, SpaceRole, SsoIdentity, SsoSession, SsoSettings, VerifiedDomain,
 };
-use kemlock_domain::{SpaceId, UserId};
+use kemlock_domain::{SpaceId, User, UserId};
 use std::future::Future;
 use time::OffsetDateTime;
 
@@ -36,6 +36,21 @@ pub trait SsoIdentityRepo: Send + Sync {
         &self,
         identity: &SsoIdentity,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Stores a new account and the identity that signs in to it, both or neither: an account
+    /// without its identity could never be signed in to. `users` is the account store. The
+    /// default writes the two one after the other; a store that holds both overrides it with one
+    /// transaction. `Duplicate` when the email or the subject is taken.
+    fn insert_account_with_identity<U: UserRepo>(
+        &self,
+        users: &U,
+        user: &User,
+        identity: &SsoIdentity,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            users.insert(user).await?;
+            self.insert_identity(identity).await
+        }
+    }
     fn identities_of(
         &self,
         user: UserId,
@@ -77,6 +92,23 @@ pub trait VerifiedDomainRepo: Send + Sync {
     fn put_domain_claim(
         &self,
         claim: &VerifiedDomain,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Writes `claim.verified_at` to the claim of the same domain and token, and never inserts:
+    /// `false` when that claim is gone, or was made again with another token.
+    fn update_domain_claim(
+        &self,
+        claim: &VerifiedDomain,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    /// When a re-check first missed the record of the proven claim with this `token`.
+    fn domain_proof_missing_since(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Option<OffsetDateTime>, StoreError>> + Send;
+    /// Remembers that time, or forgets it with `None`.
+    fn set_domain_proof_missing_since(
+        &self,
+        token: &str,
+        since: Option<OffsetDateTime>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
     fn remove_domain_claim(
         &self,

@@ -1,16 +1,18 @@
 // What the vault takes in of what the server serves, by write signature (docs/crypto.md, "Signed
-// item writes"): a signature that fails is never taken in; an unsigned newer revision of an item of
-// an owner whose writes are signed is not either; before that, unsigned items are taken as ever.
+// item writes"): a signature that fails is never taken in; an unsigned revision of an item of an
+// owner whose writes are signed is taken in only when the signed manifest lists exactly it, and is
+// held until then; before that, unsigned items are taken as ever.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SyncResult } from '@/api/client';
+import { ApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { signedItem } from '@/api/signedWrites';
 import { createWriteChecker } from '@/manifest/writes';
 import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
-import { ciphertextHash } from '@/manifest/format';
+import { TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { type SignedFloor, memoryFloorStore, parseFloor } from '@/spaces/anchors';
-import { type VaultDeps, VaultStore, syncVault } from './vault';
+import { type VaultDeps, VaultStore, forgetFloor, pinFloor, syncVault } from './vault';
 
 const ACCOUNT = '99999999-9999-4999-8999-999999999999';
 const OWN = `user:${ACCOUNT}`;
@@ -147,14 +149,14 @@ describe('syncing with write signatures', () => {
     expect(samePage.store.items.has(B)).toBe(false);
     expect(samePage.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
 
-    // Separate pages: unsigned arrives on page 1, signed arrives on page 2 -> page 1 item evicted.
+    // Separate pages: what was taken in before the owner was seen signing is never taken away.
     const crossPage = setup();
     await crossPage.sync(await sealed(B, 1));
     expect(crossPage.store.items.has(B)).toBe(true);
     await crossPage.sync(await signedItem(crypto, await sealed(A, 1)));
     expect(crossPage.store.items.get(A)?.revision).toBe(1);
-    expect(crossPage.store.items.has(B)).toBe(false);
-    expect(crossPage.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 1 }), 'unsigned');
+    expect(crossPage.store.items.has(B)).toBe(true);
+    expect(crossPage.rejected).not.toHaveBeenCalled();
   });
 
   it('never takes in a signature that fails', async () => {
@@ -175,7 +177,12 @@ describe('syncing with write signatures', () => {
 
     await sync(await signedItem(crypto, tombstone(B, 2)));
     expect(store.items.has(B)).toBe(false);
-    expect(served).toHaveBeenLastCalledWith(expect.objectContaining({ id: B, deleted: true }), false, 'signed');
+    expect(served).toHaveBeenCalledWith(expect.objectContaining({ id: B, deleted: true }), false, 'signed');
+    // The same sync judges A's held deletion again, so the keeper hears of it after B's: still as
+    // one with no signature, and A stays.
+    expect(served).not.toHaveBeenCalledWith(expect.objectContaining({ id: A, deleted: true }), false, 'signed');
+    expect(served).toHaveBeenLastCalledWith(expect.objectContaining({ id: A, revision: 2 }), false, 'unsigned');
+    expect(store.items.has(A)).toBe(true);
   });
 
   it('remembers across a reload which items it saw signed, and refuses an unsigned newer revision of one', async () => {
@@ -200,6 +207,22 @@ describe('syncing with write signatures', () => {
     expect(second.store.items.get(A)?.revision).toBe(3);
     await second.sync(await sealed(A, 5));
     expect(second.store.items.get(A)?.revision).toBe(3);
+  });
+
+  it('saves nothing over a floor it could not read, and keeps both once it can', async () => {
+    const floors = memoryFloorStore();
+    await setup(floors).sync(await signedItem(crypto, await sealed(A, 3)));
+
+    const second = setup(floors);
+    const load = vi.spyOn(floors, 'load').mockRejectedValue(new Error('storage'));
+    const save = vi.spyOn(floors, 'save');
+    await second.sync(await signedItem(crypto, await sealed(B, 1)));
+    expect(second.store.items.has(B)).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+
+    load.mockRestore();
+    await second.sync(await signedItem(crypto, await sealed(A, 3)));
+    expect(Object.keys(await floors.load(ACCOUNT, OWN)).sort()).toEqual([A, B].sort());
   });
 
   it('takes a signed sibling at the same revision and moves the floor’s pin to it', async () => {
@@ -228,6 +251,51 @@ describe('syncing with write signatures', () => {
     expect(await floors.load(ACCOUNT, OWN)).toEqual({ [A]: { revision: 6, hash: hash6, deleted: false } });
     await run.sync(await signedItem(crypto, await sealed(A, 4)));
     expect(await floors.load(ACCOUNT, OWN)).toEqual({ [A]: { revision: 6, hash: hash6, deleted: false } });
+  });
+
+  it('refuses a signed revision behind the floor, and a deleted item come back, after a reload', async () => {
+    const floors = memoryFloorStore();
+    const first = setup(floors);
+    const rev3 = await signedItem(crypto, await sealed(A, 3));
+    await first.sync(rev3, await signedItem(crypto, tombstone(B, 3)));
+
+    const second = setup(floors);
+    await second.sync(await signedItem(crypto, await sealed(A, 2)), await signedItem(crypto, await sealed(B, 2)));
+    expect(second.store.items.size).toBe(0);
+    expect(second.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A, revision: 2 }), 'older');
+    expect(second.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 2 }), 'older');
+
+    // Unless the accepted list names exactly that revision: an id made again long after.
+    const third = setup(floors);
+    const again = await signedItem(crypto, await sealed(B, 1));
+    const hash = await ciphertextHash(decodeB64(again.ciphertext ?? ''));
+    third.deps.acceptedManifest = async (owner) => ({
+      owner,
+      counter: 1,
+      entries: [{ id: B, revision: 1, hash, deleted: false }],
+    });
+    await third.sync(again);
+    expect(third.store.items.get(B)?.revision).toBe(1);
+    expect((await floors.load(ACCOUNT, OWN))[B]).toEqual({ revision: 1, hash, deleted: false });
+  });
+
+  it('takes what a restored server serves as the base, however far behind the floor', async () => {
+    const floors = memoryFloorStore();
+    await setup(floors).sync(await signedItem(crypto, await sealed(A, 5)));
+    const restored = setup(floors);
+    restored.store.restoring.add(OWN);
+    await restored.sync(await signedItem(crypto, await sealed(A, 2)));
+    expect(restored.store.items.get(A)?.revision).toBe(2);
+    expect((await floors.load(ACCOUNT, OWN))[A]?.revision).toBe(2);
+  });
+
+  it('never lets an item of another owner take the place of one held, or delete it', async () => {
+    const { store, sync } = setup();
+    await sync(await sealed(A, 1));
+    const other = 'space:44444444-4444-4444-8444-444444444444';
+    await sync({ ...tombstone(A, 9), owner: other });
+    await sync({ ...(await sealed(A, 9)), owner: other });
+    expect(store.items.get(A)).toMatchObject({ owner: OWN, revision: 1 });
   });
 
   it('keeps the floors of each page, though a later page never arrives', async () => {
@@ -283,6 +351,167 @@ describe('syncing with write signatures', () => {
     await syncVault(deps, store);
     expect(store.items.get(A)?.revision).toBe(1);
     expect(served).toHaveBeenCalledWith(expect.anything(), true, undefined);
+  });
+});
+
+describe('a floor changed while the kept one could not be read', () => {
+  async function unread() {
+    const kept = memoryFloorStore();
+    await kept.save(ACCOUNT, OWN, { [A]: { revision: 7 }, [B]: { revision: 3 } });
+    let broken = true;
+    const run = setup({
+      load: async (account, owner) => {
+        if (broken) throw new Error('indexeddb');
+        return kept.load(account, owner);
+      },
+      save: kept.save,
+    });
+    return { ...run, kept, mend: () => void (broken = false) };
+  }
+
+  it('is not put back by the next good read where it was pinned', async () => {
+    const run = await unread();
+    const written = await signedItem(crypto, await sealed(A, 1));
+    await pinFloor(run.deps, run.store, written);
+    run.mend();
+    await run.sync(written);
+    expect(run.store.items.get(A)?.revision).toBe(1);
+    expect(run.store.held.has(A)).toBe(false);
+    const saved = await run.kept.load(ACCOUNT, OWN);
+    expect(saved[A]?.revision).toBe(1);
+    // What nothing here touched is as it was.
+    expect(saved[B]?.revision).toBe(3);
+  });
+
+  it('nor where it was dropped', async () => {
+    const run = await unread();
+    await forgetFloor(run.deps, run.store, OWN, A);
+    run.mend();
+    await run.sync(await signedItem(crypto, await sealed(A, 1)));
+    expect(run.store.items.get(A)?.revision).toBe(1);
+  });
+
+  it('nor over what a restored server served', async () => {
+    const run = await unread();
+    run.store.restoring.add(OWN);
+    await run.sync(await signedItem(crypto, await sealed(A, 2)));
+    run.store.restoring.clear();
+    run.mend();
+    await run.sync(await signedItem(crypto, await sealed(B, 3)));
+    expect((await run.kept.load(ACCOUNT, OWN))[A]?.revision).toBe(2);
+  });
+});
+
+describe('an unsigned revision the signed manifest is asked about', () => {
+  async function entryOf(dto: ItemDto) {
+    return {
+      id: dto.id,
+      revision: dto.revision,
+      hash: dto.deleted ? TOMBSTONE_HASH : await ciphertextHash(decodeB64(dto.ciphertext ?? '')),
+      deleted: dto.deleted ?? false,
+    };
+  }
+
+  /** A vault that has seen its account sign, with a manifest the test sets. */
+  async function signing(options: { signedOnly?: boolean; floors?: ReturnType<typeof memoryFloorStore> } = {}) {
+    const run = setup(options.floors);
+    const listed: ItemDto[] = [];
+    const taken = vi.fn();
+    run.deps.acceptedManifest = async (owner) => ({
+      owner,
+      counter: 1,
+      entries: await Promise.all(listed.map(entryOf)),
+    });
+    run.deps.taken = taken;
+    if (options.signedOnly) run.deps.signedOnly = async () => true;
+    await run.sync(await signedItem(crypto, await sealed(B, 1)));
+    return { ...run, listed, taken };
+  }
+
+  it('is taken in when the manifest lists exactly it: an app write, an edit and a deletion', async () => {
+    const { store, sync, listed, rejected } = await signing();
+    const added = await sealed(A, 1);
+    listed.push(added);
+    await sync(added);
+    expect(store.items.get(A)?.revision).toBe(1);
+
+    const edited = await sealed(A, 2);
+    listed.splice(0, 1, edited);
+    await sync(edited);
+    expect(store.items.get(A)?.revision).toBe(2);
+
+    listed.splice(0, 1, tombstone(A, 3));
+    await sync(tombstone(A, 3));
+    expect(store.items.has(A)).toBe(false);
+    expect(rejected).not.toHaveBeenCalled();
+  });
+
+  it('is held until a newer manifest lists it, the revision held staying meanwhile', async () => {
+    const { store, sync, listed, rejected, taken } = await signing();
+    const first = await sealed(A, 1);
+    listed.push(first);
+    await sync(first);
+
+    const edited = await sealed(A, 2);
+    await sync(edited);
+    expect(store.items.get(A)?.revision).toBe(1);
+    expect(store.held.get(A)?.dto.revision).toBe(2);
+    expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A, revision: 2 }), 'unsigned');
+
+    // The app signs its manifest after the items: the next sync serves nothing new and takes it in.
+    listed.splice(0, 1, edited);
+    await sync();
+    expect(store.items.get(A)?.revision).toBe(2);
+    expect(store.held.size).toBe(0);
+    expect(taken).toHaveBeenLastCalledWith(expect.objectContaining({ id: A, revision: 2 }));
+  });
+
+  it('is held when the manifest lists another ciphertext at its revision', async () => {
+    const { store, sync, listed } = await signing();
+    listed.push(await sealed(A, 1, 'listed'));
+    await sync(await sealed(A, 1, 'swapped'));
+    expect(store.items.has(A)).toBe(false);
+    expect(store.held.has(A)).toBe(true);
+  });
+
+  it('is held for a deletion the manifest does not list, and the item stays', async () => {
+    const { store, sync, listed } = await signing();
+    const first = await sealed(A, 1);
+    listed.push(first);
+    await sync(first);
+    await sync(tombstone(A, 2));
+    expect(store.items.get(A)?.revision).toBe(1);
+    expect(store.held.get(A)?.dto.deleted).toBe(true);
+  });
+
+  it('is refused below the floor, though the manifest lists it', async () => {
+    const floors = memoryFloorStore();
+    const first = setup(floors);
+    await first.sync(await signedItem(crypto, await sealed(A, 3)));
+
+    const { store, sync, listed } = await signing({ floors });
+    const old = await sealed(A, 2);
+    listed.push(old);
+    await sync(old);
+    expect(store.items.has(A)).toBe(false);
+    expect(store.held.has(A)).toBe(false);
+  });
+
+  it('is refused, listed or not, when the owner takes signed writes only', async () => {
+    const { store, sync, listed, rejected } = await signing({ signedOnly: true });
+    const written = await sealed(A, 1);
+    listed.push(written);
+    await sync(written);
+    expect(store.items.has(A)).toBe(false);
+    expect(store.held.has(A)).toBe(false);
+    expect(rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'unsigned');
+  });
+
+  it('says nothing of a deletion of an item that was never held or listed as live', async () => {
+    const { store, sync, rejected } = await signing();
+    await sync(tombstone(A, 4));
+    expect(rejected).not.toHaveBeenCalled();
+    expect(store.held.size).toBe(0);
   });
 });
 
@@ -468,6 +697,53 @@ describe('a revision signed by a member the space has taken out', () => {
   });
 });
 
+describe('a space item moved between collections', () => {
+  const SPACE_OWNER = 'space:33333333-3333-4333-8333-333333333333';
+  const OLD = '44444444-4444-4444-8444-444444444444';
+  const NEW = '55555555-5555-4555-8555-555555555555';
+
+  const inCollection = async (collectionId: string, revision: number): Promise<ItemDto> => ({
+    ...(await sealed(A, revision)),
+    owner: SPACE_OWNER,
+    collectionId,
+  });
+
+  it('is judged with the collection of the copy accepted before, after a reload too', async () => {
+    const floors = memoryFloorStore();
+    const verdict = vi.fn(async (_dto: ItemDto, _from?: string) => 'signed' as const);
+    const run = () => {
+      const pages: ItemDto[][] = [];
+      const store = new VaultStore();
+      const deps: VaultDeps = {
+        api: {
+          putItem: vi.fn(),
+          putBatch: vi.fn(),
+          async sync(): Promise<SyncResult> {
+            return { notModified: false, page: { items: pages.shift() ?? [], cursor: 'c', more: false } };
+          },
+        },
+        crypto,
+        writes: { beginSync: () => undefined, verdict },
+        floors: {
+          load: (owner: string) => floors.load(ACCOUNT, owner),
+          save: (owner: string, floor: SignedFloor) => floors.save(ACCOUNT, owner, floor),
+        },
+      };
+      return async (dto: ItemDto) => {
+        pages.push([dto]);
+        await syncVault(deps, store);
+      };
+    };
+
+    await run()(await inCollection(OLD, 1));
+    expect(verdict.mock.lastCall?.[1]).toBeUndefined();
+    expect((await floors.load(ACCOUNT, SPACE_OWNER))[A]?.collection).toBe(OLD);
+    // A new session holds nothing but the floor.
+    await run()(await inCollection(NEW, 2));
+    expect(verdict.mock.lastCall?.[1]).toBe(OLD);
+  });
+});
+
 describe('an item under a marked collection key', () => {
   const SPACE_ID = '33333333-3333-4333-8333-333333333333';
   const SPACE_OWNER = `space:${SPACE_ID}`;
@@ -554,11 +830,115 @@ describe('an item under a marked collection key', () => {
     const first = markedSync(floors);
     await first.sync(original);
     expect(first.store.items.get(A)?.opened).toBe(true);
-    expect(await floors.load(ACCOUNT, SPACE_OWNER)).toEqual({ [A]: { revision: 3, hash, deleted: false } });
+    expect(await floors.load(ACCOUNT, SPACE_OWNER)).toEqual({ [A]: { revision: 3, hash, deleted: false, collection: COLLECTION } });
 
     const second = markedSync(floors);
     await second.sync(await sealedSpace(A, 3, 'tampered'));
     expect(second.store.items.get(A)?.opened).toBe(false);
     expect(second.store.items.get(A)?.data).toBeNull();
+  });
+});
+
+describe('what a space serves a browser that never saw it', () => {
+  const SPACE_ID = '33333333-3333-4333-8333-333333333333';
+  const SPACE_OWNER = `space:${SPACE_ID}`;
+  const COLLECTION = '44444444-4444-4444-8444-444444444444';
+
+  async function inSpace(id: string, revision: number, name = `${id}-${revision}`): Promise<ItemDto> {
+    const s = await crypto.sealSpaceItem!({
+      spaceId: SPACE_ID,
+      collectionId: COLLECTION,
+      id,
+      kind: 'login',
+      revision,
+      json: JSON.stringify({ id, name }),
+    });
+    return {
+      id,
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      kind: 'login',
+      format: 'kem1',
+      revision,
+      keyVersion: s.keyVersion,
+      ciphertext: encodeB64(s.ciphertext),
+      itemKey: encodeB64(s.itemKey),
+      deleted: false,
+    };
+  }
+  const hashOf = (dto: ItemDto) => ciphertextHash(decodeB64(dto.ciphertext ?? ''));
+
+  function space(verdict: 'signed' | 'unsigned') {
+    const floors = memoryFloorStore();
+    const run = setup(floors);
+    run.deps.writes = { beginSync: () => undefined, verdict: async () => verdict };
+    const listed: Array<{ id: string; revision: number; hash: string; deleted: boolean }> = [];
+    run.deps.acceptedManifest = async (owner) => ({ owner, counter: 1, entries: listed });
+    return { ...run, floors, listed };
+  }
+
+  it('takes an unsigned item only as the list names it exactly, a blank entry included', async () => {
+    const run = space('unsigned');
+    const one = await inSpace(A, 2);
+    await run.sync(one);
+    expect(run.store.items.has(A)).toBe(false);
+    expect(run.store.held.get(A)?.verdict).toBe('unsigned');
+    run.listed.push({ id: A, revision: 2, hash: TOMBSTONE_HASH, deleted: false });
+    await run.sync(one);
+    expect(run.store.items.has(A)).toBe(false);
+    run.listed[0] = { id: A, revision: 2, hash: await hashOf(one), deleted: false };
+    await run.sync(one);
+    expect(run.store.items.has(A)).toBe(true);
+    // Where it sits is remembered, and says nothing of who signed it.
+    expect((await run.floors.load(ACCOUNT, SPACE_OWNER))[A]).toEqual({
+      revision: 2,
+      collection: COLLECTION,
+      placeOnly: true,
+    });
+  });
+
+  it('holds a second signed copy at the listed revision', async () => {
+    const run = space('signed');
+    const listed = await inSpace(A, 2, 'listed');
+    run.listed.push({ id: A, revision: 2, hash: await hashOf(listed), deleted: false });
+    await run.sync(await inSpace(A, 2, 'other'));
+    expect(run.store.items.has(A)).toBe(false);
+    expect(run.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A }), 'sibling');
+    await run.sync(listed);
+    expect(run.store.items.get(A)?.data?.name).toBe('listed');
+  });
+
+  it('takes nothing while a removed member is back, and all of it afterwards', async () => {
+    const run = space('signed');
+    let back = true;
+    run.deps.spaceHeld = async () => back;
+    await run.sync(await inSpace(A, 1), await sealed(B, 1));
+    expect([...run.store.items.keys()]).toEqual([B]);
+    expect(run.store.waiting.size).toBe(1);
+    expect((await run.floors.load(ACCOUNT, SPACE_OWNER))[A]).toBeUndefined();
+    back = false;
+    await run.sync();
+    expect(run.store.items.has(A)).toBe(true);
+    expect(run.store.waiting.size).toBe(0);
+  });
+});
+
+describe('a server that asks for everything again', () => {
+  it('has what the page held put by before the page lets go of it', async () => {
+    const { store, sync, deps } = setup();
+    await sync(await sealed(A, 2));
+    const seen: Array<[string[], number]> = [];
+    deps.putBy = async (items) => void seen.push([items.map((item) => item.id), store.items.size]);
+    const original = deps.api.sync;
+    let asked = false;
+    deps.api.sync = async (since, limit) => {
+      if (!asked) {
+        asked = true;
+        throw new ApiError(410, { type: 'urn:kemlock:problem:full-sync-required', title: 'gone', status: 410 });
+      }
+      return original(since, limit);
+    };
+    await syncVault(deps, store);
+    expect(seen).toEqual([[[A], 1]]);
   });
 });

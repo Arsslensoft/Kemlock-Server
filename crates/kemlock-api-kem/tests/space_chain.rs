@@ -23,7 +23,7 @@ use kemlock_api_kem::{
 use kemlock_app::notices::{BoxFuture, InvitationNotice, Notice, Outbox};
 use kemlock_app::ports::Clock as _;
 use kemlock_app::ports::ItemStore;
-use kemlock_app::spaces::{SpaceRecoveryRepo, SpaceRepo};
+use kemlock_app::spaces::{SpaceChanges, SpaceRecoveryRepo, SpaceRepo};
 use kemlock_crypto::space_chain::{
     Body, CollectionPerm, Grantee, KeyRef, Policies, Role, b64 as chain_b64, link,
 };
@@ -505,6 +505,70 @@ async fn refusals_name_their_reason_and_seq() {
     let create = again.create(&sam.person, [9; 16]);
     let reply = sam.post(&uri(space), request(&[&create])).await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_erased_member_gets_no_row_back_and_the_members_still_list() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org", 1).await;
+    let ana = rig.person("ana@example.org", 2).await;
+    let zed = rig.person("zed@example.org", 3).await;
+    let (space, _, mut chain, _) = make(&rig, &sam).await;
+    let invite = chain.invite(&sam.person, ana.person.id, Role::Member);
+    let confirm = chain.confirm(&sam.person, &ana.person);
+    let seal = chain.seal_space_key(&sam.person, &ana.person);
+    let reply = sam.post(&uri(space), request(&[&invite])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    ana.accept(space).await;
+    let reply = sam.post(&uri(space), request(&[&confirm, &seal])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+
+    // Ana's account is erased: her row goes, and the chain still lists her.
+    rig.spaces
+        .apply(SpaceChanges {
+            members_removed: vec![ana.id],
+            ..SpaceChanges::new(SpaceId(space))
+        })
+        .await
+        .expect("her row goes");
+    rig.app.store.remove_user(ana.id);
+
+    let invite = chain.invite(&sam.person, zed.person.id, Role::Member);
+    let reply = sam.post(&uri(space), request(&[&invite])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    assert!(rig.spaces.state(SpaceId(space)).member(ana.id).is_none());
+    let members = sam.get(&format!("/kem/v1/spaces/{space}/members")).await;
+    assert_eq!(members.status, StatusCode::OK, "{:?}", members.json());
+    assert_eq!(members.json().as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn a_chain_is_read_in_pages_that_say_whether_more_follow() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org", 1).await;
+    let ana = rig.person("ana@example.org", 2).await;
+    let (space, _, mut chain, _) = make(&rig, &sam).await;
+    let invite = chain.invite(&sam.person, ana.person.id, Role::Member);
+    let reply = sam.post(&uri(space), request(&[&invite])).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+
+    let whole = sam.get(&uri(space)).await.json();
+    let first = sam.get(&format!("{}?limit=1", uri(space))).await.json();
+    assert_eq!(first["more"], true);
+    assert_eq!(first["records"], json!([whole[0]]));
+    let second = sam
+        .get(&format!("{}?from=1&limit=500", uri(space)))
+        .await
+        .json();
+    assert_eq!(second["more"], false);
+    assert_eq!(second["records"], json!([whole[1]]));
+    let past = sam
+        .get(&format!("{}?from=2&limit=500", uri(space)))
+        .await
+        .json();
+    assert_eq!(past, json!({"records": [], "more": false}));
+    let none = sam.get(&format!("{}?limit=0", uri(space))).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

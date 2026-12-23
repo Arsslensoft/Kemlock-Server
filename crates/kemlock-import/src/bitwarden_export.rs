@@ -30,14 +30,13 @@
 //! The plain export inside is Bitwarden's individual-vault JSON (`encrypted: false`, `folders`,
 //! `items`), its keys in the order Bitwarden's exporters print them. A Kemlock export is the same
 //! file with one more top-level member, `kemlock`, that holds every item of every kind exactly as
-//! Kemlock stores it; Bitwarden ignores it, Kemlock's own reader uses the Bitwarden part, and the
-//! `kemlock` member is there for a reader that wants every field.
+//! Kemlock stores it; Bitwarden ignores it, and Kemlock's own reader restores from it.
 //!
 //! The crate is pure Rust with no source of randomness: the caller hands over an [`Entropy`].
 //!
 //! [`bitwarden`]: crate::bitwarden
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,8 +44,9 @@ use sha2::{Digest as _, Sha256};
 
 use crate::bwcrypto::{Kdf, derive_export_key, encrypt_enc_string};
 use crate::error::{ImportError, Result};
+use crate::kdbx::percent_encode;
 use crate::passkey::{decode_base64_any, encode_base64, encode_base64url};
-use crate::util::{is_blank, jarr, jbool, jint, jstr, scalar_text};
+use crate::util::{civil_from_days, is_blank, jarr, jbool, jint, jstr, scalar_text};
 
 /// The KDF a new export records unless the caller asks for another: Argon2id, 3 passes, 64 MiB,
 /// 4 lanes, which is what a Kemlock account's master key uses and what Bitwarden's Argon2id
@@ -413,33 +413,21 @@ pub fn plain_json(kind: ExportKind, items: &[ExportItem]) -> Result<String> {
     let mut folders = Folders::default();
     let mut out: Vec<ItemOut> = Vec::with_capacity(items.len());
 
-    // A code linked to a login in this export, one that has no one-time password of its own,
-    // becomes that login's one-time-password field (the first such code only); every other code is
-    // a login of its own, as Bitwarden has no item that is only a code.
-    let logins_without_totp: BTreeSet<&str> = items
-        .iter()
-        .filter(|i| i.kind == "login" && text(&i.data, "totp").is_none())
-        .map(|i| i.id.as_str())
-        .collect();
-    let mut linked: BTreeMap<String, String> = BTreeMap::new();
-    let mut folded: BTreeSet<&str> = BTreeSet::new();
+    // Bitwarden has no item that is only a code or only a passkey: those linked to a login in
+    // this export are written inside it.
+    let folded = Folded::of(items);
     for item in items {
-        if item.kind == "otp"
-            && let Some(login) = text(&item.data, "linkedLoginId")
-            && logins_without_totp.contains(login.as_str())
-            && !linked.contains_key(&login)
-            && let Some(secret) = text(&item.data, "secret")
-        {
-            linked.insert(login, secret);
-            folded.insert(item.id.as_str());
-        }
-    }
-
-    for item in items {
-        if folded.contains(item.id.as_str()) {
+        if folded.inside.contains(item.id.as_str()) {
             continue;
         }
-        out.push(item_out(item, &mut folders, linked.get(&item.id)));
+        let code = folded.codes.get(item.id.as_str()).copied();
+        let passkeys = folded.passkeys.get(item.id.as_str());
+        out.push(item_out(
+            item,
+            &mut folders,
+            code,
+            passkeys.map_or(&[][..], Vec::as_slice),
+        ));
     }
 
     let kemlock = (kind == ExportKind::Kemlock).then(|| KemlockOut {
@@ -491,6 +479,121 @@ impl Folders {
                 Some(FolderOut { id, name: path })
             })
             .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What goes inside a login
+// ---------------------------------------------------------------------------------------------
+
+/// The codes and passkeys written inside a login.
+#[derive(Default)]
+struct Folded<'a> {
+    /// The code of each login that has one, by the login's id. The first only.
+    codes: HashMap<&'a str, &'a ExportItem>,
+    /// The passkey items of each login that has any, by the login's id.
+    passkeys: HashMap<&'a str, Vec<&'a ExportItem>>,
+    /// The ids of the codes and passkeys that are not items of their own.
+    inside: BTreeSet<&'a str>,
+}
+
+/// An item's id, and the one its object names, which other items may link to.
+fn ids_of(item: &ExportItem) -> impl Iterator<Item = &str> {
+    [Some(item.id.as_str()), jstr(&item.data, "id")]
+        .into_iter()
+        .flatten()
+}
+
+/// The ids an item links to.
+fn links_of(item: &ExportItem) -> impl Iterator<Item = &str> {
+    jarr(&item.data, "links")
+        .iter()
+        .filter_map(|link| link.as_str().or_else(|| jstr(link, "id")))
+}
+
+fn by_id<'a>(items: &'a [ExportItem], wanted: &str) -> HashMap<&'a str, &'a ExportItem> {
+    items
+        .iter()
+        .filter(|item| item.kind == wanted)
+        .flat_map(|item| ids_of(item).map(move |id| (id, item)))
+        .collect()
+}
+
+impl<'a> Folded<'a> {
+    fn of(items: &'a [ExportItem]) -> Folded<'a> {
+        let mut folded = Folded::default();
+        folded.fold_codes(items);
+        folded.fold_passkeys(items);
+        folded
+    }
+
+    /// A login's code is the one its `accountId` names, then one whose `linkedLoginId` is the
+    /// login, then one the login and the code both link to, as the apps find it.
+    fn fold_codes(&mut self, items: &'a [ExportItem]) {
+        let codes = by_id(items, "otp");
+        let mut linked: HashMap<&str, Vec<&'a ExportItem>> = HashMap::new();
+        for item in items.iter().filter(|item| item.kind == "otp") {
+            if let Some(login) = jstr(&item.data, "linkedLoginId") {
+                linked.entry(login).or_default().push(item);
+            }
+        }
+        for login in items.iter().filter(|item| item.kind == "login") {
+            if text(&login.data, "totp").is_some() {
+                continue;
+            }
+            let free = |code: &&'a ExportItem| {
+                text(&code.data, "secret").is_some() && !self.inside.contains(code.id.as_str())
+            };
+            let named = jstr(&login.data, "accountId")
+                .and_then(|id| codes.get(id).copied())
+                .filter(free);
+            let code = named
+                .or_else(|| {
+                    ids_of(login)
+                        .filter_map(|id| linked.get(id))
+                        .flatten()
+                        .copied()
+                        .find(free)
+                })
+                .or_else(|| {
+                    links_of(login)
+                        .filter_map(|id| codes.get(id).copied())
+                        .filter(|code| {
+                            links_of(code).any(|back| ids_of(login).any(|id| id == back))
+                        })
+                        .find(free)
+                });
+            if let Some(code) = code {
+                self.codes.insert(login.id.as_str(), code);
+                self.inside.insert(code.id.as_str());
+            }
+        }
+    }
+
+    /// A passkey goes inside the first login it links to, or the first that links to it.
+    fn fold_passkeys(&mut self, items: &'a [ExportItem]) {
+        let logins = by_id(items, "login");
+        let mut naming: HashMap<&str, &'a ExportItem> = HashMap::new();
+        for login in items.iter().filter(|item| item.kind == "login") {
+            for id in links_of(login) {
+                naming.entry(id).or_insert(login);
+            }
+        }
+        for passkey in items.iter().filter(|item| item.kind == "passkey") {
+            if passkey_out(&passkey.data).is_none() {
+                continue;
+            }
+            let login = links_of(passkey)
+                .find_map(|id| logins.get(id).copied())
+                .or_else(|| ids_of(passkey).find_map(|id| naming.get(id).copied()));
+            if let Some(login) = login {
+                self.passkeys
+                    .entry(login.id.as_str())
+                    .or_default()
+                    .push(passkey);
+                self.inside.insert(passkey.id.as_str());
+            }
+        }
     }
 }
 
@@ -585,14 +688,46 @@ fn fields_of(data: &Value) -> Vec<FieldOut> {
         .collect()
 }
 
+/// `2024-01-02T03:04:05.678Z` for epoch milliseconds; `None` outside years 0 to 9999.
+fn iso_of_ms(ms: i64) -> Option<String> {
+    let (year, month, day) = civil_from_days(ms.div_euclid(86_400_000));
+    if !(0..=9999).contains(&year) {
+        return None;
+    }
+    let of_day = ms.rem_euclid(86_400_000);
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        of_day / 3_600_000,
+        of_day / 60_000 % 60,
+        of_day / 1000 % 60,
+        of_day % 1000
+    ))
+}
+
+/// A time the vault holds as ISO 8601 text or as epoch milliseconds.
+fn time(data: &Value, key: &str) -> Option<String> {
+    match data.get(key)? {
+        Value::String(_) => text(data, key),
+        Value::Number(n) => n.as_i64().and_then(iso_of_ms),
+        _ => None,
+    }
+}
+
+/// `previousPasswords`, and the `passwordHistory` an older save left, each password once.
 fn history_of(data: &Value) -> Option<Vec<HistoryOut>> {
-    let list: Vec<HistoryOut> = jarr(data, "passwordHistory")
+    let previous = jarr(data, "previousPasswords")
         .iter()
-        .filter_map(|h| {
-            Some(HistoryOut {
-                last_used_date: text(h, "replacedAt"),
-                password: text(h, "password")?,
-            })
+        .filter_map(|h| Some((text(h, "password")?, time(h, "until"))));
+    let older = jarr(data, "passwordHistory")
+        .iter()
+        .filter_map(|h| Some((text(h, "password")?, time(h, "replacedAt"))));
+    let mut seen = BTreeSet::new();
+    let list: Vec<HistoryOut> = previous
+        .chain(older)
+        .filter(|(password, _)| seen.insert(password.clone()))
+        .map(|(password, last_used_date)| HistoryOut {
+            last_used_date,
+            password,
         })
         .collect();
     (!list.is_empty()).then_some(list)
@@ -601,36 +736,42 @@ fn history_of(data: &Value) -> Option<Vec<HistoryOut>> {
 /// A passkey as Bitwarden's `fido2Credentials` holds it. A 16-byte credential id is written as a
 /// GUID and any other as `b64.` and base64url; the key is PKCS#8 in base64url. Only ES256 keys,
 /// which are the only ones Kemlock keeps.
-fn passkeys_of(data: &Value) -> Vec<PasskeyOut> {
-    jarr(data, "passkeys")
+fn passkey_out(p: &Value) -> Option<PasskeyOut> {
+    if jint(p, "algorithm").is_some_and(|a| a != -7) {
+        return None;
+    }
+    let id = decode_base64_any(jstr(p, "credentialId")?)?;
+    let key = decode_base64_any(jstr(p, "privateKey")?)?;
+    let handle = decode_base64_any(jstr(p, "userHandle")?)?;
+    let credential_id = match <[u8; 16]>::try_from(id.as_slice()) {
+        Ok(bytes) => guid_of(bytes),
+        Err(_) => format!("b64.{}", encode_base64url(&id)),
+    };
+    Some(PasskeyOut {
+        credential_id,
+        key_type: "public-key",
+        key_algorithm: "ECDSA",
+        key_curve: "P-256",
+        key_value: encode_base64url(&key),
+        rp_id: jstr(p, "rpId")?.to_string(),
+        rp_name: text(p, "rpName"),
+        user_handle: encode_base64url(&handle),
+        user_name: jstr(p, "userName").unwrap_or("").to_string(),
+        user_display_name: text(p, "userDisplayName"),
+        counter: "0",
+        discoverable: "true",
+        creation_date: time(p, "createdAt").or_else(|| time(p, "addedAt")),
+    })
+}
+
+/// A login's passkeys: its linked passkey items, and the list an older save kept inside it.
+fn passkeys_of(data: &Value, items: &[&ExportItem]) -> Vec<PasskeyOut> {
+    let mut seen = BTreeSet::new();
+    items
         .iter()
-        .filter_map(|p| {
-            if jint(p, "algorithm").is_some_and(|a| a != -7) {
-                return None;
-            }
-            let id = decode_base64_any(jstr(p, "credentialId")?)?;
-            let key = decode_base64_any(jstr(p, "privateKey")?)?;
-            let handle = decode_base64_any(jstr(p, "userHandle")?)?;
-            let credential_id = match <[u8; 16]>::try_from(id.as_slice()) {
-                Ok(bytes) => guid_of(bytes),
-                Err(_) => format!("b64.{}", encode_base64url(&id)),
-            };
-            Some(PasskeyOut {
-                credential_id,
-                key_type: "public-key",
-                key_algorithm: "ECDSA",
-                key_curve: "P-256",
-                key_value: encode_base64url(&key),
-                rp_id: jstr(p, "rpId")?.to_string(),
-                rp_name: text(p, "rpName"),
-                user_handle: encode_base64url(&handle),
-                user_name: jstr(p, "userName").unwrap_or("").to_string(),
-                user_display_name: text(p, "userDisplayName"),
-                counter: "0",
-                discoverable: "true",
-                creation_date: text(p, "createdAt"),
-            })
-        })
+        .filter_map(|item| passkey_out(&item.data))
+        .chain(jarr(data, "passkeys").iter().filter_map(passkey_out))
+        .filter(|passkey| seen.insert(passkey.credential_id.clone()))
         .collect()
 }
 
@@ -659,6 +800,49 @@ fn card_of(data: &Value) -> CardOut {
     }
 }
 
+/// A document's type as `IdentityDocumentType` names it; an older web save wrote `kind`.
+fn document_type(document: &Value) -> &'static str {
+    match jstr(document, "type").or_else(|| jstr(document, "kind")) {
+        Some("passport") => "passport",
+        Some("driversLicence" | "drivers-licence") => "driversLicence",
+        Some("idCard" | "id-card") => "idCard",
+        Some("taxNumber" | "tax-number") => "taxNumber",
+        _ => "other",
+    }
+}
+
+/// The custom fields of what an identity's documents hold beyond the three numbers Bitwarden has
+/// a place for.
+fn document_fields(data: &Value, fields: &mut Vec<FieldOut>) {
+    let mut placed = BTreeSet::new();
+    for document in jarr(data, "documents") {
+        let kind = document_type(document);
+        let label = match kind {
+            "passport" => "Passport",
+            "driversLicence" => "Driving licence",
+            "idCard" => "ID card",
+            "taxNumber" => "Tax number",
+            _ => "Document",
+        };
+        let has_place = matches!(kind, "passport" | "driversLicence" | "taxNumber")
+            && text(document, "number").is_some()
+            && placed.insert(kind);
+        if !has_place && let Some(number) = text(document, "number") {
+            fields.push(field(format!("{label} number"), number, 1));
+        }
+        for (key, what) in [
+            ("issuingCountry", "issuing country"),
+            ("issuingAuthority", "issuing authority"),
+            ("issuedOn", "issued on"),
+            ("expiresOn", "expires on"),
+        ] {
+            if let Some(value) = text(document, key) {
+                fields.push(field(format!("{label} {what}"), value, 0));
+            }
+        }
+    }
+}
+
 fn identity_of(data: &Value) -> IdentityOut {
     let address = data.get("address").filter(|a| a.is_object());
     let line = |n: usize| {
@@ -671,17 +855,17 @@ fn identity_of(data: &Value) -> IdentityOut {
         })
     };
     let part = |key: &str| address.and_then(|a| text(a, key));
-    let document = |kinds: &[&str]| {
+    let document = |kind: &str| {
         jarr(data, "documents")
             .iter()
-            .find(|d| jstr(d, "kind").is_some_and(|k| kinds.contains(&k)))
-            .and_then(|d| text(d, "number"))
+            .filter(|d| document_type(d) == kind)
+            .find_map(|d| text(d, "number"))
     };
     IdentityOut {
         title: text(data, "title"),
-        first_name: text(data, "firstName"),
+        first_name: text(data, "givenName").or_else(|| text(data, "firstName")),
         middle_name: text(data, "middleName"),
-        last_name: text(data, "lastName"),
+        last_name: text(data, "familyName").or_else(|| text(data, "lastName")),
         address1: line(0),
         address2: line(1),
         address3: line(2),
@@ -692,53 +876,317 @@ fn identity_of(data: &Value) -> IdentityOut {
         company: text(data, "company"),
         email: text(data, "email"),
         phone: text(data, "phone"),
-        ssn: document(&["tax-number"]),
+        ssn: document("taxNumber"),
         username: text(data, "username"),
-        passport_number: document(&["passport"]),
-        license_number: document(&["drivers-licence"]),
+        passport_number: document("passport"),
+        license_number: document("driversLicence"),
+    }
+}
+
+fn field(name: String, value: String, kind: u8) -> FieldOut {
+    FieldOut {
+        name,
+        value,
+        kind,
+        linked_id: None,
+    }
+}
+
+/// Members that are the vault's own bookkeeping, or that are written some other way. Not `links`,
+/// which name items by an id that means nothing to Bitwarden, and not `file` and `attachments`:
+/// each holds the key of a file.
+const NOT_FIELDS: [&str; 27] = [
+    "id",
+    "name",
+    "note",
+    "notes",
+    "folder",
+    "favorite",
+    "pinned",
+    "createdAt",
+    "updatedAt",
+    "addedAt",
+    "trashedAt",
+    "spaceId",
+    "collectionId",
+    "fields",
+    "file",
+    "attachments",
+    "links",
+    "source",
+    "order",
+    "passwordChangedAt",
+    "codeWarning",
+    "breachesDismissed",
+    "linkedLoginId",
+    "accountId",
+    "noBackupCodes",
+    "healthIgnore",
+    "importedFrom",
+];
+
+/// Every member of `data` that has no place of its own in the item, as a custom field: hidden,
+/// as it may be a secret. `written` names those that have one. The names of attached files are
+/// listed, as their bytes are not in an export.
+fn extra_fields(data: &Value, written: &[&str], fields: &mut Vec<FieldOut>) {
+    let files: Vec<&str> = jarr(data, "attachments")
+        .iter()
+        .filter_map(|file| jstr(file, "name"))
+        .filter(|name| !is_blank(name))
+        .collect();
+    if !files.is_empty() {
+        fields.push(field(
+            "Attachments not included".to_string(),
+            files.join(", "),
+            0,
+        ));
+    }
+    let Value::Object(map) = data else {
+        return;
+    };
+    for (key, value) in map {
+        let key = key.as_str();
+        if NOT_FIELDS.contains(&key) || written.contains(&key) {
+            continue;
+        }
+        if key == "tags" {
+            // The folder is written as a folder, so it isn't said again as a tag.
+            let folder = text(data, "folder");
+            let tags: Vec<&str> = jarr(data, key)
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|tag| Some(*tag) != folder.as_deref())
+                .collect();
+            if !tags.is_empty() {
+                fields.push(field("Tags".to_string(), tags.join(", "), 0));
+            }
+            continue;
+        }
+        let shown = match value {
+            Value::String(s) if !s.is_empty() => s.clone(),
+            Value::Array(list) if !list.is_empty() => value.to_string(),
+            Value::Object(object) if !object.is_empty() => value.to_string(),
+            Value::Number(_) | Value::Bool(_) => value.to_string(),
+            _ => continue,
+        };
+        fields.push(field(key.to_string(), shown, 1));
+    }
+}
+
+/// What a code holds that its `totp` link writes.
+const CODE_MEMBERS: [&str; 8] = [
+    "secret",
+    "type",
+    "algorithm",
+    "digits",
+    "period",
+    "counter",
+    "issuer",
+    "label",
+];
+
+/// What a passkey holds that Bitwarden's `fido2Credentials` writes, and its signature counter,
+/// which is written as none.
+const PASSKEY_MEMBERS: [&str; 9] = [
+    "credentialId",
+    "rpId",
+    "rpName",
+    "userHandle",
+    "userName",
+    "userDisplayName",
+    "privateKey",
+    "algorithm",
+    "signCount",
+];
+
+/// What a code or passkey written inside its login holds that the login has no place for, as
+/// custom fields that say which of the two it was.
+fn inside_fields(inside: &ExportItem, login_name: &str, fields: &mut Vec<FieldOut>) {
+    let (of, written): (&str, &[&str]) = if inside.kind == "otp" {
+        ("Code", &CODE_MEMBERS)
+    } else {
+        ("Passkey", &PASSKEY_MEMBERS)
+    };
+    let mut held = Vec::new();
+    if let Some(note) = notes_of(&inside.data) {
+        held.push(field("note".to_string(), note, 0));
+    }
+    if let Some(name) = text(&inside.data, "name").filter(|name| name != login_name) {
+        held.push(field("name".to_string(), name, 0));
+    }
+    held.extend(fields_of(&inside.data));
+    extra_fields(&inside.data, written, &mut held);
+    for mut one in held {
+        one.name = format!("{of} {}", one.name);
+        fields.push(one);
+    }
+}
+
+/// The notes of an item: `note`, or the `notes` a File item and an older save have. An item with
+/// both, saying different things, keeps both, joined as core's `readNote` does.
+fn notes_of(data: &Value) -> Option<String> {
+    match (text(data, "note"), text(data, "notes")) {
+        (Some(note), Some(notes)) if !note.contains(&notes) => Some(format!("{note}\n\n{notes}")),
+        (note, notes) => note.or(notes),
     }
 }
 
 /// A kind Bitwarden has no item for, written as a secure note that keeps what it held: the notes
-/// or text, and every other plain value as a custom field. Not the files (`file`, `attachments`):
-/// each holds the key of a file, and an export carries no file bytes; and not `links`, which name
-/// items by an id that means nothing to Bitwarden.
+/// or text, and every other plain value as a custom field.
 fn note_of_other(data: &Value, fields: &mut Vec<FieldOut>) -> Option<String> {
-    let notes = text(data, "notes").or_else(|| text(data, "text"));
-    if let Value::Object(map) = data {
-        for (key, value) in map {
-            if matches!(
-                key.as_str(),
-                "name"
-                    | "notes"
-                    | "text"
-                    | "folder"
-                    | "favorite"
-                    | "createdAt"
-                    | "updatedAt"
-                    | "fields"
-                    | "file"
-                    | "attachments"
-                    | "links"
-            ) {
-                continue;
-            }
-            let shown = match value {
-                Value::String(s) if !s.is_empty() => s.clone(),
-                Value::Number(_) | Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
-                    value.to_string()
-                }
-                _ => continue,
-            };
-            fields.push(FieldOut {
-                name: key.clone(),
-                value: shown,
-                kind: 1,
-                linked_id: None,
-            });
-        }
-    }
+    let notes = notes_of(data).or_else(|| text(data, "text"));
+    extra_fields(data, &["text"], fields);
     notes
+}
+
+/// A code as Bitwarden's `totp` holds it: the bare seed when the settings are the usual ones and
+/// `issuer` and `label` say nothing the login doesn't, else an `otpauth://` or `steam://` link.
+fn code_value(data: &Value, name: &str, username: Option<&str>) -> Option<String> {
+    let secret = text(data, "secret")?;
+    if secret.contains("://") {
+        return Some(secret);
+    }
+    let kind = text(data, "type").unwrap_or_else(|| "totp".to_string());
+    if kind == "steam" {
+        return Some(format!("steam://{secret}"));
+    }
+    let algorithm = text(data, "algorithm")
+        .map(|a| a.replace('-', "").to_ascii_uppercase())
+        .unwrap_or_else(|| "SHA1".to_string());
+    let digits = jint(data, "digits").unwrap_or(6);
+    let period = jint(data, "period").unwrap_or(30);
+    let issuer = text(data, "issuer").filter(|issuer| issuer != name);
+    let label = text(data, "label").filter(|label| Some(label.as_str()) != username);
+    let hotp = kind == "hotp";
+    if !hotp
+        && algorithm == "SHA1"
+        && digits == 6
+        && period == 30
+        && issuer.is_none()
+        && label.is_none()
+    {
+        return Some(secret);
+    }
+    let issuer = text(data, "issuer").unwrap_or_else(|| name.to_string());
+    let account = text(data, "label")
+        .or_else(|| username.map(str::to_string))
+        .unwrap_or_default();
+    let mut link = format!(
+        "otpauth://{}/{}:{}?secret={secret}&issuer={}&algorithm={}&digits={digits}",
+        if hotp { "hotp" } else { "totp" },
+        percent_encode(&issuer),
+        percent_encode(&account),
+        percent_encode(&issuer),
+        percent_encode(&algorithm),
+    );
+    if hotp {
+        let counter = jint(data, "counter").unwrap_or(0);
+        link.push_str(&format!("&counter={counter}"));
+    } else {
+        link.push_str(&format!("&period={period}"));
+    }
+    Some(link)
+}
+
+// ---- SSH keys: the vault holds PKCS#8 and SPKI, Bitwarden PEM and an OpenSSH public line.
+
+/// A PKCS#8 PEM of the base64 DER the vault holds.
+fn private_pem(der_base64: &str) -> Option<String> {
+    let body = encode_base64(&decode_base64_any(der_base64)?);
+    let mut pem = String::from("-----BEGIN PRIVATE KEY-----\n");
+    for line in body.as_bytes().chunks(64) {
+        pem.push_str(&String::from_utf8_lossy(line));
+        pem.push('\n');
+    }
+    pem.push_str("-----END PRIVATE KEY-----\n");
+    Some(pem)
+}
+
+/// The content of the DER value of `tag` at the start of `bytes`, and what follows it.
+fn der_value(bytes: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
+    let (&found, rest) = bytes.split_first()?;
+    let (&first, mut rest) = rest.split_first()?;
+    let mut length = usize::from(first);
+    if first & 0x80 != 0 {
+        let count = usize::from(first & 0x7F);
+        if count == 0 || count > 2 || rest.len() < count {
+            return None;
+        }
+        length = rest[..count]
+            .iter()
+            .fold(0usize, |n, &byte| n << 8 | usize::from(byte));
+        rest = &rest[count..];
+    }
+    (found == tag && rest.len() >= length).then(|| rest.split_at(length))
+}
+
+fn ssh_string(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+/// The OpenSSH public key line and `SHA256:` fingerprint of an SPKI, for the kinds Bitwarden has:
+/// Ed25519, RSA and ECDSA P-256.
+fn openssh_public(spki_base64: &str) -> Option<(String, String)> {
+    const ED25519: &[u8] = &[0x06, 0x03, 0x2B, 0x65, 0x70];
+    const P256: &[u8] = &[
+        0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE,
+        0x3D, 0x03, 0x01, 0x07,
+    ];
+    const RSA: &[u8] = &[
+        0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00,
+    ];
+    let der = decode_base64_any(spki_base64)?;
+    let (spki, _) = der_value(&der, 0x30)?;
+    let (algorithm, rest) = der_value(spki, 0x30)?;
+    let (bits, _) = der_value(rest, 0x03)?;
+    let (&unused, key) = bits.split_first()?;
+    if unused != 0 {
+        return None;
+    }
+    let mut blob = Vec::new();
+    let name = if algorithm == ED25519 && key.len() == 32 {
+        ssh_string(&mut blob, b"ssh-ed25519");
+        ssh_string(&mut blob, key);
+        "ssh-ed25519"
+    } else if algorithm == P256 && key.len() == 65 {
+        ssh_string(&mut blob, b"ecdsa-sha2-nistp256");
+        ssh_string(&mut blob, b"nistp256");
+        ssh_string(&mut blob, key);
+        "ecdsa-sha2-nistp256"
+    } else if algorithm == RSA {
+        let (numbers, _) = der_value(key, 0x30)?;
+        let (modulus, rest) = der_value(numbers, 0x02)?;
+        let (exponent, _) = der_value(rest, 0x02)?;
+        ssh_string(&mut blob, b"ssh-rsa");
+        ssh_string(&mut blob, exponent);
+        ssh_string(&mut blob, modulus);
+        "ssh-rsa"
+    } else {
+        return None;
+    };
+    let fingerprint = encode_base64(&Sha256::digest(&blob));
+    Some((
+        format!("{name} {}", encode_base64(&blob)),
+        format!("SHA256:{}", fingerprint.trim_end_matches('=')),
+    ))
+}
+
+fn ssh_key_of(data: &Value) -> Option<SshKeyOut> {
+    if let Some(private) = text(data, "private") {
+        let (public_key, fingerprint) = openssh_public(&text(data, "public")?)?;
+        return Some(SshKeyOut {
+            private_key: private_pem(&private)?,
+            public_key: Some(public_key),
+            key_fingerprint: Some(fingerprint),
+        });
+    }
+    // What an earlier web import wrote.
+    Some(SshKeyOut {
+        private_key: text(data, "privateKey")?,
+        public_key: text(data, "publicKey"),
+        key_fingerprint: text(data, "fingerprint"),
+    })
 }
 
 /// The note a File item becomes: its own notes, then a line naming the file and saying that the
@@ -760,23 +1208,34 @@ fn file_note(data: &Value, notes: Option<String>) -> String {
     }
 }
 
-fn item_out(item: &ExportItem, folders: &mut Folders, linked_totp: Option<&String>) -> ItemOut {
+fn item_out(
+    item: &ExportItem,
+    folders: &mut Folders,
+    code: Option<&ExportItem>,
+    passkeys: &[&ExportItem],
+) -> ItemOut {
     let data = &item.data;
     let mut fields = fields_of(data);
-    let mut notes = text(data, "notes");
+    let mut notes = notes_of(data);
+    // A note's name is its `title`.
+    let title = (item.kind == "note").then(|| text(data, "title")).flatten();
+    let name = title
+        .or_else(|| text(data, "name"))
+        .unwrap_or_else(|| "--".to_string());
     let mut base = ItemOut {
         password_history: None,
-        revision_date: text(data, "updatedAt"),
-        creation_date: text(data, "createdAt"),
+        revision_date: time(data, "updatedAt"),
+        creation_date: time(data, "createdAt").or_else(|| time(data, "addedAt")),
         deleted_date: None,
         id: item.id.clone(),
         organization_id: None,
         folder_id: text(data, "folder").map(|path| folders.id_of(&path)),
         kind: 1,
         reprompt: 0,
-        name: text(data, "name").unwrap_or_else(|| "--".to_string()),
+        name: name.clone(),
         notes: None,
-        favorite: jbool(data, "favorite").unwrap_or(false),
+        favorite: jbool(data, "favorite").unwrap_or(false)
+            || jbool(data, "pinned").unwrap_or(false),
         fields: Vec::new(),
         login: None,
         secure_note: None,
@@ -785,85 +1244,180 @@ fn item_out(item: &ExportItem, folders: &mut Folders, linked_totp: Option<&Strin
         ssh_key: None,
         collection_ids: None,
     };
+    let secure_note = |base: &mut ItemOut| {
+        base.kind = 2;
+        base.secure_note = Some(SecureNoteOut { kind: 0 });
+    };
     match item.kind.as_str() {
         "login" => {
+            let username = text(data, "username");
+            let totp = text(data, "totp").or_else(|| {
+                code.and_then(|code| code_value(&code.data, &name, username.as_deref()))
+            });
             base.password_history = history_of(data);
             base.login = Some(LoginOut {
                 uris: uris_of(data),
-                username: text(data, "username"),
+                username,
                 password: text(data, "password"),
-                totp: text(data, "totp").or_else(|| linked_totp.cloned()),
-                fido2_credentials: passkeys_of(data),
+                totp,
+                fido2_credentials: passkeys_of(data, passkeys),
             });
+            extra_fields(
+                data,
+                &[
+                    "username",
+                    "password",
+                    "totp",
+                    "uris",
+                    "urls",
+                    "websites",
+                    "passwordHistory",
+                    "previousPasswords",
+                    "passkeys",
+                ],
+                &mut fields,
+            );
+            for inside in code.iter().copied().chain(passkeys.iter().copied()) {
+                inside_fields(inside, &name, &mut fields);
+            }
         }
         "otp" => {
-            // A code of its own: a login that holds only the secret.
+            // A code of its own: a login that holds only the code.
+            let username = text(data, "label");
+            let name = text(data, "name")
+                .or_else(|| text(data, "issuer"))
+                .or_else(|| username.clone())
+                .unwrap_or_else(|| "--".to_string());
             base.login = Some(LoginOut {
                 uris: Vec::new(),
-                username: text(data, "label"),
+                totp: code_value(data, &name, username.as_deref()),
+                username,
                 password: None,
-                totp: text(data, "secret"),
                 fido2_credentials: Vec::new(),
             });
+            base.name = name;
+            extra_fields(data, &CODE_MEMBERS, &mut fields);
+        }
+        "passkey" if passkey_out(data).is_some() => {
+            // A passkey with no login in this export: a login that holds it.
+            let rp_id = text(data, "rpId").unwrap_or_default();
+            base.login = Some(LoginOut {
+                uris: vec![UriOut {
+                    match_rule: None,
+                    uri: format!("https://{rp_id}"),
+                }],
+                username: text(data, "userName"),
+                password: None,
+                totp: None,
+                fido2_credentials: passkeys_of(data, &[item]),
+            });
+            extra_fields(data, &PASSKEY_MEMBERS, &mut fields);
         }
         "note" => {
-            base.kind = 2;
+            secure_note(&mut base);
             notes = text(data, "text").or(notes);
-            base.secure_note = Some(SecureNoteOut { kind: 0 });
+            extra_fields(data, &["title", "text"], &mut fields);
         }
         "card" => {
             base.kind = 3;
             base.card = Some(card_of(data));
             if let Some(value) = text(data, "pin") {
-                fields.push(FieldOut {
-                    name: "PIN".to_string(),
-                    value,
-                    kind: 1,
-                    linked_id: None,
-                });
+                fields.push(field("PIN".to_string(), value, 1));
             }
-            let from = [
+            // A date with one half only is written as that half.
+            let from = match (
                 scalar(data, "validFromMonth"),
                 scalar(data, "validFromYear"),
-            ];
-            if let [Some(month), Some(year)] = from {
-                fields.push(FieldOut {
-                    name: "Valid from".to_string(),
-                    value: format!("{month}/{year}"),
-                    kind: 0,
-                    linked_id: None,
-                });
+            ) {
+                (Some(month), Some(year)) => Some(("Valid from", format!("{month}/{year}"))),
+                (Some(month), None) => Some(("Valid from month", month)),
+                (None, Some(year)) => Some(("Valid from year", year)),
+                (None, None) => None,
+            };
+            if let Some((name, value)) = from {
+                fields.push(field(name.to_string(), value, 0));
             }
+            extra_fields(
+                data,
+                &[
+                    "cardholder",
+                    "brand",
+                    "number",
+                    "expMonth",
+                    "expYear",
+                    "code",
+                    "pin",
+                    "validFromMonth",
+                    "validFromYear",
+                ],
+                &mut fields,
+            );
         }
         "identity" => {
             base.kind = 4;
             base.identity = Some(identity_of(data));
-            if let Some(birth) = text(data, "birthDate") {
-                fields.push(FieldOut {
-                    name: "Birth date".to_string(),
-                    value: birth,
-                    kind: 0,
-                    linked_id: None,
-                });
+            // Bitwarden has three address lines: the ones after are fields.
+            if let Some(address) = data.get("address") {
+                for (n, line) in jarr(address, "lines").iter().enumerate().skip(3) {
+                    if let Some(line) = line.as_str().filter(|line| !is_blank(line)) {
+                        fields.push(field(
+                            format!("Address line {}", n + 1),
+                            line.to_string(),
+                            0,
+                        ));
+                    }
+                }
             }
+            if let Some(birth) = text(data, "birthDate") {
+                fields.push(field("Birth date".to_string(), birth, 0));
+            }
+            document_fields(data, &mut fields);
+            extra_fields(
+                data,
+                &[
+                    "title",
+                    "givenName",
+                    "firstName",
+                    "middleName",
+                    "familyName",
+                    "lastName",
+                    "company",
+                    "email",
+                    "phone",
+                    "username",
+                    "birthDate",
+                    "address",
+                    "documents",
+                ],
+                &mut fields,
+            );
         }
-        "ssh-key" if text(data, "privateKey").is_some() => {
+        "ssh-key" if ssh_key_of(data).is_some() => {
             base.kind = 5;
-            base.ssh_key = Some(SshKeyOut {
-                private_key: text(data, "privateKey").unwrap_or_default(),
-                public_key: text(data, "publicKey"),
-                key_fingerprint: text(data, "fingerprint"),
-            });
+            base.ssh_key = ssh_key_of(data);
+            extra_fields(
+                data,
+                &[
+                    "kind",
+                    "algorithm",
+                    "bits",
+                    "private",
+                    "public",
+                    "privateKey",
+                    "publicKey",
+                    "fingerprint",
+                    "origin",
+                ],
+                &mut fields,
+            );
         }
         "file" => {
             // A file's bytes are not in an export, so the item becomes a note that says so.
-            base.kind = 2;
-            base.secure_note = Some(SecureNoteOut { kind: 0 });
+            secure_note(&mut base);
             notes = Some(file_note(data, note_of_other(data, &mut fields)));
         }
         _ => {
-            base.kind = 2;
-            base.secure_note = Some(SecureNoteOut { kind: 0 });
+            secure_note(&mut base);
             notes = note_of_other(data, &mut fields);
         }
     }
@@ -1160,9 +1714,23 @@ mod tests {
         let bitwarden_only = plain_json(ExportKind::Bitwarden, &items).expect("plain");
         assert!(!bitwarden_only.contains("\"kemlock\""));
 
+        // Kemlock reads the items back whole, not the Bitwarden part.
         let text =
             write_with(ExportKind::Kemlock, &items, PASSWORD, FAST, &entropy()).expect("write");
-        assert_eq!(read_back(&text).logins.len(), 2);
+        let batch = read_back(&text);
+        assert!(batch.logins.is_empty() && batch.skipped.is_empty());
+        assert_eq!(batch.kemlock.len(), items.len());
+        assert_eq!(batch.kemlock[7].kind, "backup-codes");
+        assert_eq!(
+            Value::Object(
+                batch.kemlock[1]
+                    .data
+                    .as_object()
+                    .cloned()
+                    .expect("an object")
+            ),
+            root["kemlock"]["items"][1]["data"]
+        );
     }
 
     #[test]
@@ -1312,6 +1880,248 @@ mod tests {
         assert_eq!(passkeys[0]["keyAlgorithm"], "ECDSA");
         assert_eq!(passkeys[0]["keyCurve"], "P-256");
         assert_eq!(passkeys[0]["counter"], "0");
+    }
+
+    fn exported(items: &[ExportItem]) -> Value {
+        let clear = plain_json(ExportKind::Bitwarden, items).expect("plain");
+        serde_json::from_str(&clear).expect("json")
+    }
+
+    fn field_value<'a>(item: &'a Value, name: &str) -> Option<&'a str> {
+        jarr(item, "fields")
+            .iter()
+            .find(|f| jstr(f, "name") == Some(name))
+            .and_then(|f| jstr(f, "value"))
+    }
+
+    #[test]
+    fn what_a_folded_code_or_passkey_holds_is_listed_on_its_login() {
+        let root = exported(&[
+            item("l", "login", json!({"name": "Mail", "accountId": "c"})),
+            item(
+                "c",
+                "otp",
+                json!({"secret": "JBSWY3DP", "name": "Work code", "tags": ["work"],
+                       "websites": ["mail.example.com"],
+                       "fields": [{"name": "pin", "value": "1234", "kind": "hidden"}]}),
+            ),
+            item(
+                "p",
+                "passkey",
+                json!({"credentialId": encode_base64url(&[1u8; 16]), "rpId": "example.com",
+                       "userHandle": encode_base64url(b"u"), "userName": "ada",
+                       "privateKey": encode_base64url(&[7u8; 40]), "algorithm": -7,
+                       "label": "Laptop key", "links": [{"id": "l"}]}),
+            ),
+            item(
+                "k",
+                "card",
+                json!({"name": "Visa", "number": "4111111111111111", "validFromMonth": 4}),
+            ),
+            item(
+                "i",
+                "identity",
+                json!({"name": "Me", "address": {"lines": ["a", "b", "c", "d"]}}),
+            ),
+        ]);
+        let login = &root["items"][0];
+        assert_eq!(field_value(login, "Code name"), Some("Work code"));
+        assert_eq!(field_value(login, "Code Tags"), Some("work"));
+        assert_eq!(field_value(login, "Code pin"), Some("1234"));
+        assert_eq!(
+            field_value(login, "Code websites"),
+            Some(r#"["mail.example.com"]"#)
+        );
+        assert_eq!(field_value(login, "Passkey label"), Some("Laptop key"));
+        assert_eq!(field_value(login, "Passkey rpId"), None);
+        assert_eq!(
+            field_value(&root["items"][1], "Valid from month"),
+            Some("4")
+        );
+        assert_eq!(field_value(&root["items"][2], "Address line 4"), Some("d"));
+    }
+
+    #[test]
+    fn an_item_holding_both_note_members_keeps_both_texts() {
+        let root = exported(&[
+            item(
+                "a",
+                "login",
+                json!({"name": "A", "note": "PIN 1234", "notes": "recovery: abc"}),
+            ),
+            item(
+                "b",
+                "login",
+                json!({"name": "B", "note": "kept, and more", "notes": "kept"}),
+            ),
+        ]);
+        assert_eq!(root["items"][0]["notes"], "PIN 1234\n\nrecovery: abc");
+        assert_eq!(root["items"][1]["notes"], "kept, and more");
+    }
+
+    #[test]
+    fn a_code_keeps_its_settings_in_a_link() {
+        let root = exported(&[
+            item(
+                "a",
+                "otp",
+                json!({"name": "Mail", "secret": "JBSWY3DP", "digits": 8, "period": 60,
+                       "algorithm": "SHA256", "issuer": "Mail Co", "label": "ada"}),
+            ),
+            item(
+                "b",
+                "otp",
+                json!({"secret": "JBSWY3DP", "type": "hotp", "counter": 7, "issuer": "Bank"}),
+            ),
+            item(
+                "c",
+                "otp",
+                json!({"name": "Game", "secret": "JBSWY3DP", "type": "steam"}),
+            ),
+        ]);
+        assert_eq!(
+            root["items"][0]["login"]["totp"],
+            "otpauth://totp/Mail%20Co:ada?secret=JBSWY3DP&issuer=Mail%20Co&algorithm=SHA256&digits=8&period=60"
+        );
+        assert_eq!(root["items"][1]["name"], "Bank");
+        assert_eq!(
+            root["items"][1]["login"]["totp"],
+            "otpauth://hotp/Bank:?secret=JBSWY3DP&issuer=Bank&algorithm=SHA1&digits=6&counter=7"
+        );
+        assert_eq!(root["items"][2]["login"]["totp"], "steam://JBSWY3DP");
+    }
+
+    #[test]
+    fn what_the_vault_stores_is_written_where_bitwarden_reads_it() {
+        let root = exported(&[
+            item(
+                "l",
+                "login",
+                json!({"name": "Mail", "note": "kept", "pinned": true, "updatedAt": 1_704_164_645_678_i64,
+                       "addedAt": 1_672_628_645_000_i64, "accountId": "c", "links": [{"id": "p"}],
+                       "previousPasswords": [{"password": "old", "until": 0}],
+                       "tags": ["home"], "custom": "value"}),
+            ),
+            item("c", "otp", json!({"secret": "JBSWY3DP"})),
+            item(
+                "p",
+                "passkey",
+                json!({"credentialId": encode_base64url(&[1u8; 16]), "rpId": "example.com",
+                       "userHandle": encode_base64url(b"u"), "userName": "ada",
+                       "privateKey": encode_base64url(&[7u8; 40]), "algorithm": -7,
+                       "links": [{"id": "l"}]}),
+            ),
+            item("n", "note", json!({"title": "Titled", "text": "body"})),
+            item(
+                "i",
+                "identity",
+                json!({"name": "Me", "givenName": "Ada", "familyName": "Lovelace",
+                       "documents": [{"type": "driversLicence", "number": "D1", "expiresOn": "2030-01-01"},
+                                     {"type": "idCard", "number": "I1"}]}),
+            ),
+        ]);
+        let login = &root["items"][0];
+        assert_eq!(root["items"].as_array().map(Vec::len), Some(3));
+        assert_eq!(login["notes"], "kept");
+        assert_eq!(login["favorite"], true);
+        assert_eq!(login["revisionDate"], "2024-01-02T03:04:05.678Z");
+        assert_eq!(login["creationDate"], "2023-01-02T03:04:05.000Z");
+        assert_eq!(login["passwordHistory"][0]["password"], "old");
+        assert_eq!(login["login"]["totp"], "JBSWY3DP");
+        assert_eq!(login["login"]["fido2Credentials"][0]["rpId"], "example.com");
+        assert_eq!(field_value(login, "Tags"), Some("home"));
+        assert_eq!(field_value(login, "custom"), Some("value"));
+        assert_eq!(root["items"][1]["name"], "Titled");
+        let me = &root["items"][2];
+        assert_eq!(me["identity"]["firstName"], "Ada");
+        assert_eq!(me["identity"]["lastName"], "Lovelace");
+        assert_eq!(me["identity"]["licenseNumber"], "D1");
+        assert_eq!(
+            field_value(me, "Driving licence expires on"),
+            Some("2030-01-01")
+        );
+        assert_eq!(field_value(me, "ID card number"), Some("I1"));
+    }
+
+    #[test]
+    fn the_mark_of_an_import_is_no_field_of_the_persons() {
+        let mark = "0123456789abcdef0123456789abcdef";
+        let items = [
+            item(
+                "l",
+                "login",
+                json!({"name": "Mail", "accountId": "c", "importedFrom": mark}),
+            ),
+            item(
+                "c",
+                "otp",
+                json!({"secret": "JBSWY3DP", "importedFrom": mark}),
+            ),
+            item(
+                "n",
+                "note",
+                json!({"title": "Titled", "importedFrom": mark}),
+            ),
+        ];
+        let text = plain_json(ExportKind::Bitwarden, &items).expect("plain");
+        assert!(!text.contains("importedFrom"));
+        assert!(!text.contains(mark));
+    }
+
+    #[test]
+    fn half_a_date_and_a_fourth_address_line_are_fields() {
+        let root = exported(&[
+            item(
+                "c",
+                "card",
+                json!({"name": "Card", "validFromYear": "2024"}),
+            ),
+            item(
+                "i",
+                "identity",
+                json!({"name": "Me", "address": {"lines": ["a", "b", "c", "d", "e"]}}),
+            ),
+        ]);
+        assert_eq!(
+            field_value(&root["items"][0], "Valid from year"),
+            Some("2024")
+        );
+        let me = &root["items"][1];
+        assert_eq!(me["identity"]["address3"], "c");
+        assert_eq!(field_value(me, "Address line 4"), Some("d"));
+        assert_eq!(field_value(me, "Address line 5"), Some("e"));
+    }
+
+    #[test]
+    fn an_ssh_key_is_written_as_pem_and_an_openssh_public_line() {
+        // The SPKI of an Ed25519 key whose 32 bytes are all 2.
+        let mut spki = vec![
+            0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ];
+        spki.extend_from_slice(&[2u8; 32]);
+        let root = exported(&[item(
+            "k",
+            "ssh-key",
+            json!({"name": "Laptop", "kind": "ssh", "algorithm": "ed25519",
+                   "private": encode_base64(&[1u8; 48]), "public": encode_base64(&spki)}),
+        )]);
+        let key = &root["items"][0]["sshKey"];
+        assert_eq!(root["items"][0]["type"], 5);
+        assert!(
+            key["privateKey"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("-----BEGIN PRIVATE KEY-----\n"))
+        );
+        assert!(
+            key["publicKey"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"))
+        );
+        assert!(
+            key["keyFingerprint"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("SHA256:") && !k.ends_with('='))
+        );
     }
 
     #[test]

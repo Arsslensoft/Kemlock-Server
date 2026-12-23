@@ -82,11 +82,12 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let request: EmailRequest = body.json()?;
         let default_sk = u8::from(api.live.require_2skd());
         let active_epoch = api.crypto.active_epoch();
-        let has_opaque2 = api.crypto.opaque2_server_key(active_epoch).is_some();
-        let default_auth_proto = if has_opaque2 { 2 } else { 1 };
+        // What an unknown email is said to use is what a real account does: clients register with
+        // version 1, so any other answer would say the email has no account. It changes when
+        // they register with another.
         let info = api
             .prelogin()
-            .execute_with_protocol(&request.email, default_sk, active_epoch, default_auth_proto)
+            .execute_with_protocol(&request.email, default_sk, active_epoch, 1)
             .await?;
         let (server_kx1_public, server_kx1_sig, oprf_suite) =
             match api.crypto.opaque2_server_key(info.opaque_epoch) {
@@ -116,8 +117,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
     /// exists.
     pub(crate) async fn handle_methods(
         State(api): State<Self>,
+        ClientIp(ip): ClientIp,
         body: Body,
     ) -> Result<Json<MethodsResponse>, Problem> {
+        // Each call reads the database, and needs no sign-in.
+        guard(&api.limits.proof, &ip_key(ip), api.now())?;
         let request: EmailRequest = body.json()?;
         let mut methods = vec!["password".to_owned()];
         let sso = api
@@ -144,6 +148,8 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let invitation = api
             .accept_invitation(&request.email, request.invite_token.as_deref())
             .await?;
+        // Read before the start, so a change in between is refused at the finish.
+        let opaque_epoch = api.crypto.active_epoch();
         let response = api
             .register_for(&request.email, invitation.is_some())
             .start(RegisterStartInput {
@@ -154,6 +160,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .await?;
         Ok(Json(RegisterStartResponse {
             response: b64url::encode(&response),
+            opaque_epoch,
         }))
     }
 
@@ -200,6 +207,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     wrapped_root_key: decode("wrappedRootKey", &request.wrapped_root_key)?,
                     setup_grant: request.setup_grant,
                     secret_key_version: request.secret_key_version,
+                    opaque_epoch: request.opaque_epoch,
                 },
                 link.as_ref().map(|link| link.hold),
             )
@@ -273,6 +281,13 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         // attempts and take no room.
         api.sign_in()
             .check_login_state_v1_for(&login_state, &request.email)?;
+        // A login state finishes once, whether the password was right or not, and is spent before
+        // the request takes a place in the account's line: a replayed one costs nobody anything.
+        match api.spend_open_state(proof.ip, &login_state, api.now()) {
+            Ok(true) => {}
+            Ok(false) => return Err(Problem::bad_request("the login state was already used")),
+            Err(Full) => return Err(Problem::overloaded()),
+        }
         // Wrong passwords count per account and source address, reserved before the password is
         // looked at: the name comes from the request, so a count on the name alone would let
         // anyone lock the owner out.
@@ -283,18 +298,6 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             proof.ip,
         )
         .await?;
-        // A login state finishes once, whether the password was right or not.
-        match api.spend_open_state(proof.ip, &login_state, api.now()) {
-            Ok(true) => {}
-            Ok(false) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::bad_request("the login state was already used"));
-            }
-            Err(Full) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::overloaded());
-            }
-        }
         let finished = api
             .sign_in()
             .finish(OpaqueFinishInput {
@@ -427,6 +430,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     wrapped_root_key: decode("wrappedRootKey", &request.wrapped_root_key)?,
                     setup_grant: request.setup_grant,
                     secret_key_version: request.secret_key_version,
+                    opaque_epoch: request.opaque_epoch,
                 },
                 link.as_ref().map(|link| link.hold),
             )
@@ -502,6 +506,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let address = Email::parse(&request.email).ok();
         api.sign_in()
             .check_login_state_v2_for(&login_state, &request.email)?;
+        match api.spend_open_state(proof.ip, &login_state, api.now()) {
+            Ok(true) => {}
+            Ok(false) => return Err(Problem::bad_request("the login state was already used")),
+            Err(Full) => return Err(Problem::overloaded()),
+        }
         let attempt = attempts::begin_password_attempt(
             &api,
             "acct",
@@ -509,17 +518,6 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             proof.ip,
         )
         .await?;
-        match api.spend_open_state(proof.ip, &login_state, api.now()) {
-            Ok(true) => {}
-            Ok(false) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::bad_request("the login state was already used"));
-            }
-            Err(Full) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::overloaded());
-            }
-        }
         let finished = api
             .sign_in()
             .finish_v2(OpaqueFinishInput {
@@ -686,7 +684,10 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         super::two_step::refuse_if_on(&api, authed.actor.user, TwoFactorMethod::Totp).await?;
         // Check the code first so a wrong entry leaves the fresh proof usable on retry.
         let confirm = api.confirm_totp();
-        let checked = confirm.check(authed.actor.user, &request.code).await?;
+        let checked = confirm
+            .check(authed.actor.user, &request.code)
+            .await
+            .map_err(Problem::from_code_check)?;
         // Beside another second step that is on, the recovery code proves it is the owner.
         super::two_step::require_proof_to_add_via_api(
             &api,
@@ -697,13 +698,12 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             request.proof.as_ref(),
         )
         .await?;
-        let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-        confirm.enable(checked).await?;
         // The first second step an account turns on gives it a recovery code;
         // a code made before then (with the master password alone) is replaced.
         api.recovery_codes()
-            .ensure_for_first_step(authed.actor.user, had_step)
+            .ensure_for_first_step(authed.actor.user)
             .await?;
+        confirm.enable(checked).await?;
         super::two_step::announce_change(&api, &authed, "totp", true).await;
         Ok(StatusCode::NO_CONTENT)
     }

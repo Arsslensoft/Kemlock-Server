@@ -10,8 +10,8 @@
 use kemlock_app::devices::NewDeviceNotice;
 use kemlock_app::emergency::{EmergencyEvent, EmergencyNotice};
 use kemlock_app::notices::{
-    EmailChangeNotice, EmailChangeRequestedNotice, EmailChangedNotice, EmailTakenNotice,
-    EmergencyContactRekeyedNotice, InvitationNotice, KeysRotatedNotice, Notice,
+    AccountDeletedNotice, EmailChangeNotice, EmailChangeRequestedNotice, EmailChangedNotice,
+    EmailTakenNotice, EmergencyContactRekeyedNotice, InvitationNotice, KeysRotatedNotice, Notice,
     PasswordChangedNotice, ProtectedActionNotice, RecoveryCodeShownNotice, ReportsEmailProofNotice,
     SignupVerifyNotice, TwoStepChangedNotice, TwoStepCodeNotice, TwoStepRecoveredNotice,
 };
@@ -189,16 +189,22 @@ fn new_device(notice: &NewDeviceNotice, brand: &Branding) -> Rendered {
     )
 }
 
+/// Only viewing is offered. A grant made as a takeover reads the vault and changes nothing, so it
+/// is named as what it does.
 fn access_label(kind: EmergencyKind) -> &'static str {
     match kind {
-        EmergencyKind::View => "view access",
-        EmergencyKind::Takeover => "takeover access",
+        EmergencyKind::View | EmergencyKind::Takeover => "view access",
     }
 }
 
 fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
     let access = access_label(notice.kind);
     let days = notice.wait_days;
+    let span = if days == 1 {
+        "1 day".to_owned()
+    } else {
+        format!("{days} days")
+    };
     let (subject, lead) = match notice.event {
         EmergencyEvent::Invited => (
             "You were named an emergency contact",
@@ -225,7 +231,7 @@ fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
             "Emergency access was requested",
             format!(
                 "Your emergency contact asked for {access} to your vault. It is granted in \
-                 {days} days unless you refuse. If this isn't right, open the app and reject \
+                 {span} unless you refuse. If this isn't right, open the app and reject \
                  the request now."
             ),
         ),
@@ -557,6 +563,23 @@ fn password_changed(notice: &PasswordChangedNotice, brand: &Branding) -> Rendere
     )
 }
 
+fn account_deleted(notice: &AccountDeletedNotice, brand: &Branding) -> Rendered {
+    let lead = format!(
+        "On {}, your account and what it held on this server were deleted.",
+        when(notice.at)
+    );
+    let body = Body::new(&[
+        &lead,
+        "Backups of the server age out in their own time. If you didn't ask for this, tell your administrator.",
+    ]);
+    finish(
+        notice.to.as_str(),
+        format!("Your {} account was deleted", brand.app_name),
+        &body,
+        brand,
+    )
+}
+
 fn keys_rotated(notice: &KeysRotatedNotice, brand: &Branding) -> Rendered {
     let lead = format!(
         "On {}, the keys of your account were rotated: a new root key now protects your vault, and every copy of the old one that this server held was deleted.",
@@ -620,6 +643,7 @@ pub fn render(notice: &Notice, brand: &Branding) -> Rendered {
         Notice::KeysRotated(n) => keys_rotated(n, brand),
         Notice::EmergencyContactRekeyed(n) => emergency_contact_rekeyed(n, brand),
         Notice::SignupVerify(n) => signup_verify(n, brand),
+        Notice::AccountDeleted(n) => account_deleted(n, brand),
     }
 }
 
@@ -734,6 +758,16 @@ mod tests {
         );
         assert!(r.text.contains("7 days"));
         assert!(r.text.contains("view access"));
+    }
+
+    #[test]
+    fn a_takeover_grant_is_named_as_the_viewing_it_gives() {
+        let r = render(
+            &emergency_notice(EmergencyEvent::Invited, EmergencyKind::Takeover),
+            &brand(),
+        );
+        assert!(r.text.contains("view access"));
+        assert!(!r.text.contains("takeover"));
     }
 
     #[test]

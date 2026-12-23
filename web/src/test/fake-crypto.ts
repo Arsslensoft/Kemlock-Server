@@ -376,6 +376,11 @@ export const crypto: CryptoPort = {
       keyVersion: fakePendingVersion,
     };
   },
+  async rotationSignManifest(manifest) {
+    calls.push('rotationSignManifest');
+    if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');
+    return utf8(`msig:${openedFor}:${encodeB64(manifest)}`);
+  },
   async rotationKitMake() {
     calls.push('rotationKitMake');
     if (locked || fakePendingVersion === undefined) throw new Error('no rotation is started');

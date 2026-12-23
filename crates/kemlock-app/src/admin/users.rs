@@ -19,7 +19,7 @@ use crate::notices::BoxFuture;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{DeviceRepo, TokenRepo, TwoFactorRepo, UserRepo};
 use crate::privacy::{
-    AccountEraser, EraseAccount, ErasureFiles, PrivacyLog, PrivacySettings, Requester, SendEraser,
+    AccountEraser, EraseAccount, ErasureFiles, PrivacyLog, PrivacySettings, Requester,
 };
 use kemlock_domain::{Email, User, UserId};
 use std::net::IpAddr;
@@ -51,11 +51,10 @@ pub trait AccountErasure: Send + Sync {
     fn erase(&self, user: UserId, admin: UserId) -> BoxFuture<'_, Result<(), AdminError>>;
 }
 
-impl<U, E, S, F, P, L, C> AccountErasure for EraseAccount<U, E, S, F, P, L, C>
+impl<U, E, F, P, L, C> AccountErasure for EraseAccount<U, E, F, P, L, C>
 where
     U: UserRepo + Send + Sync,
     E: AccountEraser + Send + Sync,
-    S: SendEraser + Send + Sync,
     F: ErasureFiles + Send + Sync,
     P: PrivacySettings + Send + Sync,
     L: PrivacyLog + Send + Sync,
@@ -130,14 +129,16 @@ where
     /// key is cleared too: a device that kept it could sign straight back in with the key alone
     /// (the device-key sign-in of a replica), undoing the sign-out. Its trusted-device copy stays,
     /// so a password sign-in on the device registers a key again and unlocks as before.
-    async fn end_sessions(&self, mut user: User) -> Result<(), AdminError> {
-        user.security_stamp = random_uuid(&self.env);
-        user.updated_at = self.env.now();
-        self.store.update(&user).await?;
-        for mut device in DeviceRepo::list(&self.store, user.id).await? {
+    async fn end_sessions(&self, user: User) -> Result<(), AdminError> {
+        // Only the stamp is written: the row was read before a key rotation or a password change
+        // that may have finished since, and writing it all back would undo that.
+        self.store
+            .set_security_stamp(user.id, random_uuid(&self.env), self.env.now())
+            .await?;
+        for device in DeviceRepo::list(&self.store, user.id).await? {
             TokenRepo::revoke_device(&self.store, device.id).await?;
-            if device.dpop_jkt.take().is_some() {
-                DeviceRepo::upsert(&self.store, &device).await?;
+            if let Some(key) = device.dpop_jkt.as_deref() {
+                DeviceRepo::clear_key(&self.store, device.id, key).await?;
             }
         }
         Ok(())

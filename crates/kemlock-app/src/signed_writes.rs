@@ -13,6 +13,7 @@ use crate::authenticate::Actor;
 use crate::error::AppError;
 use crate::ports::{Clock, Event, EventLog, ItemStore, StoreError};
 use kemlock_domain::{ItemDraft, ItemFormat, Owner};
+use std::collections::BTreeMap;
 
 /// Whether the write `draft` came from must be refused for lacking a signature: it is a `kem1`
 /// write with none, and the owner accepts signed writes only.
@@ -27,6 +28,23 @@ pub async fn refuses_unsigned<I: ItemStore>(
         return Ok(false);
     }
     items.signed_writes_required(draft.owner).await
+}
+
+/// [`refuses_unsigned`] for the drafts of one batch: each owner is asked about once, in `asked`.
+pub(crate) async fn refuses_unsigned_once<I: ItemStore>(
+    items: &I,
+    draft: &ItemDraft,
+    asked: &mut BTreeMap<Owner, bool>,
+) -> Result<bool, StoreError> {
+    if draft.format != ItemFormat::Kem1 || draft.signature.is_some() {
+        return Ok(false);
+    }
+    if let Some(required) = asked.get(&draft.owner) {
+        return Ok(*required);
+    }
+    let required = items.signed_writes_required(draft.owner).await?;
+    asked.insert(draft.owner, required);
+    Ok(required)
 }
 
 /// Turns the signed-only flag of an owner on or off (docs/crypto.md, "The signed-only flag"): the

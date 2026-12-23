@@ -63,6 +63,11 @@ impl FakeSends {
         self.lock().len()
     }
 
+    /// The row is gone, as after a delete from another request.
+    pub(crate) fn forget(&self, id: SendId) {
+        self.lock().remove(&id);
+    }
+
     /// Puts a row in as it is, for tests that need one in a given state.
     pub(crate) fn insert(&self, send: SendRecord) {
         self.lock().insert(send.id, send);
@@ -184,6 +189,8 @@ impl SendRepo for FakeSends {
 struct BlobsInner {
     blobs: HashMap<BlobId, Vec<u8>>,
     fail_deletes: bool,
+    /// Run once, right after the next upload has stored its bytes.
+    after_finish: Option<Box<dyn FnOnce() + Send>>,
 }
 
 #[derive(Clone, Default)]
@@ -212,8 +219,17 @@ impl FakeSendBlobs {
         self.lock().blobs.insert(blob, bytes);
     }
 
+    /// The bytes are gone, as when they were never copied here.
+    pub(crate) fn lose(&self, blob: BlobId) {
+        self.lock().blobs.remove(&blob);
+    }
+
     pub(crate) fn fail_deletes(&self) {
         self.lock().fail_deletes = true;
+    }
+
+    pub(crate) fn after_finish(&self, run: impl FnOnce() + Send + 'static) {
+        self.lock().after_finish = Some(Box::new(run));
     }
 }
 
@@ -248,7 +264,14 @@ impl BlobUpload for FakeSendUpload {
 
     async fn finish(self) -> Result<u64, BlobError> {
         let size = self.buffer.len() as u64;
-        self.blobs.lock().blobs.insert(self.blob, self.buffer);
+        let run = {
+            let mut inner = self.blobs.lock();
+            inner.blobs.insert(self.blob, self.buffer);
+            inner.after_finish.take()
+        };
+        if let Some(run) = run {
+            run();
+        }
         Ok(size)
     }
 

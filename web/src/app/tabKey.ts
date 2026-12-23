@@ -54,6 +54,25 @@ export async function tabIsOpen(tabId: string, locks: TabLocks | undefined = bro
 }
 
 /**
+ * Whether another open tab holds a session: such a tab holds its lock (`keepTabKeyAlive`). False
+ * where the browser has no locks to ask.
+ */
+export async function anotherTabSignedIn(
+  ownTabId: string | undefined,
+  locks: TabLocks | undefined = browserLocks(),
+): Promise<boolean> {
+  if (!locks) return false;
+  try {
+    const { held: locked } = await locks.query();
+    return (locked ?? []).some(
+      (lock) => lock.name?.startsWith(LOCK_PREFIX) === true && lock.name !== `${LOCK_PREFIX}${ownTabId}`,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Deletes the reload keys of closed tabs. Run before anything else on every page load. True when it
  * finished (an IndexedDB that fails outright counts: nothing could open a key there either), false
  * when it did not finish in `timeoutMs`: a hung IndexedDB, and then the caller must not restore a
@@ -149,7 +168,11 @@ export function keepTabKeyAlive(
   const purge = options.purge ?? (() => purgeClosedTabKeys());
   const beat = () => {
     const tabId = session.currentTab();
-    if (!tabId) return;
+    if (!tabId) {
+      // Signed out: this page no longer says it holds a session.
+      releaseTabLocks();
+      return;
+    }
     holdTabLock(tabId, locks);
     void (async () => {
       // Stamped first, so the cleanup never sees this page's own key as quiet.

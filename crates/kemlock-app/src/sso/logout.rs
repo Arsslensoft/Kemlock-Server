@@ -13,7 +13,7 @@ use crate::ports::{DeviceRepo, Event, EventLog, SecretSeal, TokenRepo, UserRepo}
 use crate::sso::error::SsoError;
 use crate::sso::model::LogoutClaims;
 use crate::sso::ports::{OidcProvider, SsoIdentityRepo, SsoSettingsRepo};
-use kemlock_domain::{Device, DeviceId, UserId};
+use kemlock_domain::{DeviceId, UserId};
 
 #[derive(Debug)]
 pub struct SsoLogout<U, D, T, R, O, S, E, V> {
@@ -118,12 +118,8 @@ where
                 // The device's key no longer vouches for it either: with it, a replica's
                 // device-key sign-in would put the session straight back, and an access token
                 // already issued stops working at its next request. The trusted-device copy stays.
-                if device.dpop_jkt.is_some() {
-                    let device = Device {
-                        dpop_jkt: None,
-                        ..device
-                    };
-                    self.devices.upsert(&device).await?;
+                if let Some(key) = device.dpop_jkt.as_deref() {
+                    self.devices.clear_key(device.id, key).await?;
                 }
                 ended += 1;
             }

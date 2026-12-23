@@ -43,7 +43,7 @@ use kemlock_crypto::sig::SigPublicKey;
 #[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{ItemId, Owner, ServerId, VersionVector};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -90,8 +90,12 @@ impl<
 
 /// A pull page stops growing past this many bytes, so a frame stays far below its cap.
 const PAGE_BYTES: usize = 1_500_000;
+/// How many home records are read at once while a page of them is filled.
+const HOME_CHUNK: u32 = 64;
 /// How many items one fetch asks for.
 const FETCH_CHUNK: usize = 256;
+/// The refusal of a request for leaves that don't fit one answer, which the asker reads.
+const TOO_MANY_LEAVES: &str = "too many leaves: ask for fewer buckets";
 /// The most quarantined home records one vault keeps; a stale-epoch record past it is dropped.
 const MAX_QUARANTINED: usize = 256;
 /// The most of them one signer may hold when who was the home of the record's epoch isn't known
@@ -130,6 +134,8 @@ pub struct Counts {
     /// signature, an unsigned change for a signed-only owner, a rollback) will be refused again, so
     /// a pull that left only those has nothing to compare.
     pub retry: usize,
+    /// Of the refused, the ones no key this server holds verifies: the admin is told of them.
+    pub unverified: usize,
 }
 
 impl Counts {
@@ -139,6 +145,7 @@ impl Counts {
         self.duplicates += other.duplicates;
         self.refused += other.refused;
         self.retry += other.retry;
+        self.unverified += other.unverified;
     }
 }
 
@@ -184,6 +191,8 @@ pub struct Served {
 pub struct Replica<S> {
     pub(crate) store: S,
     identity: RwLock<Arc<LocalIdentity>>,
+    /// Held while the identity is changed: each change reads what the last one kept.
+    identity_changes: tokio::sync::Mutex<()>,
     pub(crate) padding: Padding,
     pub(crate) files: Option<Arc<dyn BlobFiles>>,
     quota: Quota,
@@ -216,6 +225,37 @@ fn error_response(e: &FedError) -> Response {
     }
 }
 
+/// What reading these versions cost.
+/// The differing buckets in batches to ask leaves for, sized by what this server holds in them: a
+/// peer that holds more says so, and the batch is halved.
+fn bucket_batches(local: &[hashtree::Leaf], differing: &[u8]) -> VecDeque<Vec<u8>> {
+    let mut held = [0usize; hashtree::BUCKETS];
+    for leaf in local {
+        held[usize::from(hashtree::bucket_of(leaf.item))] += 1;
+    }
+    let mut batches = VecDeque::new();
+    let mut batch = Vec::new();
+    let mut leaves = 0;
+    for &bucket in differing {
+        let more = held[usize::from(bucket)];
+        if !batch.is_empty() && leaves + more > MAX_LEAVES {
+            batches.push_back(std::mem::take(&mut batch));
+            leaves = 0;
+        }
+        batch.push(bucket);
+        leaves += more;
+    }
+    batches.push_back(batch);
+    batches
+}
+
+fn ciphertext_bytes(entries: &[Exported]) -> u64 {
+    entries
+        .iter()
+        .map(|e| e.item.ciphertext.as_ref().map_or(0, |c| c.len() as u64))
+        .sum()
+}
+
 fn expect_changes(response: Response, vault: Owner) -> Result<(Vec<Vec<u8>>, VersionVector, bool)> {
     match response {
         Response::Changes {
@@ -234,6 +274,7 @@ impl<S: FedStore> Replica<S> {
         Replica {
             store,
             identity: RwLock::new(identity),
+            identity_changes: tokio::sync::Mutex::new(()),
             padding: Padding::Step4096,
             files: None,
             quota: Quota::default(),
@@ -287,6 +328,18 @@ impl<S: FedStore> Replica<S> {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The turn to change the identity, waited for.
+    pub(crate) async fn identity_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.identity_changes.lock().await
+    }
+
+    /// The turn to change the identity, if nothing else is changing it.
+    pub fn try_identity_turn(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+        self.identity_changes
+            .try_lock()
+            .map_err(|_| FedError::Refused("another change of this server's keys is under way"))
     }
 
     /// Swaps in a refreshed identity: a descriptor signed afresh, or a new KEM key. The server id
@@ -346,6 +399,13 @@ impl<S: FedStore> Replica<S> {
 
     /// Pins a peer after pairing: stores its identity key and what its descriptor says.
     pub async fn pin_peer(&self, descriptor: &SignedDescriptor, now: u64) -> Result<Peer> {
+        let peer = self.peer_of(descriptor, now)?;
+        self.store.insert_peer(&peer).await?;
+        Ok(peer)
+    }
+
+    /// The peer a verified descriptor describes, as it is pinned.
+    pub(crate) fn peer_of(&self, descriptor: &SignedDescriptor, now: u64) -> Result<Peer> {
         let d = &descriptor.descriptor;
         if d.server == self.server_id() {
             return Err(FedError::Refused("a server can't pair with itself"));
@@ -360,8 +420,24 @@ impl<S: FedStore> Replica<S> {
             paired_at: now,
             last_seen: None,
         };
-        self.store.insert_peer(&peer).await?;
         Ok(peer)
+    }
+
+    /// Writes `next` in place of `read`, the settings it was made from. `Refused` when they have
+    /// changed since, so that a promotion taken meanwhile isn't written over: the sender, or the
+    /// admin, tries again against what is there.
+    pub(crate) async fn write_over(
+        &self,
+        read: &VaultFederation,
+        next: &VaultFederation,
+    ) -> Result<()> {
+        if self.store.replace_vault(Some(read), next).await? {
+            Ok(())
+        } else {
+            Err(FedError::Refused(
+                "the vault's settings changed meanwhile: try again",
+            ))
+        }
     }
 
     /// Federates one of this server's own vaults to `replicas`, in that order. This server is
@@ -412,6 +488,17 @@ impl<S: FedStore> Replica<S> {
 
     // ---- serving ----
 
+    /// Counts what `peer` made this server read, and refuses it once it has had its share.
+    fn meter_export(&self, peer: ServerId, bytes: u64, now: u64) -> Result<()> {
+        if self.work.allow_export(&self.work_limits, peer, bytes, now) {
+            Ok(())
+        } else {
+            Err(FedError::Refused(
+                "too much was read for this server: try again later",
+            ))
+        }
+    }
+
     /// Answers one request from `peer`.
     pub async fn serve(&self, peer: ServerId, request: &Request, now: u64) -> Served {
         match self.serve_inner(peer, request, now).await {
@@ -435,10 +522,12 @@ impl<S: FedStore> Replica<S> {
                 limit,
             } => {
                 self.authorize(peer, *vault).await?;
+                self.meter_export(peer, 0, now)?;
                 let page = self
                     .store
-                    .export_since(*vault, since, (*limit).min(MAX_PAGE))
+                    .export_since_within(*vault, since, (*limit).min(MAX_PAGE), PAGE_BYTES)
                     .await?;
+                self.meter_export(peer, ciphertext_bytes(&page.entries), now)?;
                 let mut next = since.clone();
                 let mut records = Vec::new();
                 let mut bytes = 0usize;
@@ -499,7 +588,7 @@ impl<S: FedStore> Replica<S> {
                     .filter(|l| buckets.contains(&hashtree::bucket_of(l.item)))
                     .collect();
                 if leaves.len() > MAX_LEAVES {
-                    return Err(FedError::Refused("too many leaves: ask for fewer buckets"));
+                    return Err(FedError::Refused(TOO_MANY_LEAVES));
                 }
                 Ok(answer(Response::Leaves {
                     vault: *vault,
@@ -510,9 +599,14 @@ impl<S: FedStore> Replica<S> {
                 self.authorize(peer, *vault).await?;
                 let mut records = Vec::new();
                 let mut bytes = 0usize;
-                let mut cut = false;
+                self.meter_export(peer, 0, now)?;
                 let withheld = self.store.withheld(peer, *vault).await?;
-                for entry in self.store.export_items(*vault, items).await? {
+                let (entries, mut cut) = self
+                    .store
+                    .export_items_within(*vault, items, PAGE_BYTES)
+                    .await?;
+                self.meter_export(peer, ciphertext_bytes(&entries), now)?;
+                for entry in entries {
                     if withheld
                         .as_ref()
                         .is_some_and(|w| w.covers(&entry.item.change))
@@ -542,19 +636,36 @@ impl<S: FedStore> Replica<S> {
                 limit,
             } => {
                 self.authorize(peer, *vault).await?;
-                let wanted = (*limit).min(MAX_PAGE);
-                let mut stored = self
-                    .store
-                    .home_records(*vault, *after, wanted.saturating_add(1))
-                    .await?;
-                let more = stored.len() > usize::try_from(wanted).unwrap_or(usize::MAX);
-                stored.truncate(usize::try_from(wanted).unwrap_or(usize::MAX));
-                // Quarantined records stay with the vault's admins; peers get the applied ones.
-                let records = stored
-                    .into_iter()
-                    .filter(|r| r.status == HomeStatus::Applied)
-                    .map(|r| r.signed)
-                    .collect();
+                let wanted = usize::try_from((*limit).min(MAX_PAGE)).unwrap_or(usize::MAX);
+                let mut records = Vec::new();
+                let mut bytes = 0;
+                let mut after = *after;
+                let mut more = false;
+                // Read a few at a time: a page is held to its bytes as well as its count, or it
+                // could pass what one frame carries.
+                'read: loop {
+                    let chunk = self.store.home_records(*vault, after, HOME_CHUNK).await?;
+                    let last = chunk.len() < HOME_CHUNK as usize;
+                    for stored in chunk {
+                        after = stored.record.index;
+                        // Quarantined records stay with the vault's admins; peers get the
+                        // applied ones.
+                        if stored.status != HomeStatus::Applied {
+                            continue;
+                        }
+                        if records.len() >= wanted
+                            || (!records.is_empty() && bytes + stored.signed.len() > PAGE_BYTES)
+                        {
+                            more = true;
+                            break 'read;
+                        }
+                        bytes += stored.signed.len();
+                        records.push(stored.signed);
+                    }
+                    if last {
+                        break;
+                    }
+                }
                 Ok(answer(Response::HomeRecords {
                     vault: *vault,
                     records,
@@ -574,6 +685,23 @@ impl<S: FedStore> Replica<S> {
                     .ok_or(FedError::UnknownVault)?;
                 if !current.holds(peer) {
                     return Err(FedError::Refused("the peer is not in the vault's set"));
+                }
+                // Kept for the admin of this server too, and answered as any passed epoch is, which
+                // older and newer servers read alike.
+                if home::rivals(&current, &promotion) {
+                    let mut held = current.held_demotion.clone();
+                    held.retain(|r| {
+                        home::peek_promotion(r).is_ok_and(|p| p.new_home != promotion.new_home)
+                    });
+                    held.push(record.clone());
+                    if held != current.held_demotion {
+                        let held = VaultFederation {
+                            held_demotion: held,
+                            ..current.clone()
+                        };
+                        self.write_over(&current, &held).await?;
+                    }
+                    return Err(FedError::Refused(home::ALREADY_PASSED));
                 }
                 let mut next = home::apply_promotion(&current, &promotion)?;
                 // A promotion that takes the home away from this server waits for this server's
@@ -600,16 +728,17 @@ impl<S: FedStore> Replica<S> {
                     held.retain(|r| {
                         home::peek_promotion(r).is_ok_and(|p| {
                             p.new_home != promotion.new_home
-                                && home::apply_promotion(&current, &p).is_ok()
+                                && (home::apply_promotion(&current, &p).is_ok()
+                                    || home::rivals(&current, &p))
                         })
                     });
                     held.push(record.clone());
                     if held != current.held_demotion {
                         let held = VaultFederation {
                             held_demotion: held,
-                            ..current
+                            ..current.clone()
                         };
-                        self.store.put_vault(&held).await?;
+                        self.write_over(&current, &held).await?;
                     }
                     return Err(FedError::Refused(if is_home {
                         "this server is the vault's home: its admin must accept the promotion"
@@ -620,7 +749,8 @@ impl<S: FedStore> Replica<S> {
                     }));
                 }
                 next.promotion = Some(record.clone());
-                self.store.put_vault(&next).await?;
+                self.write_over(&current, &next).await?;
+                self.retire_offer(&next).await?;
                 Ok(answer(Response::Ack))
             }
             Request::Bye => Ok(answer(Response::Ack)),
@@ -689,6 +819,10 @@ impl<S: FedStore> Replica<S> {
                 Ok(answer(
                     self.serve_sends(peer, *vault, *after, *limit).await?,
                 ))
+            }
+            Request::Manifest { vault, have } => {
+                self.authorize(peer, *vault).await?;
+                Ok(answer(self.serve_manifest(*vault, *have).await?))
             }
         }
     }
@@ -815,6 +949,7 @@ impl<S: FedStore> Replica<S> {
                 Ok(record) => record,
                 Err(retry) => {
                     counts.refused += 1;
+                    counts.unverified += 1;
                     counts.retry += usize::from(retry);
                     continue;
                 }
@@ -834,10 +969,15 @@ impl<S: FedStore> Replica<S> {
             // A relayed change is accepted from an origin we are paired with or one in the vault's
             // set (whose key a peer vouched for), and from no other.
             let origin = record.change.origin;
-            if origin != me && !direct.contains_key(&origin) && !settings.holds(origin) {
-                return Err(FedError::Refused(
-                    "a change from an origin outside the vault's set",
-                ));
+            // One that has left the set keeps what it wrote: the home vouched for it, or it was
+            // the home, and a key is still held that the signature verified under.
+            let former = settings.home_history.iter().any(|(_, s)| *s == origin)
+                && keys.contains_key(&origin);
+            if origin != me && !direct.contains_key(&origin) && !settings.holds(origin) && !former {
+                tracing::warn!(%origin, "a change from an origin outside the vault's set was left out");
+                counts.refused += 1;
+                counts.retry += 1;
+                continue;
             }
             // A change is applied once: one already held costs nothing, so a peer that sends the
             // same records again (a comparison fetches whatever differs) can't use up the quota of
@@ -970,48 +1110,60 @@ impl<S: FedStore> Replica<S> {
             });
         }
         let differing = hashtree::differing_buckets(&tree.buckets, &buckets);
-        let remote = match channel
-            .call(&Request::Leaves {
-                vault,
-                buckets: differing.clone(),
-            })
-            .await?
-        {
-            Response::Leaves { vault: v, leaves } if v == vault => leaves,
-            Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
-            _ => return Err(FedError::Malformed("an unexpected response to leaves")),
-        };
-        // Only the leaves of the buckets we asked about are comparable.
-        let local_in_buckets: Vec<_> = local
-            .into_iter()
-            .filter(|l| differing.contains(&hashtree::bucket_of(l.item)))
-            .collect();
-        let remote: Vec<_> = remote
-            .into_iter()
-            .filter(|l| differing.contains(&hashtree::bucket_of(l.item)))
-            .collect();
-        let diff = hashtree::diff(&local_in_buckets, &remote);
-
+        let mut wanted = bucket_batches(&local, &differing);
         let mut fetched = Counts::default();
-        for chunk in diff.fetch.chunks(FETCH_CHUNK) {
-            let response = channel
-                .call(&Request::Fetch {
+        let mut to_push = Vec::new();
+        while let Some(batch) = wanted.pop_front() {
+            let remote = match channel
+                .call(&Request::Leaves {
                     vault,
-                    items: chunk.to_vec(),
+                    buckets: batch.clone(),
                 })
-                .await?;
-            let (records, _, more) = expect_changes(response, vault)?;
-            fetched.add(&self.apply_envelopes(peer, vault, &records).await?);
-            if more {
-                // The peer cut the answer short: what it left out is asked for at the next
-                // comparison, which comes soon.
-                fetched.retry += 1;
+                .await?
+            {
+                Response::Leaves { vault: v, leaves } if v == vault => leaves,
+                // The peer holds more in these buckets than one answer carries: ask for half.
+                Response::Error { detail, .. } if detail == TOO_MANY_LEAVES && batch.len() > 1 => {
+                    let (first, second) = batch.split_at(batch.len() / 2);
+                    wanted.push_front(second.to_vec());
+                    wanted.push_front(first.to_vec());
+                    continue;
+                }
+                Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
+                _ => return Err(FedError::Malformed("an unexpected response to leaves")),
+            };
+            // Only the leaves of the buckets we asked about are comparable.
+            let local_in_buckets: Vec<_> = local
+                .iter()
+                .filter(|l| batch.contains(&hashtree::bucket_of(l.item)))
+                .cloned()
+                .collect();
+            let remote: Vec<_> = remote
+                .into_iter()
+                .filter(|l| batch.contains(&hashtree::bucket_of(l.item)))
+                .collect();
+            let diff = hashtree::diff(&local_in_buckets, &remote);
+            for chunk in diff.fetch.chunks(FETCH_CHUNK) {
+                let response = channel
+                    .call(&Request::Fetch {
+                        vault,
+                        items: chunk.to_vec(),
+                    })
+                    .await?;
+                let (records, _, more) = expect_changes(response, vault)?;
+                fetched.add(&self.apply_envelopes(peer, vault, &records).await?);
+                if more {
+                    // The peer cut the answer short: what it left out is asked for at the next
+                    // comparison, which comes soon.
+                    fetched.retry += 1;
+                }
             }
+            to_push.extend(diff.push);
         }
         Ok(ReconcileReport {
             in_step: false,
             fetched,
-            to_push: diff.push,
+            to_push,
         })
     }
 
@@ -1038,13 +1190,19 @@ impl<S: FedStore> Replica<S> {
             refused: 0,
             behind: false,
         };
-        let epoch = self
+        let settings = self
             .store
             .get_vault(vault)
             .await?
-            .ok_or(FedError::UnknownVault)?
-            .epoch;
+            .ok_or(FedError::UnknownVault)?;
+        let epoch = settings.epoch;
+        let me = self.server_id();
         let mut after = self.store.last_home_index_of(vault, peer, epoch).await?;
+        // A server that was never the home holds nothing of its own to give the home: what it
+        // has up to the home's newest record came from here, and isn't read again every visit.
+        if settings.home == me && !settings.home_history.iter().any(|(_, s)| *s == peer) {
+            after = after.max(self.store.last_home_index_of(vault, me, epoch).await?);
+        }
         // What the vault holds, with the records a newer one of the same entity replaces dropped.
         let (_, mut plan) = self.survey_home_records(vault).await?;
         // A visit reads a bounded number of pages, and picks up where it stopped at the next.
@@ -1072,7 +1230,19 @@ impl<S: FedStore> Replica<S> {
             let (keys, pinned) = self.directory_with_pinned(vault).await?;
             let page_start = after;
             for envelope in envelopes {
-                let record: HomeRecord = home::open_home_record(&envelope, &keys)?;
+                // One record that can't be checked or placed (a server that has left the vault
+                // since) is left out; the newer ones behind it still apply.
+                let record: HomeRecord = match home::open_home_record(&envelope, &keys) {
+                    Ok(record) => record,
+                    Err(e) => {
+                        tracing::warn!(%peer, error = %e, "a home record that can't be checked was left out");
+                        sync.refused += 1;
+                        if let Some(index) = home::claimed_index(&envelope) {
+                            after = after.max(index);
+                        }
+                        continue;
+                    }
+                };
                 if record.vault != vault {
                     return Err(FedError::Invalid("a home record for another vault"));
                 }
@@ -1090,15 +1260,27 @@ impl<S: FedStore> Replica<S> {
                     .get_vault(vault)
                     .await?
                     .ok_or(FedError::UnknownVault)?;
-                let verdict = home::judge(&current, &record)?;
+                let verdict = match home::judge(&current, &record) {
+                    Ok(verdict) => verdict,
+                    Err(e) => {
+                        tracing::warn!(%peer, signer = %record.signer, error = %e, "a home record was left out");
+                        sync.refused += 1;
+                        continue;
+                    }
+                };
                 // A record an applied one of the same entity has replaced was held, and dropped, or
-                // is about to be: it is not stored again.
+                // is about to be: it is not stored again. An old epoch's record from the server
+                // that made it is another matter: it is past what this server had from it, so it
+                // was written without this server, and is kept for the admins. A new home says
+                // the whole state again, which would otherwise hide every such change.
+                let missed = verdict == Verdict::Quarantine && record.signer == peer;
                 let entity =
                     publish::entity_key(&record.payload).map(|key| (record.kind.clone(), key));
-                if entity
-                    .as_ref()
-                    .and_then(|key| plan.heads.get(key))
-                    .is_some_and(|head| *head > record.index)
+                if !missed
+                    && entity
+                        .as_ref()
+                        .and_then(|key| plan.heads.get(key))
+                        .is_some_and(|head| *head > record.index)
                 {
                     continue;
                 }
@@ -1249,7 +1431,8 @@ impl<S: FedStore> Replica<S> {
         let signed = record.sign(&self.identity().signing)?.encode();
         let mut next = home::apply_promotion(&current, &record)?;
         next.promotion = Some(signed.clone());
-        self.store.put_vault(&next).await?;
+        self.write_over(&current, &next).await?;
+        self.retire_offer(&next).await?;
         Ok(signed)
     }
 
@@ -1278,12 +1461,13 @@ impl<S: FedStore> Replica<S> {
         let promotion = home::open_promotion(&record, &keys)?;
         let mut next = home::apply_promotion(&current, &promotion)?;
         next.promotion = Some(record);
-        self.store.put_vault(&next).await?;
+        self.write_over(&current, &next).await?;
+        self.retire_offer(&next).await?;
         Ok(next)
     }
 
     /// The admin refuses the promotion held for `vault`: it is dropped and nothing changes. The
-    /// server that signed it announces it again at its next run of this process, and it is held
+    /// server that signed it announces it again at its next visit, and it is held
     /// again; the way to stop that is to unpair it, or to take it out of the vault's set.
     pub async fn refuse_demotion(&self, vault: Owner) -> Result<VaultFederation> {
         self.refuse_promotion_of(vault, None).await
@@ -1309,9 +1493,9 @@ impl<S: FedStore> Replica<S> {
                 .filter(|r| **r != record)
                 .cloned()
                 .collect(),
-            ..current
+            ..current.clone()
         };
-        self.store.put_vault(&next).await?;
+        self.write_over(&current, &next).await?;
         Ok(next)
     }
 
@@ -1326,6 +1510,43 @@ impl<S: FedStore> Replica<S> {
             }
         }
         Ok(out)
+    }
+
+    /// Announces `record`, the promotion that made this server `vault`'s home, and first any the
+    /// peer missed before it. True once the peer is at its epoch or past it, false while the peer
+    /// holds it for its admin or won't take it: it is announced again at the next visit.
+    pub async fn announce_up_to<C: Channel>(
+        &self,
+        channel: &mut C,
+        vault: Owner,
+        record: &[u8],
+    ) -> Result<bool> {
+        match self.announce(channel, record.to_vec()).await {
+            Ok(()) => return Ok(true),
+            // The peer is past this epoch already.
+            Err(FedError::Remote(why)) if why == home::ALREADY_PASSED => return Ok(true),
+            Err(FedError::Remote(why)) if why == home::SKIPS_AN_EPOCH => {}
+            Err(FedError::Remote(why)) => {
+                tracing::debug!(%why, "a peer didn't take a promotion");
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        }
+        for earlier in self.store.earlier_promotions(vault).await? {
+            match self.announce(channel, earlier).await {
+                // The ones the peer has passed, or holds for its admin, say so.
+                Ok(()) | Err(FedError::Remote(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        match self.announce(channel, record.to_vec()).await {
+            Ok(()) => Ok(true),
+            Err(FedError::Remote(why)) => {
+                tracing::debug!(%why, "a peer didn't take a promotion");
+                Ok(why == home::ALREADY_PASSED)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Sends a signed promotion record to a peer.
@@ -1657,6 +1878,41 @@ mod tests {
         assert!(written.change.hlc.millis() < ahead);
     }
 
+    /// Answers as a peer whose buckets each fill a whole answer.
+    struct Crowded<'a>(Direct<'a, MemoryStore>);
+
+    impl Channel for Crowded<'_> {
+        async fn call(&mut self, request: &Request) -> Result<Response> {
+            if let Request::Leaves { buckets, .. } = request
+                && buckets.len() > 1
+            {
+                return Ok(Response::error(code::REFUSED, TOO_MANY_LEAVES));
+            }
+            self.0.call(request).await
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_asks_for_fewer_buckets_when_an_answer_would_not_fit() {
+        let t = two().await;
+        let ids: Vec<ItemId> = (0..4).map(|_| ItemId::random()).collect();
+        for id in &ids {
+            t.a.store
+                .put(draft(*id, t.vault, None, 1, 1_000))
+                .expect("put");
+        }
+        let mut channel = Crowded(Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        });
+        let report =
+            t.b.reconcile(&mut channel, t.a.server_id(), t.vault)
+                .await
+                .expect("reconcile");
+        assert_eq!(report.fetched.applied, 4);
+        assert!(ids.iter().all(|id| t.b.store.get(*id).is_some()));
+    }
+
     #[tokio::test]
     async fn reconcile_finds_what_a_pull_missed() {
         let t = two().await;
@@ -1818,6 +2074,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stale_change_is_kept_though_the_new_home_has_said_that_entity_again() {
+        use crate::cbor::Value;
+        let t = two().await;
+        let of_entity = |index: u64, epoch: u64, signer: &Replica<MemoryStore>, value: u64| {
+            let record = HomeRecord {
+                vault: t.vault,
+                index,
+                epoch,
+                kind: "member-added".to_owned(),
+                payload: Value::map(vec![(1, Value::bytes(&[7; 16])), (2, Value::Uint(value))])
+                    .encode(),
+                signer: signer.server_id(),
+            };
+            StoredHomeRecord {
+                signed: record
+                    .sign(&signer.identity().signing)
+                    .expect("sign")
+                    .encode(),
+                record,
+                status: HomeStatus::Applied,
+            }
+        };
+        t.a.store
+            .put_home_record(&of_entity(home::home_index(1, 1), 1, &t.a, 1))
+            .await
+            .expect("put");
+        t.b.pull_home_records(
+            &mut Direct {
+                remote: &t.a,
+                caller: t.b.server_id(),
+            },
+            t.a.server_id(),
+            t.vault,
+        )
+        .await
+        .expect("sync");
+        let promotion = t.b.promote(t.vault, NOW).await.expect("promote");
+        t.b.announce(
+            &mut Direct {
+                remote: &t.a,
+                caller: t.b.server_id(),
+            },
+            promotion,
+        )
+        .await
+        .expect_err("held, not applied");
+        t.a.accept_demotion(t.vault)
+            .await
+            .expect("A's admin accepts");
+        // B, the home now, says the entity again; A had changed it while it was cut off.
+        t.b.store
+            .put_home_record(&of_entity(home::home_index(2, 1), 2, &t.b, 1))
+            .await
+            .expect("put");
+        t.a.store
+            .put_home_record(&of_entity(home::home_index(1, 2), 1, &t.a, 2))
+            .await
+            .expect("put");
+        let sync =
+            t.b.pull_home_records(
+                &mut Direct {
+                    remote: &t.a,
+                    caller: t.b.server_id(),
+                },
+                t.a.server_id(),
+                t.vault,
+            )
+            .await
+            .expect("sync");
+        assert_eq!((sync.applied, sync.quarantined), (0, 1));
+    }
+
+    #[tokio::test]
     async fn a_replica_that_promotes_itself_cant_take_the_vault_or_erase_the_homes_copy() {
         let t = two().await;
         let a_id = t.a.server_id();
@@ -1897,6 +2226,148 @@ mod tests {
                 .expect("get")
                 .expect("vault");
         assert_eq!(at_a.home, t.a.server_id(), "still the home");
+    }
+
+    #[tokio::test]
+    async fn a_record_too_large_for_one_travels_in_parts() {
+        use crate::cbor::Value;
+        let t = two().await;
+        let payload = Value::map(vec![
+            (0, Value::Uint(1)),
+            (1, Value::bytes(&[1; 16])),
+            (2, Value::bytes(&vec![3; 300 * 1024])),
+        ])
+        .encode();
+        // Published once, and read back as published.
+        for expected in [true, false] {
+            assert_eq!(
+                t.a.publish_home_record(t.vault, "k", payload.clone())
+                    .await
+                    .expect("publish"),
+                Some(expected)
+            );
+        }
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        let sync =
+            t.b.pull_home_records(&mut from_a, t.a.server_id(), t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 2);
+        let records = t.b.held_home_records(t.vault).await.expect("records");
+        let last = &records.last().expect("a part").record;
+        let joined = t.b.joined_record(last).await.expect("whole");
+        assert_eq!((joined.kind.as_str(), joined.payload), ("k", payload));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_missed_a_promotion_is_given_it_before_the_latest() {
+        use crate::extra::PromotionMode;
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let a = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        a.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        let settings = VaultFederation::federated(vault, ia.server, vec![ib.server, ic.server]);
+        for replica in [&a, &b, &c] {
+            replica.store.put_vault(&settings).await.expect("put");
+        }
+        // B takes over and A takes it back, all while C is away.
+        let first = b.promote(vault, NOW).await.expect("promote");
+        let mut to_a = Direct {
+            remote: &a,
+            caller: ib.server,
+        };
+        b.announce(&mut to_a, first)
+            .await
+            .expect_err("held for A's admin");
+        a.accept_demotion(vault).await.expect("accepted");
+        let second = a.promote(vault, NOW).await.expect("promote");
+
+        let mut to_c = Direct {
+            remote: &c,
+            caller: ia.server,
+        };
+        // C's admin decides: nothing is said to have taken hold.
+        assert_eq!(a.announce_up_to(&mut to_c, vault, &second).await, Ok(false));
+        c.store.set_promotion_mode(PromotionMode::Auto);
+        assert_eq!(a.announce_up_to(&mut to_c, vault, &second).await, Ok(true));
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert_eq!((at_c.home, at_c.epoch), (ia.server, 3));
+        // Said again, a server that is already there just agrees.
+        assert_eq!(a.announce_up_to(&mut to_c, vault, &second).await, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn a_page_of_home_records_is_held_to_its_bytes() {
+        use crate::cbor::Value;
+        let t = two().await;
+        for n in 0..10 {
+            let payload = Value::map(vec![
+                (0, Value::Uint(1)),
+                (1, Value::bytes(&[n; 16])),
+                (2, Value::bytes(&vec![n; 200 * 1024])),
+            ])
+            .encode();
+            t.a.publish_home_record(t.vault, "k", payload)
+                .await
+                .expect("publish");
+        }
+        let request = Request::HomeRecords {
+            vault: t.vault,
+            after: 0,
+            limit: 500,
+        };
+        let served = t.a.serve(t.b.server_id(), &request, NOW).await;
+        let Response::HomeRecords { records, more, .. } = served.response else {
+            panic!("home records");
+        };
+        assert!(more && records.len() < 10, "{}", records.len());
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        let sync =
+            t.b.pull_home_records(&mut from_a, t.a.server_id(), t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 10);
+    }
+
+    #[tokio::test]
+    async fn a_new_home_says_again_what_the_old_one_said() {
+        use crate::cbor::Value;
+        let entity = Value::map(vec![(0, Value::Uint(1)), (1, Value::bytes(&[1; 16]))]).encode();
+        let t = two().await;
+        let a_id = t.a.server_id();
+        t.a.publish_home_record(t.vault, "k", entity.clone())
+            .await
+            .expect("publish");
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        t.b.pull_home_records(&mut from_a, a_id, t.vault)
+            .await
+            .expect("sync");
+        t.b.promote(t.vault, NOW).await.expect("promote");
+        // The same payload is made once more, under the new epoch, and then no more.
+        for expected in [true, false] {
+            assert_eq!(
+                t.b.publish_home_record(t.vault, "k", entity.clone())
+                    .await
+                    .expect("publish"),
+                Some(expected)
+            );
+        }
     }
 
     #[tokio::test]
@@ -2514,6 +2985,70 @@ mod tests {
             .expect("accepted");
         assert_eq!((next.home, next.epoch), (ic.server, 2));
         assert!(next.held_demotion.is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_homes_at_one_epoch_are_kept_for_the_admin_of_each() {
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        b.pin_peer(&ic.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        let settings = VaultFederation::federated(vault, ia.server, vec![ib.server, ic.server]);
+        for replica in [&b, &c] {
+            replica.store.put_vault(&settings).await.expect("put");
+        }
+        // Each admin promotes before the two servers have seen each other.
+        let by_b = b.promote(vault, NOW).await.expect("promote");
+        let by_c = c.promote(vault, NOW).await.expect("promote");
+        let mut to_c = Direct {
+            remote: &c,
+            caller: ib.server,
+        };
+        let mut to_b = Direct {
+            remote: &b,
+            caller: ic.server,
+        };
+        // Said once, as for any peer that is at this epoch: the other side keeps it.
+        assert!(
+            b.announce_up_to(&mut to_c, vault, &by_b)
+                .await
+                .expect("said")
+        );
+        assert!(
+            c.announce_up_to(&mut to_b, vault, &by_c)
+                .await
+                .expect("said")
+        );
+        let at_b = b.store.get_vault(vault).await.expect("get").expect("vault");
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert_eq!((at_b.home, at_b.epoch), (ib.server, 2));
+        assert_eq!((at_c.home, at_c.epoch), (ic.server, 2));
+        assert_eq!(at_b.held_demotion, vec![by_c]);
+        assert_eq!(at_c.held_demotion, vec![by_b.clone()]);
+        assert!(c.accept_demotion(vault).await.is_err());
+
+        // Unpairing the other home is one way out, and it takes its claim along: on a third
+        // server too, which is home of neither.
+        let third = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        third.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let mut kept = at_c.clone();
+        kept.held_demotion = vec![by_b.clone()];
+        third.store.put_vault(&kept).await.expect("put");
+        third.store.remove_peer(ib.server).await.expect("unpaired");
+        let at_third = third
+            .store
+            .get_vault(vault)
+            .await
+            .expect("get")
+            .expect("vault");
+        assert!(at_third.held_demotion.is_empty());
+        c.store.remove_peer(ib.server).await.expect("unpaired");
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert!(at_c.held_demotion.is_empty());
     }
 
     #[tokio::test]

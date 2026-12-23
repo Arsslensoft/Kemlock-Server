@@ -14,6 +14,7 @@ use crate::notify;
 use crate::passkeys;
 use crate::security_headers;
 use crate::sends::{self, SendJobs};
+use crate::shared_keys;
 use crate::source;
 use crate::sso;
 use crate::two_step;
@@ -138,6 +139,8 @@ pub struct Built {
     pub mailer: SwitchMailer,
     /// Outgoing email notices used by background jobs (such as `ApproveDue`).
     pub notices: kemlock_app::notices::Notices,
+    /// Mail to the admins about what the server did.
+    pub admin_mail: kemlock_notify::mail::AdminMail,
     /// Makes the push relays follow the saved settings.
     pub push: crate::notify::PushFollower,
 }
@@ -191,6 +194,21 @@ where
         path: config.data_folder.display().to_string(),
         source,
     })?;
+    // A mistyped setting stops the start here, before anything is touched.
+    let file = live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
+    let set = Layered::from_config(config, file);
+    for warning in live::check_settings(&set) {
+        tracing::warn!("{warning}");
+    }
+    for name in live::retired_settings(&set, config.config_file.as_deref()) {
+        tracing::warn!("{name} is retired and does nothing: remove it from the settings");
+    }
+    for key in live::unknown_file_keys(config.config_file.as_deref()) {
+        tracing::warn!(
+            key,
+            "the config file has a key nothing reads: is it mistyped?"
+        );
+    }
     match keys::remove_old_token_key(&config.data_folder) {
         Ok(true) => tracing::info!("deleted the old token key (rsa_key.pem) from the data folder"),
         Ok(false) => {}
@@ -198,17 +216,19 @@ where
             tracing::warn!(error = %e, "couldn't delete the old token key from the data folder")
         }
     }
+    // Before any key is read or made: a restore that was cut off has some still beside their places.
+    if let Some(why) = crate::restore::unfinished_restore(&config.data_folder) {
+        return Err(RunError::Config(why));
+    }
     // Wiped when `build` returns: the seal keeps its own copy, which it wipes on drop.
     let server_key = Zeroizing::new(keys::load_or_create_server_key(
         &config.data_folder,
         config.server_key.as_deref(),
     )?);
     let seal = ServerSeal::new(&server_key);
-    let opaque = keys::load_opaque_server(&config.data_folder, &seal)?;
-    let opaque2 = keys::load_opaque2_server(&config.data_folder, &seal)?;
-    let opaque2_signing = keys::load_opaque2_signing_key(&config.data_folder, &seal)?;
-    let signing_key = keys::load_signing_key(&config.data_folder, &seal)?;
 
+    // A backup, restore or drill that was killed leaves the database in plain behind.
+    kemlock_backup::remove_abandoned_work(&config.data_folder, std::time::SystemTime::now());
     // On PostgreSQL and MySQL a backup archive goes first when backups are set up; SQLite is
     // copied by the store itself.
     crate::backups::before_migration(config)
@@ -217,6 +237,38 @@ where
     let store = SqlStore::connect(&config.database_url)
         .await
         .map_err(|e| RunError::Store(e.to_string()))?;
+    // A server with a data folder of its own has no note of a restore that did not finish: the
+    // database says so too.
+    if store
+        .restore_unfinished()
+        .await
+        .map_err(|e| RunError::Store(e.to_string()))?
+    {
+        return Err(RunError::Config(
+            "a restore into this database did not finish: run the same `kemlock-cli restore` again \
+             before starting the server"
+                .to_owned(),
+        ));
+    }
+    // Each key file has a copy in the database, which every replica takes (see `shared_keys`).
+    let folder = &config.data_folder;
+    let opaque = shared_keys::shared(&store, folder, keys::OPAQUE_SETUP_FILE, || {
+        Ok(keys::load_opaque_server(folder, &seal)?)
+    })
+    .await?;
+    let opaque2 = shared_keys::shared(&store, folder, keys::OPAQUE2_SETUP_FILE, || {
+        Ok(keys::load_opaque2_server(folder, &seal)?)
+    })
+    .await?;
+    let opaque2_signing =
+        shared_keys::shared(&store, folder, keys::OPAQUE2_SIGNING_KEY_FILE, || {
+            Ok(keys::load_opaque2_signing_key(folder, &seal)?)
+        })
+        .await?;
+    let signing_key = shared_keys::shared(&store, folder, keys::SIGNING_KEY_FILE, || {
+        Ok(keys::load_signing_key(folder, &seal)?)
+    })
+    .await?;
     let crypto = {
         use kemlock_app::ports::OpaqueEpochRepo;
         use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus};
@@ -422,16 +474,12 @@ where
                 _ => None,
             })
     };
-    if let Some(v) = env_bool("KEMLOCK_REQUIRE_2SKD") {
-        api.live.set_require_2skd(v);
-    }
     if let Some(v) = env_bool("KEMLOCK_ALLOW_WEB_VAULT") {
         api.live.set_allow_web_vault(v);
     }
 
     let (blobs, blob_settings) = files::open_blobs(&config.data_folder)?;
 
-    let (sends_router, spaces_router, send_jobs) = sends::wire(&config.data_folder, &api, &store)?;
     let sso_runtime =
         sso::runtime(store.clone()).map_err(|e| RunError::Config(format!("SSO: {e}")))?;
     let relying_party = passkeys::relying_party(&config.domain)
@@ -441,19 +489,15 @@ where
     let admin_erasure = kemlock_app::privacy::EraseAccount {
         users: store.clone(),
         eraser: store.clone(),
-        sends: erasure_files.send_eraser(&store),
         files: erasure_files.clone(),
         settings: store.clone(),
         log: store.clone(),
         env: api.crypto.clone(),
+        notices: api.background_notices(),
     };
-    let account_routes = kemlock_api_kem::account_router(
-        api.clone(),
-        store.clone(),
-        erasure_files.send_eraser(&store),
-        erasure_files,
-    );
+    let account_routes = kemlock_api_kem::account_router(api.clone(), store.clone(), erasure_files);
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
+    federation::share_identity(config, &server_key, &store).await?;
     let federated = federation::wire(
         config,
         &server_key,
@@ -464,6 +508,8 @@ where
     )?;
     let (files_router, files) =
         files::wire(&api, &store, blobs, &blob_settings, federated.fetcher())?;
+    let (sends_router, spaces_router, send_jobs) =
+        sends::wire(&config.data_folder, &api, &store, federated.fetcher())?;
     // The security reports: Have I Been Pwned, the lists and the admin's settings for them.
     let reports = crate::reports::runtime(&store, &two_step, api.crypto.clone(), layered.clone())?;
     let router = Router::new()
@@ -540,7 +586,7 @@ where
                 api.crypto.clone(),
             ))
             // "Delete user" takes the whole erasure: Sends, files, the sign-in log, federated peers.
-            .with_account_erasure(Arc::new(admin_erasure))
+            .with_account_erasure(api.erasing_to_its_end(Arc::new(admin_erasure)))
             .on_settings_saved({
                 let settings = settings.clone();
                 move || settings.nudge()
@@ -598,6 +644,7 @@ where
         settings,
         mailer: notifications.mailer,
         notices: notifications.notices,
+        admin_mail: notifications.admin_mail,
         push: notifications.push_follower,
     })
 }
@@ -676,6 +723,9 @@ fn is_remote_plain_http(domain: &str) -> bool {
     }
 }
 
+/// How long a stopping server waits for the mail it still has to send.
+const MAIL_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Runs the server until it is asked to stop.
 pub async fn run(config: Config) -> Result<(), RunError> {
     if is_remote_plain_http(&config.domain) {
@@ -719,7 +769,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         replication,
         settings,
         mailer,
-        notices,
+        admin_mail,
         push,
         ..
     } = build(&config).await?;
@@ -756,12 +806,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     // The background jobs (old tombstones, emergency-access timer, expired device approvals,
     // orphaned files) each run on one replica at a time, under a lease.
-    let background = jobs::spawn_all(&store, &api.crypto, files, &notices);
+    let background = jobs::spawn_all(&store, &api.crypto, files, &api.hub.notices(), &admin_mail);
     // Retention, backups and accounts whose deletion grace period ended.
     let retention = crate::privacy::spawn_retention(
         store.clone(),
         api.crypto.clone(),
         crate::privacy::server_files(&config.data_folder).map_err(RunError::Config)?,
+        api.hub.notices(),
     );
     // A bad backup setting in the environment stops the start; the schedule itself follows the
     // saved settings from here on.
@@ -775,6 +826,17 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         shutdown_signal(),
     )
     .await;
+    // Mail still on its way goes out, and an account erasure under way finishes, before the
+    // process ends.
+    if tokio::time::timeout(MAIL_DRAIN_TIMEOUT, api.background.drain())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            "the server stopped before its background work was done: some mail may not have been \
+             sent, and an account erasure may not have finished"
+        );
+    }
     background.abort();
     retention.abort();
     settings_poll.abort();

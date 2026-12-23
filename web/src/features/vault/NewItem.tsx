@@ -16,10 +16,11 @@ import { canCopy, copyFields, copySeed } from './copyDraft';
 import { KindForm } from './forms';
 import { FormEnvContext } from './forms/env';
 import type { Described } from './forms/parts';
+import { hasUnsavedItemForm } from './forms/unsaved';
 import { itemFiles, useVaultActions, useVaultItem, useWritableCollections } from './hooks';
 import { KIND_ORDER, type KnownKind, isEditable, isKnownKind, kindLabel } from './kinds';
 import { formLinks, incomingLinks } from './links';
-import { type FormResult, UploadError, saveWithExtras } from './saveFlow';
+import { type FormResult, UploadError, asNewItem, saveWithExtras } from './saveFlow';
 import { useItemFormEnv } from './useItemFormEnv';
 import { type VaultItem, vaultStore } from './vault';
 
@@ -47,7 +48,7 @@ export default function NewItem() {
   const search = useSearch({ strict: false }) as { kind?: KnownKind; copyOf?: string };
   const { item, isLoading } = useVaultItem(itemId);
   const copying = useVaultItem(search.copyOf);
-  const { save, remove } = useVaultActions();
+  const { save, remove, readBack } = useVaultActions();
   // Where a new item goes: '' is the account's own vault, otherwise `<space id>/<collection id>`. Until
   // the person picks, a copy goes where its original is, when they may write there.
   const [picked, setWhere] = useState<string | undefined>(undefined);
@@ -85,7 +86,11 @@ export default function NewItem() {
   // An item that can't be read, or that is not copied (a passkey, a file), has nothing to fill a form from.
   const source = found && canCopy(found) ? found : undefined;
   const chosen = search.kind ?? (source && isKnownKind(source.kind) ? source.kind : undefined);
-  const kind: KnownKind = editing && item && isKnownKind(item.kind) ? item.kind : (chosen ?? 'login');
+  // The item left the vault while its form holds unsaved changes: the form stays, and Save keeps
+  // what it holds as a new item.
+  const gone = editing && !isLoading && item === undefined && baseItem?.id === itemId && hasUnsavedItemForm();
+  const shown = item ?? (gone ? baseItem : undefined);
+  const kind: KnownKind = editing && shown && isKnownKind(shown.kind) ? shown.kind : (chosen ?? 'login');
   const pinnedExisting = editing ? (savedItem ?? (baseItem?.id === itemId ? baseItem : item)) : savedItem;
   const existing = pinnedExisting;
   const remoteChanged =
@@ -101,6 +106,8 @@ export default function NewItem() {
       : undefined;
   const where = picked ?? (sourceHome ? `${sourceHome.spaceId}/${sourceHome.collectionId}` : '');
   const env = useItemFormEnv(existing?.id);
+  /** The id this form's new item is made under, the same for every try. */
+  const formId = useRef<string | undefined>(undefined);
   // What the item had when the form opened: what it links to now is compared with the links, and the
   // files it keeps with the files, so an end or a file that failed once is dealt with by the next Save.
   const opened = useRef<{ links: string[]; files: string[] } | undefined>(undefined);
@@ -121,7 +128,7 @@ export default function NewItem() {
   }
   // Saving an item that couldn't be opened would replace its body with what the form holds.
   const unreadable = (editing && item?.data === null) || found?.data === null;
-  if ((editing && (!item || !isEditable(item.kind) || item.data === null)) || (copyOf !== undefined && !source)) {
+  if ((editing && (!shown || !isEditable(shown.kind) || shown.data === null)) || (copyOf !== undefined && !source)) {
     return (
       <div className="empty">
         <h1 className="page-title">{t('item.missing.title')}</h1>
@@ -146,9 +153,12 @@ export default function NewItem() {
   // A contact is one person's own statement: it stays in the account's own vault. A passkey is
   // made by a website, so nothing is saved from its page and there is nowhere to pick.
   const picksWhere = kind !== 'contact' && kind !== 'passkey';
-  const target = picksWhere
-    ? collections.data?.find((c) => `${c.spaceId}/${c.collectionId}` === where)
-    : undefined;
+  // What replaces a deleted item goes where that one was, when this person may still write there.
+  const target = gone
+    ? collections.data?.find((c) => c.collectionId === baseItem?.collectionId)
+    : picksWhere
+      ? collections.data?.find((c) => `${c.spaceId}/${c.collectionId}` === where)
+      : undefined;
   const owner = target ? `space:${target.spaceId}` : `user:${session.getState().userId ?? ''}`;
   const collectionId = target?.collectionId;
   const heldIn = item?.collectionId
@@ -182,28 +192,38 @@ export default function NewItem() {
   }
 
   async function submit(result: FormResult) {
+    formId.current ??= globalThis.crypto.randomUUID();
     if (busyRef.current) return;
     busyRef.current = true;
     setPending(true);
     setError(undefined);
     setLinkFailures([]);
     try {
+      // Once deleted elsewhere, only an item an earlier try made here is updated.
+      const writes = gone ? (savedItem && savedItem.id !== itemId ? savedItem : undefined) : existing;
       const outcome = await saveWithExtras(
         {
           save: (input) => save.mutateAsync(input),
           lookup: (id) => vaultStore.items.get(id),
           files: itemFiles,
           removeItem: (made) => remove.mutateAsync(made),
+          refresh: readBack,
         },
         {
-          existing,
+          existing: writes,
           kind,
           owner,
           collectionId,
-          result: existing ? result : { ...result, fields: copyFields(seed, result.fields) },
-          linksBefore: opened.current?.links ?? [],
-          filesBefore: opened.current?.files ?? [],
+          result:
+            gone && baseItem
+              ? asNewItem(result, baseItem, writes)
+              : writes
+                ? result
+                : { ...result, fields: copyFields(seed, result.fields) },
+          linksBefore: gone ? [] : (opened.current?.links ?? []),
+          filesBefore: gone ? [] : (opened.current?.files ?? []),
           uploaded,
+          id: formId.current,
         },
       );
       if (outcome.linkFailures.length > 0) {
@@ -219,6 +239,8 @@ export default function NewItem() {
       if (caught instanceof UploadError) {
         setSavedItem(caught.saved);
         setUploaded(caught.uploaded);
+        // Rolled back: its id is spent.
+        if (!caught.saved) formId.current = undefined;
         if (isApiError(caught.reason, 'stale-revision')) setStaleConflict(true);
         setError(describeError(caught.reason));
       } else {
@@ -285,6 +307,12 @@ export default function NewItem() {
             ))}
           </select>
         </div>
+      ) : null}
+
+      {gone ? (
+        <Notice tone="warn" live>
+          <p>{t('newItem.deleted')}</p>
+        </Notice>
       ) : null}
 
       {hasConflict ? (

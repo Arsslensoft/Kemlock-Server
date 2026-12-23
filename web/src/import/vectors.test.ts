@@ -72,8 +72,13 @@ describe.skipIf(!built)('the import WebAssembly module', () => {
       expect(text).toContain('"kdfType": 1');
       expect(text).not.toContain('"pw"');
       const batch: ImportBatch = await dispatch('parse', [made.bytes, undefined, 'correct horse']);
-      expect(batch.logins[0]?.password).toBe('pw');
-      expect(batch.notes[0]?.text).toBe('on the fridge');
+      if (format === 'kemlock-json') {
+        expect(batch.kemlock?.[0]?.data).toMatchObject({ name: 'Mail', password: 'pw' });
+        expect(batch.kemlock?.[1]?.data).toMatchObject({ text: 'on the fridge' });
+      } else {
+        expect(batch.logins[0]?.password).toBe('pw');
+        expect(batch.notes[0]?.text).toBe('on the fridge');
+      }
       await expect(dispatch('parse', [made.bytes, undefined, 'wrong'])).rejects.toMatchObject({
         message: 'bad-password',
       });

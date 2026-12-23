@@ -10,6 +10,8 @@ import { CUSTOM_PERMISSIONS, COLLECTION_PERMISSIONS, ROLES } from '@/api/spaces'
 import { useT } from '@/i18n';
 import type { Fingerprint } from '@/sharing/bundle';
 import { Button } from '@/ui/Button';
+import type { SpaceTrust } from './chain';
+import type { RestorePreview } from './restore';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { canRunSpaceReport } from '@/features/reports/spaceAccess';
@@ -42,6 +44,13 @@ export interface ConfirmState {
 export interface SpaceActions extends StructureActions {
   /** The person compared the fingerprint first contact asked for and it matched. */
   acceptFirstContact?: () => void;
+  /** Reads what a restored server's shorter chain changes, to be shown (`review`). */
+  reviewRestore?: () => void;
+  /** The person read the review and takes the server's copy. */
+  acceptRestore?: () => void;
+  dismissRestore?: () => void;
+  /** The person keeps the members a restored server brought back. */
+  keepReturned?: (members: string[]) => void;
   /** The person chose to open an unchained space's unsigned keys as unverified and read-only. */
   acceptUnsigned?: () => void;
   /** Replaces the keys that wait for it, for a space with a verified chain. */
@@ -65,6 +74,8 @@ export interface SpaceActions extends StructureActions {
 
 export interface SpaceDetailViewProps {
   detail: SpaceDetail | undefined;
+  /** What accepting a restored server's chain would change, once asked for. */
+  review?: RestorePreview | null;
   loading: boolean;
   loadError?: Described | undefined;
   confirming: ConfirmState | null;
@@ -290,6 +301,19 @@ function ChainNotice({
   const [typedRight, setTypedRight] = useState(false);
   const trust = detail.trust;
   if (!trust || trust.kind === 'unchained' || trust.kind === 'verified') return null;
+  // A space's own maker has nobody to compare with: after a restore they still open it by hand.
+  if (trust.kind === 'first-contact' && trust.restored && !trust.view.firstContact) {
+    return (
+      <section className="confirm-panel">
+        <p>{t('space.restore.own.body')}</p>
+        <div className="actions">
+          <Button variant="primary" isDisabled={busy || !onAccept} onPress={() => onAccept?.()}>
+            {t('space.restore.own.accept')}
+          </Button>
+        </div>
+      </section>
+    );
+  }
   if (trust.kind === 'unverified') {
     return (
       <Notice tone="error" live>
@@ -305,24 +329,31 @@ function ChainNotice({
   const ask = trust.view.firstContact;
   const owners = ask?.owners ?? [];
   const chosen = ask?.kind === 'pick' ? owners.find((o) => o.id === picked) : undefined;
-  const person = ask?.kind === 'compare' ? ask.person : chosen?.id;
   const digits = ask?.kind === 'compare' ? ask.fingerprint : chosen?.fingerprint;
-  const name = person ? memberLabel(detail.members, person) : '';
+  // Someone invited reads no roster but their own row, so whoever they compare with has no name.
+  const known = (id: string) => {
+    const member = detail.members.find((m) => m.user === id);
+    return member?.name || member?.email || '';
+  };
+  const ownerName = (id: string) =>
+    known(id) || t('space.chain.contact.ownerNumber', { n: owners.findIndex((o) => o.id === id) + 1 });
+  const name = ask?.kind === 'compare' ? known(ask.person ?? '') : chosen ? ownerName(chosen.id) : '';
   return (
     <section className="confirm-panel" aria-labelledby="h-first-contact">
       <h2 id="h-first-contact">{t('space.chain.contact.title')}</h2>
       {ask?.kind === 'compare' ? (
-        <p>{t('space.chain.contact.compare', { name })}</p>
+        <p>{name ? t('space.chain.contact.compare', { name }) : t('space.chain.contact.compareAdder')}</p>
       ) : owners.length > 0 ? (
         <>
           <p>{t('space.chain.contact.pick')}</p>
+          {owners.some((o) => !known(o.id)) ? <p>{t('space.chain.contact.unnamed')}</p> : null}
           <SelectInput
             label={t('space.chain.contact.owner')}
             value={picked}
             onChange={setPicked}
             options={[
               { value: '', label: '' },
-              ...owners.map((o) => ({ value: o.id, label: memberLabel(detail.members, o.id) })),
+              ...owners.map((o) => ({ value: o.id, label: ownerName(o.id) })),
             ]}
           />
         </>
@@ -333,7 +364,10 @@ function ChainNotice({
       )}
       {digits ? (
         <>
-          <p className="fp" aria-label={t('space.chain.contact.label', { name })}>
+          <p
+            className="fp"
+            aria-label={name ? t('space.chain.contact.label', { name }) : t('space.chain.contact.labelAdder')}
+          >
             {digits}
           </p>
           <TypeLastGroup key={digits} fingerprint={digits} onMatch={setTypedRight} />
@@ -350,6 +384,99 @@ function ChainNotice({
         </Button>
       </div>
     </section>
+  );
+}
+
+/** What a member is called in a list: the reader is "You" where their row has no name. */
+function called(t: ReturnType<typeof useT>, detail: SpaceDetail, id: string): string {
+  const member = detail.members.find((m) => m.user === id);
+  const unnamed = id === detail.view.me.user && !member?.name && !member?.email;
+  return unnamed ? t('space.members.you') : memberLabel(detail.members, id);
+}
+
+/** A space whose server's history ends before the one accepted here: review, then accept or not. */
+function RestoreNotice({
+  detail,
+  review,
+  busy,
+  actions,
+}: {
+  detail: SpaceDetail;
+  review: RestorePreview | null;
+  busy: boolean;
+  actions: SpaceActions;
+}) {
+  const t = useT();
+  const names = (ids: string[]) => ids.map((id) => called(t, detail, id)).join(', ');
+  if (!review) {
+    return (
+      <Notice tone="error" live>
+        <b>{t('space.restore.title')}</b>
+        <p>{t('space.restore.body')}</p>
+        <div className="actions">
+          <Button isDisabled={busy} onPress={() => actions.reviewRestore?.()}>
+            {t('space.restore.review')}
+          </Button>
+        </div>
+      </Notice>
+    );
+  }
+  const unchanged =
+    review.returning.length + review.widened.length + review.missing.length === 0 && !review.keysRolledBack;
+  return (
+    <section className="confirm-panel" aria-labelledby="h-restore">
+      <h2 id="h-restore">{t('space.restore.panel.title')}</h2>
+      {review.returning.length > 0 ? <p>{t('space.restore.returning', { names: names(review.returning) })}</p> : null}
+      {review.widened.length > 0 ? <p>{t('space.restore.widened', { names: names(review.widened) })}</p> : null}
+      {review.missing.length > 0 ? <p>{t('space.restore.missing', { names: names(review.missing) })}</p> : null}
+      {review.keysRolledBack ? <p>{t('space.restore.keys')}</p> : null}
+      {review.unchecked ? <p>{t('space.restore.unchecked.preview', { names: names(review.unchecked) })}</p> : null}
+      {review.complete && unchanged ? <p>{t('space.restore.nothing')}</p> : null}
+      {review.complete ? null : (
+        <Notice tone="warn">
+          <p>{t('space.restore.incomplete')}</p>
+        </Notice>
+      )}
+      <p>{t('space.restore.lost')}</p>
+      <p>{t('space.restore.then')}</p>
+      <div className="actions">
+        <Button variant="primary" isDisabled={busy} onPress={() => actions.acceptRestore?.()}>
+          {t('space.restore.accept')}
+        </Button>
+        <Button isDisabled={busy} onPress={() => actions.dismissRestore?.()}>
+          {t('space.restore.cancel')}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** The members a restored server brought back, or may have, while nothing is written for them. */
+function ReturnedNotice({
+  detail,
+  trust,
+  busy,
+  actions,
+}: {
+  detail: SpaceDetail;
+  trust: Extract<SpaceTrust, { kind: 'verified' }>;
+  busy: boolean;
+  actions: SpaceActions;
+}) {
+  const t = useT();
+  const unchecked = trust.unchecked ?? [];
+  const removed = (trust.returned ?? []).filter((id) => !unchecked.includes(id));
+  const names = (ids: string[]) => ids.map((id) => called(t, detail, id)).join(', ');
+  return (
+    <Notice tone="warn">
+      {removed.length > 0 ? <p>{t('space.restore.returned.body', { names: names(removed) })}</p> : null}
+      {unchecked.length > 0 ? <p>{t('space.restore.unchecked.body', { names: names(unchecked) })}</p> : null}
+      <div className="actions">
+        <Button isDisabled={busy} onPress={() => actions.keepReturned?.(trust.returned ?? [])}>
+          {t('space.restore.returned.keep')}
+        </Button>
+      </div>
+    </Notice>
   );
 }
 
@@ -428,7 +555,8 @@ function Progress({ progress }: { progress: ReplaceProgress | null }) {
 type Offboard = { kind: 'revoke' | 'remove'; member: MemberViewDto } | null;
 
 export function SpaceDetailView({
-  detail,
+  detail: loaded,
+  review,
   loading,
   loadError,
   confirming,
@@ -445,6 +573,13 @@ export function SpaceDetailView({
   onReport,
 }: SpaceDetailViewProps) {
   const t = useT();
+  // An erased account leaves no name or address: the chain keeps its id alone.
+  const detail = loaded && {
+    ...loaded,
+    members: loaded.members.map((m) =>
+      m.erased ? { ...m, name: t('space.members.erased', { id: m.user.slice(0, 8) }) } : m,
+    ),
+  };
   const [inviting, setInviting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const offboarding = useAsk<NonNullable<Offboard>>((target) =>
@@ -495,11 +630,14 @@ export function SpaceDetailView({
         <div>
           <h1 className="page-title">{title}</h1>
           <p className="lede">
-            {t('space.detail.meta', {
-              role: t(`space.role.${me.role}`),
-              members: members.length,
-              collections: view.collections.length,
-            })}
+            {/* Not confirmed: the server shows neither the members nor the collections to count. */}
+            {me.state === 'confirmed'
+              ? t('space.detail.meta', {
+                  role: t(`space.role.${me.role}`),
+                  members: members.length,
+                  collections: view.collections.length,
+                })
+              : t('space.detail.metaInvited', { role: t(`space.role.${me.role}`) })}
           </p>
         </div>
         <div className="actions">
@@ -519,7 +657,19 @@ export function SpaceDetailView({
           <p>{t(error.id, error.values)}</p>
         </Notice>
       ) : null}
-      <ChainNotice detail={detail} busy={busy} onAccept={actions.acceptFirstContact} />
+      {detail.trust?.kind === 'unverified' && detail.trust.restorable ? (
+        <RestoreNotice
+          detail={detail}
+          review={review ?? null}
+          busy={busy}
+          actions={actions}
+        />
+      ) : (
+        <ChainNotice detail={detail} busy={busy} onAccept={actions.acceptFirstContact} />
+      )}
+      {detail.trust?.kind === 'verified' && detail.trust.returned ? (
+        <ReturnedNotice detail={detail} trust={detail.trust} busy={busy} actions={actions} />
+      ) : null}
       {detail.compare ? (
         <CompareNotice detail={detail} busy={busy} onCompare={actions.startPin} />
       ) : null}
@@ -602,12 +752,15 @@ export function SpaceDetailView({
         <Notice tone="info" live>
           <b>{t('space.reseal.done', { rewritten: resealed.rewritten })}</b>
           {resealed.stuck > 0 ? <p>{t('space.reseal.stuck', { stuck: resealed.stuck })}</p> : null}
+          {resealed.unpublished ? <p>{t('space.keys.unlisted')}</p> : null}
         </Notice>
       ) : null}
       {replaced ? (
         <Notice tone="info" live>
           <b>{t('space.keys.done', { rewritten: replaced.rewritten })}</b>
           {replaced.held > 0 ? <p>{t('space.keys.held', { held: replaced.held })}</p> : null}
+          {replaced.setAside ? <p>{t('space.keys.setAside', { count: replaced.setAside })}</p> : null}
+          {replaced.unpublished ? <p>{t('space.keys.unlisted')}</p> : null}
         </Notice>
       ) : null}
       {offboarded ? (
@@ -653,8 +806,8 @@ export function SpaceDetailView({
             </thead>
             <tbody>
               {members.map((member) => {
-                const name = member.name || member.email;
                 const isMe = member.user === me.user;
+                const name = member.name || member.email || (isMe ? t('space.members.you') : '');
                 const unverified = detail.unverified?.find((u) => u.user === member.user);
                 const compareWith = unverified?.compare
                   ? members.find((m) => m.user === unverified.compare)
@@ -675,13 +828,15 @@ export function SpaceDetailView({
                       ) : null}
                     </td>
                     <td>
-                      <span className={member.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
-                        {t(`space.state.${member.state}`)}
+                      <span className={member.state === 'confirmed' && !member.erased ? 'tag ok' : 'tag warn'}>
+                        {member.erased ? t('space.members.erasedState') : t(`space.state.${member.state}`)}
                       </span>
                       {member.needsReconfirmation ? (
                         <span className="tag warn">{t('space.members.reconfirm')}</span>
                       ) : null}
-                      {unverified ? <span className="tag warn">{t('space.members.untraced')}</span> : null}
+                      {unverified && !member.erased ? (
+                        <span className="tag warn">{t('space.members.untraced')}</span>
+                      ) : null}
                     </td>
                     <td>
                       <div className="actions">
@@ -690,7 +845,7 @@ export function SpaceDetailView({
                             {t('space.members.accept')}
                           </Button>
                         ) : null}
-                        {!isMe && manage && unverified ? (
+                        {!isMe && manage && unverified && !member.erased ? (
                           <>
                             {compareWith && actions.startPin ? (
                               <Button
@@ -705,6 +860,7 @@ export function SpaceDetailView({
                         ) : null}
                         {!isMe &&
                         manage &&
+                        !member.erased &&
                         (member.state === 'accepted' || member.needsReconfirmation || unverified) ? (
                           <Button
                             size="small"
@@ -715,7 +871,7 @@ export function SpaceDetailView({
                             {t('space.members.confirm')}
                           </Button>
                         ) : null}
-                        {!isMe && manage && member.state !== 'revoked' ? (
+                        {!isMe && manage && !member.erased && member.state !== 'revoked' ? (
                           <>
                             <Button
                               size="small"
@@ -733,7 +889,7 @@ export function SpaceDetailView({
                             </Button>
                           </>
                         ) : null}
-                        {!isMe && manage && member.state === 'revoked' ? (
+                        {!isMe && manage && !member.erased && member.state === 'revoked' ? (
                           <Button
                             size="small"
                             aria-label={t('space.members.restoreFor', { name })}

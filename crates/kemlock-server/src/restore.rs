@@ -18,9 +18,10 @@ use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::response::Response;
 use kemlock_backup::{
-    AgeIdentity, Attachments, BACKUP_PREFIX, MacKey, Manifest, archive_time, check_manifest_mac,
+    AgeIdentity, Attachments, BACKUP_PREFIX, DRILL_WORK, INSPECT_WORK, MacKey, Manifest,
+    RESTORE_WORK, UNFINISHED_RESTORE_FILE, archive_time, check_manifest_mac, create_private_file,
     is_never_restored, is_restorable_config_name, is_restorable_data_file, parse_identity,
-    read_archive, verify_unpacked,
+    read_archive, verify_unpacked, work_folder,
 };
 use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::net::SocketAddr;
@@ -194,24 +195,138 @@ fn read_server_key(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Compares the restored database's row counts with the manifest's.
-async fn compare_counts(store: &SqlStore, manifest: &Manifest) -> Result<(), String> {
-    let counts = store.row_counts().await.map_err(|e| e.to_string())?;
-    for table in &manifest.tables {
-        let found = counts
-            .iter()
-            .find(|(name, _)| *name == table.name)
-            .map(|(_, rows)| *rows);
-        if found != Some(table.rows) {
-            return Err(format!(
-                "table {} holds {} rows after the restore, the manifest says {}",
-                table.name,
-                found.map_or_else(|| "no".to_owned(), |n| n.to_string()),
-                table.rows
-            ));
+/// A file of the archive that is written beside its place (`<place>.restoring`) before the rows
+/// are touched, and renamed into it once they are back: what can fail (a full disk, a folder that
+/// can't be written) fails while nothing has changed.
+struct Staged {
+    beside: PathBuf,
+    place: PathBuf,
+}
+
+/// Moves `from`, a file of the unpacked archive, beside `place`; copies it where it can't be moved
+/// (another file system).
+fn stage(from: &Path, place: &Path) -> Result<Staged, String> {
+    if place.is_dir() {
+        return Err(format!(
+            "{} is a folder, where the archive has a file",
+            place.display()
+        ));
+    }
+    let beside = with_suffix(place, ".restoring");
+    if let Some(parent) = place.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("can't make {}: {e}", parent.display()))?;
+    }
+    if std::fs::rename(from, &beside).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("can't make {} private: {e}", beside.display()))?;
+            std::fs::File::open(&beside)
+                .and_then(|file| file.sync_all())
+                .map_err(|e| format!("can't write {}: {e}", beside.display()))?;
+        }
+    } else if let Err(e) = copy_file(from, &beside) {
+        let _ = std::fs::remove_file(&beside);
+        return Err(e);
+    }
+    Ok(Staged {
+        beside,
+        place: place.to_owned(),
+    })
+}
+
+fn discard(staged: &[Staged]) {
+    for file in staged {
+        if let Err(e) = std::fs::remove_file(&file.beside) {
+            tracing::warn!(file = %file.beside.display(), error = %e, "couldn't remove a staged file");
         }
     }
+}
+
+/// Why no server may start on `data_folder`, and no new key file may be made in it: a restore
+/// into it was cut off, or failed after it had changed the database. `None` when there is no note
+/// of the kind, which [`restore`] keeps from before it changes the rows until every file is there.
+pub fn unfinished_restore(data_folder: &Path) -> Option<String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    note.try_exists().unwrap_or(true).then(|| {
+        format!(
+            "a restore did not finish ({} is there): run the same `kemlock-cli restore` again \
+             before starting the server",
+            note.display()
+        )
+    })
+}
+
+/// What the note of a restore of an archive says.
+const ARCHIVE_NOTE: &str = "archive";
+/// What the note of a `--pre-migration` restore says, before the name it moves the database aside
+/// under.
+const PRE_MIGRATION_NOTE: &str = "pre-migration ";
+
+/// What the note says now; `None` when there is none.
+fn read_unfinished_note(data_folder: &Path) -> Result<Option<String>, String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    match std::fs::read_to_string(&note) {
+        Ok(said) => Ok(Some(said)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("can't read {}: {e}", note.display())),
+    }
+}
+
+/// Writes the note, durably.
+fn write_unfinished_note(data_folder: &Path, says: &str) -> Result<(), String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    create_private_file(&note)
+        .and_then(|mut file| {
+            std::io::Write::write_all(&mut file, says.as_bytes())?;
+            file.sync_all()
+        })
+        .map_err(|e| format!("can't write {}: {e}", note.display()))?;
+    sync_folder(data_folder);
     Ok(())
+}
+
+fn remove_unfinished_note(data_folder: &Path) -> Result<(), String> {
+    let note = data_folder.join(UNFINISHED_RESTORE_FILE);
+    std::fs::remove_file(&note).map_err(|e| {
+        format!(
+            "couldn't remove {}: delete it before starting the server ({e})",
+            note.display()
+        )
+    })
+}
+
+/// Has a folder's new and renamed entries on the disk. Not everywhere possible, so best effort.
+fn sync_folder(folder: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::File::open(folder).and_then(|f| f.sync_all());
+    #[cfg(not(unix))]
+    let _ = folder;
+}
+
+/// Renames the staged files into their places and, once every one is there, removes the note of
+/// the unfinished restore. Every file is tried, so that as few as possible are missing.
+fn put_in_place(staged: &[Staged], data_folder: &Path) -> Result<usize, String> {
+    let mut failed = Vec::new();
+    let mut folders = std::collections::BTreeSet::new();
+    for file in staged {
+        match std::fs::rename(&file.beside, &file.place) {
+            Ok(()) => folders.extend(file.place.parent()),
+            Err(e) => failed.push(format!("{}: {e}", file.place.display())),
+        }
+    }
+    folders.into_iter().for_each(sync_folder);
+    if !failed.is_empty() {
+        return Err(format!(
+            "the database is restored, but these files couldn't be put in place: {}. Correct \
+             that and run the restore again before starting the server",
+            failed.join("; ")
+        ));
+    }
+    remove_unfinished_note(data_folder)?;
+    Ok(staged.len())
 }
 
 fn data_name(path: &str) -> Option<&str> {
@@ -308,9 +423,7 @@ pub async fn inspect_archive(
     };
     crate::keys::create_data_folder(&config.data_folder)
         .map_err(|e| format!("can't make {}: {e}", config.data_folder.display()))?;
-    let scratch = tempfile::Builder::new()
-        .prefix(".kemlock-inspect-")
-        .tempdir_in(&config.data_folder)
+    let scratch = work_folder(&config.data_folder, INSPECT_WORK)
         .map_err(|e| format!("can't make a working folder: {e}"))?;
     let (manifest, unauthenticated) = unpack(
         &options.archive,
@@ -331,9 +444,11 @@ pub async fn inspect_archive(
     })
 }
 
-/// Replaces this server's database and files with the archive's. Stop the server first. The
-/// database is migrated to this version, then every table is emptied and refilled in one
-/// transaction; the data folder's files and the attachments are copied over what is there.
+/// Replaces this server's database and files with the archive's. Stop the server first. The files
+/// are written beside their places; then the database is migrated to this version and every table
+/// is emptied and refilled in one transaction, which also marks the database as restored; then the
+/// files take their places. A restore that fails before that transaction ends leaves the rows and
+/// the files as they were.
 pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<RestoreReport, String> {
     crate::keys::create_data_folder(&config.data_folder)
         .map_err(|e| format!("can't make {}: {e}", config.data_folder.display()))?;
@@ -374,9 +489,7 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
         }
     }
 
-    let scratch = tempfile::Builder::new()
-        .prefix(".kemlock-restore-")
-        .tempdir_in(&config.data_folder)
+    let scratch = work_folder(&config.data_folder, RESTORE_WORK)
         .map_err(|e| format!("can't make a working folder: {e}"))?;
     let unpacked = scratch.path().join("unpacked");
     let (manifest, unauthenticated) = unpack(
@@ -389,85 +502,68 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
     .await?;
     notes.extend(unauthenticated);
     notes.extend(archive_warnings(&options.archive, &manifest.created_at));
-    if let Some(wanted) = key_to_install {
-        write_server_key(&key_path, &wanted)?;
-        server_key_installed = true;
-    }
-
-    // The database.
-    let store = SqlStore::connect(&config.database_url)
-        .await
-        .map_err(|e| format!("can't open the database: {e}"))?;
-    let restored = store
-        .restore_from(&unpacked.join("db"), &snapshot_tables(&manifest))
-        .await;
-    let compared = match restored {
-        Ok(()) => compare_counts(&store, &manifest).await,
-        Err(e) => Err(format!("restoring the rows: {e}")),
-    };
-    if let Err(e) = store.close().await {
-        tracing::warn!(error = %e, "couldn't close the database cleanly");
-    }
-    compared?;
-
-    // The files.
     let blobs =
         kemlock_blob::BlobConfig::from_env(&config.data_folder).map_err(|e| e.to_string())?;
     let attachments_folder = match blobs.backend {
         kemlock_blob::Backend::Local { folder } => Some(folder),
         kemlock_blob::Backend::S3(_) => None,
     };
-    let mut files = 0usize;
-    for entry in &manifest.files {
-        let from = unpacked.join(&entry.path);
-        if let Some(name) = data_name(&entry.path) {
-            if is_restorable_data_file(name) {
-                copy_file(&from, &config.data_folder.join(name))?;
-                files += 1;
-            } else {
-                notes.push(skipped_data_file_note(name));
-            }
-        } else if let Some(relative) = entry.path.strip_prefix("attachments/") {
-            match &attachments_folder {
-                Some(folder) => {
-                    copy_file(&from, &folder.join(relative))?;
-                    files += 1;
-                }
-                None => {
-                    if !notes.iter().any(|n| n.contains("bucket")) {
-                        notes.push(
-                            "the archive holds attachments but this server keeps them in a \
-                             bucket: they were not copied"
-                                .to_owned(),
-                        );
-                    }
-                }
-            }
-        } else if let Some(name) = entry.path.strip_prefix("config/") {
-            if !is_restorable_config_name(name) {
-                notes.push(format!(
-                    "config/{name} isn't a TOML configuration file name, so it was skipped"
-                ));
-                continue;
-            }
-            let target = config
-                .config_file
-                .clone()
-                .unwrap_or_else(|| config.data_folder.join(name));
-            if target.exists() {
-                let beside = with_suffix(&target, ".from-backup");
-                copy_file(&from, &beside)?;
-                notes.push(format!(
-                    "{} exists: the archive's copy is at {}",
-                    target.display(),
-                    beside.display()
-                ));
-            } else {
-                copy_file(&from, &target)?;
-            }
-            files += 1;
-        }
+
+    let mut staged = Vec::new();
+    let prepared = stage_files(
+        config,
+        &manifest,
+        &unpacked,
+        attachments_folder.as_deref(),
+        &mut staged,
+        &mut notes,
+    );
+    if let Err(e) = prepared {
+        discard(&staged);
+        return Err(format!("{e}. Nothing was changed"));
     }
+    if let Some(wanted) = key_to_install {
+        if let Err(e) = write_server_key(&key_path, &wanted) {
+            discard(&staged);
+            return Err(format!("{e}. Nothing was changed"));
+        }
+        server_key_installed = true;
+    }
+
+    // From here until every file is in its place, a server started on this folder would have rows
+    // and files that don't belong together: the note tells it so.
+    let undo = |staged: &[Staged]| {
+        discard(staged);
+        if server_key_installed {
+            let _ = std::fs::remove_file(&key_path);
+        }
+    };
+    let noted = read_unfinished_note(&config.data_folder).and_then(|earlier| {
+        write_unfinished_note(&config.data_folder, ARCHIVE_NOTE).map(|()| earlier)
+    });
+    let earlier = match noted {
+        Ok(earlier) => earlier,
+        Err(e) => {
+            undo(&staged);
+            return Err(format!("{e}. Nothing was changed"));
+        }
+    };
+
+    // The database.
+    if let Err(e) = restore_database(config, &unpacked, &manifest).await {
+        undo(&staged);
+        // A note left by an earlier run stays as it was: that one did not finish.
+        match earlier {
+            Some(said) => write_unfinished_note(&config.data_folder, &said)?,
+            None => remove_unfinished_note(&config.data_folder)?,
+        }
+        return Err(format!("{e}. The rows and files are as they were"));
+    }
+
+    // The files take their places.
+    let mut files = put_in_place(&staged, &config.data_folder)?;
+    finish_database(config).await?;
+    files += restore_config(config, &manifest, &unpacked, &mut notes);
     if manifest.attachments == Attachments::External {
         notes.push("the archive's attachments were in a bucket and are not part of it".to_owned());
     }
@@ -479,6 +575,128 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
         server_key_installed,
         notes,
     })
+}
+
+/// Stages the archive's data files and attachments; see [`Staged`].
+fn stage_files(
+    config: &Config,
+    manifest: &Manifest,
+    unpacked: &Path,
+    attachments_folder: Option<&Path>,
+    staged: &mut Vec<Staged>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    for entry in &manifest.files {
+        let from = unpacked.join(&entry.path);
+        if let Some(name) = data_name(&entry.path) {
+            if is_restorable_data_file(name) {
+                staged.push(stage(&from, &config.data_folder.join(name))?);
+            } else {
+                notes.push(skipped_data_file_note(name));
+            }
+        } else if let Some(relative) = entry.path.strip_prefix("attachments/") {
+            match attachments_folder {
+                Some(folder) => staged.push(stage(&from, &folder.join(relative))?),
+                None => {
+                    if !notes.iter().any(|n| n.contains("bucket")) {
+                        notes.push(
+                            "the archive holds attachments but this server keeps them in a \
+                             bucket: they were not copied"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Puts the archive's rows into the server's database and marks it restored, or changes no row.
+async fn restore_database(
+    config: &Config,
+    unpacked: &Path,
+    manifest: &Manifest,
+) -> Result<(), String> {
+    let store = SqlStore::connect(&config.database_url)
+        .await
+        .map_err(|e| format!("can't open the database: {e}"))?;
+    let restored = store
+        .restore_and_mark(&unpacked.join("db"), &snapshot_tables(manifest))
+        .await
+        .map_err(|e| format!("restoring the rows: {e}"));
+    if let Err(e) = store.close().await {
+        tracing::warn!(error = %e, "couldn't close the database cleanly");
+    }
+    restored
+}
+
+/// Lets servers start on the database again: every file is in its place.
+async fn finish_database(config: &Config) -> Result<(), String> {
+    let failed = |e: String| {
+        format!(
+            "everything is restored, but the database couldn't be told ({e}): run the restore \
+             again before starting the server"
+        )
+    };
+    let store = SqlStore::connect(&config.database_url)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    let finished = store
+        .finish_restore()
+        .await
+        .map_err(|e| failed(e.to_string()));
+    if let Err(e) = store.close().await {
+        tracing::warn!(error = %e, "couldn't close the database cleanly");
+    }
+    finished
+}
+
+/// Puts the archive's configuration file where the server reads one, or beside the one that is
+/// there. The server runs without it, so what goes wrong is a note, not a failed restore.
+fn restore_config(
+    config: &Config,
+    manifest: &Manifest,
+    unpacked: &Path,
+    notes: &mut Vec<String>,
+) -> usize {
+    let mut files = 0;
+    for entry in &manifest.files {
+        let Some(name) = entry.path.strip_prefix("config/") else {
+            continue;
+        };
+        if !is_restorable_config_name(name) {
+            notes.push(format!(
+                "config/{name} isn't a TOML configuration file name, so it was skipped"
+            ));
+            continue;
+        }
+        let from = unpacked.join(&entry.path);
+        let target = config
+            .config_file
+            .clone()
+            .unwrap_or_else(|| config.data_folder.join(name));
+        let exists = target.exists();
+        let to = if exists {
+            with_suffix(&target, ".from-backup")
+        } else {
+            target.clone()
+        };
+        match copy_file(&from, &to) {
+            Ok(()) => {
+                files += 1;
+                if exists {
+                    notes.push(format!(
+                        "{} exists: the archive's copy is at {}",
+                        target.display(),
+                        to.display()
+                    ));
+                }
+            }
+            Err(e) => notes.push(format!("config/{name} was not restored: {e}")),
+        }
+    }
+    files
 }
 
 /// The first line's status code of an HTTP/1.x response.
@@ -543,9 +761,7 @@ pub async fn restore_check(
     crate::keys::create_data_folder(work_in)
         .map_err(|e| format!("can't make {}: {e}", work_in.display()))?;
     let key = read_server_key(server_key)?;
-    let scratch = tempfile::Builder::new()
-        .prefix(".kemlock-drill-")
-        .tempdir_in(work_in)
+    let scratch = work_folder(work_in, DRILL_WORK)
         .map_err(|e| format!("can't make a scratch folder: {e}"))?;
 
     // 1. Open the archive and check every file and every table's rows against the manifest.
@@ -582,13 +798,11 @@ pub async fn restore_check(
     let store = SqlStore::connect(&url)
         .await
         .map_err(|e| format!("can't make the scratch database: {e}"))?;
-    let restored = store
+    // It holds every table to the manifest's count before it commits.
+    let counted = store
         .restore_from(&unpacked.join("db"), &snapshot_tables(&manifest))
-        .await;
-    let counted = match restored {
-        Ok(()) => compare_counts(&store, &manifest).await,
-        Err(e) => Err(format!("restoring the rows: {e}")),
-    };
+        .await
+        .map_err(|e| format!("restoring the rows: {e}"));
     if let Err(e) = store.close().await {
         tracing::warn!(error = %e, "couldn't close the scratch database cleanly");
     }
@@ -706,12 +920,26 @@ pub fn drill_json(at: OffsetDateTime, outcome: &Result<DrillReport, String>) -> 
     .to_string()
 }
 
+/// `replaced-<at>.sqlite3` in `folder`, or the first later one that names nothing yet: a rename
+/// writes over what it is renamed to.
+fn unused_replaced_name(folder: &Path, at: i64) -> PathBuf {
+    let mut at = at;
+    loop {
+        let path = folder.join(format!("replaced-{at}.sqlite3"));
+        if !path.exists() {
+            return path;
+        }
+        at += 1;
+    }
+}
+
 /// Puts the copy the server made before the upgrade to `version` back as the SQLite database
 /// (`kemlock-cli restore --pre-migration <version>`). Stop the server first. The database it
 /// replaces, with its `-wal` and `-shm` files, is moved to `backups/replaced-<time>.sqlite3`, so
-/// nothing is lost but the writes made since the upgrade are not in the copy. Returns the path of
-/// the replaced database.
-pub fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, String> {
+/// nothing is lost but the writes made since the upgrade are not in the copy. A copy SQLite finds
+/// damaged is refused and nothing moves. The database put back is marked as restored, so devices
+/// read everything again. Returns the path of the replaced database.
+pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, String> {
     if version.is_empty()
         || !version
             .chars()
@@ -724,6 +952,22 @@ pub fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, 
          backup archive written before the upgrade instead"
             .to_owned()
     })?;
+    // A restore of an archive that did not finish has files still to place, which this would not
+    // do: its note must not go.
+    let aside = match read_unfinished_note(&config.data_folder)? {
+        None => None,
+        Some(said) => Some(
+            said.strip_prefix(PRE_MIGRATION_NOTE)
+                .ok_or_else(|| {
+                    format!(
+                        "a restore of an archive did not finish ({} is there): run that restore \
+                         again first",
+                        config.data_folder.join(UNFINISHED_RESTORE_FILE).display()
+                    )
+                })?
+                .to_owned(),
+        ),
+    };
     let folder = database
         .parent()
         .map(Path::to_path_buf)
@@ -755,20 +999,66 @@ pub fn restore_pre_migration(config: &Config, version: &str) -> Result<PathBuf, 
         ));
     }
 
-    let replaced = folder.join(format!(
-        "replaced-{}.sqlite3",
-        OffsetDateTime::now_utc().unix_timestamp()
-    ));
-    for suffix in ["", "-wal", "-shm"] {
-        let from = with_suffix(&database, suffix);
-        if from.exists() {
+    let url_of = |path: &Path| {
+        format!(
+            "sqlite://{}?mode=rw",
+            path.to_string_lossy().replace('\\', "/")
+        )
+    };
+    kemlock_store_sql::check_database(&url_of(&copy))
+        .await
+        .map_err(|e| format!("{} can't be used, nothing was changed: {e}", copy.display()))?;
+
+    // The whole copy is written beside the database first: nothing moves if that fails.
+    let partial = with_suffix(&database, ".partial");
+    let put_back = |e: std::io::Error| format!("can't put {} back: {e}", copy.display());
+    std::fs::copy(&copy, &partial)
+        .and_then(|_| {
+            std::fs::File::options()
+                .write(true)
+                .open(&partial)?
+                .sync_all()
+        })
+        .map_err(put_back)?;
+    // Marked while it is still beside its place: nothing can fail once the database has moved.
+    kemlock_store_sql::mark_restored_at(&url_of(&partial))
+        .await
+        .map_err(|e| format!("can't mark the copy as restored, nothing was changed: {e}"))?;
+    // The key files stay as they are now, newer than the copies an older database may hold.
+    kemlock_store_sql::forget_shared_files(&url_of(&partial))
+        .await
+        .map_err(|e| format!("can't prepare the copy, nothing was changed: {e}"))?;
+
+    // A run that was cut off may have moved the database and not the rest of it: what is left goes
+    // under the same name. A database that is there is a whole one, and gets a name of its own.
+    let replaced = match &aside {
+        Some(name) if !database.exists() => folder.join(name),
+        _ => unused_replaced_name(&folder, OffsetDateTime::now_utc().unix_timestamp()),
+    };
+    let name = replaced
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // With the database moved aside and the copy not yet in its place, a server would start on an
+    // empty one.
+    crate::keys::create_data_folder(&config.data_folder)
+        .map_err(|e| format!("can't make {}: {e}", config.data_folder.display()))?;
+    write_unfinished_note(&config.data_folder, &format!("{PRE_MIGRATION_NOTE}{name}"))?;
+    let moved = ["", "-wal", "-shm"]
+        .iter()
+        .try_for_each(|suffix| {
+            let from = with_suffix(&database, suffix);
+            if !from.exists() {
+                return Ok(());
+            }
             std::fs::rename(&from, with_suffix(&replaced, suffix))
-                .map_err(|e| format!("can't move {} aside: {e}", from.display()))?;
-        }
+                .map_err(|e| format!("can't move {} aside: {e}", from.display()))
+        })
+        .and_then(|()| std::fs::rename(&partial, &database).map_err(put_back));
+    if moved.is_ok() || (aside.is_none() && database.exists()) {
+        remove_unfinished_note(&config.data_folder)?;
     }
-    std::fs::copy(&copy, &database)
-        .map_err(|e| format!("can't put {} back: {e}", copy.display()))?;
-    Ok(replaced)
+    moved.map(|()| replaced)
 }
 
 #[cfg(test)]
@@ -785,6 +1075,25 @@ mod tests {
             None,
         )
         .expect("valid")
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_put_in_place_keeps_the_note_of_the_unfinished_restore() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let data = folder.path();
+        let staged = [Staged {
+            beside: data.join("token-signing-key.sealed.restoring"),
+            place: data.join("token-signing-key.sealed"),
+        }];
+        std::fs::write(&staged[0].beside, b"sealed").expect("staged");
+        std::fs::create_dir_all(staged[0].place.join("in-the-way")).expect("a folder there");
+        write_unfinished_note(data, ARCHIVE_NOTE).expect("noted");
+        assert!(put_in_place(&staged, data).is_err());
+        assert!(unfinished_restore(data).is_some());
+
+        std::fs::remove_dir_all(&staged[0].place).expect("cleared");
+        assert_eq!(put_in_place(&staged, data), Ok(1));
+        assert!(unfinished_restore(data).is_none());
     }
 
     #[test]
@@ -860,52 +1169,149 @@ mod tests {
         assert_eq!(data_name("attachments/ab/c"), None);
     }
 
-    #[test]
-    fn the_copy_before_an_upgrade_goes_back_and_the_database_it_replaces_is_kept() {
+    /// A database of its own at `path`, closed again, and the server id it was made with.
+    async fn database_at(path: &Path) -> kemlock_domain::ServerId {
+        use kemlock_app::ports::ServerInfo;
+        let url = format!(
+            "sqlite://{}?mode=rwc",
+            path.to_string_lossy().replace('\\', "/")
+        );
+        let store = SqlStore::connect(&url).await.expect("a database");
+        let id = store.server_id();
+        store.close().await.expect("closes");
+        id
+    }
+
+    #[tokio::test]
+    async fn the_copy_before_an_upgrade_goes_back_and_the_database_it_replaces_is_kept() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let config = config_in(dir.path());
         let database = dir.path().join("db.sqlite3");
-        std::fs::write(&database, b"after the upgrade").expect("db");
-        std::fs::write(with_suffix(&database, "-wal"), b"wal").expect("wal");
+        let after = database_at(&database).await;
+        std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
+        let copy = dir.path().join("backups").join("pre-0.1.0.sqlite3");
+        let before = database_at(&copy).await;
+        let older = SqlStore::connect(&format!(
+            "sqlite://{}?mode=rw",
+            copy.to_string_lossy().replace('\\', "/")
+        ))
+        .await
+        .expect("opens");
+        older
+            .add_shared_file("federation-identity.sealed", b"an older key")
+            .await
+            .expect("stored");
+        older.close().await.expect("closes");
+
+        let replaced = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect("restored");
+
+        assert_eq!(database_at(&database).await, before);
+        assert_eq!(database_at(&replaced).await, after);
+        // The one put back tells devices to read everything again.
+        let url = format!(
+            "sqlite://{}?mode=rw",
+            database.to_string_lossy().replace('\\', "/")
+        );
+        let store = SqlStore::connect(&url).await.expect("opens");
+        let mark = kemlock_app::ports::ItemStore::restore_mark(&store).await;
+        assert!(mark.expect("read").is_some());
+        // And it holds no copy of a key file that could replace the one in use.
+        let copy = store.shared_file("federation-identity.sealed").await;
+        assert_eq!(copy.expect("read"), None);
+        store.close().await.expect("closes");
+    }
+
+    #[tokio::test]
+    async fn putting_the_copy_back_again_keeps_one_name_for_what_was_moved_aside() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let config = config_in(dir.path());
+        let database = dir.path().join("db.sqlite3");
+        let backups = dir.path().join("backups");
+        std::fs::create_dir_all(&backups).expect("folder");
+        let before = database_at(&backups.join("pre-0.1.0.sqlite3")).await;
+        // Cut off between moving the database and its write-ahead log.
+        std::fs::write(backups.join("replaced-123.sqlite3"), b"the database").expect("moved");
+        std::fs::write(dir.path().join("db.sqlite3-wal"), b"its last writes").expect("the log");
+        write_unfinished_note(dir.path(), "pre-migration replaced-123.sqlite3").expect("noted");
+
+        let replaced = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect("restored");
+
+        assert_eq!(replaced, backups.join("replaced-123.sqlite3"));
+        assert_eq!(
+            std::fs::read(backups.join("replaced-123.sqlite3-wal")).expect("moved too"),
+            b"its last writes"
+        );
+        assert_eq!(database_at(&database).await, before);
+        assert_eq!(unfinished_restore(dir.path()), None);
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_restore_of_an_archive_is_not_covered_by_a_copy_put_back() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let config = config_in(dir.path());
+        std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
+        database_at(&dir.path().join("backups").join("pre-0.1.0.sqlite3")).await;
+        write_unfinished_note(dir.path(), ARCHIVE_NOTE).expect("noted");
+
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("refused");
+
+        assert!(error.contains("restore of an archive"), "{error}");
+        assert!(unfinished_restore(dir.path()).is_some());
+        assert!(!dir.path().join("db.sqlite3").exists());
+    }
+
+    #[tokio::test]
+    async fn a_damaged_copy_is_refused_and_nothing_moves() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let config = config_in(dir.path());
+        let database = dir.path().join("db.sqlite3");
+        std::fs::write(&database, b"the database in use").expect("db");
         std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
         std::fs::write(
             dir.path().join("backups").join("pre-0.1.0.sqlite3"),
-            b"before the upgrade",
+            b"SQLite format 3 and then nothing",
         )
         .expect("copy");
 
-        let replaced = restore_pre_migration(&config, "0.1.0").expect("restored");
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("damaged");
 
-        assert_eq!(std::fs::read(&database).expect("db"), b"before the upgrade");
-        assert!(!with_suffix(&database, "-wal").exists());
+        assert!(error.contains("nothing was changed"), "{error}");
         assert_eq!(
-            std::fs::read(&replaced).expect("kept"),
-            b"after the upgrade"
-        );
-        assert_eq!(
-            std::fs::read(with_suffix(&replaced, "-wal")).expect("kept"),
-            b"wal"
+            std::fs::read(&database).expect("db"),
+            b"the database in use"
         );
     }
 
-    #[test]
-    fn a_missing_copy_says_which_versions_have_one() {
+    #[tokio::test]
+    async fn a_missing_copy_says_which_versions_have_one() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let config = config_in(dir.path());
         std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
         std::fs::write(dir.path().join("backups").join("pre-0.0.9.sqlite3"), b"x").expect("copy");
 
-        let error = restore_pre_migration(&config, "0.1.0").expect_err("no such copy");
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("no such copy");
         assert!(error.contains("0.0.9"), "{error}");
-        assert!(restore_pre_migration(&config, "../../etc").is_err());
-        assert!(restore_pre_migration(&config, "").is_err());
+        assert!(restore_pre_migration(&config, "../../etc").await.is_err());
+        assert!(restore_pre_migration(&config, "").await.is_err());
     }
 
-    #[test]
-    fn only_a_sqlite_database_has_a_copy_to_put_back() {
+    #[tokio::test]
+    async fn only_a_sqlite_database_has_a_copy_to_put_back() {
         let mut config = config_in(Path::new("data"));
         config.database_url = "postgres://u:p@db/kemlock".to_owned();
-        let error = restore_pre_migration(&config, "0.1.0").expect_err("not SQLite");
+        let error = restore_pre_migration(&config, "0.1.0")
+            .await
+            .expect_err("not SQLite");
         assert!(error.contains("PostgreSQL"), "{error}");
     }
 

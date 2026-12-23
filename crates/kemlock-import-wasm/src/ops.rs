@@ -24,6 +24,7 @@ pub(crate) enum Code {
     KdfOutOfBounds,
     AccountRestricted,
     UnsupportedEncryption,
+    NotUtf8,
     Unavailable,
 }
 
@@ -40,6 +41,7 @@ impl Code {
             Code::KdfOutOfBounds => "kdf-out-of-bounds",
             Code::AccountRestricted => "account-restricted",
             Code::UnsupportedEncryption => "unsupported-encryption",
+            Code::NotUtf8 => "not-utf8",
             Code::Unavailable => "unavailable",
         }
     }
@@ -58,6 +60,7 @@ impl From<&ImportError> for Code {
             ImportError::KdfOutOfBounds => Code::KdfOutOfBounds,
             ImportError::AccountRestricted => Code::AccountRestricted,
             ImportError::UnsupportedEncryption(_) => Code::UnsupportedEncryption,
+            ImportError::NotUtf8 => Code::NotUtf8,
         }
     }
 }
@@ -202,6 +205,7 @@ mod tests {
             (Code::KdfOutOfBounds, "kdf-out-of-bounds"),
             (Code::AccountRestricted, "account-restricted"),
             (Code::UnsupportedEncryption, "unsupported-encryption"),
+            (Code::NotUtf8, "not-utf8"),
             (Code::Unavailable, "unavailable"),
         ];
         for (code, name) in all {
@@ -331,9 +335,15 @@ mod tests {
             assert_eq!(found["format"], "bitwarden-json");
             assert_eq!(found["encrypted"], true);
             let batch = json(&parse(&bytes, None, Some(PASSWORD), None).expect("parse"));
-            assert_eq!(batch["logins"][0]["name"], "Mail");
-            assert_eq!(batch["logins"][0]["password"], "pw");
-            assert_eq!(batch["notes"][0]["text"], "on the fridge");
+            if kind == "kemlock-json" {
+                assert_eq!(batch["kemlock"][0]["data"]["name"], "Mail");
+                assert_eq!(batch["kemlock"][0]["data"]["password"], "pw");
+                assert_eq!(batch["kemlock"][1]["data"]["text"], "on the fridge");
+            } else {
+                assert_eq!(batch["logins"][0]["name"], "Mail");
+                assert_eq!(batch["logins"][0]["password"], "pw");
+                assert_eq!(batch["notes"][0]["text"], "on the fridge");
+            }
             assert_eq!(
                 parse(&bytes, None, Some("wrong"), None),
                 Err(Code::BadPassword)

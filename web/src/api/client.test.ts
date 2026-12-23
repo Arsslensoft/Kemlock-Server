@@ -229,6 +229,19 @@ describe('tokens', () => {
     expect(t.headersOf(2)['Authorization']).toBe('DPoP access-2');
   });
 
+  it('gives up on a call with a time limit, as a network error', async () => {
+    const t = setup([], fresh);
+    t.fetch.mockImplementation(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error));
+        }),
+    );
+    await expect(
+      t.api.request({ method: 'PUT', path: '/kem/v1/account/password', body: {}, timeoutMs: 20 }),
+    ).rejects.toBeInstanceOf(NetworkError);
+  });
+
   it('does not refresh on a 401 unauthorized without WWW-Authenticate error="invalid_token"', async () => {
     const t = setup([problem(401, 'unauthorized')], fresh);
     await expect(t.api.sync()).rejects.toMatchObject({ status: 401, slug: 'unauthorized' });
@@ -273,8 +286,50 @@ describe('tokens', () => {
     expect(t.fetch.mock.calls[0]?.[0]).toBe('/kem/v1/auth/token');
   });
 
+  it('tries a renewal again with the same token after a lost answer or a server error', async () => {
+    let stored: Tokens | undefined = { ...fresh, accessExpiresAt: 1_000_000 };
+    const sent: unknown[] = [];
+    const answers: Array<() => Response> = [
+      () => {
+        throw new TypeError('connection lost');
+      },
+      () => problem(502, 'unknown'),
+      () => jsonResponse(tokenBody),
+      () => jsonResponse({ items: [], cursor: 'c', more: false }),
+    ];
+    const api = createApi({
+      origin: ORIGIN,
+      fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        if (typeof init?.body === 'string') sent.push(JSON.parse(init.body));
+        return answers.shift()!();
+      }) as typeof globalThis.fetch,
+      dpop: async () => 'proof',
+      wait: async () => undefined,
+      now: () => 1_000_000,
+      tokens: {
+        get: () => stored,
+        set: (next) => {
+          stored = next;
+        },
+        clear: () => {
+          stored = undefined;
+        },
+      },
+    });
+    await api.sync();
+    expect(sent).toEqual(Array(3).fill({ grantType: 'refresh_token', refreshToken: 'refresh-1' }));
+    expect(stored?.refresh).toBe('refresh-2');
+  });
+
   it('ends the session when the refresh token is refused', async () => {
     const t = setup([problem(401, 'unauthorized', {}, invalidToken), problem(401, 'unauthorized')], fresh);
+    await expect(t.api.sync()).rejects.toBeInstanceOf(ApiError);
+    expect(t.onSessionEnded).toHaveBeenCalledOnce();
+    expect(t.tokens()).toBeUndefined();
+  });
+
+  it('ends the session of a device signed out from elsewhere', async () => {
+    const t = setup([problem(401, 'session-ended', {}, invalidToken), problem(401, 'session-ended')], fresh);
     await expect(t.api.sync()).rejects.toBeInstanceOf(ApiError);
     expect(t.onSessionEnded).toHaveBeenCalledOnce();
     expect(t.tokens()).toBeUndefined();

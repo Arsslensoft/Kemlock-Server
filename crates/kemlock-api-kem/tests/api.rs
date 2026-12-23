@@ -240,6 +240,17 @@ async fn methods_never_depend_on_the_account() {
 }
 
 #[tokio::test]
+async fn an_address_can_t_ask_for_methods_without_end() {
+    let app = App::new(true);
+    let client = app.client();
+    let ask = || client.post("/kem/v1/auth/methods", json!({"email": "sam@example.org"}));
+    for n in 0..120 {
+        assert_eq!(ask().await.status, StatusCode::OK, "{n}");
+    }
+    assert_eq!(ask().await.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn methods_list_sso_when_a_provider_is_set_up_for_the_domain() {
     use kemlock_app::ports::Clock;
     use kemlock_app::sso::SsoSettings;
@@ -703,6 +714,37 @@ async fn one_password_finish_at_a_time_per_account_a_second_apart_and_none_refus
 }
 
 #[tokio::test]
+async fn a_replayed_login_state_takes_no_turn_in_the_account_s_line() {
+    let app = App::new(true);
+    let client = app.client();
+    register(&client, "sam@example.org", None).await;
+    let body = finish_body(&client, "sam@example.org", &PASSWORD).await;
+    let first = client
+        .post("/kem/v1/auth/opaque/finish", body.clone())
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+
+    // With a gap that no request could sit out unnoticed: a replay that entered the line would
+    // wait it out, and start another for the owner.
+    app.api
+        .limits
+        .finish_gate
+        .set_interval(std::time::Duration::from_secs(20));
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        let again = client
+            .post("/kem/v1/auth/opaque/finish", body.clone())
+            .await;
+        assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.json());
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "refused at once: {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn made_up_login_states_spend_no_one_s_attempts() {
     let app = App::new(true);
     let client = app.client();
@@ -930,7 +972,7 @@ async fn an_account_is_given_only_so_many_second_step_challenges_in_a_while() {
 }
 
 #[tokio::test]
-async fn a_second_step_code_works_once_and_a_replay_is_unauthorized() {
+async fn a_second_step_code_works_once_and_a_replay_is_a_wrong_code() {
     let app = App::new(true);
     let client = app.client();
     let secret = two_step_account(&app, &client, "sam@example.org").await;
@@ -949,7 +991,7 @@ async fn a_second_step_code_works_once_and_a_replay_is_unauthorized() {
         "{:?}",
         replay.json()
     );
-    assert_eq!(replay.problem(), "unauthorized");
+    assert_eq!(replay.problem(), "code-wrong");
 }
 
 #[tokio::test]
@@ -1890,7 +1932,13 @@ async fn a_refresh_token_used_twice_ends_the_session() {
         .post("/kem/v1/auth/token", refresh_body(&first.refresh_token))
         .await;
     let second = Session::from_tokens(&rotated.json());
+    let next = client
+        .post("/kem/v1/auth/token", refresh_body(&second.refresh_token))
+        .await;
+    let third = Session::from_tokens(&next.json());
 
+    // The device moved on, and it is too late to be a retry of a lost answer.
+    app.clock.advance(Duration::seconds(61));
     let reuse = client
         .post("/kem/v1/auth/token", refresh_body(&first.refresh_token))
         .await;
@@ -1900,7 +1948,7 @@ async fn a_refresh_token_used_twice_ends_the_session() {
 
     // The family is gone, including the token the device legitimately holds.
     let after = client
-        .post("/kem/v1/auth/token", refresh_body(&second.refresh_token))
+        .post("/kem/v1/auth/token", refresh_body(&third.refresh_token))
         .await;
     assert_eq!(after.status, StatusCode::UNAUTHORIZED);
 }
@@ -2640,6 +2688,12 @@ async fn a_live_session_ends_with_a_stamp_change_a_removed_device_or_a_reuse() {
         .post("/kem/v1/auth/token", refresh_body(&session.refresh_token))
         .await;
     assert_eq!(refresh.status, StatusCode::OK);
+    let rotated = Session::from_tokens(&refresh.json());
+    let next = client
+        .post("/kem/v1/auth/token", refresh_body(&rotated.refresh_token))
+        .await;
+    assert_eq!(next.status, StatusCode::OK);
+    app.clock.advance(Duration::seconds(61));
     let reuse = client
         .post("/kem/v1/auth/token", refresh_body(&session.refresh_token))
         .await;
@@ -3166,4 +3220,16 @@ async fn a_login_state_that_proved_the_password_signs_nobody_in_afterwards() {
         "{:?}",
         replayed.json()
     );
+}
+
+#[tokio::test]
+async fn a_finish_held_back_is_documented_to_begin_again() {
+    let app = App::new(true);
+    let json = app.client().get("/kem/v1/openapi.json").await.json();
+    for path in ["/kem/v1/auth/opaque/finish", "/kem/v2/auth/login/finish"] {
+        let told = json["paths"][path]["post"]["responses"]["429"]["description"]
+            .as_str()
+            .expect("a 429 answer");
+        assert!(told.contains("begin again at"), "{path}: {told}");
+    }
 }

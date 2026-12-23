@@ -2,6 +2,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/errors';
 import type { AccountKeysResponse, TokenResponse } from '@/api/types';
 import { session } from '@/app/services';
 import { encodeB64 } from '@/lib/b64url';
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     accountKeys: vi.fn(),
     request: vi.fn(),
     send: vi.fn(),
+    methodsInfo: vi.fn(),
   },
   afterSignIn: vi.fn(async () => undefined),
   router: { history: { replace: vi.fn() } },
@@ -81,6 +83,7 @@ describe('Unlock', () => {
       deviceId: 'device-1',
       admin: false,
     });
+    session.passwordless.set(false);
     mocks.api.preloginInfo.mockResolvedValue({
       kdf: {
         memoryKib: 65536,
@@ -104,6 +107,67 @@ describe('Unlock', () => {
       bundleSignature: '',
       sealedPrivateKeys: '',
     } satisfies AccountKeysResponse);
+  });
+
+  it('offers an account with no password its single sign-on instead of a password', async () => {
+    mocks.api.request.mockResolvedValueOnce({ email: 'ada@example.co', hasPassword: false });
+    mocks.api.methodsInfo.mockResolvedValueOnce({ methods: ['sso'], sso: { providerName: 'Example Co' } });
+    renderWithIntl(<Unlock />);
+    expect(await screen.findByRole('button', { name: 'Sign in with Example Co' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Master password', { selector: 'input' })).not.toBeInTheDocument();
+    // Nothing opens on its own: the screen is there so that somebody signs in again.
+    expect(session.getState().status).toBe('locked');
+  });
+
+  it('asks for no password of an account the tab knows has none, though the profile can’t be read', async () => {
+    session.passwordless.set(true);
+    mocks.api.request.mockRejectedValue(new Error('offline'));
+    mocks.api.methodsInfo.mockResolvedValue({ methods: ['sso'], sso: { providerName: 'Example Co' } });
+    renderWithIntl(<Unlock />);
+    expect(screen.queryByLabelText('Master password', { selector: 'input' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Sign in with Example Co' })).toBeInTheDocument();
+    mocks.api.request.mockReset();
+  });
+
+  async function toTheCode() {
+    const { secretKeyVersion: _none, ...plain } = await mocks.api.preloginInfo();
+    mocks.api.preloginInfo.mockResolvedValue(plain);
+    // An account without a Secret Key has its root key wrapped without one
+    const keys = await mocks.api.accountKeys();
+    mocks.api.accountKeys.mockResolvedValue({ ...keys, wrappedRootKey: encodeB64(new TextEncoder().encode('wrapped:user-1')) });
+    mocks.api.opaqueFinish.mockResolvedValue({ status: 'two_factor_required', challenge: 'chal', methods: ['totp'] });
+    const user = userEvent.setup({ delay: null });
+    renderWithIntl(<Unlock />);
+    await user.type(screen.getByLabelText('Master password', { selector: 'input' }), 'correct horse battery');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    await user.type(await screen.findByLabelText('Code from your authenticator app'), '000000');
+    return user;
+  }
+
+  const refused = (slug: string) =>
+    new ApiError(401, { type: `urn:kemlock:problem:${slug}`, title: 'refused', status: 401 });
+
+  it('stays on the second step after a wrong code, and takes the next one', async () => {
+    mocks.api.twoFactor.mockRejectedValueOnce(refused('code-wrong')).mockResolvedValueOnce(TOKENS);
+    const user = await toTheCode();
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(await screen.findByText(/^That code is wrong/)).toBeInTheDocument();
+    const code = screen.getByLabelText('Code from your authenticator app');
+    await user.clear(code);
+    await user.type(code, '123456');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    await vi.waitFor(() => expect(mocks.afterSignIn).toHaveBeenCalledOnce());
+    expect(mocks.api.twoFactor).toHaveBeenLastCalledWith({ challenge: 'chal', method: 'totp', code: '123456' });
+    expect(mocks.api.opaqueStart).toHaveBeenCalledOnce();
+  });
+
+  it('starts again from the password on an older server’s plain 401', async () => {
+    mocks.api.twoFactor.mockRejectedValueOnce(refused('unauthorized'));
+    const user = await toTheCode();
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(await screen.findByLabelText('Master password', { selector: 'input' })).toBeInTheDocument();
+    expect(screen.getByText(/The email or password is wrong/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Code from your authenticator app')).not.toBeInTheDocument();
   });
 
   it('asks for the Secret Key and unlocks a locked 2SKD account', async () => {

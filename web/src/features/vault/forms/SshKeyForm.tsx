@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CheckField, Field, RadioCards } from '@/ui/fields';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { type CryptoWarning, displayKeyAlgorithm, warningsForSshKey } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -48,7 +49,7 @@ export type SshKeyValues = z.infer<typeof sshKeySchema>;
 export function sshKeyDefaults(item?: VaultItem): SshKeyValues {
   return {
     name: item ? itemName(item) : '',
-    note: typeof item?.data?.['note'] === 'string' ? item.data['note'] : '',
+    note: itemNote('ssh-key', item?.data),
     pinned: isPinned(item),
     genAlgorithm: 'mldsa44-ed25519',
     pasted: '',
@@ -63,8 +64,8 @@ export function sshKeyDefaults(item?: VaultItem): SshKeyValues {
 export function sshKeyFields(values: SshKeyValues, existing: VaultItem | undefined, material?: SshMaterial): ItemData {
   const fields: ItemData = {
     name: values.name,
-    note: values.note === '' ? undefined : values.note,
-    pinned: values.pinned ? true : undefined,
+    ...noteMembers('ssh-key', values.note),
+    ...pinMembers('ssh-key', values.pinned),
     ...expiresOnFields(values.expiresOn, existing),
     ...extrasFields(values, existing),
   };

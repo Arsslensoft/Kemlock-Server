@@ -4,6 +4,10 @@
 > **Date:** 2026-12-02  
 > **Companion Plan:** [kemlock-resilience-plan-2026-12-02.md](../../kemlock-resilience-plan-2026-12-02.md)  
 > **Builds on:** [crypto.md](./crypto.md)
+>
+> **Secret Keys are not offered yet.** No Kemlock client enrols one, so every account is protected by
+> its master password alone, and the guarantees below that rest on a Secret Key (the `v2` column of
+> the threat model) do not hold for any account today. The server can't require one.
 
 ---
 
@@ -146,7 +150,7 @@ Analogous to `opaqueSeen` in `km_signin.dart`:
   - *Option B (Device Approval):* Existing `kx1` device-approval flow can optionally transfer `secretKey` alongside `rootKey` inside the authenticated sealed box (or continue transferring `rootKey` directly without needing `secretKey` for that session).
 - **Emergency Sheet & Recovery Kit:**
   - On registration (or 2SKD enrolment), clients generate a printable/PDF **Emergency Sheet** containing the server URL, email, `KL1-...` Secret Key (text + QR), and space/guidance for the 2-of-3 Recovery Kit shares.
-  - The 2-of-3 **Recovery Kit** ([recovery_kit.rs](file:///var/home/arsslen/src/Kemlock/kemlock-server/crates/kemlock-api-kem/src/routes/recovery_kit.rs)) wraps `rootKey` directly and remains an independent unlock path if a user loses *either* their Master Password or their Secret Key. After recovering `rootKey` via the Recovery Kit (or Passkey PRF), the user can enrol a fresh password + Secret Key via `PUT /kem/v1/account/password`.
+  - The 2-of-3 **Recovery Kit** ([recovery_kit.rs](../crates/kemlock-api-kem/src/routes/recovery_kit.rs)) wraps `rootKey` directly and remains an independent unlock path if a user loses *either* their Master Password or their Secret Key. After recovering `rootKey` via the Recovery Kit (or Passkey PRF), the user can enrol a fresh password + Secret Key via `PUT /kem/v1/account/password`.
 
 ### 3.7 Enrolling / Rotating the Secret Key (Existing `v1` Accounts & Post-Compromise)
 
@@ -156,7 +160,9 @@ Analogous to `opaqueSeen` in `km_signin.dart`:
 
 ### 3.8 Requiring a Secret Key (`require_2skd`)
 
-The server setting `require_2skd` (default `true` for a new deployment, `false` for an upgraded one) makes `/kem/v1/accounts/register/finish` refuse a registration with `secretKeyVersion < 1`.
+Not offered yet: there is no such server setting, and `KEMLOCK_REQUIRE_2SKD` is ignored with a warning. Once the clients can enrol a Secret Key, a setting will make `/kem/v1/accounts/register/finish` refuse a registration with `secretKeyVersion < 1`.
+
+Until then prelogin answers an unknown email with `authProtocolVersion: 1`, which is what every client registers with.
 
 ---
 

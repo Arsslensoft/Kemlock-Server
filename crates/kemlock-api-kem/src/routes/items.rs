@@ -18,7 +18,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, TwoFactorRepo, UserRepo};
+use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, UserRepo};
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_app::spaces::sync_owners::owners_of;
 use kemlock_app::spaces::{SpaceRepo, SpacesError};
@@ -56,6 +56,17 @@ fn expected_revision(headers: &HeaderMap) -> Result<Option<Revision>, Problem> {
             "send If-Match: <revision>, or If-None-Match: * for a new item",
         )),
     }
+}
+
+/// The longest cursor repeated as an ETag. A cursor grows with the spaces and servers it covers,
+/// and a header of many KiB is refused by proxies; the body has the cursor whatever its length.
+const MAX_ETAG_CURSOR: usize = 2048;
+
+/// The ETag of a sync answer: its cursor, when that is short enough for a header.
+fn cursor_tag(cursor: &str) -> Result<Option<HeaderValue>, Problem> {
+    (cursor.len() <= MAX_ETAG_CURSOR)
+        .then(|| etag(cursor))
+        .transpose()
 }
 
 /// The cursor in an `If-None-Match` value, when the client uses the ETag it was given.
@@ -294,35 +305,20 @@ where
         .await
         .map_err(AppError::from)?
         .ok_or_else(|| Problem::from(AppError::Unauthorized))?;
-    let second_step = TwoFactorRepo::list(&api.store, user.id)
-        .await
-        .map_err(AppError::from)?
-        .iter()
-        .any(|row| row.enabled);
-    let proof = request.proof.as_ref().filter(|p| !p.is_blank());
-    if let Some(proof) = proof {
-        super::two_step::refuse_password_proof(proof)?;
-    }
-    if second_step && proof.is_none() {
-        return Err(AppError::Invalid(
-            "a fresh proof is needed beside the password to turn signed-only writes off",
-        )
-        .into());
-    }
-    // Who may is checked before the password is spent, so a refusal costs no attempt.
-    let setter = set_signed_writes(&env);
-    setter.check(&caller.actor(), owner).await?;
-    super::reauth::reauthenticate(
+    let gate = super::reauth::owner_proof(
         api,
         &caller.0,
         &user,
-        &request.login_state,
-        &request.finalization,
+        request.login_state.as_deref(),
+        request.finalization.as_deref(),
+        request.proof.as_ref(),
+        "a fresh proof is needed beside the password to turn signed-only writes off",
     )
     .await?;
-    if let (true, Some(proof)) = (second_step, proof) {
-        super::two_step::require_proof_via_api(api, &caller.0, user.id, proof, true).await?;
-    }
+    // Who may is checked before the password is spent, so a refusal costs no attempt.
+    let setter = set_signed_writes(&env);
+    setter.check(&caller.actor(), owner).await?;
+    gate.spend(api, &caller.0, &user).await?;
     setter.execute(&caller.actor(), owner, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -443,13 +439,16 @@ where
         .await?;
     match outcome {
         SyncOutcome::Unchanged => {
-            let tag = etag(&b64url::encode(&since.to_cursor_bytes()))?;
-            Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response())
+            let mut response = StatusCode::NOT_MODIFIED.into_response();
+            if let Some(tag) = cursor_tag(&b64url::encode(&since.to_cursor_bytes()))? {
+                response.headers_mut().insert(header::ETAG, tag);
+            }
+            Ok(response)
         }
         SyncOutcome::Page(page) => {
             let cursor = b64url::encode(&page.next.to_cursor_bytes());
             let more = page.more;
-            let tag = etag(&cursor)?;
+            let tag = cursor_tag(&cursor)?;
             // The collection of each item of a space, which a reader needs to find its key.
             let space_items: Vec<ItemId> = page
                 .items
@@ -494,7 +493,7 @@ where
                 siblings,
             })
             .into_response();
-            if !more {
+            if !more && let Some(tag) = tag {
                 response.headers_mut().insert(header::ETAG, tag);
             }
             Ok(response)
@@ -698,6 +697,14 @@ mod tests {
             status(headers(&[("if-none-match", "\"3\"")])),
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[test]
+    fn a_long_cursor_is_not_sent_as_an_etag() {
+        let tag = cursor_tag("abc").expect("a value").expect("a tag");
+        assert_eq!(tag.to_str().ok(), Some("\"abc\""));
+        let long = "a".repeat(MAX_ETAG_CURSOR + 1);
+        assert_eq!(cursor_tag(&long).expect("no error"), None);
     }
 
     #[test]

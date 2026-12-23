@@ -43,6 +43,8 @@ fn request(user: UserId, created_at: OffsetDateTime) -> AuthRequest {
         sealed_key: None,
         answered_at: None,
         approver_auth_time: None,
+        approver_device: None,
+        approver_stamp: None,
         created_at,
         expires_at: created_at + Duration::minutes(15),
     }
@@ -361,10 +363,89 @@ async fn emergency(store: &SqlStore) {
         1
     );
 
+    // When the owner was told of the request is kept beside the grant, and a write of the grant
+    // leaves it.
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    // A device that was shown the request sets the first-told time only.
+    EmergencyRepo::note_request_seen(store, grant.id, started, started)
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(Some(started))
+    );
+    // A mail moves the last-mailed time and leaves the first warning of this request.
+    let later = started + Duration::hours(1);
+    EmergencyRepo::note_request_mailed(store, grant.id, started, later)
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(Some(started))
+    );
+    // The owner refuses and the contact asks again: that request has had no warning yet.
+    let again = started + Duration::days(1);
+    grant.reject(again).expect("running");
+    assert!(
+        EmergencyRepo::save_grant(store, &grant, EmergencyState::RecoveryInitiated)
+            .await
+            .expect("save")
+    );
+    grant.initiate(again).expect("refused");
+    assert!(
+        EmergencyRepo::save_grant(store, &grant, EmergencyState::Rejected)
+            .await
+            .expect("save")
+    );
+    // The mail about the refused request goes out only now, and counts for nothing.
+    EmergencyRepo::note_request_mailed(store, grant.id, started, again + Duration::seconds(5))
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    // A warning noted by a clock a little behind counts from the request on.
+    EmergencyRepo::note_request_seen(store, grant.id, again, again - Duration::seconds(1))
+        .await
+        .expect("noted");
+    assert_eq!(
+        EmergencyRepo::request_first_told_at(store, grant.id).await,
+        Ok(Some(again))
+    );
+    let started = again;
+    EmergencyRepo::note_request_mailed(store, grant.id, started, started)
+        .await
+        .expect("noted");
+    assert!(
+        EmergencyRepo::save_grant(store, &grant, EmergencyState::RecoveryInitiated)
+            .await
+            .expect("save")
+    );
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(Some(started))
+    );
+
     // The timer and the grantor race: whichever saves first from `RecoveryInitiated` wins.
     let mut approved = grant.clone();
     approved
-        .approve_due(started + Duration::days(7))
+        .approve_due(started + Duration::days(7), Some(started))
         .expect("due");
     let mut rejected = grant.clone();
     rejected
@@ -415,7 +496,10 @@ async fn emergency(store: &SqlStore) {
     // read, `RecoveryInitiated`, and the version it read.
     let mut early = again.clone();
     early
-        .approve_due(started + Duration::days(8) + Duration::days(7))
+        .approve_due(
+            started + Duration::days(8) + Duration::days(7),
+            again.recovery_initiated_at,
+        )
         .expect("due");
     assert!(
         !EmergencyRepo::save_grant_at(

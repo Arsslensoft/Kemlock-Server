@@ -7,6 +7,13 @@
 // worker is src/import/worker.ts. The batch crosses as the crate's own serde JSON: snake_case field
 // names, kebab-case enum values, file bytes as standard base64.
 
+/** An item of a Kemlock export, as the vault stored it. */
+export interface KemlockEntry {
+  id: string;
+  kind: string;
+  data: unknown;
+}
+
 /** `kemlock_import::Format`, serialised kebab-case. */
 export type ImportFormat =
   | 'chrome-csv'
@@ -161,6 +168,7 @@ export type SkipReasonName =
   | 'malformed'
   | 'over-limit'
   | 'file-over-limit'
+  | 'unresolved-reference'
   | 'other';
 
 export interface BatchSkipped {
@@ -183,6 +191,8 @@ export interface ImportBatch {
   /** Files from the export. This build does not upload them; the count is shown as a warning. */
   files: Array<{ name: string; media_type: string | null; data: string; owner: { kind: string; index: number } | null }>;
   skipped: BatchSkipped[];
+  /** The items of a Kemlock export, whole. When there are any, the lists above are empty. */
+  kemlock?: KemlockEntry[];
 }
 
 // ---- Errors -------------------------------------------------------------------------------------
@@ -202,6 +212,7 @@ export type ImportErrorCode =
   | 'kdf-out-of-bounds'
   | 'account-restricted'
   | 'unsupported-encryption'
+  | 'not-utf8'
   | 'unavailable'
   | 'cancelled';
 

@@ -649,6 +649,20 @@ async fn oprf_epoch_rotation_signals_rekey_and_migrates_account_online() {
     let new_epoch = rig.app.crypto.password.rotate_epoch();
     assert_eq!(new_epoch, 2);
 
+    // The account has not re-keyed, and prelogin says of it what it says of an email with none:
+    // everything but the salt, which differs from account to account anyway.
+    let mut answers = Vec::new();
+    for email in ["epoch@example.org", "nobody@example.org"] {
+        let mut answer = client
+            .post("/kem/v1/auth/prelogin", json!({"email": email}))
+            .await
+            .json();
+        answer.as_object_mut().expect("an object").remove("kdf");
+        answers.push(answer);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0]["opaqueEpoch"], 2);
+
     // Account registered at epoch 1 still logs in seamlessly and receives rekeyOpaqueEpoch = 2!
     let (login1, _) = rig
         .sign_in_with_secret(&client, "epoch@example.org", &PASSWORD, test_device())
@@ -1186,7 +1200,8 @@ async fn opaque2_sk2_sig2_registration_login_upgrade_downgrade_and_epoch_rotatio
         .post("/kem/v1/auth/prelogin", json!({"email": email}))
         .await
         .json();
-    assert_eq!(pre["authProtocolVersion"], 2);
+    // What a real account registered by any client says, so it doesn't tell them apart.
+    assert_eq!(pre["authProtocolVersion"], 1);
     assert_eq!(pre["oprfSuite"], 1);
     let epoch = pre["opaqueEpoch"].as_u64().unwrap() as u32;
     let srv_kx1_pk = kx1::PublicKey::from_bytes(&unb64(

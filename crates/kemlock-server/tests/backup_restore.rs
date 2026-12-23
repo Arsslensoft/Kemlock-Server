@@ -3,12 +3,16 @@
 //! checked by the drill and restored into another data folder.
 
 use age::secrecy::ExposeSecret;
-use kemlock_app::ports::UserRepo;
-use kemlock_backup::{AgeIdentity, BackupSettings, DestinationConfig, Schedule};
+use kemlock_app::ports::{ItemStore, UserRepo};
+use kemlock_backup::{
+    AgeIdentity, ArchiveSpec, BackupSettings, DestinationConfig, Kind, Schedule, archive_name,
+    parse_identity, write_archive,
+};
 use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_server::backups::{layout, run_backup};
 use kemlock_server::restore::{RestoreOptions, restore, restore_check};
 use kemlock_server::{Config, build};
+use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::path::{Path, PathBuf};
 use time::macros::datetime;
 use uuid::Uuid;
@@ -418,4 +422,176 @@ async fn inspecting_an_archive_says_what_it_is_without_changing_anything() {
         .await
         .expect_err("no key to check it with");
     assert!(error.contains("server.key"), "{error}");
+}
+
+/// An archive as v0.4.1 wrote it: it holds `learned_keys` in the shape it had then, with `learned`
+/// rows in its file. It has an attachment too.
+async fn v0_4_1_archive(f: &Fixture, learned: u64) -> PathBuf {
+    let layout = layout(&f.config).expect("a layout");
+    let attachments = layout
+        .attachments_folder
+        .clone()
+        .expect("attachments are on disk");
+    std::fs::create_dir_all(attachments.join("ab")).expect("a folder");
+    std::fs::write(attachments.join("ab").join("abcdef0123"), b"blob").expect("an attachment");
+
+    let built = build(&f.config).await.expect("the source server");
+    let scratch = f.root.path().join("old");
+    let rows = scratch.join("rows");
+    let mut snapshot = built.store.snapshot_to(&rows).await.expect("a snapshot");
+    built.store.close().await.expect("closed");
+    let mut table = "{\"table\":\"learned_keys\",\"columns\":[\"owner_id\"]}\n".to_owned();
+    for _ in 0..learned {
+        table.push_str("[\"00000000-0000-0000-0000-000000000001\"]\n");
+    }
+    std::fs::write(rows.join("learned_keys.jsonl"), table).expect("the old table");
+    snapshot.tables.retain(|t| t.name != "learned_keys");
+    snapshot.tables.push(SnapshotTable {
+        name: "learned_keys".to_owned(),
+        columns: vec!["owner_id".to_owned()],
+        rows: learned,
+    });
+
+    let identity = std::fs::read_to_string(&f.identity_file).expect("the identity");
+    let recipient = parse_identity(&identity).expect("a key").to_public();
+    let now = datetime!(2026-12-01 03:00 UTC);
+    let out = scratch.join(archive_name(Kind::Backup, now));
+    write_archive(
+        &ArchiveSpec {
+            snapshot: &snapshot,
+            rows: &rows,
+            data_folder: &layout.data_folder,
+            skip: &layout.skip,
+            attachments: Some(attachments.as_path()),
+            config_file: None,
+            recipient: &recipient,
+            mac_key: layout.mac_key.as_ref(),
+            zstd_level: 1,
+            created_at: now,
+        },
+        &out,
+    )
+    .expect("the archive");
+    out
+}
+
+#[tokio::test]
+async fn an_archive_of_v0_4_1_is_drilled_and_restored_whole() {
+    for learned in [0, 1] {
+        let f = fixture().await;
+        let archive = v0_4_1_archive(&f, learned).await;
+
+        let work = f.root.path().join("work");
+        let drill = restore_check(&archive, &f.identity_file, &f.key_file, &work, false)
+            .await
+            .expect("the drill passes");
+        assert!(drill.server_started);
+
+        let target = config(&f.root.path().join("target"));
+        let mut with = options(&f, Some(&f.key_file), false);
+        with.archive = archive;
+        let report = restore(&target, &with).await.expect("the restore works");
+
+        assert!(report.server_key_installed);
+        let attachments = layout(&target)
+            .expect("a layout")
+            .attachments_folder
+            .expect("on disk");
+        assert_eq!(
+            std::fs::read(attachments.join("ab").join("abcdef0123")).expect("the attachment"),
+            b"blob"
+        );
+        for key in [
+            "server.key",
+            "opaque-setup.sealed",
+            "token-signing-key.sealed",
+            "federation-identity.sealed",
+        ] {
+            assert!(target.data_folder.join(key).is_file(), "{key}");
+        }
+        let built = build(&target).await.expect("the restored server starts");
+        assert_eq!(
+            UserRepo::by_id(&built.store, f.ada.id)
+                .await
+                .expect("a read"),
+            Some(f.ada.clone())
+        );
+        // Devices are told to read everything again.
+        let mark = ItemStore::restore_mark(&built.store).await;
+        assert!(mark.expect("a read").is_some(), "no restore mark");
+        built.store.close().await.expect("closed");
+    }
+}
+
+#[tokio::test]
+async fn a_restore_that_cannot_place_a_file_changes_nothing() {
+    let f = fixture().await;
+    let target = config(&f.root.path().join("target"));
+    let in_the_way = target.data_folder.join("token-signing-key.sealed");
+    std::fs::create_dir_all(&in_the_way).expect("a folder where a file goes");
+
+    let error = restore(&target, &options(&f, Some(&f.key_file), false))
+        .await
+        .expect_err("refused");
+
+    assert!(error.contains("Nothing was changed"), "{error}");
+    assert!(!target.data_folder.join("db.sqlite3").exists());
+    assert!(!target.data_folder.join("server.key").exists());
+    assert!(!target.data_folder.join("restore.unfinished").exists());
+    let staged = std::fs::read_dir(&target.data_folder)
+        .expect("the folder")
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".restoring"))
+        .count();
+    assert_eq!(staged, 0);
+}
+
+/// A restore killed between its commit and its renames leaves the rows of the archive without its
+/// key files.
+#[tokio::test]
+async fn a_server_does_not_start_over_a_restore_that_was_cut_off() {
+    let f = fixture().await;
+    let target = config(&f.root.path().join("target"));
+    std::fs::create_dir_all(&target.data_folder).expect("the data folder");
+    let note = target.data_folder.join("restore.unfinished");
+    std::fs::write(&note, b"").expect("the note of a restore that was cut off");
+
+    let refused = build(&target).await.expect_err("refused").to_string();
+    assert!(refused.contains("a restore did not finish"), "{refused}");
+    assert!(!refused.contains('\n'), "{refused}");
+    assert!(!target.data_folder.join("opaque-setup.sealed").exists());
+
+    // Run again, the restore finishes and the note goes.
+    restore(&target, &options(&f, Some(&f.key_file), false))
+        .await
+        .expect("restored");
+    assert!(!note.exists());
+    build(&target).await.map(drop).expect("starts");
+}
+
+/// Another server on the same database has a data folder of its own, and no note in it.
+#[tokio::test]
+async fn a_server_with_its_own_data_folder_does_not_start_over_an_unfinished_restore() {
+    let f = fixture().await;
+    let target = config(&f.root.path().join("target"));
+    std::fs::create_dir_all(&target.data_folder).expect("the data folder");
+    let rows = f.root.path().join("rows");
+    let store = SqlStore::connect(&target.database_url)
+        .await
+        .expect("a database");
+    let snapshot = store.snapshot_to(&rows).await.expect("a snapshot");
+    // The rows are back and the files are not.
+    store
+        .restore_and_mark(&rows, &snapshot.tables)
+        .await
+        .expect("restored");
+    store.close().await.expect("closed");
+    let mut other = config(&f.root.path().join("other"));
+    other.database_url = target.database_url.clone();
+    std::fs::create_dir_all(&other.data_folder).expect("the data folder");
+
+    let refused = build(&other).await.expect_err("refused").to_string();
+
+    assert!(refused.contains("did not finish"), "{refused}");
+    assert!(!other.data_folder.join("opaque-setup.sealed").exists());
 }

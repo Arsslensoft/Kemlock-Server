@@ -598,8 +598,9 @@ impl State {
                 m.status = Status::Removed;
                 m.role = Role::Member;
                 m.custom.clear();
-                m.bundle = None;
-                m.bundle_signature.clear();
+                // The last bundle and its self-signature stay: they verify what the member
+                // signed before the removal (a manifest, say). Everything that lets a member act
+                // or receive a key asks for the status first.
                 m.confirmation = None;
                 m.rekey_seq = None;
                 m.reconfirmed_seq = None;

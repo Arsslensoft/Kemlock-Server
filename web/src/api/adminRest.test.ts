@@ -174,6 +174,18 @@ describe('held peer key rotations', () => {
   });
 });
 
+describe('approving what the console showed', () => {
+  it('sends the addresses and the offer back, so the server can refuse others', async () => {
+    const { admin, calls } = transport({});
+    await admin.approveAddressChange('p1', ['https://moved.example'], 'tok');
+    await admin.federate('o1', 'tok', false, { home: 's1', epoch: 3, replicas: ['s2'] });
+    expect(calls.map((call) => call.body)).toEqual([
+      { addresses: ['https://moved.example'] },
+      { home: 's1', epoch: 3, replicas: ['s2'] },
+    ]);
+  });
+});
+
 describe('accepting an offer', () => {
   it('is plain, or asks to move the vault’s home here with ?rehome=true', async () => {
     const { admin, calls } = transport({});

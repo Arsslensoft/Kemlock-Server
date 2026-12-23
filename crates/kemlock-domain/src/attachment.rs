@@ -181,14 +181,10 @@ pub enum AttachmentError {
     Forbidden,
 }
 
-/// Whether `actor` may write what `owner` owns: for now only their own vault; spaces come with
-/// their membership rules (the same rule as `ItemWrite::apply`).
-pub fn may_write(owner: Owner, actor: UserId) -> bool {
-    matches!(owner, Owner::User(u) if u == actor)
-}
-
 impl Attachment {
-    /// A new pending attachment of `item`, which `owner` owns, started by `actor`.
+    /// A new pending attachment of `item`, which `owner` owns, started by `actor`. Another
+    /// account's vault is refused here; who may write a space's item is the space's membership
+    /// rules, which the caller checks first.
     pub fn start(
         item: ItemId,
         owner: Owner,
@@ -197,7 +193,7 @@ impl Attachment {
         limits: AttachmentLimits,
         now: OffsetDateTime,
     ) -> Result<Attachment, AttachmentError> {
-        if !may_write(owner, actor) {
+        if matches!(owner, Owner::User(user) if user != actor) {
             return Err(AttachmentError::Forbidden);
         }
         limits.check(size)?;
@@ -303,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owner_may_attach() {
+    fn another_accounts_vault_takes_no_attachment() {
         let me = UserId::random();
         let limits = AttachmentLimits::default();
         let start = |owner| Attachment::start(ItemId::random(), owner, me, 10, limits, NOW);
@@ -311,12 +307,9 @@ mod tests {
             start(Owner::User(UserId::random())),
             Err(AttachmentError::Forbidden)
         );
-        assert_eq!(
-            start(Owner::Space(SpaceId::random())),
-            Err(AttachmentError::Forbidden)
-        );
-        assert!(!may_write(Owner::Space(SpaceId::random()), me));
-        assert!(may_write(Owner::User(me), me));
+        assert!(start(Owner::User(me)).is_ok());
+        // A space's rights are its use case's to check.
+        assert!(start(Owner::Space(SpaceId::random())).is_ok());
     }
 
     #[test]

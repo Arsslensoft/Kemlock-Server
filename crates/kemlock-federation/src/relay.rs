@@ -31,6 +31,7 @@
 
 use crate::cbor::Value;
 use crate::error::{FedError, Result};
+use crate::home::{MAX_HOME_HISTORY, MAX_REPLICAS};
 use crate::message::{Request, Response};
 use crate::ports::PeerState;
 use crate::replicate::{Channel, FedStore, Replica};
@@ -155,14 +156,59 @@ impl<S: FedStore> Replica<S> {
             .map(|l| l.key))
     }
 
+    /// Before a paired server is forgotten: keeps its key for the vaults it served, so what it
+    /// wrote there can still be checked and vouched for. A revoked or contested one leaves none:
+    /// its key may sign anything, and an attestation has no way to say "only what was written
+    /// before". A server added later leaves its items out and tells its admin how many.
+    pub(crate) async fn keep_former_key(&self, server: ServerId) -> Result<()> {
+        let Some(held) = self.store.get_peer(server).await? else {
+            return Ok(());
+        };
+        if held.state != PeerState::Paired {
+            return Ok(());
+        }
+        let via = self.server_id();
+        let learned_at = unix_now();
+        for vault in self.store.list_vaults().await? {
+            if vault.holds(server) || vault.home_history.iter().any(|(_, s)| *s == server) {
+                self.store
+                    .put_learned_key(&LearnedKey {
+                        vault: vault.owner,
+                        server,
+                        key: held.identity_key.clone(),
+                        via,
+                        learned_at,
+                    })
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Answers a request for the keys of a vault's set: one attestation for each server of it, other
-    /// than the requester and this server, whose key this server holds.
+    /// than the requester and this server, whose key this server holds. The vault's home also
+    /// vouches for the servers that have left the set (its former homes and the origins of the
+    /// items it holds), so a replica added later can check what they wrote.
     pub(crate) async fn serve_origin_keys(&self, peer: ServerId, vault: Owner) -> Result<Response> {
         let settings = self.authorize(peer, vault).await?;
         let me = self.server_id();
         let now = unix_now();
         let mut records = Vec::new();
-        for server in settings.order() {
+        let mut servers = settings.order();
+        if settings.home == me {
+            let former = settings.home_history.iter().map(|(_, server)| *server);
+            let origins = self.store.latest(vault).await?;
+            for server in former.chain(origins.iter().map(|(origin, _)| origin)) {
+                if !servers.contains(&server) {
+                    servers.push(server);
+                }
+            }
+        }
+        for server in servers {
+            // A requester reads no more than this many.
+            if records.len() >= MAX_REPLICAS {
+                break;
+            }
             if server == me || server == peer {
                 continue;
             }
@@ -208,6 +254,8 @@ impl<S: FedStore> Replica<S> {
         let now = unix_now();
         let learned = self.store.learned_keys().await?;
         let mut new = 0;
+        // Servers the home vouches for that have left the set.
+        let mut former = Vec::new();
         for envelope in records {
             let signed = Signed::decode(&envelope)?;
             let a = Attestation::from_body(&signed.body)?;
@@ -220,8 +268,17 @@ impl<S: FedStore> Replica<S> {
                     "an attestation is not from this peer for this vault",
                 ));
             }
-            if a.server == me || !settings.holds(a.server) {
+            if a.server == me {
                 continue;
+            }
+            if !settings.holds(a.server) {
+                // Only the home says who wrote here before.
+                if peer != settings.home {
+                    continue;
+                }
+                if !settings.home_history.iter().any(|(_, s)| *s == a.server) {
+                    former.push(a.server);
+                }
             }
             // A key from pairing always wins.
             if let Some(direct) = self.store.get_peer(a.server).await? {
@@ -263,6 +320,26 @@ impl<S: FedStore> Replica<S> {
                 })
                 .await?;
             new += 1;
+        }
+        // Written over what is there, again when something else wrote between: these former
+        // servers are not learned a second time.
+        for _ in 0..3 {
+            if former.is_empty() {
+                break;
+            }
+            let Some(read) = self.store.get_vault(vault).await? else {
+                break;
+            };
+            // Under epoch 0, which no server was the home of.
+            let mut held = read.clone();
+            for server in &former {
+                if held.home_history.len() < MAX_HOME_HISTORY {
+                    held.home_history.insert(0, (0, *server));
+                }
+            }
+            if self.store.replace_vault(Some(&read), &held).await? {
+                break;
+            }
         }
         Ok(new)
     }
@@ -309,7 +386,7 @@ impl<S: FedStore> Replica<S> {
 mod tests {
     use super::*;
     use crate::memory::MemoryStore;
-    use crate::ports::{PeerRepo, ReplicaStore};
+    use crate::ports::{PeerRepo, ReplicaStore, VaultRepo};
     use crate::suite::Suite;
     use crate::testing::{draft, identity};
     use kemlock_domain::{ItemId, UserId};
@@ -421,6 +498,7 @@ mod tests {
             ),
             (0, 1, 1)
         );
+        assert_eq!(first.counts.unverified, 1);
         assert!(t.c.store.get(item).is_none());
 
         // It learns A's key from B, which vouches for it, and then it can.
@@ -510,13 +588,70 @@ mod tests {
             })
             .await
             .expect("kept");
-        assert!(
+        // Left out and counted: the records around it still apply.
+        let counts =
             t.c.apply_envelopes(t.b.server_id(), t.vault, &[envelope])
                 .await
-                .is_err(),
-            "an origin outside the set"
-        );
+                .expect("the batch goes on");
+        assert_eq!((counts.applied, counts.refused), (0, 1));
         assert!(t.c.store.get(item).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_server_added_after_the_home_left_learns_what_the_old_one_wrote() {
+        let t = chain().await;
+        // A writes, and B, the home, takes it.
+        let item = ItemId::random();
+        t.a.store
+            .put(draft(item, t.vault, None, 1, 1_000))
+            .expect("a write at A");
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        t.b.pull(&mut from_a, t.a.server_id(), t.vault)
+            .await
+            .expect("pull");
+        // A unpairs B: B keeps A's key for the vault as it forgets the peer.
+        let notice = crate::forget::ForgetNotice {
+            from: t.a.server_id(),
+            to: t.b.server_id(),
+            issued_at: NOW,
+        }
+        .sign(&t.a.identity().signing)
+        .expect("signed")
+        .encode();
+        t.b.receive_forget(t.a.server_id(), &notice, NOW)
+            .await
+            .expect("forgotten");
+        for server in [&t.b, &t.c] {
+            let mut vault = server
+                .store
+                .get_vault(t.vault)
+                .await
+                .expect("read")
+                .expect("federated");
+            vault.replicas.retain(|r| *r != t.a.server_id());
+            server.store.put_vault(&vault).await.expect("written");
+        }
+        assert_eq!(t.b.store.get_peer(t.a.server_id()).await, Ok(None));
+
+        let mut from_b = Direct {
+            remote: &t.b,
+            caller: t.c.server_id(),
+        };
+        assert_eq!(
+            t.c.learn_origin_keys(&mut from_b, t.b.server_id(), t.vault)
+                .await,
+            Ok(1),
+            "the home vouches for the server that left"
+        );
+        let report =
+            t.c.pull(&mut from_b, t.b.server_id(), t.vault)
+                .await
+                .expect("pull");
+        assert_eq!(report.counts.applied, 1);
+        assert!(t.c.store.get(item).is_some());
     }
 
     /// Answers every call with the one response it holds.

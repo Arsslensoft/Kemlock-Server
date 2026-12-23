@@ -15,20 +15,27 @@ use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, peer_log_switches, peers,
     vault_federation,
 };
+use crate::tables::federation_insight::{peer_mismatches, peer_security};
 use crate::tables::federation_keys::{
     peer_held_rotations, peer_key_history, peer_pending_addresses, peer_trusted_addresses,
 };
-use crate::tables::federation_wiring::{federation_erasures, peer_blob_cursors, vault_rank_pins};
+use crate::tables::federation_logs::peer_events;
+use crate::tables::federation_wiring::{
+    federation_erasures, federation_withheld as withheld, peer_acknowledgements, peer_blob_cursors,
+    replicated_accounts, vault_offers, vault_rank_pins,
+};
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
-use crate::tables::{changes, server_meta};
+use crate::tables::{auth_requests, changes, devices, email_changes, refresh_tokens, server_meta};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, VersionVector};
+use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, UserId, VersionVector};
 use kemlock_federation::FedError;
 use kemlock_federation::change::{ChangeRecord, MAX_LINEAGE};
 use kemlock_federation::conflict::{self, Rank, Version};
 use kemlock_federation::hashtree::{Leaf, leaf_digest};
-use kemlock_federation::home::{VaultFederation, home_index};
+use kemlock_federation::home::{
+    Policy, VaultFederation, home_index, keep_earlier, pack_held, peek_promotion, unpack_held,
+};
 use kemlock_federation::ports::{
     ApplyOutcome, ExportPage, Exported, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
@@ -37,8 +44,8 @@ use kemlock_federation::wire::{ChangeKey, pack_keys, unpack_keys};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
+    AccessMode, ColumnTrait, Condition, DatabaseTransaction, DbBackend, EntityTrait,
+    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -55,6 +62,23 @@ fn key_of(origin: Uuid, seq: i64) -> Result<ChangeKey, StoreError> {
 }
 
 /// Commits when the work succeeded and rolls back when it didn't.
+/// How many versions (or items) are read at once while an export is held to its bytes.
+const EXPORT_STEP: u32 = 32;
+
+fn size_of_entries(entries: &[Exported]) -> usize {
+    entries
+        .iter()
+        .map(|e| e.item.ciphertext.as_ref().map_or(0, Vec::len))
+        .sum()
+}
+
+/// Ends a transaction that only read: rolling back is the same as committing.
+async fn end(txn: DatabaseTransaction) {
+    if let Err(rollback) = txn.rollback().await {
+        tracing::warn!(%rollback, "closing a federation read failed");
+    }
+}
+
 async fn finish<T>(
     txn: DatabaseTransaction,
     result: Result<T, StoreError>,
@@ -73,14 +97,217 @@ async fn finish<T>(
     }
 }
 
+/// Writes `peer` over whatever row its id has: what was known of an earlier pairing (past and
+/// waiting keys, a mismatch, how far it was read, its log switches and acknowledgement) goes, so
+/// the new pairing starts from nothing. The addresses the admin chose stay.
+pub(super) async fn replace_peer_in(
+    txn: &DatabaseTransaction,
+    peer: &Peer,
+) -> Result<(), StoreError> {
+    let id = peer.id.0;
+    peer_key_history::Entity::delete_many()
+        .filter(peer_key_history::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_pending_addresses::Entity::delete_many()
+        .filter(peer_pending_addresses::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_held_rotations::Entity::delete_many()
+        .filter(peer_held_rotations::Column::Server.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_mismatches::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peer_security::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peer_cursors::Entity::delete_many()
+        .filter(peer_cursors::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_blob_cursors::Entity::delete_many()
+        .filter(peer_blob_cursors::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_log_switches::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peer_acknowledgements::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peers::Entity::delete_by_id(id).exec(txn).await.store()?;
+    peers::Entity::insert(peers::active(peer)?)
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
 /// Takes the `server_meta` row's lock by rewriting a column with its own value, as item writes do.
-async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
+impl SqlStore {
+    /// A transaction that reads one state of the database and takes no write lock.
+    async fn snapshot(&self) -> Result<DatabaseTransaction, StoreError> {
+        let db = self.reader();
+        // SQLite has no isolation levels to set: a read transaction in WAL mode is one snapshot.
+        let (isolation, access) = if db.get_database_backend() == DbBackend::Sqlite {
+            (None, None)
+        } else {
+            (
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+        };
+        db.begin_with_config(isolation, access).await.store()
+    }
+}
+
+pub(super) async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
     server_meta::Entity::update_many()
         .col_expr(
             server_meta::Column::LastHlc,
             Expr::col(server_meta::Column::LastHlc),
         )
         .filter(server_meta::Column::Id.eq(server_meta::ROW_ID))
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
+}
+
+/// Writes a vault's federation row, and for a personal vault that is federated, or homed here
+/// whatever its policy, moves the account copy's marker to the vault's home with it: after a
+/// promotion the copy follows the new home, so that unpairing the old one can't take the account
+/// with it, and a vault this server made local stays this server's account.
+pub(super) async fn write_vault(
+    txn: &DatabaseTransaction,
+    vault: &VaultFederation,
+) -> Result<(), StoreError> {
+    let mut row = vault_federation::active(vault)?;
+    let (owner_type, owner_id) = owner_parts(vault.owner);
+    let held = vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?;
+    let me = server_meta::Entity::find_by_id(server_meta::ROW_ID)
+        .one(txn)
+        .await
+        .store()?
+        .map(|meta| meta.server_id);
+    // Another server was the home until this write, and this one is from it on.
+    let came_back =
+        me == Some(vault.home.0) && held.as_ref().is_some_and(|held| held.home != vault.home.0);
+    if let Some(held) = held {
+        let mut earlier = unpack_held(held.promotion_chain.as_deref())
+            .map_err(|_| corrupt("earlier promotions"))?;
+        keep_earlier(
+            &mut earlier,
+            held.promotion.as_deref(),
+            vault.promotion.as_deref(),
+        );
+        row.promotion_chain = Set(pack_held(&earlier));
+        vault_federation::Entity::update_many()
+            .set(vault_federation::ActiveModel {
+                owner_type: NotSet,
+                owner_id: NotSet,
+                ..row
+            })
+            .filter(vault_federation::Column::OwnerType.eq(owner_type))
+            .filter(vault_federation::Column::OwnerId.eq(owner_id))
+            .exec(txn)
+            .await
+            .store()?;
+    } else {
+        vault_federation::Entity::insert(row)
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    let follows = vault.policy == Policy::Federated || me == Some(vault.home.0);
+    if let Owner::User(user) = vault.owner
+        && came_back
+    {
+        end_unregistered_sessions(txn, user).await?;
+    }
+    if let Owner::User(user) = vault.owner
+        && follows
+    {
+        replicated_accounts::Entity::update_many()
+            .col_expr(replicated_accounts::Column::Home, Expr::value(vault.home.0))
+            .col_expr(
+                replicated_accounts::Column::Origin,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .filter(replicated_accounts::Column::UserId.eq(user.0))
+            // Only where it moves: what it was said to come from stays with where it is.
+            .filter(replicated_accounts::Column::Home.ne(vault.home.0))
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    Ok(())
+}
+
+/// The server is the home of `user`'s vault again. For an account that began here, what was
+/// opened or asked for while another server spoke for it ends with the change of home: every
+/// device that did not register here with the key it has now loses its key, which its access
+/// tokens and open sockets are checked against, and its refresh tokens, and no approval or change
+/// of address waits on. A copy of another server's account keeps all of it: its home was the
+/// authority until now, and the devices it listed stay its devices.
+async fn end_unregistered_sessions(
+    txn: &DatabaseTransaction,
+    user: UserId,
+) -> Result<(), StoreError> {
+    if replicated_accounts::Entity::find_by_id(user.0)
+        .one(txn)
+        .await
+        .store()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let unregistered: Vec<Uuid> = devices::Entity::find()
+        .filter(devices::Column::UserId.eq(user.0))
+        .all(txn)
+        .await
+        .store()?
+        .into_iter()
+        .filter(|device| device.dpop_jkt.is_none() || device.registered_jkt != device.dpop_jkt)
+        .map(|device| device.id)
+        .collect();
+    if !unregistered.is_empty() {
+        refresh_tokens::Entity::delete_many()
+            .filter(refresh_tokens::Column::DeviceId.is_in(unregistered.clone()))
+            .exec(txn)
+            .await
+            .store()?;
+        devices::Entity::update_many()
+            .col_expr(
+                devices::Column::DpopJkt,
+                Expr::value(Option::<String>::None),
+            )
+            .filter(devices::Column::Id.is_in(unregistered))
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    auth_requests::Entity::delete_many()
+        .filter(auth_requests::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    email_changes::Entity::delete_many()
+        .filter(email_changes::Column::UserId.eq(user.0))
         .exec(txn)
         .await
         .store()?;
@@ -234,6 +461,23 @@ async fn ensure_meta(
     Ok((lineage, None))
 }
 
+/// [`ensure_meta`], writing only when `write`: `None` when the lineage still has to be fixed.
+async fn export_meta(
+    txn: &DatabaseTransaction,
+    server: ServerId,
+    item: &Item,
+    siblings: &HashSet<ChangeKey>,
+    write: bool,
+) -> Result<Option<(Vec<ChangeKey>, Option<Vec<u8>>)>, StoreError> {
+    if write {
+        return ensure_meta(txn, server, item, siblings).await.map(Some);
+    }
+    if let Some(meta) = meta_of(txn, ChangeKey::of(&item.change)).await? {
+        return Ok(Some(meta));
+    }
+    Ok((item.change.origin != server).then(|| (Vec::new(), None)))
+}
+
 /// The collection each item of a space is in, for the versions about to be exported.
 async fn collections_of(
     txn: &DatabaseTransaction,
@@ -263,8 +507,11 @@ async fn export_in(
     owner: Owner,
     since: &VersionVector,
     limit: u32,
-) -> Result<ExportPage, StoreError> {
-    lock_meta(txn).await?;
+    write: bool,
+) -> Result<Option<ExportPage>, StoreError> {
+    if write {
+        lock_meta(txn).await?;
+    }
     let limit = limit.max(1);
     let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
 
@@ -316,7 +563,11 @@ async fn export_in(
     for item in versions {
         next.observe(&item.change);
         let (_, siblings) = held_versions(txn, item.id).await?;
-        let (lineage, signature) = ensure_meta(txn, server, &item, &keys_of(&siblings)).await?;
+        let Some((lineage, signature)) =
+            export_meta(txn, server, &item, &keys_of(&siblings), write).await?
+        else {
+            return Ok(None);
+        };
         entries.push(Exported {
             collection: collections.get(&item.id.0).copied(),
             item,
@@ -324,11 +575,11 @@ async fn export_in(
             signature,
         });
     }
-    Ok(ExportPage {
+    Ok(Some(ExportPage {
         entries,
         next,
         more,
-    })
+    }))
 }
 
 async fn export_items_in(
@@ -336,8 +587,11 @@ async fn export_items_in(
     server: ServerId,
     owner: Owner,
     ids: &[ItemId],
-) -> Result<Vec<Exported>, StoreError> {
-    lock_meta(txn).await?;
+    write: bool,
+) -> Result<Option<Vec<Exported>>, StoreError> {
+    if write {
+        lock_meta(txn).await?;
+    }
     let collections = if matches!(owner, Owner::Space(_)) {
         collections_of(txn, ids).await?
     } else {
@@ -351,7 +605,11 @@ async fn export_items_in(
             if item.owner != owner {
                 continue;
             }
-            let (lineage, signature) = ensure_meta(txn, server, &item, &sibling_keys).await?;
+            let Some((lineage, signature)) =
+                export_meta(txn, server, &item, &sibling_keys, write).await?
+            else {
+                return Ok(None);
+            };
             out.push(Exported {
                 collection: collections.get(&item.id.0).copied(),
                 item,
@@ -360,7 +618,7 @@ async fn export_items_in(
             });
         }
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 async fn store_signature_in(
@@ -606,6 +864,10 @@ async fn resolve_in(
 }
 
 impl ReplicaStore for SqlStore {
+    async fn share_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.put_shared_file(name, bytes).await
+    }
+
     fn server_id(&self) -> ServerId {
         self.origin()
     }
@@ -616,9 +878,94 @@ impl ReplicaStore for SqlStore {
         since: &VersionVector,
         limit: u32,
     ) -> Result<ExportPage, StoreError> {
+        // Read from a snapshot, so a pull holds no writer up.
+        let snapshot = self.snapshot().await?;
+        let read = export_in(&snapshot, self.origin(), owner, since, limit, false).await;
+        end(snapshot).await;
+        if let Some(page) = read? {
+            return Ok(page);
+        }
+        // The lineage of a change accepted here is fixed at its first export: under the lock.
         let txn = self.writer().begin().await.store()?;
-        let result = export_in(&txn, self.origin(), owner, since, limit).await;
-        finish(txn, result).await
+        let result = export_in(&txn, self.origin(), owner, since, limit, true).await;
+        finish(txn, result)
+            .await?
+            .ok_or_else(|| corrupt("an export without lineage"))
+    }
+
+    async fn count_uncovered(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+    ) -> Result<(u64, Option<u64>), StoreError> {
+        // Times only, on the reader: no ciphertext is loaded and writers aren't held up. A console
+        // page asks for every peer and vault.
+        let mut heads = items::Entity::find().filter(items_of(owner));
+        let mut siblings = item_siblings::Entity::find().filter(siblings_of(owner));
+        if !since.is_empty() {
+            heads = heads.filter(uncovered_items(since));
+            siblings = siblings.filter(uncovered_siblings(since));
+        }
+        let most = u64::from(limit) + 1;
+        let heads: Vec<time::OffsetDateTime> = heads
+            .select_only()
+            .column(items::Column::UpdatedAt)
+            .order_by_asc(items::Column::UpdatedAt)
+            .limit(most)
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let siblings: Vec<i64> = siblings
+            .select_only()
+            .column(item_siblings::Column::UpdatedAtMs)
+            .order_by_asc(item_siblings::Column::UpdatedAtMs)
+            .limit(most)
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let count = (heads.len() as u64 + siblings.len() as u64).min(most);
+        let oldest = heads
+            .first()
+            .map(|at| at.unix_timestamp())
+            .into_iter()
+            .chain(siblings.first().map(|ms| ms / 1000))
+            .filter_map(|at| u64::try_from(at).ok())
+            .min();
+        Ok((count, oldest))
+    }
+
+    async fn export_since_within(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+        max_bytes: usize,
+    ) -> Result<ExportPage, StoreError> {
+        let mut page = ExportPage {
+            entries: Vec::new(),
+            next: since.clone(),
+            more: true,
+        };
+        let mut bytes = 0;
+        let mut left = limit.max(1);
+        while page.more && left > 0 && bytes <= max_bytes {
+            let step = self
+                .export_since(owner, &page.next, left.min(EXPORT_STEP))
+                .await?;
+            if step.entries.is_empty() {
+                page.more = step.more;
+                break;
+            }
+            left = left.saturating_sub(u32::try_from(step.entries.len()).unwrap_or(u32::MAX));
+            bytes += size_of_entries(&step.entries);
+            page.next = step.next;
+            page.more = step.more;
+            page.entries.extend(step.entries);
+        }
+        Ok(page)
     }
 
     async fn export_items(
@@ -626,9 +973,36 @@ impl ReplicaStore for SqlStore {
         owner: Owner,
         items: &[ItemId],
     ) -> Result<Vec<Exported>, StoreError> {
+        let snapshot = self.snapshot().await?;
+        let read = export_items_in(&snapshot, self.origin(), owner, items, false).await;
+        end(snapshot).await;
+        if let Some(entries) = read? {
+            return Ok(entries);
+        }
         let txn = self.writer().begin().await.store()?;
-        let result = export_items_in(&txn, self.origin(), owner, items).await;
-        finish(txn, result).await
+        let result = export_items_in(&txn, self.origin(), owner, items, true).await;
+        finish(txn, result)
+            .await?
+            .ok_or_else(|| corrupt("an export without lineage"))
+    }
+
+    async fn export_items_within(
+        &self,
+        owner: Owner,
+        items: &[ItemId],
+        max_bytes: usize,
+    ) -> Result<(Vec<Exported>, bool), StoreError> {
+        let mut out = Vec::new();
+        let mut bytes = 0;
+        for (step, ids) in items.chunks(EXPORT_STEP as usize).enumerate() {
+            if bytes > max_bytes {
+                return Ok((out, step * (EXPORT_STEP as usize) < items.len()));
+            }
+            let entries = self.export_items(owner, ids).await?;
+            bytes += size_of_entries(&entries);
+            out.extend(entries);
+        }
+        Ok((out, false))
     }
 
     async fn store_signature(
@@ -879,51 +1253,101 @@ impl PeerRepo for SqlStore {
     }
 
     async fn remove_peer(&self, id: ServerId) -> Result<bool, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        // All of it or none: what stays behind would be there again for a new pairing.
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        // Our vaults lose it from their replica order, so a server paired again holds nothing an
+        // admin didn't choose again. Its promotions go from every vault held here.
+        let held = vault_federation::Entity::find().all(&txn).await.store()?;
+        for row in held {
+            let mut vault = row.into_domain()?;
+            // Nothing a server that is no longer a peer signed waits to be accepted.
+            let waiting = vault.held_demotion.len();
+            vault
+                .held_demotion
+                .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
+            let listed = vault.home == me && vault.replicas.contains(&id);
+            if !listed && vault.held_demotion.len() == waiting {
+                continue;
+            }
+            if listed {
+                vault.replicas.retain(|r| *r != id);
+                if vault.replicas.is_empty() {
+                    vault.policy = Policy::Local;
+                }
+            }
+            write_vault(&txn, &vault).await?;
+        }
+        vault_offers::Entity::delete_many()
+            .filter(vault_offers::Column::Home.eq(id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        peer_events::Entity::delete_many()
+            .filter(peer_events::Column::Peer.eq(id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        withheld::Entity::delete_many()
+            .filter(withheld::Column::Peer.eq(id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        peer_acknowledgements::Entity::delete_by_id(id.0)
+            .exec(&txn)
+            .await
+            .store()?;
         // What the peer was still to be told has no one to tell it.
         federation_erasures::Entity::delete_many()
             .filter(federation_erasures::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_cursors::Entity::delete_many()
             .filter(peer_cursors::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
-        self.insight_forget(id).await?;
+        peer_security::Entity::delete_by_id(id.0)
+            .exec(&txn)
+            .await
+            .store()?;
+        peer_mismatches::Entity::delete_by_id(id.0)
+            .exec(&txn)
+            .await
+            .store()?;
         peer_key_history::Entity::delete_many()
             .filter(peer_key_history::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_pending_addresses::Entity::delete_many()
             .filter(peer_pending_addresses::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_trusted_addresses::Entity::delete_many()
             .filter(peer_trusted_addresses::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_held_rotations::Entity::delete_many()
             .filter(peer_held_rotations::Column::Server.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_blob_cursors::Entity::delete_many()
             .filter(peer_blob_cursors::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_log_switches::Entity::delete_by_id(id.0)
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
-        let done = peers::Entity::delete_by_id(id.0)
-            .exec(self.writer())
-            .await
-            .store()?;
+        let done = peers::Entity::delete_by_id(id.0).exec(&txn).await.store()?;
+        txn.commit().await.store()?;
         Ok(done.rows_affected > 0)
     }
 
@@ -982,33 +1406,43 @@ impl VaultRepo for SqlStore {
             .transpose()
     }
 
-    async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {
-        let row = vault_federation::active(vault)?;
-        let (owner_type, owner_id) = owner_parts(vault.owner);
-        let exists = vault_federation::Entity::find_by_id((owner_type, owner_id))
-            .one(self.writer())
+    async fn earlier_promotions(&self, owner: Owner) -> Result<Vec<Vec<u8>>, StoreError> {
+        let chain = vault_federation::Entity::find_by_id(owner_parts(owner))
+            .one(self.reader())
             .await
             .store()?
-            .is_some();
-        if exists {
-            vault_federation::Entity::update_many()
-                .set(vault_federation::ActiveModel {
-                    owner_type: NotSet,
-                    owner_id: NotSet,
-                    ..row
-                })
-                .filter(vault_federation::Column::OwnerType.eq(owner_type))
-                .filter(vault_federation::Column::OwnerId.eq(owner_id))
-                .exec(self.writer())
-                .await
-                .store()?;
-        } else {
-            vault_federation::Entity::insert(row)
-                .exec(self.writer())
-                .await
-                .store()?;
+            .and_then(|row| row.promotion_chain);
+        unpack_held(chain.as_deref()).map_err(|_| corrupt("earlier promotions"))
+    }
+
+    async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        // As every write of a vault's home: a delete that reads the home holds this lock.
+        lock_meta(&txn).await?;
+        write_vault(&txn, vault).await?;
+        // A failure above drops the transaction, which rolls it back.
+        txn.commit().await.store()
+    }
+
+    async fn replace_vault(
+        &self,
+        expected: Option<&VaultFederation>,
+        next: &VaultFederation,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        let held = vault_federation::Entity::find_by_id(owner_parts(next.owner))
+            .one(&txn)
+            .await
+            .store()?
+            .map(vault_federation::Model::into_domain)
+            .transpose()?;
+        if held.as_ref() != expected {
+            return Ok(false);
         }
-        Ok(())
+        write_vault(&txn, next).await?;
+        txn.commit().await.store()?;
+        Ok(true)
     }
 
     async fn list_vaults(&self) -> Result<Vec<VaultFederation>, StoreError> {

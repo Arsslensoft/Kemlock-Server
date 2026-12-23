@@ -1,4 +1,5 @@
-//! kemlock-cli: migrate, healthcheck, reset-admin, backup, restore, opaque-epoch.
+//! kemlock-cli: migrate, healthcheck, reset-admin, backup, restore, forget-key-copy,
+//! opaque-epoch.
 //!
 //! It reads the same configuration as the server (environment, then the TOML file), so
 //! `kemlock-cli migrate` and the container's `HEALTHCHECK` need nothing more.
@@ -8,6 +9,7 @@ mod opaque_epoch_cmd;
 
 use kemlock_server::Config;
 use kemlock_server::healthcheck::healthy;
+use kemlock_server::keys;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -35,6 +37,13 @@ commands:
                  compare row counts and file hashes with the archive's manifest
   restore --pre-migration <version> --yes
                  put back the SQLite copy made before the upgrade to that version
+  forget-key-copy <file> --yes
+                 drop the database's copy of a key file of the data folder (stop every server
+                 first): the next start stores the file it finds, or makes a new one when there
+                 is none. <file> is opaque-setup.sealed, opaque2-setup.sealed,
+                 opaque2-signing-key.sealed, token-signing-key.sealed,
+                 federation-identity.sealed or federation-suites.txt. A new OPAQUE or opaque2
+                 key stops every password working: put those back from a backup instead
   opaque-epoch <list | rotate | purge <epoch> --yes>
                  inspect, rotate or purge server OPRF epochs (zero-downtime lazy re-keying)
   help           show this text
@@ -49,6 +58,7 @@ enum Command {
     ResetAdmin { yes: bool, promote: Option<String> },
     Backup(backup_cmd::BackupArgs),
     Restore(backup_cmd::RestoreArgs),
+    ForgetKeyCopy { file: String, yes: bool },
     OpaqueEpoch(opaque_epoch_cmd::OpaqueEpochArgs),
     Help,
 }
@@ -88,8 +98,70 @@ fn parse(args: &[String]) -> Result<Command, String> {
         }
         "backup" => backup_cmd::parse_backup(rest).map(Command::Backup),
         "restore" => backup_cmd::parse_restore(rest).map(Command::Restore),
+        "forget-key-copy" => parse_forget_key_copy(rest),
         "opaque-epoch" => opaque_epoch_cmd::parse_args(rest).map(Command::OpaqueEpoch),
         other => Err(format!("unknown command {other:?}")),
+    }
+}
+
+/// The key files the database keeps a copy of.
+const SHARED_FILES: &[&str] = &[
+    keys::OPAQUE_SETUP_FILE,
+    keys::OPAQUE2_SETUP_FILE,
+    keys::OPAQUE2_SIGNING_KEY_FILE,
+    keys::SIGNING_KEY_FILE,
+    "federation-identity.sealed",
+    "federation-suites.txt",
+];
+
+fn parse_forget_key_copy(rest: &[String]) -> Result<Command, String> {
+    let (mut file, mut yes) = (None, false);
+    for arg in rest {
+        match arg.as_str() {
+            "--yes" => yes = true,
+            name if file.is_none() && SHARED_FILES.contains(&name) => file = Some(name.to_owned()),
+            _ => {
+                return Err(format!(
+                    "forget-key-copy takes --yes and one of {}",
+                    SHARED_FILES.join(", ")
+                ));
+            }
+        }
+    }
+    let file = file.ok_or_else(|| "forget-key-copy needs the name of a key file".to_owned())?;
+    Ok(Command::ForgetKeyCopy { file, yes })
+}
+
+async fn forget_key_copy(config: &Config, file: &str, yes: bool) -> u8 {
+    if !yes {
+        eprintln!(
+            "kemlock-cli: refusing without --yes: the next start of a server replaces the copy of \
+             {file} with its own file, or makes a new key"
+        );
+        return 2;
+    }
+    let store = match kemlock_server::backups::open_store(config).await {
+        Ok(store) => store,
+        Err(e) => {
+            eprintln!("kemlock-cli: can't open the database: {e}");
+            return 1;
+        }
+    };
+    let forgotten = store.forget_shared_file(file).await;
+    let _ = store.close().await;
+    match forgotten {
+        Ok(true) => {
+            println!("done. The database holds no copy of {file} any more.");
+            0
+        }
+        Ok(false) => {
+            println!("the database held no copy of {file}");
+            0
+        }
+        Err(e) => {
+            eprintln!("kemlock-cli: forget-key-copy failed: {e}");
+            1
+        }
     }
 }
 
@@ -107,7 +179,7 @@ fn healthcheck(config: &Config) -> ExitCode {
 
 async fn migrate(config: &Config) -> ExitCode {
     println!("migrating {}", redact(&config.database_url));
-    match kemlock_store_sql::SqlStore::connect(&config.database_url).await {
+    match kemlock_server::backups::open_store(config).await {
         Ok(store) => {
             // `connect` migrates; `migrate` is idempotent and makes the intent explicit.
             let result = store.migrate().await;
@@ -172,7 +244,7 @@ async fn reset_admin(config: &Config, yes: bool, promote: Option<String>) -> u8 
         }
         None => None,
     };
-    let store = match kemlock_store_sql::SqlStore::connect(&config.database_url).await {
+    let store = match kemlock_server::backups::open_store(config).await {
         Ok(store) => store,
         Err(e) => {
             eprintln!("kemlock-cli: can't open the database: {e}");
@@ -252,6 +324,9 @@ async fn main() -> ExitCode {
         Command::Restore(args) => {
             ExitCode::from(backup_cmd::run_restore_command(&config, args).await)
         }
+        Command::ForgetKeyCopy { file, yes } => {
+            ExitCode::from(forget_key_copy(&config, &file, yes).await)
+        }
         Command::OpaqueEpoch(args) => ExitCode::from(opaque_epoch_cmd::run(&config, args).await),
         Command::Help => ExitCode::SUCCESS,
     }
@@ -303,6 +378,23 @@ mod tests {
         );
         assert!(parse(&args(&["reset-admin", "--promote"])).is_err());
         assert!(parse(&args(&["reset-admin", "--now"])).is_err());
+    }
+
+    #[test]
+    fn forget_key_copy_takes_a_known_file() {
+        assert_eq!(
+            parse(&args(&[
+                "forget-key-copy",
+                "token-signing-key.sealed",
+                "--yes"
+            ])),
+            Ok(Command::ForgetKeyCopy {
+                file: "token-signing-key.sealed".to_owned(),
+                yes: true
+            })
+        );
+        assert!(parse(&args(&["forget-key-copy"])).is_err());
+        assert!(parse(&args(&["forget-key-copy", "db.sqlite3", "--yes"])).is_err());
     }
 
     #[test]

@@ -64,6 +64,8 @@ export interface WireVaultStatus {
   tagsPulled: number;
   /** Hash trees were compared this run: `true` when they matched. */
   inStep: boolean | null;
+  /** Items the peer gave that no key held here verifies. */
+  unverified?: number;
   note: string | null;
 }
 
@@ -150,9 +152,11 @@ export interface WireVault {
   waitingChanges: number;
   waitingNote: string | null;
   /** A promotion another server signed to become this vault's home, waiting for this server's admin. */
-  heldDemotion?: { newHome: string; epoch: number; issuedAt: number } | null;
+  heldDemotion?: { newHome: string; epoch: number; issuedAt: number; split?: boolean } | null;
   /** Every promotion that waits, one for each server that would become the home. */
-  heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number }>;
+  heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number; split?: boolean }>;
+  /** Nobody could sign in to the account here, were this server its home (absent from older servers). */
+  noWayIn?: boolean;
 }
 
 export interface WireOffer {
@@ -362,6 +366,7 @@ export function peerOf(peer: WirePeer, ownOperator: string): Peer {
     theySendLogs: peer.theySendLogs,
     signedWrites: peer.signedWrites,
     pastBundles: peer.pastBundles,
+    unverified: status?.vaults.reduce((sum, vault) => sum + (vault.unverified ?? 0), 0) ?? 0,
     mismatch: (status?.keyMismatch !== null && status?.keyMismatch !== undefined) || peer.health === 'key-mismatch',
   };
 }
@@ -383,9 +388,15 @@ function vaultOf(vault: WireVault): FedVault {
     waitingNote: vault.waitingNote,
     request: null,
     heldDemotion: vault.heldDemotion
-      ? { newHomeId: vault.heldDemotion.newHome, epoch: vault.heldDemotion.epoch, at: vault.heldDemotion.issuedAt }
+      ? {
+          newHomeId: vault.heldDemotion.newHome,
+          epoch: vault.heldDemotion.epoch,
+          at: vault.heldDemotion.issuedAt,
+          split: vault.heldDemotion.split,
+        }
       : null,
-    heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt })),
+    heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt, split: p.split })),
+    noWayIn: vault.noWayIn ?? false,
   };
 }
 
@@ -401,7 +412,8 @@ function vaultsOf(wire: WireOverview): FedVault[] {
   };
   for (const offer of wire.offers) {
     if (offer.state !== 'pending') continue;
-    const request = { by: homeName(offer.home), at: offer.receivedAt };
+    const terms = { home: offer.home, epoch: offer.epoch, replicas: offer.replicas };
+    const request = { by: homeName(offer.home), at: offer.receivedAt, terms };
     const existing = vaults.find((vault) => vault.id === offer.vault);
     if (existing) {
       existing.request = request;
@@ -421,7 +433,7 @@ function vaultsOf(wire: WireOverview): FedVault[] {
           waitingChanges: 0,
           waitingNote: null,
         }),
-        request,
+        request: { ...request, newVault: true },
       });
     }
   }

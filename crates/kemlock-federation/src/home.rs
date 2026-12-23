@@ -80,6 +80,13 @@ pub struct VaultFederation {
 }
 
 impl VaultFederation {
+    /// Whether this is a later state of the vault's home than `other`: a higher epoch, or another
+    /// home under the same one. Nothing but a promotion may move a vault off such a state.
+    pub fn supersedes(&self, other: &VaultFederation) -> bool {
+        self.policy == Policy::Federated
+            && (self.epoch > other.epoch || (self.epoch == other.epoch && self.home != other.home))
+    }
+
     /// A vault that never leaves its server.
     pub fn local(owner: Owner, home: ServerId) -> VaultFederation {
         VaultFederation {
@@ -302,6 +309,29 @@ pub fn open_promotion(envelope: &[u8], keys: &dyn KeyDirectory) -> Result<Promot
     Ok(record)
 }
 
+/// Why a promotion for an epoch the vault is at or past is refused. The server that announces it
+/// reads it back, so the words are part of what older and newer servers agree on.
+pub const ALREADY_PASSED: &str = "the promotion is for an epoch we already passed";
+/// Why a promotion that comes after one the receiver missed is refused; read back likewise.
+pub const SKIPS_AN_EPOCH: &str = "the promotion skips an epoch";
+/// The most earlier promotions of a vault kept for servers that missed them.
+pub const MAX_EARLIER_PROMOTIONS: usize = 8;
+
+/// Keeps the promotion `previous` among a vault's `earlier` ones when `next` takes its place,
+/// oldest first. A vault without a promotion has no earlier one.
+pub fn keep_earlier(earlier: &mut Vec<Vec<u8>>, previous: Option<&[u8]>, next: Option<&[u8]>) {
+    match (previous, next) {
+        (_, None) => earlier.clear(),
+        (Some(previous), Some(next)) if previous != next => {
+            earlier.push(previous.to_vec());
+            if earlier.len() > MAX_EARLIER_PROMOTIONS {
+                earlier.remove(0);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The vault after a promotion, or why this server refuses it.
 ///
 /// The record must be for this vault and the next epoch, name the home we know as the previous
@@ -318,12 +348,10 @@ pub fn apply_promotion(
         ));
     }
     if record.epoch <= current.epoch {
-        return Err(FedError::Refused(
-            "the promotion is for an epoch we already passed",
-        ));
+        return Err(FedError::Refused(ALREADY_PASSED));
     }
     if record.epoch != current.epoch + 1 {
-        return Err(FedError::Refused("the promotion skips an epoch"));
+        return Err(FedError::Refused(SKIPS_AN_EPOCH));
     }
     if record.previous_home != current.home {
         return Err(FedError::Refused(
@@ -360,6 +388,35 @@ pub fn apply_promotion(
         held_demotion: Vec::new(),
         home_history,
     })
+}
+
+/// Whether `record` shows that the vault has two homes: two replicas promoted themselves before
+/// hearing of each other, so it makes another server of the set home for an epoch this server
+/// knows under a different one, or starts the next epoch from a home this server never had.
+/// Either side may have been promoted again since. Nothing joins them; the admin is told.
+pub fn rivals(current: &VaultFederation, record: &PromotionRecord) -> bool {
+    if current.policy != Policy::Federated
+        || record.vault != current.owner
+        || record.new_home == current.home
+        || !current.holds(record.new_home)
+    {
+        return false;
+    }
+    match record.epoch.cmp(&current.epoch) {
+        std::cmp::Ordering::Equal => current.home_history.last().is_none_or(|(epoch, home)| {
+            epoch.checked_add(1) != Some(record.epoch) || *home == record.previous_home
+        }),
+        // One side was promoted again before the two heard of each other: it starts the next
+        // epoch from a home this server never had for this one ...
+        std::cmp::Ordering::Greater => {
+            current.epoch.checked_add(1) == Some(record.epoch)
+                && record.previous_home != current.home
+        }
+        // ... or the other names another home for an epoch this server has passed.
+        std::cmp::Ordering::Less => current
+            .epoch_home(record.epoch)
+            .is_some_and(|home| home != record.new_home),
+    }
 }
 
 /// What to do with a home-only write, by its epoch.
@@ -465,6 +522,13 @@ impl HomeRecord {
     }
 }
 
+/// The index a signed home record says it has, unchecked: only to page past one that can't be
+/// checked.
+pub(crate) fn claimed_index(envelope: &[u8]) -> Option<u64> {
+    let signed = Signed::decode(envelope).ok()?;
+    HomeRecord::from_body(&signed.body).ok().map(|r| r.index)
+}
+
 /// Parses a signed home record and checks its signer's signature.
 pub fn open_home_record(envelope: &[u8], keys: &dyn KeyDirectory) -> Result<HomeRecord> {
     let signed = Signed::decode(envelope)?;
@@ -533,6 +597,37 @@ mod tests {
         keys: Vec<sig1::SigningKey>,
         directory: HashMap<ServerId, SigPublicKey>,
         vault: VaultFederation,
+    }
+
+    /// A vault of `a` whose two replicas both promoted themselves, and one of which then handed on
+    /// to the other: each side is told of the second home, whatever the epochs.
+    #[test]
+    fn a_second_home_is_seen_after_either_side_was_promoted_again() {
+        let [a, b, c, d] = [(); 4].map(|()| ServerId::random());
+        let vault = Owner::User(UserId::random());
+        let at = |home, epoch, replicas: [ServerId; 3], history: Vec<(u64, ServerId)>| {
+            let mut settings = VaultFederation::federated(vault, home, replicas.to_vec());
+            settings.epoch = epoch;
+            settings.home_history = history;
+            settings
+        };
+        let record = |new_home, epoch, previous_home| PromotionRecord {
+            vault,
+            epoch,
+            new_home,
+            previous_home,
+            issued_at: 1,
+            replicas: Vec::new(),
+        };
+        let at_b = at(b, 2, [c, d, a], vec![(1, a)]);
+        let at_d = at(d, 3, [b, a, c], vec![(1, a), (2, c)]);
+
+        assert!(rivals(&at_b, &record(c, 2, a)));
+        assert!(rivals(&at_b, &record(d, 3, c)));
+        assert!(rivals(&at_d, &record(b, 2, a)));
+        // Its own past, and the next step from the home here, are no second home.
+        assert!(!rivals(&at_d, &record(c, 2, a)));
+        assert!(!rivals(&at_b, &record(c, 3, b)));
     }
 
     fn world() -> World {

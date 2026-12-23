@@ -49,7 +49,7 @@ where
         let challenge =
             Challenge::decode(&plain).ok_or(AppError::Invalid("the challenge is invalid"))?;
         if self.sessions.env.now().unix_timestamp() >= challenge.expires_at {
-            return Err(AppError::Invalid("the challenge has expired"));
+            return Err(AppError::ChallengeExpired);
         }
         Ok(challenge)
     }
@@ -98,6 +98,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         self.keys
             .finish_login(user.id, response)
             .await

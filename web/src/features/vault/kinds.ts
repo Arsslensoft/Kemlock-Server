@@ -80,11 +80,16 @@ const KIND_ICONS: Record<KnownKind, IconName> = {
 };
 
 /**
- * Kinds that hold the account's own data, not items a person keeps: the report settings
- * (`settings`, docs/security-reports.md section 7). They are read and merged like any other item and
- * never listed, counted, filtered or exported.
+ * Kinds that hold the apps' own data, not items a person keeps: the report settings (`settings`,
+ * docs/security-reports.md section 7), the memory of the account's spaces' chains
+ * (`space-anchors`) and the marks of a space moved from WebDAV. They sync like any other item and
+ * are never listed, counted, filtered or exported.
  */
-export const HIDDEN_KINDS: readonly string[] = ['settings'];
+export const HIDDEN_KINDS: readonly string[] = ['settings', 'space-anchors', 'space-bridge', 'space-bridge-closed'];
+
+/** Kinds only an app makes: named here and shown read-only, with no filter or New entry of their own. */
+const APP_KIND_LABELS: Record<string, MessageId> = { key: 'kind.key', 'key-otp': 'kind.keyOtp' };
+const APP_KIND_ICONS: Record<string, IconName> = { key: 'key', 'key-otp': 'mfa' };
 
 export function isHiddenKind(kind: string): boolean {
   return HIDDEN_KINDS.includes(kind);
@@ -105,7 +110,7 @@ export function isKnownKind(kind: string): kind is KnownKind {
 
 /** "Login", "MFA code": the singular name of a kind. A kind from a newer app is "Item". */
 export function kindLabel(kind: string): MessageId {
-  return isKnownKind(kind) ? KIND_LABELS[kind] : 'kind.other';
+  return isKnownKind(kind) ? KIND_LABELS[kind] : (APP_KIND_LABELS[kind] ?? 'kind.other');
 }
 
 /** "Logins", "MFA codes": the plural name, for the sidebar and the list titles. */
@@ -114,7 +119,7 @@ export function kindPluralLabel(kind: string): MessageId {
 }
 
 export function kindIcon(kind: string): IconName {
-  return isKnownKind(kind) ? KIND_ICONS[kind] : 'items';
+  return isKnownKind(kind) ? KIND_ICONS[kind] : (APP_KIND_ICONS[kind] ?? 'items');
 }
 
 export function isEditable(kind: string): kind is EditableKind {

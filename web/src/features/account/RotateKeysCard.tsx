@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useUnsavedMark } from '@/features/vault/forms/unsaved';
 import { useT } from '@/i18n';
 import { displayPiece } from '@/lib/kitPiece';
 import { Button } from '@/ui/Button';
@@ -8,6 +9,7 @@ import { QrCode } from '@/ui/QrCode';
 import { TextInput } from './controls';
 import { type KeyProof, ProofInput, type StepProof, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain } from './proofMail';
+import type { Described } from './errors';
 import type { RotationProgress } from './rotationModel';
 
 /** What the page knows of the account before it rotates: what the rotation removes. */
@@ -42,8 +44,23 @@ export interface RotateDone {
   removed: { passkeys: Array<{ id: string; credentialId: string }>; emergency: number; recovery: number };
   /** The server has the new keys but this browser could not finish: the kit is all that is shown. */
   failed?: boolean;
+  /** With `failed`: the install's answer never came, so the server may not have the new keys. */
+  unknown?: boolean;
   /** The passkeys whose unlock was removed, to add back one by one. */
   passkeys: Array<{ id: string; name: string }>;
+}
+
+/** What the kit screen needs beside the pieces. */
+export interface KitConfirm {
+  pieces: string[];
+  /** Whether the install needs a fresh proof, asked here so that saving the kit costs it no time. */
+  askProof?: boolean;
+  /** Why the last proof was not accepted; nothing has changed. */
+  refused?: Described;
+  keyProof?: KeyProof;
+  /** Why a key's answer could not be had. */
+  keyError?: Described;
+  busy?: boolean;
 }
 
 export interface RotateKeysProps {
@@ -58,6 +75,10 @@ export interface RotateKeysProps {
   busy: boolean;
   progress: RotationProgress | null;
   done: RotateDone | null;
+  /** The new kit, to be saved and confirmed before the keys are rotated. */
+  confirming?: KitConfirm | null;
+  /** A new kit was shown and the rotation ended without it: its pieces open nothing. */
+  kitUnused?: boolean;
   actions: {
     /** Rotates; true when it was installed. */
     start: (input: {
@@ -75,7 +96,43 @@ export interface RotateKeysProps {
      */
     readdPasskey: (id: string, proof?: UiProof) => Promise<boolean>;
     dismiss: () => void;
+    /** True when `typed` is one of the new pieces, and the rotation goes on with `proof`. */
+    confirmKit?: (typed: string, proof?: StepProof) => boolean;
+    cancelKit?: () => void;
   };
+}
+
+/** Holds the hidden-tab auto-lock while a kit is on screen: it is shown this once. */
+function KitOnScreen() {
+  const mark = useUnsavedMark();
+  useEffect(() => mark(), [mark]);
+  return null;
+}
+
+/** The pieces of a new Recovery Kit, to copy or print. */
+function KitPieces({ pieces }: { pieces: string[] }) {
+  const t = useT();
+  return (
+    <>
+      <KitOnScreen />
+      <Notice tone="warn">{t('security.kit.once')}</Notice>
+      <ol className="kit-pieces">
+        {pieces.map((piece, i) => (
+          <li key={piece} className="kit-piece">
+            <strong>{t('security.kit.piece', { n: i + 1 })}</strong>
+            <QrCode text={piece} label={t('security.kit.qr', { n: i + 1 })} size={132} />
+            <code className="mono kit-text" data-testid={`rotated-kit-piece-${i + 1}`}>
+              {displayPiece(piece)}
+            </code>
+            <CopyButton value={piece} label={t('security.kit.copy', { n: i + 1 })} secret />
+          </li>
+        ))}
+      </ol>
+      <div className="actions kit-noprint">
+        <Button onPress={() => window.print()}>{t('security.kit.print')}</Button>
+      </div>
+    </>
+  );
 }
 
 /** "Rotate account keys": what it does, the password, progress, and the new Recovery Kit. */
@@ -88,6 +145,8 @@ export function RotateKeysCard({
   busy,
   progress,
   done,
+  confirming = null,
+  kitUnused = false,
   actions,
 }: RotateKeysProps) {
   const t = useT();
@@ -96,9 +155,15 @@ export function RotateKeysCard({
   const [secretKey, setSecretKey] = useState('');
   const [makeKit, setMakeKit] = useState(true);
   const [proof, setProof] = useState<StepProof>('');
+  const [typed, setTyped] = useState('');
+  const [mismatch, setMismatch] = useState(false);
   const [compared, setCompared] = useState<Set<string>>(new Set());
   // With no password, the way in is a passkey or security key: its fresh answer is required.
   const needsKey = impact !== undefined && !impact.hasPassword;
+  // With a new kit the proof is asked on the kit's screen; otherwise here.
+  const kitFirst = actions.confirmKit !== undefined && (makeKit || needsKey);
+  const asksProof = (twoStep || needsKey) && !kitFirst;
+  const [kitProof, setKitProof] = useState<StepProof>('');
   const [readded, setReadded] = useState<Set<string>>(new Set());
   // Storing a passkey's unlock is asked a fresh proof where the account has a master password or a
   // second step: the password while no second step is on, else a code of that step or a key.
@@ -107,6 +172,8 @@ export function RotateKeysCard({
   const [readdProof, setReaddProof] = useState<UiProof>(readdPassword ? { masterPassword: '' } : '');
 
   async function submit() {
+    setTyped('');
+    setKitProof('');
     const emergencyKeep: Record<string, string> = {};
     for (const contact of impact?.contacts ?? []) {
       if (compared.has(contact.id) && contact.bundle !== null) emergencyKeep[contact.id] = contact.bundle;
@@ -116,7 +183,7 @@ export function RotateKeysCard({
       ...(impact?.hasPassword && usesSecretKey ? { secretKey } : {}),
       makeKit,
       emergencyKeep,
-      ...((twoStep || needsKey) && !proofBlank(proof) ? { proof: proofValue(proof) } : {}),
+      ...(asksProof && !proofBlank(proof) ? { proof: proofValue(proof) } : {}),
     });
     if (ok) {
       setPassword('');
@@ -139,7 +206,7 @@ export function RotateKeysCard({
             isDisabled={busy}
             onPress={() => {
               setOpen(true);
-              if (twoStep && !needsKey) void actions.askProof();
+              if (twoStep && !needsKey && !kitFirst) void actions.askProof();
             }}
           >
             {t('security.rotate.start')}
@@ -197,7 +264,11 @@ export function RotateKeysCard({
               type="checkbox"
               checked={makeKit || !impact.hasPassword}
               disabled={!impact.hasPassword}
-              onChange={(event) => setMakeKit(event.target.checked)}
+              onChange={(event) => {
+                setMakeKit(event.target.checked);
+                // Without a kit the code is asked here, so it is mailed now.
+                if (!event.target.checked && twoStep && !needsKey) void actions.askProof();
+              }}
             />{' '}
             {impact.hasKit ? t('security.rotate.kitReplace') : t('security.rotate.kitMake')}
           </label>
@@ -220,10 +291,10 @@ export function RotateKeysCard({
               required
             />
           ) : null}
-          {needsKey ? (
-            <p className="hint">{t(keyProof ? 'security.rotate.passkeyOnly' : 'security.rotate.needPasskey')}</p>
-          ) : null}
-          {twoStep || needsKey ? (
+          {needsKey && !keyProof ? <p className="hint">{t('security.rotate.needPasskey')}</p> : null}
+          {needsKey && keyProof && !kitFirst ? <p className="hint">{t('security.rotate.passkeyOnly')}</p> : null}
+          {kitFirst && (twoStep || needsKey) ? <p className="hint">{t('security.rotate.proofAfterKit')}</p> : null}
+          {asksProof ? (
             <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} />
           ) : null}
           {progress ? (
@@ -239,8 +310,8 @@ export function RotateKeysCard({
                 busy ||
                 (impact.hasPassword && password === '') ||
                 (impact.hasPassword && usesSecretKey && secretKey.trim() === '') ||
-                (needsKey && (!keyProof || proofBlank(proof))) ||
-                (twoStep && !needsKey && proofBlank(proof) && !keyProof)
+                (needsKey && (!keyProof || (asksProof && proofBlank(proof)))) ||
+                (asksProof && !needsKey && proofBlank(proof) && !keyProof)
               }
             >
               {t('security.rotate.submit')}
@@ -252,10 +323,77 @@ export function RotateKeysCard({
         </form>
       ) : null}
 
+      {kitUnused ? <Notice tone="error">{t('security.rotate.kitUnused')}</Notice> : null}
+
+      {confirming ? (
+        <form
+          className="panel-body kit-sheet"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const given = confirming.askProof ? proofValue(kitProof) : undefined;
+            const saved = actions.confirmKit?.(typed, given) === true;
+            setMismatch(!saved);
+            // A code or a key's answer works once. The piece typed stays, should another be asked.
+            if (saved) setKitProof('');
+          }}
+        >
+          <p className="kit-noprint">{t('security.rotate.kitFirst')}</p>
+          {confirming.refused ? (
+            <div className="kit-noprint">
+              <Notice tone="error" live>
+                {t('security.rotate.proofAgain')} {t(confirming.refused.id, confirming.refused.values)}
+              </Notice>
+            </div>
+          ) : null}
+          <KitPieces pieces={confirming.pieces} />
+          <div className="kit-noprint stack">
+            <TextInput label={t('security.kit.confirm')} value={typed} onChange={setTyped} mono required />
+            {mismatch ? (
+              <Notice tone="error" live>
+                {t('security.kit.mismatch')}
+              </Notice>
+            ) : null}
+            {confirming.askProof ? (
+              <>
+                <ProofInput
+                  value={kitProof}
+                  onChange={setKitProof}
+                  keyProof={confirming.keyProof}
+                  busy={confirming.busy ?? false}
+                  keyOnly={needsKey}
+                />
+                {confirming.keyError ? (
+                  <Notice tone="error" live>
+                    {t(confirming.keyError.id, confirming.keyError.values)}
+                  </Notice>
+                ) : null}
+                {twoStep && !needsKey ? (
+                  <ProofAgain busy={confirming.busy ?? false} onPress={() => void actions.askProof()} />
+                ) : null}
+              </>
+            ) : null}
+            <div className="actions">
+              <Button type="submit" variant="danger" isDisabled={confirming.askProof === true && proofBlank(kitProof)}>
+                {t('security.rotate.submit')}
+              </Button>
+              <Button
+                onPress={() => {
+                  setTyped('');
+                  setMismatch(false);
+                  actions.cancelKit?.();
+                }}
+              >
+                {t('action.cancel')}
+              </Button>
+            </div>
+          </div>
+        </form>
+      ) : null}
+
       {done ? (
         <div className="panel-body kit-sheet" data-testid="rotated">
           {done.failed ? (
-            <Notice tone="error">{t('security.rotate.failedAfter')}</Notice>
+            <Notice tone="error">{t(done.unknown ? 'security.rotate.unknownAfter' : 'security.rotate.failedAfter')}</Notice>
           ) : (
             <Notice tone="info">{t('security.rotate.done', { fingerprint: done.fingerprint })}</Notice>
           )}
@@ -311,26 +449,7 @@ export function RotateKeysCard({
               )}
             </div>
           ))}
-          {done.kit ? (
-            <>
-              <Notice tone="warn">{t('security.kit.once')}</Notice>
-              <ol className="kit-pieces">
-                {done.kit.pieces.map((piece, i) => (
-                  <li key={piece} className="kit-piece">
-                    <strong>{t('security.kit.piece', { n: i + 1 })}</strong>
-                    <QrCode text={piece} label={t('security.kit.qr', { n: i + 1 })} size={132} />
-                    <code className="mono kit-text" data-testid={`rotated-kit-piece-${i + 1}`}>
-                      {displayPiece(piece)}
-                    </code>
-                    <CopyButton value={piece} label={t('security.kit.copy', { n: i + 1 })} secret />
-                  </li>
-                ))}
-              </ol>
-              <div className="actions kit-noprint">
-                <Button onPress={() => window.print()}>{t('security.kit.print')}</Button>
-              </div>
-            </>
-          ) : null}
+          {done.kit ? <KitPieces pieces={done.kit.pieces} /> : null}
           <div className="actions kit-noprint">
             <Button onPress={actions.dismiss}>{t('security.rotate.dismiss')}</Button>
           </div>

@@ -4,9 +4,10 @@ use crate::authenticate::Actor;
 use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::ports::{Clock, Event, EventLog, ItemStore, Notifier, UserRepo};
-use crate::put_item::check_key_version;
+use crate::put_item::{check_key_version, names_account_key, write_refused};
+use crate::signed_writes::refuses_unsigned_once;
 use kemlock_domain::{ChangeId, Item, ItemError, ItemId, ItemWrite, Owner};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The most writes one batch may carry.
 pub const MAX_BATCH: usize = 500;
@@ -40,23 +41,37 @@ impl<I: ItemStore, V: EventLog, N: Notifier, C: Clock, U: UserRepo> PutBatch<I, 
             return Err(AppError::Invalid("an item appears twice in the batch"));
         }
 
+        // One check per key version named: the writes of a vault all name the same one.
+        let mut accepted: HashSet<u32> = HashSet::new();
         for write in &writes {
-            check_key_version(&self.users, actor.user, write).await?;
+            if names_account_key(actor.user, write) && !accepted.contains(&write.key_version) {
+                check_key_version(&self.users, actor.user, write).await?;
+                accepted.insert(write.key_version);
+            }
         }
         let now = self.clock.now();
+        // One read for all the stored items, and one question per owner about signatures.
+        let ids: Vec<ItemId> = writes.iter().map(|w| w.id).collect();
+        let current: HashMap<ItemId, Item> = self
+            .items
+            .get_many(&ids)
+            .await?
+            .into_iter()
+            .map(|item| (item.id, item))
+            .collect();
+        let mut signed_only = BTreeMap::new();
         let mut drafts = Vec::with_capacity(writes.len());
         for write in writes {
             let id = write.id;
-            let stored = self.items.get(id).await?;
             let draft = write
-                .apply(stored.as_ref(), actor.user, self.config.item_limits, now)
+                .apply(current.get(&id), actor.user, self.config.item_limits, now)
                 .map_err(|e| AppError::from_item(id, e))?;
-            if crate::signed_writes::refuses_unsigned(&self.items, &draft).await? {
+            if refuses_unsigned_once(&self.items, &draft, &mut signed_only).await? {
                 return Err(AppError::from_item(id, ItemError::SignatureRequired));
             }
             drafts.push(draft);
         }
-        let stored = self.items.put_batch(drafts).await?;
+        let stored = self.items.put_batch(drafts).await.map_err(write_refused)?;
 
         let event = Event {
             actor: Some(actor.user),

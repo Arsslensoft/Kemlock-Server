@@ -7,6 +7,7 @@ use fakes::*;
 use kemlock_app::AppError;
 use kemlock_app::sso::{
     DomainProofs, Rechecked, RequireSso, SignInMethod, SpaceMembership, SpaceRole, SsoError,
+    TxtLookup, VerifiedDomain, VerifiedDomainRepo,
 };
 use kemlock_domain::{Role, SpaceId, User};
 use sso_fakes::*;
@@ -289,25 +290,97 @@ async fn a_verified_domain_is_looked_at_again_after_a_while() {
     world.env.clock.advance(time::Duration::days(1));
     let later = FakeDns::default();
     later.publish("kept.example.org", &kept.txt_value());
-    assert_eq!(
-        proofs(&world, &repos, &later).recheck_stale(week).await,
-        Ok(Rechecked {
-            kept: 1,
-            dropped: 1,
-            unreachable: 0
-        })
-    );
+    let first = proofs(&world, &repos, &later)
+        .recheck_stale(week)
+        .await
+        .expect("looks");
+    assert_eq!(first.kept, 1);
+    assert_eq!(names(&first.missing), ["lost.example.org"]);
+    assert!(first.dropped.is_empty());
     let check = proofs(&world, &repos, &later);
     assert!(check.is_verified("kept.example.org").await.expect("asks"));
-    assert!(!check.is_verified("lost.example.org").await.expect("asks"));
     assert!(!check.is_verified(&pending.domain).await.expect("asks"));
-    // The one that held is verified afresh, so it is looked at again a week later, not at once.
+    // Missed once, it still counts: the zone may be put right.
+    assert!(check.is_verified("lost.example.org").await.expect("asks"));
+    // The one that held is verified afresh, so it is looked at again a week later, not at once;
+    // the other is inside its grace.
     assert_eq!(
         proofs(&world, &repos, &FakeDns::default())
             .recheck_stale(week)
             .await,
         Ok(Rechecked::default())
     );
+
+    // Still gone when the grace ends: it stops counting.
+    world.env.clock.advance(time::Duration::days(3));
+    let last = proofs(&world, &repos, &later)
+        .recheck_stale(week)
+        .await
+        .expect("looks");
+    assert_eq!(names(&last.dropped), ["lost.example.org"]);
+    assert!(last.missing.is_empty());
+    let check = proofs(&world, &repos, &later);
+    assert!(!check.is_verified("lost.example.org").await.expect("asks"));
+}
+
+fn names(claims: &[VerifiedDomain]) -> Vec<&str> {
+    claims.iter().map(|claim| claim.domain.as_str()).collect()
+}
+
+/// DNS that answers with the record while the admin removes the claim.
+struct RemovedWhileAsked {
+    repos: FakeSsoRepos,
+    record: String,
+}
+
+impl TxtLookup for RemovedWhileAsked {
+    async fn txt_records(&self, name: &str) -> Result<Vec<String>, SsoError> {
+        self.repos.remove_domain_claim(name).await.expect("removes");
+        Ok(vec![self.record.clone()])
+    }
+}
+
+#[tokio::test]
+async fn a_claim_removed_while_it_is_looked_up_stays_removed() {
+    let world = World::new();
+    let (repos, dns) = (FakeSsoRepos::default(), FakeDns::default());
+    let week = time::Duration::days(7);
+    let claim = proofs(&world, &repos, &dns)
+        .begin("example.org")
+        .await
+        .expect("claims");
+    let removing = |record: String| DomainProofs {
+        repos: repos.clone(),
+        dns: RemovedWhileAsked {
+            repos: repos.clone(),
+            record,
+        },
+        env: world.env.clone(),
+    };
+
+    // While it is being checked for the first time.
+    assert_eq!(
+        removing(claim.txt_value()).check("example.org").await,
+        Err(SsoError::App(AppError::NotFound))
+    );
+    assert_eq!(repos.domain_claim("example.org").await, Ok(None));
+
+    // While the daily job looks at it again.
+    let claim = proofs(&world, &repos, &dns)
+        .begin("example.org")
+        .await
+        .expect("claims");
+    dns.publish("example.org", &claim.txt_value());
+    proofs(&world, &repos, &dns)
+        .check("example.org")
+        .await
+        .expect("verified");
+    world.env.clock.advance(week);
+    assert_eq!(
+        removing(claim.txt_value()).recheck_stale(week).await,
+        Ok(Rechecked::default())
+    );
+    assert_eq!(repos.domain_claim("example.org").await, Ok(None));
 }
 
 #[tokio::test]

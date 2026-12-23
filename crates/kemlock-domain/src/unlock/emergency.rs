@@ -16,6 +16,10 @@ uuid_id!(
 pub const MIN_WAIT_DAYS: u32 = 1;
 /// The longest wait a grantor can set.
 pub const MAX_WAIT_DAYS: u32 = 90;
+/// How long a warning must have been with the owner before the timer approves, so one that got out
+/// late still leaves them time to refuse. 23 hours and not 24: a one-day wait whose mail goes out
+/// just after the request must not slip to the next hourly run.
+pub const WARNING_LEAD: Duration = Duration::hours(23);
 /// How many contacts one account can name.
 pub const MAX_GRANTS_PER_GRANTOR: usize = 10;
 
@@ -212,6 +216,34 @@ impl EmergencyGrant {
         self.due_at().is_some_and(|due| now >= due)
     }
 
+    /// `first_told`, when it is a warning about the running request. One from before the request
+    /// (an earlier request that was refused) doesn't count.
+    pub fn warned_at(&self, first_told: Option<OffsetDateTime>) -> Option<OffsetDateTime> {
+        if self.state != EmergencyState::RecoveryInitiated {
+            return None;
+        }
+        let since = self.recovery_initiated_at?;
+        first_told.filter(|at| *at >= since)
+    }
+
+    /// When the timer can open access for a running request: the end of the wait, or later when
+    /// the first warning got out late. With no warning it says the end of the wait, though nothing
+    /// opens until one is delivered.
+    pub fn opens_at(&self, first_told: Option<OffsetDateTime>) -> Option<OffsetDateTime> {
+        let due = self.due_at()?;
+        Some(
+            self.warned_at(first_told)
+                .map_or(due, |at| due.max(at + WARNING_LEAD)),
+        )
+    }
+
+    /// Whether the timer may approve at `now`: the wait has ended and the owner was warned at
+    /// least [`WARNING_LEAD`] ago.
+    pub fn may_open(&self, now: OffsetDateTime, first_told: Option<OffsetDateTime>) -> bool {
+        self.warned_at(first_told).is_some()
+            && self.opens_at(first_told).is_some_and(|at| now >= at)
+    }
+
     /// The grantor says yes before the wait ends.
     pub fn approve_early(&mut self, now: OffsetDateTime) -> Result<(), EmergencyError> {
         if self.state != EmergencyState::RecoveryInitiated {
@@ -221,12 +253,17 @@ impl EmergencyGrant {
         Ok(())
     }
 
-    /// The wait ended and the grantor didn't refuse: the background job approves.
-    pub fn approve_due(&mut self, now: OffsetDateTime) -> Result<(), EmergencyError> {
+    /// The wait ended and the grantor, warned in time ([`may_open`](Self::may_open)), didn't
+    /// refuse: the background job approves.
+    pub fn approve_due(
+        &mut self,
+        now: OffsetDateTime,
+        first_told: Option<OffsetDateTime>,
+    ) -> Result<(), EmergencyError> {
         if self.state != EmergencyState::RecoveryInitiated {
             return Err(EmergencyError::WrongState(self.state));
         }
-        if !self.is_due(now) {
+        if !self.may_open(now, first_told) {
             return Err(EmergencyError::NotDue);
         }
         self.step(EmergencyState::Approved, now);
@@ -312,7 +349,8 @@ mod tests {
         assert_eq!(g.state, EmergencyState::RecoveryInitiated);
         assert_eq!(g.due_at(), Some(NOW + Duration::days(8)));
         assert!(!g.key_released());
-        g.approve_due(NOW + Duration::days(8)).expect("due");
+        g.approve_due(NOW + Duration::days(8), g.recovery_initiated_at)
+            .expect("due");
         assert_eq!(g.state, EmergencyState::Approved);
         assert!(g.key_released());
     }
@@ -355,12 +393,37 @@ mod tests {
         let mut g = confirmed();
         g.initiate(NOW).expect("confirmed");
         assert_eq!(
-            g.approve_due(NOW + Duration::days(7) - Duration::seconds(1)),
+            g.approve_due(NOW + Duration::days(7) - Duration::seconds(1), Some(NOW)),
             Err(EmergencyError::NotDue)
         );
         assert!(!g.is_due(NOW + Duration::days(6)));
         assert!(g.is_due(NOW + Duration::days(7)));
-        g.approve_due(NOW + Duration::days(7)).expect("due");
+        g.approve_due(NOW + Duration::days(7), Some(NOW))
+            .expect("due");
+    }
+
+    #[test]
+    fn nothing_opens_until_the_owner_has_had_a_warning() {
+        let mut g = confirmed();
+        g.initiate(NOW).expect("confirmed");
+        let due = NOW + Duration::days(7);
+        // No warning, or one of an earlier request.
+        for told in [None, Some(NOW - Duration::seconds(1))] {
+            assert_eq!(g.warned_at(told), None);
+            assert_eq!(g.opens_at(told), Some(due));
+            assert_eq!(
+                g.approve_due(due + Duration::days(30), told),
+                Err(EmergencyError::NotDue)
+            );
+        }
+        // A warning that got out late still leaves the owner its lead.
+        let late = Some(due + Duration::days(2));
+        let opens = due + Duration::days(2) + WARNING_LEAD;
+        assert_eq!(g.opens_at(late), Some(opens));
+        assert!(!g.may_open(opens - Duration::seconds(1), late));
+        assert!(g.may_open(opens, late));
+        // One in time changes nothing.
+        assert_eq!(g.opens_at(Some(NOW)), Some(due));
     }
 
     #[test]
@@ -379,7 +442,7 @@ mod tests {
         assert_eq!(g.state, EmergencyState::Rejected);
         assert_eq!(g.due_at(), None);
         assert_eq!(
-            g.approve_due(NOW + Duration::days(30)),
+            g.approve_due(NOW + Duration::days(30), Some(NOW)),
             Err(EmergencyError::WrongState(EmergencyState::Rejected))
         );
         g.initiate(NOW + Duration::days(2)).expect("rejected");

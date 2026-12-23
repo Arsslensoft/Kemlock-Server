@@ -26,7 +26,7 @@ function Harness({
 
 const START: WebsiteRow[] = [
   { key: 1, uri: 'example.co', match: 'domain' },
-  { key: 2, uri: 'example-co.okta.com', match: 'host' },
+  { key: 2, uri: 'example-co.login.example', match: 'host' },
 ];
 
 describe('WebsitesView', () => {
@@ -64,12 +64,12 @@ describe('WebsitesView', () => {
     await user.type(added, 'wiki.example.co');
     await user.click(screen.getByRole('button', { name: 'Remove example.co' }));
     expect(screen.queryByLabelText('Website 3')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Website 1')).toHaveValue('example-co.okta.com');
+    expect(screen.getByLabelText('Website 1')).toHaveValue('example-co.login.example');
   });
 
   it('shows where phones fill', () => {
     renderWithIntl(<Harness initial={START} />);
-    expect(screen.getByText('example.co, example-co.okta.com')).toBeInTheDocument();
+    expect(screen.getByText('example.co, example-co.login.example')).toBeInTheDocument();
   });
 
   it('hands the edited rows to save', async () => {
@@ -80,7 +80,7 @@ describe('WebsitesView', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith([
       { key: 1, uri: 'example.co', match: 'never' },
-      { key: 2, uri: 'example-co.okta.com', match: 'host' },
+      { key: 2, uri: 'example-co.login.example', match: 'host' },
     ]);
   });
 });

@@ -36,11 +36,30 @@ pub trait RecoveryCodeRepo: Send + Sync {
         at: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// Stores `sealed` while the account's code is still `was` (`None`: while it has none), as one
+    /// step. `false`: it is another one by now, or gone, and nothing was written.
+    fn replace_recovery_code(
+        &self,
+        user: UserId,
+        was: Option<&[u8]>,
+        sealed: &[u8],
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Removes the account's code. `true` when there was one: of two calls racing
     /// for it, one gets `true`.
     fn remove_recovery_code(
         &self,
         user: UserId,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Spends the code: while the account's stored code is still `sealed`, removes it and every
+    /// two-step method of the account, all of it or nothing. `false`: the code is gone or is
+    /// another one, and nothing was written. Of two calls racing for a code, one gets `true`.
+    fn spend_recovery_code(
+        &self,
+        user: UserId,
+        sealed: &[u8],
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
@@ -70,24 +89,30 @@ where
         Ok(())
     }
 
-    /// Whether the account has any two-step method on. Ask before turning one on, to tell
-    /// [`RecoveryCodes::ensure_for_first_step`] whether it is the first.
-    pub async fn step_is_on(&self, user: UserId) -> Result<bool, AppError> {
-        Ok(self.two_factor.list(user).await?.iter().any(|t| t.enabled))
-    }
-
-    /// For the Kemlock API when a two-step method is turned on; `had_step` is whether the account
-    /// had one on before. The first method replaces whatever code the account has: one made while
-    /// no method was on (the account's owner can ask for one with only the master password) would
-    /// otherwise survive into the new setup as a proof that needs no second step. A further
-    /// method keeps the code, as [`RecoveryCodes::ensure`] does.
-    pub async fn ensure_for_first_step(
-        &self,
-        user: UserId,
-        had_step: bool,
-    ) -> Result<(), AppError> {
+    /// For the Kemlock API when a two-step method is about to be turned on. When it will be the
+    /// first, whatever code the account has is replaced: one made while no method was on (the
+    /// account's owner can ask for one with only the master password) would otherwise survive into
+    /// the new setup as a proof that needs no second step. A further method keeps the code, as
+    /// [`RecoveryCodes::ensure`] does.
+    ///
+    /// Call it before turning the method on: a failure here then leaves the step off, to try
+    /// again, and never on with no code or with the old one.
+    pub async fn ensure_for_first_step(&self, user: UserId) -> Result<(), AppError> {
+        // The code is read before the steps. Of two first steps turned on at once, both see none
+        // on, and only one writes over the code it read: the other keeps that new code, which
+        // may have been shown by now.
+        let was = self.recovery.recovery_code(user).await?;
+        let had_step = self.two_factor.list(user).await?.iter().any(|t| t.enabled);
         if !had_step {
-            self.recovery.remove_recovery_code(user).await?;
+            let code = base32(&self.env.bytes::<CODE_BYTES>());
+            let sealed = seal_bound(&self.seal, PURPOSE_RECOVERY, user, code.as_bytes());
+            if self
+                .recovery
+                .replace_recovery_code(user, was.as_deref(), &sealed, self.env.now())
+                .await?
+            {
+                return Ok(());
+            }
         }
         self.ensure(user).await
     }
@@ -102,7 +127,7 @@ where
     /// code with them (the next method turned on makes a new one). Wrong, or already spent, is
     /// `Unauthorized`.
     pub async fn recover(&self, user: UserId, code: &str) -> Result<(), AppError> {
-        spend_code(&self.recovery, &self.two_factor, &self.seal, user, code).await
+        spend_code(&self.recovery, &self.seal, user, code).await
     }
 }
 
@@ -115,36 +140,37 @@ async fn show_code<R: RecoveryCodeRepo, S: SecretSeal>(
     let Some(sealed) = recovery.recovery_code(user).await? else {
         return Ok(None);
     };
-    let plain = open_bound(seal, PURPOSE_RECOVERY, user, &sealed)
+    open_code(seal, user, &sealed).map(Some)
+}
+
+/// The code a stored, sealed one holds.
+fn open_code<S: SecretSeal>(seal: &S, user: UserId, sealed: &[u8]) -> Result<String, AppError> {
+    let plain = open_bound(seal, PURPOSE_RECOVERY, user, sealed)
         .map_err(|_| AppError::Store("a stored recovery code doesn't open".to_owned()))?
         .value;
     String::from_utf8(plain.as_slice().to_vec())
-        .map(Some)
         .map_err(|_| AppError::Store("a stored recovery code isn't text".to_owned()))
 }
 
 /// Spends the account's code: see [`RecoveryCodes::recover`].
-pub async fn spend_code<R: RecoveryCodeRepo, F: TwoFactorRepo, S: SecretSeal>(
+pub async fn spend_code<R: RecoveryCodeRepo, S: SecretSeal>(
     recovery: &R,
-    two_factor: &F,
     seal: &S,
     user: UserId,
     code: &str,
 ) -> Result<(), AppError> {
     // Spaces and case don't matter.
     let entered = code.replace(' ', "").trim().to_lowercase();
-    let Some(held) = show_code(recovery, seal, user).await? else {
+    let Some(sealed) = recovery.recovery_code(user).await? else {
         return Err(AppError::Unauthorized);
     };
-    if !same(&entered, &held.to_lowercase()) {
+    if !same(&entered, &open_code(seal, user, &sealed)?.to_lowercase()) {
         return Err(AppError::Unauthorized);
     }
-    // The removal is the claim: of two entries of the same code, one gets it.
-    if !recovery.remove_recovery_code(user).await? {
+    // The code and the methods go together: of two entries of the same code, one gets it, and a
+    // failure leaves both as they were.
+    if !recovery.spend_recovery_code(user, &sealed).await? {
         return Err(AppError::Unauthorized);
-    }
-    for factor in two_factor.list(user).await? {
-        two_factor.remove(user, factor.method).await?;
     }
     Ok(())
 }

@@ -12,9 +12,9 @@ use super::console::{
     PeerSecurityDto, SelfDto, ShareableDto, SuiteChoice, SuiteRowDto, SuiteSettingDto, SuitesBody,
 };
 use super::{
-    AckDto, AddressChangeDto, AwaitingDto, HeldDemotionDto, HeldPromotionDto, KeyChangeDto,
-    OfferDto, OverviewDto, PeerDto, PromotionDto, PulledDto, ServerDto, StatusDto, SwitchesDto,
-    VaultDto, VaultStatusDto,
+    AckDto, AddressChangeDto, ApproveAddressesBody, AwaitingDto, HeldDemotionDto, HeldPromotionDto,
+    KeyChangeDto, OfferDto, OverviewDto, PeerDto, PromotionDto, PulledDto, ServerDto, StatusDto,
+    SwitchesDto, VaultDto, VaultStatusDto,
 };
 use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
@@ -266,6 +266,7 @@ doc!(
             description = "A step-up token"
         ),
     ),
+    request_body = ApproveAddressesBody,
     responses(
         (
             status = 204,
@@ -273,7 +274,8 @@ doc!(
         ),
         (
             status = 409,
-            description = "No address change waits for this peer",
+            description = "No address change waits for this peer, or other addresses than the \
+                           ones sent wait now",
             body = ProblemDoc,
             content_type = "application/problem+json"
         ),
@@ -609,7 +611,7 @@ doc!(
         SwitchesDto, StatusDto, VaultStatusDto, PulledDto, PromotionDto, KeyChangeDto,
         ShareableDto, PeerCheckDto, ConsistencyDto, ComparisonDto, PeerSecurityDto, DescriptorDto,
         KemDto, SuiteRowDto, SelfDto, SuiteSettingDto, SuitesBody, SuiteChoice, MismatchDto,
-        PausedDto, HeldDemotionDto, HeldPromotionDto, AddressChangeDto
+        PausedDto, HeldDemotionDto, HeldPromotionDto, AddressChangeDto, ApproveAddressesBody
     )),
     modifiers(&SecurityAddon)
 )]

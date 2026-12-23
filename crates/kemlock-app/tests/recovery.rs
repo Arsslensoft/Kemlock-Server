@@ -123,10 +123,9 @@ async fn the_first_step_replaces_the_code_and_a_later_one_keeps_it() {
         .await
         .expect("read")
         .expect("a code");
-    assert!(!codes(&world).step_is_on(user).await.expect("read"));
-
+    // With no step on, the one about to be turned on is the first.
     codes(&world)
-        .ensure_for_first_step(user, false)
+        .ensure_for_first_step(user)
         .await
         .expect("renewed");
     let first = codes(&world)
@@ -136,11 +135,53 @@ async fn the_first_step_replaces_the_code_and_a_later_one_keeps_it() {
         .expect("a code");
     assert_ne!(first, early, "the first step replaces the code");
 
+    world
+        .store
+        .put(&TwoFactor {
+            user,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: world.seal.seal("test", b"secret"),
+            enabled: true,
+            created_at: world.env.now(),
+        })
+        .await
+        .expect("a method is on");
     codes(&world)
-        .ensure_for_first_step(user, true)
+        .ensure_for_first_step(user)
         .await
         .expect("kept");
     assert_eq!(codes(&world).show(user).await, Ok(Some(first)));
+}
+
+#[tokio::test]
+async fn two_first_steps_at_once_leave_the_code_the_first_one_made() {
+    let world = World::new().with_signups();
+    let user = make_user(&world, EMAIL).await;
+    codes(&world).ensure(user).await.expect("made with no step");
+
+    let (one, two) = (codes(&world), codes(&world));
+    let first = async {
+        one.ensure_for_first_step(user).await.expect("renewed");
+        one.show(user).await.expect("read").expect("a code")
+    };
+    let (shown, second) = tokio::join!(first, two.ensure_for_first_step(user));
+    second.expect("kept");
+    assert_eq!(codes(&world).show(user).await, Ok(Some(shown)));
+}
+
+/// The route asks for the code before it turns the step on, so a code that can't be written has to
+/// be an error, and must not leave the account without one.
+#[tokio::test]
+async fn a_first_step_whose_code_cannot_be_written_is_an_error_and_keeps_the_old_code() {
+    let world = World::new().with_signups();
+    let user = make_user(&world, EMAIL).await;
+    codes(&world).ensure(user).await.expect("made with no step");
+    let early = codes(&world).show(user).await.expect("read");
+
+    world.store.set_recovery_code_fails(true);
+    assert!(codes(&world).ensure_for_first_step(user).await.is_err());
+    assert_eq!(codes(&world).show(user).await, Ok(early));
+    assert!(world.store.two_factor_of(user).is_empty());
 }
 
 #[tokio::test]
@@ -220,7 +261,7 @@ async fn the_code_answers_the_kemlock_second_step_and_signs_the_device_in() {
             .recover(&step.challenge, "wrong", JKT)
             .await
             .map(|_| ()),
-        Err(AppError::Unauthorized)
+        Err(AppError::CodeWrong)
     );
     assert_eq!(world.store.two_factor_of(user).len(), 2);
 
@@ -243,7 +284,7 @@ async fn the_code_answers_the_kemlock_second_step_and_signs_the_device_in() {
             .recover(&step.challenge, &code, JKT)
             .await
             .map(|_| ()),
-        Err(AppError::Unauthorized)
+        Err(AppError::CodeWrong)
     );
     // And the account signs in with the password alone now.
     assert!(matches!(

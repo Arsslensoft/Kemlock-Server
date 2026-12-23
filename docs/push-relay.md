@@ -10,7 +10,11 @@ between it and `kemlock-server` (`crates/kemlock-notify/src/push`).
 
 ## What the relay learns
 
-A push carries nothing but "sync now". The relay receives:
+A push through the relay carries nothing but "sync now". The server has a second type of push,
+`approval` (a new device asks to sign in), which Apple's push and UnifiedPush carry; the relay's
+contract has only `sync`, so the server sends it `sync` for both. An iPhone reached through the
+relay therefore shows no notification for a sign-in request: it syncs, and shows the request once
+the app is open with the vault unlocked. The relay receives:
 
 - an iPhone's push token and which service it is for (`apns`);
 - the server's installation id, and the installation key as a credential;
@@ -78,7 +82,8 @@ Wakes devices. Basic authentication.
 }
 ```
 
-- `type` is `sync`, the only value.
+- `type` is `sync`, the only value. The server sends it for a sign-in request too, so the relay
+  never learns that someone is signing in.
 - `kind` is `apns`. (`fcm` is gone: Kemlock uses no Firebase, and the server sends no token of that
   kind.) A token is 1 to 512 characters with no whitespace.
 - At most 500 tokens per call; the server sends larger sets in several calls.
@@ -114,12 +119,15 @@ Erases the installation. Basic authentication, and the id in the path must match
   stores `{ "kind": "apns" | "unifiedpush", "token": "..." }` for that device (`fcm` is refused with
   a 400); `DELETE` on the same path forgets it. Signing a device out deletes its token with it. A
   `unifiedpush` token is the distributor's endpoint URL; the server sends to it directly, never
-  through the relay.
+  through the relay. With it the app may give the endpoint's Web Push keys, `p256dh` (a 65-byte
+  uncompressed P-256 point) and `auth` (16 bytes), both in base64url without padding, both or
+  neither.
 - When a write commits, the replica that took it gathers owners nudged within one second, finds the
   accounts whose devices should hear of it (a person for their own vault, a space's confirmed
   members for the space). Each iPhone is pushed to through Apple when the server has an Apple key;
   otherwise, only if the relay is on, the server sends one `POST /v1/push` with those iPhones'
-  tokens. UnifiedPush phones are always pushed to directly. Other replicas
+  tokens. An account with a sign-in request among what was gathered gets one `approval` push and no
+  `sync` beside it. UnifiedPush phones are always pushed to directly. Other replicas
   don't push: they learn of the write through the fan-out and nudge their own sockets only.
 - Tokens the relay rejects are deleted.
 - A server with no Apple key that hasn't registered with the relay sends nothing to iPhones.

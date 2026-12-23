@@ -44,11 +44,32 @@ describe('describePasskeySignInError', () => {
 });
 
 describe('secondStepIsOver', () => {
-  it('sends the person back to the password when the challenge expired, was used or is gone', () => {
-    const expired = unauthorized();
+  it('sends the person back to the password when the challenge expired or is gone', () => {
+    const expired = new ApiError(400, {
+      type: 'urn:kemlock:problem:challenge-expired',
+      title: 'expired',
+      status: 400,
+    });
+    expect(describeSignInError(expired).id).toBe('password.stepExpired');
     expect(secondStepIsOver(expired, describeSignInError(expired))).toBe(true);
     const gone = new NoSignInWaiting('code');
+    expect(describeSignInError(gone).id).toBe('password.stepExpired');
     expect(secondStepIsOver(gone, describeSignInError(gone))).toBe(true);
+  });
+
+  it('still goes back on the 401 of an older server', () => {
+    const refused = unauthorized();
+    expect(secondStepIsOver(refused, describeSignInError(refused))).toBe(true);
+  });
+
+  it('stays on the step for a wrong code', () => {
+    const wrong = new ApiError(401, {
+      type: 'urn:kemlock:problem:code-wrong',
+      title: 'The code is wrong or has expired',
+      status: 401,
+    });
+    expect(describeSignInError(wrong).id).toBe('error.codeWrong');
+    expect(secondStepIsOver(wrong, describeSignInError(wrong))).toBe(false);
   });
 
   it('lets a dropped connection or a missing key be tried again', () => {

@@ -27,8 +27,6 @@ type R<T> = std::result::Result<T, StoreError>;
 
 /// The most versions read to say how many a peer is waiting for.
 pub const WAITING_LIMIT: u32 = 100;
-/// The most pages read to count them.
-const MAX_PAGES: usize = 20;
 
 /// The versions of a vault that are kept from one peer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -110,40 +108,19 @@ impl<S: FedStore> Replica<S> {
     /// it falls to nothing once the peer has caught up.
     pub async fn waiting_for(&self, peer: ServerId, vault: Owner) -> Result<Waiting> {
         let mut since = self.store.peer_cursor(peer, vault).await?;
-        let withheld = self.store.withheld(peer, vault).await?;
-        let mut changes = 0u64;
-        let mut oldest_at: Option<u64> = None;
-        let mut more = false;
-        // Pages of what the peer lacks, skipping what was cancelled, until the count has what it
-        // needs. The pages are bounded: a vault with a long cancelled queue still answers.
-        for _ in 0..MAX_PAGES {
-            let page = self
-                .store
-                .export_since(vault, &since, WAITING_LIMIT)
-                .await?;
-            for entry in &page.entries {
-                since.observe(&entry.item.change);
-                if withheld
-                    .as_ref()
-                    .is_some_and(|w| w.covers(&entry.item.change))
-                {
-                    continue;
-                }
-                changes += 1;
-                if let Ok(at) = u64::try_from(entry.item.updated_at.unix_timestamp()) {
-                    oldest_at = Some(oldest_at.map_or(at, |seen| seen.min(at)));
-                }
-            }
-            more = page.more && !page.entries.is_empty();
-            if !more || changes >= u64::from(WAITING_LIMIT) {
-                break;
-            }
+        // What was cancelled counts as covered: it is not waiting.
+        if let Some(withheld) = self.store.withheld(peer, vault).await? {
+            since.merge(&withheld.upto);
         }
-        // The count is held to the limit, and says so when there may be more behind it.
+        let (changes, oldest_at) = self
+            .store
+            .count_uncovered(vault, &since, WAITING_LIMIT)
+            .await?;
+        // The count is held to the limit, and says so when there is more behind it.
         let limit = u64::from(WAITING_LIMIT);
         Ok(Waiting {
             changes: changes.min(limit),
-            at_least: more || changes > limit,
+            at_least: changes > limit,
             oldest_at,
         })
     }

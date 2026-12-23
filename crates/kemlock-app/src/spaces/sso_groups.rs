@@ -9,8 +9,8 @@
 
 use super::chain::{ExternalChangeMode, ExternalSource, PendingChange, PendingExternal};
 use super::error::SpacesError;
-use super::ports::{SpaceChanges, SpaceRepo};
-use crate::ports::{Clock, Event, EventLog};
+use super::ports::{SPACE_CHANGED, SpaceChanges, SpaceRepo};
+use crate::ports::{Clock, Event, EventLog, StoreError};
 use crate::sso::model::{GroupAssignment, SpaceRole as RuleRole};
 use kemlock_domain::spaces::{
     CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee, Member,
@@ -115,13 +115,21 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> ApplyGroupRules<R, V, C> {
                 user,
                 now,
             );
-            self.spaces
+            let applied = self
+                .spaces
                 .apply(SpaceChanges {
+                    base: Some(Box::new(state.clone())),
                     members: vec![member],
                     grants,
                     ..SpaceChanges::new(space)
                 })
-                .await?;
+                .await;
+            match applied {
+                Ok(()) => {}
+                // The space moved on since it was read: the rule applies at the next sign-in.
+                Err(StoreError::Backend(why)) if why == SPACE_CHANGED => continue,
+                Err(e) => return Err(e.into()),
+            }
             let event = Event {
                 actor: Some(user),
                 device: None,

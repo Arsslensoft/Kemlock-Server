@@ -69,4 +69,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (eq .Values.database.type "sqlite") (not .Values.persistence.enabled) }}
 {{- fail "database.type=sqlite needs persistence.enabled=true: the database file lives in /data" }}
 {{- end }}
+{{- /* Without a volume, /data is an emptyDir that goes with the pod. */}}
+{{- if not .Values.persistence.enabled }}
+{{- $keyInEnv := false }}
+{{- range .Values.extraEnv }}
+{{- if eq (toString .name) "KEMLOCK_SERVER_KEY" }}
+{{- $keyInEnv = true }}
+{{- end }}
+{{- end }}
+{{- if not (or .Values.serverKey.existingSecret $keyInEnv) }}
+{{- fail "persistence.enabled=false needs serverKey.existingSecret: without a volume every new pod makes a new server.key and can't open what the database holds. If this release runs that way now, copy the key out before anything restarts the pod and put it in that Secret: see \"Kubernetes without a volume\" in docs/self-hosting.md" }}
+{{- end }}
+{{- if ne .Values.blob.type "s3" }}
+{{- fail "persistence.enabled=false needs blob.type=s3 (with its settings in extraEnv): attachments kept in /data are lost with the pod. Move them to S3 first, or keep persistence.enabled=true" }}
+{{- end }}
+{{- end }}
 {{- end }}

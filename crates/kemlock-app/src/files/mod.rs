@@ -12,11 +12,15 @@
 //! change. Nothing here touches the change log.
 //!
 //! The item need not exist when the upload starts, because the client may attach before it first
-//! syncs the item; when it does exist it must be the actor's and not a tombstone.
+//! syncs the item; when it does exist it must not be a tombstone, and it must be the actor's own
+//! or one of a space they may use it in: writing takes a confirmed member with edit on the item's
+//! collection, reading takes access to the collection, and both wait while the space or the
+//! collection waits for new keys, as item writes do.
 
 pub mod delete;
 pub mod download;
 pub mod finish_upload;
+pub mod list;
 pub mod ports;
 pub mod purge;
 pub mod start_upload;
@@ -25,9 +29,10 @@ pub mod upload_bytes;
 pub use delete::DeleteFile;
 pub use download::{Download, Downloaded};
 pub use finish_upload::FinishUpload;
+pub use list::space_files;
 pub use ports::{
     AttachmentRepo, BlobError, BlobRead, BlobStore, BlobUpload, BodyError, BodySource, ByteStream,
-    PresignedUrl,
+    PresignedUrl, range_of,
 };
 pub use purge::PurgeOrphans;
 pub use start_upload::{StartUpload, Started};
@@ -36,8 +41,10 @@ pub use upload_bytes::UploadBytes;
 use crate::authenticate::Actor;
 use crate::ports::{ItemStore, StoreError};
 use crate::quota::QuotaRefusal;
-use kemlock_domain::attachment::may_write;
-use kemlock_domain::{Attachment, AttachmentError, AttachmentId, AttachmentLimits, ItemId, Owner};
+use crate::spaces::SpaceRepo;
+use kemlock_domain::{
+    Attachment, AttachmentError, AttachmentId, AttachmentLimits, ItemId, Owner, SpaceId,
+};
 use time::Duration;
 
 /// Settings the attachment use cases read.
@@ -86,6 +93,9 @@ pub enum FileError {
     LengthMismatch,
     #[error("forbidden")]
     Forbidden,
+    /// The item's space or collection waits for new keys, so its files wait too.
+    #[error("the space waits for its keys to be replaced")]
+    KeysPending,
     #[error("not found")]
     NotFound,
     #[error("the file was uploaded already")]
@@ -133,31 +143,105 @@ impl From<AttachmentError> for FileError {
     }
 }
 
+/// What a use of a space's file does, which decides the rights it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Use {
+    Read,
+    Write,
+}
+
+/// Refuses unless `actor` may use the files of `item`, which `space` holds, as `wanted` says.
+/// Someone outside the space, or with no access to the item's collection, is told `NotFound`.
+async fn check_space<R: SpaceRepo>(
+    spaces: &R,
+    actor: &Actor,
+    space: SpaceId,
+    item: ItemId,
+    wanted: Use,
+) -> Result<(), FileError> {
+    let state = spaces.load(space).await?.ok_or(FileError::NotFound)?;
+    state
+        .confirmed_actor(actor.user)
+        .map_err(|_| FileError::NotFound)?;
+    // On a chained space only the chain says who is confirmed: see `SyncOwners`.
+    if let Some(by_chain) = spaces.chain_confirmed_members(space).await?
+        && !by_chain.contains(&actor.user)
+    {
+        return Err(FileError::NotFound);
+    }
+    let (_, collection) = spaces
+        .item_collections(&[item])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(FileError::NotFound)?;
+    let collection = state.collection(collection).ok_or(FileError::NotFound)?;
+    let rights = state
+        .access(actor.user, collection.id)
+        .ok_or(FileError::NotFound)?;
+    if wanted == Use::Write && !rights.edit {
+        return Err(FileError::Forbidden);
+    }
+    state
+        .ensure_collection_open(collection)
+        .map_err(|_| FileError::KeysPending)
+}
+
 /// Who owns what `item` will hold: the stored item's owner when it exists, else the actor's own
-/// vault. A tombstone has no files (`NotFound`); another account's item is `Forbidden`.
-pub(crate) async fn item_owner<I: ItemStore>(
+/// vault. A tombstone has no files (`NotFound`); another account's item is `Forbidden`, and a
+/// space's item takes the right to write it.
+pub(crate) async fn item_owner<I: ItemStore, R: SpaceRepo>(
     items: &I,
+    spaces: &R,
     actor: &Actor,
     item: ItemId,
 ) -> Result<Owner, FileError> {
-    match items.get(item).await? {
-        None => Ok(Owner::User(actor.user)),
-        Some(stored) if stored.is_tombstone() => Err(FileError::NotFound),
-        Some(stored) if may_write(stored.owner, actor.user) => Ok(stored.owner),
-        Some(_) => Err(FileError::Forbidden),
+    let Some(stored) = items.get(item).await? else {
+        return Ok(Owner::User(actor.user));
+    };
+    match stored.owner {
+        Owner::Space(space) => check_space(spaces, actor, space, item, Use::Write).await?,
+        Owner::User(user) if !stored.is_tombstone() && user != actor.user => {
+            return Err(FileError::Forbidden);
+        }
+        Owner::User(_) => {}
     }
+    if stored.is_tombstone() {
+        return Err(FileError::NotFound);
+    }
+    Ok(stored.owner)
 }
 
 /// The attachment `file` of `item` as `actor` may reach it. One that doesn't exist, belongs to
-/// another item or to another account is the same `NotFound`, so ids can't be probed.
-pub(crate) async fn own_attachment<A: AttachmentRepo>(
+/// another item or to another account is the same `NotFound`, so ids can't be probed. A space's
+/// file takes the actor's rights on the item as the space holds it now.
+pub(crate) async fn own_attachment<I: ItemStore, R: SpaceRepo, A: AttachmentRepo>(
+    items: &I,
+    spaces: &R,
     attachments: &A,
     actor: &Actor,
     item: ItemId,
     file: AttachmentId,
+    wanted: Use,
 ) -> Result<Attachment, FileError> {
-    match attachments.by_id(file).await? {
-        Some(found) if found.item == item && may_write(found.owner, actor.user) => Ok(found),
-        _ => Err(FileError::NotFound),
+    let found = attachments
+        .by_id(file)
+        .await?
+        .filter(|found| found.item == item)
+        .ok_or(FileError::NotFound)?;
+    match found.owner {
+        Owner::User(user) if user == actor.user => Ok(found),
+        Owner::User(_) => Err(FileError::NotFound),
+        Owner::Space(space) => {
+            if items
+                .get(item)
+                .await?
+                .is_none_or(|stored| stored.owner != found.owner)
+            {
+                return Err(FileError::NotFound);
+            }
+            check_space(spaces, actor, space, item, wanted).await?;
+            Ok(found)
+        }
     }
 }

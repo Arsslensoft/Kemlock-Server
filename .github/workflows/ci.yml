@@ -53,6 +53,38 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
 
+  # The store's and the push fan-out's tests against real servers: SQLite takes statements that MySQL and PostgreSQL refuse.
+  databases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+        env:
+          POSTGRES_PASSWORD: kemlock
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+        env:
+          MYSQL_ROOT_PASSWORD: kemlock
+          MYSQL_DATABASE: kemlock
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pkemlock" --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      # Throwaway servers of this job alone. A test that can't reach its server fails instead of being passed over.
+      KEMLOCK_TEST_POSTGRES_URL: postgres://postgres:kemlock@127.0.0.1/postgres
+      KEMLOCK_TEST_MYSQL_URL: mysql://root:kemlock@127.0.0.1/kemlock
+      KEMLOCK_TEST_REQUIRE_EXTERNAL_DB: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Each test makes a database of its own; past the default cache MySQL answers 1615 ("needs to be re-prepared").
+      - run: mysql -h 127.0.0.1 -uroot -pkemlock -e "SET GLOBAL table_definition_cache = 60000; SET GLOBAL table_open_cache = 20000"
+      - run: cargo test --locked --no-fail-fast -p kemlock-store-sql -p kemlock-notify -- --test-threads=4
+
   deny:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -324,7 +356,7 @@ jobs:
   ci-ok:
     # The one check branch protection requires: it passes only when every job above passed.
     if: always()
-    needs: [fmt, clippy, test, deny, notices, vectors, vet, web-licenses, versions, wasm, web, e2e, docker]
+    needs: [fmt, clippy, test, databases, deny, notices, vectors, vet, web-licenses, versions, wasm, web, e2e, docker]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

@@ -8,10 +8,12 @@ use crate::cbor::{Fields, Value};
 use crate::error::{FedError, Result};
 use crate::eventsync::LogEntry;
 use crate::hashtree::{BUCKETS, Leaf};
+use crate::manifests::ManifestRecord;
 use crate::tagsync::ItemTags;
 use crate::wire::{item_id, owner, server_id};
+use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::sends::SendRecord;
-use kemlock_domain::{AttachmentId, BlobId, ItemId, Owner, ServerId, VersionVector};
+use kemlock_domain::{AttachmentId, BlobId, ItemId, Owner, ServerId, UserId, VersionVector};
 
 /// The most item ids one request names.
 pub const MAX_ITEMS: usize = 4096;
@@ -116,6 +118,9 @@ pub enum Request {
         after: [u8; 16],
         limit: u32,
     },
+    /// The responder's signed manifest of the vault, when it counts more than `have`, the
+    /// requester's. Sent only to a peer that advertises it. See `manifests`.
+    Manifest { vault: Owner, have: u64 },
 }
 
 /// Where an offer of a vault stands at the peer.
@@ -255,6 +260,13 @@ pub enum Response {
         vault: Owner,
         entries: Vec<SendRecord>,
         more: bool,
+    },
+    /// The vault's manifest, when the responder's counts more than the one asked about, with what
+    /// the responder held of the vault when it gave it.
+    Manifest {
+        vault: Owner,
+        latest: VersionVector,
+        manifest: Option<ManifestRecord>,
     },
 }
 
@@ -412,6 +424,11 @@ impl Request {
                 (1, Value::bytes(&vault.to_bytes())),
                 (2, Value::bytes(after)),
                 (3, Value::Uint(u64::from(*limit))),
+            ],
+            Request::Manifest { vault, have } => vec![
+                (0, Value::Uint(18)),
+                (1, Value::bytes(&vault.to_bytes())),
+                (2, Value::Uint(*have)),
             ],
         };
         Value::map(entries).encode()
@@ -589,6 +606,13 @@ impl Request {
                     limit: limit(&f, 3)?,
                 })
             }
+            18 => {
+                f.only(&[0, 1, 2])?;
+                Ok(Request::Manifest {
+                    vault: vault(&f)?,
+                    have: f.uint(2)?,
+                })
+            }
             _ => Err(FedError::Malformed("unknown request type")),
         }
     }
@@ -734,6 +758,25 @@ impl Response {
                 ),
                 (3, Value::flag(*more)),
             ],
+            Response::Manifest {
+                vault,
+                latest,
+                manifest,
+            } => {
+                // All three empty when there is nothing newer to give.
+                let (signer, bytes, signature): (&[u8], &[u8], &[u8]) = match manifest {
+                    Some(m) => (m.signer.0.as_bytes(), &m.bytes, &m.signature),
+                    None => (&[], &[], &[]),
+                };
+                vec![
+                    (0, Value::Uint(114)),
+                    (1, Value::bytes(&vault.to_bytes())),
+                    (2, Value::Bytes(latest.to_cursor_bytes())),
+                    (3, Value::bytes(signer)),
+                    (4, Value::bytes(bytes)),
+                    (5, Value::bytes(signature)),
+                ]
+            }
         };
         Value::map(entries).encode()
     }
@@ -922,6 +965,29 @@ impl Response {
                         .iter()
                         .map(ItemTags::from_value)
                         .collect::<Result<Vec<ItemTags>>>()?,
+                })
+            }
+            114 => {
+                f.only(&[0, 1, 2, 3, 4, 5])?;
+                let (signer, bytes, signature) = (f.bytes(3)?, f.bytes(4)?, f.bytes(5)?);
+                let manifest = if signer.is_empty() && bytes.is_empty() && signature.is_empty() {
+                    None
+                } else {
+                    if bytes.len() > SignedManifest::MAX_BYTES
+                        || !SignedManifest::is_signature_len(signature.len())
+                    {
+                        return Err(FedError::Malformed("a manifest is out of size"));
+                    }
+                    Some(ManifestRecord {
+                        signer: UserId(uuid::Uuid::from_bytes(f.fixed::<16>(3)?)),
+                        bytes: bytes.to_vec(),
+                        signature: signature.to_vec(),
+                    })
+                };
+                Ok(Response::Manifest {
+                    vault: vault(&f)?,
+                    latest: cursor(&f, 2)?,
+                    manifest,
                 })
             }
             113 => {

@@ -10,12 +10,8 @@ import type { DeviceDto, TokenResponse } from '@/api/types';
 import type { Session } from '@/app/session';
 import type { CryptoPort, OpaqueState } from '@/crypto-port';
 import { decodeB64, encodeB64, wipe } from '@/lib/b64url';
-import { rememberDeviceId } from '@/lib/device';
-import {
-  CredentialsError,
-  SecretKeyInvalidError,
-  SecretKeyRequiredError,
-} from '@/lib/errors';
+import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
+import { CredentialsError, SecretKeyInvalidError, SecretKeyRequiredError, WrongCodeError } from '@/lib/errors';
 import { PasskeyError, SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 
 export type PasswordKeyCrypto = Pick<CryptoPort, 'masterKey'> &
@@ -111,7 +107,7 @@ export async function preloginPasswordAuthKeys(
 
 export interface SignInDeps {
   api: Pick<Api, 'prelogin' | 'opaqueStart' | 'opaqueFinish' | 'twoFactor' | 'accountKeys'> &
-    Partial<Pick<Api, 'preloginInfo'>>;
+    Partial<Pick<Api, 'preloginInfo' | 'sendEmailStep' | 'emailStep' | 'recoveryStep'>>;
   crypto: Pick<CryptoPort, 'masterKey' | 'opaqueLoginStart' | 'opaqueLoginFinish' | 'unlock'> &
     Partial<
       Pick<
@@ -128,7 +124,7 @@ export interface SignInDeps {
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
   assert?: (options: Record<string, unknown>) => Promise<Record<string, unknown>>;
   session: Session;
-  device: () => DeviceDto;
+  device: (account?: DeviceAccount) => DeviceDto;
   now?: () => number;
 }
 
@@ -137,6 +133,29 @@ export class NoSignInWaiting extends Error {
   constructor(what: 'code' | 'key') {
     super(`there is no sign-in waiting for a ${what}`);
     this.name = 'NoSignInWaiting';
+  }
+}
+
+/** Where a typed second-step code comes from. */
+export type StepCode = 'totp' | 'email' | 'recovery';
+
+/** The second-step calls, which only some sign-ins make. */
+export type StepApi = Pick<Api, 'twoFactor'> &
+  Partial<Pick<Api, 'sendEmailStep' | 'emailStep' | 'recoveryStep'>>;
+
+/** Trades a second-step code for tokens. */
+export async function answerStep(api: StepApi, challenge: string, code: string, kind: StepCode): Promise<TokenResponse> {
+  if (kind === 'totp') return api.twoFactor({ challenge, method: 'totp', code });
+  const call = kind === 'email' ? api.emailStep : api.recoveryStep;
+  if (!call) throw new Error('the second step is unavailable');
+  try {
+    return await call({ challenge, code });
+  } catch (error) {
+    // Not a wrong password: the challenge stands, and another code may be typed. Any other refusal,
+    // a plain 401 among them, is not about the code, and another won't help: the step is over, as for
+    // an authenticator code.
+    if (isApiError(error, 'code-wrong')) throw new WrongCodeError();
+    throw error;
   }
 }
 
@@ -176,7 +195,7 @@ export function createSignIn(deps: SignInDeps) {
 
   async function unlock(tokens: TokenResponse): Promise<SignInStatus> {
     deps.session.tokenStore.set(tokensFromResponse(tokens, now()));
-    rememberDeviceId(tokens.deviceId);
+    rememberDeviceId(tokens.deviceId, { userId: tokens.userId, email });
     deps.session.signedIn({
       email,
       userId: tokens.userId,
@@ -267,7 +286,7 @@ export function createSignIn(deps: SignInDeps) {
         email: address,
         loginState: started.loginState,
         finalization: encodeB64(last.finalization),
-        device: deps.device(),
+        device: deps.device({ email }),
       });
       if (result.status === 'signed_in' && result.tokens) return await unlock(result.tokens);
       if (result.status === 'two_factor_required' && result.challenge) {
@@ -295,13 +314,26 @@ export function createSignIn(deps: SignInDeps) {
     },
     start,
     /** The second step, with the challenge the first one returned. */
-    async secondStep(code: string): Promise<SignInStatus> {
+    async secondStep(code: string, kind: StepCode = 'totp'): Promise<SignInStatus> {
       if (!challenge) throw new NoSignInWaiting('code');
       try {
-        const tokens = await deps.api.twoFactor({ challenge, method: 'totp', code });
+        const tokens = await answerStep(deps.api, challenge, code, kind);
         return await unlock(tokens);
       } catch (error) {
-        if (!isApiError(error)) forget();
+        // An expired challenge takes no other code: what was derived for it goes now.
+        const over = isApiError(error, 'challenge-expired');
+        if (over || (!isApiError(error) && !(error instanceof WrongCodeError))) forget();
+        throw error;
+      }
+    },
+    /** Mails a code for the second step. */
+    async sendMailedCode(): Promise<void> {
+      if (!challenge) throw new NoSignInWaiting('code');
+      if (!deps.api.sendEmailStep) throw new Error('the second step is unavailable');
+      try {
+        await deps.api.sendEmailStep({ challenge });
+      } catch (error) {
+        if (isApiError(error, 'challenge-expired')) forget();
         throw error;
       }
     },
@@ -321,7 +353,8 @@ export function createSignIn(deps: SignInDeps) {
       } catch (error) {
         // The challenge survives a refusal, a closed prompt or a dropped connection: the key can be
         // tried again. Anything else ends the sign-in.
-        if (!isApiError(error) && !(error instanceof PasskeyError) && !(error instanceof NetworkError)) forget();
+        const over = isApiError(error, 'challenge-expired');
+        if (over || (!isApiError(error) && !(error instanceof PasskeyError) && !(error instanceof NetworkError))) forget();
         if (isApiError(error) && error.status === 401) throw new SecurityKeyRejectedError();
         throw error;
       }

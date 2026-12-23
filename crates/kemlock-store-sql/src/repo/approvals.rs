@@ -96,6 +96,8 @@ impl ApprovalRepo for SqlStore {
             sealed_key: Set(request.sealed_key.clone()),
             answered_at: Set(request.answered_at.map(utc)),
             approver_auth_time: Set(request.approver_auth_time.map(utc)),
+            approver_device: Set(request.approver_device.map(|device| device.0)),
+            approver_stamp: Set(request.approver_stamp),
             created_at: NotSet,
             expires_at: NotSet,
         };

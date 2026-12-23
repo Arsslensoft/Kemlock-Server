@@ -9,7 +9,6 @@
 // this browser's trusted-device copy (trustedDevice.ts), or another device's approval
 // (approvalFlow.ts). An account that SSO has just made has no keys at all: this device makes them
 // (enrolKeys.ts).
-import type { Api } from '@/api/client';
 import { isApiError } from '@/api/errors';
 import { tokensFromResponse } from '@/api/client';
 import type { SecurityKeyStepApi } from '@/api/passkeys';
@@ -17,7 +16,8 @@ import type { SsoApi } from '@/api/sso';
 import type { DeviceDto, TokenResponse } from '@/api/types';
 import type { Session } from '@/app/session';
 import { encodeB64 } from '@/lib/b64url';
-import { rememberDeviceId } from '@/lib/device';
+import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
+import { type StepApi, type StepCode, answerStep } from './signIn';
 import { SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 import { webAddress } from '@/lib/web-address';
 
@@ -36,12 +36,12 @@ type Area = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export interface SsoDeps {
   sso: SsoApi;
-  api: Pick<Api, 'twoFactor'>;
+  api: StepApi;
   securityKey: SecurityKeyStepApi;
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
   assert?: (options: Record<string, unknown>) => Promise<Record<string, unknown>>;
   session: Session;
-  device: () => DeviceDto;
+  device: (account?: DeviceAccount) => DeviceDto;
   origin: string;
   storage?: Area;
   now?: () => number;
@@ -95,7 +95,7 @@ let waiting: { challenge: string; next?: string | undefined } | undefined;
 function signedIn(deps: SsoDeps, email: string, tokens: TokenResponse): void {
   const now = deps.now ?? (() => Date.now());
   deps.session.tokenStore.set(tokensFromResponse(tokens, now()));
-  rememberDeviceId(tokens.deviceId);
+  rememberDeviceId(tokens.deviceId, { userId: tokens.userId, email });
   deps.session.signedIn({
     email,
     userId: tokens.userId,
@@ -121,7 +121,7 @@ export async function completeSso(
   const finished = await deps.sso.finish({
     code: returned.code,
     verifier: stash.verifier,
-    device: deps.device(),
+    device: deps.device({ email: stash.email }),
   });
   if (finished.status === 'two_factor_required' && finished.challenge) {
     waiting = { challenge: finished.challenge, next: stash.next };
@@ -136,13 +136,24 @@ export async function completeSso(
 }
 
 /** The second step, with a code from the authenticator app. */
-export async function secondSsoStep(deps: SsoDeps, email: string, code: string): Promise<SsoOutcome> {
+export async function secondSsoStep(
+  deps: SsoDeps,
+  email: string,
+  code: string,
+  kind: StepCode = 'totp',
+): Promise<SsoOutcome> {
   if (!waiting) throw new Error('there is no sign-in waiting for a code');
   const { challenge, next } = waiting;
-  const tokens = await deps.api.twoFactor({ challenge, method: 'totp', code });
+  const tokens = await answerStep(deps.api, challenge, code, kind);
   waiting = undefined;
   signedIn(deps, email, tokens);
   return { status: 'signed-in', email, admin: tokens.admin, next };
+}
+
+/** Mails a code for the second step. */
+export async function sendSsoMailedCode(deps: SsoDeps): Promise<void> {
+  if (!waiting || !deps.api.sendEmailStep) throw new Error('there is no sign-in waiting for a code');
+  await deps.api.sendEmailStep({ challenge: waiting.challenge });
 }
 
 /**

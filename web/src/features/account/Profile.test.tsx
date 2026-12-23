@@ -17,7 +17,11 @@ const profileApi = vi.hoisted(() => ({
   cancelEmailChange: vi.fn(),
   confirmEmailChange: vi.fn(),
 }));
-const session = vi.hoisted(() => ({ renamed: vi.fn(), tokenStore: { set: vi.fn() } }));
+const session = vi.hoisted(() => ({
+  renamed: vi.fn(),
+  tokenStore: { set: vi.fn() },
+  getState: () => ({ userId: 'account-1' }),
+}));
 const model = vi.hoisted(() => ({ changePassword: vi.fn(), requestEmailChange: vi.fn() }));
 const steps = vi.hoisted(() => ({ proofRequest: vi.fn() }));
 
@@ -28,7 +32,13 @@ vi.mock('@/api/twoStep', async (importOriginal) => ({
 }));
 // No security key in the test browser: the card offers the code only.
 vi.mock('./useKeyProof', () => ({ useKeyProof: () => undefined }));
-vi.mock('@/app/services', () => ({ api: { prelogin: vi.fn(), opaqueStart: vi.fn() }, session }));
+/** What happened to the session, in order: held, given its new tokens, let go. */
+const order = vi.hoisted(() => [] as string[]);
+const holdSession = vi.hoisted(() => () => {
+  order.push('hold');
+  return () => order.push('release');
+});
+vi.mock('@/app/services', () => ({ api: { prelogin: vi.fn(), opaqueStart: vi.fn(), holdSession }, session }));
 vi.mock('./profileModel', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./profileModel')>()),
   changePassword: model.changePassword,
@@ -36,7 +46,7 @@ vi.mock('./profileModel', async (importOriginal) => ({
 }));
 
 import Profile from './Profile';
-import { WrongPasswordError } from './profileModel';
+import { type ProfileDeps, WrongPasswordError } from './profileModel';
 
 const PROFILE: ProfileDto = {
   userId: 'u1',
@@ -64,6 +74,7 @@ const identity = () => screen.getByRole('region', { name: 'Name and email' });
 const password = () => screen.getByRole('region', { name: 'Master password' });
 
 beforeEach(() => {
+  order.length = 0;
   for (const fn of [
     ...Object.values(profileApi),
     ...Object.values(model),
@@ -211,7 +222,8 @@ describe('changing the master password', () => {
       deviceId: 'd1',
       admin: false,
     };
-    model.changePassword.mockResolvedValue({ tokens });
+    model.changePassword.mockImplementation((deps: ProfileDeps) => deps.api.changePassword({} as never));
+    profileApi.changePassword.mockResolvedValue({ tokens });
     open();
     await submit(userEvent.setup());
     await screen.findByText('Your master password is changed, and your other devices are signed out.');
@@ -219,6 +231,28 @@ describe('changing the master password', () => {
     expect(session.tokenStore.set).toHaveBeenCalledWith(
       expect.objectContaining({ access: 'new-access', refresh: 'new-refresh' }),
     );
+  });
+
+  it('holds the session until the new tokens are here, since the server ends the old ones before it answers', async () => {
+    model.changePassword.mockImplementation((deps: ProfileDeps) => deps.api.changePassword({} as never));
+    profileApi.changePassword.mockImplementation(async () => {
+      order.push('change');
+      return { tokens: { accessToken: 'a', refreshToken: 'r', expiresIn: 900, refreshExpiresIn: 3600 } };
+    });
+    session.tokenStore.set.mockImplementation(() => order.push('tokens'));
+    open();
+    await submit(userEvent.setup());
+    await screen.findByText('Your master password is changed, and your other devices are signed out.');
+    expect(order).toEqual(['hold', 'change', 'tokens', 'release']);
+  });
+
+  it('lets the session go again when the change is refused', async () => {
+    model.changePassword.mockImplementation((deps: ProfileDeps) => deps.api.changePassword({} as never));
+    profileApi.changePassword.mockRejectedValue(new WrongPasswordError());
+    open();
+    await submit(userEvent.setup());
+    await screen.findByText('That is not your current master password.');
+    expect(order).toEqual(['hold', 'release']);
   });
 
   it('keeps the tokens it has when the server made no new ones', async () => {

@@ -1,9 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
-import { detail, LEE, ME, THEO, member, spaceView } from './fixtures';
+import { detail, LEE, ME, THEO, member, memberView, spaceView } from './fixtures';
+import type { ChainView } from '@/crypto/types';
 import { type SpaceActions, type SpaceDetailViewProps, SpaceDetailView } from './SpaceDetailView';
 import { SpaceListView } from './SpaceListView';
 
@@ -117,6 +118,12 @@ describe('SpaceListView', () => {
 });
 
 describe('SpaceDetailView', () => {
+  it('counts nobody for someone who is only invited', () => {
+    const invited = member(ME, { state: 'invited' });
+    view({ detail: detail({ view: spaceView({ me: invited }), readable: false, name: null }) });
+    expect(screen.getByText(/^You are /)).not.toHaveTextContent('collection');
+  });
+
   it('shows the members with their states and the open names', () => {
     view();
     expect(screen.getByRole('heading', { name: 'Example Co', level: 1 })).toBeInTheDocument();
@@ -127,6 +134,18 @@ describe('SpaceDetailView', () => {
     const collections = within(screen.getByRole('region', { name: 'Collections' }));
     expect(collections.getByText('Infrastructure', { selector: 'div' })).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Groups' })).getByText('Ops')).toBeInTheDocument();
+  });
+
+  it('shows an erased account as deleted, with removing it the only thing to do', () => {
+    const roster = detail().members.map((m) =>
+      m.user === THEO ? { ...m, name: null, email: THEO, erased: true } : m,
+    );
+    view({ detail: detail({ members: roster }) });
+    const name = 'Deleted account 20000000';
+    const row = screen.getByRole('row', { name: new RegExp(name) });
+    expect(within(row).getByText('Account erased')).toBeInTheDocument();
+    expect(within(row).getAllByRole('button')).toHaveLength(1);
+    expect(within(row).getByRole('button', { name: `Remove ${name}` })).toBeInTheDocument();
   });
 
   it('opens the space report for an owner', async () => {
@@ -436,6 +455,38 @@ describe('SpaceDetailView', () => {
     expect(screen.queryByText(/can't seal or sign keys yet/)).not.toBeInTheDocument();
   });
 
+  it('offers to review a space whose history goes back, and accepts only after the review', async () => {
+    const trust = { kind: 'unverified' as const, reason: 'rolled back', seq: 2, restorable: true };
+    const reviewRestore = vi.fn();
+    view({ detail: detail({ readable: false, name: null, trust }), actions: { ...actions(), reviewRestore } });
+    expect(screen.queryByRole('button', { name: "Use the server's copy" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Review what changes' }));
+    expect(reviewRestore).toHaveBeenCalled();
+  });
+
+  it('names who would be back before the server’s copy is used', async () => {
+    const trust = { kind: 'unverified' as const, reason: 'rolled back', seq: 2, restorable: true };
+    const acceptRestore = vi.fn();
+    view({
+      detail: detail({ readable: false, name: null, trust }),
+      actions: { ...actions(), acceptRestore },
+      review: {
+        acceptedSeq: 4,
+        servedSeq: 2,
+        head: 'l2',
+        complete: false,
+        returning: [LEE],
+        widened: [],
+        missing: [],
+        keysRolledBack: true,
+      },
+    });
+    expect(screen.getByText(/Removed members who would be back:/)).toBeInTheDocument();
+    expect(screen.getByText(/there may be more than is listed here/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: "Use the server's copy" }));
+    expect(acceptRestore).toHaveBeenCalled();
+  });
+
   it('asks to compare the confirmer’s fingerprint on first contact, and goes on only when it matches', async () => {
     const accept = vi.fn();
     const props = view({
@@ -461,6 +512,29 @@ describe('SpaceDetailView', () => {
     await user.click(screen.getByRole('button', { name: 'It matches' }));
     expect(accept).toHaveBeenCalledOnce();
     expect(props.actions.confirm).not.toHaveBeenCalled();
+  });
+
+  it('names nobody by an account id to someone invited, who reads no roster', async () => {
+    const own = memberView(THEO, '', { state: 'invited' });
+    const invited = (firstContact: NonNullable<ChainView['firstContact']>) =>
+      detail({
+        view: spaceView({ me: member(THEO, { state: 'invited' }) }),
+        members: [own],
+        readable: false,
+        name: null,
+        trust: { kind: 'first-contact', view: { ...NO_CHAIN, chained: true, trusted: false, firstContact } },
+      });
+    view({ detail: invited({ kind: 'compare', person: ME, fingerprint: '12345 67890', owners: [] }) });
+    expect(screen.getByText(/^Ask the person who added you to read out/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Fingerprint of the keys of the person who added you')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(ME);
+    cleanup();
+
+    view({ detail: invited({ kind: 'pick', owners: [{ id: ME, fingerprint: '55555 44444' }] }) });
+    await userEvent.setup().selectOptions(screen.getByLabelText('Owner to compare with'), ME);
+    expect(screen.getByRole('option', { name: 'Owner 1' })).toBeInTheDocument();
+    expect(screen.getByText(/Ask whoever sent the invitation who owns this space/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Fingerprint of Owner 1's keys")).toHaveTextContent('55555 44444');
   });
 
   it('has the person pick an owner when the one who added them can not be used', async () => {

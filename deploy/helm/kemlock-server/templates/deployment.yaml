@@ -42,6 +42,8 @@ spec:
       {{- end }}
       serviceAccountName: {{ include "kemlock.serviceAccountName" . }}
       automountServiceAccountToken: false
+      # A stop waits for the requests in flight and for the mail still to send (30 s each).
+      terminationGracePeriodSeconds: 70
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}

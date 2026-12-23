@@ -41,6 +41,8 @@ pub struct ConfigResponse {
     pub domain: String,
     /// `"needs-admin"`, `"pending"` or `"complete"`.
     pub setup: String,
+    /// Whether someone without an invitation may register: sign-ups are on, or a domain
+    /// whitelist lists domains (which addresses those are isn't said here).
     pub signups_allowed: bool,
     pub features: Vec<String>,
     /// The servers of each federated vault asked for with `?vault=`: the home first, then the
@@ -299,6 +301,8 @@ pub struct RegisterStartRequest {
 pub struct RegisterStartResponse {
     /// OPAQUE's `RegistrationResponse`, base64url.
     pub response: String,
+    /// The server OPRF epoch this answer was made under: send it back with the finish.
+    pub opaque_epoch: u32,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -321,6 +325,10 @@ pub struct RegisterFinishRequest {
     /// `0` = `v1` password-only (default), `1` = `v2` 2SKD (`sk1` Secret Key + password).
     #[serde(default)]
     pub secret_key_version: u8,
+    /// `opaqueEpoch` of the start's answer. The finish is refused when it is no longer the
+    /// server's.
+    #[serde(default)]
+    pub opaque_epoch: Option<u32>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -491,6 +499,9 @@ pub struct Opaque2RegisterFinishRequest {
     /// `0` = password-only, `1` = `sk1` (`v2`), `2` = `sk2` 256-bit (`v3`, default).
     #[serde(default = "default_v2_secret_key_version")]
     pub secret_key_version: u8,
+    /// `epoch` of the start's answer. The finish is refused when it is no longer the server's.
+    #[serde(default)]
+    pub opaque_epoch: Option<u32>,
 }
 
 impl Opaque2RegisterFinishRequest {
@@ -1069,11 +1080,13 @@ pub struct SignedWritesDto {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClearSignedWritesRequest {
-    /// What `POST /auth/opaque/start` answered, unread.
-    pub login_state: String,
-    /// The client's OPAQUE `CredentialFinalization`.
-    pub finalization: String,
-    /// A fresh proof, needed beside the password when the account has a second step on.
+    /// What `POST /auth/opaque/start` answered, unread. Needed when the account has a password.
+    pub login_state: Option<String>,
+    /// The client's OPAQUE `CredentialFinalization`. Needed when the account has a password.
+    pub finalization: Option<String>,
+    /// A fresh proof: beside the password, needed when the account has a second step on; with no
+    /// password, the answer of a passkey or security key (an account with neither needs a single
+    /// sign-on of the last 10 minutes instead).
     pub proof: Option<FreshProof>,
 }
 

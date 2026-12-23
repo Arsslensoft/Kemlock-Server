@@ -10,22 +10,25 @@
 
 use crate::convert::{from_i64, to_i64, unix_millis, utc};
 use crate::error::StoreResult;
+use crate::owner_lock::{check_key_version, lock_account};
 use crate::store::SqlStore;
 use crate::tables::space_chain::held;
-use crate::tables::space_tables::{collections, item_collections};
-use crate::tables::{changes, items, server_meta, signed_writes, sync_horizon};
-use kemlock_app::ports::{ChangePage, EachPage, HeldPage, ItemStore, StoreError};
+use crate::tables::space_tables::{collections, item_collections, spaces};
+use crate::tables::{
+    changes, erased_owners, items, server_meta, signed_writes, sync_horizon, users,
+};
+use kemlock_app::ports::{ChangePage, EachPage, HeldPage, ItemStore, MAX_PAGE_BYTES, StoreError};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
-    ChangeId, Hlc, Item, ItemDraft, ItemId, Owner, Revision, ServerId, VersionVector,
+    ChangeId, Hlc, Item, ItemDraft, ItemFormat, ItemId, Owner, Revision, ServerId, VersionVector,
 };
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    ColumnTrait, Condition, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select, TransactionTrait,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -37,6 +40,10 @@ const MAX_BATCH: usize = 500;
 const GROUPS_PER_QUERY: usize = 100;
 
 impl ItemStore for SqlStore {
+    async fn restore_mark(&self) -> Result<Option<ServerId>, StoreError> {
+        crate::restore_mark::read(self.reader()).await
+    }
+
     async fn get(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
         items::Entity::find_by_id(id.0)
             .one(self.reader())
@@ -105,7 +112,6 @@ impl ItemStore for SqlStore {
         }
         // A page of zero items could never make progress.
         let limit = limit.max(1);
-        let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
 
         let mut query = items::Entity::find()
             .filter(owner_condition(owners))
@@ -113,10 +119,13 @@ impl ItemStore for SqlStore {
         if !since.is_empty() {
             query = query.filter(uncovered_condition(since));
         }
+        let query = query
+            .order_by_asc(items::Column::Origin)
+            .order_by_asc(items::Column::Seq);
+        let limit = self.rows_within_budget(query.clone(), limit).await?;
+        let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
         // One row more than the page, to know whether another page follows.
         let mut rows = query
-            .order_by_asc(items::Column::Origin)
-            .order_by_asc(items::Column::Seq)
             .limit(u64::from(limit) + 1)
             .all(self.reader())
             .await
@@ -186,7 +195,6 @@ impl ItemStore for SqlStore {
         limit: u32,
     ) -> Result<EachPage, StoreError> {
         let limit = limit.max(1);
-        let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
         let mut parts = Vec::new();
         for chunk in group_by_cursor(owners).chunks(GROUPS_PER_QUERY) {
             let mut any = Condition::any();
@@ -197,12 +205,15 @@ impl ItemStore for SqlStore {
                 }
                 any = any.add(branch);
             }
-            let mut rows = items::Entity::find()
+            let query = items::Entity::find()
                 .filter(any)
                 .filter(not_held())
                 .order_by_asc(items::Column::Origin)
-                .order_by_asc(items::Column::Seq)
-                .limit(u64::from(limit) + 1)
+                .order_by_asc(items::Column::Seq);
+            let fits = self.rows_within_budget(query.clone(), limit).await?;
+            let page_len = usize::try_from(fits).unwrap_or(usize::MAX);
+            let mut rows = query
+                .limit(u64::from(fits) + 1)
                 .all(self.reader())
                 .await
                 .store()?;
@@ -261,15 +272,18 @@ impl ItemStore for SqlStore {
             if !since.is_empty() {
                 query = query.filter(uncovered_condition(since));
             }
-            let mut rows = query
+            let query = query
                 .order_by_asc(items::Column::Origin)
-                .order_by_asc(items::Column::Seq)
-                .limit(u64::from(limit) + 1)
+                .order_by_asc(items::Column::Seq);
+            let fits = self.rows_within_budget(query.clone(), limit).await?;
+            let part_len = usize::try_from(fits).unwrap_or(usize::MAX);
+            let mut rows = query
+                .limit(u64::from(fits) + 1)
                 .all(self.reader())
                 .await
                 .store()?;
-            more |= rows.len() > page_len;
-            rows.truncate(page_len);
+            more |= rows.len() > part_len;
+            rows.truncate(part_len);
             for row in rows {
                 found.push((*collection, row.into_domain()?));
             }
@@ -405,6 +419,41 @@ impl ItemStore for SqlStore {
 }
 
 impl SqlStore {
+    /// `limit`, or less when the ciphertexts of the first `limit` rows of `query`, in its order,
+    /// pass [`MAX_PAGE_BYTES`]: how many of them stay within it, and at least one. Only the lengths
+    /// are read, so a page is cut before its rows are loaded.
+    async fn rows_within_budget(
+        &self,
+        query: Select<items::Entity>,
+        limit: u32,
+    ) -> Result<u32, StoreError> {
+        // PostgreSQL's LENGTH is a 32-bit integer and MySQL casts to SIGNED, not BIGINT.
+        let size = match self.reader().get_database_backend() {
+            DbBackend::MySql => "CAST(COALESCE(LENGTH(ciphertext), 0) AS SIGNED)",
+            _ => "CAST(COALESCE(LENGTH(ciphertext), 0) AS BIGINT)",
+        };
+        let sizes: Vec<i64> = query
+            .select_only()
+            .column_as(Expr::cust(size), "bytes")
+            .limit(u64::from(limit))
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let mut bytes = 0u64;
+        let fitting = sizes
+            .iter()
+            .take_while(|size| {
+                bytes = bytes.saturating_add(u64::try_from(**size).unwrap_or(0));
+                bytes <= MAX_PAGE_BYTES
+            })
+            .count();
+        if fitting == sizes.len() {
+            return Ok(limit);
+        }
+        Ok(u32::try_from(fitting.max(1)).unwrap_or(limit))
+    }
+
     /// `put` for one or more drafts in one transaction: all are stored or none is.
     async fn write_drafts(&self, drafts: Vec<ItemDraft>) -> Result<Vec<Item>, StoreError> {
         if drafts.is_empty() {
@@ -435,6 +484,8 @@ pub(super) async fn write_in(
     drafts: Vec<ItemDraft>,
 ) -> Result<Vec<Item>, StoreError> {
     lock_meta(txn).await?;
+    refuse_erased_owners(txn, &drafts).await?;
+    check_key_versions(txn, &drafts).await?;
     let meta = server_meta::Entity::find_by_id(server_meta::ROW_ID)
         .one(txn)
         .await
@@ -463,6 +514,76 @@ pub(super) async fn write_in(
     let written: Vec<Uuid> = stored.iter().map(|item| item.id.0).collect();
     super::dedup::clear_in(txn, &written).await?;
     Ok(stored)
+}
+
+/// Refuses a write for an account or a space that was erased while the write waited: an item names
+/// its owner with no foreign key, so it would stay behind, where no erasure or purge looks again.
+/// An owner whose row is there again (a vault copied back from a peer) takes writes.
+async fn refuse_erased_owners(
+    txn: &DatabaseTransaction,
+    drafts: &[ItemDraft],
+) -> Result<(), StoreError> {
+    let mut seen = BTreeSet::new();
+    for draft in drafts {
+        let (owner_type, owner_id) = items::owner_parts(draft.owner);
+        if !seen.insert((owner_type, owner_id)) {
+            continue;
+        }
+        let erased = erased_owners::Entity::find_by_id((owner_type, owner_id))
+            .one(txn)
+            .await
+            .store()?
+            .is_some();
+        if !erased {
+            continue;
+        }
+        let there = match draft.owner {
+            Owner::User(user) => users::Entity::find_by_id(user.0)
+                .one(txn)
+                .await
+                .store()?
+                .is_some(),
+            Owner::Space(space) => spaces::Entity::find_by_id(space.0)
+                .one(txn)
+                .await
+                .store()?
+                .is_some(),
+        };
+        if !there {
+            return Err(StoreError::NotFound);
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a `kem1` item of a personal vault sealed under another key version than the account's.
+/// The use cases read the version before this transaction, and a rotation may commit while the
+/// write waits for the `server_meta` lock: it is read again here, with the account's row locked.
+/// A new item has no revision a rotation could make it conflict with.
+async fn check_key_versions(
+    txn: &DatabaseTransaction,
+    drafts: &[ItemDraft],
+) -> Result<(), StoreError> {
+    let mut versions = BTreeMap::new();
+    for draft in drafts {
+        let Owner::User(user) = draft.owner else {
+            continue;
+        };
+        // A deletion carries nothing sealed.
+        if draft.format != ItemFormat::Kem1 || draft.ciphertext.is_none() {
+            continue;
+        }
+        let current = match versions.get(&user) {
+            Some(current) => *current,
+            None => {
+                let current = lock_account(txn, user).await?;
+                versions.insert(user, current);
+                current
+            }
+        };
+        check_key_version(current, draft.key_version)?;
+    }
+    Ok(())
 }
 
 /// Releases a held item that the write `item` has just replaced, when the write may release it
@@ -583,8 +704,9 @@ async fn write_over(
     if let Some(row) = &stored
         && (row.owner_type != owner_type || row.owner_id != owner_id)
     {
-        // The id is some other owner's item. Say it is taken, and nothing about that item.
-        return Err(StoreError::Duplicate);
+        // The id is some other owner's item. Say which of the writer's ids is taken, and nothing
+        // about that item.
+        return Err(StoreError::ItemTaken { item: draft.id });
     }
     let current = stored
         .as_ref()

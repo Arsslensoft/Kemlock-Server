@@ -57,6 +57,19 @@ describe('registerAccount', () => {
     expect(new TextDecoder().decode(out.wrappedRootKey)).toBe('wrapped:11111111-1111-4111-8111-111111111111');
   });
 
+  it('sends an invitation token with both calls', async () => {
+    const { api, deps } = setup();
+    const out = await registerAccount(deps, {
+      email: 'a@b.co',
+      name: '',
+      password: 'correct horse battery',
+      inviteToken: 'tok_1',
+    });
+    expect(api.registerStart).toHaveBeenCalledWith(expect.objectContaining({ inviteToken: 'tok_1' }));
+    expect(api.registerFinish).toHaveBeenCalledWith(expect.objectContaining({ inviteToken: 'tok_1' }));
+    expect(out.emailConfirmationRequired).toBe(false);
+  });
+
   it('never sends the password or the master key', async () => {
     const { api, deps } = setup();
     await registerAccount(deps, { email: 'a@b.co', name: 'A', password: 'hunter2hunter2' });

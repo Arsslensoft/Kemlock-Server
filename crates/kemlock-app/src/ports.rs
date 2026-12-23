@@ -7,7 +7,7 @@
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
     ChangeId, Device, DeviceId, Email, Item, ItemDraft, ItemId, OpaqueEpoch, OpaqueEpochStatus,
-    Owner, Revision, ServerId, User, UserId, UserResilience, VersionVector,
+    Owner, Revision, Role, ServerId, User, UserId, UserResilience, VersionVector,
 };
 use std::future::Future;
 use time::OffsetDateTime;
@@ -25,9 +25,13 @@ pub enum StoreError {
         item: ItemId,
         current: Option<Revision>,
     },
-    /// A unique key is taken (an email, an item id under another owner).
+    /// A unique key is taken (an email, say).
     #[error("already exists")]
     Duplicate,
+    /// A write of an item whose id another owner holds. `item` is the id the writer sent; nothing
+    /// is said of the item that holds it.
+    #[error("the id of item {item} is taken")]
+    ItemTaken { item: ItemId },
     #[error("not found")]
     NotFound,
     /// A wrap of the root key was written for a key version that is no longer the account's: the
@@ -50,6 +54,9 @@ pub enum StoreError {
         "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
     )]
     PasswordlessNotReady,
+    /// A space's rules refused a write, checked in the transaction that would have stored it.
+    #[error(transparent)]
+    Space(kemlock_domain::spaces::SpaceError),
     /// The database or file storage failed; the message is for logs, never for clients.
     #[error("store failure: {0}")]
     Backend(String),
@@ -118,6 +125,38 @@ pub trait UserRepo: Send + Sync {
         }
     }
     fn update(&self, user: &User) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Replaces the account's security stamp and `updated_at`, and nothing else of the row: what a
+    /// rotation or a password change wrote a moment ago stays. `NotFound` for no such account. The
+    /// default reads and writes in two steps; a store that serves requests concurrently overrides it
+    /// with one update of those columns.
+    fn set_security_stamp(
+        &self,
+        id: UserId,
+        stamp: Uuid,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            let mut user = self.by_id(id).await?.ok_or(StoreError::NotFound)?;
+            user.security_stamp = stamp;
+            user.updated_at = at;
+            self.update(&user).await
+        }
+    }
+    /// Replaces the account's role and `updated_at`, and nothing else of the row, as
+    /// [`UserRepo::set_security_stamp`] does.
+    fn set_role(
+        &self,
+        id: UserId,
+        role: Role,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            let mut user = self.by_id(id).await?.ok_or(StoreError::NotFound)?;
+            user.role = role;
+            user.updated_at = at;
+            self.update(&user).await
+        }
+    }
     /// Stores the account's first keys (`public_bundle`, `bundle_signature`,
     /// `sealed_private_keys`, `key_version` and `updated_at` of `user`) only while the account
     /// still has none (`key_version` 0), in one step: of two callers at once, one gets `Ok` and the
@@ -377,9 +416,28 @@ pub trait DeviceRepo: Send + Sync {
     fn get(&self, id: DeviceId) -> impl Future<Output = Result<Option<Device>, StoreError>> + Send;
     /// Inserts or replaces the device with this id.
     fn upsert(&self, device: &Device) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// [`DeviceRepo::upsert`] for a device signing in at this server itself, with the key it
+    /// signed with: a store that federates remembers that the device registered here, which a
+    /// device another server listed never did.
+    fn register(&self, device: &Device) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.upsert(device)
+    }
+
     fn list(&self, user: UserId) -> impl Future<Output = Result<Vec<Device>, StoreError>> + Send;
     /// Deletes the device, its refresh tokens and any key copy it holds.
     fn remove(&self, id: DeviceId) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// [`remove`](DeviceRepo::remove) for a device someone signed out: a store that federates
+    /// records it, so a server that takes a space over can say so to the space's replicas. A
+    /// device that goes for another reason (a list another server sent, the device limit) is
+    /// removed without a record.
+    fn remove_signed_out(
+        &self,
+        id: DeviceId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.remove(id)
+    }
 
     /// Remembers that an SSO sign-in started this device (what a back-channel logout ends). The
     /// default keeps nothing: a store with no SSO has no logout to serve.
@@ -391,6 +449,15 @@ pub trait DeviceRepo: Send + Sync {
         async { Ok(()) }
     }
 
+    /// The single sign-on that started the device's session, if one did. The default knows none.
+    fn sso_session_of(
+        &self,
+        id: DeviceId,
+    ) -> impl Future<Output = Result<Option<crate::sso::SsoSession>, StoreError>> + Send {
+        let _ = id;
+        async { Ok(None) }
+    }
+
     /// Forgets which identity signed the device in: a sign-in by another way makes it no longer an
     /// SSO session, and a removed device has none.
     fn forget_sso_session(
@@ -399,6 +466,26 @@ pub trait DeviceRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
         let _ = id;
         async { Ok(()) }
+    }
+
+    /// Clears the device's DPoP key, only while it is still `jkt`, and writes nothing else: a
+    /// device removed meanwhile stays removed, and a key a new sign-in bound stays. Ends what the
+    /// session had approved too. The default reads and writes in two steps; a store that serves
+    /// requests concurrently overrides it with one conditional update.
+    fn clear_key(
+        &self,
+        id: DeviceId,
+        jkt: &str,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            if let Some(mut device) = self.get(id).await?
+                && device.dpop_jkt.as_deref() == Some(jkt)
+            {
+                device.dpop_jkt = None;
+                self.upsert(&device).await?;
+            }
+            Ok(())
+        }
     }
 
     /// Records that the device was seen at `at`, only while it is still registered with the DPoP
@@ -480,20 +567,44 @@ pub struct RefreshToken {
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub used_at: Option<OffsetDateTime>,
+    /// Stored as the token is used: with the token, it makes the successor (see `Refresh`).
+    /// `None` while unused, and on a used token that has no successor to be answered with again.
+    pub successor_salt: Option<[u8; 32]>,
 }
 
 pub trait TokenRepo: Send + Sync {
     /// Stores a token. `NotFound` when its family was revoked, so a rotation that was racing the
-    /// revocation can't leave a live token behind (and when its device is gone).
+    /// revocation can't leave a live token behind (and when its device is gone). `Duplicate` when
+    /// a token of this hash is stored, which is left as it is.
     fn insert(&self, token: &RefreshToken) -> impl Future<Output = Result<(), StoreError>> + Send;
     /// Marks the token used and returns it as it was before, so the caller sees whether it had
-    /// been used already. `None` for an unknown hash. A token of a revoked family is returned as
-    /// used.
+    /// been used already. `salt` is stored as its successor's in the same step, only on a first
+    /// use. `None` for an unknown hash. A token of a revoked family is returned as used, with no
+    /// salt.
     fn take(
         &self,
         hash: [u8; 32],
         now: OffsetDateTime,
+        salt: [u8; 32],
     ) -> impl Future<Output = Result<Option<RefreshToken>, StoreError>> + Send;
+    /// Reads the token without using it. `None` for an unknown hash.
+    fn find(
+        &self,
+        hash: [u8; 32],
+    ) -> impl Future<Output = Result<Option<RefreshToken>, StoreError>> + Send;
+    /// Puts another successor in the place of the used token `hash`'s, all of it or nothing: the
+    /// successor in place, `retired`, is marked used with no salt (and stored like that when it
+    /// hasn't reached the store yet), and the token gets `salt`, with `now` as its time of use.
+    /// `false`, and nothing written: the successor has been used, or the token's salt is no
+    /// longer `was`.
+    fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
     /// Ends a family for good: its tokens are deleted and the family is recorded as revoked, so
     /// tokens that reach the store later (`insert`) or that survive some other way (`take`) are
     /// dead too.
@@ -532,6 +643,11 @@ pub struct EachPage {
     /// Whether another page follows.
     pub more: bool,
 }
+
+/// The most ciphertext one page of items carries, so a page of large items neither fills the
+/// server's memory nor passes what a client reads in one answer. A page always holds at least one
+/// item.
+pub const MAX_PAGE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One page of held items, see [`ItemStore::held_since_each`]: each item comes with the collection it
 /// is held in, whose vector its change id advances.
@@ -646,6 +762,12 @@ pub trait ItemStore: Send + Sync {
             }
             Ok(EachPage::merge(parts, limit))
         }
+    }
+
+    /// The mark the last restore from a backup left, or `None` when there was none. Sync cursors
+    /// carry it, and one without it, made before the restore, is refused.
+    fn restore_mark(&self) -> impl Future<Output = Result<Option<ServerId>, StoreError>> + Send {
+        async { Ok(None) }
     }
 
     /// [`latest`](Self::latest) for each owner on its own, in the order given.

@@ -45,6 +45,8 @@ pub mod context {
     pub const SPACE_CHAIN: &str = "space-chain";
     /// A signed item write, signed by the writing account.
     pub const ITEM_WRITE: &str = "item-write";
+    /// A proof of holding the account's keys, for a first password (`crate::first_password`).
+    pub const FIRST_PASSWORD: &str = "first-password";
 }
 
 /// A `sig1` public key.

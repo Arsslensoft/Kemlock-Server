@@ -1,10 +1,11 @@
 //! Push, from the server's side: how a commit that nudges an owner wakes the owner's phones.
 //!
-//! The server sends the push itself, and the push is only "sync now":
+//! The server sends the push itself, and the push is only its type, `sync` or `approval`:
 //!
 //! - iPhones: straight to Apple, signed with the operator's own key ([`ApnsSender`]);
 //! - Android with UnifiedPush: straight to the endpoint the phone's distributor gave
-//!   ([`UnifiedPushSender`]).
+//!   ([`UnifiedPushSender`]). The type travels only inside an encrypted body (RFC 8291), the same
+//!   length for both.
 //!
 //! Kemlock's hosted relay ([`RelayClient`]; see `docs/push-relay.md` for its small HTTP contract)
 //! is an optional fallback for iPhones on a server that has no Apple key. An operator who opts in
@@ -18,6 +19,7 @@ mod apns;
 mod b64;
 mod dispatch;
 mod unifiedpush;
+mod webpush;
 
 pub use admin::{BuiltInPush, PushRelayAdmin};
 pub use apns::{
@@ -303,7 +305,8 @@ impl RelayClient {
         })
     }
 
-    /// Sends "sync now" to these devices: `POST /v1/push`, in sends of at most
+    /// Sends "sync now" to these devices, which is all the relay's contract knows (a sign-in
+    /// request goes as one too): `POST /v1/push`, in sends of at most
     /// [`MAX_TOKENS_PER_SEND`] tokens. Stops at the first failed send.
     pub async fn send_sync(
         &self,
@@ -378,8 +381,11 @@ pub async fn enable_relay<R: PushRepo, S: SecretSeal>(
     seal: &S,
     client: &RelayClient,
 ) -> Result<String, EnableError> {
+    let relay = client.base();
     let installation = client.register_installation().await?;
     let sealed_key = seal.seal(PURPOSE_PUSH_INSTALLATION_KEY, installation.key.as_bytes());
+    // Before the installation: there is never one whose relay a later start could not know.
+    repo.set_installation_relay(&relay).await?;
     repo.set_installation(&PushInstallation {
         id: installation.id.clone(),
         sealed_key,

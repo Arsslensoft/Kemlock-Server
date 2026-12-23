@@ -3,7 +3,7 @@
 use crate::convert::{corrupt, utc};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Device, DeviceId, DeviceKind, UserId};
-use sea_orm::ActiveValue::Set;
+use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::entity::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -16,6 +16,9 @@ pub struct Model {
     /// `DeviceKind` as its kebab-case name.
     pub kind: String,
     pub dpop_jkt: Option<String>,
+    /// The `dpop_jkt` the device presented when it registered at this server itself. A device
+    /// another server listed for the account has none.
+    pub registered_jkt: Option<String>,
     pub created_at: TimeDateTimeWithTimeZone,
     pub last_seen_at: TimeDateTimeWithTimeZone,
 }
@@ -64,7 +67,8 @@ impl Model {
     }
 }
 
-/// Every column set, the id included. An update drops the id with
+/// Every column set, the id included, but `registered_jkt`, which only a registration writes
+/// (`DeviceRepo::register`). An update drops the id with
 /// `ActiveModel { id: NotSet, ..active(device) }`.
 pub(crate) fn active(device: &Device) -> ActiveModel {
     ActiveModel {
@@ -73,6 +77,7 @@ pub(crate) fn active(device: &Device) -> ActiveModel {
         name: Set(device.name.clone()),
         kind: Set(kind_str(device.kind).to_owned()),
         dpop_jkt: Set(device.dpop_jkt.clone()),
+        registered_jkt: NotSet,
         created_at: Set(utc(device.created_at)),
         last_seen_at: Set(utc(device.last_seen_at)),
     }
@@ -115,6 +120,7 @@ mod tests {
             name: "Pixel".to_owned(),
             kind: "kemlock-android".to_owned(),
             dpop_jkt: Some("abc".to_owned()),
+            registered_jkt: None,
             created_at: datetime!(2026-01-02 03:04:05 UTC),
             last_seen_at: datetime!(2026-01-03 03:04:05 UTC),
         };

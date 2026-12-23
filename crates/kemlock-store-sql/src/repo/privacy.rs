@@ -5,27 +5,36 @@
 //! handle is used inside it: on SQLite the writer pool holds one connection, so a call through
 //! `self.writer()` while the transaction is open would wait for itself.
 
+use super::federation_forget::other_home;
+use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
+use crate::tables::admin::user_state;
 use crate::tables::attachments;
+use crate::tables::blob_deletions;
 use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
+use crate::tables::erased_owners;
 use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
 };
 use crate::tables::federation_keys::learned_keys;
 use crate::tables::federation_logs::peer_events;
+use crate::tables::federation_wiring::{erased_accounts, signed_out_devices};
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
 use crate::tables::items;
-use crate::tables::items::owner_parts;
+use crate::tables::items::{owner_from, owner_parts};
 use crate::tables::pending_erasures;
+use crate::tables::revoked_families;
+use crate::tables::sends;
 use crate::tables::settings;
 use crate::tables::sign_in_log;
+use crate::tables::signed_manifests;
 use crate::tables::space_recovery;
 use crate::tables::space_report_meta;
 use crate::tables::space_tables::{
@@ -35,7 +44,7 @@ use crate::tables::space_tables::{
 use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
-use crate::tables::{dedup_owners, item_tags};
+use crate::tables::{dedup_owners, duplicate_dismissals, item_tags, policies, space_chain};
 use crate::tables::{
     refresh_tokens, report_email_proofs, report_quotas, second_step_attempts, step_up_attempts,
     two_factor, two_factor_recovery, users,
@@ -51,13 +60,14 @@ use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, Item, Owner, ServerId, SpaceId, User, UserId, VersionVector};
 use kemlock_federation::extra::VaultErased;
 use kemlock_federation::home::Policy;
+use kemlock_federation::message::OfferState;
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -73,6 +83,9 @@ const ERASED: &str = "[erased]";
 
 /// How many ids go into one `IN (...)` list.
 const CHUNK: usize = 500;
+
+/// How many queued files one pass of the file job takes.
+const QUEUE_PAGE: u64 = 1000;
 
 impl SqlStore {
     /// A small named value the server keeps for itself (`settings`), if there is one.
@@ -286,28 +299,149 @@ fn redact(text: &str, needles: &[String]) -> Option<String> {
     changed.then_some(out)
 }
 
+/// Writes down, in the erasing transaction, files that are about to lose their rows.
+async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), StoreError> {
+    let queued_at = OffsetDateTime::now_utc().unix_timestamp();
+    for chunk in blobs.chunks(CHUNK) {
+        let rows = chunk.iter().map(|blob| blob_deletions::ActiveModel {
+            blob_id: Set(blob.to_uuid()),
+            queued_at: Set(queued_at),
+        });
+        let queued = blob_deletions::Entity::insert_many(rows)
+            .on_conflict(
+                OnConflict::column(blob_deletions::Column::BlobId)
+                    .do_nothing_on([blob_deletions::Column::BlobId])
+                    .to_owned(),
+            )
+            .exec(txn)
+            .await;
+        match queued {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
+    Ok(())
+}
+
+/// Notes that the account `user` was erased here, so that no other server's record of it makes it
+/// again. Not for the copies of an unpaired server, which may come back. `me` tells whether it was
+/// a copy, whose marker outlives the account's rows.
+pub(super) async fn mark_account_erased(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+    me: Uuid,
+) -> Result<bool, StoreError> {
+    let was_copy = replicated_accounts::Entity::find_by_id(user)
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|copy| copy.home != me);
+    erased_accounts::Entity::delete_by_id(user)
+        .exec(txn)
+        .await
+        .store()?;
+    erased_accounts::Entity::insert(erased_accounts::ActiveModel {
+        user_id: Set(user),
+        erased_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+        was_copy: Set(was_copy),
+        returnable: Set(false),
+        reported: Set(false),
+    })
+    .exec(txn)
+    .await
+    .store()?;
+    Ok(was_copy)
+}
+
+/// Marks the erasure of a copied account as an admin's: accepting the person's own vault again
+/// clears it. The offer of that vault that was already accepted goes too, so that the next one
+/// is put to the admin. Nothing for an account that began here.
+pub(super) async fn let_copy_return<C: ConnectionTrait>(
+    db: &C,
+    user: Uuid,
+    vault_held: bool,
+) -> Result<(), StoreError> {
+    let marked = erased_accounts::Entity::update_many()
+        .col_expr(erased_accounts::Column::Returnable, Expr::value(true))
+        .filter(erased_accounts::Column::UserId.eq(user))
+        .filter(erased_accounts::Column::WasCopy.eq(true))
+        .exec(db)
+        .await
+        .store()?;
+    if marked.rows_affected == 0 {
+        return Ok(());
+    }
+    let mut offers = vault_offers::Entity::delete_many()
+        .filter(vault_offers::Column::OwnerType.eq(i16::from(Owner::TYPE_USER)))
+        .filter(vault_offers::Column::OwnerId.eq(user));
+    // A vault that was held had been accepted, whatever its offer says since (a change of its
+    // servers that was declined). Otherwise a refusal stays a refusal.
+    if !vault_held {
+        offers = offers.filter(vault_offers::Column::State.eq(OfferState::Accepted.as_str()));
+    }
+    offers.exec(db).await.store()?;
+    Ok(())
+}
+
+/// Notes that `owner` is gone, so a write that waited for this transaction is refused.
+async fn mark_erased(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
+    let marked = erased_owners::Entity::insert(erased_owners::ActiveModel {
+        owner_type: Set(owner_type),
+        owner_id: Set(owner_id),
+        erased_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+    })
+    .on_conflict(
+        OnConflict::columns([
+            erased_owners::Column::OwnerType,
+            erased_owners::Column::OwnerId,
+        ])
+        .do_nothing_on([
+            erased_owners::Column::OwnerType,
+            erased_owners::Column::OwnerId,
+        ])
+        .to_owned(),
+    )
+    .exec(txn)
+    .await;
+    match marked {
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+        Err(err) => Err(map_db(err)),
+    }
+}
+
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
-async fn delete_owner_data(
+pub(super) async fn delete_owner_data(
     txn: &DatabaseTransaction,
     owner_type: i16,
     owner_id: Uuid,
     me: ServerId,
     out: &mut ErasedRows,
 ) -> Result<(), StoreError> {
+    mark_erased(txn, owner_type, owner_id).await?;
     let files = attachments::Entity::find()
         .filter(attachments::Column::OwnerType.eq(owner_type))
         .filter(attachments::Column::OwnerId.eq(owner_id))
         .all(txn)
         .await
         .store()?;
-    out.blobs
-        .extend(files.iter().map(|f| BlobId::from_uuid(f.blob_id)));
+    let blobs: Vec<BlobId> = files.iter().map(|f| BlobId::from_uuid(f.blob_id)).collect();
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
 
     attachments::Entity::delete_many()
         .filter(attachments::Column::OwnerType.eq(owner_type))
         .filter(attachments::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+
+    signed_manifests::Entity::delete_by_id(owner_from(owner_type, owner_id)?.to_string())
         .exec(txn)
         .await
         .store()?;
@@ -384,7 +518,11 @@ async fn delete_owner_data(
                     federation_erasures::Column::OwnerType,
                     federation_erasures::Column::OwnerId,
                 ])
-                .do_nothing()
+                .do_nothing_on([
+                    federation_erasures::Column::Peer,
+                    federation_erasures::Column::OwnerType,
+                    federation_erasures::Column::OwnerId,
+                ])
                 .to_owned(),
             )
             .exec(txn)
@@ -426,6 +564,23 @@ async fn delete_owner_data(
         .exec(txn)
         .await
         .store()?;
+    // The duplicate cleaner's tags, its switch and the "not duplicates" answers.
+    item_tags::Entity::delete_many()
+        .filter(item_tags::Column::OwnerType.eq(owner_type))
+        .filter(item_tags::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    dedup_owners::Entity::delete_by_id((owner_type, owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    duplicate_dismissals::Entity::delete_many()
+        .filter(duplicate_dismissals::Column::OwnerType.eq(owner_type))
+        .filter(duplicate_dismissals::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
     Ok(())
 }
 
@@ -436,6 +591,7 @@ pub(super) async fn delete_space(
     me: ServerId,
     out: &mut ErasedRows,
 ) -> Result<(), StoreError> {
+    lock_meta(txn).await?;
     let group_ids: Vec<Uuid> = groups::Entity::find()
         .filter(groups::Column::SpaceId.eq(space))
         .all(txn)
@@ -506,6 +662,36 @@ pub(super) async fn delete_space(
         .exec(txn)
         .await
         .store()?;
+    space_chain::records::Entity::delete_many()
+        .filter(space_chain::records::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::seals::Entity::delete_many()
+        .filter(space_chain::seals::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::names::Entity::delete_many()
+        .filter(space_chain::names::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::pending::Entity::delete_many()
+        .filter(space_chain::pending::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::held::Entity::delete_many()
+        .filter(space_chain::held::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    policies::Entity::delete_many()
+        .filter(policies::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
     delete_owner_data(txn, i16::from(Owner::TYPE_SPACE), space, me, out).await?;
     spaces::Entity::delete_by_id(space)
         .exec(txn)
@@ -515,15 +701,10 @@ pub(super) async fn delete_space(
     Ok(())
 }
 
-/// Spaces `user` owns alone while others (not revoked) are still in them. With `lock`, in a
-/// transaction, each space row is locked first (`FOR UPDATE`, on PostgreSQL and MySQL; SQLite has
-/// the one writer), as `write_changes_keeping_owner` does before it counts owners: an owner who
-/// steps down at the same moment waits for this transaction, or this one waits for theirs, so the two
-/// can't each see the other as the owner that stays.
+/// Spaces `user` owns alone while others (not revoked) are still in them.
 async fn blocking<C: sea_orm::ConnectionTrait>(
     db: &C,
     user: Uuid,
-    lock: bool,
 ) -> Result<Vec<SpaceId>, StoreError> {
     let owned = members::Entity::find()
         .filter(members::Column::UserId.eq(user))
@@ -534,13 +715,6 @@ async fn blocking<C: sea_orm::ConnectionTrait>(
         .store()?;
     let mut out = Vec::new();
     for mine in owned {
-        if lock && db.get_database_backend() != sea_orm::DbBackend::Sqlite {
-            spaces::Entity::find_by_id(mine.space_id)
-                .lock_exclusive()
-                .one(db)
-                .await
-                .store()?;
-        }
         let others = members::Entity::find()
             .filter(members::Column::SpaceId.eq(mine.space_id))
             .filter(members::Column::UserId.ne(user))
@@ -548,9 +722,22 @@ async fn blocking<C: sea_orm::ConnectionTrait>(
             .all(db)
             .await
             .store()?;
-        let another_owner = others
+        // An owner counts only while their account exists: a row an erased account left is no
+        // one who can manage the space.
+        let mut another_owner = false;
+        for other in others
             .iter()
-            .any(|o| o.role == "owner" && (o.state == "accepted" || o.state == "confirmed"));
+            .filter(|o| o.role == "owner" && (o.state == "accepted" || o.state == "confirmed"))
+        {
+            let account = users::Entity::find_by_id(other.user_id)
+                .one(db)
+                .await
+                .store()?;
+            if account.is_some() {
+                another_owner = true;
+                break;
+            }
+        }
         if !others.is_empty() && !another_owner {
             out.push(SpaceId(mine.space_id));
         }
@@ -564,6 +751,9 @@ async fn erase_in(
     user: &User,
     me: ServerId,
 ) -> Result<ErasedRows, StoreError> {
+    // The writer's lock before any read, as item and space writes take it first: none lands
+    // between the reads here and the deletes.
+    lock_meta(txn).await?;
     let uid = user.id.0;
     if users::Entity::find_by_id(uid)
         .one(txn)
@@ -672,7 +862,32 @@ async fn erase_in(
         out.space_memberships += 1;
     }
 
+    // The Sends go in this transaction, so a refused or failed erasure keeps them.
+    let theirs = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(uid))
+        .all(txn)
+        .await
+        .store()?;
+    let blobs: Vec<BlobId> = theirs
+        .iter()
+        .filter_map(|send| send.file_blob_id)
+        .map(BlobId::from_uuid)
+        .collect();
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
+    out.sends = sends::Entity::delete_many()
+        .filter(sends::Column::OwnerId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?
+        .rows_affected;
+
     // The account's own vault.
+    out.vault_held = vault_federation::Entity::find_by_id((i16::from(Owner::TYPE_USER), uid))
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
     delete_owner_data(txn, i16::from(Owner::TYPE_USER), uid, me, &mut out).await?;
 
     // Sessions, devices and what hangs on them.
@@ -697,6 +912,11 @@ async fn erase_in(
             .await
             .store()?;
     }
+    signed_out_devices::Entity::delete_many()
+        .filter(signed_out_devices::Column::UserId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?;
     out.devices = devices::Entity::delete_many()
         .filter(devices::Column::UserId.eq(uid))
         .exec(txn)
@@ -836,13 +1056,15 @@ pub(crate) async fn erase_replica_vault(
     me: ServerId,
     vault: Owner,
 ) -> Result<VaultErased, StoreError> {
+    lock_meta(txn).await?;
     let (owner_type, owner_id) = owner_parts(vault);
     let copied = match vault {
+        // A copy this server became the home of is an account of its own.
         Owner::User(user) => replicated_accounts::Entity::find_by_id(user.0)
             .one(txn)
             .await
             .store()?
-            .is_some(),
+            .is_some_and(|copy| copy.home != me.0),
         Owner::Space(_) => false,
     };
     // A personal vault whose account is not a copy is this server's own: its items are the
@@ -869,26 +1091,17 @@ pub(crate) async fn erase_replica_vault(
         None => delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?,
     }
     if copied {
+        // Its home erased it, held here or not: no record of a space brings it back.
+        mark_account_erased(txn, owner_id, me.0).await?;
         replicated_accounts::Entity::delete_by_id(owner_id)
             .exec(txn)
             .await
             .store()?;
     }
-    // What federation keeps beside the vault's items: the event log copies the peers sent, the
-    // duplicate tags and the matching switch.
+    // What federation keeps beside the vault's items: the event log copies the peers sent.
     peer_events::Entity::delete_many()
         .filter(peer_events::Column::OwnerType.eq(owner_type))
         .filter(peer_events::Column::OwnerId.eq(owner_id))
-        .exec(txn)
-        .await
-        .store()?;
-    item_tags::Entity::delete_many()
-        .filter(item_tags::Column::OwnerType.eq(owner_type))
-        .filter(item_tags::Column::OwnerId.eq(owner_id))
-        .exec(txn)
-        .await
-        .store()?;
-    dedup_owners::Entity::delete_by_id((owner_type, owner_id))
         .exec(txn)
         .await
         .store()?;
@@ -926,21 +1139,94 @@ pub(crate) async fn erase_replica_vault(
     })
 }
 
+/// What must still hold as an account is erased.
+#[derive(Clone, Copy)]
+enum When {
+    Now,
+    /// Its erasure is still scheduled for this time or earlier.
+    Due(OffsetDateTime),
+    /// No server but this peer speaks for the copy.
+    StillOf(ServerId),
+}
+
 impl SqlStore {
-    /// Erases an account in one transaction. With `check_owners` it refuses (`OWNER_REQUIRED`) while
-    /// the account is the only owner of a space that has other members: the retention job and the
-    /// account's own erasure. Forgetting a peer's account copies (federation) passes `false`: the
-    /// peer's spaces go with the peer, and a copy that was the owner of a space with local members
-    /// is the peer's to lose.
-    pub(super) async fn erase_account(
+    /// Erases an account in one transaction. It refuses (`OWNER_REQUIRED`) while the account is
+    /// the only owner of a space that has other members.
+    pub(super) async fn erase_account(&self, user: &User) -> Result<ErasedRows, StoreError> {
+        self.erase_account_when(user, true, When::Now)
+            .await?
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// Erases the account copy `user` of the unpaired `peer`, without the owner check: the peer's
+    /// spaces go with the peer, and a copy that was the owner of a space with local members is
+    /// the peer's to lose. `None`, and nothing erased, when another server speaks for it by now.
+    pub(super) async fn erase_copy_of(
+        &self,
+        user: &User,
+        peer: ServerId,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        self.erase_account_when(user, false, When::StillOf(peer))
+            .await
+    }
+
+    /// Erases an account in one transaction, only while `when` still holds (`None` otherwise).
+    /// It is read in the erasing transaction, after its locks: a scheduled erasure
+    /// goes first, so a cancellation is either seen here or waits and finds nothing.
+    async fn erase_account_when(
         &self,
         user: &User,
         check_owners: bool,
-    ) -> Result<ErasedRows, StoreError> {
+        when: When,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        // The spaces to lock, read outside the transaction: on MySQL a transaction reads, ever
+        // after, what was there at its first plain read, which must come after the locks.
+        let places = if self.writer().get_database_backend() == sea_orm::DbBackend::Sqlite {
+            Vec::new()
+        } else {
+            members::Entity::find()
+                .filter(members::Column::UserId.eq(user.id.0))
+                .order_by_asc(members::Column::SpaceId)
+                .all(self.reader())
+                .await
+                .store()?
+        };
         let txn = self.writer().begin().await.store()?;
+        // Always first, before any space row: every other write takes the two in this order.
+        lock_meta(&txn).await?;
+        // Then each space row (`FOR UPDATE`), as `write_changes_keeping_owner` does before it
+        // counts owners: an owner who steps down at the same moment waits for this transaction,
+        // or this one waits for theirs, so the two can't each see the other as the owner that
+        // stays.
+        for place in &places {
+            spaces::Entity::find_by_id(place.space_id)
+                .lock_exclusive()
+                .one(&txn)
+                .await
+                .store()?;
+        }
+        if let When::StillOf(peer) = when
+            && other_home(&txn, user.id, peer, self.origin())
+                .await?
+                .is_some()
+        {
+            txn.rollback().await.store()?;
+            return Ok(None);
+        }
+        if let When::Due(now) = when {
+            let taken = pending_erasures::Entity::delete_many()
+                .filter(pending_erasures::Column::UserId.eq(user.id.0))
+                .filter(pending_erasures::Column::DueAt.lte(utc(now)))
+                .exec(&txn)
+                .await
+                .store()?;
+            if taken.rows_affected == 0 {
+                txn.rollback().await.store()?;
+                return Ok(None);
+            }
+        }
         let checked = if check_owners {
-            let lock = self.writer().get_database_backend() != sea_orm::DbBackend::Sqlite;
-            match blocking(&txn, user.id.0, lock).await {
+            match blocking(&txn, user.id.0).await {
                 Ok(blocked) if blocked.is_empty() => erase_in(&txn, user, self.origin()).await,
                 Ok(_) => Err(StoreError::Backend(OWNER_REQUIRED.to_owned())),
                 Err(err) => Err(err),
@@ -948,10 +1234,19 @@ impl SqlStore {
         } else {
             erase_in(&txn, user, self.origin()).await
         };
+        let checked = match checked {
+            // A person or an admin erased the account, not the removal of the peer it came from.
+            Ok(rows) if !matches!(when, When::StillOf(_)) => {
+                mark_account_erased(&txn, user.id.0, self.origin().0)
+                    .await
+                    .map(|_| rows)
+            }
+            other => other,
+        };
         match checked {
             Ok(rows) => {
                 txn.commit().await.store()?;
-                Ok(rows)
+                Ok(Some(rows))
             }
             Err(err) => {
                 if let Err(rollback) = txn.rollback().await {
@@ -963,15 +1258,116 @@ impl SqlStore {
     }
 }
 
+/// Whether no admin but `user` could sign in: none, or each disabled or due to be erased.
+async fn no_other_admin<C: ConnectionTrait>(db: &C, user: Uuid) -> Result<bool, StoreError> {
+    let others: Vec<Uuid> = users::Entity::find()
+        .filter(users::Column::Role.eq(users::ROLE_ADMIN))
+        .filter(users::Column::Id.ne(user))
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    let mut gone: HashSet<Uuid> = user_state::Entity::find()
+        .filter(user_state::Column::UserId.is_in(others.clone()))
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(|row| row.user_id)
+        .collect();
+    gone.extend(
+        pending_erasures::Entity::find()
+            .filter(pending_erasures::Column::UserId.is_in(others.clone()))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.user_id),
+    );
+    Ok(others.iter().all(|id| gone.contains(id)))
+}
+
 impl AccountEraser for SqlStore {
     async fn blocking_spaces(&self, user: UserId) -> Result<Vec<SpaceId>, StoreError> {
-        blocking(self.reader(), user.0, false).await
+        blocking(self.reader(), user.0).await
+    }
+
+    async fn is_last_admin(&self, user: UserId) -> Result<bool, StoreError> {
+        no_other_admin(self.reader(), user.0).await
+    }
+
+    async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
+        let db = self.reader();
+        let queued: Vec<Uuid> = blob_deletions::Entity::find()
+            .order_by_asc(blob_deletions::Column::QueuedAt)
+            .limit(QUEUE_PAGE)
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.blob_id)
+            .collect();
+        // A file a row names again (a vault copied back from a peer) stays, and leaves the queue.
+        let mut named: HashSet<Uuid> = HashSet::new();
+        for chunk in queued.chunks(CHUNK) {
+            named.extend(
+                attachments::Entity::find()
+                    .filter(attachments::Column::BlobId.is_in(chunk.to_vec()))
+                    .all(db)
+                    .await
+                    .store()?
+                    .into_iter()
+                    .map(|row| row.blob_id),
+            );
+            named.extend(
+                sends::Entity::find()
+                    .filter(sends::Column::FileBlobId.is_in(chunk.to_vec()))
+                    .all(db)
+                    .await
+                    .store()?
+                    .into_iter()
+                    .filter_map(|row| row.file_blob_id),
+            );
+        }
+        for blob in &named {
+            self.blob_deleted(BlobId::from_uuid(*blob)).await?;
+        }
+        Ok(queued
+            .into_iter()
+            .filter(|blob| !named.contains(blob))
+            .map(BlobId::from_uuid)
+            .collect())
+    }
+
+    async fn blob_deleted(&self, blob: BlobId) -> Result<(), StoreError> {
+        blob_deletions::Entity::delete_by_id(blob.to_uuid())
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
     }
 
     /// The owners are checked again in the erasure's own transaction, under the spaces' row locks:
     /// the use case read them before, and a scheduled erasure runs long after it was asked for.
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
-        self.erase_account(user, true).await
+        self.erase_account(user).await
+    }
+
+    async fn erased_by_admin(&self, user: UserId, vault_held: bool) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        // A failure drops the transaction, which rolls it back.
+        let_copy_return(&txn, user.0, vault_held).await?;
+        txn.commit().await.store()
+    }
+
+    async fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        self.erase_account_when(user, true, When::Due(now)).await
     }
 
     async fn schedule_erasure(
@@ -991,12 +1387,27 @@ impl AccountEraser for SqlStore {
                 pending_erasures::Column::DueAt,
             ])
             .to_owned();
-        match pending_erasures::Entity::insert(row)
-            .on_conflict(conflict)
-            .exec(self.writer())
+        let txn = self.writer().begin().await.store()?;
+        // The last admin is looked for where the schedule is written, one writer at a time, so
+        // two admins who delete their accounts at once can't both see the other still standing.
+        lock_meta(&txn).await?;
+        let admin = users::Entity::find_by_id(user.0)
+            .one(&txn)
             .await
-        {
-            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+            .store()?
+            .is_some_and(|row| row.role == users::ROLE_ADMIN);
+        if admin && no_other_admin(&txn, user.0).await? {
+            txn.rollback().await.store()?;
+            return Err(StoreError::Backend(
+                kemlock_app::privacy::LAST_ADMIN.to_owned(),
+            ));
+        }
+        let inserted = pending_erasures::Entity::insert(row)
+            .on_conflict(conflict)
+            .exec(&txn)
+            .await;
+        match inserted {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => txn.commit().await.store(),
             Err(err) => Err(map_db(err)),
         }
     }
@@ -1050,6 +1461,25 @@ impl RetentionStore for SqlStore {
             .await
             .store()?
             .rows_affected)
+    }
+
+    async fn purge_refresh_tokens(
+        &self,
+        expired_before: OffsetDateTime,
+        revoked_before: OffsetDateTime,
+    ) -> Result<u64, StoreError> {
+        let tokens = refresh_tokens::Entity::delete_many()
+            .filter(refresh_tokens::Column::ExpiresAt.lt(utc(expired_before)))
+            .exec(self.writer())
+            .await
+            .store()?
+            .rows_affected;
+        revoked_families::Entity::delete_many()
+            .filter(revoked_families::Column::RevokedAt.lt(utc(revoked_before)))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(tokens)
     }
 
     async fn drop_full_ips(&self, before: OffsetDateTime) -> Result<u64, StoreError> {

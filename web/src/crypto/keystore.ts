@@ -6,7 +6,11 @@ import { CryptoError } from './types';
 
 export interface KeyStore {
   load(): Promise<CryptoKeyPair | undefined>;
-  save(pair: CryptoKeyPair): Promise<void>;
+  /**
+   * Stores the pair unless one is there already, and says whether it did, as the device key does:
+   * two tabs that both find the store empty must end with one key.
+   */
+  add(pair: CryptoKeyPair): Promise<boolean>;
   clear(): Promise<void>;
 }
 
@@ -51,8 +55,14 @@ export function indexedDbKeyStore(factory: IDBFactory = indexedDB): KeyStore {
       const value = await withStore(factory, 'readonly', (s) => s.get(RECORD));
       return value as CryptoKeyPair | undefined;
     },
-    async save(pair) {
-      await withStore(factory, 'readwrite', (s) => s.put(pair, RECORD));
+    async add(pair) {
+      try {
+        await withStore(factory, 'readwrite', (s) => s.add(pair, RECORD));
+        return true;
+      } catch (error) {
+        if ((error as { name?: unknown } | null)?.name === 'ConstraintError') return false;
+        throw error;
+      }
     },
     async clear() {
       await withStore(factory, 'readwrite', (s) => s.delete(RECORD));

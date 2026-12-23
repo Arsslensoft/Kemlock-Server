@@ -155,6 +155,9 @@ fn case_4_removal_ends_access() {
         .state;
     let lee = uid(LEE);
     assert_eq!(state.members[&lee].status, Status::Removed);
+    // Their last bundle stays, to verify what they signed before the removal.
+    assert!(state.members[&lee].bundle.is_some());
+    assert!(!state.members[&lee].bundle_signature.is_empty());
     assert!(state.grants.keys().all(|(_, g)| *g != Grantee::User(lee)));
     assert!(state.groups_of(&lee).is_empty());
     assert!(state.space.marked);

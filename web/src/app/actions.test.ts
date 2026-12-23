@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { vaultCrypto } from '@/crypto-port';
 import { fakeCalls } from '@/test/fake-crypto';
 import { ApiError } from '@/api/errors';
+import { onLeaving } from './forget';
 import { REVOKE_RETRY_MS, SERVER_SIGN_OUT_MS, forgetEndedSession, keepRevoking, lockVault, signOut } from './actions';
 import { queryClient, session } from './services';
 
@@ -27,6 +28,18 @@ describe('locking the vault', () => {
     session.end();
   });
 
+  it('drops what finished changes were given and answered', async () => {
+    session.signedIn({ email: 'sam@example.co', userId: 'u', deviceId: 'd', admin: false });
+    session.unlocked();
+    const change = queryClient.getMutationCache().build(queryClient, {
+      mutationFn: async () => ({ left: [{ data: { password: 'secret' } }] }),
+    });
+    await change.execute(undefined);
+    await lockVault();
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+    session.end();
+  });
+
   it('forgets the cached data even when locking the worker fails', async () => {
     const lock = vi.spyOn(vaultCrypto, 'lock').mockRejectedValueOnce(new Error('worker crashed'));
     try {
@@ -39,6 +52,27 @@ describe('locking the vault', () => {
       lock.mockRestore();
       session.end();
     }
+  });
+});
+
+describe('a lock with a write still to be listed', () => {
+  it('takes the vault off the screen at once and keeps only the keys until it is done', async () => {
+    let finish: () => void = () => undefined;
+    let waiting: Promise<void> | undefined = new Promise((resolve) => {
+      finish = resolve;
+    });
+    onLeaving(() => waiting);
+    session.signedIn({ email: 'sam@example.co', userId: 'u', deviceId: 'd', admin: false });
+    session.unlocked();
+    fakeCalls.length = 0;
+    const locking = lockVault();
+    expect(session.getState().status).toBe('locked');
+    expect(fakeCalls).not.toContain('lock');
+    finish();
+    await locking;
+    expect(fakeCalls).toContain('lock');
+    waiting = undefined;
+    session.end();
   });
 });
 

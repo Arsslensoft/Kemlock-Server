@@ -515,7 +515,8 @@ impl<'a> Build<'a> {
         held.map(|secret| SecretKey::from_bytes(secret.as_bytes()))
     }
 
-    /// The bundles the chain records for these members.
+    /// The bundles the chain records for these members. A removed member's is kept to verify
+    /// what they signed, never to seal a key to.
     fn bundles_of(&self, members: &BTreeSet<Id>) -> Result<Vec<(Id, Bundle)>, Fail> {
         let mut out = Vec::with_capacity(members.len());
         for id in members {
@@ -523,6 +524,7 @@ impl<'a> Build<'a> {
                 .state
                 .members
                 .get(id)
+                .filter(|m| m.status != Status::Removed)
                 .and_then(|m| m.bundle.clone())
                 .ok_or(INVALID)?;
             out.push((*id, bundle));
@@ -694,7 +696,9 @@ impl<'a> Build<'a> {
                 .state
                 .access(&self.me, &collection)
                 .is_some_and(|rights| rights.edit);
-            let again = if may_edit && item.key_version.checked_add(1) == Some(*version) {
+            // Any older version this unlock holds the key of: what is named held here has to be
+            // what can't be opened, since it can only be deleted afterwards.
+            let again = if may_edit && item.key_version < *version {
                 self.rewrite(session, item, &id, &collection, *version, secret, &owner)
             } else {
                 None

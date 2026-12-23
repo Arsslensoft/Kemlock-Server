@@ -33,6 +33,7 @@ pub fn attempt_outcome<T, E: Clone + Into<AppError>>(
             let refusal: AppError = e.clone().into();
             match refusal {
                 AppError::Unauthorized
+                | AppError::CodeWrong
                 | AppError::AccountDisabled
                 | AppError::AccountBeingDeleted
                 | AppError::EmailNotConfirmed

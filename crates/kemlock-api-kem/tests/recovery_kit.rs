@@ -21,7 +21,7 @@ use passkey_fakes::FakePasskeys;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use utoipa::OpenApi;
@@ -60,6 +60,7 @@ impl Mailbox {
 struct Repos {
     challenges: FakePasskeys,
     kits: Arc<Mutex<HashMap<UserId, RecoveryKit>>>,
+    kit_is_the_only_way: Arc<AtomicBool>,
 }
 
 impl ChallengeRepo for Repos {
@@ -90,6 +91,13 @@ impl ChallengeRepo for Repos {
 }
 
 impl RecoveryKitRepo for Repos {
+    async fn check_vault_without_kit(&self, _user: UserId) -> Result<(), StoreError> {
+        if self.kit_is_the_only_way.load(Ordering::SeqCst) {
+            return Err(StoreError::LastWayIn);
+        }
+        Ok(())
+    }
+
     async fn recovery_kit(&self, user: UserId) -> Result<Option<RecoveryKit>, StoreError> {
         Ok(self.kits.lock().expect("the lock").get(&user).cloned())
     }
@@ -125,6 +133,7 @@ struct Rig {
     app: App,
     router: Router,
     mailbox: Mailbox,
+    kit_is_the_only_way: Arc<AtomicBool>,
     calls: AtomicUsize,
 }
 
@@ -139,6 +148,7 @@ fn rig_with(email_enabled: bool) -> Rig {
     // One challenge store for both routers, as the server gives them: the proof the second-step
     // routes mail is the one the kit routes take.
     let challenges = FakePasskeys::default();
+    let kit_is_the_only_way = Arc::new(AtomicBool::new(false));
     let runtime = TwoStepRuntime {
         challenges: challenges.clone(),
         notices: Notices::with_outbox(Arc::new(mailbox.clone())),
@@ -156,12 +166,14 @@ fn rig_with(email_enabled: bool) -> Rig {
             Repos {
                 challenges,
                 kits: Arc::default(),
+                kit_is_the_only_way: Arc::clone(&kit_is_the_only_way),
             },
         ));
     Rig {
         app,
         router,
         mailbox,
+        kit_is_the_only_way,
         calls: AtomicUsize::new(0),
     }
 }
@@ -639,4 +651,28 @@ async fn reading_the_kit_is_not_held_to_the_sign_in_limit() {
             .await;
         assert_eq!(reply.status, StatusCode::OK, "read {n}");
     }
+}
+
+#[tokio::test]
+async fn a_kit_that_alone_opens_the_vault_is_refused_before_the_proof() {
+    let rig = rig();
+    let (device, session, user) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let kit = rig.kit_body(user).await;
+    let made = rig.authed(&device, "POST", KIT, token, Some(kit)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+
+    rig.kit_is_the_only_way.store(true, Ordering::SeqCst);
+    // A proof that would be refused is never looked at, so a good one is not spent either.
+    let refused = rig
+        .authed(
+            &device,
+            "DELETE",
+            KIT,
+            token,
+            Some(json!({"proof": "123456"})),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+    assert_eq!(refused.problem(), "last-way-in");
 }

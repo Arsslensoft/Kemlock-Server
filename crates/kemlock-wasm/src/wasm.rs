@@ -1966,6 +1966,14 @@ impl Vault {
         self.session.accept_first_contact(&space).map_err(fail)
     }
 
+    /// Forgets the verified chain of a space and its keys, after the person accepted the shorter
+    /// chain of a restored server.
+    #[wasm_bindgen(js_name = forgetSpaceChain)]
+    pub fn forget_space_chain(&mut self, space_id: &str) -> Result<(), JsError> {
+        let space = ids::parse_uuid(space_id).map_err(fail)?;
+        self.session.forget_space_chain(&space).map_err(fail)
+    }
+
     /// Opens a key of a chained space (`space` or `collection:<uuid>`) at the chain's current
     /// version: `servedVersion` and `sealed` are what the server served for this account, and
     /// `list` the JSON of the server's seal hash list for the record that committed the seal
@@ -2094,6 +2102,18 @@ impl Vault {
     }
 
     /// Moves one Send's sealed key and meta to the new keys: `{sealedKey, meta}`.
+    /// The `sig1` signature of `manifest`, of the account's own vault, under the key the pending
+    /// rotation brings.
+    #[wasm_bindgen(js_name = rotationSignManifest)]
+    pub fn rotation_sign_manifest(&self, manifest: &str) -> Result<String, JsError> {
+        let manifest = b64::decode(manifest).map_err(fail)?;
+        let signature = self
+            .session
+            .rotation_sign_manifest(&manifest)
+            .map_err(fail)?;
+        Ok(b64::encode(&signature))
+    }
+
     #[wasm_bindgen(js_name = rotationResealSend)]
     pub fn rotation_reseal_send(
         &self,

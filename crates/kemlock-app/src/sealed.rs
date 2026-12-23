@@ -2,8 +2,10 @@
 //! state and the two-step challenge. Each carries its own expiry, is sealed under `server.key`
 //! with its own purpose, and is checked when it comes back.
 
+use crate::error::AppError;
 use crate::ports::{CryptoError, SecretSeal, Zeroizing};
-use kemlock_domain::{DeviceId, DeviceKind, UserId};
+use kemlock_crypto::hash;
+use kemlock_domain::{DeviceId, DeviceKind, User, UserId};
 use uuid::Uuid;
 
 /// `SecretSeal` purpose of the OPAQUE login state (`opaque1`).
@@ -156,6 +158,17 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// What a login is started against: the account's security stamp and password record. A new
+/// password, or a sign-out of every device, changes it, and so ends the logins in progress.
+pub(crate) fn account_mark(user: &User) -> [u8; 32] {
+    let mut data = user.security_stamp.as_bytes().to_vec();
+    data.extend_from_slice(user.opaque_record.as_deref().unwrap_or_default());
+    hash::sha256(&data)
+}
+
+/// The mark of a login no account stands behind: it matches nothing.
+pub(crate) const NO_ACCOUNT_MARK: [u8; 32] = [0; 32];
+
 /// The server's half of an OPAQUE login between `start` and `finish`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LoginState {
@@ -163,6 +176,9 @@ pub(crate) struct LoginState {
     pub(crate) credential_id: String,
     /// The thumbprint of the DPoP key that asked for this login; only that key may finish it.
     pub(crate) jkt: String,
+    /// [`account_mark`] of the account the login was started for, [`NO_ACCOUNT_MARK`] for one
+    /// with none: the same length either way, so a sealed state says nothing about the account.
+    pub(crate) account: [u8; 32],
     /// The OPAQUE state: wiped when dropped, like the encoding made from it.
     pub(crate) opaque: Zeroizing<Vec<u8>>,
 }
@@ -170,27 +186,30 @@ pub(crate) struct LoginState {
 impl LoginState {
     pub(crate) fn encode(&self) -> Zeroizing<Vec<u8>> {
         let mut w = Writer::new();
-        w.u8(1);
+        w.u8(2);
         w.u64(self.expires_at.max(0) as u64);
         w.lp(self.credential_id.as_bytes());
         w.lp(self.jkt.as_bytes());
+        w.raw(&self.account);
         w.lp(&self.opaque);
         Zeroizing::new(w.0)
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
-        if r.u8()? != 1 {
+        if r.u8()? != 2 {
             return None;
         }
         let expires_at = i64::try_from(r.u64()?).ok()?;
         let credential_id = String::from_utf8(r.lp()?.to_vec()).ok()?;
         let jkt = String::from_utf8(r.lp()?.to_vec()).ok()?;
+        let account = r.take(32)?.try_into().ok()?;
         let opaque = Zeroizing::new(r.lp()?.to_vec());
         r.done().then_some(LoginState {
             expires_at,
             credential_id,
             jkt,
+            account,
             opaque,
         })
     }
@@ -216,6 +235,9 @@ pub(crate) struct Challenge {
     pub(crate) device_name: String,
     pub(crate) device_kind: DeviceKind,
     pub(crate) jkt: String,
+    /// The account's security stamp when the first step passed; nil for a challenge sealed
+    /// before it was kept, which is refused.
+    pub(crate) stamp: Uuid,
     /// Whether the first step was the identity provider (SSO) and not the password: Require SSO
     /// blocks the other first steps, so the second step of an SSO sign-in is not held to it.
     pub(crate) via_sso: bool,
@@ -252,17 +274,18 @@ fn kind_from_code(code: u8) -> Option<DeviceKind> {
 impl Challenge {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
-        // Version 2 ends with whether the first step was SSO, and for an SSO sign-in the issuer,
+        // Version 3 keeps the account's stamp after the key. Version 2 ends with whether the first step was SSO, and for an SSO sign-in the issuer,
         // subject and `sid` it came from; version 1 (a challenge sealed before that, good for five
         // minutes at most) has no such byte and is read as a password's. A version 2 challenge
         // that ends after the flag (sealed before the origin was kept) has no origin.
-        w.u8(2);
+        w.u8(3);
         w.u64(self.expires_at.max(0) as u64);
         w.raw(self.user.as_bytes());
         w.raw(self.device.as_bytes());
         w.lp(self.device_name.as_bytes());
         w.u8(kind_code(self.device_kind));
         w.lp(self.jkt.as_bytes());
+        w.raw(self.stamp.as_bytes());
         w.u8(u8::from(self.via_sso || self.sso.is_some()));
         if let Some(sso) = &self.sso {
             w.lp(sso.issuer.as_bytes());
@@ -281,7 +304,7 @@ impl Challenge {
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader(bytes);
         let version = r.u8()?;
-        if !matches!(version, 1 | 2) {
+        if !matches!(version, 1..=3) {
             return None;
         }
         let expires_at = i64::try_from(r.u64()?).ok()?;
@@ -290,7 +313,8 @@ impl Challenge {
         let device_name = String::from_utf8(r.lp()?.to_vec()).ok()?;
         let device_kind = kind_from_code(r.u8()?)?;
         let jkt = String::from_utf8(r.lp()?.to_vec()).ok()?;
-        let via_sso = if version == 2 {
+        let stamp = if version == 3 { r.uuid()? } else { Uuid::nil() };
+        let via_sso = if version >= 2 {
             match r.u8()? {
                 0 => false,
                 1 => true,
@@ -323,9 +347,19 @@ impl Challenge {
             device_name,
             device_kind,
             jkt,
+            stamp,
             via_sso,
             sso,
         })
+    }
+
+    /// Refuses a challenge whose account has ended its sessions, or changed its password with
+    /// "sign out my other devices", since the first step passed.
+    pub(crate) fn require_current(&self, user: &User) -> Result<(), AppError> {
+        if self.stamp != user.security_stamp {
+            return Err(AppError::ChallengeExpired);
+        }
+        Ok(())
     }
 }
 
@@ -376,6 +410,7 @@ mod tests {
             expires_at: 1_700_000_000,
             credential_id: "a@b.co".into(),
             jkt: "thumbprint".into(),
+            account: [7; 32],
             opaque: Zeroizing::new(vec![1, 2, 3]),
         };
         let mut bytes = s.encode();
@@ -394,6 +429,7 @@ mod tests {
                 device_name: "Kemlock for browsers, Chrome".into(),
                 device_kind: kind,
                 jkt: "abc".into(),
+                stamp: Uuid::from_u128(5),
                 via_sso: kind == DeviceKind::KemlockBrowser,
                 sso: None,
             };
@@ -410,6 +446,7 @@ mod tests {
             device_name: "Pixel".into(),
             device_kind: DeviceKind::KemlockAndroid,
             jkt: "abc".into(),
+            stamp: Uuid::from_u128(5),
             via_sso: false,
             sso: None,
         };
@@ -427,6 +464,7 @@ mod tests {
             device_name: "Pixel".into(),
             device_kind: DeviceKind::KemlockAndroid,
             jkt: "abc".into(),
+            stamp: Uuid::from_u128(5),
             via_sso: true,
             sso: None,
         };
@@ -439,12 +477,15 @@ mod tests {
             device_name: "Pixel".into(),
             device_kind: DeviceKind::KemlockAndroid,
             jkt: "abc".into(),
+            stamp: Uuid::from_u128(5),
             via_sso: true,
             sso: None,
         };
         let mut old = sso.encode();
         old[0] = 1;
         old.pop();
+        // Nor did it keep the account's stamp, the 16 bytes before the flag.
+        old.truncate(old.len() - 16);
         let read = Challenge::decode(&old).expect("the old form reads");
         assert!(!read.via_sso);
         assert_eq!(read.jkt, "abc");
@@ -464,6 +505,7 @@ mod tests {
             device_name: "Pixel".into(),
             device_kind: DeviceKind::KemlockAndroid,
             jkt: "abc".into(),
+            stamp: Uuid::from_u128(5),
             via_sso: true,
             sso: Some(SsoOrigin {
                 issuer: "https://idp.example".into(),
@@ -472,7 +514,7 @@ mod tests {
             }),
         };
         let bytes = with_sid.encode();
-        assert_eq!(bytes[0], 2);
+        assert_eq!(bytes[0], 3);
         assert_eq!(Challenge::decode(&bytes), Some(with_sid));
         assert_eq!(Challenge::decode(&bytes[..bytes.len() - 1]), None);
 
@@ -483,6 +525,7 @@ mod tests {
             device_name: "Pixel".into(),
             device_kind: DeviceKind::KemlockAndroid,
             jkt: "abc".into(),
+            stamp: Uuid::from_u128(5),
             via_sso: true,
             sso: Some(SsoOrigin {
                 issuer: "https://idp.example".into(),
@@ -492,7 +535,7 @@ mod tests {
         };
         assert_eq!(Challenge::decode(&without_sid.encode()), Some(without_sid));
 
-        // A version 2 challenge that ends after the flag has no origin but is still an SSO one.
+        // A challenge that ends after the flag has no origin but is still an SSO one.
         let flag_only = Challenge {
             expires_at: 5,
             user: UserId::random(),
@@ -500,6 +543,7 @@ mod tests {
             device_name: "Pixel".into(),
             device_kind: DeviceKind::KemlockAndroid,
             jkt: "abc".into(),
+            stamp: Uuid::from_u128(5),
             via_sso: true,
             sso: None,
         };

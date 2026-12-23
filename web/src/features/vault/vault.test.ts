@@ -3,6 +3,7 @@ import type { PutResult, SyncResult } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
+import { SpaceWritesHeldError } from '@/lib/errors';
 import {
   type VaultDeps,
   VaultStore,
@@ -16,6 +17,7 @@ import {
   syncVault,
   trashItem,
 } from './vault';
+import { holdSpaceWrites } from '@/spaces/holds';
 
 const OWNER = 'user:00000000-0000-4000-8000-0000000000aa';
 const NOW = new Date('2026-11-21T12:00:00Z');
@@ -114,6 +116,14 @@ describe('saving', () => {
     expect(second.revision).toBe(2);
     expect(server.log[1]?.precondition).toEqual({ ifMatch: 1 });
     expect(second.data).toMatchObject({ name: 'GitHub (work)', otherAppField: { keep: 'me' } });
+  });
+
+  it('dates every new item in epoch ms, as the apps read it, and leaves an edit\'s date', async () => {
+    const { store, deps } = setup();
+    const note = await saveItem(deps, store, { kind: 'note', owner: OWNER, fields: { name: 'n', title: 'n' } });
+    expect(note.data?.['addedAt']).toBe(NOW.getTime());
+    const old = await saveItem(deps, store, { existing: { ...note, data: { name: 'n' } }, kind: 'note', owner: OWNER, fields: {} });
+    expect(old.data?.['addedAt']).toBeUndefined();
   });
 
   it('removes a field the form cleared', async () => {
@@ -220,6 +230,41 @@ describe('sync', () => {
   });
 });
 
+describe('a lock while a save is on its way', () => {
+  it('leaves the emptied store empty', async () => {
+    const { server, store, deps } = setup();
+    const api: VaultDeps['api'] = {
+      ...server.api,
+      async putItem(dto, precondition) {
+        store.reset();
+        return server.api.putItem(dto, precondition);
+      },
+    };
+    await saveItem({ ...deps, api }, store, { kind: 'login', owner: OWNER, fields: { name: 'Mail' } });
+    expect(store.items.size).toBe(0);
+  });
+});
+
+describe('a server that asks for everything again', () => {
+  it('leaves what the page held where a restore can write it back from', async () => {
+    const { server, store, deps } = setup();
+    const made = await saveItem(deps, store, { kind: 'login', owner: OWNER, fields: { name: 'Mail' } });
+    store.cursor = 'before-the-restore';
+    const api: VaultDeps['api'] = {
+      ...server.api,
+      async sync(since) {
+        if (since !== undefined) {
+          throw new ApiError(410, { type: 'urn:kemlock:problem:full-sync-required', title: 'gone' } as never);
+        }
+        return { notModified: false, page: { items: [], cursor: 'c', more: false } };
+      },
+    };
+    await syncVault({ ...deps, api }, store);
+    expect(store.items.size).toBe(0);
+    expect(store.beforeFullSync.get(made.id)?.data).toMatchObject({ name: 'Mail' });
+  });
+});
+
 describe('the Trash', () => {
   it('moves an item to the Trash and back', async () => {
     const { store, deps } = setup();
@@ -256,5 +301,22 @@ describe('the Trash', () => {
     expect(writes.map((w) => w.expectedRevision)).toEqual([1, 1]);
     expect(writes.every((w) => w.item.deleted === true && w.item.revision === 2)).toBe(true);
     expect(store.items.size).toBe(0);
+  });
+
+  it('deletes nothing of a space whose writes are held, and the rest all the same', async () => {
+    const { server, store, deps } = setup();
+    const own = await saveItem(deps, store, { kind: 'note', owner: OWNER, fields: { name: 'A' } });
+    const theirs = { ...own, id: 'b', owner: 'space:held', collectionId: 'c' };
+    store.items.set(theirs.id, theirs);
+    holdSpaceWrites('held', true);
+    try {
+      const batch = vi.spyOn(server.api, 'putBatch');
+      await expect(deleteForGood(deps, store, theirs)).rejects.toBeInstanceOf(SpaceWritesHeldError);
+      await expect(emptyTrash(deps, store, [theirs, own])).rejects.toBeInstanceOf(SpaceWritesHeldError);
+      expect(batch.mock.calls.flatMap(([request]) => request.writes.map((w) => w.item.id))).toEqual([own.id]);
+      expect([...store.items.keys()]).toEqual([theirs.id]);
+    } finally {
+      holdSpaceWrites('held', false);
+    }
   });
 });

@@ -39,8 +39,18 @@ impl Outbox for MailOutbox {
     fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let kind = notice.kind();
-            if let Err(error) = self.deliver_checked(notice).await {
-                tracing::warn!(notice = kind, %error, "a notice mail was not sent");
+            // A mail server's refusal often names the address ("550 <ada@…> unknown"), and that
+            // of an account just erased is not to be kept in a log: its notice says only that it
+            // failed.
+            let erased = matches!(notice, Notice::AccountDeleted(_));
+            match self.deliver_checked(notice).await {
+                Ok(()) => {}
+                Err(_) if erased => {
+                    tracing::warn!(notice = kind, "a notice mail was not sent");
+                }
+                Err(error) => {
+                    tracing::warn!(notice = kind, %error, "a notice mail was not sent");
+                }
             }
         })
     }
@@ -113,6 +123,68 @@ mod tests {
         let outbox = MailOutbox::new(Arc::new(recorder), Branding::new("https://x.example"));
         // Must return normally.
         outbox.deliver(code_notice()).await;
+    }
+
+    /// A mail server that refuses the recipient by name.
+    struct Refusing;
+
+    impl Mailer for Refusing {
+        fn send(&self, mail: Mail) -> BoxFuture<'_, Result<(), super::super::MailError>> {
+            Box::pin(async move {
+                Err(super::super::MailError::Transport(format!(
+                    "550 <{}> unknown",
+                    mail.to
+                )))
+            })
+        }
+    }
+
+    /// Every event, as text.
+    #[derive(Clone, Default)]
+    struct Logs(Arc<std::sync::Mutex<Vec<String>>>);
+
+    struct Collect<'a>(&'a mut String);
+
+    impl tracing::field::Visit for Collect<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            use std::fmt::Write;
+            let _ = write!(self.0, " {}={:?}", field.name(), value);
+        }
+    }
+
+    impl tracing::Subscriber for Logs {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut text = String::new();
+            event.record(&mut Collect(&mut text));
+            self.0.lock().expect("lock").push(text);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[tokio::test]
+    async fn a_refused_deletion_notice_leaves_the_address_out_of_the_log() {
+        use kemlock_app::notices::AccountDeletedNotice;
+        let logs = Logs::default();
+        let _guard = tracing::subscriber::set_default(logs.clone());
+        let outbox = MailOutbox::new(Arc::new(Refusing), Branding::new("https://x.example"));
+        outbox
+            .deliver(Notice::AccountDeleted(AccountDeletedNotice {
+                to: Email::parse("ada@example.com").expect("email"),
+                at: time::macros::datetime!(2026-11-23 10:00 UTC),
+            }))
+            .await;
+        let logged = logs.0.lock().expect("lock").join("\n");
+        assert!(logged.contains("account-deleted"), "{logged}");
+        assert!(!logged.contains("ada@example.com"), "{logged}");
     }
 
     #[tokio::test]

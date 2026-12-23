@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
-import { createEmergencyApi, type GrantViewDto } from '@/api/emergency';
+import { createEmergencyApi, type EmergencyKind, type GrantViewDto } from '@/api/emergency';
+import { crypto as keyWorker } from '@/crypto';
 import { createPasskeysApi } from '@/api/passkeys';
 import { createProfileApi } from '@/api/profile';
-import { createTwoStepApi, enabledMethods } from '@/api/twoStep';
+import { createSecondStepsApi, createTwoStepApi, enabledMethods } from '@/api/twoStep';
 import { signOut } from '@/app/actions';
 import { api, hostOf, session, configQuery } from '@/app/services';
 import { useSessionState } from '@/app/session';
@@ -17,7 +18,11 @@ import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
 import { sharingCrypto } from '@/sharing/crypto';
 import type { EmergencyConfirmState } from './EmergencyCard';
 import { bundleIsGranteesOwn, confirmEmergencyContact } from './emergencyModel';
+import { EmergencyVault } from './EmergencyVault';
+import { passwordlessKind } from './passwordless';
+import type { ReleasedGrant } from './emergencyVault';
 import { useDeleteAccount } from './useDeleteAccount';
+import { useFirstPassword } from './useFirstPassword';
 import { useRecoveryKit } from './useRecoveryKit';
 import { useRotateKeys } from './useRotateKeys';
 import { useRun } from './useRun';
@@ -30,6 +35,7 @@ import { useCanMail, useWireProof } from './useWireProof';
 const emergencyApi = createEmergencyApi(api);
 const passkeysApi = createPasskeysApi(api);
 const twoStepApi = createTwoStepApi(api);
+const secondStepsApi = createSecondStepsApi(api);
 const profileApi = createProfileApi(api);
 
 /** How long a made passkey is kept for another try: the server's registration lasts five minutes. */
@@ -60,6 +66,13 @@ export default function Security() {
   // The passkey made for the proof being asked for, so a wrong code is retried without the
   // authenticator being touched again.
   const preparedPasskey = useRef<{ made: PreparedPasskey; at: number } | null>(null);
+  // From the account's private keys, which this browser opened when it unlocked, not from the server.
+  const fingerprint = useQuery({
+    queryKey: ['own-fingerprint'],
+    queryFn: () => vaultCrypto.ownFingerprint(),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
   const overview = useQuery({ queryKey: ['security', 'emergency'], queryFn: () => emergencyApi.overview() });
   const [totp, setTotp] = useState<TotpState>({ open: false, enrol: undefined });
   const totpRun = useRun();
@@ -99,18 +112,42 @@ export default function Security() {
   const accountEmail = profile.data?.email ?? state.email ?? '';
   const usesSecretKey = (profile.data?.secretKeyVersion ?? 0) >= 1;
   const rotation = useRotateKeys(accountEmail, hasSecondStep, usesSecretKey);
-  const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey);
+  // A browser with no WebAuthn can use no key and the card of the second steps reads none, but it
+  // must still be known that there is one: else an account whose way in is a security key is sent to
+  // single sign-on, which the server refuses for it.
+  const hiddenKeys = useQuery({
+    queryKey: ['security', 'security-keys'],
+    queryFn: () => secondStepsApi.securityKeys().then((r) => r.keys),
+    enabled:
+      hasPassword === false &&
+      secondSteps.props.securityKeys === undefined &&
+      secondSteps.props.securityKeysAvailable === false,
+  });
+  const securityKeys = secondSteps.props.securityKeys ?? hiddenKeys.data;
+  // With no password, deleting the account and clearing signed writes prove by a key, or by a fresh
+  // single sign-on where there is none. Both lists have to be read to know which.
+  const passwordless = passwordlessKind(hasPassword, (passkeys.data?.length ?? 0) + (securityKeys?.length ?? 0));
+  const keysUnknown = hasPassword === false && securityKeys === undefined;
+  // Only where the server says so, and once the keys are known, so the card can say whether there is one to prove with.
+  const firstPassword = useFirstPassword(
+    profile.data?.canSetFirstPassword === true && stepsKnown && !keysUnknown ? passwordless : undefined,
+    usesSecretKey,
+    accountEmail,
+  );
+  const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey, passwordless);
   const navigate = useNavigate();
   const deleteAccount = useDeleteAccount(
     accountEmail,
     hasSecondStep,
     () => void navigate({ to: '/sign-in' }),
     usesSecretKey,
+    passwordless,
   );
   const loadFailed =
     twoStepList.isError || secondSteps.loadFailed || profile.isError || passkeys.isError;
   const [confirming, setConfirming] = useState<EmergencyConfirmState | null>(null);
-  const [released, setReleased] = useState<{ grantor: string; kind: 'view' | 'takeover' } | null>(null);
+  // A released key, still sealed to this account: the view opens it in the worker.
+  const [released, setReleased] = useState<(ReleasedGrant & { grantor: string; kind: EmergencyKind }) | null>(null);
 
   async function change<T>(action: () => Promise<T>): Promise<T | undefined> {
     const result = await run(action);
@@ -160,6 +197,7 @@ export default function Security() {
           rotation.props.busy ||
           deleteAccount.props.busy ||
           signedWrites.props.busy ||
+          firstPassword.card?.busy === true ||
           !stepsKnown
         }
         loadFailed={
@@ -179,10 +217,13 @@ export default function Security() {
           passkeyRun.error ??
           secondSteps.error ??
           recoveryKit.error ??
+          firstPassword.error ??
           rotation.error ??
           signedWrites.error ??
           deleteAccount.error
         }
+        ownFingerprint={fingerprint.data}
+        firstPassword={firstPassword.card}
         proofNeeded={proofNeeded}
         passwordProof={passwordProof}
         keyOnly={keyOnly}
@@ -197,8 +238,8 @@ export default function Security() {
         }}
         recoveryKit={{ ...recoveryKit.props, busy: recoveryKit.props.busy || !stepsKnown }}
         rotateKeys={{ ...rotation.props, busy: rotation.props.busy || !stepsKnown }}
-        signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
-        deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown }}
+        signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown || keysUnknown }}
+        deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown || keysUnknown }}
         totpError={totpRun.error}
         onTurnOffTotp={async (proof) => {
           const done = await totpRun.run(async () => api.totpOff(await wire(proof)).then(() => true));
@@ -277,11 +318,24 @@ export default function Security() {
         }
         emergency={{
           trustedContacts: overview.data?.trustedContacts,
+          mailConfigured: overview.data?.mailConfigured,
           grantors: overview.data?.grantors,
           confirming,
           released,
+          releasedVault: released ? (
+            <EmergencyVault
+              key={released.grantId}
+              grant={released}
+              api={emergencyApi}
+              crypto={keyWorker}
+              onClose={() => setReleased(null)}
+            />
+          ) : undefined,
+          keyProof: secondSteps.props.keyProof,
+          passwordProof,
+          askProof: () => void secondSteps.props.actions.askProof(),
           cryptoAvailable: sharingCrypto.available,
-          busy: pending,
+          busy: pending || !stepsKnown,
           actions: {
             invite: (input) => change(() => emergencyApi.invite(input)).then((made) => made !== undefined),
             revoke: (id) => void change(() => emergencyApi.revoke(id).then(() => true)),
@@ -293,12 +347,17 @@ export default function Security() {
               const view = current.view;
               const fingerprint = current.fingerprint;
               void change(() =>
-                confirmEmergencyContact({ api: emergencyApi, crypto: sharingCrypto }, view, fingerprint),
+                confirmEmergencyContact(
+                  { api: emergencyApi, crypto: sharingCrypto, keyVersion: () => vaultCrypto.ownKeyVersion() },
+                  view,
+                  fingerprint,
+                ),
               ).then((done) => {
                 if (done) setConfirming(null);
               });
             },
-            approve: (id) => void change(() => emergencyApi.approve(id)),
+            approve: (id, proof) =>
+              change(async () => emergencyApi.approve(id, await wire(proof))).then((done) => done !== undefined),
             reject: (id) => void change(() => emergencyApi.reject(id)),
             accept: (id) => void change(() => emergencyApi.accept(id)),
             initiate: (id) => void change(() => emergencyApi.initiate(id)),
@@ -306,7 +365,13 @@ export default function Security() {
               void change(() => emergencyApi.key(id)).then((release) => {
                 if (!release) return;
                 const view = overview.data?.grantors.find((g) => g.grant.id === id);
-                setReleased({ grantor: view?.grantorEmail ?? release.grantorId, kind: release.kind });
+                setReleased({
+                  grantId: id,
+                  grantorId: release.grantorId,
+                  sealedKey: release.sealedKey,
+                  grantor: view?.grantorEmail ?? release.grantorId,
+                  kind: release.kind,
+                });
               }),
           },
         }}

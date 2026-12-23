@@ -423,6 +423,7 @@ export function UsersView(props: UsersViewProps) {
         }}
       >
         <p>{t('admin.users.erase.body')}</p>
+        <p>{t('admin.users.erase.copy')}</p>
         {props.error ? <ErrorNotice error={props.error} /> : null}
       </ConfirmDialog>
     </>

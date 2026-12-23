@@ -66,7 +66,10 @@ impl<R: SpaceRepo, V: EventLog, C: Clock, K: KeyBoxVerifier> ResealKeys<R, V, C,
         let holders: BTreeSet<(CollectionId, UserId)> =
             self.spaces.holders(space).await?.into_iter().collect();
 
-        let mut changes = SpaceChanges::new(space);
+        let mut changes = SpaceChanges {
+            base: Some(Box::new(state.clone())),
+            ..SpaceChanges::new(space)
+        };
         let mut seen: BTreeSet<UserId> = BTreeSet::new();
         for member in members {
             if !seen.insert(member.user) {

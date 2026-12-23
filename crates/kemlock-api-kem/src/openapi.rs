@@ -36,6 +36,7 @@ pub struct ProblemDoc {
     pub status: u16,
     pub detail: Option<String>,
     /// `stale-revision` (409): the item whose write was stale; in a batch, the write that failed.
+    /// `already-exists` (409) of an item write: the id sent that another owner holds.
     pub item_id: Option<Uuid>,
     /// `stale-revision` (409): the item's current revision; `null` when the item doesn't exist.
     pub current_revision: Option<u64>,
@@ -322,6 +323,7 @@ fn doc_opaque_start() {}
     responses(
         (status = 200, description = "Signed in, or a second step is needed", body = SignInResponse),
         (status = 401, description = "Wrong credentials, or a DPoP error (use_dpop_nonce carries DPoP-Nonce)", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 429, description = "Too many tries for the account: wait Retry-After seconds, then begin again at `opaque/start`. The login state sent is used up", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -367,6 +369,7 @@ fn doc_opaque2_login_start() {}
     responses(
         (status = 200, description = "Signed in, or a second step is needed", body = SignInResponse),
         (status = 401, description = "Wrong credentials or MAC mismatch", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 429, description = "Too many tries for the account: wait Retry-After seconds, then begin again at `login/start`. The login state sent is used up", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -378,7 +381,8 @@ fn doc_opaque2_login_finish() {}
     request_body = TwoFactorRequest,
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
-        (status = 401, description = "Wrong code", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "`code-wrong`: wrong or used code; `unauthorized`: another device key, or the account has no authenticator app", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -410,8 +414,8 @@ fn doc_totp_enrol() {}
     request_body = TotpConfirmRequest,
     responses(
         (status = 204, description = "The method is enabled. The request carries a fresh `proof`: the master password while no second step is on, else a mailed code, a current code of the authenticator app, a security key's answer or the recovery code"),
-        (status = 400, description = "The proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 401, description = "Wrong code", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`code-wrong`: wrong code. Or the proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 401, description = "No session", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -444,7 +448,7 @@ fn doc_recovery_code() {}
         (status = 201, description = "Created; `tagsStored` and `matches` when the write carried tags", body = ItemWriteAnswerDto),
         (status = 403, description = "A space item the caller may not write: no edit on its collection", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such space, or the caller isn't in it", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "Stale write: the current revision is in `currentRevision`; or a space item sealed under a replaced collection key", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "Stale write: the current revision is in `currentRevision`; or `already-exists`: another owner holds the id, which is in `itemId`, so give the item a new one; or a space item sealed under a replaced collection key", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 422, description = "`invalid-signature`: the write's signature is not the signed-in account's, or `signature-required`: the owner accepts signed writes only, or `key-version-stale`: the account replaced its keys after the device unlocked (`currentKeyVersion`)", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 423, description = "The space waits for its keys to be replaced", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 428, description = "No If-Match or If-None-Match", body = ProblemDoc, content_type = "application/problem+json"),
@@ -462,7 +466,7 @@ fn doc_put_item() {}
         (status = 422, description = "`invalid-signature`: a write's signature is not the signed-in account's, or `signature-required`: an owner accepts signed writes only; nothing was stored", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "A space item the caller may not write; nothing was stored", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 423, description = "A space waits for its keys to be replaced; nothing was stored", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "A write was stale; nothing was stored. `itemId` names it", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "A write was stale, or `already-exists`: another owner holds its id, so give the item a new one; nothing was stored. `itemId` names the write", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -515,8 +519,8 @@ fn doc_signed_writes() {}
     params(("owner" = String, Path, description = "The account's own vault `user:<uuid>`, or a space `space:<uuid>` the caller owns or administers")),
     request_body = ClearSignedWritesRequest,
     responses(
-        (status = 204, description = "Unsigned writes are accepted again (docs/crypto.md, \"The signed-only flag\"). Idempotent. Needs the password, and a fresh proof when a second step is on"),
-        (status = 400, description = "The login state was used before, or isn't well formed; or a second step is on and the proof is missing, wrong or spent", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 204, description = "Unsigned writes are accepted again (docs/crypto.md, \"The signed-only flag\"). Idempotent. Needs the password, and a fresh proof when a second step is on; with no password, what deleting the account takes"),
+        (status = 400, description = "The login state was used before, or isn't well formed; the password or the fresh proof is missing, wrong or spent; or `sign-in-again` for an account with no password and no passkey whose single sign-on isn't of the last 10 minutes", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "Another account's vault, or a space the caller is neither owner nor admin of", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong passwords", body = ProblemDoc, content_type = "application/problem+json"),

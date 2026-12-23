@@ -28,8 +28,9 @@
 //! - **Hashes**: `refresh_tokens`, `admin_invites.token_hash`, `email_changes.token_hash`,
 //!   `email_confirmations.token_hash`, `report_email_proofs.email_mac` (a keyed hash)
 //!   and `sends.password_hash`.
-//! - **Plain**: `push_tokens.token` and `webauthn_challenges.state` (a short-lived ceremony state)
-//!   are not sealed, so the archive's own encryption is all that protects them.
+//! - **Plain**: `push_tokens.token`, `push_tokens.auth` (with `p256dh`, what seals a push to that
+//!   phone) and `webauthn_challenges.state` (a short-lived ceremony state) are not sealed, so the
+//!   archive's own encryption is all that protects them.
 
 use crate::convert::utc;
 use crate::error::StoreResult;
@@ -41,19 +42,19 @@ use crate::tables::space_report_meta;
 use crate::tables::space_tables;
 use crate::tables::sso;
 use crate::tables::{
-    account_bundles, admin, attachments, auth_requests, change_password_requests, changes,
-    custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals, email_changes,
-    email_confirmations, emergency_access, events, federation, federation_insight, federation_keys,
-    federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
-    pending_erasures, policies, push_tokens, recovery_kits, refresh_tokens, report_email_proofs,
-    report_quotas, revoked_families, rotation_previous_keys, rotation_staged_items,
-    second_step_attempts, sends, server_meta, settings, sign_in_log, signed_manifests,
-    signed_writes, step_up_attempts, sync_horizon, two_factor, two_factor_recovery, users,
-    webauthn_challenges,
+    account_bundles, admin, attachments, auth_requests, blob_deletions, change_password_requests,
+    changes, custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals,
+    email_changes, email_confirmations, emergency_access, erased_owners, events, federation,
+    federation_insight, federation_keys, federation_logs, federation_wiring, item_tags, items,
+    opaque_epochs, passkeys, pending_erasures, policies, push_tokens, recovery_kits,
+    refresh_tokens, report_email_proofs, report_quotas, revoked_families, rotation_previous_keys,
+    rotation_staged_items, second_step_attempts, sends, server_meta, settings, sign_in_log,
+    signed_manifests, signed_writes, step_up_attempts, sync_horizon, two_factor,
+    two_factor_recovery, users, webauthn_challenges,
 };
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;
-use sea_orm::sea_query::{Alias, Expr, Order, Query};
+use sea_orm::sea_query::{Alias, Expr, Order, Query, SelectStatement};
 use sea_orm::{
     AccessMode, ColumnTrait, ColumnType, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, IdenStatic, IsolationLevel, Iterable, PrimaryKeyToColumn, QueryResult, Statement,
@@ -72,15 +73,14 @@ use uuid::Uuid;
 /// Tables that are no part of a snapshot: the lease table is this process's, the migration table is
 /// the migrator's, and `live_nudges` is a one-minute buffer of wake-ups for replicas. Its rows are
 /// worthless after a restore, and putting back ids a sequence handed out would leave a PostgreSQL
-/// sequence behind them. `learned_keys` holds what peers vouched for, which a visit learns again,
-/// and a snapshot made before the table named a vault carries rows this schema can't take, so a
-/// restore passes over its file.
-const EXCLUDED: [&str; 4] = [
-    "job_leases",
-    "seaql_migrations",
-    "live_nudges",
-    "learned_keys",
-];
+/// sequence behind them.
+const EXCLUDED: [&str; 3] = ["job_leases", "seaql_migrations", "live_nudges"];
+
+/// Whether a snapshot's table has a shape this schema can't take: `learned_keys` from before it
+/// named a vault. A restore passes over such rows: a visit to each peer learns them again.
+fn of_old_shape(table: &SnapshotTable) -> bool {
+    table.name == "learned_keys" && !table.columns.iter().any(|c| c == "owner_type")
+}
 
 /// Rows read or inserted at a time.
 const BATCH: u64 = 100;
@@ -247,6 +247,8 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         federation_wiring::peer_acknowledgements::Entity,
         federation_wiring::vault_offers::Entity,
         federation_wiring::replicated_accounts::Entity,
+        federation_wiring::signed_out_devices::Entity,
+        federation_wiring::erased_accounts::Entity,
         federation_wiring::federation_erasures::Entity,
         federation_wiring::federation_replicated_sends::Entity,
         federation_wiring::federation_withheld::Entity,
@@ -254,6 +256,7 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         federation_wiring::peer_blob_cursors::Entity,
         federation_logs::peer_events::Entity,
         federation_keys::key_records::Entity,
+        federation_keys::learned_keys::Entity,
         federation_keys::peer_key_history::Entity,
         federation_keys::peer_pending_addresses::Entity,
         federation_keys::peer_held_rotations::Entity,
@@ -268,6 +271,8 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         space_recovery::Entity,
         change_password_requests::Entity,
         space_report_meta::Entity,
+        blob_deletions::Entity,
+        erased_owners::Entity,
     )
     .into_iter()
     .collect()
@@ -381,6 +386,11 @@ async fn plan<C: ConnectionTrait>(db: &C) -> Result<Vec<(TableSpec, Vec<ColumnSp
             continue;
         }
         let have = live_columns(db, table.name).await?;
+        // A table of an older schema without its key (`learned_keys` before it named a vault),
+        // met by the backup before a migration: its rows fit no restore.
+        if table.key.iter().any(|key| !have.contains(*key)) {
+            continue;
+        }
         let extra: Vec<&String> = have
             .iter()
             .filter(|c| !table.columns.iter().any(|spec| spec.name == c.as_str()))
@@ -558,6 +568,43 @@ async fn snapshot_db(db: &DatabaseConnection, dir: &Path) -> Result<Snapshot, St
     })
 }
 
+/// Leaves in `select` the rows that sort after the one with `key` (its columns in the key's order,
+/// with their values): `a > x OR (a = x AND b > y) OR …`. Skipping by position instead would read
+/// every earlier row again for each page.
+fn start_after(select: &mut SelectStatement, key: &[(&'static str, Value)]) {
+    // Only here: with `ExprTrait` in scope, `Column::eq` would be ambiguous.
+    use sea_orm::sea_query::*;
+    let mut any = Condition::any();
+    for (depth, (name, value)) in key.iter().enumerate() {
+        let mut all = Condition::all();
+        for (name, value) in &key[..depth] {
+            all = all.add(Expr::col(Alias::new(*name)).eq(value.clone()));
+        }
+        any = any.add(all.add(Expr::col(Alias::new(*name)).gt(value.clone())));
+    }
+    select.cond_where(any);
+}
+
+/// One page of `table` in its key's order: the rows after the one with `after`.
+fn page_query(
+    table: &TableSpec,
+    columns: &[ColumnSpec],
+    after: Option<&[(&'static str, Value)]>,
+) -> SelectStatement {
+    let mut select = Query::select();
+    select
+        .columns(columns.iter().map(|c| Alias::new(c.name)))
+        .from(Alias::new(table.name));
+    for key in &table.key {
+        select.order_by(Alias::new(*key), Order::Asc);
+    }
+    if let Some(after) = after {
+        start_after(&mut select, after);
+    }
+    select.limit(BATCH);
+    select
+}
+
 async fn snapshot_in<C: ConnectionTrait>(
     txn: &C,
     dir: &Path,
@@ -578,15 +625,10 @@ async fn snapshot_in<C: ConnectionTrait>(
         writeln!(writer, "{header}").map_err(|e| io_error("can't write a snapshot file", e))?;
 
         let mut rows = 0u64;
+        // The key of the last row written: each page starts after it.
+        let mut after: Option<Vec<(&'static str, Value)>> = None;
         loop {
-            let mut select = Query::select();
-            select
-                .columns(columns.iter().map(|c| Alias::new(c.name)))
-                .from(Alias::new(table.name));
-            for key in &table.key {
-                select.order_by(Alias::new(*key), Order::Asc);
-            }
-            select.limit(BATCH).offset(rows);
+            let select = page_query(&table, &columns, after.as_deref());
             let page = txn.query_all(&select).await.store()?;
             let count = page.len() as u64;
             for row in &page {
@@ -601,6 +643,23 @@ async fn snapshot_in<C: ConnectionTrait>(
             if count < BATCH {
                 break;
             }
+            let Some(last) = page.last() else {
+                break;
+            };
+            let key = table
+                .key
+                .iter()
+                .map(|key| {
+                    let column = columns.iter().find(|c| c.name == *key).ok_or_else(|| {
+                        StoreError::Backend(format!("{} has no column {key}", table.name))
+                    })?;
+                    Ok((
+                        column.name,
+                        cell_value(column.kind, read_cell(last, column)?),
+                    ))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            after = Some(key);
         }
         writer
             .flush()
@@ -625,17 +684,7 @@ impl SqlStore {
         let db = self.reader();
         let mut counts = Vec::new();
         for (table, _) in plan(db).await? {
-            let select = Query::select()
-                .expr(Expr::cust("COUNT(*)"))
-                .from(Alias::new(table.name))
-                .to_owned();
-            let row = db
-                .query_one(&select)
-                .await
-                .store()?
-                .ok_or_else(|| StoreError::Backend("a count returned no row".to_owned()))?;
-            let n: i64 = row.try_get_by_index(0).store()?;
-            counts.push((table.name.to_owned(), u64::try_from(n).unwrap_or(0)));
+            counts.push((table.name.to_owned(), count_rows(db, table.name).await?));
         }
         Ok(counts)
     }
@@ -649,6 +698,27 @@ impl SqlStore {
         &self,
         dir: &Path,
         tables: &[SnapshotTable],
+    ) -> Result<(), StoreError> {
+        self.restore_rows(dir, tables, false).await
+    }
+
+    /// [`restore_from`](Self::restore_from) for the database a server goes on with: the restore
+    /// mark (see [`mark_restored`](Self::mark_restored)) goes in with the rows, so there is never
+    /// one without the other, and so does the note that the restore's files are still to come
+    /// ([`restore_unfinished`](Self::restore_unfinished)).
+    pub async fn restore_and_mark(
+        &self,
+        dir: &Path,
+        tables: &[SnapshotTable],
+    ) -> Result<(), StoreError> {
+        self.restore_rows(dir, tables, true).await
+    }
+
+    async fn restore_rows(
+        &self,
+        dir: &Path,
+        tables: &[SnapshotTable],
+        mark: bool,
     ) -> Result<(), StoreError> {
         let registry = registry()?;
         for table in tables {
@@ -664,7 +734,18 @@ impl SqlStore {
             }
         }
         let txn = self.writer().begin().await.store()?;
-        match restore_in(&txn, dir, tables, &registry).await {
+        let mut done = restore_in(&txn, dir, tables, &registry).await;
+        // Everything that can refuse the restore happens while it can still be undone.
+        if done.is_ok() {
+            done = check_counts(&txn, tables).await;
+        }
+        if done.is_ok() && mark {
+            done = crate::restore_mark::mark_in(&txn).await;
+        }
+        if done.is_ok() && mark {
+            done = crate::restore_mark::unfinished_in(&txn).await;
+        }
+        match done {
             // What came back may hold secrets sealed the old way: the server is stopped for a
             // restore, and the start-up pass seals them to their accounts again before it serves.
             Ok(()) => txn.commit().await.store(),
@@ -696,6 +777,41 @@ pub async fn snapshot_database(url: &str, dir: &Path) -> Result<Snapshot, StoreE
 // ---------------------------------------------------------------------------------------------
 // Restoring.
 
+async fn count_rows<C: ConnectionTrait>(db: &C, table: &str) -> Result<u64, StoreError> {
+    let select = Query::select()
+        .expr(Expr::cust("COUNT(*)"))
+        .from(Alias::new(table))
+        .to_owned();
+    let row = db
+        .query_one(&select)
+        .await
+        .store()?
+        .ok_or_else(|| StoreError::Backend("a count returned no row".to_owned()))?;
+    let n: i64 = row.try_get_by_index(0).store()?;
+    Ok(u64::try_from(n).unwrap_or(0))
+}
+
+/// Holds each table the snapshot put back to the count it names. An archive of an earlier release
+/// may name a table that is no part of a snapshot now ([`EXCLUDED`]): nothing was put back there.
+async fn check_counts(
+    txn: &sea_orm::DatabaseTransaction,
+    tables: &[SnapshotTable],
+) -> Result<(), StoreError> {
+    for table in tables {
+        if EXCLUDED.contains(&table.name.as_str()) || of_old_shape(table) {
+            continue;
+        }
+        let found = count_rows(txn, &table.name).await?;
+        if found != table.rows {
+            return Err(StoreError::Backend(format!(
+                "table {} holds {found} rows after the restore, the snapshot says {}",
+                table.name, table.rows
+            )));
+        }
+    }
+    Ok(())
+}
+
 async fn restore_in(
     txn: &sea_orm::DatabaseTransaction,
     dir: &Path,
@@ -712,7 +828,10 @@ async fn restore_in(
 
     // Put the snapshot back, parents before children.
     for spec in registry {
-        let Some(table) = tables.iter().find(|t| t.name == spec.name) else {
+        let Some(table) = tables
+            .iter()
+            .find(|t| t.name == spec.name && !of_old_shape(t))
+        else {
             continue;
         };
         if !live.contains(spec.name) {
@@ -820,6 +939,24 @@ async fn insert_rows(
 mod tests {
     use super::*;
 
+    /// Skipping rows by position reads every earlier one again for each page.
+    #[test]
+    fn a_later_page_starts_after_the_last_key_instead_of_skipping_rows() {
+        let registry = registry().expect("a registry");
+        let items = registry.iter().find(|t| t.name == "items").expect("items");
+        let after: Vec<(&'static str, Value)> = items
+            .key
+            .iter()
+            .map(|name| (*name, Value::from(1_i64)))
+            .collect();
+        let select = page_query(items, &items.columns, Some(&after));
+        let sql = DbBackend::Sqlite.build(&select).to_string();
+        assert!(!sql.contains("OFFSET"), "{sql}");
+        for key in &items.key {
+            assert!(sql.contains(&format!("\"{key}\" > ")), "{sql}");
+        }
+    }
+
     #[test]
     fn the_registry_builds_and_names_users_first() {
         let registry = registry().expect("every column has a type the backup carries");
@@ -837,6 +974,33 @@ mod tests {
         assert!(at("users") < at("emergency_access"));
         assert!(at("users") < at("sso_identities"));
         assert!(at("users") < at("sso_sessions"));
+    }
+
+    /// PostgreSQL and MySQL get an archive of the old schema before a migration changes it.
+    #[tokio::test]
+    async fn a_schema_from_before_learned_keys_named_a_vault_is_still_backed_up() {
+        let mut options = sea_orm::ConnectOptions::new("sqlite::memory:".to_owned());
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let db = sea_orm::Database::connect(options)
+            .await
+            .expect("an in-memory database");
+        loop {
+            let pending = Migrator::get_pending_migrations(&db)
+                .await
+                .expect("the pending migrations");
+            let next = pending.first().expect("the migration is pending");
+            if next.name() == "m20261219_010001_learned_keys_per_vault" {
+                break;
+            }
+            Migrator::up(&db, Some(1)).await.expect("a migration");
+        }
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let snapshot = snapshot_db(&db, dir.path()).await.expect("the snapshot");
+        assert!(snapshot.tables.iter().any(|t| t.name == "users"));
+        assert!(snapshot.tables.iter().all(|t| t.name != "learned_keys"));
     }
 
     /// Applies the migrations one at a time to an empty SQLite database and holds the registry to

@@ -1,7 +1,7 @@
 mod fakes;
 
 use fakes::*;
-use kemlock_app::ports::Clock;
+use kemlock_app::ports::{Clock, PasswordAuth};
 use kemlock_app::{AppError, RegisterStartInput, SetupPhase};
 use kemlock_domain::{Role, SetupError, UserId};
 
@@ -227,6 +227,44 @@ async fn a_refused_registration_leaves_setup_open_for_another_try() {
 }
 
 #[tokio::test]
+async fn a_dropped_first_admin_registration_does_not_leave_setup_claimed() {
+    let world = World::new();
+    let code = world
+        .first_run()
+        .start()
+        .await
+        .expect("start works")
+        .expect("a code")
+        .as_display();
+    let first_run = world.first_run();
+    let token = first_run
+        .verify(&code, true, "client")
+        .await
+        .expect("the code is right")
+        .token;
+    world.store.set_first_admin_hangs(true);
+    tokio::select! {
+        biased;
+        _ = register_account(&world, "admin@example.org", Some(token)) => panic!("it hangs"),
+        () = std::future::ready(()) => {}
+    }
+    world.store.set_first_admin_hangs(false);
+
+    // The same code still works, without a restart.
+    let token = first_run
+        .verify(&code, true, "client")
+        .await
+        .expect("setup is open again")
+        .token;
+    assert!(
+        register_account(&world, "admin@example.org", Some(token))
+            .await
+            .expect("the admin registers")
+            .admin
+    );
+}
+
+#[tokio::test]
 async fn a_taken_email_spends_the_grant_but_not_the_setup() {
     let world = World::new().with_signups();
     make_user(&world, "taken@example.org").await;
@@ -389,4 +427,33 @@ async fn two_replicas_with_their_own_codes_still_make_only_one_first_admin() {
     assert!(world.store.user_by_email("second@example.org").is_none());
     // The second process learned the setup was begun elsewhere and takes no more grants.
     assert_ne!(other.setup.phase(), SetupPhase::NeedsAdmin);
+}
+
+#[tokio::test]
+async fn a_change_of_server_key_between_the_messages_makes_no_account() {
+    let world = World::new().with_signups();
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("client start");
+    let started_under = world.password.active_epoch();
+    let response = world
+        .register()
+        .start(RegisterStartInput {
+            email: "sam@example.org".to_owned(),
+            request,
+            setup_grant: None,
+        })
+        .await
+        .expect("start works");
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &response)
+            .expect("client finish");
+    world.password.rotate_epoch();
+
+    let mut input = register_input(UserId::random(), "sam@example.org", upload, None);
+    input.opaque_epoch = Some(started_under);
+    assert!(matches!(
+        world.register().finish(input).await,
+        Err(AppError::Invalid(_))
+    ));
+    assert!(world.store.user_by_email("sam@example.org").is_none());
 }

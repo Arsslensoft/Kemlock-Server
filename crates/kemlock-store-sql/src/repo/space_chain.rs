@@ -7,8 +7,8 @@
 //! `apply_in` every other space change goes through). Of two racing appends one wins; the other
 //! finds the head moved, or loses the unique key of `(space, seq)`, and is `Stale`.
 
-use super::items::{release_written, write_in};
-use super::spaces::{apply_in, ensure_items_of, finish, link_item};
+use super::items::{lock_meta, release_written, write_in};
+use super::spaces::{apply_in, ensure_collections_empty, ensure_items_of, finish, link_item};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::settings;
@@ -17,7 +17,7 @@ use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{
     AppendOutcome, ChainAppend, ChainHead, ChainUsage, ExternalChangeMode, ExternalSource,
     HomeGate, PendingChange, PendingExternal, SpaceChainRepo, StoredRecord, StoredSeal,
-    pending_from_changes, replay_state,
+    pending_from_changes, replay_records,
 };
 use kemlock_crypto::space_chain::State;
 use kemlock_crypto::space_chain::{self as sc, KeyRef};
@@ -97,16 +97,26 @@ async fn head_in<C: ConnectionTrait>(
         .transpose()
 }
 
-/// The most spaces whose chain state is kept: past it the cache starts over, which only means the
-/// next read of a space replays its chain again.
-const MAX_CACHED_CHAINS: usize = 256;
+/// The most spaces whose chain state is kept: past it the one used longest ago makes room, which
+/// only means the next read of that space replays its chain again.
+const MAX_CACHED_CHAINS: usize = 1024;
+
+/// The longest chain replayed on the async runtime itself.
+const INLINE_REPLAY_RECORDS: usize = 64;
 
 /// The verified state at the head of each chain used lately, under the head's link. A link is the
 /// hash chain over every record before it, so a state kept under a link is the state of exactly
 /// that chain: a head that has moved on, or a record a replica took, simply doesn't match and the
 /// chain is replayed.
 #[derive(Default)]
-pub(crate) struct ChainStates(Mutex<HashMap<SpaceId, (ChainHead, Arc<State>)>>);
+pub(crate) struct ChainStates(Mutex<CachedChains>);
+
+#[derive(Default)]
+struct CachedChains {
+    /// Each space's state, and the number of the use it was last read or kept at.
+    spaces: HashMap<SpaceId, (u64, ChainHead, Arc<State>)>,
+    uses: u64,
+}
 
 impl std::fmt::Debug for ChainStates {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -116,18 +126,32 @@ impl std::fmt::Debug for ChainStates {
 
 impl ChainStates {
     fn get(&self, space: SpaceId, head: &ChainHead) -> Option<Arc<State>> {
-        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        map.get(&space)
-            .filter(|(kept, _)| kept.link == head.link && kept.seq == head.seq)
-            .map(|(_, state)| Arc::clone(state))
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.uses += 1;
+        let now = kept.uses;
+        let (used, held, state) = kept.spaces.get_mut(&space)?;
+        if held.link != head.link || held.seq != head.seq {
+            return None;
+        }
+        *used = now;
+        Some(Arc::clone(state))
     }
 
     fn put(&self, space: SpaceId, head: ChainHead, state: Arc<State>) {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if map.len() >= MAX_CACHED_CHAINS && !map.contains_key(&space) {
-            map.clear();
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.spaces.len() >= MAX_CACHED_CHAINS
+            && !kept.spaces.contains_key(&space)
+            && let Some(oldest) = kept
+                .spaces
+                .iter()
+                .min_by_key(|(_, (used, _, _))| *used)
+                .map(|(space, _)| *space)
+        {
+            kept.spaces.remove(&oldest);
         }
-        map.insert(space, (head, state));
+        kept.uses += 1;
+        let now = kept.uses;
+        kept.spaces.insert(space, (now, head, state));
     }
 }
 
@@ -142,7 +166,16 @@ impl SpaceChainRepo for SqlStore {
         if let Some(state) = self.chain_states().get(space, &head) {
             return Ok(Some((head, state)));
         }
-        let Some((head, state)) = replay_state(self, space).await? else {
+        let records = self.chain_records(space, 0).await?;
+        // Applying a long chain takes long enough to hold up everything else on this thread.
+        let replayed = if records.len() > INLINE_REPLAY_RECORDS {
+            tokio::task::spawn_blocking(move || replay_records(space, &records))
+                .await
+                .map_err(|e| StoreError::Backend(format!("replaying a chain: {e}")))??
+        } else {
+            replay_records(space, &records)?
+        };
+        let Some((head, state)) = replayed else {
             return Ok(None);
         };
         self.chain_states().put(space, head, Arc::clone(&state));
@@ -165,6 +198,28 @@ impl SpaceChainRepo for SqlStore {
             .filter(records::Column::SpaceId.eq(space.0))
             .filter(records::Column::Seq.gte(from))
             .order_by_asc(records::Column::Seq)
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .map(record_of)
+            .collect()
+    }
+
+    async fn chain_records_up_to(
+        &self,
+        space: SpaceId,
+        from: u64,
+        limit: u32,
+    ) -> Result<Vec<StoredRecord>, StoreError> {
+        let Ok(from) = i64::try_from(from) else {
+            return Ok(Vec::new());
+        };
+        records::Entity::find()
+            .filter(records::Column::SpaceId.eq(space.0))
+            .filter(records::Column::Seq.gte(from))
+            .order_by_asc(records::Column::Seq)
+            .limit(u64::from(limit))
             .all(self.reader())
             .await
             .store()?
@@ -197,6 +252,10 @@ impl SpaceChainRepo for SqlStore {
         let expected = append.expected;
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            // Item writes take this lock too: what an append checks about the space's items stays
+            // true until it commits. Taken before any plain read: on MySQL a transaction reads, ever
+            // after, what was there at its first one, and `write_in` must see the next sequence number.
+            lock_meta(&txn).await?;
             let stored = head_in(&txn, space).await?;
             if stored != append.expected {
                 return Ok(AppendOutcome::Stale(stored));
@@ -278,6 +337,7 @@ impl SpaceChainRepo for SqlStore {
                     .await
                     .store()?;
             }
+            ensure_collections_empty(&txn, space.0, &append.changes.collections_removed).await?;
             apply_in(&txn, append.changes, append.creating).await?;
             // The items a key replacement re-wrote, stored with the records as a replacement's are.
             if !append.writes.is_empty() {
@@ -377,7 +437,9 @@ impl SpaceChainRepo for SqlStore {
     }
 
     async fn dismiss_external(&self, space: SpaceId, id: Uuid) -> Result<bool, StoreError> {
-        let result = pending::Entity::delete_many()
+        // Kept, not deleted, so that a provider's rule doesn't ask for it again at the next sign-in.
+        let result = pending::Entity::update_many()
+            .col_expr(pending::Column::Status, Expr::value("dismissed"))
             .filter(pending::Column::SpaceId.eq(space.0))
             .filter(pending::Column::Id.eq(id))
             .filter(pending::Column::Status.eq("pending"))
@@ -621,12 +683,34 @@ impl SqlStore {
         }))
     }
 
+    /// Keeps a change for an Admin's app to sign. A provider's group rule is applied again at every
+    /// sign-in, so what it asked once for an account is not asked again while that entry is waiting,
+    /// dismissed or done (until the rules change, which drops the last two).
     pub(crate) async fn write_pending(&self, change: PendingExternal) -> Result<(), StoreError> {
-        pending::Entity::insert(pending_model(&change))
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            if change.source == ExternalSource::Sso {
+                // Two sign-ins at once must not both find nothing.
+                lock_meta(&txn).await?;
+                let asked = pending::Entity::find()
+                    .filter(pending::Column::SpaceId.eq(change.space.0))
+                    .filter(pending::Column::Account.eq(change.account.0))
+                    .filter(pending::Column::Source.eq(ExternalSource::Sso.as_str()))
+                    .one(&txn)
+                    .await
+                    .store()?;
+                if asked.is_some() {
+                    return Ok(());
+                }
+            }
+            pending::Entity::insert(pending_model(&change))
+                .exec(&txn)
+                .await
+                .store()?;
+            Ok::<(), StoreError>(())
+        }
+        .await;
+        finish(txn, outcome, "a failed queued change").await
     }
 
     /// A change to a space that is not a chain append, as `SpaceRepo::apply` meets it. A space
@@ -907,5 +991,32 @@ impl SqlStore {
             self.project_policies_of(space).await?;
         }
         kept
+    }
+}
+
+#[cfg(test)]
+mod chain_states_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_cache_drops_only_the_state_used_longest_ago() {
+        let cache = ChainStates::default();
+        let head = ChainHead {
+            seq: 0,
+            link: [0; 32],
+            epoch: 1,
+        };
+        let state = Arc::new(State::empty());
+        let space = |n: usize| SpaceId(Uuid::from_u128(n as u128));
+        for n in 0..MAX_CACHED_CHAINS {
+            cache.put(space(n), head, Arc::clone(&state));
+        }
+        // The first is read again, so the second is now the oldest.
+        assert!(cache.get(space(0), &head).is_some());
+        cache.put(space(MAX_CACHED_CHAINS), head, state);
+        assert!(cache.get(space(1), &head).is_none());
+        assert!(cache.get(space(0), &head).is_some());
+        assert!(cache.get(space(2), &head).is_some());
+        assert!(cache.get(space(MAX_CACHED_CHAINS), &head).is_some());
     }
 }

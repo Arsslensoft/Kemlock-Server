@@ -1,8 +1,9 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import { NO_WARNING, type ManifestWarning } from '@/manifest/keeper';
 import { renderWithIntl } from '@/test/render';
-import { ManifestNoticeView } from './ManifestNotice';
+import { KeptNoticeView, ManifestNoticeView, OfferedNoticeView } from './ManifestNotice';
 
 const OWN = 'user:99999999-9999-4999-8999-999999999999';
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -50,7 +51,7 @@ describe('ManifestNoticeView', () => {
     };
     renderWithIntl(<ManifestNoticeView warning={warning} />);
     expect(screen.getByText(/1 change to an item carries a signature that is not its writer/)).toBeInTheDocument();
-    expect(screen.getByText(/2 changes to items have no signature, though this vault/)).toBeInTheDocument();
+    expect(screen.getByText(/2 changes to items have no signature and are in no signed list yet/)).toBeInTheDocument();
   });
 
   it.each([
@@ -83,5 +84,100 @@ describe('ManifestNoticeView', () => {
       />,
     );
     expect(screen.getAllByText(/could not be verified/)).toHaveLength(1);
+  });
+
+  it('offers a restore only where one explains the refusal', () => {
+    const restored = vi.fn();
+    const former = { manifests: [{ owner: OWN, problem: 'former-signer' as const }], items: [], publishFailed: false };
+    const { unmount } = renderWithIntl(<ManifestNoticeView warning={former} onRestored={restored} />);
+    expect(screen.getByText(/signed by someone who can no longer edit it/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'The server was restored from a backup' })).not.toBeInTheDocument();
+    unmount();
+    const older = { manifests: [{ owner: OWN, problem: 'rolled-back' as const }], items: [], publishFailed: false };
+    renderWithIntl(<ManifestNoticeView warning={older} onRestored={restored} />);
+    expect(screen.getByRole('button', { name: 'The server was restored from a backup' })).toBeInTheDocument();
+  });
+
+  it('asks to compare a space new to this browser, with no alarm and no restore', async () => {
+    const compare = vi.fn();
+    const space = '5355391f-314e-4b80-94e5-8e4837ee555a';
+    const warning = { manifests: [{ owner: `space:${space}`, problem: 'uncompared' as const }], items: [], publishFailed: false };
+    renderWithIntl(<ManifestNoticeView warning={warning} onRestored={vi.fn()} onCompare={compare} />);
+    expect(screen.getByText("A shared space isn't checked in this browser yet")).toBeInTheDocument();
+    expect(screen.queryByText(/doesn't match what your devices signed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'The server was restored from a backup' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open the space' }));
+    expect(compare).toHaveBeenCalledWith(space);
+  });
+
+  it('names what a new list would leave out, and signs only when told', async () => {
+    const leaveOut = vi.fn();
+    renderWithIntl(
+      <ManifestNoticeView
+        warning={{ manifests: [], items: [], publishFailed: false, leftOut: [{ owner: OWN, ids: [ID] }] }}
+        onLeaveOut={leaveOut}
+        nameOf={() => 'Router'}
+      />,
+    );
+    expect(screen.getByText('Router')).toBeInTheDocument();
+    expect(leaveOut).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign without them' }));
+    expect(leaveOut).toHaveBeenCalledWith(OWN);
+  });
+});
+
+describe('KeptNoticeView', () => {
+  it('names what a restore has not sent, and offers copies only where the server differs', () => {
+    const item = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' } };
+    const nothing = () => undefined;
+    const { unmount } = renderWithIntl(
+      <KeptNoticeView items={[item]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} onDeleteAgain={nothing} onLeave={nothing} />,
+    );
+    expect(screen.getByText('Router: not sent yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep my versions as copies' })).not.toBeInTheDocument();
+    unmount();
+    renderWithIntl(
+      <KeptNoticeView items={[{ ...item, differs: true }]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} onDeleteAgain={nothing} onLeave={nothing} />,
+    );
+    expect(screen.getByText('Router: the server has another version')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep my versions as copies' })).toBeInTheDocument();
+  });
+
+  it('says on the offer why one was not sent, and keeps it as a copy when asked', async () => {
+    const offered = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' }, differs: true };
+    const copy = vi.fn();
+    const nothing = () => undefined;
+    renderWithIntl(
+      <OfferedNoticeView items={[offered]} error="Couldn't copy it" onSend={nothing} onCopy={copy} onDiscard={nothing} />,
+    );
+    expect(screen.getByText("Couldn't copy it")).toBeInTheDocument();
+    expect(screen.getByText('Router: the server has another version')).toBeInTheDocument();
+    expect(screen.queryByText(/restored/)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Keep my versions as copies' }));
+    expect(copy).toHaveBeenCalledOnce();
+  });
+
+  it('asks before many deletions are made again, naming them', async () => {
+    const asked = { id: ID, owner: OWN, kind: '', revision: 3, data: { name: 'Router' }, deleted: true, ask: true };
+    const nothing = () => undefined;
+    const again = vi.fn();
+    const leave = vi.fn();
+    renderWithIntl(
+      <KeptNoticeView
+        items={[asked]}
+        onRetry={nothing}
+        onCopy={nothing}
+        onDiscard={nothing}
+        onDeleteAgain={again}
+        onLeave={leave}
+      />,
+    );
+    expect(screen.getByText('Router')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete them again' }));
+    await user.click(screen.getByRole('button', { name: 'Keep them' }));
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(leave).toHaveBeenCalledTimes(1);
   });
 });

@@ -12,12 +12,14 @@ use kemlock_crypto::{
     kem1,
     keys::{ITEM_WRAP_LABEL, RootKey, SecretKey},
     kx1,
+    manifest::Manifest,
     owner::Owner,
     password_wrap, private_keys, recovery_kit,
     rotation::{self, ResealedItem, ResealedSend},
     sealed_box::{self, context},
     send::Kind,
     sig::{SigSigningKey, SigSuite},
+    sig1::context::MANIFEST,
 };
 use zeroize::Zeroizing;
 
@@ -172,6 +174,18 @@ impl Session {
             key_version: pending.key_version,
             signature,
         })
+    }
+
+    /// Signs `manifest`, of the account's own vault, with the **new** `sig1` key: the install
+    /// stores it with the items it lists, so no device sees a list the new key did not sign
+    /// ("Rotating the root key").
+    pub(crate) fn rotation_sign_manifest(&self, manifest: &[u8]) -> Result<Vec<u8>, Error> {
+        let unlocked = self.unlocked()?;
+        let pending = self.pending()?;
+        if Manifest::from_bytes(manifest)?.owner != Owner::user(unlocked.account_id) {
+            return Err(Error::Invalid);
+        }
+        Ok(pending.private.1.sign(MANIFEST, manifest)?)
     }
 
     /// Moves one Send's sealed key and meta to the new `item-wrap` key and key version.

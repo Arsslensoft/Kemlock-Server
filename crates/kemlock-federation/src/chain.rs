@@ -21,6 +21,8 @@
 //! | 10 | seals: `[{0 key, 1 version, 2 member, 3 bundle version, 4 box}]` |
 //! | 11 | names: `[{0 target, 1 version, 2 hash, 3 sealed name}]` |
 //!
+//! A record too large for one home record travels in parts (see `parts`).
+//!
 //! After a promotion the new home accepts no chain record until an Owner's client has signed the
 //! `fence` that names it (the append route checks that); the replicas simply keep what the home
 //! publishes.
@@ -200,8 +202,9 @@ impl<S: FedStore> Replica<S> {
         let Some(mut publisher) = self.publisher(vault).await? else {
             return Ok(0);
         };
+        // Records of an earlier epoch count as not published: a new home says the chain again.
         let published = publisher
-            .live_keys(KIND)
+            .current_keys(KIND)
             .iter()
             .filter_map(|key| <[u8; 8]>::try_from(key.as_slice()).ok())
             .map(u64::from_be_bytes)

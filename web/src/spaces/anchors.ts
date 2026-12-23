@@ -6,7 +6,9 @@
 //    done for that space, so it is only ever stored after the person compared the fingerprint (or
 //    the chain is the account's own);
 //  - the **pins**: members whose fingerprint a person compared in this browser. A member's
-//    confirmation vouches for another member's keys only when the confirmer is me or a pinned one.
+//    confirmation vouches for another member's keys only when the confirmer is me or a pinned one;
+//  - what a server **restored from a backup** needs ("Restored server"): the shorter chains the
+//    person accepted, and who was in each space by the last chain verified here.
 //
 // Both live in IndexedDB, in a database of their own, keyed by account and space or member, and
 // each value is sealed by the worker under the account's user key (`sealLocal`), bound to its key:
@@ -23,7 +25,8 @@
 //
 // Where IndexedDB isn't available (private windows in some browsers) they last until the page
 // closes, and first contact and comparisons are asked again next time: safe, only more asking.
-import type { ChainAnchor, ChainAnchorOwner, ChainAnchorPromotion } from '@/crypto/types';
+import { type ChainAnchor, type ChainAnchorOwner, type ChainAnchorPromotion, CryptoError } from '@/crypto/types';
+import { assertKeysOf, withKeys } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 
 /** What seals and opens a value for the unlocked account: the crypto worker. */
@@ -45,6 +48,53 @@ export interface AnchorStore {
    */
   seen(account: string, space: string): Promise<boolean>;
   markSeen(account: string, space: string): Promise<void>;
+  /** Forgets the anchor of a space: only once the person accepted a restored server's chain. */
+  drop(account: string, space: string): Promise<void>;
+}
+
+/** One shorter chain the person accepted: it names the first record that was given up. */
+export interface ChainRestore {
+  seq: number;
+  link: string;
+  /** When it was accepted, in milliseconds since the epoch. */
+  at: number;
+  /** Counts the times the same record was given up. */
+  generation: number;
+  /** A chain holding that record was verified again: the server has it after all. */
+  lifted?: boolean;
+  /** The members this browser knew as removed who are in the space in the shorter chain. */
+  returned?: string[];
+  /** Those of them removed since, or whom the person chose to keep. */
+  cleared?: string[];
+  /**
+   * Those of `returned` this browser couldn't compare, because what was lost couldn't all be told:
+   * they may never have been removed.
+   */
+  unchecked?: string[];
+}
+
+/** Who was in a space by the last chain verified here: what a shorter chain is compared with. */
+export interface KeptRoster {
+  head: { seq: number; link: string };
+  spaceKeyVersion: number;
+  /** Each collection's key version. */
+  collections: Record<string, number>;
+  members: Record<string, { rank: number; in: boolean; access: Record<string, number> }>;
+}
+
+export interface RestoreMemory {
+  restores: ChainRestore[];
+  /**
+   * The accepted shorter chain while its fingerprint hasn't been compared again: what is served
+   * has to extend it, and no key is opened.
+   */
+  uncompared?: ChainAnchor;
+  roster?: KeptRoster;
+}
+
+export interface RestoreStore {
+  load(account: string, space: string): Promise<RestoreMemory>;
+  save(account: string, space: string, memory: RestoreMemory): Promise<void>;
 }
 
 /**
@@ -78,6 +128,13 @@ export type FloorEntry = {
   revision: number;
   hash?: string;
   deleted?: boolean;
+  /** A space item's collection, where a later writer must have edit too. */
+  collection?: string;
+  /**
+   * Nothing signed was seen of this item: only the collection of the unsigned copy accepted is
+   * remembered. It is no floor for anything else.
+   */
+  placeOnly?: boolean;
 };
 
 /**
@@ -106,6 +163,7 @@ const SEEN_PREFIX = 'seen/';
 const seenKey = (account: string, space: string) => `${SEEN_PREFIX}${account}/${space}`;
 const pinKey = (account: string, member: string) => `pin/${account}/${member}`;
 const floorKey = (account: string, owner: string) => `floor/${account}/${owner}`;
+const restoreKey = (account: string, space: string) => `restore/${account}/${space}`;
 const bundleKey = (account: string, writer: string, version: number) =>
   `bundle/${account}/${writer}/${version}`;
 
@@ -127,7 +185,7 @@ export function parseFloor(text: string): SignedFloor {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new Error('the kept floor is damaged');
     }
-    const { revision, hash, deleted } = raw as Record<string, unknown>;
+    const { revision, hash, deleted, collection, placeOnly } = raw as Record<string, unknown>;
     if (!Number.isSafeInteger(revision) || (revision as number) < 1) {
       throw new Error('the kept floor is damaged');
     }
@@ -137,13 +195,39 @@ export function parseFloor(text: string): SignedFloor {
     if (deleted !== undefined && typeof deleted !== 'boolean') {
       throw new Error('the kept floor is damaged');
     }
+    if (collection !== undefined && (typeof collection !== 'string' || collection.length === 0)) {
+      throw new Error('the kept floor is damaged');
+    }
     floor[id] = {
       revision: revision as number,
       ...(hash !== undefined ? { hash: hash as string } : {}),
       ...(deleted !== undefined ? { deleted: deleted as boolean } : {}),
+      ...(collection !== undefined ? { collection: collection as string } : {}),
+      ...(placeOnly === true ? { placeOnly: true } : {}),
     };
   }
   return floor;
+}
+
+/** Reads what is kept for restored servers; anything that isn't it is an error. */
+export function parseRestoreMemory(text: string): RestoreMemory {
+  const damaged = () => new Error('what is kept of a restore is damaged');
+  const value = JSON.parse(text) as Partial<RestoreMemory> | null;
+  if (typeof value !== 'object' || value === null || !Array.isArray(value.restores)) throw damaged();
+  for (const restore of value.restores) {
+    if (!Number.isSafeInteger(restore.seq) || !isText(restore.link) || !Number.isSafeInteger(restore.generation)) {
+      throw damaged();
+    }
+    const lists = [restore.returned ?? [], restore.cleared ?? [], restore.unchecked ?? []];
+    if (!lists.every((ids) => Array.isArray(ids) && ids.every(isText))) {
+      throw damaged();
+    }
+  }
+  return {
+    restores: value.restores,
+    ...(value.uncompared ? { uncompared: parseAnchor(JSON.stringify(value.uncompared)) } : {}),
+    ...(value.roster ? { roster: value.roster } : {}),
+  };
 }
 
 /** Whether `kept` is at least as far along as `next`, so `next` must not replace it. */
@@ -226,7 +310,9 @@ export function memoryStores(): {
   pins: PinStore;
   floors: FloorStore;
   bundles: BundlePinStore;
+  restores: RestoreStore;
 } {
+  const restores = new Map<string, string>();
   const floors = new Map<string, SignedFloor>();
   const bundles = new Map<string, string>();
   const anchors = new Map<string, ChainAnchor>();
@@ -246,6 +332,18 @@ export function memoryStores(): {
       },
       async markSeen(account, space) {
         seen.add(seenKey(account, space));
+      },
+      async drop(account, space) {
+        anchors.delete(anchorKey(account, space));
+      },
+    },
+    restores: {
+      async load(account, space) {
+        const text = restores.get(restoreKey(account, space));
+        return text === undefined ? { restores: [] } : parseRestoreMemory(text);
+      },
+      async save(account, space, memory) {
+        restores.set(restoreKey(account, space), JSON.stringify(memory));
       },
     },
     pins: {
@@ -330,7 +428,7 @@ function open(factory: IDBFactory): Promise<IDBDatabase> {
 export function indexedDbStores(
   seal: LocalSeal,
   factory: IDBFactory = indexedDB,
-): { anchors: AnchorStore; pins: PinStore; floors: FloorStore; bundles: BundlePinStore } {
+): { anchors: AnchorStore; pins: PinStore; floors: FloorStore; bundles: BundlePinStore; restores: RestoreStore } {
   async function withStore<T>(
     name: string,
     mode: IDBTransactionMode,
@@ -381,17 +479,25 @@ export function indexedDbStores(
       try {
         await seal.openLocal(key, held);
         return 'ok';
-      } catch {
+      } catch (error) {
+        // Only a value that doesn't open says the keys changed. A locked or crashed worker says
+        // nothing, and a lock during a sync must not drop what this browser keeps.
+        if (!(error instanceof CryptoError && error.code === 'invalid')) throw error;
+        // Nor do the keys of an account signed in since this was asked for.
+        await assertKeysOf(account);
         await forget(account);
         await put(ANCHORS, key, '1');
         return 'stale';
       }
     }
-    await put(ANCHORS, key, '1');
+    // Where nothing can be written what is kept is still read: the canary is made another time.
+    await put(ANCHORS, key, '1').catch(() => undefined);
     return 'ok';
   }
   /** The text kept under a key, opened; undefined when nothing is kept, or the keys changed. */
-  async function read(store: string, key: string): Promise<string | undefined> {
+  const read = (store: string, key: string): Promise<string | undefined> =>
+    withKeys(accountOf(key), () => readNow(store, key));
+  async function readNow(store: string, key: string): Promise<string | undefined> {
     const value: unknown = await withStore(store, 'readonly', (s) => s.get(key));
     if (value === undefined) return undefined;
     if (typeof value !== 'string') throw new Error('a kept value is damaged');
@@ -407,10 +513,12 @@ export function indexedDbStores(
     if (account !== undefined && (await checkCanary(account)) === 'stale') return undefined;
     return text;
   }
-  async function write(store: string, key: string, text: string): Promise<void> {
+  function write(store: string, key: string, text: string): Promise<void> {
     const account = accountOf(key);
-    if (account !== undefined) await checkCanary(account);
-    await put(store, key, text);
+    return withKeys(account, async () => {
+      if (account !== undefined) await checkCanary(account);
+      await put(store, key, text);
+    });
   }
   const anchors: AnchorStore = {
     async load(account, space) {
@@ -432,6 +540,16 @@ export function indexedDbStores(
     async markSeen(account, space) {
       await write(ANCHORS, seenKey(account, space), '1');
     },
+    async drop(account, space) {
+      await withKeys(account, () => withStore(ANCHORS, 'readwrite', (s) => s.delete(anchorKey(account, space))));
+    },
+  };
+  const restores: RestoreStore = {
+    async load(account, space) {
+      const text = await read(ANCHORS, restoreKey(account, space));
+      return text === undefined ? { restores: [] } : parseRestoreMemory(text);
+    },
+    save: (account, space, memory) => write(ANCHORS, restoreKey(account, space), JSON.stringify(memory)),
   };
   const pins: PinStore = {
     load: (account, member) => read(PINS, pinKey(account, member)),
@@ -451,7 +569,7 @@ export function indexedDbStores(
       if ((await read(ANCHORS, key)) === undefined) await write(ANCHORS, key, fingerprint);
     },
   };
-  return { anchors, pins, floors, bundles };
+  return { anchors, pins, floors, bundles, restores };
 }
 
 /**
@@ -504,6 +622,7 @@ export function defaultStores(seal: LocalSeal): {
   pins: PinStore;
   floors: FloorStore;
   bundles: BundlePinStore;
+  restores: RestoreStore;
 } {
   try {
     if (typeof indexedDB !== 'undefined') return indexedDbStores(seal);

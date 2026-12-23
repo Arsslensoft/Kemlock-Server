@@ -52,6 +52,7 @@ pub(crate) mod unlock;
 
 #[derive(Default)]
 struct StoreInner {
+    restore_mark: Option<ServerId>,
     sso_sessions: Vec<kemlock_app::sso::SsoSession>,
     users: HashMap<UserId, User>,
     devices: HashMap<DeviceId, Device>,
@@ -60,6 +61,10 @@ struct StoreInner {
     revoked: HashSet<Uuid>,
     /// The account the first-admin marker names.
     first_admin: Option<UserId>,
+    /// The first admin's insert never answers, as one a timeout cuts off.
+    first_admin_hangs: bool,
+    /// Storing a recovery code fails, as a database error would.
+    recovery_code_fails: bool,
     two_factor: Vec<TwoFactor>,
     /// The newest TOTP step accepted per user.
     totp_steps: HashMap<UserId, u64>,
@@ -79,6 +84,8 @@ struct StoreInner {
     memberships: HashMap<UserId, Vec<SpaceMembership>>,
     sso_settings: Option<SsoSettings>,
     domains: HashMap<String, VerifiedDomain>,
+    /// By claim token: when a re-check first missed the record.
+    proofs_missing: HashMap<String, time::OffsetDateTime>,
     /// The sealed recovery code of each account.
     recovery: HashMap<UserId, Vec<u8>>,
     /// The accounts that may not sign in.
@@ -132,7 +139,20 @@ impl FakeStore {
         self.lock().users.get(&id).cloned()
     }
 
+    /// Drops the account, as an erasure does.
+    pub(crate) fn remove_user(&self, id: UserId) {
+        self.lock().users.remove(&id);
+    }
+
     /// Disables or enables the account: `account_disabled` answers for it.
+    pub(crate) fn set_recovery_code_fails(&self, fails: bool) {
+        self.lock().recovery_code_fails = fails;
+    }
+
+    pub(crate) fn set_first_admin_hangs(&self, hangs: bool) {
+        self.lock().first_admin_hangs = hangs;
+    }
+
     pub(crate) fn set_account_disabled(&self, id: UserId, disabled: bool) {
         let mut g = self.lock();
         if disabled {
@@ -319,6 +339,11 @@ impl FakeStore {
 
     pub(crate) fn server(&self) -> ServerId {
         self.server
+    }
+
+    /// The store is now one that was restored from a backup, under `mark`.
+    pub(crate) fn mark_restore(&self, mark: ServerId) {
+        self.lock().restore_mark = Some(mark);
     }
 
     /// Says which spaces `user` belongs to, for the Require SSO check.
@@ -549,6 +574,9 @@ impl kemlock_app::FirstAdminRepo for FakeStore {
         user: &User,
         resilience: kemlock_domain::UserResilience,
     ) -> Result<(), StoreError> {
+        if self.lock().first_admin_hangs {
+            std::future::pending::<()>().await;
+        }
         let mut g = self.lock();
         if g.first_admin.is_some_and(|id| g.users.contains_key(&id)) {
             return Err(StoreError::Duplicate);
@@ -599,6 +627,18 @@ impl DeviceRepo for FakeStore {
         Ok(())
     }
 
+    async fn sso_session_of(
+        &self,
+        id: DeviceId,
+    ) -> Result<Option<kemlock_app::sso::SsoSession>, StoreError> {
+        Ok(self
+            .lock()
+            .sso_sessions
+            .iter()
+            .find(|s| s.device == id)
+            .cloned())
+    }
+
     async fn forget_sso_session(&self, id: DeviceId) -> Result<(), StoreError> {
         self.lock().sso_sessions.retain(|s| s.device != id);
         Ok(())
@@ -611,6 +651,9 @@ impl TokenRepo for FakeStore {
         if g.revoked.contains(&token.family) {
             return Err(StoreError::NotFound);
         }
+        if g.tokens.contains_key(&token.hash) {
+            return Err(StoreError::Duplicate);
+        }
         g.tokens.insert(token.hash, token.clone());
         Ok(())
     }
@@ -619,6 +662,7 @@ impl TokenRepo for FakeStore {
         &self,
         hash: [u8; 32],
         now: OffsetDateTime,
+        salt: [u8; 32],
     ) -> Result<Option<RefreshToken>, StoreError> {
         let mut g = self.lock();
         let revoked = g.revoked.clone();
@@ -626,15 +670,49 @@ impl TokenRepo for FakeStore {
             let before = t.clone();
             if t.used_at.is_none() {
                 t.used_at = Some(now);
+                t.successor_salt = Some(salt);
             }
             if revoked.contains(&before.family) {
                 return RefreshToken {
                     used_at: before.used_at.or(Some(now)),
+                    successor_salt: None,
                     ..before
                 };
             }
             before
         }))
+    }
+
+    async fn find(&self, hash: [u8; 32]) -> Result<Option<RefreshToken>, StoreError> {
+        Ok(self.lock().tokens.get(&hash).cloned())
+    }
+
+    async fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        let used = g
+            .tokens
+            .get(&retired.hash)
+            .is_some_and(|t| t.used_at.is_some());
+        let held = g.tokens.get(&hash).and_then(|t| t.successor_salt);
+        if used || held != Some(was) {
+            return Ok(false);
+        }
+        g.tokens
+            .entry(retired.hash)
+            .and_modify(|t| t.used_at = Some(now))
+            .or_insert_with(|| retired.clone());
+        if let Some(token) = g.tokens.get_mut(&hash) {
+            token.successor_salt = Some(salt);
+            token.used_at = Some(now);
+        }
+        Ok(true)
     }
 
     async fn revoke_family(&self, family: Uuid) -> Result<(), StoreError> {
@@ -662,6 +740,8 @@ impl TokenRepo for FakeStore {
 
 impl TwoFactorRepo for FakeStore {
     async fn list(&self, user: UserId) -> Result<Vec<TwoFactor>, StoreError> {
+        // A real read waits for the database: two requests overlap here.
+        tokio::task::yield_now().await;
         Ok(self.two_factor_of(user))
     }
 
@@ -760,7 +840,28 @@ impl RecoveryCodeRepo for FakeStore {
         _at: OffsetDateTime,
     ) -> Result<bool, StoreError> {
         let mut g = self.lock();
+        if g.recovery_code_fails {
+            return Err(StoreError::Backend("the database is away".to_owned()));
+        }
         if g.recovery.contains_key(&user) {
+            return Ok(false);
+        }
+        g.recovery.insert(user, sealed.to_vec());
+        Ok(true)
+    }
+
+    async fn replace_recovery_code(
+        &self,
+        user: UserId,
+        was: Option<&[u8]>,
+        sealed: &[u8],
+        _at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        if g.recovery_code_fails {
+            return Err(StoreError::Backend("the database is away".to_owned()));
+        }
+        if g.recovery.get(&user).map(Vec::as_slice) != was {
             return Ok(false);
         }
         g.recovery.insert(user, sealed.to_vec());
@@ -771,9 +872,23 @@ impl RecoveryCodeRepo for FakeStore {
         let mut g = self.lock();
         Ok(g.recovery.remove(&user).is_some())
     }
+
+    async fn spend_recovery_code(&self, user: UserId, sealed: &[u8]) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        if g.recovery.get(&user).map(Vec::as_slice) != Some(sealed) {
+            return Ok(false);
+        }
+        g.recovery.remove(&user);
+        g.two_factor.retain(|t| t.user != user);
+        Ok(true)
+    }
 }
 
 impl ItemStore for FakeStore {
+    async fn restore_mark(&self) -> Result<Option<ServerId>, StoreError> {
+        Ok(self.lock().restore_mark)
+    }
+
     async fn get(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
         Ok(self.item(id))
     }
@@ -1597,7 +1712,7 @@ impl SpaceRepo for NoSpaceStore {
         Err(StoreError::NotFound)
     }
 
-    async fn put_item(&self, _: ItemDraft, _: CollectionId) -> Result<Item, StoreError> {
+    async fn put_item(&self, _: UserId, _: ItemDraft, _: CollectionId) -> Result<Item, StoreError> {
         Err(StoreError::NotFound)
     }
 
@@ -1611,6 +1726,7 @@ impl SpaceRepo for NoSpaceStore {
 
     async fn put_items(
         &self,
+        _: UserId,
         _: Vec<(ItemDraft, Option<CollectionId>)>,
     ) -> Result<Vec<Item>, StoreError> {
         Err(StoreError::NotFound)
@@ -1692,6 +1808,7 @@ pub(crate) fn register_input(
         wrapped_root_key: vec![0x33; WRAPPED_ROOT_KEY_LEN],
         setup_grant,
         secret_key_version: 0,
+        opaque_epoch: None,
     }
 }
 
@@ -1899,6 +2016,37 @@ impl VerifiedDomainRepo for FakeStore {
         self.lock()
             .domains
             .insert(claim.domain.clone(), claim.clone());
+        Ok(())
+    }
+
+    async fn update_domain_claim(&self, claim: &VerifiedDomain) -> Result<bool, StoreError> {
+        let mut inner = self.lock();
+        match inner.domains.get_mut(&claim.domain) {
+            Some(stored) if stored.token == claim.token => {
+                stored.verified_at = claim.verified_at;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    async fn domain_proof_missing_since(
+        &self,
+        token: &str,
+    ) -> Result<Option<time::OffsetDateTime>, StoreError> {
+        Ok(self.lock().proofs_missing.get(token).copied())
+    }
+
+    async fn set_domain_proof_missing_since(
+        &self,
+        token: &str,
+        since: Option<time::OffsetDateTime>,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        match since {
+            Some(since) => inner.proofs_missing.insert(token.to_owned(), since),
+            None => inner.proofs_missing.remove(token),
+        };
         Ok(())
     }
 

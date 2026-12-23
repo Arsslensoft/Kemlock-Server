@@ -200,3 +200,8 @@ ca310f2979e6760c4b2d2f60243edd433e763b91:crates/kemlock-server/src/reports.rs:ge
 67b31d1991f1ffc451aae4e9d9c0b1605a1cc6fa:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:10
 67b31d1991f1ffc451aae4e9d9c0b1605a1cc6fa:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:21
 67b31d1991f1ffc451aae4e9d9c0b1605a1cc6fa:web/src/features/reports/fixtures/phase3/space-report-meta.json:generic-api-key:32
+
+# A made-up one-time code secret and key texts in the tests of the item page, the Bitwarden export and the SSH key reader.
+26a13d6070819b291cb37bec4201d462c1792e12:web/src/features/vault/Item.test.tsx:generic-api-key:326
+cf1e293659e43ab5bc02a54cda17ab52c80beb4c:crates/kemlock-import/src/bitwarden_export.rs:private-key:1042
+d1f79bc9389ad90c8e02178ad38a2d9e78220560:web/src/import/sshKey.test.ts:private-key:39

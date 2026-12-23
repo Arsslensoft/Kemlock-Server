@@ -63,7 +63,7 @@ where
         let challenge =
             Challenge::decode(&plain).ok_or(AppError::Invalid("the challenge is invalid"))?;
         if self.sessions.env.now().unix_timestamp() >= challenge.expires_at {
-            return Err(AppError::Invalid("the challenge has expired"));
+            return Err(AppError::ChallengeExpired);
         }
         Ok(challenge)
     }
@@ -84,7 +84,9 @@ where
     }
 
     /// Sends a code to the address the account set up. An account without the method gets
-    /// `Unauthorized`, like any wrong answer to a second step.
+    /// `Unauthorized`, like any wrong answer to a second step. A challenge with less time left
+    /// than a code lives is `ChallengeExpired`: the person signs in again, rather than get a
+    /// code that dies early.
     pub async fn send_email_code(&self, challenge: &[u8], jkt: &str) -> Result<(), AppError> {
         let challenge = self.bound(challenge, jkt)?;
         let user = self
@@ -92,6 +94,19 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
+        let left = challenge.expires_at - self.sessions.env.now().unix_timestamp();
+        if left < i64::from(self.two_step.settings.email_expiration_secs)
+            && self
+                .two_step
+                .two_factor
+                .list(user.id)
+                .await?
+                .iter()
+                .any(|t| t.method == TwoFactorMethod::Email && t.enabled)
+        {
+            return Err(AppError::ChallengeExpired);
+        }
         self.two_step
             .email_send_login_code(&user)
             .await
@@ -101,8 +116,8 @@ where
             })
     }
 
-    /// Checks the answer and signs the device in. A wrong, repeated or stale answer is
-    /// `Unauthorized`.
+    /// Checks the answer and signs the device in. A wrong, used or expired code is
+    /// `CodeWrong`; another device key, or a method the account hasn't, is `Unauthorized`.
     pub async fn verify(&self, input: TwoStepInput) -> Result<TokenPair, AppError> {
         if input.method != TwoFactorMethod::Email {
             return Err(AppError::Invalid(
@@ -115,6 +130,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         // The password was proved with the challenge, so saying why is safe; an account disabled
         // since then gets no code looked at.
         if self.users.account_disabled(user.id).await? {
@@ -132,7 +148,8 @@ where
             .ok_or(AppError::Unauthorized)?;
         self.two_step
             .verify_login(&user, factor.method, &input.code)
-            .await?;
+            .await
+            .map_err(AppError::of_step_code)?;
         let device = self
             .sessions
             .register_device(
@@ -191,7 +208,7 @@ where
         let challenge =
             Challenge::decode(&plain).ok_or(AppError::Invalid("the challenge is invalid"))?;
         if self.sessions.env.now().unix_timestamp() >= challenge.expires_at {
-            return Err(AppError::Invalid("the challenge has expired"));
+            return Err(AppError::ChallengeExpired);
         }
         Ok(challenge)
     }
@@ -212,7 +229,7 @@ where
     }
 
     /// Checks the code, removes every method and signs the device in. A wrong or spent code is
-    /// `Unauthorized`.
+    /// `CodeWrong`; another device key is `Unauthorized`.
     pub async fn recover(
         &self,
         challenge: &[u8],
@@ -225,13 +242,17 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         // The password was proved with the challenge, so saying why is safe; an account disabled
         // since then gets no code looked at.
         if self.users.account_disabled(user.id).await? {
             return Err(AppError::AccountDisabled);
         }
         ensure_not_pending(&self.users, user.id).await?;
-        self.recovery.recover(user.id, code).await?;
+        self.recovery
+            .recover(user.id, code)
+            .await
+            .map_err(AppError::of_step_code)?;
         let device = self
             .sessions
             .register_device(

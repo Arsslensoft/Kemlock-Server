@@ -766,7 +766,7 @@ fn push_draft(b: &mut Builder<'_>, d: Draft) {
 /// Reads a Keeper JSON export.
 pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     ctx.limits.check_input(bytes)?;
-    let source = decode_text(bytes);
+    let source = decode_text(bytes)?;
     let root: Value = serde_json::from_str(&source).map_err(|_| ImportError::Unsupported)?;
     let records = root
         .get("records")

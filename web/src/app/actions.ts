@@ -2,7 +2,7 @@ import { type Tokens, createApi } from '@/api/client';
 import { createDevicesApi } from '@/api/devices';
 import { ApiError } from '@/api/errors';
 import { clearCopiedSecret } from '@/lib/clipboard';
-import { forgetLoaded } from './forget';
+import { forgetLoaded, beforeLeaving } from './forget';
 import { vaultCrypto } from '@/crypto-port';
 import { forgetGrant } from '@/features/admin/reauth';
 import { queryClient, session } from './services';
@@ -18,14 +18,20 @@ function forgetCachedData(): void {
   queryClient.removeQueries({
     predicate: (query) => !KEPT_QUERIES.has(String(query.queryKey[0])),
   });
+  // A finished save or restore keeps what it was given and what it answered.
+  queryClient.getMutationCache().clear();
 }
 
 /** Forgets the keys but keeps the tokens: the master password opens the vault again. */
 export async function lockVault(): Promise<void> {
-  // First, so that nothing syncs the vault while the keys go.
+  // A write made a moment ago is listed while the keys are still here.
+  const last = beforeLeaving();
+  // First, so that nothing syncs the vault while the keys go, and nothing of it stays on screen
+  // while that write is waited for.
   session.locked();
   // A password or code copied from the vault does not stay on the clipboard of a locked one.
   void clearCopiedSecret();
+  if (last) await last;
   // Before the worker answers, so a lock that fails still leaves nothing decrypted in the page.
   forgetLoaded();
   forgetCachedData();
@@ -175,6 +181,12 @@ async function endOnServer(held: Tokens): Promise<void> {
 export async function signOut(options: { server?: boolean } = {}): Promise<void> {
   void clearCopiedSecret();
   const shouldEndOnServer = options.server !== false && session.getState().status !== 'signed-out';
+  const last = shouldEndOnServer ? beforeLeaving() : undefined;
+  if (last) {
+    // The vault is off the screen while what still has to be listed is waited for.
+    session.locked();
+    await last;
+  }
   const held = shouldEndOnServer ? session.tokenStore.get() : undefined;
   // Clear local UI/session state first so a failing worker lock cannot leave the session open.
   forgetLoaded();

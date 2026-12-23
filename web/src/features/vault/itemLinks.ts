@@ -1,9 +1,9 @@
 // What the item page adds to the links of links.ts: the websites a code borrows from the login it
 // is linked to, and what a move does to the links that name the item it moves. The links
-// themselves, the older `linkedLoginId` one included, are read and written by links.ts alone.
+// themselves, the one-way `linkedLoginId` and `accountId` included, are read by links.ts.
 //
 // No React in here.
-import { linkedItems, legacyLink, readLinks, writeLinks } from './links';
+import { accountLink, linkedItems, legacyLink, readLinks, writeLinks } from './links';
 import { type ItemData, type VaultItem, itemName } from './vault';
 import { readWebsites } from './websites';
 
@@ -39,5 +39,6 @@ export function renamedLinkFields(other: VaultItem, oldId: string, newId: string
   const ids = readLinks(other.data);
   if (ids.includes(old)) fields['links'] = writeLinks(other.data, [...ids.filter((held) => held !== old), newId]);
   if (legacyLink(other.data) === old) fields['linkedLoginId'] = newId;
+  if (accountLink(other.data) === old) fields['accountId'] = newId;
   return Object.keys(fields).length > 0 ? fields : undefined;
 }

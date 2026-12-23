@@ -259,7 +259,7 @@ async fn challenge_for(world: &World) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn a_wrong_second_step_code_is_unauthorized() {
+async fn a_wrong_second_step_code_is_code_wrong() {
     let (world, user) = two_step_world().await;
     let challenge = challenge_for(&world).await;
     let right = totp_code(&world, user);
@@ -277,7 +277,7 @@ async fn a_wrong_second_step_code_is_unauthorized() {
             jkt: "jkt-1".to_owned(),
         })
         .await;
-    assert_eq!(result.map(|_| ()), Err(AppError::Unauthorized));
+    assert_eq!(result.map(|_| ()), Err(AppError::CodeWrong));
     assert!(world.store.devices_of(user).is_empty());
 }
 
@@ -324,7 +324,7 @@ async fn a_challenge_expires_and_a_method_the_account_lacks_is_refused() {
             jkt: "jkt-1".to_owned(),
         })
         .await;
-    assert!(matches!(late, Err(AppError::Invalid(_))));
+    assert_eq!(late.map(|_| ()), Err(AppError::ChallengeExpired));
 }
 
 #[tokio::test]
@@ -405,8 +405,8 @@ async fn signing_in_again_with_the_same_key_keeps_the_device_and_its_tokens() {
 }
 
 #[tokio::test]
-async fn a_device_id_of_another_account_is_refused() {
-    let (world, _user) = signed_in_world().await;
+async fn a_device_id_of_another_account_gets_a_new_one() {
+    let (world, user) = signed_in_world().await;
     make_user(&world, "other@example.org").await;
     let SignedIn::Tokens(theirs) = sign_in_with(
         &world,
@@ -419,15 +419,21 @@ async fn a_device_id_of_another_account_is_refused() {
     .expect("their sign-in") else {
         panic!("tokens expected");
     };
-    let result = sign_in_with(
+    let SignedIn::Tokens(ours) = sign_in_with(
         &world,
         EMAIL,
         &PASSWORD,
         known_device(theirs.device),
         "jkt-1",
     )
-    .await;
-    assert_eq!(result.map(|_| ()), Err(AppError::Duplicate));
+    .await
+    .expect("a sign-in from a browser the other account used") else {
+        panic!("tokens expected");
+    };
+    assert_ne!(ours.device, theirs.device);
+    let devices = world.store.devices_of(user);
+    assert!(devices.iter().any(|d| d.id == ours.device));
+    assert!(devices.iter().all(|d| d.id != theirs.device));
 }
 
 #[tokio::test]
@@ -526,7 +532,7 @@ async fn a_totp_code_signs_in_once_and_is_a_replay_after_that() {
     // The same code, a minute-long window it is still valid in, from a second sign-in: refused,
     // so a code seen over a shoulder or in a proxy log is worthless once it was used.
     let replay = second_step_with(&world, challenge_for(&world).await, code).await;
-    assert_eq!(replay.map(|_| ()), Err(AppError::Unauthorized));
+    assert_eq!(replay.map(|_| ()), Err(AppError::CodeWrong));
     assert_eq!(
         world.store.devices_of(user).len(),
         1,
@@ -537,7 +543,7 @@ async fn a_totp_code_signs_in_once_and_is_a_replay_after_that() {
     let now = unix(world.env.now());
     let older = code_at(&world, user, now - 30);
     let behind = second_step_with(&world, challenge_for(&world).await, older).await;
-    assert_eq!(behind.map(|_| ()), Err(AppError::Unauthorized));
+    assert_eq!(behind.map(|_| ()), Err(AppError::CodeWrong));
 
     // The next step's code is new and works, now and when its time has come.
     let newer = code_at(&world, user, now + 30);
@@ -563,7 +569,7 @@ async fn a_challenge_names_its_account_only_while_it_is_fresh_and_genuine() {
     world.env.clock.advance(Duration::minutes(6));
     assert!(matches!(
         world.sign_in().challenge_user(&challenge),
-        Err(AppError::Invalid(_))
+        Err(AppError::ChallengeExpired)
     ));
 }
 
@@ -908,4 +914,84 @@ async fn every_second_step_finish_checks_the_policy_and_a_pending_erasure() {
         world.sign_in().check_second_step_allowed(&[1, 2, 3]).await,
         Err(AppError::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn a_login_started_before_the_account_changed_does_not_finish() {
+    // A new password: the record the login was started against is no longer the account's.
+    let (world, user) = signed_in_world().await;
+    let (login_state, finalization) = login_messages(&world, EMAIL, &PASSWORD, "jkt-1")
+        .await
+        .expect("messages");
+    let mut account = world.store.user(user).expect("the account");
+    account.opaque_record = Some(vec![9; 192]);
+    world.store.put_user(account);
+    let finish = |login_state: Vec<u8>, finalization: Vec<u8>| OpaqueFinishInput {
+        email: EMAIL.to_owned(),
+        login_state,
+        finalization,
+        device: device("Pixel"),
+        jkt: "jkt-1".to_owned(),
+    };
+    assert_eq!(
+        world
+            .sign_in()
+            .finish(finish(login_state, finalization))
+            .await,
+        Err(AppError::Unauthorized)
+    );
+
+    // A new security stamp: every session ended, the one being made with it.
+    let (world, user) = signed_in_world().await;
+    let (login_state, finalization) = login_messages(&world, EMAIL, &PASSWORD, "jkt-1")
+        .await
+        .expect("messages");
+    let mut account = world.store.user(user).expect("the account");
+    account.security_stamp = uuid::Uuid::from_u128(1);
+    world.store.put_user(account);
+    assert_eq!(
+        world
+            .sign_in()
+            .finish(finish(login_state, finalization))
+            .await,
+        Err(AppError::Unauthorized)
+    );
+    assert!(world.store.refresh_tokens().is_empty());
+}
+
+#[tokio::test]
+async fn a_second_step_started_before_the_stamp_changed_is_refused() {
+    let (world, user) = two_step_world().await;
+    let SignedIn::SecondStep(step) =
+        sign_in_with(&world, EMAIL, &PASSWORD, device("Pixel"), "jkt-1")
+            .await
+            .expect("the password is right")
+    else {
+        panic!("a second step is expected");
+    };
+    let mut account = world.store.user(user).expect("the account");
+    account.security_stamp = uuid::Uuid::from_u128(1);
+    world.store.put_user(account);
+    assert_eq!(
+        world
+            .sign_in()
+            .check_second_step_allowed(&step.challenge)
+            .await,
+        Err(AppError::ChallengeExpired)
+    );
+    world.env.clock.advance(Duration::seconds(31));
+    let code = totp_code(&world, user);
+    assert_eq!(
+        world
+            .sign_in()
+            .second_step(SecondStepInput {
+                challenge: step.challenge,
+                method: TwoFactorMethod::Totp,
+                code,
+                jkt: "jkt-1".to_owned(),
+            })
+            .await,
+        Err(AppError::ChallengeExpired)
+    );
+    assert!(world.store.refresh_tokens().is_empty());
 }

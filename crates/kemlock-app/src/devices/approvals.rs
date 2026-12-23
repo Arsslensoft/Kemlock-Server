@@ -8,7 +8,7 @@
 use super::ports::{ApprovalRepo, DeviceNotices, NewDeviceNotice};
 use crate::authenticate::Actor;
 use crate::error::AppError;
-use crate::platform::{Hasher, Platform, random_uuid};
+use crate::platform::{Hasher, Platform};
 use crate::ports::{Event, EventLog, UserRepo};
 use crate::session::DeviceInfo;
 use kemlock_domain::unlock::{
@@ -20,10 +20,36 @@ use kemlock_domain::{Device, DeviceKind, Email, UserId};
 use std::net::IpAddr;
 use subtle::ConstantTimeEq;
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 /// The five-word phrase of a request's one-time public key. Every client computes the same one.
 pub fn phrase_for<H: Hasher>(hasher: &H, public_key: &[u8]) -> String {
     phrase_from_digest(&hasher.sha256(&phrase_input(public_key)))
+}
+
+/// The id of a request made at `at`: a version-7 UUID, the time in its first six bytes. Every
+/// answer's id is made this way, stored or not, so that an id that was never stored expires at the
+/// same moment a stored one does and polling can't tell them apart.
+fn request_id<E: Platform>(env: &E, at: OffsetDateTime) -> ApprovalId {
+    let millis = u64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap_or(0);
+    let mut bytes = env.bytes::<16>();
+    bytes[..6].copy_from_slice(&millis.to_be_bytes()[2..]);
+    bytes[6] = 0x70 | (bytes[6] & 0x0f);
+    bytes[8] = 0x80 | (bytes[8] & 0x3f);
+    ApprovalId(Uuid::from_bytes(bytes))
+}
+
+/// Whether the request `id` names has run out, from the time the id itself carries. An id without
+/// one (made before ids carried it) has not.
+fn id_is_expired(id: ApprovalId, now: OffsetDateTime) -> bool {
+    let bytes = id.0.as_bytes();
+    if bytes[6] >> 4 != 7 {
+        return false;
+    }
+    let mut millis = [0u8; 8];
+    millis[2..].copy_from_slice(&bytes[..6]);
+    let made = i128::from(u64::from_be_bytes(millis)) * 1_000_000;
+    now.unix_timestamp_nanos() >= made + REQUEST_TTL.whole_nanoseconds()
 }
 
 pub(crate) fn same(a: &str, b: &str) -> bool {
@@ -39,7 +65,8 @@ fn answer_error(e: ApprovalError) -> AppError {
     }
 }
 
-/// How many of an account's requests in an hour the owner is mailed about.
+/// How many of an account's requests in an hour the owner is mailed about, and a locked phone
+/// rings for. One from an address approved within the hour is always told.
 pub const NOTICES_PER_HOUR: usize = 3;
 
 /// What a new device says when it asks.
@@ -67,6 +94,16 @@ pub struct Requested {
     pub held_back: bool,
 }
 
+/// A request that has been checked and has its answer, not yet looked up or stored.
+#[derive(Clone, Debug)]
+pub struct PreparedRequest {
+    /// What the new device is told, whatever the email turns out to be.
+    pub answer: Requested,
+    email: Email,
+    input: ApprovalRequestInput,
+    asked_at: OffsetDateTime,
+}
+
 /// A new device asks for approval.
 #[derive(Debug)]
 pub struct RequestApproval<U, A, N, E> {
@@ -80,13 +117,25 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
     /// Stores the request and tells the account's owner. The answer for an email with no account
     /// looks the same as for one with an account, so this can't be used to find accounts; the
     /// request just never appears anywhere. An address takes 3 requests an hour for an account and
-    /// all addresses together 30, and the owner is mailed about the first 3 of them: past a limit
+    /// all addresses together 30, and the owner is told (by mail, and by a ring on a locked phone)
+    /// about the first 3 of them and any from an address approved within the hour: past a limit
     /// the answer is still the same one, so no limit shows anything about the account. A request
     /// from an address that has asked before and been answered is not held back by the
     /// all-addresses limit, and the first one that is held back mails the owner once to say
     /// approvals are being throttled. (A route may answer a source that asks too often with a
     /// 429, but it must do so for any email alike.)
+    ///
+    /// [`prepare`](Self::prepare) followed by [`complete`](Self::complete). A route answers
+    /// between the two, so that the time an answer takes says nothing about the account either.
     pub async fn execute(&self, input: ApprovalRequestInput) -> Result<Requested, AppError> {
+        let prepared = self.prepare(input)?;
+        let mut answer = prepared.answer.clone();
+        answer.held_back = self.complete(prepared).await?;
+        Ok(answer)
+    }
+
+    /// Checks the request and settles the answer. Nothing is read or written.
+    pub fn prepare(&self, input: ApprovalRequestInput) -> Result<PreparedRequest, AppError> {
         if input.public_key.len() != KX1_PUBLIC_KEY_LEN {
             return Err(AppError::Invalid(
                 "the public key must be a 1600-byte kx1 key",
@@ -98,16 +147,31 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         let email =
             Email::parse(&input.email).map_err(|_| AppError::Invalid("not an email address"))?;
         let now = self.env.now();
-        let phrase = phrase_for(&self.env, &input.public_key);
-        let expires_at = now + REQUEST_TTL;
+        let answer = Requested {
+            id: request_id(&self.env, now),
+            phrase: phrase_for(&self.env, &input.public_key),
+            expires_at: now + REQUEST_TTL,
+            held_back: false,
+        };
+        Ok(PreparedRequest {
+            answer,
+            email,
+            input,
+            asked_at: now,
+        })
+    }
 
+    /// Stores the request, if the email has an account and the limits allow, and mails its owner.
+    /// Says whether it was held back among the account's many requests.
+    pub async fn complete(&self, prepared: PreparedRequest) -> Result<bool, AppError> {
+        let PreparedRequest {
+            answer,
+            email,
+            input,
+            asked_at: now,
+        } = prepared;
         let Some(user) = self.users.by_email(&email).await? else {
-            return Ok(Requested {
-                id: ApprovalId(random_uuid(&self.env)),
-                phrase,
-                expires_at,
-                held_back: false,
-            });
+            return Ok(false);
         };
 
         let recent = self
@@ -117,15 +181,10 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         let source = truncate_ip(input.ip);
         // One address takes only a few an hour for one account, so a few addresses can't use up
         // the account's whole hour. A refusal would tell anyone who asks which emails have
-        // accounts: answer as for an email with no account.
+        // accounts: the request is dropped, as for an email with no account.
         let from_source = recent.iter().filter(|r| r.ip == source).count();
         if from_source >= SOURCE_HOURLY_REQUEST_LIMIT {
-            return Ok(Requested {
-                id: ApprovalId(random_uuid(&self.env)),
-                phrase,
-                expires_at,
-                held_back: false,
-            });
+            return Ok(false);
         }
         // All addresses together take only so many "normal" ones too. An address one of whose
         // requests was answered in the last hour is the owner's own: its request is not held back.
@@ -136,7 +195,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
 
         let device_name = Device::clean_name(&input.device.name);
         let request = AuthRequest {
-            id: ApprovalId(random_uuid(&self.env)),
+            id: answer.id,
             user: user.id,
             device: input.device.resolve(&self.env),
             device_name: device_name.clone(),
@@ -151,8 +210,10 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             sealed_key: None,
             answered_at: None,
             approver_auth_time: None,
+            approver_device: None,
+            approver_stamp: None,
             created_at: now,
-            expires_at,
+            expires_at: answer.expires_at,
         };
         // The count and the insert are one step, so racing requests can't pass the limit
         // together. The owner's own address is not held to the hard limit.
@@ -169,12 +230,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             // Past the hard limit nothing was stored, so there is nothing to list: answered like
             // a dropped request, not as held back, so the client doesn't say it is shown on the
             // account's open devices. Nobody is mailed either.
-            return Ok(Requested {
-                id: ApprovalId(random_uuid(&self.env)),
-                phrase,
-                expires_at,
-                held_back: false,
-            });
+            return Ok(false);
         }
         if held_back {
             // The first one held back in an hour tells the owner approvals are being
@@ -193,16 +249,17 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
                     })
                     .await;
             }
-            return Ok(Requested {
-                id: request.id,
-                phrase,
-                expires_at,
-                held_back: true,
-            });
+            return Ok(true);
         }
-        // Only the first few requests of an hour are mailed: the rest are still shown on the
-        // account's open devices, but cost its owner no more mail.
-        if recent.len() < NOTICES_PER_HOUR {
+        // The person is waiting at the new device: the account's others show the request now, not
+        // at their next sync. One held back is found then. Only the first few requests of an hour
+        // are mailed and ring a locked phone, or anyone who knows the email could keep it ringing:
+        // the rest are still shown on the account's open devices. The owner's own address always
+        // rings: what strangers asked for doesn't silence it.
+        if recent.len() >= NOTICES_PER_HOUR && !known {
+            self.notices.nudge_quietly(user.id);
+        } else {
+            self.notices.nudge_approval(user.id, answer.expires_at);
             self.notices
                 .new_device(NewDeviceNotice {
                     to: user.email,
@@ -213,12 +270,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
                 })
                 .await;
         }
-        Ok(Requested {
-            id: request.id,
-            phrase,
-            expires_at,
-            held_back: false,
-        })
+        Ok(false)
     }
 }
 
@@ -282,13 +334,14 @@ pub enum Answer {
 
 /// An open device answers a request.
 #[derive(Debug)]
-pub struct AnswerApproval<A, E, V> {
+pub struct AnswerApproval<U, A, E, V> {
+    pub users: U,
     pub approvals: A,
     pub env: E,
     pub events: V,
 }
 
-impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
+impl<U: UserRepo, A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<U, A, E, V> {
     /// Only a device of the account the request names can answer, and only once, before the
     /// request expires. A request of another account is `NotFound`. `approver_auth_time` is when
     /// the answering session originally signed in; on approval it is stored on the request so the
@@ -316,6 +369,13 @@ impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
                 request
                     .approve(sealed_key, approver_auth_time, now)
                     .map_err(answer_error)?;
+                let account = self
+                    .users
+                    .by_id(actor.user)
+                    .await?
+                    .ok_or(AppError::Unauthorized)?;
+                request.approver_device = Some(actor.device);
+                request.approver_stamp = Some(account.security_stamp);
                 "device.approval_approved"
             }
             Answer::Deny => {
@@ -343,11 +403,9 @@ impl<A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<A, E, V> {
 /// What the new device learns when it polls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Poll {
-    /// No answer yet. `expires_at` is `None` for an id the server doesn't know or that isn't this
-    /// device's: those poll as pending, so polling can't be used to probe for requests.
-    Pending {
-        expires_at: Option<OffsetDateTime>,
-    },
+    /// No answer yet. An id the server doesn't know or that isn't this device's polls the same, so
+    /// polling can't be used to probe for requests.
+    Pending,
     /// The root key sealed to the device's one-time public key, and the account it opens. The
     /// device needs the account id to rebuild the box's aad (docs/crypto.md, `"device-approval"`);
     /// it learns it only once someone has approved, so polling never reveals whether an email has
@@ -380,13 +438,15 @@ impl<A: ApprovalRepo, E: Platform> PollApproval<A, E> {
             .await?
             .filter(|r| same(&r.jkt, jkt))
         else {
-            return Ok(Poll::Pending { expires_at: None });
+            return Ok(if id_is_expired(id, now) {
+                Poll::Expired
+            } else {
+                Poll::Pending
+            });
         };
         Ok(match request.state {
             ApprovalState::Pending if request.is_expired(now) => Poll::Expired,
-            ApprovalState::Pending => Poll::Pending {
-                expires_at: Some(request.expires_at),
-            },
+            ApprovalState::Pending => Poll::Pending,
             ApprovalState::Approved if request.is_expired(now) => Poll::Expired,
             ApprovalState::Approved => match request.sealed_key {
                 Some(sealed_key) => Poll::Approved {

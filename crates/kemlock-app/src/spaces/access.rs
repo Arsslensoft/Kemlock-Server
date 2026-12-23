@@ -12,7 +12,7 @@
 //! if let Owner::Space(space) = write.owner {
 //!     SpaceAccess::load_and_authorize(&self.spaces, actor.user, space, collection, key_version).await?;
 //!     draft = apply_space_write(write, stored.as_ref(), actor.user, limits, now)?;
-//!     item  = self.spaces.put_item(draft, collection).await?;   // stores the item and its collection together
+//!     item  = self.spaces.put_item(actor.user, draft, collection).await?;   // stores the item and its collection together
 //! } else { /* the vault path, unchanged */ }
 //! ```
 //!

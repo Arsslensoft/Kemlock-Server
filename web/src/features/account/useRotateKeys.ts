@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { tokensFromResponse } from '@/api/client';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, isApiError } from '@/api/errors';
 import { createPasskeysApi } from '@/api/passkeys';
 import { type RotationPlanDto, createRotationApi } from '@/api/rotation';
@@ -11,19 +10,24 @@ import { type CryptoPort, vaultCrypto } from '@/crypto-port';
 import '@/local/stores';
 import { assertWithPasskeyAndPrf } from '@/lib/passkey';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
+import { isOneOf } from '@/lib/kitPiece';
 import { manifestKeeper } from '@/manifest/instance';
 import { parseBundle, uuidBytes } from '@/sharing/bundle';
 import { describeProfileError } from './profileErrors';
 import { useWireProof } from './useWireProof';
+import type { StepProof } from './ProofInput';
 import type { RotateContact, RotateDone, RotateImpact, RotateKeysProps } from './RotateKeysCard';
 import {
   type RotationDeps,
   type RotationProgress,
   readdPasskeyUnlock,
   RotationBlockedError,
+  RotationCancelled,
   RotationPasswordError,
   RotationProofSpentError,
+  RotationUnknownError,
   rotateKeys,
+  rotationSession,
 } from './rotationModel';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
@@ -36,6 +40,7 @@ const planKey = ['security', 'rotation-plan'] as const;
 
 /** What the person is told of a failure of the rotation: its own cases first. */
 function describeRotation(error: unknown): Described {
+  if (error instanceof RotationUnknownError) return describeProfileError(error.cause);
   if (error instanceof RotationPasswordError) return { id: 'profile.error.wrong' };
   if (error instanceof RotationBlockedError) {
     if (error.reason === 'spaces') return { id: 'security.rotate.blocked.spaces' };
@@ -46,6 +51,8 @@ function describeRotation(error: unknown): Described {
   if (isApiError(error, 'rotation-incomplete')) return { id: 'security.rotate.error.incomplete' };
   if (isApiError(error, 'rotation-federated')) return { id: 'security.rotate.blocked.federated' };
   if (isApiError(error, 'spaces-need-rekey')) return { id: 'security.rotate.blocked.spaces' };
+  // With no password, the new keys would leave nothing that opens the vault.
+  if (isApiError(error, 'last-way-in')) return { id: 'security.rotate.error.lastWayIn' };
   return describeProfileError(error);
 }
 
@@ -105,6 +112,33 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
   const wire = useWireProof();
   const [progress, setProgress] = useState<RotationProgress | null>(null);
   const [done, setDone] = useState<RotateDone | null>(null);
+  /** The new kit, shown before the install, and what takes the person's answer back to it. */
+  const [confirming, setConfirming] = useState<{
+    pieces: string[];
+    askProof: boolean;
+    refused?: Described;
+    answer: (given: { proof?: StepProof } | false) => void;
+  } | null>(null);
+  /** A kit was shown and the rotation ended without installing it. */
+  const [kitUnused, setKitUnused] = useState(false);
+  // Its own run: a key's touch on the kit screen must not end the rotation's own `busy`.
+  const kitRun = useRun(describeRotation);
+  const kitKeyProof = useKeyProof(kitRun.run);
+  // Leaving the page answers the kit screen "no", so the rotation ends instead of waiting for ever.
+  const left = useRef(false);
+  const waiting = useRef<((given: false) => void) | null>(null);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      waiting.current?.(false);
+    };
+  }, []);
+  const askProof = () =>
+    api
+      .send({ method: 'POST', path: '/kem/v1/account/two-factor/proof' })
+      .then(() => true)
+      .catch(() => false);
   /** The passkeys whose unlock the last rotation removed, with the credential to touch for each. */
   const [removed, setRemoved] = useState<Array<{ id: string; credentialId: string }>>([]);
 
@@ -136,12 +170,25 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
     busy: pending,
     progress,
     done,
+    confirming: confirming
+      ? {
+          pieces: confirming.pieces,
+          askProof: confirming.askProof,
+          ...(confirming.refused ? { refused: confirming.refused } : {}),
+          ...(kitKeyProof ? { keyProof: kitKeyProof } : {}),
+          ...(kitRun.error ? { keyError: kitRun.error } : {}),
+          busy: kitRun.pending,
+        }
+      : null,
+    kitUnused,
     actions: {
-      askProof: () =>
-        api
-          .send({ method: 'POST', path: '/kem/v1/account/two-factor/proof' })
-          .then(() => true)
-          .catch(() => false),
+      confirmKit: (typed, proof) => {
+        if (!confirming || !isOneOf(typed, confirming.pieces)) return false;
+        confirming.answer(proof === undefined ? {} : { proof });
+        return true;
+      },
+      cancelKit: () => confirming?.answer(false),
+      askProof,
       dismiss: () => setDone(null),
       readdPasskey: async (id, proof) => {
         const target = removed.find((passkey) => passkey.id === id);
@@ -167,6 +214,13 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           kit: null,
           seen: false,
         };
+        // The kit the person was shown and may have saved, installed or not.
+        const shown: { kit: { kitId: string; pieces: string[] } | null; unknown: boolean } = {
+          kit: null,
+          unknown: false,
+        };
+        setKitUnused(false);
+        const needsKey = plan.data?.hasPassword === false;
         const deps: RotationDeps = {
           api: {
             ...rotationApi,
@@ -179,10 +233,37 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           crypto: vaultCrypto,
           userId,
           deviceId,
+          manifest: (items) => manifestKeeper.rotationManifest(items),
+          confirmKit: ({ kitId, pieces, refused }) =>
+            new Promise<false | { proof?: StepProof }>((resolve) => {
+              if (left.current) {
+                resolve(false);
+                return;
+              }
+              shown.kit = { kitId, pieces };
+              const answer = (given: { proof?: StepProof } | false) => {
+                waiting.current = null;
+                setConfirming(null);
+                resolve(given);
+              };
+              waiting.current = answer;
+              // The code is mailed once the screen that asks for it is up.
+              if (twoStep && !needsKey) void askProof();
+              kitRun.clearError();
+              setConfirming({
+                pieces,
+                askProof: twoStep || needsKey,
+                ...(refused !== undefined ? { refused: describeRotation(refused) } : {}),
+                answer,
+              });
+            }),
           onInstalled: ({ kit }) => {
             installed.kit = kit;
             installed.seen = true;
           },
+          // The new security stamp ends this device's tokens with the install: it carries on with
+          // the ones it is given, and nothing ends the session while the two are changed over.
+          session: rotationSession(api, session),
         };
         setProgress({ phase: 'plan', done: 0, total: 1 });
         const result = await run(() =>
@@ -197,7 +278,12 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
               ...(proof !== undefined ? { proof } : {}),
             },
             setProgress,
-          ),
+          ).catch((caught: unknown) => {
+            // Cancelled at the kit: nothing was installed, and there is nothing to report.
+            if (caught instanceof RotationCancelled) return undefined;
+            if (caught instanceof RotationUnknownError) shown.unknown = true;
+            throw caught;
+          }),
         );
         setProgress(null);
         if (!result) {
@@ -211,20 +297,33 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
               removed: { passkeys: [], emergency: 0, recovery: 0 },
               passkeys: [],
             });
+          } else if (shown.kit && shown.unknown) {
+            // The server may have the new keys: the pieces stay on screen beside saying so.
+            setDone({
+              fingerprint: '',
+              failed: true,
+              unknown: true,
+              kit: shown.kit,
+              removed: { passkeys: [], emergency: 0, recovery: 0 },
+              passkeys: [],
+            });
+          } else if (shown.kit) {
+            setKitUnused(true);
           }
           return false;
         }
-        // The new security stamp ended this device's tokens: carry on with the ones it was given.
-        if (result.tokens) session.tokenStore.set(tokensFromResponse(result.tokens, Date.now()));
         // This tab's reload copy is for the old key version: make it again, or the next reload asks.
         try {
           const sealed = await vaultCrypto.deviceCopySeal(userId, deviceId, result.keyVersion, session.tabId());
-          session.sealedRoot.set({ sealed: encodeB64(sealed), keyVersion: result.keyVersion });
+          // Locked meanwhile: a copy kept now would open the vault again after a reload.
+          if (session.getState().status === 'unlocked') {
+            session.sealedRoot.set({ sealed: encodeB64(sealed), keyVersion: result.keyVersion });
+          }
         } catch {
           session.sealedRoot.clear();
         }
-        // The old manifest was signed by the old key: sign the next with the new one, listing the
-        // re-encrypted items, so the next sync does not flag them.
+        // The install stored a list the new key signed. Should it not have (none could be made),
+        // the next is signed now, listing the re-encrypted items.
         try {
           await manifestKeeper.wrote(result.rewritten);
           await manifestKeeper.flush();

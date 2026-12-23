@@ -1,19 +1,22 @@
 //! UnifiedPush, sent by the server itself.
 //!
 //! An Android phone with a UnifiedPush distributor (ntfy, Gotify, NextPush and others) registers
-//! the endpoint URL the distributor gave it. The server posts an empty body to that URL, which is
-//! Web Push without a payload (RFC 8030): it needs no encryption, and the push says nothing but
-//! "something happened". The app wakes and syncs.
+//! the endpoint URL the distributor gave it, with the endpoint's Web Push keys. The server posts
+//! to that URL a body sealed for those keys (RFC 8030 and RFC 8291), which says the push's type,
+//! `sync` or `approval`, to the app alone: the distributor sees the same headers and length for
+//! both. An app that gave no keys gets an empty body for both, and syncs.
 //!
 //! The endpoint is a URL a client chose, so the server never lets it reach its own network: the
 //! name is resolved here, every address must be public (or, if the operator allows it, on a
 //! private network), and the connection goes to exactly those addresses (a second lookup could
 //! answer differently). Redirects are not followed.
 
-use super::SendOutcome;
-use kemlock_app::push::check_unifiedpush_endpoint;
+use super::{SendOutcome, webpush};
+use kemlock_app::push::{Nudge, PushKeys, check_unifiedpush_endpoint};
+use kemlock_domain::UserId;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -21,6 +24,10 @@ use url::{Host, Url};
 
 /// How many endpoints are pushed to at once, across every send in flight.
 const MAX_IN_FLIGHT: usize = 32;
+
+/// How many of them one account's sends may be: an account with endpoints that never answer
+/// holds these and waits for itself, and everyone else's pushes go on.
+const MAX_IN_FLIGHT_PER_ACCOUNT: usize = 2;
 
 /// How long a name lookup may take.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -162,7 +169,29 @@ pub(crate) fn is_lan_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// Sends "sync now" to UnifiedPush endpoints. Cheap to clone.
+/// Where one phone is reached: its endpoint, and the keys that seal what a push says.
+#[derive(Clone)]
+pub(super) struct Subscription {
+    pub(super) endpoint: String,
+    pub(super) keys: Option<PushKeys>,
+}
+
+impl Subscription {
+    /// The body of a push to this phone: sealed for its keys, and empty without them.
+    fn body(&self, nudge: Nudge) -> Option<Vec<u8>> {
+        let keys = self.keys.as_ref()?;
+        match webpush::message(nudge, keys) {
+            Ok(body) => Some(body),
+            Err(_) => {
+                // Keys that name no point of the curve: the phone still hears, as of a sync.
+                tracing::warn!("couldn't seal a push for a UnifiedPush endpoint's keys");
+                None
+            }
+        }
+    }
+}
+
+/// Sends pushes to UnifiedPush endpoints. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct UnifiedPushSender {
     /// Allows `http` and non-public addresses, for tests that talk to a server on this machine.
@@ -171,6 +200,8 @@ pub struct UnifiedPushSender {
     allow_private: bool,
     /// Limits the sends in flight; clones share it.
     in_flight: Arc<Semaphore>,
+    /// The same for each account with a send under way; clones share it.
+    accounts: Arc<Mutex<HashMap<UserId, Weak<Semaphore>>>>,
 }
 
 impl Default for UnifiedPushSender {
@@ -185,6 +216,7 @@ impl UnifiedPushSender {
             allow_local: false,
             allow_private: false,
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            accounts: Arc::default(),
         }
     }
 
@@ -218,6 +250,7 @@ impl UnifiedPushSender {
             allow_local: true,
             allow_private: false,
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            accounts: Arc::default(),
         }
     }
 
@@ -226,18 +259,61 @@ impl UnifiedPushSender {
         self.allow_local || is_public_ip(ip) || (self.allow_private && is_lan_ip(ip))
     }
 
-    /// Sends "sync now" to these endpoints. One the server won't send to, or that is gone (404 or
-    /// 410), comes back in `rejected`. A failure is logged and not retried.
+    /// Sends "sync now" to these endpoints, with an empty body. One the server won't send to, or
+    /// that is gone (404 or 410), comes back in `rejected`. A failure is logged and not retried.
     pub async fn send_sync(&self, endpoints: &[String]) -> SendOutcome {
+        self.send_bounded(None, bare(endpoints), Nudge::Sync).await
+    }
+
+    /// [`send_sync`](Self::send_sync) to one account's endpoints, of which at most
+    /// `MAX_IN_FLIGHT_PER_ACCOUNT` are sent to at once, across every such call.
+    pub async fn send_sync_for(&self, account: UserId, endpoints: &[String]) -> SendOutcome {
+        self.send_for(account, bare(endpoints), Nudge::Sync).await
+    }
+
+    /// [`send_sync_for`](Self::send_sync_for), saying what for to the phones that gave keys.
+    pub(super) async fn send_for(
+        &self,
+        account: UserId,
+        phones: Vec<Subscription>,
+        nudge: Nudge,
+    ) -> SendOutcome {
+        self.send_bounded(Some(self.account_permits(account)), phones, nudge)
+            .await
+    }
+
+    fn account_permits(&self, account: UserId) -> Arc<Semaphore> {
+        let mut accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(permits) = accounts.get(&account).and_then(Weak::upgrade) {
+            return permits;
+        }
+        accounts.retain(|_, permits| permits.strong_count() > 0);
+        let permits = Arc::new(Semaphore::new(MAX_IN_FLIGHT_PER_ACCOUNT));
+        accounts.insert(account, Arc::downgrade(&permits));
+        permits
+    }
+
+    async fn send_bounded(
+        &self,
+        account: Option<Arc<Semaphore>>,
+        phones: Vec<Subscription>,
+        nudge: Nudge,
+    ) -> SendOutcome {
         let mut outcome = SendOutcome::default();
         let mut sends = JoinSet::new();
-        for endpoint in endpoints {
-            let (sender, endpoint) = (self.clone(), endpoint.clone());
+        for phone in phones {
+            let sender = self.clone();
+            let account = account.clone();
             sends.spawn(async move {
+                // The account's permit first: a send waiting for it holds none of the others.
+                let _own = match &account {
+                    Some(permits) => permits.acquire().await.ok(),
+                    None => None,
+                };
                 // At most `MAX_IN_FLIGHT` sends run at once across every clone of this sender.
                 let _permit = sender.in_flight.acquire().await.ok();
-                let delivery = sender.send_one(&endpoint).await;
-                (endpoint, delivery)
+                let delivery = sender.send_one(&phone.endpoint, phone.body(nudge)).await;
+                (phone.endpoint, delivery)
             });
         }
         while let Some(done) = sends.join_next().await {
@@ -304,8 +380,8 @@ impl UnifiedPushSender {
         Ok(None)
     }
 
-    async fn send_one(&self, endpoint: &str) -> Delivery {
-        self.send_via(endpoint, |http| http).await
+    async fn send_one(&self, endpoint: &str, sealed: Option<Vec<u8>>) -> Delivery {
+        self.send_via(endpoint, sealed, |http| http).await
     }
 
     /// Sends to one endpoint; `tweak` changes the client's builder just before the proxy
@@ -313,6 +389,7 @@ impl UnifiedPushSender {
     async fn send_via(
         &self,
         endpoint: &str,
+        sealed: Option<Vec<u8>>,
         tweak: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
     ) -> Delivery {
         let Some(url) = self.parse(endpoint) else {
@@ -341,13 +418,15 @@ impl UnifiedPushSender {
                 return Delivery::Failed;
             }
         };
-        let response = http
+        // The same headers whatever the push says.
+        let mut request = http
             .post(url)
             .header("TTL", TTL_SECONDS)
-            .header("Urgency", "normal")
-            .body(Vec::new())
-            .send()
-            .await;
+            .header("Urgency", "normal");
+        if sealed.is_some() {
+            request = request.header("Content-Encoding", "aes128gcm");
+        }
+        let response = request.body(sealed.unwrap_or_default()).send().await;
         match response.map(|r| r.status().as_u16()) {
             Ok(200..=299) => Delivery::Accepted,
             Ok(404 | 410) => Delivery::Forget,
@@ -361,6 +440,17 @@ impl UnifiedPushSender {
             }
         }
     }
+}
+
+/// Endpoints with no keys.
+fn bare(endpoints: &[String]) -> Vec<Subscription> {
+    endpoints
+        .iter()
+        .map(|endpoint| Subscription {
+            endpoint: endpoint.clone(),
+            keys: None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -498,6 +588,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_account_holds_only_a_few_sends_at_once() {
+        let sender = UnifiedPushSender::allowing_local();
+        let account = UserId::random();
+        let permits = sender.account_permits(account);
+        // Every clone and every call of the account shares them.
+        assert!(Arc::ptr_eq(
+            &permits,
+            &sender.clone().account_permits(account)
+        ));
+        assert_eq!(permits.available_permits(), MAX_IN_FLIGHT_PER_ACCOUNT);
+        // With the account's permits taken, its sends wait and another account's go.
+        let held = permits.clone().acquire_many_owned(2).await.expect("taken");
+        let (seen, base) = fake().await;
+        let waiting = tokio::time::timeout(
+            Duration::from_millis(200),
+            sender.send_sync_for(account, &[format!("{base}/mine")]),
+        )
+        .await;
+        assert!(waiting.is_err());
+        let other = sender
+            .send_sync_for(UserId::random(), &[format!("{base}/theirs")])
+            .await;
+        assert_eq!(other.accepted, 1);
+        assert_eq!(seen.requests.lock().expect("lock").len(), 1);
+        drop(held);
+    }
+
+    #[tokio::test]
     async fn a_push_is_an_empty_post_with_a_ttl_and_urgency() {
         let (seen, base) = fake().await;
         let sender = UnifiedPushSender::allowing_local();
@@ -512,6 +630,35 @@ mod tests {
         assert_eq!(headers["urgency"], "normal");
         assert_eq!(*body_len, 0);
         assert!(!headers.contains_key(header::AUTHORIZATION));
+    }
+
+    #[tokio::test]
+    async fn a_phone_with_keys_gets_the_same_request_for_a_sync_and_a_sign_in_request() {
+        let (seen, base) = fake().await;
+        let sender = UnifiedPushSender::allowing_local();
+        let phone = webpush::phone::Phone::new();
+        let approval = Nudge::Approval {
+            expires_at: time::OffsetDateTime::now_utc(),
+        };
+        for nudge in [Nudge::Sync, approval] {
+            let subscription = Subscription {
+                endpoint: format!("{base}/up"),
+                keys: Some(phone.keys.clone()),
+            };
+            let outcome = sender
+                .send_for(UserId::random(), vec![subscription], nudge)
+                .await;
+            assert_eq!(outcome.accepted, 1);
+        }
+        let requests = seen.requests.lock().expect("lock");
+        let (_, _, sync_headers, sync_len) = &requests[0];
+        let (_, _, approval_headers, approval_len) = &requests[1];
+        assert_eq!(sync_len, approval_len);
+        assert!(*sync_len > 0);
+        assert_eq!(sync_headers, approval_headers);
+        assert_eq!(sync_headers["content-encoding"], "aes128gcm");
+        assert_eq!(sync_headers["ttl"], "86400");
+        assert_eq!(sync_headers["urgency"], "normal");
     }
 
     #[tokio::test]
@@ -663,7 +810,7 @@ mod tests {
         let (proxied, proxy) = fake().await;
         let sender = UnifiedPushSender::allowing_local();
         let delivery = sender
-            .send_via(&format!("{base}/up"), |http| {
+            .send_via(&format!("{base}/up"), None, |http| {
                 http.proxy(reqwest::Proxy::all(&proxy).expect("a proxy"))
             })
             .await;

@@ -73,6 +73,35 @@ pub trait BlobUpload: Send {
     fn abort(self) -> impl Future<Output = ()> + Send;
 }
 
+/// The size of the blob `read` opens and at most `len` bytes of it from `offset`, reading and
+/// dropping what comes before.
+pub async fn range_of(read: BlobRead, offset: u64, len: u32) -> Result<(u64, Vec<u8>), BlobError> {
+    let size = read.size;
+    // Nothing is there past the end: say so without streaming the whole file to find out.
+    if offset >= size {
+        return Ok((size, Vec::new()));
+    }
+    let mut body = read.body;
+    let want = len as usize;
+    let mut skipped = 0u64;
+    let mut out: Vec<u8> = Vec::with_capacity(want.min(1 << 20));
+    while out.len() < want {
+        let Some(next) = std::future::poll_fn(|cx| body.as_mut().poll_next(cx)).await else {
+            break;
+        };
+        let chunk = next?;
+        let mut part: &[u8] = &chunk;
+        if skipped < offset {
+            let skip = (offset - skipped).min(part.len() as u64) as usize;
+            skipped += skip as u64;
+            part = &part[skip..];
+        }
+        let take = part.len().min(want - out.len());
+        out.extend_from_slice(&part[..take]);
+    }
+    Ok((size, out))
+}
+
 /// Where attachment bytes live: a local folder or an S3-compatible bucket, under random blob ids,
 /// never file names. Implemented by `kemlock-blob`.
 pub trait BlobStore: Send + Sync {
@@ -88,6 +117,17 @@ pub trait BlobStore: Send + Sync {
 
     /// Opens `blob` for reading, whole.
     fn open(&self, blob: BlobId) -> impl Future<Output = Result<BlobRead, BlobError>> + Send;
+
+    /// The size of `blob` and at most `len` bytes of it from `offset`, fewer at its end. This reads
+    /// from the start of the file; a store that can read a range does.
+    fn open_range(
+        &self,
+        blob: BlobId,
+        offset: u64,
+        len: u32,
+    ) -> impl Future<Output = Result<(u64, Vec<u8>), BlobError>> + Send {
+        async move { range_of(self.open(blob).await?, offset, len).await }
+    }
 
     /// Checks a blob that was written some other way (a pre-signed upload): it must be
     /// `expected` bytes, start with a `KMA1` header and have a length chunks make. `NotFound`
@@ -187,6 +227,16 @@ pub trait AttachmentRepo: Send + Sync {
     ) -> impl Future<Output = Result<u64, StoreError>> + Send {
         let _ = owner;
         async { Ok(0) }
+    }
+
+    /// Every attachment of `owner`, pending ones included, oldest first. A store that can't list
+    /// them has none.
+    fn of_owner(
+        &self,
+        owner: Owner,
+    ) -> impl Future<Output = Result<Vec<Attachment>, StoreError>> + Send {
+        let _ = owner;
+        async { Ok(Vec::new()) }
     }
 
     /// Attachments created before `before` that no item will ever name: those whose item no

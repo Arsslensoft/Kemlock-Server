@@ -22,7 +22,7 @@ use crate::pairing::{
     CODE_LIFETIME_SECS, Fingerprint, PairingCode, PairingInitiator, PendingPairing,
     check_first_message, respond_keeping,
 };
-use crate::ports::Peer;
+use crate::ports::{Peer, PeerState};
 use crate::replicate::{FedStore, Replica};
 use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::ServerId;
@@ -312,35 +312,36 @@ impl<S: FedStore> Pairings<S> {
                 "a server run by another operator needs the three acknowledgements",
             ));
         }
-        let mut pinned = self.replica.pin_peer(&awaiting.descriptor, now).await?;
+        let mut pinned = self.replica.peer_of(&awaiting.descriptor, now)?;
+        // A server pairs again over its own row: the same key, or one this server no longer
+        // trusts. A live peer's id under another key is refused, so that pairing with one server
+        // can never hand it what another one holds here.
+        if let Some(held) = self.replica.store().get_peer(pinned.id).await?
+            && held.state == PeerState::Paired
+            && held.identity_key != pinned.identity_key
+        {
+            return Err(FedError::Refused(
+                "a paired server has this id under another key: revoke it, then pair again",
+            ));
+        }
         if let Some(address) = &awaiting.address
             && !pinned.addresses.contains(address)
         {
             // The admin typed an address the descriptor doesn't list (a name on the private
             // network): keep it first, so the runner tries it.
             pinned.addresses.insert(0, address.clone());
-            self.replica
-                .store()
-                .update_peer_descriptor(
-                    pinned.id,
-                    &pinned.operator,
-                    &pinned.addresses,
-                    &pinned.suites,
-                )
-                .await?;
         }
         // Only what the admin typed may be dialled as the admin chose: over `http`, on a private
         // network. The addresses the peer's descriptor lists are the peer's say; one that isn't
         // public https waits in the admin's list of address changes, the first time it is refused.
-        if let Some(address) = &awaiting.address {
-            self.replica
-                .store()
-                .trust_addresses(pinned.id, std::slice::from_ref(address))
-                .await?;
-        }
-        if let Some(ack) = &confirmation.acknowledgement {
-            self.replica.store().put_acknowledgement(peer, ack).await?;
-        }
+        self.replica
+            .store()
+            .pin_pairing(
+                &pinned,
+                awaiting.address.as_deref(),
+                confirmation.acknowledgement.as_ref(),
+            )
+            .await?;
         self.state().awaiting.remove(&peer);
         Ok(pinned)
     }
@@ -359,6 +360,7 @@ mod tests {
     use super::*;
     use crate::extra::FedAdminRepo as _;
     use crate::memory::MemoryStore;
+    use crate::ports::PeerRepo as _;
     use crate::suite::Suite;
     use crate::testing::identity;
 
@@ -501,6 +503,56 @@ mod tests {
                 .is_empty()
         );
     }
+    #[tokio::test]
+    async fn a_revoked_server_pairs_again_and_a_paired_one_keeps_its_key() {
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let b_id = ib.server;
+        let a = Arc::new(Replica::new(MemoryStore::new(ia.server), Arc::new(ia)));
+        let b = Arc::new(Replica::new(MemoryStore::new(b_id), Arc::new(ib)));
+        let shower = Arc::new(Pairings::new(b.clone(), Arc::new(Nobody)));
+        let typer = Pairings::new(a.clone(), Arc::new(Loop(shower.clone())));
+        let typed = "https://s2.example.org";
+
+        for round in 0..2 {
+            let (code, _) = shower.new_code(NOW);
+            typer.start(typed, &code, NOW).await.expect("exchanged");
+            typer
+                .confirm(b_id, confirmation(), NOW)
+                .await
+                .unwrap_or_else(|e| panic!("round {round}: {e}"));
+            a.store()
+                .set_peer_state(b_id, PeerState::Revoked)
+                .await
+                .expect("revoked");
+        }
+
+        // A live peer under another key is not written over.
+        let mut held = a
+            .store()
+            .get_peer(b_id)
+            .await
+            .expect("read")
+            .expect("a row");
+        held.state = PeerState::Paired;
+        held.identity_key = vec![9; 16];
+        a.store()
+            .pin_pairing(&held, None, None)
+            .await
+            .expect("rewritten");
+        let (code, _) = shower.new_code(NOW);
+        typer.start(typed, &code, NOW).await.expect("exchanged");
+        let refused = typer.confirm(b_id, confirmation(), NOW).await;
+        assert!(matches!(refused, Err(FedError::Refused(_))), "{refused:?}");
+        let after = a
+            .store()
+            .get_peer(b_id)
+            .await
+            .expect("read")
+            .expect("a row");
+        assert_eq!(after.identity_key, vec![9; 16]);
+    }
+
     #[tokio::test]
     async fn a_message_that_could_not_be_an_attempt_leaves_the_code_waiting() {
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);

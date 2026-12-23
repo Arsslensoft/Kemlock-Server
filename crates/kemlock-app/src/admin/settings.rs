@@ -326,13 +326,6 @@ pub const DEFINITIONS: &[Definition] = &[
         env: "KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES",
     },
     Definition {
-        key: "require_2skd",
-        group: "security",
-        kind: Kind::Bool,
-        default: "false",
-        env: "KEMLOCK_REQUIRE_2SKD",
-    },
-    Definition {
         key: "allow_web_vault",
         group: "security",
         kind: Kind::Bool,
@@ -480,6 +473,13 @@ fn is_false(value: &str) -> bool {
         value.trim().to_ascii_lowercase().as_str(),
         "false" | "0" | "no" | "off"
     )
+}
+
+/// What the server takes a yes-or-no value for when it is neither, which only the environment and
+/// the config file can hold: the side that protects. Checking the address of a new account is the
+/// one setting where that is yes.
+pub fn misread_bool(key: &str) -> bool {
+    key == "signups_verify"
 }
 
 /// A domain list in its stored form: lower-case, comma-separated, no blanks, no repeats.
@@ -713,9 +713,19 @@ fn purpose(key: &str) -> String {
 
 impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
     fn env_value(&self, definition: &Definition) -> Option<String> {
-        self.env
+        let value = self
+            .env
             .get(definition.env)
-            .filter(|v| !v.trim().is_empty())
+            .filter(|v| !v.trim().is_empty())?;
+        // A protection asked for in a way that can't be read is on, not off.
+        if definition.kind == Kind::Bool
+            && misread_bool(definition.key)
+            && !is_true(&value)
+            && !is_false(&value)
+        {
+            return Some("true".to_owned());
+        }
+        Some(value)
     }
 
     async fn saved(&self) -> Result<BTreeMap<String, String>, AdminError> {
@@ -906,6 +916,17 @@ impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase();
+            // The sender takes the environment's password before the saved one, and a save can
+            // change neither that password nor bring a new one along.
+            let outside = definition("smtp_password").is_some_and(|d| self.env_value(d).is_some());
+            if new_host != old_host && outside && !new_host.is_empty() {
+                return Err(AdminError::Invalid(
+                    "smtp_host can't be changed here while the SMTP password is set in the \
+                     environment (KEMLOCK_SMTP_PASSWORD): it would go to the new host. Set \
+                     KEMLOCK_SMTP_HOST beside it instead"
+                        .to_owned(),
+                ));
+            }
             let kept = !changes.contains_key("smtp_password")
                 && self.saved().await?.contains_key("smtp_password");
             if new_host != old_host && kept {
@@ -923,13 +944,11 @@ impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
         if verifies {
             self.check_mail_is_set_up(changes).await?;
         }
-        for (key, value) in writes {
-            let stored_key = format!("{KEY_PREFIX}{key}");
-            match value {
-                Some(v) => self.repo.put_setting(&stored_key, &v).await?,
-                None => self.repo.delete_setting(&stored_key).await?,
-            }
-        }
+        let writes: Vec<(String, Option<String>)> = writes
+            .into_iter()
+            .map(|(key, value)| (format!("{KEY_PREFIX}{key}"), value))
+            .collect();
+        self.repo.write_settings(&writes).await?;
         Ok(())
     }
 }
@@ -940,6 +959,11 @@ mod tests {
 
     fn def(key: &str) -> &'static Definition {
         definition(key).expect("a defined setting")
+    }
+
+    #[test]
+    fn requiring_a_secret_key_is_not_a_setting_while_no_client_can_enrol_one() {
+        assert!(definition("require_2skd").is_none());
     }
 
     #[test]
@@ -975,6 +999,18 @@ mod tests {
             Ok("starttls".into())
         );
         assert!(validate(def("smtp_security"), "ssl3").is_err());
+    }
+
+    /// The other yes-or-no settings are stricter when off, so a value that is neither stays as it
+    /// is and counts as off.
+    #[test]
+    fn only_the_address_check_counts_as_on_when_it_cannot_be_read() {
+        let protecting: Vec<&str> = DEFINITIONS
+            .iter()
+            .filter(|d| d.kind == Kind::Bool && misread_bool(d.key))
+            .map(|d| d.key)
+            .collect();
+        assert_eq!(protecting, vec!["signups_verify"]);
     }
 
     #[test]

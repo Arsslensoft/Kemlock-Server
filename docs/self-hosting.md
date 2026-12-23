@@ -50,7 +50,9 @@ with that hint otherwise. `--target binaries` does not need it.
 
 Two-step login offers an authenticator app, security keys (WebAuthn and the older U2F) and emailed
 codes. Emailed codes are offered when `KEMLOCK_SMTP_HOST` is set (`KEMLOCK_EMAIL_2FA`,
-`KEMLOCK_EMAIL_TOKEN_SIZE`, `KEMLOCK_EMAIL_EXPIRATION_TIME` and `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` tune them). Yubico cloud OTP
+`KEMLOCK_EMAIL_TOKEN_SIZE`, `KEMLOCK_EMAIL_EXPIRATION_TIME` and `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` tune them). A sign-in
+that may use an emailed code waits for it for twice as long as a code lives, and mails no new code
+in the second half: the person signs in again instead. Yubico cloud OTP
 and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)
@@ -136,8 +138,31 @@ name or a link that opens anything without signing in.
 | `KEMLOCK_SMTP_ACCEPT_INVALID_CERTS` | `false` | accept a certificate that does not check out (a lab, never production) |
 | `KEMLOCK_SMTP_ACCEPT_INVALID_HOSTNAMES` | `false` | accept a certificate for another name |
 
+Without mail, a request for emergency access opens only after one of the account owner's signed-in
+devices has shown it, and 23 hours have passed since, as well as the wait. An owner who uses none of
+their devices is never warned, so their contact gets no access by the timer. Set up mail if
+emergency access has to work for people who are away from their devices.
+
 A bad value stops the start and names the setting. The admin console shows whether mail is set up.
 The Kemlock API mails from a task of its own, so a slow SMTP server does not hold up a sign-in.
+
+### Open sign-ups tell whether an address has an account (`KEMLOCK_SIGNUPS_ALLOWED`)
+
+While anyone may sign up, anyone can find out whether an address has an account: making one for an
+address that is taken is answered `already-exists`. Signing in and prelogin do not tell, and
+verifying the email of a new account (below) does not change this answer. What limits it:
+
+- `KEMLOCK_SIGNUPS_ALLOWED=false` closes it: a sign-up is refused before the address is looked up.
+  An invitation answers only for the address it was sent to.
+- `KEMLOCK_SIGNUPS_DOMAINS_WHITELIST` narrows it to the listed domains, which stay open to sign-ups
+  even with `KEMLOCK_SIGNUPS_ALLOWED=false`.
+- One client address (an IPv4 address or an IPv6 /56) gets 10 sign-ups an hour
+  (`KEMLOCK_RATE_REGISTER_PER_HOUR`), counted by each replica. Someone with many addresses gets that
+  many times more, so this slows the question and does not stop it. Behind a reverse proxy it needs
+  the real client address (see "Reverse proxies").
+- Asking about a free address makes the account, so it can't be done without leaving a trace.
+
+If who has an account is private, keep sign-ups closed and invite people.
 
 ### Verifying the email of a new account (`KEMLOCK_SIGNUPS_VERIFY`)
 
@@ -191,11 +216,24 @@ Safer settings: set `KEMLOCK_SSO_SIGNUPS_MATCH_EMAIL=false` and let SSO make its
 account then stays out of SSO and the sign-in answers `sso-linking-off`); or keep it on, require a
 proven domain (the console's "Only accept people whose email domain is verified here") and turn `KEMLOCK_SIGNUPS_VERIFY` on.
 
+**Leave the DNS record of a verified domain in place.** The server looks for the `kemlock-verification=`
+TXT record again about once a week. When it is gone, every admin gets a mail and the event log names the
+domain; if it is still gone three days later, the domain stops counting as verified. Where a verified
+domain is required, people at that domain then can't sign in with SSO until the record is published again
+and the domain is checked in the console. Accounts that SSO made have no master password to use instead.
+
 ### Push to phones
 
-The server wakes the Kemlock apps itself, with a push that says only "sync now": no email, account
-id, item or name. Nothing passes through Kemlock or anyone else. The admin console's Push card shows
-where each stands.
+The server wakes the Kemlock apps itself, with a push that says only its type: `sync`, or
+`approval` when a new device asks to sign in, so a locked phone can show a notification. It carries
+no email, account id, item or name, and nothing passes through Kemlock. An account with a sign-in
+request among the changes of one second gets one `approval` push and no `sync` beside it. The admin
+console's Push card shows where each stands.
+
+Only the first three sign-in requests an account gets in an hour ring a locked phone and send a
+mail, and any from an address the account approved within that hour. Later ones ring nothing, so that
+someone who knows an email can't keep that phone ringing. They show as soon as Kemlock is opened. On
+Android a request that comes while the notification of another still stands makes no new sound.
 
 **iPhone (Apple push), `KEMLOCK_APNS_*`.** Make a key for the Apple Push Notification service in
 your own Apple developer account (Certificates, Identifiers & Profiles, Keys, with "Apple Push
@@ -204,6 +242,11 @@ team id. The server signs a short-lived token with it and posts to Apple's HTTP/
 `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID`, or none. A bad value
 stops the start and names the setting; the key never appears in logs. A server with no Apple key
 sends no push to iPhones unless you turn on the relay below.
+
+An iPhone's push is a background push with the type beside `aps`, so Apple can read the type, and so
+can tell that an account is asked to approve a sign-in. An iPhone shows the notification only while
+the app is still in the background (not one that iOS has closed or that was swiped away), and iOS
+may hold a background push back; through the relay it shows none.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -218,14 +261,17 @@ Apple answers `BadDeviceToken` to a token from the wrong environment, so a wrong
 setting. Only a token Apple calls unregistered (410) is forgotten.
 
 **Android (UnifiedPush).** Kemlock uses no Firebase. A phone with a UnifiedPush distributor (ntfy,
-Gotify, NextPush and others) registers the endpoint URL the distributor gave it, and the server
-posts an empty body to it (Web Push without a payload, RFC 8030). The endpoint must be `https` on
-port 443 (the default) or 8443, so a client can't aim the server at other services. The server
-resolves the name itself and refuses any address that is not public (loopback, private, link-local
-and the like), follows no redirect, ignores `HTTPS_PROXY` and `ALL_PROXY`, and gives up on a push
-after a few seconds, so an endpoint can't be used to reach your own network. Slow endpoints are
-pushed to in a task of their own and never delay other pushes. Without a distributor, the app keeps
-its live connection while it is open and syncs when opened.
+Gotify, NextPush and others) registers the endpoint URL the distributor gave it, with the
+endpoint's Web Push keys, and the server posts to it (RFC 8030) a body encrypted for those keys
+(RFC 8291). Only the app can read the type in it, and the distributor sees the same headers and the
+same length for a sync and a sign-in request. An app from before this release gives no keys and gets
+an empty body for both, so it only syncs. The endpoint must be `https` on port 443 (the default) or
+8443, so a client can't aim the server at other services. The server resolves the name itself and
+refuses any address that is not public (loopback, private, link-local and the like), follows no
+redirect, ignores `HTTPS_PROXY` and `ALL_PROXY`, and gives up on a push after a few seconds, so an
+endpoint can't be used to reach your own network. Slow endpoints are pushed to in a task of their
+own and never delay other pushes. Without a distributor, the app keeps its live connection while it
+is open and syncs when opened.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -306,6 +352,17 @@ passwords for one account are per replica. To keep a per-address limit as set, s
 address to one replica (a load balancer's source-address affinity) or divide the limit by the
 number of replicas in the console.
 
+Key files. `server.key` seals the other keys of the data folder (`*.sealed`, and
+`federation-suites.txt`), and the database keeps a copy of each of those, so that every replica and
+a replaced pod use the same ones. The copy and the file are kept the same: a file that is deleted
+or only behind is written again from the copy. To put a file of your own in its place, stop the
+server, replace the file and start it: a file that changed while the database did not is stored.
+To have the copy dropped, stop every server and run
+`kemlock-cli forget-key-copy <file> --yes`; the next start stores the file it finds, or makes a new
+key when there is none. A new token signing key signs everybody out and a new federation identity
+unpairs every peer. Never make `opaque-setup.sealed` or the `opaque2` files anew on a server with
+accounts: no password would work again. Get those back from a backup.
+
 ## Docker and Compose
 
 ```bash
@@ -350,6 +407,38 @@ file storage and answers 503 naming what failed). The chart refuses `replicaCoun
 database is PostgreSQL, attachments are in S3 (`blob.type=s3`, settings in `extraEnv`), every
 replica shares one server key (`serverKey.existingSecret`) and persistence is off, because a
 SQLite file and a local folder can't be shared. The PVC is kept when the release is deleted.
+
+The other keys (token signing, OPAQUE, the `opaque2` identity and the federation identity) are
+files sealed under the server key, with a copy in the database that every replica takes, so they
+agree and survive a pod's replacement. A server that already has the files stores them when it
+first starts with this release. A release before this one made new ones in every pod: a phone that
+signed in to such a pod may have pinned an identity key that no longer exists, and refuse the one
+the replicas now share.
+
+### Kubernetes without a volume
+
+With `persistence.enabled=false`, `/data` goes with the pod, so the chart also needs
+`serverKey.existingSecret` and `blob.type=s3`. A release that already runs without them has its
+only `server.key` inside the running pod. Copy it out **before anything restarts that pod** (the
+image has no shell, so attach a debug container, which prints the key in hex):
+
+```bash
+kubectl debug -it <pod> --image=busybox --target=kemlock -- \
+  sh -c "od -An -v -tx1 /proc/1/root/data/server.key | tr -d ' \n'; echo"
+kubectl create secret generic kemlock-server-key --from-literal=server-key=<the 64 characters>
+helm upgrade kemlock deploy/helm/kemlock-server --reset-then-reuse-values \
+  --set serverKey.existingSecret=kemlock-server-key
+```
+
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps what you set and takes the new chart's other
+defaults, among them the longer startup probe an upgrade needs. Plain `--reuse-values` keeps the
+old probe, which can kill the pod in the middle of its migrations; with an older Helm, add
+`--set probes.startup.failureThreshold=1800`.
+
+Attachments kept in that pod's `/data/attachments` have to be copied to the bucket the same way
+before the upgrade. The other key files are stored in the database by the new release as it first
+starts; the pod that replaces the old one makes new ones, and phones that signed in before may
+refuse the new identity key, as after any replacement of that pod until now.
 
 ## Unraid
 
@@ -401,8 +490,11 @@ root) to that user. Everything the server writes must be inside `/data/kemlock`:
    `/volume1/docker/kemlock`.
 2. Paste `compose.yaml`. Change the volume to `/volume1/docker/kemlock/data:/data`, and add
    `user: "1026:100"` (your DSM user's id and the `users` group) under the service so it can write
-   that folder. Set `KEMLOCK_DOMAIN`. Change `127.0.0.1:8080:8080` to `8080:8080` if the reverse proxy
-   (Control Panel, Login Portal, Reverse Proxy) is not in a container on the same host.
+   that folder. Set `KEMLOCK_DOMAIN`. Keep the port as `127.0.0.1:8080:8080`: DSM's reverse proxy
+   (Control Panel, Login Portal, Reverse Proxy) runs on the NAS and reaches it as `localhost:8080`.
+   Only for a proxy on another machine, publish on the network, and then set
+   `KEMLOCK_TRUSTED_PROXIES` to that proxy's address alone: with the sample's `172.16.0.0/12`, a
+   client that reaches the port directly may be able to name any address as its own.
 3. Build and start. Open Container Manager, Container, `kemlock`, Log for the setup code.
 4. In Control Panel, Login Portal, Reverse Proxy, add a rule from `https://vault.example.com` to
    `localhost:8080`. Add the custom headers `Upgrade: $http_upgrade` and
@@ -548,10 +640,18 @@ holds keys only.
   and, if you have a PGP key, `KEMLOCK_SECURITY_ENCRYPTION` (an `https:` or `openpgp4fpr:`
   address). The file always also lists where flaws in Kemlock Server itself are reported, and its
   `Expires` is always 180 days ahead.
-- Upgrades: migrations run forward at start-up. On SQLite the server first copies the database to
-  `/data/backups/pre-<version>.sqlite3` and keeps the last three such copies (each is a plaintext
-  copy of the whole database, so older ones are deleted). Within a major version migrations only add, so the
-  previous release still runs on the new schema.
+- Upgrades: migrations run forward at start-up and can't be undone. An older release does not
+  start on a database a newer one has migrated, so putting the previous image tag back is not
+  enough. On SQLite the server first copies the database to `/data/backups/pre-<version>.sqlite3`
+  and keeps the last three such copies (each is a plaintext copy of the whole database, so older
+  ones are deleted). On PostgreSQL and MySQL it first writes a backup archive, when a backup
+  recipient is set; without one it only warns, so take a dump yourself before upgrading.
+- Going back to the release before: stop the server, then on SQLite run
+  `kemlock-cli restore --pre-migration <the version you upgraded to> --yes`, which puts that
+  version's copy back and keeps the database it replaces; on PostgreSQL or MySQL restore the dump
+  or the archive written before the upgrade into an empty database (see `docs/backups.md`). Then
+  start the previous release. What was written since the upgrade is not in the copy. Do not roll
+  an upgrade back one pod at a time: an old pod can't start beside a new one that has migrated.
 - Several replicas need PostgreSQL or MySQL, S3-compatible storage and one shared server key.
 
 ## Retention and the trash
@@ -567,7 +667,8 @@ person erasing their account.
 
 Erasing an account deletes everything of it at once: its items and the tombstones of its deleted
 items (they are not left for the 180-day tombstone purge), files, Sends, devices, tokens and
-sign-in log. Backups age out under the backup setting.
+sign-in log. The stored files of a large vault, and any the storage refused to delete, go with the
+hourly file job. Backups age out under the backup setting.
 
 A person who deletes their own account may be given a grace period (the retention setting
 "Deleted accounts", 0 to 30 days; 0 erases at once). While it runs the account is refused at
@@ -580,13 +681,10 @@ retention job erases the account. An erasure also deletes the account's Sends an
 
 ## Backups and restore
 
-Back up `/data`, and keep `server.key` apart from the backups: a restore needs it to unseal the
-server's secrets, and it is never inside a backup archive. The backup and restore guide
-(`kemlock-cli backup`, `kemlock-cli restore --check`, the age recipient, S3 targets and the
-restore drill) is `docs/backups.md`. The image carries only the server; the CLI is in
-the `tools` build target (`docker build --target tools`), run with `--entrypoint /usr/local/bin/kemlock-cli`
-and `/data` mounted, and in the release archives. Until `kemlock-cli backup` ships, stop the container and
-copy the data folder (cold), or use the database's own dump for PostgreSQL and MySQL.
+Keep `server.key` apart from the backups: a restore needs it to unseal the server's secrets, and
+it is never inside a backup archive. [backups.md](backups.md) says how to turn scheduled backups
+on, take one, check that it restores and restore it. The image carries only the server; the
+command-line tool is in the release archives.
 
 A backup archive is age-encrypted to a public recipient, so the encryption says nobody else can read
 it, not who wrote it: anyone who can write to the backup destination can plant an archive. Each

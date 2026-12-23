@@ -68,6 +68,14 @@ describe('TrashTable', () => {
     expect(onDelete).toHaveBeenCalledWith(rows[2]);
   });
 
+  it('offers nothing on an item the person may only view', async () => {
+    const canWrite = (item: (typeof rows)[number]) => item.owner !== SPACE;
+    await renderInRouter(<TrashTable rows={rows} vaults={VAULTS} canWrite={canWrite} onRestore={vi.fn()} onDelete={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Restore Scan of lease' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete now: Scan of lease' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete now: Twitter' })).toBeEnabled();
+  });
+
   it('can hold Restore while one is being made', async () => {
     await renderInRouter(<TrashTable rows={rows} vaults={VAULTS} restoring onRestore={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Restore Twitter' })).toBeDisabled();

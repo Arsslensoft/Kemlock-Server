@@ -24,6 +24,8 @@ export interface RegisterInput {
   password: string;
   /** The setup grant: present for the first admin, absent for an open sign-up. */
   setupGrant?: string;
+  /** The token of an invitation link: an invited address registers with sign-ups closed. */
+  inviteToken?: string;
 }
 
 export interface Registered {
@@ -34,6 +36,8 @@ export interface Registered {
   wrappedRootKey: Uint8Array;
   /** The account's private keys under the user key, for the sign-in to open them. */
   sealedPrivateKeys: Uint8Array;
+  /** The server holds the account until the link mailed to its address is opened. */
+  emailConfirmationRequired: boolean;
 }
 
 export async function registerAccount(
@@ -62,6 +66,7 @@ export async function registerAccount(
       email: input.email,
       request: encodeB64(first.request),
       setupGrant: input.setupGrant ?? null,
+      ...(input.inviteToken ? { inviteToken: input.inviteToken } : {}),
     });
     const second = await deps.crypto.opaqueRegisterFinish(
       first.state,
@@ -85,6 +90,9 @@ export async function registerAccount(
       sealedPrivateKeys: encodeB64(keys.sealedPrivateKeys),
       wrappedRootKey: encodeB64(keys.wrappedRootKey),
       setupGrant: input.setupGrant ?? null,
+      ...(input.inviteToken ? { inviteToken: input.inviteToken } : {}),
+      // A server that doesn't name its key doesn't take the field either.
+      ...(started.opaqueEpoch === undefined ? {} : { opaqueEpoch: started.opaqueEpoch }),
     });
     return {
       userId: done.userId,
@@ -92,6 +100,7 @@ export async function registerAccount(
       masterKey,
       wrappedRootKey: keys.wrappedRootKey,
       sealedPrivateKeys: keys.sealedPrivateKeys,
+      emailConfirmationRequired: done.emailConfirmationRequired === true,
     };
   } catch (error) {
     releaseHandle(masterKey);

@@ -74,6 +74,7 @@ inputs.
 | `"kemlock/v1/item-wrap"` | Wraps item keys of the owner, and the link keys of their Sends; the meta keys of their Sends derive from it |
 | `"kemlock/v1/private-keys"` | Seals the account's exchange and signing private keys |
 | `"kemlock/v1/manifest"` | Reserved for the signed manifest's MAC-less parts |
+| `"kemlock/v1/copy-id"` | Keys the HMAC-SHA-256 that gives a second id to a copy kept apart, where a server refused the entry's own id. The account's apps alone make it, and nothing sends it |
 
 ### Master key
 
@@ -354,6 +355,43 @@ PRF wrap, or another device's approval, and `GET /kem/v1/account/keys` answers w
 empty `wrappedRootKey`, since there is no password wrap. Adding a password later is a separate
 change.
 
+While an account with no password has a current Recovery Kit or a passkey with a current PRF wrap,
+it keeps one: removing the last of them, the kit or a passkey's wrap, is refused (`409
+last-way-in`), and so is a rotation that would install neither.
+
+### Proof for a first password
+
+An account a server became the home of may hold no password record there (docs/federation.md,
+"Which server speaks for an account"). Where it has no passkey, security key or second step either,
+its device proves it holds the account's keys: `keyProof` in
+`POST /kem/v1/account/password/first` is the signature, with the account's signing key (`sig1` or
+`sig2`, as its bundle says) under context `"first-password"`, over
+
+```text
+lp(ticket) ‖ lp(upload) ‖ lp(wrappedRootKey) ‖ lp(kdf.salt)
+  ‖ u32be(kdf.memoryKib) ‖ u32be(kdf.iterations) ‖ u32be(kdf.parallelism)
+  ‖ u32be(secretKeyVersion) ‖ u32be(authProtocolVersion)
+
+lp(x) = u32be(len(x)) ‖ x
+```
+
+of the decoded bytes of that request's `ticket`, `upload`, `wrappedRootKey` and `kdf.salt`, and its
+numbers. The two versions are the ones the server stores: one the request leaves out is signed as
+the account's current one (`secretKeyVersion` 0 and `authProtocolVersion` 1 for an account that has
+never had another, which is what a copy brought from another server starts with), and a
+`secretKeyVersion` never goes down. So nothing the server keeps from the request can be changed
+under the signature. The server verifies it under the public bundle it holds for the account.
+
+Known answer: ticket `"ticket"`, upload `"upload"`, wrappedRootKey `"wrapped"`, salt the bytes `00`
+to `0f`, 65536, 3, 4, versions 0 and 1 make
+
+```text
+000000067469636b65740000000675706c6f6164000000077772617070656400000010
+000102030405060708090a0b0c0d0e0f0001000000000003000000040000000000000001
+```
+
+(one string, cut here to fit).
+
 ### Rotating the root key
 
 The root key never changes by itself, so every copy ever made of it keeps opening the account's
@@ -384,7 +422,7 @@ version after `N`, at most `2^32 - 1`; nothing else is accepted):
 | The emergency-access boxes | A new `"emergency-access"` box of `R′` to each contact's **current** bundle. A grant the client does not re-seal returns to `accepted` with no box, and the grantor confirms it again |
 | The space recovery boxes ("Using the state") | A new `"account-recovery"` box of `R′` per enrolment, to the chain's current recovery key, with the same `keySeq`. One not re-sealed is deleted; the member enrols again |
 | The duplicate tags ("Duplicate tags") | Deleted with the rewrite of the items: they are `HMAC` under a key of the user key |
-| The signed manifest ("Signed manifest") | Not part of the install: the revisions and hashes change, and the old signature was made by the old `sig1` key. The rotating client signs a new one with the new key at a counter above the stored one, and `PUT`s it as soon as the install is done |
+| The signed manifest ("Signed manifest") | Signed again by the new `sig1` key, listing the re-encrypted items at a counter above the stored one, and sent with the install (`manifest`, as `PUT /manifests/{owner}` takes it). The server checks it under the new key and stores it in the install's transaction, so no device sees a list the old key signed beside keys it can't check it with. An install without one leaves the old manifest; a client that could make none (the served list is refused) `PUT`s a new one as soon as the install is done |
 
 Not touched, because they do not come from the root key: the master password, its OPAQUE record and
 KDF settings; the second step; passkeys as credentials; the space and collection keys (their
@@ -467,7 +505,8 @@ POST /kem/v1/account/rotation
   "emergency": [{"id", "sealedKey"}], "dropEmergency": [id],
   "recovery": [{"space", "keySeq", "box"}], "dropRecovery": [space],
   "sends": [{"id", "sealedKey", "meta"}],
-  "spacesHandled": bool }
+  "spacesHandled": bool,
+  "manifest"?: {"manifest", "signature"} }           as for PUT /manifests/{owner}, signed by the new key
 ```
 
 `GET /kem/v1/account/rotation` answers what the server holds that the install must cover, so the
@@ -653,8 +692,16 @@ opens the vault with the new keys can finish the spaces: it opens `sealedPreviou
   the account under the old user key (the web vault's space anchors and pins, a key-box store, a
   signed-owner memory): they are sealed under a child of the user key, so none opens after a
   rotation. A client that did not rotate and finds them unreadable treats them as lost, not as
-  damaged: it asks again (first contact), and does not trust or refuse on what it cannot read.
-- After the install, sign and `PUT` a new manifest, show the new Recovery Kit once, make the
+  damaged: it asks again (first contact), and does not trust or refuse on what it cannot read. So
+  that a reload, a lock or a crash between the two loses nothing, the web vault keeps each value's
+  copy under the new keys beside it before the install, and writes it in the old one's place at the
+  next unlock where the sealing after the install never got to it. Meanwhile it ends no session on a
+  refused renewal: the install has ended its tokens, and it uses the new ones only once it has
+  committed (a reload takes them back before that).
+- Sign the manifest of what the install writes and send it in the install as `manifest`: the server
+  checks it under the new bundle and refuses the whole install (`409 rotation-incomplete`) when its
+  counter does not follow the stored one. A client that cannot signs and `PUT`s one after it.
+- After the install, show the new Recovery Kit once, make the
   device's trusted-device copy, delete the key and local data of version `N` it still holds, and
   do the spaces' part before it forgets the old keys.
 - A device that was not the one rotating treats a `keyVersion` it did not hold, on its next
@@ -709,6 +756,25 @@ the box. A box opened under another context label fails. Contexts in use:
 | `"emergency-access"` | A root key to an emergency contact; `aad` = the contact's account id (16) |
 | `"account-recovery"` | A member's root key (64 bytes) to a space's recovery key; `aad` = space id (16) ‖ account id (16) ‖ u64be(`seq` of the chain record that set the recovery key), 40 bytes, so a box can't be served for another space, another member or another recovery key |
 
+### Emergency access: when the box is handed out
+
+The server hands the `"emergency-access"` box to the contact only once the grant is approved: by
+the owner, with a fresh proof, or by an hourly timer after the contact asked. The timer approves
+only when both are true:
+
+- the wait has ended, and
+- a warning about this request reached the owner at least 23 hours ago.
+
+A warning is delivered when the mail about the request went out, or when one of the owner's
+signed-in devices read `GET /kem/v1/emergency` while the request ran (that device shows it). The
+contact's reading never counts, a nudge alone never counts, and a warning of an earlier, refused
+request doesn't count for a new one. So a first warning that gets out late still leaves the owner
+about a day to refuse (23 hours, so that a one-day wait mailed at once is not pushed to the next
+run). With nothing delivered the request stays open and the server keeps trying the mail and
+nudging the devices. In the grant, `ownerTold` says whether a warning was delivered and `dueAt` is
+when access can really open. The wait is enforced by the server: it is a rule about when the box is
+handed over, not something the box itself holds.
+
 ### Device-approval phrase
 
 A new device and the device approving it both show five words, so a person can see that the key
@@ -739,10 +805,12 @@ phrase = the five words, lower case, joined by single spaces
   The new device therefore needs the account's bundle and sealed private keys, and opens its vault
   only if the public halves of the `kx1` and `sig1` private keys it opens are exactly the bundle's,
   for the account and key version it signed in with. It then shows the bundle's fingerprint
-  ("Public-key bundle and fingerprint") and treats the vault as open only after the person has typed
-  the last group of five digits as the approving device shows it (so "same" is not pressed blindly)
-  and confirmed. A mismatch, or no answer, locks the vault and ends the session. A server that
-  forged the bundle too is caught only by this comparison.
+  ("Public-key bundle and fingerprint") with four of its twelve groups hidden, picked at random after
+  the bundle arrived, and treats the vault as open only after the person has typed those four groups
+  as the approving device shows them (so "same" is not pressed blindly) and confirmed. Picking them
+  afterwards means a forged bundle cannot have been made to agree in the groups asked. A mismatch,
+  or no answer, locks the vault and ends the session. A server that forged the bundle too is caught
+  only by this comparison.
 - **What the approving device shows.** Every client that can approve (the Kemlock app, the browser
   extension, the web vault) shows the fingerprint of its own account's bundle, worked out from its own
   unlocked keys and never taken from the server, on a screen of its own that is reachable at any
@@ -760,8 +828,8 @@ for several keys, one of them with a group that wraps the list.
 - Private key: `ML-DSA-65 seed ξ (32) ‖ Ed25519 seed (32)`, 64 bytes.
 - The signed message is `m' = "kemlock/v1/sig1" ‖ lp(context) ‖ lp(message)`. The contexts are
   `"bundle"`, `"manifest"`, `"confirm"` and `"unchained-confirm"` ("Member confirmation"),
-  `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain") and `"item-write"` ("Signed item
-  writes").
+  `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain"), `"item-write"` ("Signed item
+  writes") and `"first-password"` ("Proof for a first password").
 - Signature: `ML-DSA-65.Sign(sk_m, m', ctx = empty) (3309) ‖ Ed25519.Sign(sk_e, m') (64)`,
   3373 bytes. ML-DSA signing may be hedged or deterministic; verifiers accept both.
 - Verification passes only when both verify over the same `m'`.
@@ -862,6 +930,12 @@ Each item has its own random 32-byte item key. The revision is part of what is s
 **client assigns it**: a new item is revision 1, and each write is the previous revision plus one.
 The server stores what it is sent, checks `If-Match` against the stored revision and refuses any
 revision that isn't the stored one plus one.
+
+An item id belongs to one owner on a server. A write of an id another owner holds, a vault item
+written into a space under its old id included, is refused with `409` `already-exists`, and the
+problem carries `itemId`, the id the writer sent, so the client can give that item a new id (and, in
+a batch, which stores nothing then, knows which write it was). Nothing is said of the item that
+holds the id.
 
 ```
 aad        = "kemlock/v1/item" ‖ item id (16) ‖ u64be(revision) ‖ lp(kind) ‖ owner (17)
@@ -1111,6 +1185,14 @@ carries `linkedLoginId` (the login's item id); a client reads it as a link on bo
 shows the code), removes it when the person unlinks them from either side, and never copies it
 into `links`.
 
+### `importedFrom`: where an imported item came from
+
+An item the web vault imported holds `importedFrom`, 32 hexadecimal characters worked out from the
+bytes of the file, the format it was read as and the entry. An import skips an entry whose value an
+item of the same owner already has, in the Trash or not, so an import that stopped half-way can be
+run again. A client keeps it as it keeps every member it doesn't read. An export to
+another app's format leaves it out; a Kemlock export keeps it, as it keeps every member.
+
 ### `fields`: custom fields
 
 Any kind but `passkey` and `file` may hold custom fields, as a list of
@@ -1196,6 +1278,13 @@ was saved goes on from that item, and does not send a file that the body already
 the attachment `id`) again. It deletes from the server the files a person removed last, once no
 body names them. Files count against the person's attachment
 quota, and the server refuses a file over its size limit.
+
+A space's item takes files too, which count against the space's attachment quota. Starting,
+sending, finishing and deleting a file take a confirmed member with edit on the item's
+collection; reading one takes a confirmed member with access to it. While the space or the
+collection waits for new keys, all of them are refused (`423` `space-keys-pending`), as item
+writes are. Someone outside the space, or without access to the collection, is told `404`; a
+member who may only view is told `403` for a write.
 
 The server keeps a file under one item's id, so a client that makes a new item from an old one (a
 copy of a note, a move to another owner, a merge of notes) sends each file again under the new item.
@@ -1330,8 +1419,13 @@ keeps one of them from freezing it.
   (`user:`) with the `sig1` key of its own keys, never a bundle the server served; a space's with the
   bundle of a signer the space vouches for ("Using the state", Manifest). It keeps, per owner, the
   manifest of the highest counter it has verified and the ids it saw deleted, with the tombstone's
-  revision, for as long as the server keeps tombstones (180 days). It refuses a lower counter, another
-  manifest at the same counter, or none where it has seen one, and shows the person that it did.
+  revision. Only a deletion someone allowed made counts: one a verified list names, or a served
+  tombstone the account wrote itself or whose write signature verifies, and never one the client
+  refused. A server can make a tombstone for any id, so its own is remembered of none, and a restore
+  is never taken for a reason to delete for it. A deleted id is **remembered for good**: once the server and the manifest have dropped
+  its tombstone (after 180 days) nothing else says an old copy of the item was deleted. It refuses a
+  lower counter, another manifest at the same counter, or none where it has seen one, and shows the
+  person that it did.
 - **Comparing.** Against the manifest it holds, an item served at a lower revision than its entry is
   *rolled back*; a live entry whose item is not served at all, not even as a tombstone, is *missing*
   (a member of a space is sent every envelope of it, so this holds there too); an id seen deleted that
@@ -1342,11 +1436,17 @@ keeps one of them from freezing it.
   a deletion by that writer and is accepted; a revision more than 2^32 above the entry's is *implausible*; an item at its
   entry's revision with another ciphertext hash or deleted state is in *conflict*, unless that copy's
   write signature verifies: two servers of a federation may each pick another head at one revision,
-  so a signed one is accepted as a *sibling*, and the next manifest lists it. A copy signed by a
+  so a signed one is accepted as a *sibling*, and the next manifest lists it (a space has no
+  sibling: the client holds a second signed copy at the listed revision, "What each party checks"). A copy signed by a
   member since removed counts as signed only when it is the very copy accepted before. Each warning
   is shown to the person. An item newer than its entry, or not listed, was written by a device that
-  has not signed a manifest since (an app that writes none, for one), and is accepted.
-- **Writing.** After its own writes, and only then, a client signs the manifest it last accepted
+  has not signed a manifest since (an app that writes none, for one), and is accepted by the comparison;
+  whether it is *taken in* is up to its write signature ("Signed item writes", "What each party
+  checks").
+- **Writing.** After its own writes, and only then (but for the web vault's first list of the
+  account's own vault: it has none yet, so it signs one before its first signed write, else a tab
+  closed between the two would leave an owner seen to sign with nothing naming its unsigned items,
+  every one held), a client signs the manifest it last accepted
   with items it was served taken in, at a counter one above the highest it knows (above the server's
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so
@@ -1356,6 +1456,28 @@ keeps one of them from freezing it.
   nothing for an id it flagged or saw deleted, so signing never makes a rollback, a hidden item
   or a resurrection permanent. A tombstone that is neither served nor remembered as seen is dropped,
   so the manifest does not outgrow the server's size limit.
+- **A deleted item served again.** At a revision above its tombstone's it was written since, or made
+  up: it is taken like any item no list names (on its write signature, or held). At or below it,
+  within 180 days of the deletion, it is *resurrected*. Later the id may have been made again from
+  revision 1, and no list or signature tells that from the deleted copy served once more: it is a
+  new write only when this device made it, or when the `updatedAt` or `addedAt` in it is more than
+  5 minutes after the deletion was first seen, and is then judged as any item. A tombstone two
+  revisions or more above the one remembered is another deletion (the item lived in between), and
+  the time is that one's. Anything else,
+  content that can't be read included, is **held**: not shown as current, not newly listed, and
+  named to the person, who deletes it or keeps it (written again, `updatedAt` now; who may not
+  write it can read it). After a restored server is accepted, a client makes a space's remembered
+  deletions again, all of them; in the account's own vault it makes the ones younger than 180 days
+  again and keeps the older to hold by. A deletion is forgotten only once the server is seen to hold
+  the item again and the deletion is put by to be made anew. More than 20 at once are named to the
+  person first, who has them deleted or keeps the items. In the web vault, a copy put by of an item
+  the restored server says is deleted is never sent under that id: the person keeps it as a new item
+  or gives it up.
+- **Leaving items out.** A list signed over one that can't be read carries the entries of the old one
+  that still match what is served. Where it would still leave out an item the client has not seen
+  deleted, the client names the items and signs only once the person has said so. So does a blank
+  entry ("What each party checks") that nothing bears out, its item not served or served below it:
+  it vouches for no copy, and the person may sign without it.
 
 ## Signed item writes
 
@@ -1414,6 +1536,13 @@ signature covers those).
   `edit` on the collection, and the writer's bundle is the one the chain records for it. For an
   unchained space it is the server's confirmed member list and the member's confirmed bundle
   ("Member confirmation"). A deletion needs the same edit access as any write.
+- **A writer who may write no more.** A client asks the right of the item's own collection, as the
+  member list stands now. A write signed by a member since taken out of the space, or since left
+  without edit on that collection, is still theirs, but it may have been made after: the client takes
+  it in only as the copy it accepted before, its floor or what the verified manifest lists.
+- **A move.** A write that names another collection than the copy the client accepted before takes
+  edit on both, or a member could take over an item of a collection they can only view by writing it
+  into one of their own. Short of that it counts as a write of a writer who may write no more.
 
 ### Where it travels
 
@@ -1466,7 +1595,8 @@ owner is `422` `signature-required`. Nothing is stored.
 **A client, on sync**, for each `kem1` revision it is served, tombstones included. It checks the
 signature under the writer's bundle, taken as follows: the account's own `sig1` key for its own
 vault, never a bundle the server served; for a space, the bundle of a writer the space vouches for
-("Using the state"), who must be allowed to write the item's collection. The verdict is one of:
+("Using the state"), who must be allowed to write the item's collection and, when the client has
+accepted a copy of the item in another collection, that one too. The verdict is one of:
 
 - `signed`: the signature verifies and the writer is allowed.
 - `unsigned`: none came.
@@ -1474,22 +1604,109 @@ vault, never a bundle the server served; for a space, the bundle of a writer the
 - `unknown`: it can't be checked now: the vault is locked, the writer's bundle at that key version
   isn't held, or the space doesn't vouch for the writer (a member who has left, say).
 
-A revision at or below the revision the client already holds is never a change. Otherwise the
-client takes a revision in as the item's current one when it is `signed`; it **never takes in an
-`invalid` one**; and for an `unsigned` or `unknown` one it follows its own record, never what the
-server says. It keeps, per owner, the highest revision of each item it has seen with a valid
-signature (the **floor**), sealed in its local store so a reload or a fresh full sync still has it.
-It takes in no `unsigned` or `unknown` revision above an item's floor, tombstones included, and
-once it has seen the owner signed it takes in none of an item it holds at all, and it shows the
-refusal to the person, who still has the revision they held. An item it never saw signed, and an
-item on a client that has never seen the owner signed, is taken in as it always was. So a server
-can't turn signing off by leaving it out for what the client has seen, which is why the signed
-manifest stays: it lists revisions the owner's devices signed, for the rest.
+A client **takes a revision in** as the item's current one, or doesn't, by these rules, in this order.
+It keeps, per owner, the highest revision of each item it has seen with a valid signature (the
+**floor**: the revision, the ciphertext's hash and the deleted state), sealed in its local store so a
+reload or a fresh full sync still has it. It has **seen an owner sign** once it has a floor for that
+owner, or a `signed` revision of it in this session.
+
+1. A revision lower than the one the client holds is never a change. One at the same revision
+   replaces it only when it is `signed` by a current writer (a sibling a federation picked). A space
+   has no sibling: a signed copy at the revision the list names, with another hash, is **held**.
+2. An `invalid` revision is never taken in.
+3. A `signed` revision is taken in, unless it is below the item's floor, or live at or below a floor
+   that is a deletion, and the verified manifest does not list exactly it: that is an old copy served
+   again, or a deleted item come back, and it is **held**.
+4. An `unsigned` or `unknown` revision of the account's own vault is taken in while the client has
+   not seen it sign.
+5. An `unsigned` or `unknown` revision of an owner it has seen sign, and of any space, whether seen
+   sign or not (a new browser has seen nothing, and a server can leave every signature out),
+   tombstones included:
+   - below the item's floor, it is refused;
+   - `unsigned`, for an owner that is **signed-only** ("The signed-only flag"), it is refused;
+   - when it is the very copy the floor pins, or the verified manifest ("Signed manifest") lists
+     exactly it (revision, hash, deleted state), it is taken in;
+   - otherwise it is **held**: the revision already held stays, this one is kept aside and shown to the
+     person, and it is judged again at each sync, when a newer manifest, a member list that could not
+     be read before, or a space since trusted may vouch for it.
+
+A revision under another owner than the item the client holds with that id never replaces or deletes
+it. A revision already taken in is never taken away by a later verdict. A held tombstone of an item the
+client neither holds nor knows as live (from its floor or the manifest) changes nothing, and is not
+shown.
+
+**Why this lets the apps in and keeps a server out.** An app that can't sign an item still signs the
+manifest that lists what it wrote, with its account's `sig1` key. A server or a replica holds no such
+key, so it can't make either signature:
+
+- it can't **roll an item back**: a revision below the floor is refused, and an older manifest has a
+  lower counter than the one the client keeps;
+- it can't **delete** one: a tombstone it made is neither signed nor listed, so the item stays;
+- it can't **swap** one: the manifest names the ciphertext's hash, and the envelope opens only under
+  its own id, revision, kind and owner.
+
+What is left open: a client that has never seen its own vault signed takes what it is served of it,
+so the signed manifest ("Signed manifest") is what notices a change there. A space's manifest may be signed by any
+member who may edit one of its collections, so such a member, working with the server, could have an
+unsigned change of another collection they hold the key of listed, and taken in; the server itself
+refuses that write. Signed-only closes it.
 
 The manifest keeper uses the verdict for deletions ("How a client uses it"): a tombstone whose
 signature verifies, by the account itself or by a member allowed to write the collection, is a
 deletion by that writer, not a "deleted by another device or the server". It is not flagged, and the
 next manifest may list the item as deleted.
+
+**Former writers.** A space's manifest stays readable after its signer may write no more: otherwise a
+space whose last list was signed by someone who has since left, or lost edit, could never have its
+marked keys replaced. A **writer** is a confirmed member with edit on a collection. The chain state
+keeps, for each member, a former bundle, whether they were a writer when they lost it, and the keys
+replaced since:
+
+- a record that leaves a confirmed writer without edit on every collection (`grant`, `ungrant`,
+  `collection-delete`, `group-members`, `group-delete`) keeps their bundle of then, as a removal of a
+  writer does; a later removal keeps it through;
+- after a `keys` record that rotates the space key, each former writer gets, per collection, the
+  first key version made by that record or after it.
+
+A client takes a manifest in this order:
+
+1. the very bytes it verified before, whoever may sign now, with what it noted of their signer;
+2. one signed by a member who may write now; else by a former writer under their former bundle,
+   while the client holds no manifest of the space or no space key has been replaced since. That
+   list is **former-signed**;
+3. a former-signed list is refused (*former signer*) by a client that holds none when keys have been
+   replaced since and any item of the space it reads is under one of the newer keys: a list made with
+   an old key can't have been made for those. The client says who can fix it: any member who can
+   edit opens Kemlock and syncs a change.
+
+A blank entry names an item at a revision and vouches for no copy of it. A served revision below it
+is rolled back and an item not served at all is missing, as for any entry; a copy at its revision or
+above is taken on the client's own accepted copy or on the write signature of a member who may write
+now, and held otherwise. A client that takes the item in signs its real hash in the next list; one
+that accepted a copy at that revision before keeps vouching for that copy. A held one stays blank, so
+it drops off no list, and whoever may only view can read it. A tombstone only a former-signed list
+names counts for nothing: the next list carries the entry this browser accepted before, or none.
+
+While a member a restore brought back is in a space, a client checks nothing of it, takes nothing of
+it in and signs nothing for it: what was served waits until they are removed again or kept. A list
+refused because the space waits for new keys is signed after them.
+
+A client that may write signs a space's list again once its signer no longer may (at the next check),
+whether it accepted that list before or takes it as former-signed, so that a browser with no copy of
+its own does not meet a former writer's list.
+
+**A former-signed list vouches for little.** A client takes an item on it only as a copy it accepted
+before (its floor, or an earlier list), or, above that revision, on the write signature of a member
+who may write now; everything else is held and named. It is never a reason to list an entry again,
+and a key replacement carries the same items and names the rest: nothing is sent until the person
+says to hold them, after which nobody can read them again. When the web vault signs over such a list,
+it carries an entry of it only if the last list a current writer signed, and this browser accepted,
+has the very same one; it would have listed that entry anyway. Every other live item the
+former-signed list names it writes as a **blank entry**, never the former writer's own: the id and
+the revision with 32 zero bytes for the hash, `deleted` 0. A removed member's signature counts for
+nothing else, so a server working with them can't have what they write after the removal taken in.
+In a space with no chain nothing says what was replaced, so only a client that holds no manifest
+takes a former member's, and only as former-signed.
 
 ### The signed-only flag
 
@@ -1737,7 +1954,7 @@ Verification turns a chain into a **state**. The state before the first record i
 | --- | --- |
 | head, epoch | `(seq, link)` of the last record, and its epoch. |
 | home | The server id and promotion hash of the last `fence`, or none. |
-| members | By account id: role, custom permissions (a set), status (`invited`, `confirmed` or `removed`), who invited them, and once confirmed their bundle, its self-signature, and either their confirmation (statement, signature, confirmer, `seq`) or the `seq` of their last `rekey`. |
+| members | By account id: role, custom permissions (a set), status (`invited`, `confirmed` or `removed`), who invited them, and once confirmed their bundle, its self-signature, and either their confirmation (statement, signature, confirmer, `seq`) or the `seq` of their last `rekey`. A removed member keeps only their last bundle and its self-signature. |
 | space | The space key version and whether it is **marked**; the space name's hash and name version. |
 | collections | By id: parent or none, name hash and name version, key version, marked or not. |
 | groups | By id: name hash and name version, and the set of member ids. |
@@ -1958,7 +2175,9 @@ is by grant only.
 - `member` is in the space (invalid).
 - `replace` is exactly the key refs `k` with a non-empty Lost(`k`) across this record (invalid).
 
-State: the member's status is `removed`, and the record keeps nothing else of them. Every grant
+State: the member's status is `removed`. The state keeps their last bundle and its
+self-signature, only to verify what they signed before the removal (a manifest, say): a removed
+member signs no record, and no key is sealed to them. Nothing else of them is kept. Every grant
 `user:<member>` is deleted, and the member leaves every group. Every key in `replace` is marked. So a
 confirmed member's removal always marks the space key, and every collection key they held. See
 "Removal and replacement".
@@ -2025,7 +2244,9 @@ State: the collection's parent is `parent`, or none.
 ```
 
 - `collection` exists, and no collection has it as parent (invalid). The server also refuses it
-  while the collection holds a live item.
+  while the collection holds a live item (`422` `collection-not-empty`), checked in the
+  transaction that appends the record, so no item write lands between the check and the delete.
+  A replica applying its home's records doesn't check.
 
 State: the collection, its grants, its seals, key checks and commitments are gone, and its id is
 retired. Nobody holds a key of it any more, so nothing is marked; a client refuses every item that
@@ -2428,7 +2649,10 @@ made as a chain wherever the client can build one.
   Refused revisions are held and shown, as unlisted items are. The member who replaces `c`'s key
   writes again only the items it accepted and the latest manifest lists, under the new version, and
   names every other live item as held ("What the server checks", I3). So a removed member's write
-  under a key they kept is never re-wrapped into the new key.
+  under a key they kept is never re-wrapped into the new key. An item that member would write again
+  and can't open stops the replacement; it is named held instead only when the person, told which
+  items and that they can then only be deleted, says so, and never an item the client can open.
+  Without that, one item nobody can open would keep a marked key in use for good.
 - **Manifest.** The space manifest at `/kem/v1/manifests/space:<id>` is accepted only from a signer the
   verified chain shows as `confirmed` with `edit` on at least one collection, and its `"manifest"`
   signature is checked with that signer's chain-recorded bundle.
@@ -2478,7 +2702,11 @@ made as a chain wherever the client can build one.
   objects in ascending `seq` from `0` to the head, with exactly their members and unpadded
   base64url.
 - G2. `?from=<seq>` answers the records with `seq ≥ from`: an empty array past the head, and `400` for
-  a value that isn't an integer from `0`.
+  a value that isn't an integer from `0`. With `?limit=<n>` (an integer from `1`) beside it, the
+  answer is one page, `{"records": [...], "more": bool}`: at most `n` records (the server may answer
+  fewer, and keeps a page to about 4 MiB, but always at least one when there is one), and `more`
+  says whether records follow the last one. A client reads on from the last `seq` plus one. An
+  answer without `more` is from a server without pages, and is the whole chain.
 - G3. Only an invited or confirmed member gets the chain. Any other account, a removed member
   included, gets `404`, as for every other space route. This holds for a `POST` too: it answers `404`, not
   a `409` with the head, to anyone but a member of a space that exists or has a chain.
@@ -2661,6 +2889,10 @@ Only a member's client makes a record.
 A queued change is one of: add a member (`invite`), remove or revoke one (`remove`), change a role
 (`role`), set a grant (`grant`), take a grant away (`ungrant`). Only a confirmed Owner or Admin
 sees or answers them; anyone else gets `404` or `403`.
+
+An SSO group rule is applied at every sign-in, so what it asked once for an account in a space is
+not queued again while that entry is waiting, dropped or answered. Changing the group rules forgets
+the dropped and answered entries.
 
 ```
 GET    /kem/v1/spaces/{id}/chain/pending         the pending changes, oldest first
@@ -3085,17 +3317,22 @@ One JSON object, two-space indented, members in this order:
 - `folders` and `items` are Bitwarden's individual-vault JSON, each item's members in the order
   Bitwarden's exporters print them, so a Bitwarden client reads it unchanged. A Kemlock item maps to
   Bitwarden `type` 1 (login), 2 (secure note), 3 (card), 4 (identity) or 5 (SSH key); an item
-  kind Bitwarden has no type for becomes a secure note, and a one-time-password item linked to a
-  login that has no code of its own becomes that login's `totp` (the first one only), as Bitwarden
-  has no item that is only a code. A folder is one entry per path, named by the path, with the id
+  kind Bitwarden has no type for becomes a secure note, and a member Bitwarden has no place for
+  becomes a custom field. A one-time-password item of a login that has no code of its own becomes
+  that login's `totp` (one only: the login's `accountId`, else a `linkedLoginId`, else a two-way
+  link), and passkey items linked to a login become its `fido2Credentials`, as Bitwarden has no
+  item that is only a code or a passkey. A code whose settings are not the usual ones is written
+  as an `otpauth://` or `steam://` link. A folder is one entry per path, named by the path, with the id
   `uuid4form(SHA-256("kemlock/v1/export-folder" ‖ path)[0..16])`, where `uuid4form` sets the version
   nibble to 4 and the variant bits as RFC 9562 does, so the same vault always names its folders the
   same.
 - `kemlock` is present in the `kemlock-json` variant only, and Bitwarden ignores it. `version` is 1;
   `items` lists every item of the export, of every kind and in the vault's order, each as
   `{ "id", "kind", "data" }` with `data` the item's plaintext JSON object exactly as Kemlock stores
-  it. Kemlock's own reader (`kemlock-import`) imports from `folders` and `items`, the Bitwarden
-  part, and doesn't read this member; it is there for a reader that wants every field.
+  it. Kemlock's own reader (`kemlock-import`) reads this member when `version` is 1 and `items`
+  holds anything, and then nothing of the Bitwarden part: restoring an export gives every item back
+  as it was, under new ids. The export holds no file bytes, so attachments and File items' files
+  are not restored.
 
 ## Duplicate tags
 
@@ -3218,7 +3455,7 @@ v2 = u8(2) ‖ u16be(n) ‖ n × (owner (17) ‖ u16be(k) ‖ k × (server id (1
 
 Owners are ascending in the `u8(type) ‖ uuid` form above (type `0x01` or `0x02`, any other is
 refused, except `0x03` below), origins ascending, no sequence of 0, no owner with `k` of 0
-(an owner with nothing seen is left out), at most 1,024 owners and 256 origins each, and no trailing
+(an owner with nothing seen is left out), at most 16,384 entries and 256 origins each, and no trailing
 bytes. A cursor the server can't read is a full-sync-required answer. The server writes version 2 on every page it
 returns. A version 1 cursor is read as every owner at that vector, which is what it meant, and the
 page that answers it carries a version 2 cursor. An answer of "nothing changed" (304) has no page
@@ -3230,13 +3467,66 @@ cursor and the 304 answer follow them too. The cursor lists such an entry exactl
 that hold items in the spaces the account syncs when the page is issued, whatever access the
 account has on them, so a member who joins a space later finds its entries absent and is sent its
 held items from the start, as with the rest of that space, and a space the account leaves drops its
-entries. Entries count toward the 1,024. A version 1 cursor
+entries. Entries count toward the 16,384, and the server leaves held entries past it out, so it
+never issues a cursor it won't read. A version 1 cursor
 has none. The cursor lists exactly the owners the account syncs when a page is issued, so a space
 the account is removed from drops out of it and is sent again from the start if the account joins
 it again. A space the device joined while it held a version 1 cursor stays missing its earlier
 items, because that cursor can't say which owners it was issued for; a device that finds items
 missing starts over with no cursor. Federation's cursors between servers stay version 1, one per
 vault.
+
+**A server restored from a backup** serves older items and an older signed list than its devices
+saw, and no client can tell that from a rollback. Every earlier cursor is then refused
+(full-sync-required), and a client that finds the list older, gone or unreadable signs nothing over
+it: it shows that and asks. Only when the person says the server was restored does it drop what it
+remembered of that owner, take what is served as the base, send back what it still holds that is
+newer, and sign a new list.
+
+The web vault puts what it holds by, sealed in the browser under the account's user key, before it
+lets go of any of it: at the full-sync-required answer, and before every step of a restore. It is
+kept per owner and shared by the browser's tabs, so a lock, a reload, a closed tab or a second
+restore loses nothing; where the browser's storage takes nothing, the person is told before going
+on. An owner's entries are sent only once the person has said its server was restored, and each
+stays until the server has it and a stored signed list names it. A copy written back pins the
+item's floor to the very revision written. None is written below what the signed list names, or
+while that list is refused: the person keeps it as a new item. The pinned floor no longer refuses
+what lies between it and the revision seen before, so a server that kept an earlier signed copy of
+the item can serve it over the one written back, and it is taken in as newer. What comes back that
+way is one of the person's own earlier versions. The signed list can't tell it from an edit made
+since the write, and the web vault keeps no second floor at the old revision, which would hold such
+an edit as an older copy until a list named it. Of two copies of one item the one
+edited last is sent and the others stay listed (by revision where an edit time is missing), and the
+settings item is merged field by field with what is served. Entries of an owner nothing was said of are dropped only once the
+server is seen to have them: the very copy, or a newer or deleted one where the owner's signed list
+and items agree. What the server lacks or has older is offered, by name, as soon as the owner's list
+itself verifies, whatever is still flagged of single items. A space is taken as the base only once its history is accepted and no member is
+back in it. An item the server has otherwise is kept for the person to decide, and an item deleted
+before the restore that the server brings back is deleted again. It offers this only where a restore
+can explain the refusal, not for a list whose signer may write no more.
+
+### Restored server: a space's chain
+
+A space's chain served after a restore agrees with the anchor and ends before it. At the space's
+home the client says so on its own ("this history goes back"), and not as a chain that can't be
+checked; at a replica, which may only be behind, and for every other failure, it can't be checked.
+The records the server lost are not offered back: a client keeps their links and the state they
+made, not the records, and a server takes a record only from its signer within ten minutes of its
+time.
+
+Before anything changes the person is shown what the shorter chain changes against the newest
+state this device kept, when that state is further on than the served head: members removed there
+who would be back, members with a higher role or more on a collection, members who would be
+missing, keys that go back, and whether the lists are complete (the kept state is exactly the
+anchor's head). Where they aren't complete, every other member of the shorter chain may be one
+removed since: accepting puts them in `returned` too, and lists them in `unchecked`. Accepting
+records `{seq, link, at, generation, returned, unchecked}` for the first record given up and drops
+the anchor. The shorter chain is then held **uncompared**: what is served must
+extend it, and no key is opened until the fingerprint is compared again, a chain of the account's
+own included. A record given up again is `generation + 1`; verifying a chain that holds it sets
+`lifted`. While a member who came back is in the space, nothing is written to it until they are
+removed again or the person keeps them. The web vault keeps all of this in the browser, sealed
+beside the anchors; the apps sync it with their anchors.
 
 ## Server-side secrets
 

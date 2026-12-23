@@ -135,10 +135,11 @@ where
             .map_err(|_| AppError::Invalid("the passkey challenge is invalid"))?;
         let challenge: SignInChallenge = serde_json::from_slice(&plain)
             .map_err(|_| AppError::Invalid("the passkey challenge is invalid"))?;
-        if challenge.v != CHALLENGE_VERSION
-            || self.sessions.env.now().unix_timestamp() >= challenge.exp
-        {
-            return Err(AppError::Invalid("the passkey challenge has expired"));
+        if challenge.v != CHALLENGE_VERSION {
+            return Err(AppError::Invalid("the passkey challenge is invalid"));
+        }
+        if self.sessions.env.now().unix_timestamp() >= challenge.exp {
+            return Err(AppError::ChallengeExpired);
         }
         Ok(challenge)
     }
@@ -155,9 +156,10 @@ where
     /// more. `SsoError::SsoRequired` means the passkey was right but a space the account belongs to
     /// requires single sign-on.
     pub async fn verify(&self, input: PasskeyVerifyInput) -> Result<PasskeySignedIn, SsoError> {
-        let challenge = self
-            .open_challenge(&input.challenge)
-            .map_err(|_| AppError::Unauthorized)?;
+        let challenge = self.open_challenge(&input.challenge).map_err(|e| match e {
+            AppError::ChallengeExpired => e,
+            _ => AppError::Unauthorized,
+        })?;
         if !bool::from(challenge.jkt.as_bytes().ct_eq(input.jkt.as_bytes())) {
             return Err(AppError::Unauthorized.into());
         }

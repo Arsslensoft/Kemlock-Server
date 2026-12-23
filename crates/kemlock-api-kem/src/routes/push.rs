@@ -57,15 +57,33 @@ where
 }
 
 /// The body of `POST /kem/v1/devices/push-token`.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PushTokenRequest {
     /// `"apns"` (iOS) or `"unifiedpush"` (Android). `"fcm"` is no longer accepted.
     pub(crate) kind: String,
     /// The token the push service gave the app, 1 to 512 characters with no whitespace. For
     /// `"unifiedpush"` it is the endpoint URL the distributor gave: `https` on port 443 or 8443,
-    /// no user name or password. The server sends "sync now" to it itself.
+    /// no user name or password. The server pushes to it itself.
     pub(crate) token: String,
+    /// The endpoint's Web Push public key (RFC 8291): an uncompressed P-256 point, 65 bytes, in
+    /// base64url without padding. With `auth`, only for `"unifiedpush"`; both or neither.
+    #[serde(default)]
+    pub(crate) p256dh: Option<String>,
+    /// The endpoint's Web Push authentication secret, 16 bytes in base64url without padding.
+    #[serde(default)]
+    pub(crate) auth: Option<String>,
+}
+
+impl std::fmt::Debug for PushTokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The token and the secret are the device's.
+        f.debug_struct("PushTokenRequest")
+            .field("kind", &self.kind)
+            .field("token", &"<redacted>")
+            .field("auth", &self.auth.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
 }
 
 fn registration<S, P, K, R>(env: &Env<S, P, K, R>) -> RegisterPushToken<S, R, P>
@@ -98,7 +116,13 @@ where
         .filter(|kind| kind.registrable())
         .ok_or_else(|| Problem::bad_request("the kind must be apns or unifiedpush"))?;
     registration(&env)
-        .register(&caller.0.actor, kind, &request.token)
+        .register_with_keys(
+            &caller.0.actor,
+            kind,
+            &request.token,
+            request.p256dh.as_deref(),
+            request.auth.as_deref(),
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -139,7 +163,8 @@ where
 /// The push-token routes. Merge it beside [`crate::router`]; it has no fallback.
 ///
 /// ```text
-/// POST    /kem/v1/devices/push-token   { "kind": "apns" | "unifiedpush", "token": "..." }   204
+/// POST    /kem/v1/devices/push-token   { "kind": "apns" | "unifiedpush", "token": "...",   204
+///                                        "p256dh"?: "...", "auth"?: "..." }
 /// DELETE  /kem/v1/devices/push-token                                                 204
 /// ```
 pub fn router<S, P, K, R>(api: Api<S, P, K>, push: R) -> Router
@@ -170,7 +195,7 @@ where
     request_body = PushTokenRequest,
     responses(
         (status = 204, description = "The token is kept for the signed-in device"),
-        (status = 400, description = "Not apns or unifiedpush (fcm is no longer accepted), a token that isn't 1 to 512 characters with no whitespace, or a UnifiedPush endpoint that isn't an https URL on port 443 or 8443 (or the account already has 20)", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "Not apns or unifiedpush (fcm is no longer accepted), a token that isn't 1 to 512 characters with no whitespace, a UnifiedPush endpoint that isn't an https URL on port 443 or 8443 (or the account already has 20), or p256dh and auth that aren't both given, aren't for a UnifiedPush endpoint or aren't a 65-byte point and 16 bytes in base64url", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -213,5 +238,10 @@ mod tests {
         let extra: Result<PushTokenRequest, _> =
             serde_json::from_str(r#"{"kind":"apns","token":"abc","user":"x"}"#);
         assert!(extra.is_err());
+        let keys: PushTokenRequest = serde_json::from_str(
+            r#"{"kind":"unifiedpush","token":"secret-topic","p256dh":"BA","auth":"secret"}"#,
+        )
+        .expect("reads");
+        assert!(!format!("{keys:?}").contains("secret"));
     }
 }

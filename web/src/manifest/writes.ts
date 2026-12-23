@@ -15,6 +15,8 @@
 //             write names an older key version of the writer whose bundle this browser has no pin
 //             for (bundleHistory.ts).
 //
+// In a space the writer's right to edit is asked of the item's own collection.
+//
 // A write names the key version it was signed under. At the writer's current version it is checked
 // with the account's own key (its own vault) or the bundle the space vouches for; at an older one
 // with that version's bundle from the server's history, taken only when it is the one this browser
@@ -27,8 +29,8 @@ import type { BundleHistory } from './bundleHistory';
 import type { SpaceSigner } from './keeper';
 
 /**
- * `former`: the signature verifies, and its writer is a member the space has taken out. What they
- * wrote while they were a member counts, but a revision above what this browser accepted before
+ * `former`: the signature verifies, and its writer is a member the space has taken out, or one who
+ * may no longer edit the item's collection. What they wrote while they could counts, but a revision above what this browser accepted before
  * (its signed floor, the accepted manifest) may have been made after, by whoever holds their key,
  * so the vault takes in no such revision (`vault.ts`).
  */
@@ -52,8 +54,11 @@ export interface WriteChecker {
    * bundle) is asked again. Within a sync each is asked once, however many items name it.
    */
   beginSync(): void;
-  /** The verdict for an item as served. */
-  verdict(dto: ItemDto): Promise<WriteVerdict | undefined>;
+  /**
+   * The verdict for an item as served. `from` is the collection of the copy this browser accepted
+   * of it, when it has one: a write of a space counts only when its writer has edit there too.
+   */
+  verdict(dto: ItemDto, from?: string): Promise<WriteVerdict | undefined>;
 }
 
 /** How long what was looked up is kept when no sync says otherwise. */
@@ -81,8 +86,10 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
     }
     return answer;
   };
-  const spaceBundle = (space: string, writer: string) =>
-    memoized(`space/${space}/${writer}`, () => deps.spaceSigner(space, writer, { former: true }));
+  const spaceBundle = (space: string, writer: string, collection: string | undefined) =>
+    memoized(`space/${space}/${writer}/${collection ?? ''}`, () =>
+      deps.spaceSigner(space, writer, { former: true, collection }),
+    );
   const pastBundle = (writer: string, version: number) =>
     memoized(`past/${writer}/${version}`, async () => (await deps.history?.past(writer, version)) ?? null);
   return {
@@ -90,7 +97,7 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
       memo = new Map();
       since = now();
     },
-    async verdict(dto) {
+    async verdict(dto, from) {
       const { writer, writerKeyVersion, writeSignature } = dto;
       if (!writer && writerKeyVersion == null && !writeSignature) return 'unsigned';
       if (!writer || writerKeyVersion == null || !writeSignature) return 'invalid';
@@ -111,7 +118,8 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
           return (await deps.crypto.itemWriteVerify(past, fields, writeSignature)) ? 'signed' : 'invalid';
         }
         const space = dto.owner.slice('space:'.length);
-        const bundle = await spaceBundle(space, writer);
+        const collection = dto.collectionId ?? undefined;
+        const bundle = await spaceBundle(space, writer, collection);
         const parsed = bundle ? parseBundle(bundle) : null;
         if (!bundle || !parsed) return 'unknown';
         if (writerKeyVersion > parsed.keyVersion) return 'unknown';
@@ -129,7 +137,14 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
           signer = past;
         }
         if (!(await deps.crypto.itemWriteVerify(signer, fields, writeSignature))) return 'invalid';
-        return deps.spaceSigner.standing?.(space, writer) === 'removed' ? 'former' : 'signed';
+        if (deps.spaceSigner.standing?.(space, writer, collection) === 'removed') return 'former';
+        // Or a member who only views a collection could take an item out of it, by writing it into
+        // one of their own.
+        if (from !== undefined && from !== collection) {
+          if (!(await spaceBundle(space, writer, from))) return 'unknown';
+          if (deps.spaceSigner.standing?.(space, writer, from) === 'removed') return 'former';
+        }
+        return 'signed';
       } catch {
         // The worker is locked, or the member list could not be reached: no verdict.
         return 'unknown';

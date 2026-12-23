@@ -13,16 +13,18 @@ use chain_kit::{Chain, Person, Step};
 use common::{draft, memory, put, tombstone};
 use kemlock_app::SyncDelta;
 use kemlock_app::SyncOutcome;
-use kemlock_app::ports::ItemStore;
+use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_app::spaces::chain_project::{Batch, project};
 use kemlock_app::spaces::{
-    AppendOutcome, ChainAppend, ChainHead, ExternalChangeMode, ExternalSource, PendingChange,
-    PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo, StoredName, StoredRecord, StoredSeal,
+    AppendOutcome, COLLECTION_HOLDS_ITEMS, ChainAppend, ChainHead, ExternalChangeMode,
+    ExternalSource, PendingChange, PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo,
+    StoredName, StoredRecord, StoredSeal,
 };
+use kemlock_app::sso::{GroupRule, SpaceRole as ProviderRole, SsoSettings, SsoSettingsRepo};
 use kemlock_crypto::space_chain::{self as sc, KeyRef, NameTarget};
 use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, Grantee, Member, MemberState, Space,
-    SpaceRole,
+    SpaceError, SpaceRole,
 };
 use kemlock_domain::{ItemDraft, ItemId, Owner, SpaceId, SyncCursor, UserId, VersionVector};
 use kemlock_store_sql::SqlStore;
@@ -463,6 +465,58 @@ async fn answering_marks_the_queued_change_done_in_the_appending_transaction() {
 }
 
 #[tokio::test]
+async fn a_dismissed_rule_is_not_queued_again_until_the_rules_change() {
+    let store = memory().await;
+    let (space, _, _) = chained(&store).await;
+    let account = UserId(Uuid::new_v4());
+    let mut provider = SsoSettings::new("https://idp.example.org", "kemlock", NOW);
+    provider.group_rules = vec![GroupRule {
+        group: "eng".into(),
+        space,
+        role: ProviderRole::Member,
+        collections: vec![],
+    }];
+    SsoSettingsRepo::put_sso_settings(&store, &provider)
+        .await
+        .expect("the rules");
+    queue_add(&store, space, account).await;
+    queue_add(&store, space, account).await;
+    let queued = store.pending_external(space).await.expect("pending");
+    assert_eq!(queued.len(), 1, "one entry for one question");
+
+    assert!(
+        store
+            .dismiss_external(space, queued[0].id)
+            .await
+            .expect("dropped")
+    );
+    queue_add(&store, space, account).await;
+    // Saved again with the same rules, the answer stands.
+    SsoSettingsRepo::put_sso_settings(&store, &provider)
+        .await
+        .expect("the same rules");
+    queue_add(&store, space, account).await;
+    assert!(
+        store
+            .pending_external(space)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+
+    provider.group_rules[0].group = "platform".into();
+    SsoSettingsRepo::put_sso_settings(&store, &provider)
+        .await
+        .expect("new rules");
+    queue_add(&store, space, account).await;
+    assert_eq!(
+        store.pending_external(space).await.expect("pending").len(),
+        1,
+        "new rules ask anew"
+    );
+}
+
+#[tokio::test]
 async fn held_items_are_kept_per_space() {
     let store = memory().await;
     let space = SpaceId(Uuid::new_v4());
@@ -554,9 +608,26 @@ async fn write(
     collection: CollectionId,
     draft: ItemDraft,
 ) -> kemlock_domain::Item {
-    SpaceRepo::put_item(store, draft, collection)
+    let by = an_owner(store, &draft).await;
+    SpaceRepo::put_item(store, by, draft, collection)
         .await
         .expect("the write is stored")
+}
+
+/// An owner of the space `draft` belongs to, who writes it.
+async fn an_owner(store: &SqlStore, draft: &ItemDraft) -> UserId {
+    let Owner::Space(space) = draft.owner else {
+        panic!("a space item");
+    };
+    SpaceRepo::load(store, space)
+        .await
+        .expect("loads")
+        .expect("the space exists")
+        .members
+        .iter()
+        .find(|m| m.role == SpaceRole::Owner)
+        .map(|m| m.user)
+        .expect("an owner")
 }
 
 fn under(mut draft: ItemDraft, key_version: u32) -> ItemDraft {
@@ -774,31 +845,32 @@ async fn a_write_under_the_current_key_version_releases_a_held_item() {
 }
 
 #[tokio::test]
-async fn a_write_under_an_old_key_version_leaves_the_item_held() {
+async fn a_write_under_an_old_key_version_is_refused_and_leaves_the_item_held() {
     let store = memory().await;
-    let (space, _sam, collection, held, _after) = held_after_a_replacement(&store).await;
+    let (space, sam, collection, held, _after) = held_after_a_replacement(&store).await;
     let owner = Owner::Space(space);
+    let stale = Err(StoreError::Space(SpaceError::StaleKeyVersion {
+        current: 2,
+    }));
 
-    // The use cases refuse this write (I2); a store that is handed it anyway doesn't lift the hold.
-    write(
-        &store,
-        collection,
-        under(draft(held.id, owner, Some(1), 2), 1),
-    )
-    .await;
+    // The use cases refuse this write (I2), and so does the store when it is handed it anyway.
+    let old = under(draft(held.id, owner, Some(1), 2), 1);
+    assert_eq!(
+        SpaceRepo::put_item(&store, sam, old, collection).await,
+        stale
+    );
     assert_eq!(store.held_items(space).await.expect("list"), vec![held.id]);
     let page = ItemStore::changes_since_each(&store, &[(owner, VersionVector::new())], 10)
         .await
         .expect("changes");
     assert!(!ids(&page.items).contains(&held.id));
 
-    // Nor does one under a version the collection has not reached.
-    write(
-        &store,
-        collection,
-        under(draft(held.id, owner, Some(2), 3), 3),
-    )
-    .await;
+    // Nor is one under a version the collection has not reached.
+    let ahead = under(draft(held.id, owner, Some(1), 2), 3);
+    assert_eq!(
+        SpaceRepo::put_item(&store, sam, ahead, collection).await,
+        stale
+    );
     assert_eq!(store.held_items(space).await.expect("list"), vec![held.id]);
 }
 
@@ -1176,4 +1248,39 @@ async fn usage_mysql_when_configured() {
     if let Some(store) = common::external("KEMLOCK_TEST_MYSQL_URL").await {
         all(&store).await;
     }
+}
+
+#[tokio::test]
+async fn an_append_that_deletes_a_collection_with_a_live_item_stores_nothing() {
+    let store = memory().await;
+    let space = SpaceId(Uuid::new_v4());
+    let sam = UserId(Uuid::new_v4());
+    let id = CollectionId(Uuid::new_v4());
+    let sam_keys = Person::new(*sam.0.as_bytes(), 1);
+    let mut real = Real::new(space);
+    let create = real.chain.create(&sam_keys, *id.as_bytes());
+    real.store(&store, &[create]).await;
+    let owner = Owner::Space(space);
+    let item = write(
+        &store,
+        id,
+        under(draft(ItemId::random(), owner, None, 1), 1),
+    )
+    .await;
+
+    let before = real.head.expect("a head");
+    let mut delete = append(Some(before), vec![record(before.seq + 1, 9, sam)]);
+    delete.changes = SpaceChanges::new(space);
+    delete.changes.collections_removed = vec![id];
+    assert_eq!(
+        store.chain_append(space, delete).await,
+        Err(StoreError::Backend(COLLECTION_HOLDS_ITEMS.to_owned()))
+    );
+    assert_eq!(store.chain_head(space).await, Ok(Some(before)));
+    assert_eq!(
+        SpaceRepo::item_collections(&store, &[item.id])
+            .await
+            .expect("links"),
+        vec![(item.id, id)]
+    );
 }

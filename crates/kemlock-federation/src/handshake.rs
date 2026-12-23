@@ -405,10 +405,11 @@ impl NonceCache {
     /// The most nonces held; only authenticated peers add to it.
     pub const CAPACITY: usize = 16_384;
     /// The most hellos one paired server may send in a minute, counted once the hello's signatures
-    /// have held. A peer opens a session for a visit, and one for each file it fetches from a
+    /// have held. A nonce is kept for up to twice the accepted clock difference, so one server at
+    /// this rate fills well under the cache and leaves the others their place. A peer opens a session for a visit, and one for each file it fetches from a
     /// peer's blob store, so an honest one may send a good many; a server that sends more than
     /// this is not served until the minute is over.
-    pub const HELLOS_PER_MINUTE: u32 = 600;
+    pub const HELLOS_PER_MINUTE: u32 = 300;
     /// The most servers whose hellos are counted; the ones the peers table can hold, and more.
     const MAX_COUNTED: usize = 4096;
 
@@ -429,6 +430,11 @@ impl NonceCache {
         }
         entry.1 = entry.1.saturating_add(1);
         entry.1 <= Self::HELLOS_PER_MINUTE
+    }
+
+    /// Whether `nonce` is recorded already.
+    pub fn seen(&self, nonce: &[u8; 32]) -> bool {
+        self.seen.contains_key(nonce)
     }
 
     /// Records a nonce sent at `timestamp`, or fails if it was seen.

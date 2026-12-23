@@ -18,12 +18,11 @@
 //! server made before an upgrade.
 
 use kemlock_server::Config;
-use kemlock_server::backups::{layout, run_backup, settings_from_env};
+use kemlock_server::backups::{layout, open_store, run_backup, settings_from_env};
 use kemlock_server::restore::{
     DRILL_KEY, RestoreOptions, drill_json, inspect_archive, restore, restore_check,
     restore_pre_migration,
 };
-use kemlock_store_sql::SqlStore;
 use std::path::PathBuf;
 use time::OffsetDateTime;
 
@@ -212,7 +211,7 @@ pub(crate) async fn run_backup_command(config: &Config, args: BackupArgs) -> u8 
             return 2;
         }
     }
-    let store = match SqlStore::connect(&config.database_url).await {
+    let store = match open_store(config).await {
         Ok(store) => store,
         Err(e) => {
             eprintln!("kemlock-cli: can't open the database: {e}");
@@ -272,7 +271,9 @@ async fn run_restore(config: &Config, args: RestoreArgs) -> Result<(), (u8, Stri
                      before that upgrade; writes since are lost. Stop the server and add --yes"
                 )));
             }
-            let replaced = restore_pre_migration(config, &version).map_err(|e| (1, e))?;
+            let replaced = restore_pre_migration(config, &version)
+                .await
+                .map_err(|e| (1, e))?;
             println!(
                 "the copy from before the upgrade to {version} is the database again; the one it \
                  replaced is at {}",
@@ -292,7 +293,7 @@ async fn run_restore(config: &Config, args: RestoreArgs) -> Result<(), (u8, Stri
             )
             .await;
             if args.record {
-                match SqlStore::connect(&config.database_url).await {
+                match open_store(config).await {
                     Ok(store) => {
                         let saved = store
                             .put_setting(

@@ -20,13 +20,14 @@
 // wrap needs the authenticator, so it is removed and the page offers to add it back after the install
 // (`removed.passkeys` says which). An account that is in a space is refused, because the space keys
 // must move to the new keys too.
-import { ApiError } from '@/api/errors';
-import type { Api } from '@/api/client';
+import { ApiError, mayHaveLanded, SessionRenewedError } from '@/api/errors';
+import { type Api, tokensFromResponse } from '@/api/client';
+import type { Session } from '@/app/session';
 import type { Proof } from '@/api/twoStep';
 import type { InstallRequest, RotationApi, RotationPlanDto, Rotated, StagedItemDto } from '@/api/rotation';
 import type { PasskeysApi } from '@/api/passkeys';
 import type { SendsApi } from '@/api/sends';
-import type { ItemDto } from '@/api/types';
+import type { ItemDto, TokenResponse } from '@/api/types';
 import type { CryptoPort } from '@/crypto-port';
 import {
   type PasswordKeyCrypto,
@@ -36,7 +37,9 @@ import {
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { CredentialsError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
+import { localReady, replacingKeys } from '@/local/gate';
 import { resealLocalStores } from '@/local/registry';
+import { resealJournal } from '@/local/resealJournal';
 import { parseBundle, uuidBytes } from '@/sharing/bundle';
 
 /** The page can't rotate this account. */
@@ -61,6 +64,18 @@ export class RotationProofSpentError extends Error {
   }
 }
 
+/**
+ * The install was sent and its answer never came: the server may or may not have the new keys, so a
+ * new Recovery Kit that was saved may or may not be the one that works.
+ */
+export class RotationUnknownError extends Error {
+  constructor(cause: unknown) {
+    super('It is not known whether the keys were rotated');
+    this.name = 'RotationUnknownError';
+    this.cause = cause;
+  }
+}
+
 /** The password was not it. */
 export class RotationPasswordError extends Error {
   constructor() {
@@ -77,6 +92,23 @@ export interface RotationProgress {
   total: number;
 }
 
+/** How a rotation treats the page's session (`RotationDeps.session`). */
+export function rotationSession(
+  api: Pick<Api, 'holdSession'>,
+  session: Pick<Session, 'sealedRoot' | 'keepForReload' | 'tokenStore'>,
+  now: () => number = () => Date.now(),
+) {
+  return {
+    hold: () => api.holdSession(),
+    keep: (tokens: TokenResponse) => {
+      // Sealed for the old key version: a reload asks for the master password.
+      session.sealedRoot.clear();
+      session.keepForReload(tokensFromResponse(tokens, now()));
+    },
+    use: (tokens: TokenResponse) => session.tokenStore.set(tokensFromResponse(tokens, now())),
+  };
+}
+
 export interface RotationDeps {
   api: RotationApi & PreloginApi & Pick<Api, 'opaqueStart' | 'sync'>;
   sends: Pick<SendsApi, 'list'>;
@@ -90,6 +122,7 @@ export interface RotationDeps {
       | 'rotationStart'
       | 'rotationResealItem'
       | 'rotationResealSend'
+      | 'rotationSignManifest'
       | 'rotationWrapPassword'
       | 'rotationKitMake'
       | 'rotationDeviceCopySeal'
@@ -114,6 +147,26 @@ export interface RotationDeps {
    * page shows the new Recovery Kit from this, so that a failure after it does not lose the pieces.
    */
   onInstalled?: (installed: { kit: { kitId: string; pieces: string[] } | null }) => void;
+  /**
+   * The page's session, whose tokens the install ends: until the function `hold` returns is called,
+   * a refused renewal does not end it; `keep` stores the new tokens for a reload of the tab
+   * without using them, and `use` uses them from then on.
+   */
+  session?: ReturnType<typeof rotationSession>;
+  /** Keeps each local value's copy under the new keys until the normal resealing is done. */
+  journal?: Pick<typeof resealJournal, 'prepare' | 'forget'>;
+  /**
+   * The vault's signed list as the install of `rewritten` leaves it (manifest/keeper.ts); null or
+   * left out, the install carries none.
+   */
+  manifest?: (rewritten: ItemDto[]) => Promise<Uint8Array | null>;
+  /**
+   * Shows the new Recovery Kit and resolves once the person has typed a piece back; false stops the
+   * rotation before anything is installed. The fresh proof the install needs is given with the
+   * answer, so that the time spent saving the pieces is not taken from its short life. `refused` is
+   * what refused the last proof: the same kit is shown again for another one.
+   */
+  confirmKit?: (kit: { kitId: string; pieces: string[]; refused?: unknown }) => Promise<false | { proof?: Proof }>;
 }
 
 export interface RotationInput {
@@ -350,9 +403,27 @@ async function sealBoxes(deps: RotationDeps, input: RotationInput, plan: Rotatio
   return { emergency, dropEmergency, recovery, dropRecovery };
 }
 
+/** Whether the server refused the request as it stood, which is how it refuses a proof. */
+function isRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400;
+}
+
 /** Whether the server said what changed since the plan was read. */
 function isIncomplete(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.slug === 'rotation-incomplete';
+}
+
+/** Another device stored a list while the items moved: build the next one above it. */
+function isStaleManifest(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.slug === 'stale-manifest';
+}
+
+/** The person did not save the new Recovery Kit: nothing was installed. */
+export class RotationCancelled extends Error {
+  constructor() {
+    super('the rotation was cancelled');
+    this.name = 'RotationCancelled';
+  }
 }
 
 /**
@@ -382,6 +453,10 @@ export async function rotateKeys(
   const staged = new Map<string, number>();
   const rewritten = new Map<string, ItemDto>();
   let installed = false;
+  const reseal = (label: string, sealed: string) => deps.crypto.rotationResealLocal(label, sealed);
+  const journal = deps.journal ?? resealJournal;
+  // From the install on, this session's tokens are dead and the new ones not yet in use.
+  let release: (() => void) | undefined;
   try {
     // The items.
     let items = await liveItems(deps);
@@ -413,6 +488,20 @@ export async function rotateKeys(
     // An account with no password has the kit and its devices as its ways back in: it always gets
     // a new kit, since the old one's pieces open nothing after the rotation.
     const kit = input.makeKit || !plan.hasPassword ? await deps.crypto.rotationKitMake() : null;
+    let stepProof = input.proof;
+    // Before the server has it: after the install an answer that is lost, a lock or a reload would
+    // take the only copy of the pieces, and for an account with no password the vault with them.
+    const confirm = async (refused?: unknown) => {
+      if (!kit || !deps.confirmKit) return;
+      const answer = await deps.confirmKit({
+        kitId: kit.kitId,
+        pieces: kit.pieces,
+        ...(refused !== undefined ? { refused } : {}),
+      });
+      if (!answer) throw new RotationCancelled();
+      if (answer.proof !== undefined) stepProof = answer.proof;
+    };
+    await confirm();
     let deviceCopy: InstallRequest['deviceCopy'];
     if (plan.deviceCopies.some((copy) => copy.deviceId === deps.deviceId)) {
       const copy = await deps.crypto.rotationDeviceCopySeal(deps.userId, deps.deviceId, toVersion);
@@ -423,8 +512,9 @@ export async function rotateKeys(
     onProgress({ phase: 'install', done: 0, total: 1 });
     let rotated: Rotated | undefined;
     let dropped = { emergency: 0, recovery: 0 };
-    for (let round = 0; round < MAX_ROUNDS && !rotated; round++) {
-      if (round > 0) {
+    let round = 0;
+    for (let attempt = 0; round < MAX_ROUNDS && !rotated; attempt++) {
+      if (attempt > 0) {
         plan = await deps.api.plan();
         if (plan.spaces > 0) throw new RotationBlockedError('spaces');
         items = await liveItems(deps);
@@ -436,6 +526,14 @@ export async function rotateKeys(
         ? await proveAndWrap(deps, input.email, input.password, input.secretKey)
         : undefined;
       const boxes = await sealBoxes(deps, input, plan);
+      // Signed now and stored with the items: a list the old key signed would stop every app.
+      const list = await deps.manifest?.(items.flatMap((item) => rewritten.get(item.id) ?? []));
+      const manifest = list
+        ? {
+            manifest: encodeB64(list),
+            signature: encodeB64(await deps.crypto.rotationSignManifest(list)),
+          }
+        : undefined;
       const request: InstallRequest = {
         rotationId,
         fromVersion: plan.keyVersion,
@@ -445,7 +543,7 @@ export async function rotateKeys(
         sealedPrivateKeys: encodeB64(started.sealedPrivateKeys),
         sealedPreviousPrivateKeys: encodeB64(started.sealedPreviousPrivateKeys),
         ...(proof ? proof : {}),
-        ...(input.proof !== undefined ? { proof: input.proof } : {}),
+        ...(stepProof !== undefined ? { proof: stepProof } : {}),
         ...(kit ? { kit: { kitId: kit.kitId, wrappedKey: encodeB64(kit.wrappedKey) } } : {}),
         dropKit: !kit && plan.kit !== null,
         ...(deviceCopy ? { deviceCopy } : {}),
@@ -457,15 +555,35 @@ export async function rotateKeys(
         dropRecovery: boxes.dropRecovery,
         sends: sendsNow,
         spacesHandled: false,
+        ...(manifest ? { manifest } : {}),
       };
       dropped = { emergency: boxes.dropEmergency.length, recovery: boxes.dropRecovery.length };
+      // Once the server has the keys, a reload, a lock or a crash takes the old ones with it.
+      // One cut short before is finished first: this journal takes its place.
+      await localReady(deps.userId);
+      await journal.prepare(deps.userId, reseal).catch(() => undefined);
+      release = deps.session?.hold();
       try {
         rotated = await deps.api.install(request);
       } catch (error) {
+        release?.();
         if (error instanceof ApiError && error.status === 401) throw new RotationPasswordError();
-        // A one-time proof may be spent: ask for a new one, don't retry with it.
-        if (isIncomplete(error) && input.proof !== undefined) throw new RotationProofSpentError();
-        if (!isIncomplete(error) || round === MAX_ROUNDS - 1) throw error;
+        // Anything but a refusal of the request leaves it open whether the server did it, and so
+        // whether the new kit is the one that works. (A renewed session: the request was not made.)
+        const unmade = error instanceof SessionRenewedError;
+        if (kit && !unmade && mayHaveLanded(error)) throw new RotationUnknownError(error);
+        // Refused, so the old keys stand and there is nothing to carry over.
+        if (!mayHaveLanded(error)) await journal.forget(deps.userId).catch(() => undefined);
+        // A one-time proof may be spent: ask for a new one, don't retry with it. With a kit on
+        // hand it is asked beside the same pieces, which the person has saved by now.
+        const spent = isIncomplete(error) && stepProof !== undefined;
+        if (kit && deps.confirmKit && stepProof !== undefined && (spent || unmade || isRefused(error))) {
+          await confirm(error);
+          continue;
+        }
+        if (spent) throw new RotationProofSpentError();
+        if (!(isIncomplete(error) || isStaleManifest(error)) || round === MAX_ROUNDS - 1) throw error;
+        round += 1;
       }
     }
     if (!rotated) throw new Error('the rotation was not installed');
@@ -473,14 +591,21 @@ export async function rotateKeys(
     // The server has the new keys. The kit's pieces exist only here: hand them over before anything
     // that could fail.
     deps.onInstalled?.({ kit: kit ? { kitId: kit.kitId, pieces: kit.pieces } : null });
+    // A reload from here on signs in with these.
+    if (rotated.tokens) deps.session?.keep(rotated.tokens);
 
     // What this browser keeps sealed under the old keys (space anchors and pins, and whatever else
     // registers in `local/`) moves to the new ones now, while the worker holds both. A store that
     // fails keeps values the old keys sealed, which it reads as "ask again".
-    await resealLocalStores(deps.userId, (label, sealed) => deps.crypto.rotationResealLocal(label, sealed));
-
-    // The server has the new keys: make them the account's here.
-    const committed = await deps.crypto.rotationCommit();
+    // No other tab is at the stores meanwhile, and one with the old keys locks at its next look.
+    const committed = await replacingKeys(deps.userId, toVersion, async () => {
+      await resealLocalStores(deps.userId, reseal);
+      // The server has the new keys: make them the account's here.
+      return deps.crypto.rotationCommit();
+    });
+    await journal.forget(deps.userId).catch(() => undefined);
+    // Only now: a sync with the new tokens before this would read items the old keys can't open.
+    if (rotated.tokens) deps.session?.use(rotated.tokens);
     onProgress({ phase: 'done', done: 1, total: 1 });
     return {
       keyVersion: committed.keyVersion,
@@ -495,6 +620,7 @@ export async function rotateKeys(
       },
     };
   } finally {
+    release?.();
     if (!installed) {
       await deps.crypto.rotationAbort().catch(() => undefined);
       await deps.api.abandon().catch(() => undefined);

@@ -90,6 +90,20 @@ mod m20261207_010001_policy_no_passkey_use;
 mod m20261219_010001_learned_keys_per_vault;
 mod m20261222_000001_email_change_credentials;
 mod m20261222_000002_auth_request_approver_auth_time;
+mod m20261222_000003_s3_attachment_owner_index;
+mod m20261222_010001_s1_auth_request_approver;
+mod m20261222_010002_s1_refresh_token_indexes;
+mod m20261222_010003_s1_refresh_token_successor;
+mod m20261222_040001_s4_promotion_chain;
+mod m20261222_040002_s4_account_copy_home;
+mod m20261222_040003_s4_device_registered_jkt;
+mod m20261222_s2_000001_blob_deletions;
+mod m20261222_s2_000002_erased_owners;
+mod m20261222_s2_000003_emergency_request_told;
+mod m20261223_040001_s4_account_copy_origin;
+mod m20261223_040002_s4_member_removals;
+mod m20261223_050001_emergency_request_first_told;
+mod m20261223_p_060001_push_keys;
 
 use sea_orm_migration::prelude::*;
 
@@ -185,6 +199,20 @@ impl MigratorTrait for Migrator {
             Box::new(m20261219_010001_learned_keys_per_vault::Migration),
             Box::new(m20261222_000001_email_change_credentials::Migration),
             Box::new(m20261222_000002_auth_request_approver_auth_time::Migration),
+            Box::new(m20261222_010001_s1_auth_request_approver::Migration),
+            Box::new(m20261222_010002_s1_refresh_token_indexes::Migration),
+            Box::new(m20261222_s2_000001_blob_deletions::Migration),
+            Box::new(m20261222_s2_000002_erased_owners::Migration),
+            Box::new(m20261222_s2_000003_emergency_request_told::Migration),
+            Box::new(m20261222_000003_s3_attachment_owner_index::Migration),
+            Box::new(m20261222_040001_s4_promotion_chain::Migration),
+            Box::new(m20261222_010003_s1_refresh_token_successor::Migration),
+            Box::new(m20261222_040002_s4_account_copy_home::Migration),
+            Box::new(m20261222_040003_s4_device_registered_jkt::Migration),
+            Box::new(m20261223_040001_s4_account_copy_origin::Migration),
+            Box::new(m20261223_040002_s4_member_removals::Migration),
+            Box::new(m20261223_050001_emergency_request_first_told::Migration),
+            Box::new(m20261223_p_060001_push_keys::Migration),
         ]
     }
 }

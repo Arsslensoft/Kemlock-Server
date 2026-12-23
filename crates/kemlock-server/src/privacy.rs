@@ -12,11 +12,11 @@ use crate::adapters::ServerCrypto;
 use crate::backups;
 use crate::config::Config;
 use kemlock_app::files::{BlobError, BlobStore as _};
+use kemlock_app::notices::Notices;
 use kemlock_app::ports::StoreError;
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasureFiles, ProcessingInputs, ProcessingSource, RunRetention,
 };
-use kemlock_app::sends::EraseSends;
 use kemlock_blob::{BlobConfig, ObjectBlobStore};
 use kemlock_crypto::rand;
 use kemlock_domain::BlobId;
@@ -35,7 +35,7 @@ const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// crash-looping server doesn't run it on every start.
 const FIRST_RETENTION_AFTER: Duration = Duration::from_secs(20 * 60);
 
-/// The files an erasure deletes: attachments (by blob id, in a folder or a
+/// The files an erasure deletes: attachments and file Sends (by blob id, in a folder or a
 /// bucket).
 #[derive(Clone)]
 pub struct ServerFiles {
@@ -52,15 +52,6 @@ impl std::fmt::Debug for ServerFiles {
 impl ServerFiles {
     pub fn new(blobs: ObjectBlobStore, _data_folder: &Path) -> Self {
         ServerFiles { blobs }
-    }
-
-    /// The Sends eraser of an account erasure: every Send of the account in `store`, with the
-    /// bytes of its file Sends in this file storage.
-    pub fn send_eraser(&self, store: &SqlStore) -> EraseSends<SqlStore, ObjectBlobStore> {
-        EraseSends {
-            sends: store.clone(),
-            blobs: self.blobs.clone(),
-        }
     }
 }
 
@@ -152,6 +143,7 @@ pub async fn retention_once(
     crypto: &ServerCrypto,
     files: &ServerFiles,
     holder: &str,
+    notices: &Notices,
 ) -> Result<Option<kemlock_app::privacy::RetentionReport>, String> {
     if !store
         .try_lease(RETENTION_LEASE, holder, LEASE_TTL)
@@ -160,7 +152,7 @@ pub async fn retention_once(
     {
         return Ok(None);
     }
-    let outcome = run_retention(store, crypto, files).await;
+    let outcome = run_retention(store, crypto, files, notices).await;
     // Given back at once, so the next day's run never waits for it to lapse.
     if let Err(e) = store.release_lease(RETENTION_LEASE, holder).await {
         tracing::warn!(error = %e, "couldn't release the retention lease");
@@ -172,6 +164,7 @@ async fn run_retention(
     store: &SqlStore,
     crypto: &ServerCrypto,
     files: &ServerFiles,
+    notices: &Notices,
 ) -> Result<kemlock_app::privacy::RetentionReport, String> {
     let report = RunRetention {
         settings: store.clone(),
@@ -192,15 +185,16 @@ async fn run_retention(
         let eraser = EraseAccount {
             users: store.clone(),
             eraser: store.clone(),
-            sends: files.send_eraser(store),
             files: files.clone(),
             settings: store.clone(),
             log: store.clone(),
             env: crypto.clone(),
+            notices: notices.clone(),
         };
         for user in due {
             match eraser.erase_due(user).await {
-                Ok(_) => tracing::info!("erased an account whose grace period ended"),
+                Ok(Some(_)) => tracing::info!("erased an account whose grace period ended"),
+                Ok(None) => tracing::info!("a due erasure was cancelled"),
                 Err(e) => tracing::warn!(error = %e, "couldn't erase an account that was due"),
             }
         }
@@ -213,6 +207,7 @@ pub fn spawn_retention(
     store: SqlStore,
     crypto: ServerCrypto,
     files: ServerFiles,
+    notices: Notices,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let holder = holder_name();
@@ -221,7 +216,7 @@ pub fn spawn_retention(
         every.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             every.tick().await;
-            match retention_once(&store, &crypto, &files, &holder).await {
+            match retention_once(&store, &crypto, &files, &holder, &notices).await {
                 Ok(Some(report)) => tracing::info!(?report, "retention applied"),
                 Ok(None) => tracing::debug!("another replica holds the retention lease"),
                 Err(e) => tracing::warn!(error = %e, "the retention job failed"),

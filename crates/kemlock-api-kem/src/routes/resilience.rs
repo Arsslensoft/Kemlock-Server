@@ -98,16 +98,18 @@ where
     let user = authed.actor.user;
     let proof = proof_needed(&api, user, req.proof.as_ref()).await?;
     let account = account_of(&api, &authed).await?;
-    reauthenticate(&api, &authed, &account, &req.login_state, &req.finalization).await?;
-    if let Some(proof) = proof {
-        require_proof_via_api(&api, &authed, user, proof, true).await?;
-    }
     let remove = RemovePassword {
         users: api.store.clone(),
         passkeys: repos.0.clone(),
         kits: repos.0.clone(),
         env: api.crypto.clone(),
     };
+    // Refused before the login and the code are spent.
+    remove.check(user).await?;
+    reauthenticate(&api, &authed, &account, &req.login_state, &req.finalization).await?;
+    if let Some(proof) = proof {
+        require_proof_via_api(&api, &authed, user, proof, true).await?;
+    }
     let updated = remove.execute(user).await?;
     let tokens = other_devices(&api)
         .renew(&authed.actor, &updated, &authed.jkt)

@@ -8,7 +8,7 @@
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
 import { useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button, IconButton, buttonClass } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Icon } from '@/ui/Icon';
@@ -25,8 +25,10 @@ import { AttachmentsCard } from './details/FileDetails';
 import { KindDetails } from './details/KindDetails';
 import type { AttachedFile } from './details/files';
 import { downloadFile } from './details/fileDownload';
+import { otpParamsOf } from './details/otp';
 import { itemFiles, useAdminFields, useCanWrite, useVault, useVaultActions, useVaultItem } from './hooks';
 import { siteInfoOf } from './itemLinks';
+import { itemNote, tagsOf } from './members';
 import { ItemMenu, type ItemAction } from './ItemMenu';
 import { LinkedItems } from './LinkedItems';
 import { MoveDialog } from './MoveDialog';
@@ -68,9 +70,9 @@ export default function Item() {
   const { all } = useVault();
   const canWrite = useCanWrite();
   const adminFields = useAdminFields();
-  const { trash, restore, link } = useVaultActions();
+  const { trash, restore, link, save } = useVaultActions();
   const [dialog, setDialog] = useState<'server' | 'move' | null>(null);
-  const failure = trash.error ?? restore.error;
+  const failure = trash.error ?? restore.error ?? save?.error;
   // The change-password request on a login of a space: the editors see a banner while it stands, and a
   // manager (who may ask) can ask when there is none.
   const space = item ? spaceOf(item.owner) : null;
@@ -105,15 +107,9 @@ export default function Item() {
   const name = itemName(item);
   const trashed = isTrashed(item);
   const login = item.kind === 'login' ? loginOf(item) : undefined;
-  const notes =
-    item.kind === 'note'
-      ? noteOf(item)
-      : typeof item.data?.notes === 'string'
-        ? item.data.notes
-        : typeof item.data?.['note'] === 'string'
-          ? (item.data['note'] as string)
-          : '';
+  const notes = item.kind === 'note' ? noteOf(item) : itemNote(item.kind, item.data);
   const ageText = timeAgo(item.data?.updatedAt);
+  const tags = tagsOf(item.data);
   // The admin's fields show under the name and type the admin has for them now.
   const custom = resolveAdminFields(readCustomFields(item.data), adminFields);
   const customRows = custom.length > 0 ? <CustomFieldRows fields={custom} /> : null;
@@ -125,6 +121,15 @@ export default function Item() {
   const writable = canWrite(item);
   // Changing an item takes an item that can be read, is not in the Trash and that this person may write.
   const canChange = readable && writable && !trashed;
+  // A counter code stays the same until its counter moves, which is a change to the item.
+  const otp = item.kind === 'otp' && canChange ? otpParamsOf(item.data) : undefined;
+  const nextCode =
+    otp?.type === 'hotp'
+      ? {
+          pending: save.isPending,
+          run: () => save.mutate({ existing: item, kind: item.kind, owner: item.owner, fields: { counter: otp.counter + 1 } }),
+        }
+      : undefined;
 
   function onAction(action: ItemAction) {
     if (!item) return;
@@ -244,7 +249,9 @@ export default function Item() {
       ) : null}
       {failure ? (
         <Notice tone="error" live>
-          <p>{t(describeError(failure).id)}</p>
+          <p>
+            <ErrorText error={failure} />
+          </p>
         </Notice>
       ) : null}
       {item.data === null ? (
@@ -256,6 +263,12 @@ export default function Item() {
         <Notice tone="warn">
           <b>{t('item.unsignedKey.title')}</b>
           <p>{t('item.unsignedKey.body')}</p>
+        </Notice>
+      ) : null}
+      {item.held ? (
+        <Notice tone="warn">
+          <b>{t('item.held.title')}</b>
+          <p>{t('item.held.body')}</p>
         </Notice>
       ) : null}
       {item.readOnlyKey ? (
@@ -306,7 +319,7 @@ export default function Item() {
       ) : null}
 
       {item.kind !== 'login' && item.kind !== 'note' ? (
-        <KindDetails item={item} extra={customRows} download={download} sites={sites} />
+        <KindDetails item={item} extra={customRows} download={download} sites={sites} nextCode={nextCode} />
       ) : null}
 
       {item.kind === 'note' && (notes || custom.length > 0) ? (
@@ -329,6 +342,17 @@ export default function Item() {
           </div>
           <div className="row">
             <p className="grow pre-wrap">{notes}</p>
+          </div>
+        </section>
+      ) : null}
+
+      {tags.length > 0 ? (
+        <section className="card" aria-labelledby="h-tags">
+          <div className="card-head">
+            <h2 id="h-tags">{t('item.tags')}</h2>
+          </div>
+          <div className="row">
+            <p className="grow wrap">{tags.join(', ')}</p>
           </div>
         </section>
       ) : null}

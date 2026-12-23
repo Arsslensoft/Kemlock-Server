@@ -2,20 +2,23 @@
 //! streams its bytes (`Content-Length` required), `GET` streams them back and `DELETE` removes
 //! the file. With pre-signed URLs on, `POST` answers with a bucket URL, the bytes go there
 //! directly, and `POST …/files/{fileId}/finish` settles them. Every route is DPoP-authenticated
-//! like the item routes.
+//! like the item routes. A space's item takes the caller's rights in the space (see
+//! `kemlock_app::files`).
 //!
 //! These routes need a blob store and an attachment repository besides the API's own state, so
 //! they are a router of their own, built by [`files_router`] and merged by the server:
-//! `Router::merge(files_router(api, blobs, attachments, config))`. They are meant to run under a
+//! `Router::merge(files_router(api, spaces, blobs, attachments, config))`. They are meant to run under a
 //! longer timeout than the JSON routes, because a file takes as long as its upload does.
 //!
 //! The body is never buffered: it is read chunk by chunk into blob storage, which refuses bytes
 //! that don't start like a `KMA1` file. Files are named by id in these URLs; the server keeps no
 //! file names, because the app seals them inside the item.
 
+use crate::dto::rfc3339;
 use crate::extract::{Authed, Body, DPOP_NONCE};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
+use crate::routes::emergency::grant_id;
 use crate::state::{Api, Crypto, Store};
 use axum::body::{Body as HttpBody, BodyDataStream, Bytes};
 use axum::extract::rejection::QueryRejection;
@@ -24,16 +27,18 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use kemlock_app::emergency::EmergencyRepo;
 use kemlock_app::files::{
-    AttachmentRepo, BlobStore, BodyError, BodySource, DeleteFile, Download, FileError, FilesConfig,
-    FinishUpload, StartUpload, UploadBytes,
+    AttachmentRepo, BlobRead, BlobStore, BodyError, BodySource, DeleteFile, Download, FileError,
+    FilesConfig, FinishUpload, StartUpload, UploadBytes, space_files,
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::quota::QuotaRefusal;
-use kemlock_domain::{Attachment, AttachmentId, ItemId};
+use kemlock_app::spaces::SpaceRepo;
+use kemlock_domain::{Attachment, AttachmentId, ItemId, SpaceId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
@@ -90,6 +95,26 @@ impl FileDto {
     }
 }
 
+/// One file of a space, for its admins.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceFileDto {
+    pub file_id: Uuid,
+    pub item_id: Uuid,
+    pub size: u64,
+    /// `pending` or `ready`.
+    pub status: String,
+    /// When the upload started (RFC 3339).
+    pub created_at: Option<String>,
+}
+
+/// `GET /spaces/{id}/files`: every file the space holds, oldest first.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceFilesDto {
+    pub files: Vec<SpaceFileDto>,
+}
+
 /// A pre-signed download URL.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -105,8 +130,9 @@ pub(crate) struct DownloadQuery {
     presign: Option<bool>,
 }
 
-struct FilesInner<S, P, K, B, A> {
+struct FilesInner<S, P, K, B, A, R> {
     api: Api<S, P, K>,
+    spaces: R,
     blobs: B,
     attachments: A,
     config: FilesConfig,
@@ -114,24 +140,31 @@ struct FilesInner<S, P, K, B, A> {
 
 /// The state of the file routes: the API's own state, blob storage, the attachment repository
 /// and the file settings. Cheap to clone.
-pub struct FilesApi<S, P, K, B, A>(Arc<FilesInner<S, P, K, B, A>>);
+pub struct FilesApi<S, P, K, B, A, R>(Arc<FilesInner<S, P, K, B, A, R>>);
 
-impl<S, P, K, B, A> Clone for FilesApi<S, P, K, B, A> {
+impl<S, P, K, B, A, R> Clone for FilesApi<S, P, K, B, A, R> {
     fn clone(&self) -> Self {
         FilesApi(Arc::clone(&self.0))
     }
 }
 
-impl<S, P, K, B, A> std::fmt::Debug for FilesApi<S, P, K, B, A> {
+impl<S, P, K, B, A, R> std::fmt::Debug for FilesApi<S, P, K, B, A, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FilesApi").finish_non_exhaustive()
     }
 }
 
-impl<S, P, K, B, A> FilesApi<S, P, K, B, A> {
-    pub fn new(api: Api<S, P, K>, blobs: B, attachments: A, config: FilesConfig) -> Self {
+impl<S, P, K, B, A, R> FilesApi<S, P, K, B, A, R> {
+    pub fn new(
+        api: Api<S, P, K>,
+        spaces: R,
+        blobs: B,
+        attachments: A,
+        config: FilesConfig,
+    ) -> Self {
         FilesApi(Arc::new(FilesInner {
             api,
+            spaces,
             blobs,
             attachments,
             config,
@@ -154,19 +187,20 @@ impl<S, P, K, B, A> FilesApi<S, P, K, B, A> {
 /// An authenticated request, checked by the API's own extractor against the API's own state.
 pub(crate) struct FileAuthed(Authed);
 
-impl<S, P, K, B, A> FromRequestParts<FilesApi<S, P, K, B, A>> for FileAuthed
+impl<S, P, K, B, A, R> FromRequestParts<FilesApi<S, P, K, B, A, R>> for FileAuthed
 where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     B: Send + Sync + 'static,
     A: Send + Sync + 'static,
+    R: Send + Sync + 'static,
 {
     type Rejection = Problem;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        files: &FilesApi<S, P, K, B, A>,
+        files: &FilesApi<S, P, K, B, A, R>,
     ) -> Result<Self, Problem> {
         <Authed as FromRequestParts<Api<S, P, K>>>::from_request_parts(parts, &files.0.api)
             .await
@@ -242,6 +276,27 @@ fn content_length(headers: &HeaderMap) -> Result<u64, Problem> {
         .ok_or_else(|| Problem::bad_request("Content-Length isn't a number"))
 }
 
+/// A file's bytes as they are sent.
+fn file_response(read: BlobRead) -> Response {
+    let size = read.size;
+    let mut response = Response::new(HttpBody::from_stream(read.body));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
 /// Every response carries the current DPoP nonce, as the other routes do.
 async fn nonce_header<S, P, K>(
     State(api): State<Api<S, P, K>>,
@@ -260,17 +315,19 @@ where
     response
 }
 
-impl<S, P, K, B, A> FilesApi<S, P, K, B, A>
+impl<S, P, K, B, A, R> FilesApi<S, P, K, B, A, R>
 where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     B: BlobStore + Clone + 'static,
     A: AttachmentRepo + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
 {
-    fn start(&self) -> StartUpload<S, A, B, P> {
+    fn start(&self) -> StartUpload<S, R, A, B, P> {
         StartUpload {
             items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             clock: self.0.api.crypto.clone(),
@@ -278,8 +335,10 @@ where
         }
     }
 
-    fn upload(&self) -> UploadBytes<A, B, S, P> {
+    fn upload(&self) -> UploadBytes<S, R, A, B, S, P> {
         UploadBytes {
+            items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             events: self.0.api.store.clone(),
@@ -288,8 +347,10 @@ where
         }
     }
 
-    fn finish(&self) -> FinishUpload<A, B, S, P> {
+    fn finish(&self) -> FinishUpload<S, R, A, B, S, P> {
         FinishUpload {
+            items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             events: self.0.api.store.clone(),
@@ -297,16 +358,19 @@ where
         }
     }
 
-    fn download(&self) -> Download<S, A, B> {
+    fn download(&self) -> Download<S, R, A, B> {
         Download {
             items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
         }
     }
 
-    fn delete(&self) -> DeleteFile<A, B, S, P> {
+    fn delete(&self) -> DeleteFile<S, R, A, B, S, P> {
         DeleteFile {
+            items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             events: self.0.api.store.clone(),
@@ -347,6 +411,11 @@ where
                 Problem::new(StatusCode::FORBIDDEN, "forbidden", "This isn't allowed")
             }
             FileError::NotFound => Problem::not_found(),
+            FileError::KeysPending => Problem::new(
+                StatusCode::LOCKED,
+                "space-keys-pending",
+                "The space waits for its keys to be replaced",
+            ),
             FileError::AlreadyUploaded => Problem::new(
                 StatusCode::CONFLICT,
                 "already-uploaded",
@@ -473,23 +542,35 @@ where
             .open(&authed.actor, item, file)
             .await
             .map_err(|e| files.problem(e))?;
-        let size = downloaded.read.size;
-        let mut response = Response::new(HttpBody::from_stream(downloaded.read.body));
-        let headers = response.headers_mut();
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/octet-stream"),
+        Ok(file_response(downloaded.read))
+    }
+
+    /// `GET /kem/v1/spaces/{id}/files`: the space's files with their sizes, for its owner and
+    /// admins, who can remove one that no item names.
+    pub(crate) async fn handle_space_files(
+        State(files): State<Self>,
+        FileAuthed(authed): FileAuthed,
+        Path(space): Path<String>,
+    ) -> Result<Json<SpaceFilesDto>, Problem> {
+        let space = SpaceId(
+            Uuid::parse_str(&space)
+                .map_err(|_| Problem::bad_request("the space id isn't a UUID"))?,
         );
-        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("private, no-store"),
-        );
-        headers.insert(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        );
-        Ok(response)
+        let found = space_files(&files.0.spaces, &files.0.attachments, &authed.actor, space)
+            .await
+            .map_err(|e| files.problem(e))?;
+        Ok(Json(SpaceFilesDto {
+            files: found
+                .iter()
+                .map(|a| SpaceFileDto {
+                    file_id: a.id.0,
+                    item_id: a.item.0,
+                    size: a.size,
+                    status: a.status.as_str().to_owned(),
+                    created_at: rfc3339(a.created_at),
+                })
+                .collect(),
+        }))
     }
 
     /// `DELETE /kem/v1/items/{id}/files/{fileId}`: removes the file's bytes and row. The client
@@ -509,36 +590,85 @@ where
     }
 }
 
+impl<S, P, K, B, A, R> FilesApi<S, P, K, B, A, R>
+where
+    S: Store + EmergencyRepo,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    B: BlobStore + Clone + 'static,
+    A: AttachmentRepo + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
+{
+    /// `GET /kem/v1/emergency/grants/{id}/files/{fileId}`: a file of the grantor's own vault, for
+    /// the grant's contact while its key is released. It only reads.
+    pub(crate) async fn handle_emergency_download(
+        State(files): State<Self>,
+        FileAuthed(authed): FileAuthed,
+        Path((grant, file)): Path<(String, String)>,
+    ) -> Result<Response, Problem> {
+        let (grant, file) = (grant_id(&grant)?, parse_file(&file)?);
+        let attachment = files
+            .0
+            .api
+            .emergency_access()
+            .released_file(
+                &files.0.api.store,
+                &files.0.attachments,
+                &authed.actor,
+                grant,
+                file,
+            )
+            .await?;
+        let read = files
+            .0
+            .blobs
+            .open(attachment.blob)
+            .await
+            .map_err(|e| files.problem(e.into()))?;
+        Ok(file_response(read))
+    }
+}
+
 /// The file routes. Merge them into the `/kem/v1` router, under a timeout of their own: an
 /// upload takes as long as the connection does.
-pub fn files_router<S, P, K, B, A>(
+pub fn files_router<S, P, K, B, A, R>(
     api: Api<S, P, K>,
+    spaces: R,
     blobs: B,
     attachments: A,
     config: FilesConfig,
 ) -> Router
 where
-    S: Store,
+    S: Store + EmergencyRepo,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     B: BlobStore + Clone + 'static,
     A: AttachmentRepo + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
 {
-    let files = FilesApi::new(api.clone(), blobs, attachments, config);
+    let files = FilesApi::new(api.clone(), spaces, blobs, attachments, config);
     Router::new()
         .route(
             "/kem/v1/items/{id}/files",
-            post(FilesApi::<S, P, K, B, A>::handle_start),
+            post(FilesApi::<S, P, K, B, A, R>::handle_start),
         )
         .route(
             "/kem/v1/items/{id}/files/{file}",
-            put(FilesApi::<S, P, K, B, A>::handle_upload)
-                .get(FilesApi::<S, P, K, B, A>::handle_download)
-                .delete(FilesApi::<S, P, K, B, A>::handle_delete),
+            put(FilesApi::<S, P, K, B, A, R>::handle_upload)
+                .get(FilesApi::<S, P, K, B, A, R>::handle_download)
+                .delete(FilesApi::<S, P, K, B, A, R>::handle_delete),
         )
         .route(
             "/kem/v1/items/{id}/files/{file}/finish",
-            post(FilesApi::<S, P, K, B, A>::handle_finish),
+            post(FilesApi::<S, P, K, B, A, R>::handle_finish),
+        )
+        .route(
+            "/kem/v1/spaces/{id}/files",
+            get(FilesApi::<S, P, K, B, A, R>::handle_space_files),
+        )
+        .route(
+            "/kem/v1/emergency/grants/{id}/files/{file}",
+            get(FilesApi::<S, P, K, B, A, R>::handle_emergency_download),
         )
         .layer(middleware::from_fn_with_state(api, nonce_header::<S, P, K>))
         .with_state(files)
@@ -551,7 +681,9 @@ where
     request_body = StartFileRequest,
     responses(
         (status = 201, description = "Started: the file id and where to send the bytes", body = StartFileResponse),
-        (status = 403, description = "Another account's item", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "Another account's item, or a space item the caller may not edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "A space item of a space or collection the caller can't see", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 413, description = "Larger than the server's limit (`maxSize`)", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -570,9 +702,11 @@ fn doc_start() {}
     responses(
         (status = 200, description = "Stored", body = FileDto),
         (status = 400, description = "The body isn't the size announced", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "A space item the caller may no longer edit", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "Uploaded already", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 415, description = "Not a KMA1 file", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -587,6 +721,8 @@ fn doc_upload() {}
     ),
     responses(
         (status = 200, description = "Ready", body = FileDto),
+        (status = 403, description = "A space item the caller may no longer edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 400, description = "Nothing, or not the announced size, was uploaded", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -603,7 +739,8 @@ fn doc_finish() {}
     ),
     responses(
         (status = 200, description = "The KMA1 file, or with `presign` a JSON `{url, expiresIn}`"),
-        (status = 404, description = "No such ready file of this account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "No such ready file the caller may read", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -618,7 +755,9 @@ fn doc_download() {}
     ),
     responses(
         (status = 204, description = "Deleted"),
-        (status = 404, description = "No such file of this account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "A space item the caller may not edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "No such file the caller may see", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -627,10 +766,37 @@ fn doc_delete() {}
 /// The file routes' part of the OpenAPI document. The API's own document
 /// (`crate::openapi::ApiDoc`) doesn't list them, because the file routes need ports it doesn't
 /// have; a server that serves them can `merge` this into it.
+#[utoipa::path(
+    get, path = "/kem/v1/spaces/{id}/files", tag = "files",
+    security(("dpop" = [])),
+    params(("id" = String, Path, description = "The space's id")),
+    responses(
+        (status = 200, description = "The space's files, oldest first", body = SpaceFilesDto),
+        (status = 403, description = "A member who is neither owner nor admin", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "Not a space the caller is in", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_space_files() {}
+
 #[derive(Debug, OpenApi)]
 #[openapi(
-    paths(doc_start, doc_upload, doc_finish, doc_download, doc_delete),
-    components(schemas(StartFileRequest, StartFileResponse, FileDto, DownloadLinkDto))
+    paths(
+        doc_start,
+        doc_upload,
+        doc_finish,
+        doc_download,
+        doc_delete,
+        doc_space_files
+    ),
+    components(schemas(
+        StartFileRequest,
+        StartFileResponse,
+        FileDto,
+        DownloadLinkDto,
+        SpaceFileDto,
+        SpaceFilesDto
+    ))
 )]
 pub struct FilesDoc;
 
@@ -720,6 +886,7 @@ mod tests {
             ("/kem/v1/items/{id}/files/{file}", "get"),
             ("/kem/v1/items/{id}/files/{file}", "delete"),
             ("/kem/v1/items/{id}/files/{file}/finish", "post"),
+            ("/kem/v1/spaces/{id}/files", "get"),
         ] {
             assert!(
                 json["paths"][path][method].is_object(),

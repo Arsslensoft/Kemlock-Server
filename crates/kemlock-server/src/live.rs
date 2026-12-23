@@ -19,10 +19,13 @@
 use crate::adapters::ServerCrypto;
 use crate::config::Config;
 use kemlock_api_kem::Limits;
-use kemlock_app::admin::settings::{DEFINITIONS, Kind, SettingView, Source};
+use kemlock_app::admin::settings::{
+    DEFINITIONS, Kind, SettingView, Source, misread_bool, validate,
+};
 use kemlock_app::admin::{AdminError, EnvSettings, Live, Settings, SettingsRepo};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::SecretSeal;
+use kemlock_backup::Schedule;
 use kemlock_domain::privacy::Retention;
 use kemlock_notify::mail::{LogMailer, Mail, MailError, Mailer, SmtpConfig, SmtpMailer};
 use kemlock_store_sql::SqlStore;
@@ -140,6 +143,68 @@ pub fn read_file_settings(path: Option<&Path>) -> Result<BTreeMap<String, String
     file_settings(&text).map_err(|e| format!("the config file {} isn't valid: {e}", path.display()))
 }
 
+/// Settings earlier releases had: their config key and variable.
+const RETIRED: &[(&str, &str)] = &[("require_2skd", "KEMLOCK_REQUIRE_2SKD")];
+
+/// What to say about a setting from the environment or the config file that is no value of its
+/// kind, which would otherwise be a silent "off" or default. Earlier releases started with such a
+/// value, so it is a warning and not a reason to stop. Text, mail addresses and secrets are left
+/// to what reads them, which takes more than the console does (a backup folder anywhere, a sender
+/// with a name).
+pub fn check_settings(set: &Layered) -> Vec<String> {
+    DEFINITIONS
+        .iter()
+        .filter(|d| !matches!(d.kind, Kind::Text { .. } | Kind::Email | Kind::Secret))
+        .filter_map(|d| {
+            let value = set.get(d.env)?;
+            let why = validate(d, &value).err()?;
+            let then = match d.kind {
+                // The scheduler takes more spellings than the console offers.
+                _ if d.key == "backup_schedule" && Schedule::parse(&value).is_some() => {
+                    "it still works, but write off, nightly or 6h".to_owned()
+                }
+                Kind::Bool => format!("{why}; until then it counts as {}", misread_bool(d.key)),
+                Kind::Int { .. } => format!("{why}; until then {} is used", d.default),
+                _ => why.to_string(),
+            };
+            Some(format!(
+                "{} (or {} in kemlock.toml) is {value:?}: {then}",
+                d.env, d.key
+            ))
+        })
+        .collect()
+}
+
+/// The retired settings that the environment or the config file at `path` still holds.
+pub fn retired_settings(set: &Layered, path: Option<&Path>) -> Vec<&'static str> {
+    let table = file_table(path);
+    RETIRED
+        .iter()
+        .filter(|(key, env)| set.var(env).is_some() || table.contains_key(*key))
+        .map(|(key, _)| *key)
+        .collect()
+}
+
+/// The config file at `path` as it is written; empty when there is none to read.
+fn file_table(path: Option<&Path>) -> toml::Table {
+    path.and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The keys of the config file at `path` that nothing reads: most likely mistyped.
+pub fn unknown_file_keys(path: Option<&Path>) -> Vec<String> {
+    file_table(path)
+        .keys()
+        .filter(|key| {
+            !crate::config::FILE_KEYS.contains(&key.as_str())
+                && !DEFINITIONS.iter().any(|d| d.key == key.as_str())
+                && !RETIRED.iter().any(|(retired, _)| retired == key)
+        })
+        .cloned()
+        .collect()
+}
+
 /// The retention periods a setting other than the default sets. A period that is none is left to
 /// the stored retention settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,8 +295,7 @@ pub struct Snapshot {
     pub federation_promotion: String,
     /// `space_chain_external_changes`: `queue`, `refuse` or `unchained`.
     pub space_chain_external_changes: String,
-    /// Post-breach resilience policy settings (`resilience-spec.md`, Pillars 2 & 4).
-    pub require_2skd: bool,
+    /// Post-breach resilience policy settings (`resilience-spec.md`, Pillar 4).
     pub allow_web_vault: bool,
 }
 
@@ -361,7 +425,6 @@ impl Snapshot {
             backup_recipient: text("backup_recipient")?,
             federation_promotion: text("federation_promotion")?,
             space_chain_external_changes: text("space_chain_external_changes")?,
-            require_2skd: flag(view("require_2skd")?),
             allow_web_vault: flag(view("allow_web_vault")?),
         })
     }
@@ -506,7 +569,6 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
         .challenges
         .set_limit(snapshot.rate_second_step_challenges);
     limits.register.set_limit(snapshot.rate_register_per_hour);
-    live.set_require_2skd(snapshot.require_2skd);
     live.set_allow_web_vault(snapshot.allow_web_vault);
     mailer.follow(snapshot);
 }
@@ -869,6 +931,32 @@ mod tests {
         assert_eq!(snapshot.rate_sign_in_per_minute, 20);
         assert_eq!(snapshot.rate_register_per_hour, 10, "the default");
         assert_eq!(snapshot.max_file_size, Some(250 * MIB));
+    }
+
+    #[tokio::test]
+    async fn a_misspelt_address_check_is_on_and_a_misspelt_opening_is_off() {
+        let store = new_store().await;
+        let mail = [
+            ("KEMLOCK_SMTP_HOST", "mail.example.org"),
+            ("KEMLOCK_SMTP_FROM", "ops@example.org"),
+            ("KEMLOCK_SIGNUPS_ALLOWED", "ture"),
+        ];
+        let from_env = [&mail[..], &[("KEMLOCK_SIGNUPS_VERIFY", "ture")]].concat();
+        for env in [
+            layered(&from_env, &[]),
+            layered(&mail, &[("signups_verify", "ture")]),
+        ] {
+            let snapshot = watching(&store, env).await.current();
+            assert!(snapshot.signups_verify);
+            assert!(!snapshot.signups_allowed);
+        }
+        let warnings = check_settings(&layered(&from_env, &[]));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("KEMLOCK_SIGNUPS_VERIFY") && w.contains("counts as true")),
+            "{warnings:?}"
+        );
     }
 
     #[tokio::test]
@@ -1261,5 +1349,60 @@ mod tests {
         assert!(watch.refresh().await.expect("reads"));
         let read = PrivacySettings::retention(&store).await.expect("read");
         assert_eq!((read.email_log_days, read.event_log_days), (50, 120));
+    }
+
+    fn set(name: &'static str, value: &'static str) -> Layered {
+        Layered::new(
+            move |asked| (asked == name).then(|| value.to_owned()),
+            BTreeMap::new(),
+        )
+    }
+
+    #[test]
+    fn a_mistyped_setting_is_named_and_does_not_stop_the_start() {
+        for (name, value) in [
+            ("KEMLOCK_SIGNUPS_VERIFY", "y"),
+            ("KEMLOCK_RATE_REGISTER_PER_HOUR", "many"),
+            ("KEMLOCK_BACKUP_SCHEDULE", "weekly"),
+        ] {
+            let warnings = check_settings(&set(name, value));
+            assert_eq!(warnings.len(), 1, "{name}");
+            assert!(warnings[0].contains(name), "{warnings:?}");
+        }
+        // Spellings the scheduler always took.
+        for value in ["daily", "false", "every-6-hours"] {
+            let warnings = check_settings(&set("KEMLOCK_BACKUP_SCHEDULE", value));
+            assert_eq!(warnings.len(), 1, "{value}");
+            assert!(warnings[0].contains("it still works"), "{warnings:?}");
+        }
+        for (name, value) in [
+            ("KEMLOCK_SIGNUPS_VERIFY", " On "),
+            ("KEMLOCK_ALLOW_WEB_VAULT", "0"),
+            ("KEMLOCK_BACKUP_DEST", "/mnt/nas"),
+        ] {
+            assert_eq!(check_settings(&set(name, value)), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn a_config_key_nothing_reads_is_found() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("kemlock.toml");
+        std::fs::write(
+            &path,
+            "port = 8080\nrequire_2skd = true\nrequire_2ksd = true\n",
+        )
+        .expect("written");
+        assert_eq!(
+            unknown_file_keys(Some(&path)),
+            vec!["require_2ksd".to_owned()]
+        );
+        // The retired one is told apart, from the file or the environment.
+        let none = set("KEMLOCK_PORT", "8080");
+        assert_eq!(retired_settings(&none, Some(&path)), vec!["require_2skd"]);
+        let env = set("KEMLOCK_REQUIRE_2SKD", "enabled");
+        assert_eq!(retired_settings(&env, None), vec!["require_2skd"]);
+        assert_eq!(check_settings(&env), Vec::<String>::new());
+        assert!(retired_settings(&none, None).is_empty());
     }
 }

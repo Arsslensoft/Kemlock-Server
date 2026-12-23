@@ -27,6 +27,51 @@ function held(vault: FedVault) {
   return vault.heldDemotion ? [vault.heldDemotion] : [];
 }
 
+/** Whether a held promotion is a second home. Older servers only name the one at the vault's epoch. */
+function isSplit(vault: FedVault, promotion: { epoch: number; split?: boolean }) {
+  return promotion.split ?? promotion.epoch === vault.epoch;
+}
+
+/** The held promotions that can be accepted: all but a second home. */
+function acceptable(vault: FedVault) {
+  return held(vault).filter((promotion) => !isSplit(vault, promotion));
+}
+
+/** An offer that waits: who asks, and for a vault held here, which servers it adds and removes. */
+function Offer({
+  vault,
+  changes,
+  nameOf,
+  now,
+}: {
+  vault: FedVault;
+  changes: { home: string | null; adds: string[]; removes: string[]; order: string[] | null } | null;
+  nameOf: (id: string) => string;
+  now: number | undefined;
+}) {
+  const t = useT();
+  const request = vault.request;
+  if (!request) return null;
+  // A name can be any text a peer chose: the id beside it says which server is meant.
+  const named = (ids: string[]) => ids.map((id) => `${nameOf(id)} (${shortId(id)})`).join(', ');
+  return (
+    <>
+      <div>{t(changes ? 'admin.fed.asks.change' : 'admin.fed.asks')}</div>
+      {changes?.home ? <div>{t('admin.fed.asks.home', { server: named([changes.home]) })}</div> : null}
+      {changes && changes.adds.length > 0 ? <div>{t('admin.fed.asks.adds', { servers: named(changes.adds) })}</div> : null}
+      {changes && changes.removes.length > 0 ? (
+        <div>{t('admin.fed.asks.removes', { servers: named(changes.removes) })}</div>
+      ) : null}
+      {changes && !changes.home && changes.adds.length === 0 && changes.removes.length === 0 ? (
+        <div>{changes.order ? t('admin.fed.asks.order', { servers: named(changes.order) }) : t('admin.fed.asks.same')}</div>
+      ) : null}
+      <div className="adm-cell-sub">
+        {request.by} · {relative(request.at, now)}
+      </div>
+    </>
+  );
+}
+
 function stateTag(state: PeerState): string {
   return state === 'online'
     ? 'tag ok'
@@ -112,6 +157,16 @@ export function FederationView({
   const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
   const stateOf = (id: string): PeerState =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
+  /** What accepting an offer for a vault already held changes: the admin accepts these by name. */
+  const changesOf = (vault: FedVault) => {
+    const terms = vault.request?.newVault ? undefined : vault.request?.terms;
+    if (!terms) return null;
+    const others = (ids: string[]) => ids.filter((id) => id !== self.serverId);
+    const adds = others(terms.replicas).filter((id) => !vault.replicas.includes(id));
+    const removes = others(vault.replicas).filter((id) => !terms.replicas.includes(id));
+    const order = terms.replicas.join() === vault.replicas.join() ? null : terms.replicas;
+    return { home: terms.home === vault.homeId ? null : terms.home, adds, removes, order };
+  };
   const offline = peers.filter((p) => p.state === 'offline');
   const promoted = vaults.find((v) => v.id === promoting);
 
@@ -228,6 +283,12 @@ export function FederationView({
                         <span className="tag bad">{t('admin.fed.mismatch.tag')}</span>
                       </div>
                     ) : null}
+                    {peer.unverified > 0 ? (
+                      <div>
+                        <span className="tag warn">{t('admin.fed.unverified.tag')}</span>
+                        <div className="adm-cell-sub">{t('admin.fed.unverified', { count: peer.unverified })}</div>
+                      </div>
+                    ) : null}
                     {!peer.signedWrites || !peer.pastBundles ? (
                       <div>
                         <span className="tag warn">{t('admin.fed.upgrade.tag')}</span>
@@ -292,6 +353,17 @@ export function FederationView({
                           onPress={() => onNavigate({ to: 'mismatch', peerId: peer.serverId })}
                         >
                           {t('admin.fed.mismatch.open')}
+                        </Button>
+                      ) : null}
+                      {peer.state === 'revoked' && onUnpair ? (
+                        <Button
+                          size="small"
+                          variant="danger"
+                          isDisabled={busy}
+                          aria-label={t('admin.fed.contested.unpair.of', { peer: peer.name })}
+                          onPress={() => setUnpairing(peer)}
+                        >
+                          {t('admin.fed.contested.unpair')}
                         </Button>
                       ) : null}
                     </div>
@@ -366,29 +438,27 @@ export function FederationView({
                     </td>
                     <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
                     <td>
-                      {held(vault).length > 0 ? (
-                        held(vault).map((promotion) => (
+                      {held(vault).map((promotion) =>
+                        isSplit(vault, promotion) ? (
+                          <div key={promotion.newHomeId}>
+                            <span className="tag warn">{t('admin.fed.split.tag')}</span>
+                            <div className="adm-cell-sub">{t('admin.fed.split', { peer: nameOf(promotion.newHomeId) })}</div>
+                          </div>
+                        ) : (
                           <div key={promotion.newHomeId}>
                             <div>{t('admin.fed.demotion.asks', { peer: nameOf(promotion.newHomeId) })}</div>
                             <div className="adm-cell-sub">
                               {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
                             </div>
                           </div>
-                        ))
-                      ) : vault.request ? (
-                        <>
-                          <div>{t('admin.fed.asks')}</div>
-                          <div className="adm-cell-sub">
-                            {vault.request.by} · {relative(vault.request.at, now)}
-                          </div>
-                        </>
-                      ) : (
-                        t('admin.fed.none')
+                        ),
                       )}
+                      {vault.request ? <Offer vault={vault} changes={changesOf(vault)} nameOf={nameOf} now={now} /> : null}
+                      {held(vault).length === 0 && !vault.request ? t('admin.fed.none') : null}
                     </td>
                     <td>
                       <div className="adm-row-actions">
-                        {held(vault).map((promotion) => (
+                        {acceptable(vault).map((promotion) => (
                           <Fragment key={promotion.newHomeId}>
                             {onAcceptDemotion ? (
                               <Button
@@ -416,7 +486,8 @@ export function FederationView({
                             ) : null}
                           </Fragment>
                         ))}
-                        {vault.federated && !homeHere && !vault.request ? (
+                        {/* A request to change the set of a vault held here doesn't take promoting away. */}
+                        {vault.federated && !homeHere && !vault.request?.newVault ? (
                           <Button
                             size="small"
                             aria-expanded={promoting === vault.id}
@@ -449,6 +520,11 @@ export function FederationView({
                             >
                               {t('admin.fed.decline')}
                             </Button>
+                            {rehomeFor === vault.id && onAcceptRehome && vault.noWayIn ? (
+                              <div className="adm-banner bad" role="alert">
+                                <p>{t('admin.fed.noWayIn', { self: self.name })}</p>
+                              </div>
+                            ) : null}
                             {rehomeFor === vault.id && onAcceptRehome ? (
                               <Button
                                 size="small"
@@ -493,6 +569,16 @@ export function FederationView({
               })}
             </p>
             <p>{t('admin.fed.promote.apps')}</p>
+            <p>{t('admin.fed.promote.signedOut', { old: nameOf(promoted.homeId) })}</p>
+            {/* What a space's new home can't carry on to a server added after it. */}
+            {promoted.kind === 'space' ? <p>{t('admin.fed.promote.lateSignOut')}</p> : null}
+            {promoted.kind === 'space' && promoted.epoch > 1 ? <p>{t('admin.fed.promote.chain')}</p> : null}
+            <p>{t('admin.fed.promote.brokenInto', { old: nameOf(promoted.homeId) })}</p>
+            {promoted.noWayIn ? (
+              <div className="adm-banner bad" role="alert">
+                <p>{t('admin.fed.noWayIn', { self: self.name })}</p>
+              </div>
+            ) : null}
             <CheckBox
               label={t('admin.fed.promote.down', { old: nameOf(promoted.homeId) })}
               hint={t('admin.fed.promote.downHint')}
@@ -700,7 +786,11 @@ export function FederationView({
           setUnpairing(null);
         }}
       >
-        <p>{t('admin.fed.contested.unpair.body', { peer: unpairing?.name ?? '' })}</p>
+        <p>
+          {t(unpairing?.state === 'revoked' ? 'admin.fed.unpair.revokedBody' : 'admin.fed.contested.unpair.body', {
+            peer: unpairing?.name ?? '',
+          })}
+        </p>
       </ConfirmDialog>
     </>
   );
@@ -732,17 +822,19 @@ export default function Federation() {
   // admin may then accept and move the vault's home here.
   const [rehomeFor, setRehomeFor] = useState<string | undefined>(undefined);
   const accept = useMutation({
-    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant)),
+    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant, false, vault.request?.terms)),
     onSuccess: () => {
       setRehomeFor(undefined);
       return refresh();
     },
     onError: (error, vault) => {
       if (isCopyFromAnotherServer(error)) setRehomeFor(vault.id);
+      // The offer may have changed under the admin: show what is offered now.
+      return refresh();
     },
   });
   const acceptRehome = useMutation({
-    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant, true)),
+    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant, true, vault.request?.terms)),
     onSuccess: () => {
       setRehomeFor(undefined);
       return refresh();
@@ -781,8 +873,9 @@ export default function Federation() {
     refetchInterval: 15_000,
   });
   const approveAddresses = useMutation({
-    mutationFn: (change: AddressChange) => guard((grant) => admin.approveAddressChange(change.peerId, grant)),
+    mutationFn: (change: AddressChange) => guard((grant) => admin.approveAddressChange(change.peerId, change.addresses, grant)),
     onSuccess: refresh,
+    onError: refresh,
   });
   const refuseAddresses = useMutation({
     mutationFn: (change: AddressChange) => guard((grant) => admin.refuseAddressChange(change.peerId, grant)),

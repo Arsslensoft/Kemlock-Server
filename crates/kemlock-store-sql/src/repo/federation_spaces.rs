@@ -8,7 +8,6 @@
 
 use crate::error::StoreResult;
 use crate::store::SqlStore;
-use crate::tables::federation_wiring::replicated_accounts;
 use crate::tables::space_tables::{collections, groups};
 use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{StoreError, UserRepo};
@@ -27,7 +26,7 @@ impl SqlStore {
     /// Whether `user` is an un-federated local account that a foreign home of `space` has no
     /// authority to enroll or grant access to.
     ///
-    /// A local account (exists in `users` and is not a `replicated_accounts` copy) is allowed in
+    /// A local account (exists in `users` and is not a copy another server speaks for) is allowed in
     /// a foreign space's replicated records only when:
     /// - it is already a member of `space` locally (e.g. after a failover where this server was
     ///   previously the home of `space`), or
@@ -41,12 +40,7 @@ impl SqlStore {
         if UserRepo::by_id(self, user).await?.is_none() {
             return Ok(false);
         }
-        let replicated = replicated_accounts::Entity::find_by_id(user.0)
-            .one(self.writer())
-            .await
-            .store()?
-            .is_some();
-        if replicated {
+        if self.is_foreign_copy(user).await? {
             return Ok(false);
         }
         if state.members.iter().any(|m| m.user == user) {

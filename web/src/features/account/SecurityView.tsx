@@ -7,8 +7,10 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import '@/styles/account.css';
+import { FingerprintCard } from './FingerprintCard';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
 import { EmergencyCard, type EmergencyCardProps } from './EmergencyCard';
+import { FirstPasswordCard, type FirstPasswordCardProps } from './FirstPasswordCard';
 import { groupSecret } from './emergencyModel';
 import { PasskeysCard, type PasskeysCardProps } from './PasskeysCard';
 import { SignedWritesCard, type SignedWritesProps } from './SignedWritesCard';
@@ -37,6 +39,11 @@ export interface SecurityViewProps {
   totpError?: Described | undefined;
   /** A read of the second steps failed: said above, with a button that reads again. */
   loadFailed?: { retry: () => void } | undefined;
+  /**
+   * This account's key fingerprint, which the person reads out to someone who shares a space with them;
+   * null when this browser can't work it out, undefined while it does.
+   */
+  ownFingerprint?: string | null | undefined;
   /** Turns the authenticator app off on a fresh proof; true when it went through. */
   onTurnOffTotp?: ((proof: UiProof) => Promise<boolean>) | undefined;
   onStartTotp: () => void;
@@ -66,6 +73,8 @@ export interface SecurityViewProps {
   /** Rotating the root key: a new one, and everything it protects moved under it. */
   rotateKeys?: RotateKeysProps | undefined;
   /** Signed writes only for the account's own vault: turn on, turn off with the password. */
+  /** Set for an account with no master password: where it can set its first one. */
+  firstPassword?: FirstPasswordCardProps | undefined;
   signedWrites?: SignedWritesProps | undefined;
   /** The danger zone: delete the account. */
   deleteAccount?: DeleteAccountProps | undefined;
@@ -97,8 +106,10 @@ export function SecurityView({
   secondSteps,
   recoveryKit,
   rotateKeys,
+  firstPassword,
   signedWrites,
   deleteAccount,
+  ownFingerprint,
 }: SecurityViewProps) {
   const t = useT();
   const totpOn = methods?.includes('totp') ?? false;
@@ -172,6 +183,8 @@ export function SecurityView({
               <span className="tag off">{t('security.later')}</span>
             </div>
           </section>
+
+          {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}
 
           <section className="card" aria-labelledby="h-2fa">
             <div className="card-head">
@@ -352,6 +365,7 @@ export function SecurityView({
         </div>
 
         <div className="acct-col">
+          {firstPassword ? <FirstPasswordCard {...firstPassword} /> : null}
           <EmergencyCard {...emergency} />
 
           {signedWrites ? <SignedWritesCard {...signedWrites} /> : null}

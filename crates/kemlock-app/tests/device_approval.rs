@@ -88,7 +88,7 @@ async fn a_request_gets_an_id_a_phrase_and_a_15_minute_life() {
 
 #[tokio::test]
 async fn the_account_is_told_about_the_new_device() {
-    let (world, _, _) = account().await;
+    let (world, user, _) = account().await;
     let notices = FakeNotices::default();
     request_approval(&world, &notices)
         .execute(input(EMAIL, public_key(9)))
@@ -100,6 +100,8 @@ async fn the_account_is_told_about_the_new_device() {
     assert_eq!(sent[0].to.as_str(), EMAIL);
     assert_eq!(sent[0].device_name, "Firefox on Linux");
     assert_eq!(sent[0].ip, "203.0.113.0/24");
+    // Its open devices are told to look now, not at their next sync.
+    assert_eq!(notices.nudged(), [user]);
 }
 
 #[tokio::test]
@@ -116,13 +118,31 @@ async fn an_unknown_email_looks_the_same_and_stores_nothing() {
     assert_eq!(ghost.phrase, phrase_for(&world.env, &key));
     assert_eq!(world.store.auth_request_count(), 0);
     assert!(notices.new_devices().is_empty());
+    assert!(notices.nudged().is_empty());
     // Polling the ghost reads as pending, like a real request nobody has answered.
     assert_eq!(
         poll_approval(&world)
             .execute(ghost.id, NEW_JKT)
             .await
             .expect("polls"),
-        Poll::Pending { expires_at: None }
+        Poll::Pending
+    );
+    // And it runs out when a real one would.
+    world.env.clock.advance(REQUEST_TTL - Duration::seconds(1));
+    assert_eq!(
+        poll_approval(&world)
+            .execute(ghost.id, NEW_JKT)
+            .await
+            .expect("polls"),
+        Poll::Pending
+    );
+    world.env.clock.advance(Duration::seconds(1));
+    assert_eq!(
+        poll_approval(&world)
+            .execute(ghost.id, NEW_JKT)
+            .await
+            .expect("polls"),
+        Poll::Expired
     );
 }
 
@@ -264,6 +284,10 @@ async fn all_addresses_take_thirty_an_hour_and_the_rest_are_stored_held_back_and
         .await
         .expect("answered like any other");
     assert_eq!(notices.new_devices().len(), NOTICES_PER_HOUR + 1);
+    // Nor do they wake its devices, which find them at their next sync.
+    assert_eq!(notices.nudged().len(), HOURLY_REQUEST_LIMIT);
+    // And only the first few ring a locked phone.
+    assert_eq!(notices.rung(), NOTICES_PER_HOUR);
     let listed = list_approvals(&world).execute(&open).await.expect("lists");
     assert_eq!(listed.len(), HOURLY_REQUEST_LIMIT + 2);
     assert!(listed.iter().any(|p| p.id == held.id));
@@ -311,13 +335,16 @@ async fn past_the_hard_limit_nothing_is_stored_but_the_owners_own_address_still_
     assert_eq!(world.store.auth_request_count(), HARD_HOURLY_REQUEST_LIMIT);
 
     // The owner asks again from the address that was answered: a real request, shown on the open
-    // devices whatever the hour holds.
+    // devices whatever the hour holds, and told: strangers can't silence the owner's own.
+    let (rung, mailed) = (notices.rung(), notices.new_devices().len());
     let again = use_case
         .execute(input_from(EMAIL, public_key(77), 150))
         .await
         .expect("answered");
     let stored = world.store.auth_request(again.id).expect("stored for real");
     assert_eq!(stored.state, ApprovalState::Pending);
+    assert_eq!(notices.rung(), rung + 1);
+    assert_eq!(notices.new_devices().len(), mailed + 1);
 }
 
 #[tokio::test]
@@ -421,9 +448,7 @@ async fn approving_relays_the_sealed_key_to_the_new_device() {
             .execute(requested.id, NEW_JKT)
             .await
             .expect("polls"),
-        Poll::Pending {
-            expires_at: Some(requested.expires_at)
-        }
+        Poll::Pending
     );
 
     answer_approval(&world)
@@ -610,7 +635,7 @@ async fn only_the_requesting_key_can_read_the_answer() {
             .execute(requested.id, "someone-elses-jkt")
             .await
             .expect("polls"),
-        Poll::Pending { expires_at: None }
+        Poll::Pending
     );
 }
 

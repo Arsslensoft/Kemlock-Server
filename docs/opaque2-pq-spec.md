@@ -3,6 +3,9 @@
 > **Status:** Proposed Design Specification  
 > **Date:** 2026-12-03  
 > **Builds on:** [crypto.md](./crypto.md), [resilience-spec.md](./resilience-spec.md), [sig2-pq-spec.md](./sig2-pq-spec.md)
+>
+> **Not in use by clients yet:** they register with `opaque1` (`authProtocolVersion: 1`) and no
+> Secret Key. Secret Keys are not offered.
 
 ---
 

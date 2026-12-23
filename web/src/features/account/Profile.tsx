@@ -5,8 +5,9 @@ import { createProfileApi } from '@/api/profile';
 import { createSecondStepsApi } from '@/api/twoStep';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
-import { describeError } from '@/lib/errors';
+import { rememberAddress } from '@/lib/device';
 import { useT } from '@/i18n';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { type IdentityNotice, type PasswordNotice, ProfileView } from './ProfileView';
@@ -22,7 +23,19 @@ const profileKey = ['profile'] as const;
 const deps: ProfileDeps = {
   api: {
     credentialsStart: profileApi.credentialsStart,
-    changePassword: profileApi.changePassword,
+    // Signing the other devices out changes the account's security stamp, which ends this device's
+    // tokens with theirs before the answer with its new ones is here: another call refused
+    // meanwhile must not end the session.
+    async changePassword(change) {
+      const release = api.holdSession();
+      try {
+        const changed = await profileApi.changePassword(change);
+        if (changed.tokens) session.tokenStore.set(tokensFromResponse(changed.tokens, Date.now()));
+        return changed;
+      } finally {
+        release();
+      }
+    },
     requestEmailChange: profileApi.requestEmailChange,
     prelogin: api.prelogin,
     ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
@@ -55,7 +68,9 @@ export default function Profile() {
   if (!profile) {
     return (
       <Notice tone="error" live>
-        <p>{t(describeError(query.error).id)}</p>
+        <p>
+          <ErrorText error={query.error} />
+        </p>
         <div>
           <Button size="small" onPress={() => void query.refetch()}>
             {t('action.retry')}
@@ -103,6 +118,9 @@ export default function Profile() {
                 ...(input.proof !== undefined ? { proof: input.proof } : {}),
               });
               await queryClient.invalidateQueries({ queryKey: profileKey });
+              // So this browser still sends the account's own device id when the new address signs in.
+              const { userId } = session.getState();
+              if (userId) rememberAddress(asked.pendingEmail, userId);
               result = { kind: 'sent', email: asked.pendingEmail };
             }
             return result;
@@ -123,10 +141,9 @@ export default function Profile() {
         async changePassword(input) {
           setPasswordNotice(undefined);
           const done = await password.run(async () => {
-            const changed = await changePassword(deps, { email: current.email, ...input });
-            // Signing the other devices out changed the account's security stamp, which ended this
-            // device's tokens with theirs: the answer holds the ones to go on with.
-            if (changed.tokens) session.tokenStore.set(tokensFromResponse(changed.tokens, Date.now()));
+            await changePassword(deps, { email: current.email, ...input });
+            // What was refused while the session changed is asked for again.
+            void queryClient.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' });
             // A change of address asked for before is dropped with the old password.
             await queryClient.invalidateQueries({ queryKey: profileKey });
             return true;

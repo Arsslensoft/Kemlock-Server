@@ -6,7 +6,7 @@ use crate::ports::{Event, StoreError};
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, DeviceId, Item, SpaceId, User, UserId};
-use std::future::Future;
+use std::future::{Future, ready};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -120,8 +120,11 @@ pub struct ErasedRows {
     pub space_memberships: u64,
     /// Spaces the account was alone in, removed with their items.
     pub spaces_removed: u64,
-    /// Attachment files to delete.
+    pub sends: u64,
+    /// The files of attachments and file Sends to delete.
     pub blobs: Vec<BlobId>,
+    /// This server held the account's own vault, as its home or as a replica.
+    pub vault_held: bool,
 }
 
 pub trait AccountEraser: Send + Sync {
@@ -132,8 +135,12 @@ pub trait AccountEraser: Send + Sync {
         user: UserId,
     ) -> impl Future<Output = Result<Vec<SpaceId>, StoreError>> + Send;
 
-    /// In one transaction: removes the account's items, attachment rows, devices, refresh tokens,
-    /// two-step methods, key copies, approvals, space memberships and sign-in log, the emergency
+    /// Whether erasing the admin `user` would leave no admin who can sign in: every other one is
+    /// disabled or waiting to be erased. Asked before an erasure is made or scheduled.
+    fn is_last_admin(&self, user: UserId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// In one transaction: removes the account's items, attachment rows, Sends, devices, refresh
+    /// tokens, two-step methods, key copies, approvals, space memberships and sign-in log, the emergency
     /// grants it gave or received, and the account row; and strips its name and email from the
     /// event log (and drops the addresses of its events). Spaces it was alone in go too.
     /// `NotFound` when the account doesn't exist.
@@ -141,6 +148,33 @@ pub trait AccountEraser: Send + Sync {
         &self,
         user: &User,
     ) -> impl Future<Output = Result<ErasedRows, StoreError>> + Send;
+
+    /// Notes that the erasure just made of `user` was an admin's here, not the person's own: a
+    /// copy of another server's account can then be had back. `vault_held` is what the erasure
+    /// found ([`ErasedRows::vault_held`]). A store that keeps no such mark does nothing.
+    fn erased_by_admin(
+        &self,
+        _user: UserId,
+        _vault_held: bool,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Ok(()))
+    }
+
+    /// Files an erasure removed the rows of that are not yet known to be deleted, oldest first.
+    /// The erasure queues them in its own transaction.
+    fn queued_blobs(&self) -> impl Future<Output = Result<Vec<BlobId>, StoreError>> + Send;
+
+    /// Takes a deleted file off the queue.
+    fn blob_deleted(&self, blob: BlobId) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// [`erase_user`](AccountEraser::erase_user) for a scheduled erasure that is due at `now`.
+    /// The schedule is taken off in the same transaction, so one an admin cancelled a moment
+    /// earlier is not carried out: `None`, and nothing is erased.
+    fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<ErasedRows>, StoreError>> + Send;
 
     /// Marks the account for erasure at `due`, for the grace period of a deleted account.
     fn schedule_erasure(
@@ -166,26 +200,9 @@ pub trait AccountEraser: Send + Sync {
     ) -> impl Future<Output = Result<Vec<UserId>, StoreError>> + Send;
 }
 
-/// Removes an account's Sends. Sends are a feature of their own; whoever stores them implements
-/// this, and [`NoSends`] stands in until there are any.
-pub trait SendEraser: Send + Sync {
-    /// Deletes every Send the account made. Returns how many.
-    fn erase_sends(&self, user: UserId) -> impl Future<Output = Result<u64, StoreError>> + Send;
-}
-
-/// For a server with no Sends.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoSends;
-
-impl SendEraser for NoSends {
-    async fn erase_sends(&self, _user: UserId) -> Result<u64, StoreError> {
-        Ok(0)
-    }
-}
-
 /// Deletes the files rows no longer name. A file already gone is not an error.
 pub trait ErasureFiles: Send + Sync {
-    /// An attachment.
+    /// An attachment or a file Send.
     fn delete_blob(&self, blob: BlobId) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
@@ -220,6 +237,15 @@ pub trait RetentionStore: Send + Sync {
         let _ = before;
         async { Ok(0) }
     }
+
+    /// Deletes refresh tokens that expired before `expired_before`, and the records of families
+    /// revoked before `revoked_before`: every token of such a family has expired too. Returns how
+    /// many tokens went.
+    fn purge_refresh_tokens(
+        &self,
+        expired_before: OffsetDateTime,
+        revoked_before: OffsetDateTime,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
     /// Deletes email-log rows older than `before`. The email log belongs to the mail sender; a
     /// store that has none leaves this as it is.

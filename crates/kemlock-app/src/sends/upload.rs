@@ -79,9 +79,29 @@ impl<S: SendRepo, B: BlobStore, V: EventLog, C: Clock> UploadSendFile<S, B, V, C
             upload.abort().await;
             return Err(SendsError::LengthMismatch);
         }
+        // The body may have taken long: a ready file's bytes are not written over, and a deleted
+        // Send gets none.
+        match self.sends.send_by_id(id).await?.and_then(|now| now.file) {
+            Some(now) if !now.ready => {}
+            Some(_) => {
+                upload.abort().await;
+                return Err(SendsError::AlreadyUploaded);
+            }
+            None => {
+                upload.abort().await;
+                return Err(SendsError::NotFound);
+            }
+        }
         upload.finish().await?;
 
         if !self.sends.mark_send_file_ready(id).await? {
+            // Deleted while the bytes were being stored: no row names them, so they go.
+            if self.sends.send_by_id(id).await?.is_none() {
+                if let Err(e) = self.blobs.delete(file.blob).await {
+                    tracing::warn!(error = %e, "couldn't delete the file of a deleted Send");
+                }
+                return Err(SendsError::NotFound);
+            }
             // Another upload of this file finished first; its bytes stand.
             return Err(SendsError::AlreadyUploaded);
         }

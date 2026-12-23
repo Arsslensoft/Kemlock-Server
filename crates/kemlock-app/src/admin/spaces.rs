@@ -12,7 +12,7 @@ use super::ports::{
 };
 use crate::authenticate::Actor;
 use crate::ports::Clock;
-use crate::spaces::{SpaceChanges, SpaceRepo};
+use crate::spaces::{SpaceChanges, SpaceRepo, SpacesError};
 use kemlock_domain::spaces::{Member, SpaceRole};
 use kemlock_domain::{SpaceId, UserId};
 use std::net::IpAddr;
@@ -88,7 +88,10 @@ where
             ));
         }
 
-        let mut changes = SpaceChanges::new(space);
+        let mut changes = SpaceChanges {
+            base: Some(Box::new(state.clone())),
+            ..SpaceChanges::new(space)
+        };
         if !already_owner {
             let mut promoted = target.clone();
             promoted.role = SpaceRole::Owner;
@@ -106,7 +109,10 @@ where
         // for an owner's or admin's app to sign (or refuses it), and nothing has changed yet.
         let queued = self.spaces.is_chained(space).await?;
         changes.asked_by = Some(actor.user);
-        self.spaces.apply(changes).await?;
+        self.spaces
+            .apply(changes)
+            .await
+            .map_err(SpacesError::from)?;
 
         let audit = Audit {
             events: self.repos.clone(),

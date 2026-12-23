@@ -18,10 +18,12 @@ use kemlock_api_kem::{
 };
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
+use kemlock_app::sealed::PURPOSE_TOTP;
 use kemlock_app::two_step::{
     MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, RecoveryCodeRepo, TwoStepSettings,
 };
 use kemlock_domain::UserId;
+use kemlock_domain::privacy::SignInOutcome;
 use kemlock_domain::unlock::ApprovalId;
 use kemlock_identity::WebAuthnRp;
 use kemlock_identity::authenticator::SoftwareAuthenticator;
@@ -582,7 +584,8 @@ async fn an_emailed_code_is_set_up_with_the_code_and_turned_off_only_with_a_proo
             Some(json!({"address": "mfa@example.org", "code": "nope"})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert_eq!(wrong.problem(), "code-wrong");
 
     let (_, code) = rig.mailbox.last();
     // Turning on the first step takes a fresh proof too: the master password, with none on yet.
@@ -1058,7 +1061,8 @@ async fn a_request_that_fails_its_own_checks_does_not_spend_the_proof() {
             Some(json!({"address": "mfa@example.org", "code": "nope", "proof": proof})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{:?}", wrong.json());
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    assert_eq!(wrong.problem(), "code-wrong");
 
     // The proof is still good, once, for the request that is right.
     let added = rig
@@ -1119,7 +1123,8 @@ async fn a_wrong_totp_code_does_not_spend_the_proof() {
             Some(json!({"code": "nope", "proof": proof})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{:?}", wrong.json());
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{:?}", wrong.json());
+    assert_eq!(wrong.problem(), "code-wrong");
 
     // The same proof still works on retry with the right TOTP code.
     let added = rig
@@ -1453,6 +1458,16 @@ async fn the_recovery_code_is_the_way_in_when_only_a_leftover_row_is_on() {
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
     assert!(rig.app.store.two_factor_of(user).is_empty());
+    // Both answers are in the sign-in log, the wrong one and the one that got in.
+    let logged: Vec<_> = rig
+        .app
+        .store
+        .sign_ins()
+        .into_iter()
+        .filter(|row| row.method == "two-factor")
+        .map(|row| row.outcome)
+        .collect();
+    assert_eq!(logged, [SignInOutcome::Failure, SignInOutcome::Success]);
     let again = rig
         .call(
             &device,
@@ -1675,4 +1690,254 @@ async fn a_fresh_approver_lets_an_approved_device_add_a_first_passkey() {
 
     let reply = try_proofless_first_passkey(&rig, &approved_device, &approved_session).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+}
+
+#[tokio::test]
+async fn a_first_step_is_not_turned_on_without_its_recovery_code() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    let enrol = rig
+        .authed(&device, "POST", &format!("{FACTOR}/totp"), token, None)
+        .await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+
+    rig.app.store.set_recovery_code_fails(true);
+    let proof = common::password_proof(&device, EMAIL).await;
+    let failed = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{FACTOR}/totp/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret), "proof": proof})),
+        )
+        .await;
+    assert!(failed.status.is_server_error(), "{:?}", failed.json());
+    assert!(
+        rig.app
+            .store
+            .two_factor_of(user)
+            .iter()
+            .all(|row| !row.enabled),
+        "the step stays off, to try again"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The challenge's life, and what every route answers past it.
+
+/// Every route that takes a two-step challenge, with a body it would read.
+fn challenge_routes(challenge: &Value) -> [(&'static str, Value); 6] {
+    [
+        (
+            "/kem/v1/auth/two-factor",
+            json!({"challenge": challenge, "method": "totp", "code": "000000"}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/email/send",
+            json!({"challenge": challenge}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": challenge, "code": "000000"}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/recovery",
+            json!({"challenge": challenge, "code": "A".repeat(32)}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/webauthn/options",
+            json!({"challenge": challenge}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/webauthn",
+            json!({"challenge": challenge, "credential": {}}),
+        ),
+    ]
+}
+
+async fn every_route_says(rig: &Rig, device: &Client, challenge: &Value, problem: &str) {
+    for (uri, body) in challenge_routes(challenge) {
+        let reply = rig.call(device, uri, body).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{uri}: {:?}",
+            reply.json()
+        );
+        assert_eq!(reply.problem(), problem, "{uri}: {:?}", reply.json());
+    }
+}
+
+#[tokio::test]
+async fn a_mailed_code_can_be_used_after_six_minutes_and_not_after_the_code_ran_out() {
+    let rig = rig_with_passkeys();
+    rig.account_with(
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+    )
+    .await;
+    let (device, challenge) = rig.asked(json!(["email"])).await;
+    let (late_device, late_challenge) = rig.asked(json!(["email"])).await;
+    let sent = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email/send",
+            json!({"challenge": challenge}),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    let (_, code) = rig.mailbox.last();
+
+    rig.app.clock.advance(time::Duration::minutes(6));
+    let signed = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": challenge, "code": code}),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
+
+    rig.app.clock.advance(time::Duration::minutes(14));
+    every_route_says(&rig, &late_device, &late_challenge, "challenge-expired").await;
+}
+
+#[tokio::test]
+async fn an_app_codes_challenge_expires_after_five_minutes_and_a_tampered_one_is_just_invalid() {
+    let rig = rig_with_passkeys();
+    rig.account_with(
+        TwoFactorMethod::Totp,
+        PURPOSE_TOTP,
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+    )
+    .await;
+    let (device, challenge) = rig.asked(json!(["totp"])).await;
+
+    let mut bytes = unb64(challenge.as_str().expect("a challenge"));
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    every_route_says(&rig, &device, &json!(b64(&bytes)), "invalid-request").await;
+
+    rig.app.clock.advance(time::Duration::minutes(5));
+    every_route_says(&rig, &device, &challenge, "challenge-expired").await;
+    // Tampering with an expired one says no more than tampering with a fresh one.
+    every_route_says(&rig, &device, &json!(b64(&bytes)), "invalid-request").await;
+}
+
+#[tokio::test]
+async fn a_wrong_code_after_a_right_password_says_so_and_nothing_else_changes() {
+    let rig = rig();
+    let session = rig
+        .account_with(
+            TwoFactorMethod::Email,
+            PURPOSE_EMAIL,
+            r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+        )
+        .await;
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    rig.app
+        .store
+        .put(&TwoFactor {
+            user,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: rig
+                .app
+                .crypto
+                .seal(PURPOSE_TOTP, b"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            enabled: true,
+            created_at: rig.app.clock.now(),
+        })
+        .await
+        .expect("the row is stored");
+
+    // A wrong password is answered as before.
+    let device = rig.device();
+    let (_, request) =
+        kemlock_crypto::opaque::client_login_start(&common::PASSWORD).expect("client login start");
+    let started = rig
+        .call(
+            &device,
+            "/kem/v1/auth/opaque/start",
+            json!({"email": EMAIL, "request": b64(&request)}),
+        )
+        .await;
+    let refused = rig
+        .call(
+            &device,
+            "/kem/v1/auth/opaque/finish",
+            json!({
+                "email": EMAIL,
+                "loginState": started.json()["loginState"],
+                "finalization": b64(&[7; 64]),
+                "device": test_device(),
+            }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.problem(), "unauthorized");
+
+    let first = sign_in_reply(&device, EMAIL, test_device()).await;
+    let challenge = first.json()["challenge"].clone();
+    // So is a challenge somebody changed.
+    let mut bytes = unb64(challenge.as_str().expect("a challenge"));
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let tampered = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": b64(&bytes), "code": "wrong!"}),
+        )
+        .await;
+    assert_eq!(tampered.status, StatusCode::BAD_REQUEST);
+    assert_eq!(tampered.problem(), "invalid-request");
+
+    // Every route that takes a code.
+    let email = "/kem/v1/auth/two-factor/email";
+    let recovery = "/kem/v1/auth/two-factor/recovery";
+    for (uri, body) in [
+        (
+            "/kem/v1/auth/two-factor",
+            json!({"challenge": challenge, "method": "totp", "code": "wrong!"}),
+        ),
+        (email, json!({"challenge": challenge, "code": "wrong!"})),
+        (
+            recovery,
+            json!({"challenge": challenge, "code": "A".repeat(32)}),
+        ),
+    ] {
+        let reply = rig.call(&device, uri, body).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(reply.problem(), "code-wrong", "{uri}");
+    }
+    // Another device key learns nothing of the code.
+    let thief = rig.device();
+    for uri in [email, recovery] {
+        let reply = rig
+            .call(
+                &thief,
+                uri,
+                json!({"challenge": challenge, "code": "wrong!"}),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(reply.problem(), "unauthorized", "{uri}");
+    }
+    // Five tries are used up.
+    let waiting = rig
+        .call(
+            &device,
+            email,
+            json!({"challenge": challenge, "code": "wrong!"}),
+        )
+        .await;
+    assert_eq!(waiting.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(waiting.problem(), "rate-limited");
 }

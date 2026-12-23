@@ -77,6 +77,9 @@ pub struct RegisterInput {
     pub setup_grant: Option<String>,
     /// `0` = `v1` password-only, `1` = `v2` 2SKD (`sk1`), `2` = `v3` 2SKD (`sk2` 256-bit).
     pub secret_key_version: u8,
+    /// The OPRF epoch the registration started under, as the start answered it; `None` from a
+    /// client that doesn't send it back.
+    pub opaque_epoch: Option<u32>,
 }
 
 /// A hold to write with the account: it may not sign in or be used until the link whose token
@@ -93,6 +96,15 @@ pub struct Registered {
     pub user: UserId,
     /// Whether the account registered as the first admin: it becomes one when it finishes setup.
     pub admin: bool,
+}
+
+/// The claim on the first admin's registration. Dropping it releases a claim that is still held.
+struct Claim<'a>(&'a SetupState);
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 
 impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, E> {
@@ -185,6 +197,17 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             ));
         }
         check_keys(&input)?;
+        // The record is good only under the key the start ran under, and sign-in uses the key the
+        // account is stored with: a change of key in between would make an account that no
+        // password opens.
+        if input
+            .opaque_epoch
+            .is_some_and(|epoch| epoch != self.auth.active_epoch())
+        {
+            return Err(AppError::Invalid(
+                "the server's key changed while this account was being made; start again",
+            ));
+        }
         let now = self.env.now();
 
         let admin = input.setup_grant.is_some();
@@ -200,6 +223,9 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
         } else if !self.config.signups_allowed {
             return Err(AppError::Forbidden);
         }
+        // Gives the claim back however this ends short of `registered` or `resume`: an error, or
+        // the request being dropped half way (a timeout, a closed connection).
+        let _claim = admin.then(|| Claim(&self.setup));
 
         let result = self
             .create(input, email, admin, hold, auth_protocol_version)
@@ -214,9 +240,7 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
                     self.setup.resume(other);
                     return Err(SetupError::AlreadyDone.into());
                 }
-                self.setup.release();
             }
-            Err(_) if admin => self.setup.release(),
             Err(_) => {}
         }
         result
@@ -257,10 +281,12 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
             created_at: now,
             updated_at: now,
         };
-        let active_epoch = self.auth.active_epoch();
+        let opaque_epoch = input
+            .opaque_epoch
+            .unwrap_or_else(|| self.auth.active_epoch());
         let resilience = UserResilience {
             secret_key_version: input.secret_key_version,
-            opaque_epoch: active_epoch,
+            opaque_epoch,
             allow_web_vault: true,
             auth_protocol_version,
         };
@@ -377,6 +403,7 @@ mod tests {
             wrapped_root_key: vec![0; WRAPPED_ROOT_KEY_LEN],
             setup_grant: None,
             secret_key_version: 0,
+            opaque_epoch: None,
         }
     }
 

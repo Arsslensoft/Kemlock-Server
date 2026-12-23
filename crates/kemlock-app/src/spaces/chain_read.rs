@@ -40,7 +40,44 @@ async fn member_row<R: SpaceRepo>(
         .ok_or(ChainReadError::NotFound)
 }
 
-/// `GET /kem/v1/spaces/{id}/chain`: the whole chain, or from a `seq`.
+/// The most records one page of a chain holds.
+pub const MAX_CHAIN_PAGE_RECORDS: u32 = 500;
+
+/// About the most one page weighs as the route answers it: past this it holds one record only.
+pub const MAX_CHAIN_PAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// One page of a chain, and whether records follow its last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainPage {
+    pub records: Vec<StoredRecord>,
+    pub more: bool,
+}
+
+/// About what a record weighs in an answer: its bytes in base64, and the JSON around them.
+fn answer_size(record: &StoredRecord) -> usize {
+    let bytes = record.entry.len()
+        + record.signature.len()
+        + record.cosignature.as_ref().map_or(0, Vec::len);
+    bytes / 3 * 4 + 64
+}
+
+/// How many of `records` one page of at most `limit` holds: as many as keep within
+/// [`MAX_CHAIN_PAGE_BYTES`], and at least one when there is one.
+fn page_len(records: &[StoredRecord], limit: usize) -> usize {
+    let mut size = 0;
+    records
+        .iter()
+        .take(limit)
+        .take_while(|record| {
+            size += answer_size(record);
+            size <= MAX_CHAIN_PAGE_BYTES
+        })
+        .count()
+        .max(1)
+        .min(records.len())
+}
+
+/// `GET /kem/v1/spaces/{id}/chain`: the whole chain, or from a `seq`, or one page of it.
 #[derive(Debug)]
 pub struct GetChain<R> {
     pub spaces: R,
@@ -56,6 +93,28 @@ impl<R: SpaceRepo + SpaceChainRepo> GetChain<R> {
     ) -> Result<Vec<StoredRecord>, ChainReadError> {
         member_row(&self.spaces, actor, space).await?;
         Ok(self.spaces.chain_records(space, from).await?)
+    }
+
+    /// The first page of the records with `seq >= from`: at most `limit` of them and about
+    /// [`MAX_CHAIN_PAGE_BYTES`], and at least one when there is one.
+    pub async fn page(
+        &self,
+        actor: &Actor,
+        space: SpaceId,
+        from: u64,
+        limit: u32,
+    ) -> Result<ChainPage, ChainReadError> {
+        member_row(&self.spaces, actor, space).await?;
+        let limit = limit.clamp(1, MAX_CHAIN_PAGE_RECORDS);
+        // One more than the page holds, to know whether any follow.
+        let mut records = self
+            .spaces
+            .chain_records_up_to(space, from, limit + 1)
+            .await?;
+        let keep = page_len(&records, limit as usize);
+        let more = records.len() > keep;
+        records.truncate(keep);
+        Ok(ChainPage { records, more })
     }
 
     /// The head, for a caller who is a member.
@@ -155,5 +214,34 @@ impl<R: SpaceRepo + SpaceChainRepo, U: UserRepo, V: EventLog, C: Clock> PendingC
             .await;
         }
         Ok(gone)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(bytes: usize) -> StoredRecord {
+        StoredRecord {
+            seq: 0,
+            link: [0; 32],
+            epoch: 1,
+            by: kemlock_domain::UserId::random(),
+            at: 0,
+            entry: vec![0; bytes],
+            signature: Vec::new(),
+            cosignature: None,
+        }
+    }
+
+    #[test]
+    fn a_page_stops_at_the_byte_limit_and_holds_at_least_one_record() {
+        // Each weighs about 1.3 MB in an answer: three fit in 4 MiB, a fourth does not.
+        let records = vec![record(1_000_000); 6];
+        assert_eq!(page_len(&records, 500), 3);
+        assert_eq!(page_len(&records, 2), 2);
+        let large = vec![record(8 * 1024 * 1024); 2];
+        assert_eq!(page_len(&large, 500), 1);
+        assert_eq!(page_len(&[], 500), 0);
     }
 }

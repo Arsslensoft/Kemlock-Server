@@ -35,6 +35,8 @@ const BASE: &str = "/admin/v1/federation";
 enum Mode {
     Down,
     Mismatch(Vec<u8>),
+    /// Answers nothing until told to.
+    Held(Arc<tokio::sync::Notify>),
 }
 
 #[derive(Clone)]
@@ -52,14 +54,18 @@ impl Connector for Scripted {
     type Chan = NoChannel;
 
     async fn connect(&self, _peer: &Peer) -> Result<NoChannel, FedError> {
-        match self
+        let mode = self
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        {
+            .clone();
+        match mode {
             Mode::Down => Err(FedError::Remote("nobody answers".to_owned())),
             Mode::Mismatch(offered) => Err(FedError::KeyMismatch { offered }),
+            Mode::Held(go) => {
+                go.notified().await;
+                Err(FedError::Remote("nobody answers".to_owned()))
+            }
         }
     }
 
@@ -465,6 +471,42 @@ async fn reaching_peers_now_says_how_each_went() {
     let (_, mismatch) = write(&e.app, Method::POST, &format!("{BASE}/check"), None).await;
     assert_eq!(mismatch[0]["reach"], "key-mismatch");
     assert_eq!(mismatch[0]["detail"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_comparison_whose_request_is_cut_off_still_gives_back_the_lease() {
+    let e = env(1);
+    let other = identity(2, unix_now(), &Suite::IMPLEMENTED);
+    let peer = pair(&e, &other).await;
+    let vault = user_vault();
+    e.replica
+        .federate(vault, vec![peer])
+        .await
+        .expect("federated");
+    let go = Arc::new(tokio::sync::Notify::new());
+    *e.mode.lock().unwrap_or_else(PoisonError::into_inner) = Mode::Held(go.clone());
+
+    let uri = format!("{BASE}/consistency");
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        write(&e.app, Method::POST, &uri, None),
+    )
+    .await;
+    assert!(
+        cut.is_err(),
+        "the request is dropped while the peer is silent"
+    );
+    *e.mode.lock().unwrap_or_else(PoisonError::into_inner) = Mode::Down;
+    go.notify_one();
+
+    for _ in 0..200 {
+        let (_, compared) = write(&e.app, Method::POST, &uri, None).await;
+        if compared[0]["reach"] != "busy" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the lease was never given back");
 }
 
 #[tokio::test]
@@ -907,4 +949,25 @@ async fn the_document_names_routes_the_router_answers_and_every_write_names_the_
             "{schema} is described"
         );
     }
+}
+
+#[tokio::test]
+async fn one_change_of_the_servers_keys_happens_at_a_time() {
+    let e = env(1);
+    let kem = format!("{BASE}/self/kem-rotation");
+    let identity = format!("{BASE}/identity/rotate");
+    // As while another change, or the hourly refresh, holds the turn.
+    let turn = e.replica.try_identity_turn().expect("nothing else is");
+    let (status, body) = write(&e.app, Method::POST, &kem, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    // A new identity key waits for the turn and doesn't run beside the other change.
+    let early = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        write(&e.app, Method::POST, &identity, None),
+    )
+    .await;
+    assert!(early.is_err(), "{early:?}");
+    drop(turn);
+    let (status, body) = write(&e.app, Method::POST, &identity, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

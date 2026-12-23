@@ -6,17 +6,21 @@ mod common;
 use common::{MADE_AT, device, draft, file, file_url, memory, put, tombstone, unique_email, user};
 use kemlock_app::Actor;
 use kemlock_app::files::AttachmentRepo;
+use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{
     Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenRepo, UserRepo,
 };
 use kemlock_app::privacy::{
     AccountData, AccountEraser, NewSignIn, PrivacyLog, PrivacySettings, RetentionStore,
 };
+use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, ConfirmInput, ConfirmMember, CreateSpace,
     CreateSpaceInput, InviteInput, InviteMember, NewCollection, SealedCollectionKey, SpaceRepo,
 };
+use kemlock_domain::policies::SpacePolicies;
 use kemlock_domain::privacy::{Retention, SignInOutcome};
+use kemlock_domain::sends::{SendFile, SendFileFormat, SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, SEALED_KEY_LEN, SpaceRole,
 };
@@ -297,8 +301,115 @@ async fn the_retention_deletes_remove_only_what_is_older_than_the_cutoff() {
     );
 }
 
+#[tokio::test]
+async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
+    let store = memory().await;
+    let account = user(&unique_email("purge-tokens"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let phone = device(account.id, "Phone", MADE_AT);
+    DeviceRepo::upsert(&store, &phone).await.expect("device");
+    let token = |n: u8, expires_at: OffsetDateTime| RefreshToken {
+        hash: [n; 32],
+        family: Uuid::new_v4(),
+        user: account.id,
+        device: phone.id,
+        security_stamp: account.security_stamp,
+        created_at: MADE_AT,
+        expires_at,
+        used_at: None,
+        successor_salt: None,
+    };
+    let cutoff = datetime!(2026-01-01 00:00 UTC);
+    let old = token(1, cutoff - Duration::days(1));
+    let live = token(2, cutoff + Duration::days(1));
+    // Used, and its successor never was: it stays for as long as it could be answered again.
+    let waiting = RefreshToken {
+        used_at: Some(cutoff - Duration::days(20)),
+        successor_salt: Some([9; 32]),
+        ..token(3, cutoff + Duration::days(1))
+    };
+    for row in [&old, &live, &waiting] {
+        TokenRepo::insert(&store, row).await.expect("insert");
+    }
+    let revoked = Uuid::new_v4();
+    TokenRepo::revoke_family(&store, revoked)
+        .await
+        .expect("revoked now");
+    let of_revoked = RefreshToken {
+        family: revoked,
+        ..token(4, cutoff + Duration::days(1))
+    };
+
+    assert_eq!(
+        RetentionStore::purge_refresh_tokens(&store, cutoff, cutoff).await,
+        Ok(1)
+    );
+    // A revocation newer than the cutoff stays: its family takes no token.
+    assert_eq!(
+        TokenRepo::insert(&store, &of_revoked).await,
+        Err(StoreError::NotFound)
+    );
+    let left = TokenRepo::device_tokens(&store, phone.id)
+        .await
+        .expect("tokens");
+    let mut hashes = left.iter().map(|t| t.hash).collect::<Vec<_>>();
+    hashes.sort_unstable();
+    assert_eq!(hashes, [live.hash, waiting.hash]);
+    assert_eq!(
+        TokenRepo::find(&store, waiting.hash)
+            .await
+            .expect("find")
+            .and_then(|t| t.successor_salt),
+        Some([9; 32])
+    );
+
+    // An older one is deleted.
+    RetentionStore::purge_refresh_tokens(
+        &store,
+        cutoff,
+        OffsetDateTime::now_utc() + Duration::days(1),
+    )
+    .await
+    .expect("purged");
+    assert_eq!(TokenRepo::insert(&store, &of_revoked).await, Ok(()));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Files.
+
+fn note_send(owner: UserId) -> SendRecord {
+    SendRecord {
+        id: SendId::random(),
+        owner,
+        kind: SendKind::Text,
+        meta: vec![1; 40],
+        sealed_key: vec![2; 100],
+        payload: vec![3; 60],
+        file: None,
+        password: None,
+        max_access: None,
+        access_count: 0,
+        hide_email: false,
+        disabled: false,
+        expires_at: None,
+        deletion_at: MADE_AT + Duration::days(7),
+        created_at: MADE_AT,
+        revised_at: MADE_AT,
+    }
+}
+
+fn file_send(owner: UserId, blob: BlobId) -> SendRecord {
+    SendRecord {
+        kind: SendKind::File,
+        file: Some(SendFile {
+            blob,
+            size: 120,
+            format: SendFileFormat::Kma1,
+            ready: true,
+        }),
+        ..note_send(owner)
+    }
+}
 
 fn attachment(item: ItemId, owner: Owner, blob: BlobId) -> Attachment {
     Attachment {
@@ -505,6 +616,7 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
             created_at: MADE_AT,
             expires_at: MADE_AT + Duration::days(30),
             used_at: None,
+            successor_salt: None,
         },
     )
     .await
@@ -521,6 +633,14 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     // Bob's item must survive.
     let bobs_item = ItemId::random();
     put(&store, draft(bobs_item, Owner::User(bob.user.id), None, 1)).await;
+    let ada_send_blob = BlobId::random();
+    let (adas_send, bobs_send) = (file_send(ada_id, ada_send_blob), note_send(bob.user.id));
+    SendRepo::add_send(&store, &adas_send)
+        .await
+        .expect("a Send");
+    SendRepo::add_send(&store, &bobs_send)
+        .await
+        .expect("a Send");
 
     PrivacyLog::record_event(
         &store,
@@ -592,7 +712,27 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert_eq!(rows.sign_ins, 1);
     assert_eq!(rows.spaces_removed, 1);
     assert_eq!(rows.space_memberships, 1);
-    assert_eq!(rows.blobs, vec![ada_blob]);
+    assert_eq!(rows.sends, 1);
+    assert_eq!(rows.blobs.len(), 2, "{rows:?}");
+    assert!(rows.blobs.contains(&ada_blob) && rows.blobs.contains(&ada_send_blob));
+    // Both files are queued with the erasure, until each is deleted.
+    let queued = AccountEraser::queued_blobs(&store)
+        .await
+        .expect("the queue");
+    assert_eq!(queued.len(), 2);
+    assert!(queued.contains(&ada_blob) && queued.contains(&ada_send_blob));
+    AccountEraser::blob_deleted(&store, ada_blob)
+        .await
+        .expect("dequeued");
+    assert_eq!(
+        AccountEraser::queued_blobs(&store).await,
+        Ok(vec![ada_send_blob])
+    );
+    assert_eq!(SendRepo::send_by_id(&store, adas_send.id).await, Ok(None));
+    assert_eq!(
+        SendRepo::send_by_id(&store, bobs_send.id).await,
+        Ok(Some(bobs_send))
+    );
     assert!(rows.events_scrubbed >= 3, "{rows:?}");
 
     // Ada is gone, with her vault, devices, logs, schedule and spaces.
@@ -697,6 +837,19 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert!(state.members.iter().all(|m| m.user != ada_id));
     assert!(state.members.iter().any(|m| m.user == bob.user.id));
 
+    // A save that waited behind the erasure is refused, so nothing of hers comes back.
+    for late in [
+        draft(ItemId::random(), ada_owner, None, 1),
+        draft(ItemId::random(), Owner::Space(alone), None, 1),
+    ] {
+        let id = late.id;
+        assert_eq!(
+            ItemStore::put(&store, late).await,
+            Err(StoreError::NotFound)
+        );
+        assert_eq!(ItemStore::get(&store, id).await, Ok(None));
+    }
+
     // Erasing twice finds nothing.
     assert_eq!(
         AccountEraser::erase_user(&store, &ada.user).await,
@@ -762,6 +915,146 @@ async fn a_scheduled_erasure_is_due_when_its_time_comes_and_can_be_cancelled() {
         .await
         .expect("cancelled");
     assert_eq!(AccountEraser::scheduled_erasure(&store, id).await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_scheduled_erasure_is_carried_out_only_while_it_is_still_due() {
+    let store = memory().await;
+    let ada = user(&unique_email("ada"));
+    UserRepo::insert(&store, &ada).await.expect("insert");
+    let due = MADE_AT + Duration::days(7);
+    AccountEraser::schedule_erasure(&store, ada.id, MADE_AT, due)
+        .await
+        .expect("scheduled");
+
+    assert_eq!(
+        AccountEraser::erase_due_user(&store, &ada, due - Duration::seconds(1)).await,
+        Ok(None),
+        "not yet due"
+    );
+    AccountEraser::cancel_erasure(&store, ada.id)
+        .await
+        .expect("an admin cancels");
+    assert_eq!(
+        AccountEraser::erase_due_user(&store, &ada, due).await,
+        Ok(None),
+        "cancelled"
+    );
+    assert!(
+        UserRepo::by_id(&store, ada.id)
+            .await
+            .expect("a read")
+            .is_some()
+    );
+
+    AccountEraser::schedule_erasure(&store, ada.id, MADE_AT, due)
+        .await
+        .expect("scheduled again");
+    let erased = AccountEraser::erase_due_user(&store, &ada, due).await;
+    assert!(matches!(erased, Ok(Some(_))), "{erased:?}");
+    assert_eq!(UserRepo::by_id(&store, ada.id).await, Ok(None));
+}
+
+async fn raw(url: &str, sql: String) -> i64 {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let row = sea_orm::ConnectionTrait::query_one_raw(
+        &db,
+        sea_orm::Statement::from_string(sea_orm::DbBackend::Sqlite, sql),
+    )
+    .await
+    .expect("the statement runs");
+    row.and_then(|row| row.try_get::<i64>("", "n").ok())
+        .unwrap_or_default()
+}
+
+/// Nothing else removes these: no foreign key reaches them.
+#[tokio::test]
+async fn erasing_an_account_takes_its_space_records_and_duplicate_tags() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = file_url(&dir.path().join("kemlock.db"));
+    let store = SqlStore::connect(&url).await.expect("a store");
+    let ada = person(&store, 1, &unique_email("ada"), "Ada Lovelace").await;
+    let (space, _) = make_space(&store, ada.user.id).await;
+    PolicyRepo::put_space_policies(
+        &store,
+        space,
+        &SpacePolicies::default(),
+        ada.user.id,
+        MADE_AT,
+    )
+    .await
+    .expect("policies");
+
+    let space_id = format!("X'{}'", space.0.simple());
+    let user_id = format!("X'{}'", ada.user.id.0.simple());
+    let (mine, spaces_own) = (
+        format!("{}, {user_id}", Owner::TYPE_USER),
+        format!("{}, {space_id}", Owner::TYPE_SPACE),
+    );
+    let mut inserts = vec![
+        format!(
+            "INSERT INTO space_chain_records (space_id, seq, link, epoch, signer, at, entry, \
+             signature) VALUES ({space_id}, 9000, X'01', 1, {user_id}, 1, X'01', X'01')"
+        ),
+        format!(
+            "INSERT INTO space_chain_seals (space_id, seq, key_ref, version, member, \
+             bundle_version, sealed) VALUES ({space_id}, 9000, 'space', 1, {user_id}, 1, X'01')"
+        ),
+        format!(
+            "INSERT INTO space_chain_names (space_id, seq, target, version, name_hash, sealed) \
+             VALUES ({space_id}, 9000, 'space', 1, X'01', X'01')"
+        ),
+        format!(
+            "INSERT INTO space_pending_changes (id, space_id, source, queued_at, via, account, \
+             kind, custom, grants, status) VALUES (X'{}', {space_id}, 'x', 1, 'x', {user_id}, \
+             'x', 0, '', 'x')",
+            Uuid::new_v4().simple()
+        ),
+        format!(
+            "INSERT INTO space_held_items (item_id, space_id) VALUES (X'{}', {space_id})",
+            Uuid::new_v4().simple()
+        ),
+    ];
+    for owner in [&mine, &spaces_own] {
+        inserts.push(format!(
+            "INSERT INTO item_tags (owner_type, owner_id, tag, item_id, item_revision, \
+             key_version) VALUES ({owner}, X'02', X'{}', 1, 1)",
+            Uuid::new_v4().simple()
+        ));
+        inserts.push(format!(
+            "INSERT INTO dedup_owners (owner_type, owner_id, dedup_version, server_matching) \
+             VALUES ({owner}, 1, 1)"
+        ));
+        inserts.push(format!(
+            "INSERT INTO duplicate_dismissals (id, owner_type, owner_id, item_ids, answered_by, \
+             answered_at) VALUES (X'{}', {owner}, X'03', {user_id}, '2026-01-01 00:00:00 +00:00')",
+            Uuid::new_v4().simple()
+        ));
+    }
+    for insert in inserts {
+        raw(&url, insert).await;
+    }
+
+    AccountEraser::erase_user(&store, &ada.user)
+        .await
+        .expect("the erasure works");
+
+    for table in [
+        "space_chain_records",
+        "space_chain_seals",
+        "space_chain_names",
+        "space_pending_changes",
+        "space_held_items",
+        "space_policy_settings",
+        "item_tags",
+        "dedup_owners",
+        "duplicate_dismissals",
+    ] {
+        let left = raw(&url, format!("SELECT COUNT(*) AS n FROM {table}")).await;
+        assert_eq!(left, 0, "{table}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -844,10 +1137,15 @@ async fn a_new_database_is_not_copied_but_an_older_one_is_before_it_migrates() {
     assert!(copy.exists(), "{} should exist", copy.display());
     assert!(copy.starts_with(&backups));
 
-    // The copy is a database of its own, with the account in it.
-    let copied = SqlStore::connect(&file_url(&copy))
-        .await
-        .expect("the copy opens");
+    // The copy is a database of its own, with the account in it. It opens at once: the lock of the
+    // migration it was made for isn't in it.
+    let copied = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        SqlStore::connect(&file_url(&copy)),
+    )
+    .await
+    .expect("no wait for a lock")
+    .expect("the copy opens");
     assert!(
         UserRepo::by_id(&copied, account.id)
             .await
@@ -1059,6 +1357,24 @@ async fn the_last_admin_is_never_erased_and_one_of_two_admins_can_be() {
     AccountEraser::erase_user(&store, &plain)
         .await
         .expect("an ordinary account can be erased");
+    let send = note_send(second.id);
+    SendRepo::add_send(&store, &send).await.expect("a Send");
+    assert_eq!(
+        AccountEraser::is_last_admin(&store, first.id).await,
+        Ok(false)
+    );
+    // An admin already waiting to be erased doesn't count as one who stays.
+    AccountEraser::schedule_erasure(&store, second.id, MADE_AT, MADE_AT + Duration::days(7))
+        .await
+        .expect("scheduled");
+    assert_eq!(
+        AccountEraser::is_last_admin(&store, first.id).await,
+        Ok(true)
+    );
+    AccountEraser::cancel_erasure(&store, second.id)
+        .await
+        .expect("cancelled");
+
     // One of two admins goes...
     AccountEraser::erase_user(&store, &first)
         .await
@@ -1077,5 +1393,36 @@ async fn the_last_admin_is_never_erased_and_one_of_two_admins_can_be() {
             .expect("lookup")
             .is_some(),
         "the last admin is still there"
+    );
+    assert_eq!(
+        SendRepo::send_by_id(&store, send.id).await,
+        Ok(Some(send)),
+        "a refused erasure keeps the Sends"
+    );
+}
+
+#[tokio::test]
+async fn two_admins_who_delete_themselves_at_once_are_not_both_scheduled() {
+    let store = memory().await;
+    let mut first = user(&unique_email("admin-one"));
+    first.role = kemlock_domain::Role::Admin;
+    let mut second = user(&unique_email("admin-two"));
+    second.role = kemlock_domain::Role::Admin;
+    for account in [&first, &second] {
+        UserRepo::insert(&store, account).await.expect("insert");
+    }
+    let due = MADE_AT + Duration::days(7);
+
+    // Both passed `is_last_admin` before either was written.
+    let (one, two) = tokio::join!(
+        AccountEraser::schedule_erasure(&store, first.id, MADE_AT, due),
+        AccountEraser::schedule_erasure(&store, second.id, MADE_AT, due),
+    );
+    let refused = Err(StoreError::Backend(
+        kemlock_app::privacy::LAST_ADMIN.to_owned(),
+    ));
+    assert!(
+        (one == Ok(()) && two == refused) || (two == Ok(()) && one == refused),
+        "{one:?} {two:?}"
     );
 }

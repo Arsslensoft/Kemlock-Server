@@ -9,6 +9,9 @@ services:
   kemlock:
     image: ghcr.io/arsslensoft/kemlock-server:0.4
     restart: unless-stopped
+    # A stop waits for the requests in flight and for the mail still to send (30 s each); Docker
+    # would kill the server after 10.
+    stop_grace_period: 70s
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -19,7 +22,9 @@ services:
       # address in 172.16.0.0/12, so without these two every client looks like the proxy: all of
       # them share one rate-limit budget and one connection allowance. Narrow the block to your
       # network's gateway (`docker network inspect`) if other containers share it. Have the proxy
-      # drop any X-Forwarded-For the client sent (deploy/proxy/ does).
+      # drop any X-Forwarded-For the client sent (deploy/proxy/ does). If you publish the port
+      # beyond 127.0.0.1 (below), trust the proxy's own address only: a client that reaches the port
+      # directly may otherwise name any address as its own.
       KEMLOCK_IP_HEADER: X-Forwarded-For
       KEMLOCK_TRUSTED_PROXIES: 172.16.0.0/12
     volumes:

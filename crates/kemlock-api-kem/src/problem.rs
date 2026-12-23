@@ -62,6 +62,25 @@ impl Problem {
         .detail(detail)
     }
 
+    /// A code entered while setting a second step up that isn't the right one. Not a 401: the
+    /// session is good, and clients word a 401 as a wrong password. At sign-in, where there is no
+    /// session yet, the same slug is a 401 ([`AppError::CodeWrong`]).
+    pub fn code_wrong() -> Self {
+        Problem::new(
+            StatusCode::BAD_REQUEST,
+            "code-wrong",
+            "The code is wrong or has expired",
+        )
+    }
+
+    /// [`Problem::code_wrong`] for the `Unauthorized` a code check answers; any other error as is.
+    pub fn from_code_check(error: AppError) -> Self {
+        match error {
+            AppError::Unauthorized => Problem::code_wrong(),
+            other => other.into(),
+        }
+    }
+
     pub fn not_found() -> Self {
         Problem::new(StatusCode::NOT_FOUND, "not-found", "Not found")
     }
@@ -138,6 +157,17 @@ impl From<AppError> for Problem {
                 "unauthorized",
                 "The credentials are wrong or have expired",
             ),
+            AppError::CodeWrong => Problem::new(
+                StatusCode::UNAUTHORIZED,
+                "code-wrong",
+                "The code is wrong or has expired",
+            ),
+            AppError::ChallengeExpired => Problem::new(
+                StatusCode::BAD_REQUEST,
+                "challenge-expired",
+                "The sign-in took too long",
+            )
+            .detail("Sign in again from the start."),
             AppError::SessionEnded(reason) => Problem::new(
                 StatusCode::UNAUTHORIZED,
                 "session-ended",
@@ -187,6 +217,12 @@ impl From<AppError> for Problem {
                 "already-exists",
                 "That already exists",
             ),
+            AppError::ItemTaken { item } => Problem::new(
+                StatusCode::CONFLICT,
+                "already-exists",
+                "That already exists",
+            )
+            .with("itemId", json!(item.to_string())),
             AppError::StaleKeyVersion { current } => Problem::new(
                 StatusCode::CONFLICT,
                 "key-version-stale",
@@ -201,7 +237,7 @@ impl From<AppError> for Problem {
             AppError::LastWayIn => Problem::new(
                 StatusCode::CONFLICT,
                 "last-way-in",
-                "Cannot remove the account's last way to sign in",
+                "Cannot remove the account's last way to sign in or to open its vault",
             ),
             AppError::FullSyncRequired => Problem::new(
                 StatusCode::GONE,

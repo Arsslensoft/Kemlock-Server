@@ -5,14 +5,78 @@ use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::owner_lock::{begin_locked, begin_locked_at};
 use crate::store::SqlStore;
 use crate::tables::sso::identities;
-use crate::tables::{passkeys, users, webauthn_challenges};
+use crate::tables::{passkeys, recovery_kits, users, webauthn_challenges};
 use kemlock_app::passkeys::{ChallengeKind, ChallengeRepo, PasskeyRepo};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Passkey, PasskeyId, PrfWrap, UserId};
 use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+};
 use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// Whether a password still opens the account's vault.
+fn has_password(account: &users::Model) -> bool {
+    (account.opaque_record.is_some() || account.opaque2_record.is_some())
+        && !account.wrapped_root_key.is_empty()
+}
+
+/// Refuses to take away the last thing that opens the vault of an account with no password: its
+/// current Recovery Kit or a passkey with a current copy of the root key (`remove_password` asks
+/// for both). `copy` is the passkey whose copy goes, `kit` whether the kit goes. An account that
+/// has neither already loses nothing more. The caller holds the account's row lock.
+pub(super) async fn keep_vault_open(
+    txn: &DatabaseTransaction,
+    account: &users::Model,
+    copy: Option<Uuid>,
+    kit: bool,
+) -> Result<(), StoreError> {
+    if has_password(account) {
+        return Ok(());
+    }
+    let kit_opens = recovery_kits::Entity::find_by_id(account.id)
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|row| row.key_version == account.key_version);
+    let openers: Vec<Uuid> = passkeys::Entity::find()
+        .filter(passkeys::Column::UserId.eq(account.id))
+        .all(txn)
+        .await
+        .store()?
+        .into_iter()
+        .filter(|row| {
+            row.prf_key_version == Some(account.key_version)
+                && row
+                    .prf_wrapped_key
+                    .as_ref()
+                    .is_some_and(|w| w.len() == PrfWrap::WRAPPED_KEY_LEN)
+        })
+        .map(|row| row.id)
+        .collect();
+    let opens = kit_opens || !openers.is_empty();
+    let still = (kit_opens && !kit) || openers.iter().any(|id| Some(*id) != copy);
+    if opens && !still {
+        return Err(StoreError::LastWayIn);
+    }
+    Ok(())
+}
+
+/// [`keep_vault_open`] on its own, to say before a change what the change would be refused for.
+pub(super) async fn check_vault_stays_open(
+    store: &SqlStore,
+    user: UserId,
+    copy: Option<Uuid>,
+    kit: bool,
+) -> Result<(), StoreError> {
+    let txn = begin_locked(store, user).await?;
+    if let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()? {
+        keep_vault_open(&txn, &account, copy, kit).await?;
+    }
+    txn.commit().await.store()
+}
 
 impl SqlStore {
     /// Whether the account has this passkey. MySQL counts only changed rows for an update, so an
@@ -29,6 +93,14 @@ impl SqlStore {
 }
 
 impl PasskeyRepo for SqlStore {
+    async fn check_vault_without_passkey(
+        &self,
+        user: UserId,
+        id: PasskeyId,
+    ) -> Result<(), StoreError> {
+        check_vault_stays_open(self, user, Some(id.0), false).await
+    }
+
     async fn passkeys_of(&self, user: UserId) -> Result<Vec<Passkey>, StoreError> {
         passkeys::Entity::find()
             .filter(passkeys::Column::UserId.eq(user.0))
@@ -105,9 +177,8 @@ impl PasskeyRepo for SqlStore {
         if !exists {
             return Err(StoreError::NotFound);
         }
-        let has_password = (account.opaque_record.is_some() || account.opaque2_record.is_some())
-            && !account.wrapped_root_key.is_empty();
-        if !has_password {
+        keep_vault_open(&txn, &account, Some(id.0), false).await?;
+        if !has_password(&account) {
             let passkey_count = passkeys::Entity::find()
                 .filter(passkeys::Column::UserId.eq(user.0))
                 .count(&txn)
@@ -179,6 +250,11 @@ impl PasskeyRepo for SqlStore {
         let wrapped_key: Option<Vec<u8>> = wrap.map(|w| w.wrapped_key.clone());
         let key_version: Option<i64> = wrap.map(|w| i64::from(w.key_version));
         let txn = begin_locked_at(self, user, wrap.map(|w| w.key_version)).await?;
+        if wrap.is_none()
+            && let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()?
+        {
+            keep_vault_open(&txn, &account, Some(id.0), false).await?;
+        }
         let result = passkeys::Entity::update_many()
             .col_expr(passkeys::Column::PrfWrappedKey, Expr::value(wrapped_key))
             .col_expr(passkeys::Column::PrfKeyVersion, Expr::value(key_version))

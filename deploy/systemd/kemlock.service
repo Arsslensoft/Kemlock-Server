@@ -23,7 +23,8 @@ Environment=KEMLOCK_DATA_FOLDER=/var/lib/kemlock
 ExecStart=/usr/local/bin/kemlock-server
 Restart=on-failure
 RestartSec=5
-TimeoutStopSec=30
+# Requests in flight and mail still to send get 30 s each.
+TimeoutStopSec=70
 
 # The server writes only to its data folder.
 StateDirectory=kemlock

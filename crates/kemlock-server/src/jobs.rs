@@ -16,12 +16,14 @@
 
 use crate::adapters::ServerCrypto;
 use crate::files::Files;
+use kemlock_app::admin::Audit;
 use kemlock_app::devices::PurgeApprovals;
 use kemlock_app::emergency::ApproveDue;
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::{ItemStore, StoreError};
-use kemlock_app::sso::DomainProofs;
+use kemlock_app::sso::{DomainProofs, MISSING_RECORD_GRACE, Rechecked, SsoError};
 use kemlock_crypto::rand;
+use kemlock_notify::mail::AdminMail;
 use kemlock_store_sql::SqlStore;
 use std::future::Future;
 use std::sync::Arc;
@@ -191,6 +193,7 @@ pub async fn recheck_domains_once(
     store: &SqlStore,
     env: &ServerCrypto,
     dns: &Arc<kemlock_identity::DnsTxtResolver>,
+    mail: &AdminMail,
     holder: &str,
 ) -> Result<Option<u64>, JobError> {
     under_lease(
@@ -199,17 +202,68 @@ pub async fn recheck_domains_once(
         holder,
         SHORT_LEASE_TTL,
         || async {
-            DomainProofs {
+            let done = DomainProofs {
                 repos: store.clone(),
                 dns: Arc::clone(dns),
                 env: env.clone(),
             }
             .recheck_stale(RECHECK_DOMAINS_AFTER)
-            .await
-            .map(|done| done.dropped)
+            .await?;
+            tell_admins_of_domains(store, env, mail, &done).await;
+            Ok::<u64, SsoError>(done.dropped.len() as u64)
         },
     )
     .await
+}
+
+/// Records, and mails the admins about, each domain whose DNS record a re-check missed: once when
+/// it is first missed, while there is still time to put it back, and once when it stops counting.
+async fn tell_admins_of_domains(
+    store: &SqlStore,
+    env: &ServerCrypto,
+    mail: &AdminMail,
+    done: &Rechecked,
+) {
+    let audit = Audit {
+        events: store.clone(),
+        users: store.clone(),
+        mail: mail.clone(),
+        clock: env.clone(),
+    };
+    for claim in &done.missing {
+        tracing::warn!(domain = %claim.domain, "a verified domain's DNS record is gone");
+        let summary = format!(
+            "The DNS record that proves {} is gone. Publish the TXT record {} at that domain \
+             again within {} days, or the domain stops counting as verified and, where a verified \
+             domain is required, its people can't sign in with SSO",
+            claim.domain,
+            claim.txt_value(),
+            MISSING_RECORD_GRACE.whole_days(),
+        );
+        audit
+            .record_by_server(
+                "admin.sso.domain_missing",
+                Some(claim.domain.clone()),
+                &summary,
+            )
+            .await;
+    }
+    for claim in &done.dropped {
+        tracing::warn!(domain = %claim.domain, "a domain no longer counts as verified");
+        let summary = format!(
+            "{} no longer counts as a verified domain: its DNS record stayed away. Publish the \
+             TXT record {} and check the domain again in the admin console",
+            claim.domain,
+            claim.txt_value(),
+        );
+        audit
+            .record_by_server(
+                "admin.sso.domain_lapsed",
+                Some(claim.domain.clone()),
+                &summary,
+            )
+            .await;
+    }
 }
 
 /// One run of the orphaned-file purge, under its lease: removes the files no item names any more
@@ -284,7 +338,13 @@ fn report(job: &str, outcome: Result<Option<u64>, JobError>, did: &str) {
 
 /// Starts every job: the tombstone purge, the emergency-access timer, the device-approval purge
 /// and the orphaned-file purge. They stop with [`Jobs::abort`] or with the runtime.
-pub fn spawn_all(store: &SqlStore, env: &ServerCrypto, files: Files, notices: &Notices) -> Jobs {
+pub fn spawn_all(
+    store: &SqlStore,
+    env: &ServerCrypto,
+    files: Files,
+    notices: &Notices,
+    admin_mail: &AdminMail,
+) -> Jobs {
     let holder = holder_name();
     let files = Arc::new(files);
     let mut handles = vec![spawn_purge(store.clone())];
@@ -317,17 +377,19 @@ pub fn spawn_all(store: &SqlStore, env: &ServerCrypto, files: Files, notices: &N
 
     let (s, e, h) = (store.clone(), env.clone(), holder.clone());
     let dns = Arc::new(kemlock_identity::DnsTxtResolver::new());
+    let mail = admin_mail.clone();
     handles.push(spawn_every(
         FIRST_RUN_AFTER,
         RECHECK_DOMAINS_EVERY,
         move || {
             let (s, e, h, d) = (s.clone(), e.clone(), h.clone(), Arc::clone(&dns));
+            let mail = mail.clone();
             async move {
-                let outcome = recheck_domains_once(&s, &e, &d, &h).await;
+                let outcome = recheck_domains_once(&s, &e, &d, &mail, &h).await;
                 report(
                     "domain re-check",
                     outcome,
-                    "verified domains whose DNS record is gone are pending again",
+                    "verified domains whose DNS record stayed away are pending again",
                 );
             }
         },
@@ -562,6 +624,11 @@ mod tests {
         EmergencyRepo::insert_grant(&store, &grant)
             .await
             .expect("insert grant");
+        // The owner was warned in time: without that nothing is approved.
+        let since = now - time::Duration::days(2);
+        EmergencyRepo::note_request_seen(&store, grant.id, since, since)
+            .await
+            .expect("warned");
 
         let approved = approve_due_once(&store, &env, &notices, "me")
             .await

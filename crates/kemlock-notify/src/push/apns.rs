@@ -2,9 +2,9 @@
 //!
 //! The operator makes a key for the Apple Push Notification service in their own Apple developer
 //! account and gives the server its `.p8` file, key id and team id. The server signs a short-lived
-//! token with it (ES256, a JWT) and posts "sync now" to Apple's HTTP/2 API for each iPhone. Nothing
-//! passes through Kemlock's servers. The push carries no content: `content-available` wakes the
-//! app, which then syncs.
+//! token with it (ES256, a JWT) and posts to Apple's HTTP/2 API for each iPhone. Nothing
+//! passes through Kemlock's servers. The push carries its type (`sync` or `approval`) and nothing
+//! else: `content-available` wakes the app, which then syncs or reads the sign-in requests.
 //!
 //! Settings: `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID` (all three
 //! or none), `KEMLOCK_APNS_TOPIC` (the app's bundle id, `com.arsslensoft.kemlock`) and
@@ -13,6 +13,7 @@
 use super::{SendOutcome, b64};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use kemlock_app::push::Nudge;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -221,7 +222,7 @@ fn device_token(token: &str) -> bool {
     !token.is_empty() && token.len() <= 200 && token.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Sends "sync now" to iPhones through Apple's push service. Cheap to clone.
+/// Sends pushes to iPhones through Apple's push service. Cheap to clone.
 #[derive(Clone)]
 pub struct ApnsSender {
     inner: Arc<Inner>,
@@ -321,6 +322,12 @@ impl ApnsSender {
     /// one) comes back in `rejected`. A failure is logged and not retried, and Apple pushing back
     /// ends the sends of this call.
     pub async fn send_sync(&self, tokens: &[String]) -> SendOutcome {
+        self.send(tokens, Nudge::Sync).await
+    }
+
+    /// [`send_sync`](Self::send_sync), saying what for.
+    pub async fn send(&self, tokens: &[String], nudge: Nudge) -> SendOutcome {
+        let kind = nudge.kind();
         let mut outcome = SendOutcome::default();
         let mut bad_device_tokens = 0usize;
         for chunk in tokens.chunks(PARALLEL) {
@@ -335,7 +342,7 @@ impl ApnsSender {
             for token in chunk {
                 let (sender, token, bearer) = (self.clone(), token.clone(), bearer.clone());
                 sends.spawn(async move {
-                    let delivery = sender.send_one(&token, &bearer).await;
+                    let delivery = sender.send_one(&token, &bearer, kind).await;
                     (token, delivery)
                 });
             }
@@ -367,7 +374,7 @@ impl ApnsSender {
         outcome
     }
 
-    async fn send_one(&self, token: &str, bearer: &str) -> Delivery {
+    async fn send_one(&self, token: &str, bearer: &str, kind: &'static str) -> Delivery {
         if !device_token(token) {
             return Delivery::Forget;
         }
@@ -380,9 +387,9 @@ impl ApnsSender {
             .header("apns-push-type", "background")
             .header("apns-priority", "5")
             .header("apns-expiration", (now() + EXPIRATION_SECONDS).to_string())
-            // Pushes waiting for a phone that is off become one.
-            .header("apns-collapse-id", "sync")
-            .json(&json!({"aps": {"content-available": 1}}))
+            // Pushes of one type waiting for a phone that is off become one.
+            .header("apns-collapse-id", kind)
+            .json(&json!({"aps": {"content-available": 1}, "type": kind}))
             .send()
             .await;
         let response = match response {
@@ -612,7 +619,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_push_is_apples_background_request_with_no_content() {
+    async fn a_push_is_apples_background_request_with_its_type_alone() {
         let (seen, sender) = fake().await;
         let outcome = sender.send_sync(&tokens(&["c0ffee01"])).await;
         assert_eq!(outcome.accepted, 1);
@@ -620,7 +627,11 @@ mod tests {
         let requests = seen.requests.lock().expect("lock");
         let (token, headers, body) = &requests[0];
         assert_eq!(token, "c0ffee01");
-        assert_eq!(body, &json!({"aps": {"content-available": 1}}));
+        assert_eq!(
+            body,
+            &json!({"aps": {"content-available": 1}, "type": "sync"})
+        );
+        assert_eq!(headers["apns-collapse-id"], "sync");
         assert_eq!(headers["apns-topic"], "com.arsslensoft.kemlock");
         assert_eq!(headers["apns-push-type"], "background");
         assert_eq!(headers["apns-priority"], "5");
@@ -631,6 +642,26 @@ mod tests {
             .expect("a bearer token");
         assert_eq!(part(bearer, 0)["kid"], "KEY1234567");
         assert_eq!(part(bearer, 1)["iss"], "TEAM123456");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_request_names_its_type_and_has_a_collapse_id_of_its_own() {
+        let (seen, sender) = fake().await;
+        let approval = Nudge::Approval {
+            expires_at: OffsetDateTime::now_utc(),
+        };
+        let outcome = sender.send(&tokens(&["c0ffee01"]), approval).await;
+        assert_eq!(outcome.accepted, 1);
+        let requests = seen.requests.lock().expect("lock");
+        let (_, headers, body) = &requests[0];
+        // A background push as a sync is: no alert, and nothing about the request.
+        assert_eq!(
+            body,
+            &json!({"aps": {"content-available": 1}, "type": "approval"})
+        );
+        assert_eq!(headers["apns-collapse-id"], "approval");
+        assert_eq!(headers["apns-push-type"], "background");
+        assert_eq!(headers["apns-priority"], "5");
     }
 
     #[tokio::test]

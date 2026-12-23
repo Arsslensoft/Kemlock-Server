@@ -8,6 +8,7 @@
 // only keeps the form from offering what is certain to be refused.
 import type { CollectionPermission, GroupDto, SpaceViewDto } from '@/api/spaces';
 import { decodeB64 } from '@/lib/b64url';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { lazyContext, openUnchainedKeys, openedReadOnlyReason, signedInAccount } from './boxes';
 import { checkSpaceChain, openChainedKeys, overlayChain } from './chain';
 import type { SpaceDeps } from './model';
@@ -59,25 +60,40 @@ export async function openSpaceKeysRead(
 }
 
 /**
- * A loader for `VaultDeps.ensureSpaceKeys`: opens a space's keys at most once while they are
- * held. `forget` drops the memory when the vault locks, because the worker forgets the keys then.
+ * A loader for `VaultDeps.ensureSpaceKeys`: opens a space's keys once while they are held, and
+ * asks for them at most once in a sync, however many items don't open (`newSync` begins one):
+ * a failure is remembered until then, and `reload` reads keys opened by an earlier sync again,
+ * since they may have been replaced or granted since. `forget` drops the memory when the vault
+ * locks, because the worker forgets the keys then.
  */
 export function createSpaceKeyLoader(deps: SpaceDeps) {
   const loaded = new Map<string, Promise<void>>();
   const unsignedKeys = new Map<string, Set<string>>();
+  /** The spaces asked for since the sync began, and those whose keys did not open. */
+  const asked = new Set<string>();
+  const failed = new Set<string>();
+  const open = (spaceId: string): Promise<void> => {
+    const pending = openSpaceKeysRead(deps, spaceId).then(({ readOnly }) => {
+      if (readOnly.length > 0) unsignedKeys.set(spaceId, new Set(readOnly));
+      else unsignedKeys.delete(spaceId);
+    });
+    asked.add(spaceId);
+    pending.catch(() => failed.add(spaceId));
+    loaded.set(spaceId, pending);
+    return pending;
+  };
   return {
     ensure(spaceId: string): Promise<void> {
-      let pending = loaded.get(spaceId);
-      if (!pending) {
-        pending = openSpaceKeysRead(deps, spaceId).then(({ readOnly }) => {
-          if (readOnly.length > 0) unsignedKeys.set(spaceId, new Set(readOnly));
-          else unsignedKeys.delete(spaceId);
-        });
-        // A failure is not remembered: the next item of the space tries again.
-        pending.catch(() => loaded.delete(spaceId));
-        loaded.set(spaceId, pending);
-      }
-      return pending;
+      return loaded.get(spaceId) ?? open(spaceId);
+    },
+    reload(spaceId: string): Promise<void> {
+      const pending = loaded.get(spaceId);
+      return pending && asked.has(spaceId) ? pending : open(spaceId);
+    },
+    newSync(): void {
+      for (const spaceId of failed) loaded.delete(spaceId);
+      failed.clear();
+      asked.clear();
     },
     isUnsignedKey(spaceId: string, collectionId?: string): boolean {
       const keys = unsignedKeys.get(spaceId);
@@ -87,6 +103,8 @@ export function createSpaceKeyLoader(deps: SpaceDeps) {
     forget(): void {
       loaded.clear();
       unsignedKeys.clear();
+      asked.clear();
+      failed.clear();
     },
   };
 }
@@ -155,6 +173,8 @@ export async function loadWritableCollections(deps: SpaceDeps): Promise<Writable
     const spaceId = summary.space.id;
     try {
       const { view, readOnly } = await openSpaceKeysRead(deps, spaceId);
+      // Nothing is written while a restored server's brought-back member is in the space.
+      if (spaceWritesHeld(spaceId)) continue;
       // A read-only space key (unsigned, untrusted sealer, or former member) offers nothing for writing.
       if (readOnly.includes('space') || openedReadOnlyReason(spaceId) !== undefined) continue;
       const held = new Set(view.collectionKeys.map((copy) => copy.collection));

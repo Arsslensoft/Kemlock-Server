@@ -71,6 +71,22 @@ describe('PeerSecurityView', () => {
     expect(onNavigate).toHaveBeenCalledWith({ to: 'mismatch', peerId: PEER_SECURITY.peer.serverId });
   });
 
+  it('names the vaults that still list the peer before revoking it', async () => {
+    const user = userEvent.setup();
+    view({ namedIn: ['Family', 'Side projects'] });
+    await user.click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/^These vaults still list this server: Family, Side projects\. /)).toBeInTheDocument();
+  });
+
+  it('asks about no vault when none lists the peer', async () => {
+    const user = userEvent.setup();
+    view({ namedIn: [] });
+    await user.click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText(/still list this server/)).not.toBeInTheDocument();
+  });
+
   it('asks before revoking a peer', async () => {
     const { onRevoke } = view();
     const user = userEvent.setup();
@@ -79,6 +95,18 @@ describe('PeerSecurityView', () => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Revoke and pair again' }));
     expect(onRevoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when it does not know which vaults still name the peer', async () => {
+    view();
+    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    expect(screen.getByText(/Which vaults still list this server could not be read/)).toBeInTheDocument();
+  });
+
+  it('says nothing of the sort once the list is read and names nothing', async () => {
+    view({ namedIn: [] });
+    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    expect(screen.queryByText(/Which vaults still list this server/)).not.toBeInTheDocument();
   });
 
   it('says when the descriptor could not be read again, and shows the copy it has', () => {

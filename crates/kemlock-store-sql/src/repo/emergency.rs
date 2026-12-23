@@ -10,7 +10,7 @@ use kemlock_app::ports::StoreError;
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyState, GrantId};
 use kemlock_domain::{Email, UserId};
 use sea_orm::ActiveValue::{NotSet, Set};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder};
 use time::OffsetDateTime;
 
 fn into_grants(rows: Vec<emergency_access::Model>) -> Result<Vec<EmergencyGrant>, StoreError> {
@@ -99,6 +99,73 @@ impl EmergencyRepo for SqlStore {
         )
     }
 
+    async fn request_told_at(&self, id: GrantId) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(emergency_access::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+            .and_then(|row| row.request_told_at))
+    }
+
+    async fn request_first_told_at(
+        &self,
+        id: GrantId,
+    ) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(emergency_access::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+            .and_then(|row| row.request_first_told_at))
+    }
+
+    async fn note_request_mailed(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.note_request_seen(id, since, at).await?;
+        let row = emergency_access::ActiveModel {
+            request_told_at: Set(Some(utc(at.max(since)))),
+            ..Default::default()
+        };
+        emergency_access::Entity::update_many()
+            .set(row)
+            .filter(emergency_access::Column::Id.eq(id.0))
+            .filter(request_runs(since))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
+    /// One `UPDATE`, so of two warnings racing the first one stays.
+    async fn note_request_seen(
+        &self,
+        id: GrantId,
+        since: OffsetDateTime,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let row = emergency_access::ActiveModel {
+            // A replica whose clock is a little behind would else note a time before the request.
+            request_first_told_at: Set(Some(utc(at.max(since)))),
+            ..Default::default()
+        };
+        emergency_access::Entity::update_many()
+            .set(row)
+            .filter(emergency_access::Column::Id.eq(id.0))
+            .filter(request_runs(since))
+            .filter(
+                Condition::any()
+                    .add(emergency_access::Column::RequestFirstToldAt.is_null())
+                    .add(emergency_access::Column::RequestFirstToldAt.lt(utc(since))),
+            )
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
     async fn remove_grant(&self, id: GrantId) -> Result<(), StoreError> {
         emergency_access::Entity::delete_by_id(id.0)
             .exec(self.writer())
@@ -106,6 +173,14 @@ impl EmergencyRepo for SqlStore {
             .store()?;
         Ok(())
     }
+}
+
+/// The request that began at `since` is the one running: a mail about an earlier one, refused while
+/// the mail was on its way, is no warning about the next.
+fn request_runs(since: OffsetDateTime) -> Condition {
+    Condition::all()
+        .add(emergency_access::Column::State.eq(EmergencyState::RecoveryInitiated.as_str()))
+        .add(emergency_access::Column::RecoveryInitiatedAt.lte(utc(since)))
 }
 
 /// Writes the grant's mutable fields when its state is `from` (and, when given, its `updated_at`
@@ -118,6 +193,8 @@ async fn write_grant(
     version: Option<OffsetDateTime>,
     key_version: Option<u32>,
 ) -> Result<bool, StoreError> {
+    // A request that begins has had no warning yet, whatever an earlier one had.
+    let begins = grant.state == EmergencyState::RecoveryInitiated && from != grant.state;
     let mutable = emergency_access::ActiveModel {
         id: NotSet,
         grantor_id: NotSet,
@@ -130,6 +207,8 @@ async fn write_grant(
         recovery_initiated_at: Set(grant.recovery_initiated_at.map(utc)),
         created_at: NotSet,
         updated_at: Set(utc(grant.updated_at)),
+        request_told_at: if begins { Set(None) } else { NotSet },
+        request_first_told_at: if begins { Set(None) } else { NotSet },
     };
     // The grant may hold a box of the grantor's root key: written under the grantor's lock.
     let txn = begin_locked_at(store, grant.grantor, key_version).await?;

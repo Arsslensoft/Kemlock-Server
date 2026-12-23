@@ -4,7 +4,7 @@
 // unlinking write both items, so the other item shows this one too. An item that links here, or
 // that this one links to the older way (`linkedLoginId`), is listed as well (links.ts).
 import { Link } from '@tanstack/react-router';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { AppDialog } from '@/ui/AppDialog';
@@ -77,10 +77,18 @@ export function sublineOf(item: VaultItem, t: T, context: SublineContext): strin
   return parts.filter((part) => part !== '').join(' · ');
 }
 
+/** The kinds whose line names a website. */
+const SHOWS_SITE: ReadonlySet<string> = new Set(['otp', 'backup-codes', 'passkey']);
+
 function Entry({ item, all }: { item: VaultItem; all: readonly VaultItem[] }) {
   const t = useT();
   const size = useFormatSize();
-  const site = siteInfoOf(item, all)?.urls[0];
+  // Only these show a website, their own or a linked login's: finding that one reads the whole
+  // vault, so it isn't done again for every key typed in the picker.
+  const site = useMemo(
+    () => (SHOWS_SITE.has(item.kind) ? siteInfoOf(item, all)?.urls[0] : undefined),
+    [item, all],
+  );
   return (
     <>
       <span className="linked-icon" aria-hidden="true">

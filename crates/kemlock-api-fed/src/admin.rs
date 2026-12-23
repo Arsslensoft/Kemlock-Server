@@ -22,6 +22,7 @@ use axum::routing::{delete, get, post, put};
 use kemlock_app::b64url;
 use kemlock_app::federation_view::BoxFut;
 use kemlock_domain::{Owner, ServerId, UserId};
+use kemlock_federation::consent::OfferTerms;
 use kemlock_federation::extra::{Acknowledgement, StoredOffer};
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::hub::{AwaitingPeer, Confirmation, Side};
@@ -301,6 +302,22 @@ fn parse_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, ApiErro
 // ---------------------------------------------------------------------------------------------
 // Bodies and answers.
 
+/// The offer as the admin read it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeenOfferBody {
+    home: String,
+    epoch: u64,
+    replicas: Vec<String>,
+}
+
+/// The addresses the admin read.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ApproveAddressesBody {
+    addresses: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StartPairingBody {
@@ -423,6 +440,8 @@ struct VaultStatusDto {
     events_pulled: usize,
     tags_pulled: usize,
     in_step: Option<bool>,
+    /// Items the peer gave that no key held here verifies.
+    unverified: usize,
     note: Option<String>,
 }
 
@@ -518,6 +537,10 @@ struct VaultDto {
     held_demotion: Option<HeldDemotionDto>,
     /// All the promotions that wait, one for each server that would become the home.
     held_promotions: Vec<HeldDemotionDto>,
+    /// For an account's vault this server may become the home of: nobody could sign in to the
+    /// account here (no password record, no device that may sign in by its key, no passkey, no
+    /// single sign-on link). The console warns before promoting.
+    no_way_in: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -530,6 +553,9 @@ pub(crate) struct HeldDemotionDto {
     epoch: u64,
     /// When it signed the promotion, in Unix seconds.
     issued_at: u64,
+    /// The vault has two homes: this promotion can't follow from the settings here, so it can't
+    /// be accepted.
+    split: bool,
 }
 
 /// A promotion held for this server's admin: the vault, the server that would become its home and
@@ -717,6 +743,7 @@ fn vault_status_dto(v: &VaultStatus) -> VaultStatusDto {
         events_pulled: v.events_pulled,
         tags_pulled: v.tags_pulled,
         in_step: v.in_step,
+        unverified: v.unverified,
         note: v.note.clone(),
     }
 }
@@ -779,6 +806,7 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
             new_home: p.new_home,
             epoch: p.epoch,
             issued_at: p.issued_at,
+            split: kemlock_federation::home::rivals(settings, &p),
         })
         .collect();
     VaultDto {
@@ -796,6 +824,7 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
         waiting_note: None,
         held_demotion: held.first().cloned(),
         held_promotions: held,
+        no_way_in: false,
     }
 }
 
@@ -808,6 +837,7 @@ fn vault_dto(view: &VaultView) -> VaultDto {
     }
     dto.waiting_changes = view.waiting.changes;
     dto.waiting_note = waiting_note(&view.waiting);
+    dto.no_way_in = view.no_way_in;
     dto
 }
 
@@ -1540,11 +1570,13 @@ where
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST …/peers/{id}/address-change`: follow the server to its new addresses.
+/// `POST …/peers/{id}/address-change`: follow the server to its new addresses, the ones the admin
+/// was shown.
 async fn approve_address_change<S, C>(
     State(state): State<AdminState<S, C>>,
     Admin(actor): Admin,
     Path(id): Path<String>,
+    body: Bytes,
 ) -> Result<StatusCode, ApiError>
 where
     S: FedStore + Leases + 'static,
@@ -1552,11 +1584,15 @@ where
 {
     let peer = parse_server(&id)?;
     require_step_up(&actor)?;
+    let seen: ApproveAddressesBody = parse_body(&body)?;
     state
         .gate
         .audit(&actor, "federation.admin.address_approve", peer_target(&id))
         .await;
-    state.federation.approve_address_change(peer).await?;
+    state
+        .federation
+        .approve_address_change(peer, &seen.addresses)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1632,19 +1668,31 @@ async fn accept_offer<S, C>(
     Admin(actor): Admin,
     Path(owner): Path<String>,
     Query(accept): Query<AcceptOffer>,
+    body: Bytes,
 ) -> Result<Json<VaultDto>, ApiError>
 where
     S: FedStore + Leases + 'static,
     C: Connector + 'static,
 {
     require_step_up(&actor)?;
+    // What the admin was shown: an offer that says something else by now isn't accepted.
+    let seen: SeenOfferBody = parse_body(&body)?;
+    let terms = OfferTerms {
+        home: parse_server(&seen.home)?,
+        epoch: seen.epoch,
+        replicas: seen
+            .replicas
+            .iter()
+            .map(|r| parse_server(r))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
     state
         .gate
         .audit(&actor, "federation.admin.offer_accept", None)
         .await;
     let settings = state
         .federation
-        .accept_offer_rehoming(parse_owner(&owner)?, accept.rehome)
+        .accept_offer_as_seen(parse_owner(&owner)?, accept.rehome, &terms)
         .await?;
     Ok(Json(settings_dto(&settings, false)))
 }

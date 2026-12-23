@@ -27,6 +27,11 @@ describe('a move', () => {
     expect(renamedLinkFields(code(), LOGIN, NEW_ID)).toEqual({ linkedLoginId: NEW_ID });
   });
 
+  it('renames a login\'s code in `accountId`, so the apps still find it', () => {
+    const named = make(LOGIN, 'login', { name: 'GitHub', accountId: CODE });
+    expect(renamedLinkFields(named, CODE, NEW_ID)).toEqual({ accountId: NEW_ID });
+  });
+
   it('has nothing to say for an item that did not name it', () => {
     expect(renamedLinkFields(make(OTHER, 'note', { links: [{ id: CODE }] }), LOGIN, NEW_ID)).toBeUndefined();
   });

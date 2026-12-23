@@ -64,8 +64,9 @@ function setup(chain: typeof NO_CHAIN | ReturnType<typeof view> | { ok: false; r
   crypto.chain = chain;
   const anchors = memoryAnchorStore();
   // One record is served, whatever the head: what the verifier does with it is the fake's answer.
+  // The served head is at seq 4: reading from there or before gives a record, after it none.
   api.chain.mockImplementation(async (_space, from) =>
-    from === undefined || from === 0 ? [{ entry: 'ZQ', signature: 'cw' }] : [],
+    (from ?? 0) <= 4 ? [{ entry: 'ZQ', signature: 'cw' }] : [],
   );
   const deps: SpaceDeps = { api, crypto, anchors };
   return { api, crypto, anchors, deps };
@@ -87,7 +88,7 @@ describe('checking a space’s chain', () => {
     // The held head has nothing after it, so the chain isn't verified again.
     expect((await checkSpaceChain(deps, SPACE, ME)).kind).toBe('verified');
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(deps.api.chain).toHaveBeenLastCalledWith(SPACE, 5);
+    expect(deps.api.chain).toHaveBeenLastCalledWith(SPACE, 4);
   });
 
   it('hands the kept anchor to the verifier, and verifies again when the server has more', async () => {
@@ -98,7 +99,8 @@ describe('checking a space’s chain', () => {
     await checkSpaceChain(deps, SPACE, ME);
     expect(spy.mock.calls[0]?.[0]).toMatchObject({ spaceId: SPACE, anchor: kept });
     // New records after the held head: the whole chain is read and verified again.
-    api.chain.mockImplementation(async () => [{ entry: 'ZQ', signature: 'cw' }]);
+    const record = { entry: 'ZQ', signature: 'cw' };
+    api.chain.mockImplementation(async (_space, from) => (from === 4 ? [record, record] : [record]));
     await checkSpaceChain(deps, SPACE, ME);
     expect(spy).toHaveBeenCalledTimes(2);
   });
@@ -240,6 +242,7 @@ describe('checking a space’s chain', () => {
       save: () => Promise.resolve(),
       seen: () => Promise.resolve(false),
       markSeen: () => Promise.resolve(),
+      drop: () => Promise.resolve(),
     };
     const trust = await checkSpaceChain({ ...deps, anchors: broken } satisfies ChainDeps, SPACE, ME);
     expect(trust).toMatchObject({ kind: 'unverified', reason: 'unreachable' });
@@ -351,6 +354,25 @@ describe('the space as its chain says', () => {
     const out = overlayChain(spaceView(), [], view());
     expect(out.members.map((m) => m.user)).toEqual([ME, LEE, THEO]);
     expect(out.members[0]?.email).toBe(ME);
+    // Sam manages the space, so the server would have listed anyone whose account is there.
+    expect(out.members.every((m) => m.erased)).toBe(true);
+  });
+
+  it('takes no unconfirmed member for erased where the server lists confirmed ones only', () => {
+    const chained = view({
+      members: [
+        chainMember(ME, 'member'),
+        chainMember(LEE, 'member'),
+        chainMember(THEO, 'member', 'invited'),
+      ],
+    });
+    const mine = members().filter((m) => m.user === ME);
+    const out = overlayChain(spaceView(), mine, chained);
+    expect(out.members.map((m) => [m.user, m.erased === true])).toEqual([
+      [ME, false],
+      [LEE, true],
+      [THEO, false],
+    ]);
   });
 
   it('uses the chain’s bundle of a member, not the server’s', () => {

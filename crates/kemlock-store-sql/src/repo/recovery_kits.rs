@@ -1,16 +1,20 @@
 //! `RecoveryKitRepo` on `recovery_kits`.
 
-use crate::error::{StoreResult, map_db};
-use crate::owner_lock::begin_locked_at;
+use super::passkeys::{check_vault_stays_open, keep_vault_open};
+use crate::error::{StoreResult, is_unique_violation, map_db};
+use crate::owner_lock::{begin_locked, begin_locked_at};
 use crate::store::SqlStore;
-use crate::tables::recovery_kits;
+use crate::tables::{recovery_kits, users};
 use kemlock_app::ports::StoreError;
 use kemlock_app::recovery_kit::RecoveryKitRepo;
 use kemlock_domain::{RecoveryKit, UserId};
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 impl RecoveryKitRepo for SqlStore {
+    async fn check_vault_without_kit(&self, user: UserId) -> Result<(), StoreError> {
+        check_vault_stays_open(self, user, None, true).await
+    }
+
     async fn recovery_kit(&self, user: UserId) -> Result<Option<RecoveryKit>, StoreError> {
         recovery_kits::Entity::find_by_id(user.0)
             .one(self.writer())
@@ -26,12 +30,9 @@ impl RecoveryKitRepo for SqlStore {
         kit: &RecoveryKit,
     ) -> Result<bool, StoreError> {
         let txn = begin_locked_at(self, user, Some(kit.key_version)).await?;
+        // A plain insert, not a "do nothing" one: MySQL's form of that counts the row it found as
+        // affected, so it can't say whether anything was stored.
         let inserted = recovery_kits::Entity::insert(recovery_kits::active(user, kit))
-            .on_conflict(
-                OnConflict::column(recovery_kits::Column::UserId)
-                    .do_nothing()
-                    .to_owned(),
-            )
             .exec(&txn)
             .await;
         match inserted {
@@ -39,8 +40,8 @@ impl RecoveryKitRepo for SqlStore {
                 txn.commit().await.store()?;
                 Ok(true)
             }
-            // The account has a kit already: the conflict did nothing.
-            Err(sea_orm::DbErr::RecordNotInserted) => Ok(false),
+            // The account has a kit already; the transaction is dropped, not committed.
+            Err(err) if is_unique_violation(&err) => Ok(false),
             Err(err) => Err(map_db(err)),
         }
     }
@@ -63,12 +64,17 @@ impl RecoveryKitRepo for SqlStore {
     }
 
     async fn remove_recovery_kit(&self, user: UserId) -> Result<bool, StoreError> {
+        let txn = begin_locked(self, user).await?;
+        if let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()? {
+            keep_vault_open(&txn, &account, None, true).await?;
+        }
         let removed = recovery_kits::Entity::delete_many()
             .filter(recovery_kits::Column::UserId.eq(user.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?
             .rows_affected;
+        txn.commit().await.store()?;
         Ok(removed > 0)
     }
 }
