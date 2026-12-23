@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 import type { EmergencyKind, GrantViewDto } from '@/api/emergency';
 import { useT } from '@/i18n';
 import type { Fingerprint } from '@/sharing/bundle';
@@ -7,7 +7,7 @@ import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
-import { SelectInput, TextInput } from './controls';
+import { TextInput } from './controls';
 import { daysLeft } from './emergencyModel';
 
 export interface EmergencyConfirmState {
@@ -34,8 +34,9 @@ export interface EmergencyCardProps {
   trustedContacts: GrantViewDto[] | undefined;
   grantors: GrantViewDto[] | undefined;
   confirming: EmergencyConfirmState | null;
-  /** The last key release: shown once, since opening it takes the key worker. */
+  /** The grantor whose vault is open, and what shows it. */
   released: { grantor: string; kind: EmergencyKind } | null;
+  releasedVault?: ReactNode;
   cryptoAvailable: boolean;
   busy: boolean;
   now?: Date;
@@ -47,6 +48,7 @@ export function EmergencyCard({
   grantors,
   confirming,
   released,
+  releasedVault,
   cryptoAvailable,
   busy,
   now = new Date(),
@@ -55,7 +57,6 @@ export function EmergencyCard({
   const t = useT();
   const [adding, setAdding] = useState(false);
   const [email, setEmail] = useState('');
-  const [kind, setKind] = useState<EmergencyKind>('view');
   const [wait, setWait] = useState('7');
   // The contact whose Remove was pressed, until the dialog is answered.
   const [removing, setRemoving] = useState<GrantViewDto | null>(null);
@@ -67,7 +68,8 @@ export function EmergencyCard({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!inviteReady) return;
-    const done = await actions.invite({ email: email.trim(), kind, waitDays });
+    // A contact reads the vault and nothing else: taking an account over is not offered.
+    const done = await actions.invite({ email: email.trim(), kind: 'view', waitDays });
     if (done === false) return;
     setEmail('');
     setAdding(false);
@@ -204,15 +206,6 @@ export function EmergencyCard({
       {adding ? (
         <form className="inline-form" noValidate onSubmit={submit} aria-label={t('emergency.add')}>
           <TextInput label={t('emergency.email')} type="email" value={email} onChange={setEmail} required />
-          <SelectInput
-            label={t('emergency.kind')}
-            value={kind}
-            onChange={(value) => setKind(value as EmergencyKind)}
-            options={[
-              { value: 'view', label: t('emergency.kind.view') },
-              { value: 'takeover', label: t('emergency.kind.takeover') },
-            ]}
-          />
           <TextInput label={t('emergency.wait')} type="number" min={1} max={90} value={wait} onChange={setWait} />
           <Button type="submit" variant="primary" isDisabled={busy || !inviteReady}>
             {t('emergency.invite')}
@@ -300,6 +293,7 @@ export function EmergencyCard({
             <b>{t('emergency.released.title', { name: released.grantor })}</b>
             <p>{t(`emergency.released.${released.kind}`)}</p>
           </Notice>
+          {releasedVault}
         </div>
       ) : null}
     </section>

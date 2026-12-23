@@ -410,7 +410,8 @@ describe('EmergencyCard', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Add a contact' }));
     await user.type(screen.getByLabelText('Their email'), 'priya@example.co');
-    await user.selectOptions(screen.getByLabelText('What they can do'), 'view');
+    // A contact is only ever invited to view.
+    expect(screen.queryByLabelText('What they can do')).not.toBeInTheDocument();
     await user.clear(screen.getByLabelText('Days to wait, 1 to 90'));
     await user.type(screen.getByLabelText('Days to wait, 1 to 90'), '14');
     await user.click(screen.getByRole('button', { name: 'Send the invitation' }));
@@ -518,12 +519,14 @@ describe('EmergencyCard', () => {
     expect(props.emergency.actions.accept).toHaveBeenCalledWith('g1');
     await user.click(screen.getByRole('button', { name: 'Ask ana@example.co for access' }));
     expect(props.emergency.actions.initiate).toHaveBeenCalledWith('g2');
-    await user.click(screen.getByRole('button', { name: 'Get the key of lee@example.co' }));
+    await user.click(screen.getByRole('button', { name: 'View the vault of lee@example.co' }));
     expect(props.emergency.actions.getKey).toHaveBeenCalledWith('g3');
   });
 
-  it('says a released key needs the key worker', () => {
-    security({}, { released: { grantor: 'lee@example.co', kind: 'view' } });
-    expect(screen.getByText("lee@example.co's key was released")).toBeInTheDocument();
+  it('shows the released vault, and tells an old take-over grant it only views', () => {
+    security({}, { released: { grantor: 'lee@example.co', kind: 'takeover' }, releasedVault: <p>their items</p> });
+    expect(screen.getByText("lee@example.co's vault")).toBeInTheDocument();
+    expect(screen.getByText(/Taking over an account is no longer offered/)).toBeInTheDocument();
+    expect(screen.getByText('their items')).toBeInTheDocument();
   });
 });

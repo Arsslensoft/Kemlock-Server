@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
-import { createEmergencyApi, type GrantViewDto } from '@/api/emergency';
+import { createEmergencyApi, type EmergencyKind, type GrantViewDto } from '@/api/emergency';
+import { crypto as keyWorker } from '@/crypto';
 import { createPasskeysApi } from '@/api/passkeys';
 import { createProfileApi } from '@/api/profile';
 import { createTwoStepApi, enabledMethods } from '@/api/twoStep';
@@ -17,6 +18,8 @@ import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
 import { sharingCrypto } from '@/sharing/crypto';
 import type { EmergencyConfirmState } from './EmergencyCard';
 import { bundleIsGranteesOwn, confirmEmergencyContact } from './emergencyModel';
+import { EmergencyVault } from './EmergencyVault';
+import type { ReleasedGrant } from './emergencyVault';
 import { useDeleteAccount } from './useDeleteAccount';
 import { useRecoveryKit } from './useRecoveryKit';
 import { useRotateKeys } from './useRotateKeys';
@@ -110,7 +113,8 @@ export default function Security() {
   const loadFailed =
     twoStepList.isError || secondSteps.loadFailed || profile.isError || passkeys.isError;
   const [confirming, setConfirming] = useState<EmergencyConfirmState | null>(null);
-  const [released, setReleased] = useState<{ grantor: string; kind: 'view' | 'takeover' } | null>(null);
+  // A released key, still sealed to this account: the view opens it in the worker.
+  const [released, setReleased] = useState<(ReleasedGrant & { grantor: string; kind: EmergencyKind }) | null>(null);
 
   async function change<T>(action: () => Promise<T>): Promise<T | undefined> {
     const result = await run(action);
@@ -280,6 +284,15 @@ export default function Security() {
           grantors: overview.data?.grantors,
           confirming,
           released,
+          releasedVault: released ? (
+            <EmergencyVault
+              key={released.grantId}
+              grant={released}
+              api={emergencyApi}
+              crypto={keyWorker}
+              onClose={() => setReleased(null)}
+            />
+          ) : undefined,
           cryptoAvailable: sharingCrypto.available,
           busy: pending,
           actions: {
@@ -306,7 +319,13 @@ export default function Security() {
               void change(() => emergencyApi.key(id)).then((release) => {
                 if (!release) return;
                 const view = overview.data?.grantors.find((g) => g.grant.id === id);
-                setReleased({ grantor: view?.grantorEmail ?? release.grantorId, kind: release.kind });
+                setReleased({
+                  grantId: id,
+                  grantorId: release.grantorId,
+                  sealedKey: release.sealedKey,
+                  grantor: view?.grantorEmail ?? release.grantorId,
+                  kind: release.kind,
+                });
               }),
           },
         }}

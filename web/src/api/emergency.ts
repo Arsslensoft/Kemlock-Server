@@ -54,7 +54,24 @@ export interface KeyReleaseDto {
   sealedKey: string;
 }
 
-type Http = Pick<Api, 'request' | 'send'>;
+/** One of the grantor's items as the released contact reads it, still sealed. */
+export interface EmergencyItemDto {
+  id: string;
+  kind: string;
+  revision: number;
+  keyVersion: number;
+  ciphertext: string;
+  itemKey: string;
+  updatedAt: string;
+}
+
+export interface EmergencyItemsDto {
+  items: EmergencyItemDto[];
+  /** The cursor of the next page; null on the last. */
+  next: string | null;
+}
+
+type Http = Pick<Api, 'request' | 'send' | 'raw'>;
 
 const grants = '/kem/v1/emergency/grants';
 
@@ -78,6 +95,14 @@ export function createEmergencyApi(http: Http) {
     approve: (id: string) => post(id, 'approve'),
     reject: (id: string) => post(id, 'reject'),
     key: (id: string) => http.request<KeyReleaseDto>({ method: 'GET', path: `${grants}/${id}/key` }),
+    /** The live items of the grantor's own vault; only while the key is released. */
+    items: (id: string, cursor?: string) =>
+      http.request<EmergencyItemsDto>({ method: 'GET', path: `${grants}/${id}/items`, query: { cursor, limit: 100 } }),
+    /** The sealed bytes of a file of one of those items. */
+    file: async (id: string, fileId: string) => {
+      const response = await http.raw({ method: 'GET', path: `${grants}/${id}/files/${encodeURIComponent(fileId)}` });
+      return new Uint8Array(await response.arrayBuffer());
+    },
   };
 }
 
