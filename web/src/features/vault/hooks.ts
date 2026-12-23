@@ -45,12 +45,14 @@ import {
   discardKept,
   discardOffered,
   dropConfirmed,
+  dropOld,
   keepBroughtBack,
   putBy,
   restore,
   restoreOffered,
   saveAsCopies,
   sendKept,
+  sendOld,
   unsentOf,
 } from './restore';
 import { createOutboxStore } from './restoreOutbox';
@@ -345,6 +347,13 @@ export function useKept() {
     mutationFn: () => keepBroughtBack(restoreEnv()),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
   });
+  const sendAsked = useMutation({
+    mutationFn: () => withoutRepairs(() => thenRepublish(owners, () => sendOld(restoreEnv()))),
+  });
+  const dropAsked = useMutation({
+    mutationFn: () => dropOld(restoreEnv()),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
+  });
   const copy = useMutation({
     mutationFn: () => saveAsCopies(restoreEnv()),
     onSettled: () => {
@@ -371,7 +380,7 @@ export function useKept() {
   });
   // `all`: what is put by of every owner, the undecided included.
   const all = query.data?.items ?? [];
-  return { items: unsentOf(query.data ?? null), all, offered, retry, copy, discard, remove, leave, send, drop };
+  return { items: unsentOf(query.data ?? null), all, offered, retry, copy, discard, remove, leave, send, drop, sendAsked, dropAsked };
 }
 
 /** Forgets the opened items (on lock and sign-out). */

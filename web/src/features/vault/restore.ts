@@ -4,7 +4,7 @@
 // server was restored, and each goes only when the server has it. No React in here.
 import { ApiError, NetworkError, SessionRenewedError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
-import type { DeletedRecord } from '@/manifest/compare';
+import { DELETED_RETENTION_MS, type DeletedRecord } from '@/manifest/compare';
 import { encodeB64 } from '@/lib/b64url';
 import { NotStored, SpaceWritesHeldError } from '@/lib/errors';
 import { isHiddenKind } from './kinds';
@@ -120,6 +120,7 @@ function toUnsent(item: VaultItem): Unsent | null {
     revision: item.revision,
     ...(item.collectionId ? { collectionId: item.collectionId } : {}),
     data: item.data,
+    putAt: Date.now(),
   };
 }
 
@@ -386,6 +387,13 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
         if (!isHiddenKind(entry.kind) && !same(served.data, entry.data)) left.push({ ...entry, differs: true });
         continue;
       }
+      // Put by longer ago than a tombstone lasts, it may have been deleted since with nothing left
+      // to say so: never sent unasked.
+      const old = entry.putAt !== undefined && Date.now() - entry.putAt > DELETED_RETENTION_MS;
+      if (!entry.approved && (entry.ask || old)) {
+        left.push({ ...entry, ask: true });
+        continue;
+      }
       const revision = (served?.revision ?? 0) + 1;
       const sealed = await sealFor(deps.crypto, {
         id: entry.id,
@@ -496,21 +504,30 @@ function pruned(state: RestoreState): RestoreState {
   };
 }
 
-/** The person has seen which items would be deleted again, and says to. */
-export async function deleteAgain(env: RestoreEnv): Promise<RestoreResult> {
+/** The person has seen by name what is asked about, of deletions or of old copies, and says to. */
+async function approve(env: RestoreEnv, deletions: boolean): Promise<RestoreResult> {
   await env.outbox.update(env.account, (state) => ({
     ...state,
-    items: state.items.map((entry) => (entry.ask ? { ...entry, ask: false, approved: true } : entry)),
+    items: state.items.map((entry) =>
+      entry.ask && Boolean(entry.deleted) === deletions ? { ...entry, ask: false, approved: true } : entry,
+    ),
   }));
   return sendKept(env);
 }
 
-/** The person says to leave as they are the items that would have been deleted again. */
-export async function keepBroughtBack(env: Kept): Promise<void> {
+export const deleteAgain = (env: RestoreEnv): Promise<RestoreResult> => approve(env, true);
+export const sendOld = (env: RestoreEnv): Promise<RestoreResult> => approve(env, false);
+
+async function refuse(env: Kept, deletions: boolean): Promise<void> {
   await env.outbox.update(env.account, (state) =>
-    pruned({ ...state, items: state.items.filter((entry) => !entry.ask) }),
+    pruned({ ...state, items: state.items.filter((entry) => !(entry.ask && Boolean(entry.deleted) === deletions)) }),
   );
 }
+
+/** The person says to leave as they are the items that would have been deleted again. */
+export const keepBroughtBack = (env: Kept): Promise<void> => refuse(env, true);
+/** The person gives up the old copies that were asked about. */
+export const dropOld = (env: Kept): Promise<void> => refuse(env, false);
 
 /**
  * Keeps the page's version of each item the server has otherwise, as a new item beside it: nothing

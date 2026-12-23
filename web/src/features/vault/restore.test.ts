@@ -15,6 +15,7 @@ import {
   keepBroughtBack,
   putBy,
   restore,
+  sendOld,
   restoreOffered,
   saveAsCopies,
   sendKept,
@@ -182,7 +183,7 @@ describe('sending again what a restored server lacks', () => {
     const run = setup([], { a: new ApiError(503, undefined) });
     run.store.beforeFullSync.set('a', item('a', 3));
     await restore(run.env, [OWNER]);
-    expect((await run.outbox.load(ACCOUNT))?.items).toEqual([unsent('a', 3)]);
+    expect((await run.outbox.load(ACCOUNT))?.items).toMatchObject([unsent('a', 3)]);
 
     // The tab was closed: nothing is held, and what was put by is still sent.
     delete run.fail['a'];
@@ -210,7 +211,7 @@ describe('sending again what a restored server lacks', () => {
         [OWNER],
       ),
     ).rejects.toBeInstanceOf(NetworkError);
-    expect((await run.outbox.load(ACCOUNT))?.items).toEqual([unsent('a', 3)]);
+    expect((await run.outbox.load(ACCOUNT))?.items).toMatchObject([unsent('a', 3)]);
     await sendKept(run.env);
     expect(run.read).toEqual([[OWNER]]);
     expect(run.puts).toHaveLength(1);
@@ -232,7 +233,7 @@ describe('sending again what a restored server lacks', () => {
     const run = setup([item('a', 5, 'theirs')]);
     run.store.items.set('a', item('a', 5, 'mine'));
     const result = await restore(run.env, [OWNER]);
-    expect(result.left).toEqual([{ ...unsent('a', 5, 'mine'), differs: true }]);
+    expect(result.left).toMatchObject([{ ...unsent('a', 5, 'mine'), differs: true }]);
     await saveAsCopies(run.env);
     expect(run.puts).toHaveLength(1);
     const [id, revision] = run.puts[0] ?? [];
@@ -383,6 +384,20 @@ describe('trying again', () => {
     const result = await sendKept(run.env);
     expect(result).toEqual({ sent: 1, left: [], deletedAgain: [] });
     expect(run.puts).toEqual([['a', 4, { ifMatch: 3 }, false]]);
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});
+
+describe('a copy put by longer ago than a tombstone lasts', () => {
+  it('is named and asked about, and sent only when the person says to', async () => {
+    const run = setup();
+    const long = Date.now() - 181 * 24 * 3600 * 1000;
+    await run.outbox.update(ACCOUNT, () => ({ items: [{ ...unsent('a', 3), putAt: long }], accepted: { [OWNER]: {} } }));
+    const result = await sendKept(run.env);
+    expect(run.puts).toEqual([]);
+    expect(result.left.map((entry) => entry.ask)).toEqual([true]);
+    await sendOld(run.env);
+    expect(run.puts.map(([id]) => id)).toEqual(['a']);
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });
 });
