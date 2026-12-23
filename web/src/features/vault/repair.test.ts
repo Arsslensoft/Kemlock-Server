@@ -89,6 +89,9 @@ describe('items no signed list names', () => {
     const found = await findUnlisted({ crypto, repairable: async (_o, items) => new Set(items.map((i) => i.id)) }, store);
     await keepUnlisted(deps, store, found);
 
+    // Signed now, so an import's repair may rewrite it from here on.
+    expect(store.unsignedItems.get(OWN).has(A)).toBe(false);
+
     const [written] = batches.flat();
     expect(written).toMatchObject({ id: A, revision: 4, writer: ACCOUNT });
     expect(written?.writeSignature).toBeTruthy();

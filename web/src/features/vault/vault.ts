@@ -56,6 +56,8 @@ export interface VaultItem {
   readOnlyKey?: 'untrusted' | 'former';
   /** Served with no write signature: what `repair.ts` offers to sign when no list names it. */
   unsigned?: boolean;
+  /** Served with a write signature this browser had no key to check: not offered to be signed. */
+  unverified?: boolean;
   /** Sizes of what the server holds, for the "What the server holds" card. */
   sizes: { ciphertext: number; itemKey: number };
 }
@@ -109,6 +111,19 @@ export class VaultStore {
   readonly dirtyFloors = new Set<string>();
   /** By item id, the newest revision served that is held aside. */
   readonly held = new Map<string, HeldRevision>();
+  /**
+   * The items of an owner taken in without a checked signature. A repair that runs unasked leaves
+   * them alone (import/repairImported.ts): its write would sign what nobody vouched for. A write of
+   * this browser's replaces the item, and the mark goes with it.
+   */
+  readonly unsignedItems = {
+    get: (owner: string) => ({
+      has: (id: string): boolean => {
+        const item = this.items.get(id);
+        return item?.owner === owner && (item.unsigned === true || item.unverified === true);
+      },
+    }),
+  };
   cursor: string | undefined;
   /** Bumped by `reset`: a sync that began before it keeps nothing more. */
   epoch = 0;
@@ -573,6 +588,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     space !== null && item?.opened ? deps.readOnlyKey?.(space, dto.collectionId ?? undefined) : undefined;
   if (item && readOnlyKey) item.readOnlyKey = readOnlyKey;
   if (item && verdict === 'unsigned') item.unsigned = true;
+  if (item && verdict === 'unknown') item.unverified = true;
   deps.served?.(dto, item?.opened === true, verdict);
   if (item) store.items.set(item.id, item);
   deps.taken?.(dto);

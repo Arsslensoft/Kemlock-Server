@@ -49,6 +49,8 @@ const spaceKeys = createSpaceKeyLoader(spaceDeps);
 // the vault reads and writes through is also watched by the manifest keeper (src/manifest): what
 // the server serves is checked against the signed manifest, and this browser's writes are signed in.
 const ownerSigning = createOwnerSigningApi(api);
+// Anything that writes to the vault uses these, the import too: a write made through the bare API
+// is unsigned and unlisted, and is refused after the next sync.
 export const deps: VaultDeps = {
   api: trackedApi(signedApi(api, vaultCrypto), manifestKeeper),
   crypto: vaultCrypto,
