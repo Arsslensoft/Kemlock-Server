@@ -740,6 +740,23 @@ mod tests {
     }
 
     #[test]
+    fn a_form_fill_keeps_what_neither_a_card_nor_an_identity_takes() {
+        let text = "profilename,profilelanguage,firstname,gender,ccname,ccexp\n\
+                    Me,en-US,Ada,f,Ada L,soon\n";
+        let batch = read(text).expect("batch");
+        assert!(batch.cards.is_empty());
+        let fields: Vec<(&str, &str)> = batch.identities[0]
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [("gender", "f"), ("ccname", "Ada L"), ("ccexp", "soon")]
+        );
+    }
+
+    #[test]
     fn dates_and_months() {
         assert_eq!(month_from_name("June"), Some(6));
         assert_eq!(month_from_name("sept"), Some(9));
