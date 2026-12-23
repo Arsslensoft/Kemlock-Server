@@ -4405,3 +4405,72 @@ fn a_removed_members_former_keys_count_until_the_space_key_is_replaced_once() {
     assert_eq!(viewer["formerWriter"], false);
     assert_eq!(viewer["formerReplaced"], false);
 }
+
+#[wasm_bindgen_test]
+fn a_writer_left_without_edit_keeps_their_former_keys_through_a_removal() {
+    let (space, general) = ([0xF1u8; 16], [0xF2u8; 16]);
+    let (me, theo) = ([0xF3u8; 16], [0xF4u8; 16]);
+    let (mut owner, _, _) = open_signed_account(me);
+    let (_theo, theo_bundle, theo_signature) = open_signed_account(theo);
+    let (theo_text, general_text) = (uuid_text(&theo), uuid_text(&general));
+    let created = serde_json::to_value(
+        owner
+            .create_chained_space(&space, &general, "Space", "General", AT)
+            .expect("create"),
+    )
+    .expect("json");
+    let mut chain = Vec::new();
+    append(&mut chain, &created);
+    assert_eq!(verdict_json(&mut owner, &space, &chain)["ok"], true);
+    open_own(&mut owner, &space, &me, &created);
+    for change in [
+        json!({"action": "invite", "member": theo_text, "role": "member", "custom": [],
+               "grants": [{"collection": general_text, "permission": "edit"}]}),
+        json!({"action": "confirm", "member": theo_text,
+               "bundle": b64::encode(&theo_bundle.to_bytes()),
+               "bundleSignature": b64::encode(&theo_signature),
+               "fingerprint": b64::encode(&theo_bundle.fingerprint())}),
+        json!({"action": "ungrant", "collection": general_text,
+               "grantee": format!("user:{theo_text}")}),
+    ] {
+        make(&mut owner, &space, &mut chain, change);
+    }
+
+    let view = verdict_json(&mut owner, &space, &chain);
+    let demoted = find(&view["members"], "id", &theo_text).clone();
+    assert_eq!(demoted["status"], "confirmed");
+    assert_eq!(demoted["formerBundle"], b64::encode(&theo_bundle.to_bytes()));
+    assert_eq!(demoted["formerWriter"], true);
+    assert_eq!(demoted["formerReplaced"], false);
+
+    make(
+        &mut owner,
+        &space,
+        &mut chain,
+        json!({"action": "remove", "member": theo_text}),
+    );
+    let view = verdict_json(&mut owner, &space, &chain);
+    let gone = find(&view["members"], "id", &theo_text).clone();
+    assert_eq!(gone["formerBundle"], b64::encode(&theo_bundle.to_bytes()));
+    assert_eq!(gone["formerWriter"], true);
+    assert_eq!(gone["formerReplaced"], false);
+
+    let replacement: Replacement = serde_json::from_value(json!({"items": [], "names": [
+        {"target": "space", "sealed": find(&created["names"], "target", "space")["name"]},
+        {"target": format!("collection:{general_text}"),
+         "sealed": find(&created["names"], "target", &format!("collection:{general_text}"))["name"]},
+    ]}))
+    .expect("a replacement");
+    let out = serde_json::to_value(
+        owner
+            .build_key_replacement(&space, AT, &replacement)
+            .expect("a build"),
+    )
+    .expect("json");
+    append(&mut chain, &out);
+    let view = verdict_json(&mut owner, &space, &chain);
+    let replaced = find(&view["members"], "id", &theo_text).clone();
+    assert_eq!(replaced["formerReplaced"], true);
+    // The first key version of the collection made since they could write.
+    assert_eq!(replaced["replacedKeys"][general_text.as_str()], 2);
+}

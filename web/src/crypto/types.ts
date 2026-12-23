@@ -280,12 +280,14 @@ export interface ChainMember {
   confirmedSeq?: number;
   rekeySeq?: number;
   /**
-   * Of a member taken out (kept if they join again): the bundle they had, whether they could edit
-   * a collection then, and whether the space key was replaced since.
+   * Of a member taken out or left without edit (kept if they join again): the bundle they had,
+   * whether they could edit a collection, and whether the space key was replaced since.
    */
   formerBundle?: string;
   formerWriter?: boolean;
   formerReplaced?: boolean;
+  /** With `formerReplaced`: per collection, the first key version made after they could write. */
+  replacedKeys?: Record<string, number>;
 }
 
 /** What the person compares on first contact. */
