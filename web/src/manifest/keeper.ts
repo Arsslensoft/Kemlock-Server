@@ -1100,11 +1100,13 @@ export function createManifestKeeper(deps: KeeperDeps) {
         if (held) before.set(key, held.entries);
         const live = new Set(held?.entries.filter((entry) => !entry.deleted).map((entry) => entry.id));
         const carried = await deps.records.get(carriedKey(key)).catch(() => undefined);
-        // A deletion the server still keeps a tombstone of is made again. An older one may have
-        // been undone on purpose since: it is kept, and a copy of it is held for the person.
+        // In a space every deletion seen is made again (kemlock-core). In the account's own vault
+        // one the server keeps no tombstone of may have been undone on purpose since: it is kept,
+        // and a copy of it is held for the person.
+        const space = owner.startsWith('space:');
         const old: DeletedRecord = {};
         for (const [id, seen] of Object.entries(bothDeleted(carried?.deleted, record?.deleted))) {
-          if (tombstoneExpired(seen, now())) old[id] = seen;
+          if (!space && tombstoneExpired(seen, now())) old[id] = seen;
           else if (!live.has(id)) gone[id] = seen.revision;
         }
         if (Object.keys(old).length > 0) {

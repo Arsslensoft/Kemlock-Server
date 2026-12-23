@@ -1393,8 +1393,8 @@ keeps one of them from freezing it.
   5 minutes after the deletion was first seen, and is then judged as any item. Anything else,
   content that can't be read included, is **held**: not shown as current, not newly listed, and
   named to the person, who deletes it or keeps it (written again, `updatedAt` now). After a restored
-  server is accepted, a client keeps the deletions older than 180 days and holds by them; the
-  younger ones it makes again.
+  server is accepted, a client makes a space's remembered deletions again, all of them; in the
+  account's own vault it makes the ones younger than 180 days again and keeps the older to hold by.
 - **Leaving items out.** A list signed over one that can't be read carries the entries of the old one
   that still match what is served. Where it would still leave out an item the client has not seen
   deleted, the client names the items and signs only once the person has said so.

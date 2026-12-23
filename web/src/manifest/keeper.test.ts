@@ -759,6 +759,15 @@ describe('signing the next manifest after this browser writes', () => {
     expect(await run.keeper.acceptServed(OWN)).toEqual({});
   });
 
+  it('makes every deletion of a space again after a restore, however old', async () => {
+    const run = setup();
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }));
+    await run.sync([tombstone(A, 4, SPACE)]);
+    run.advance(181 * 24 * 3600 * 1000);
+    await run.keeper.verify(true);
+    expect(await run.keeper.acceptServed(SPACE)).toEqual({ [A]: 4 });
+  });
+
   it('keeps a deletion the server has forgotten through a restore, and makes a younger one again', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [] }));
