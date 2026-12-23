@@ -1126,7 +1126,10 @@ impl crate::extra::FedAdminRepo for MemoryStore {
 impl crate::extra::MemberStore for MemoryStore {
     async fn may_sign_manifest(&self, vault: Owner, user: UserId) -> Result<bool, StoreError> {
         let extras = self.extras();
-        Ok(extras.members.get(&vault).is_some_and(|m| m.contains(&user))
+        Ok(extras
+            .members
+            .get(&vault)
+            .is_some_and(|m| m.contains(&user))
             && !extras.view_only.contains(&(vault, user)))
     }
 

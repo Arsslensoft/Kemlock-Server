@@ -76,7 +76,9 @@ pub(crate) async fn external(var: &str) -> Option<SqlStore> {
 
 /// `url` with its database replaced by `name`, its parameters kept.
 fn with_database(url: &str, name: &str) -> String {
-    let (base, query) = url.split_once('?').map_or((url, None), |(b, q)| (b, Some(q)));
+    let (base, query) = url
+        .split_once('?')
+        .map_or((url, None), |(b, q)| (b, Some(q)));
     let host = base.find("://").map_or(0, |i| i + 3);
     let end = base[host..].find('/').map_or(base.len(), |i| host + i);
     let mut out = format!("{}/{name}", &base[..end]);

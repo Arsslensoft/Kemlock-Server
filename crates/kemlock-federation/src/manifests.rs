@@ -112,10 +112,7 @@ impl<S: FedStore> Replica<S> {
         if record.bytes.is_empty()
             || record.bytes.len() > SignedManifest::MAX_BYTES
             || !SignedManifest::is_signature_len(record.signature.len())
-            || !self
-                .store()
-                .may_sign_manifest(vault, record.signer)
-                .await?
+            || !self.store().may_sign_manifest(vault, record.signer).await?
         {
             return Ok(None);
         }
@@ -304,7 +301,12 @@ mod tests {
         a.store()
             .put(draft(item, vault, None, 1, NOW * 1000))
             .expect("written");
-        let listed = listing(user, &key, 6, vec![Entry::live(*item.0.as_bytes(), 1, b"item")]);
+        let listed = listing(
+            user,
+            &key,
+            6,
+            vec![Entry::live(*item.0.as_bytes(), 1, b"item")],
+        );
         a.store().keep_manifest(&listed).await.expect("stored");
         let latest = a.store().latest(vault).await.expect("read");
         b.store()
@@ -333,9 +335,7 @@ mod tests {
         for server in [&a, &b] {
             server.store().set_members(vault, vec![user, viewer]);
             server.store().set_view_only(vault, viewer);
-            server
-                .store()
-                .set_signer_bundle(viewer, bundle_of(&theirs));
+            server.store().set_signer_bundle(viewer, bundle_of(&theirs));
         }
         let mut forged = signed(user, &theirs, 7);
         forged.signer = viewer;

@@ -280,7 +280,11 @@ pub trait MemberStore: Send + Sync {
     /// while no key replacement waits.
     ///
     /// The default asks for a member only, for a store that keeps no permissions.
-    fn may_sign_manifest(&self, vault: Owner, user: UserId) -> impl Future<Output = R<bool>> + Send {
+    fn may_sign_manifest(
+        &self,
+        vault: Owner,
+        user: UserId,
+    ) -> impl Future<Output = R<bool>> + Send {
         let members = self.member_ids(vault);
         async move { Ok(members.await?.contains(&user)) }
     }
@@ -289,7 +293,10 @@ pub trait MemberStore: Send + Sync {
     /// that lists what is not held is not kept.
     ///
     /// The default holds none, so no manifest that lists an item is kept.
-    fn item_revisions(&self, _vault: Owner) -> impl Future<Output = R<HashMap<ItemId, u64>>> + Send {
+    fn item_revisions(
+        &self,
+        _vault: Owner,
+    ) -> impl Future<Output = R<HashMap<ItemId, u64>>> + Send {
         ready(Ok(HashMap::new()))
     }
 

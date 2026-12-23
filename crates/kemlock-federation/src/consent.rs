@@ -1057,7 +1057,12 @@ mod tests {
         // It is upgraded and says so: the record is made again, with them.
         let upgraded = paired(vec![crate::writes::PAST_BUNDLES_CAPABILITY.to_owned()]);
         a.store
-            .update_peer_descriptor(peer, &upgraded.operator, &upgraded.addresses, &upgraded.suites)
+            .update_peer_descriptor(
+                peer,
+                &upgraded.operator,
+                &upgraded.addresses,
+                &upgraded.suites,
+            )
             .await
             .expect("updated");
         assert_eq!(a.publish_members(space).await.expect("published"), 1);

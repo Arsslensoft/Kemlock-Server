@@ -1140,7 +1140,14 @@ async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it(
         issued_at: 5,
         replicas: vec![me],
     }
-    .sign(&kemlock_federation::testing::identity(1, 5, &kemlock_federation::suite::Suite::IMPLEMENTED).signing);
+    .sign(
+        &kemlock_federation::testing::identity(
+            1,
+            5,
+            &kemlock_federation::suite::Suite::IMPLEMENTED,
+        )
+        .signing,
+    );
     // Only the record's fields are read here, so which key signed it does not matter.
     let claim = claim.expect("signed").encode();
     store

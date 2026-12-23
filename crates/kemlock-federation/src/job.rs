@@ -1441,9 +1441,13 @@ mod tests {
         let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
         runner.deliver_key_records(&peer, 100).await;
         assert_eq!(count(), 2);
-        runner.deliver_key_records(&peer, 100 + REFUSED_KEY_WAIT_SECS - 1).await;
+        runner
+            .deliver_key_records(&peer, 100 + REFUSED_KEY_WAIT_SECS - 1)
+            .await;
         assert_eq!(count(), 2);
-        runner.deliver_key_records(&peer, 100 + REFUSED_KEY_WAIT_SECS).await;
+        runner
+            .deliver_key_records(&peer, 100 + REFUSED_KEY_WAIT_SECS)
+            .await;
         assert_eq!(count(), 4);
     }
 }

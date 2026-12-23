@@ -2083,11 +2083,8 @@ mod tests {
                 index,
                 epoch,
                 kind: "member-added".to_owned(),
-                payload: Value::map(vec![
-                    (1, Value::bytes(&[7; 16])),
-                    (2, Value::Uint(value)),
-                ])
-                .encode(),
+                payload: Value::map(vec![(1, Value::bytes(&[7; 16])), (2, Value::Uint(value))])
+                    .encode(),
                 signer: signer.server_id(),
             };
             StoredHomeRecord {
@@ -3016,8 +3013,16 @@ mod tests {
             caller: ic.server,
         };
         // Said once, as for any peer that is at this epoch: the other side keeps it.
-        assert!(b.announce_up_to(&mut to_c, vault, &by_b).await.expect("said"));
-        assert!(c.announce_up_to(&mut to_b, vault, &by_c).await.expect("said"));
+        assert!(
+            b.announce_up_to(&mut to_c, vault, &by_b)
+                .await
+                .expect("said")
+        );
+        assert!(
+            c.announce_up_to(&mut to_b, vault, &by_c)
+                .await
+                .expect("said")
+        );
         let at_b = b.store.get_vault(vault).await.expect("get").expect("vault");
         let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
         assert_eq!((at_b.home, at_b.epoch), (ib.server, 2));

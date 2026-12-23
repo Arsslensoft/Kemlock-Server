@@ -8,8 +8,11 @@ use common::{MADE_AT, draft, memory, put, unique_email, user};
 use kemlock_app::dedup::TagStore;
 use kemlock_app::ports::{DeviceRepo, ItemStore, ServerInfo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
+use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
+use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
 use kemlock_domain::{
-    DedupTag, DeviceId, DeviceKind, ItemId, Owner, Revision, Role, ServerId, TagSet, User, UserId,
+    DedupTag, DeviceId, DeviceKind, ItemId, Owner, Revision, Role, ServerId, SpaceId, TagSet, User,
+    UserId,
 };
 use kemlock_federation::eventsync::{EventSync, LogEntry};
 use kemlock_federation::extra::{
@@ -921,10 +924,7 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
         store.put_vault(&back).await.expect("home again");
         // The account signs in with its device key and is given a password again; an admin,
         // who kept theirs, is not.
-        assert_eq!(
-            store.became_home(account.id).await,
-            Ok(role == Role::User)
-        );
+        assert_eq!(store.became_home(account.id).await, Ok(role == Role::User));
     }
 }
 
@@ -959,7 +959,10 @@ async fn an_account_copy_stays_with_this_server_once_its_vault_is_homed_here() {
         .await
         .expect("a raw connection");
     for sql in [
-        format!("UPDATE replicated_accounts SET home = X'{}'", old_home.0.simple()),
+        format!(
+            "UPDATE replicated_accounts SET home = X'{}'",
+            old_home.0.simple()
+        ),
         "DELETE FROM seaql_migrations WHERE version = 'm20261222_040002_s4_account_copy_home'"
             .to_owned(),
     ] {
@@ -1028,7 +1031,14 @@ async fn an_account_copy_keeps_its_marker_when_the_vault_it_came_with_cannot_be_
         created_at: now,
         updated_at: now,
     });
-    let mut member = Member::invited(space, id, SpaceRole::Owner, CustomPermissions::NONE, id, now);
+    let mut member = Member::invited(
+        space,
+        id,
+        SpaceRole::Owner,
+        CustomPermissions::NONE,
+        id,
+        now,
+    );
     member.state = MemberState::Confirmed;
     changes.members.push(member);
     SpaceRepo::create(&store, changes).await.expect("a space");

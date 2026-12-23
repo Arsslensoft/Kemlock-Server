@@ -399,12 +399,9 @@ pub fn rivals(current: &VaultFederation, record: &PromotionRecord) -> bool {
         && record.epoch == current.epoch
         && record.new_home != current.home
         && current.holds(record.new_home)
-        && current
-            .home_history
-            .last()
-            .is_none_or(|(epoch, home)| {
-                epoch.checked_add(1) != Some(record.epoch) || *home == record.previous_home
-            })
+        && current.home_history.last().is_none_or(|(epoch, home)| {
+            epoch.checked_add(1) != Some(record.epoch) || *home == record.previous_home
+        })
 }
 
 /// What to do with a home-only write, by its epoch.

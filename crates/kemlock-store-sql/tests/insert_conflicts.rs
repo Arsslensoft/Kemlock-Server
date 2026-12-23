@@ -9,9 +9,7 @@ use kemlock_app::files::AttachmentRepo;
 use kemlock_app::ports::{ServerInfo, UserRepo};
 use kemlock_app::privacy::AccountEraser;
 use kemlock_app::two_step::RecoveryCodeRepo;
-use kemlock_domain::{
-    Attachment, AttachmentId, AttachmentStatus, BlobId, ItemId, Owner, ServerId,
-};
+use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, BlobId, ItemId, Owner, ServerId};
 use kemlock_federation::extra::{ErasureOutbox, FedAdminRepo};
 use kemlock_federation::home::VaultFederation;
 use kemlock_federation::ports::{Peer, PeerRepo, PeerState, VaultRepo};
@@ -57,7 +55,9 @@ async fn an_erasure_with_files_and_replicas_is_carried_out(store: &SqlStore) {
         status: AttachmentStatus::Pending,
         created_at: T0,
     };
-    AttachmentRepo::add(store, &attachment).await.expect("added");
+    AttachmentRepo::add(store, &attachment)
+        .await
+        .expect("added");
     let peer = ServerId::random();
     store
         .put_vault(&VaultFederation::federated(owner, me, vec![peer]))
