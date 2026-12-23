@@ -1,7 +1,8 @@
-import { screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { PairingState } from '@/api/admin';
+import { I18nProvider } from '@/i18n';
 import { renderWithIntl } from '@/test/render';
 import { NOW, SESSION, peer } from './fixtures';
 import { ALL_ACKS, type CompareFn, PairView, canConfirm, compareKeys, isPairingCode, isPeerUrl } from './Pair';
@@ -189,5 +190,22 @@ describe('PairView, once paired', () => {
     expect(screen.getByText('Paired with Office server. Its identity key is pinned.')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Back to Federation' }));
     expect(onNavigate).toHaveBeenCalledWith({ to: 'federation' });
+  });
+});
+
+describe('PairView, another peer', () => {
+  it('starts from an unticked box when the server waiting, or its key, changes', async () => {
+    const handlers = { onNewCode: vi.fn(), onConnect: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(), onNavigate: vi.fn() };
+    const page = (session: typeof SESSION) => (
+      <I18nProvider>
+        <PairView state={{ code: null, session }} compare={compare} now={NOW} {...handlers} />
+      </I18nProvider>
+    );
+    const rendered = render(page(SESSION));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('checkbox', { name: /six words match/ }));
+    expect(screen.getByRole('checkbox', { name: /six words match/ })).toBeChecked();
+    rendered.rerender(page({ ...SESSION, peer: { ...SESSION.peer, identityKey: 'another-key' } }));
+    expect(await screen.findByRole('checkbox', { name: /six words match/ })).not.toBeChecked();
   });
 });
