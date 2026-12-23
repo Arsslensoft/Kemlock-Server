@@ -409,6 +409,20 @@ const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// How long after a start a missed backup is made.
 const SOON_AFTER_START: Duration = Duration::from_secs(2 * 60);
 
+/// Calls `run` until it says it worked, up to [`ATTEMPTS`] times, `wait` apart: a failure that
+/// passes (a busy database, a bucket out of reach) doesn't cost the slot.
+async fn retried<F: std::future::Future<Output = bool>>(
+    wait: Duration,
+    mut run: impl FnMut(u32) -> F,
+) {
+    for attempt in 1..=ATTEMPTS {
+        if run(attempt).await || attempt == ATTEMPTS {
+            return;
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
 /// Where a backup folder saved in the console is: `folder` inside the data folder, checked now
 /// rather than when it was saved. The data folder and the folder are resolved (symlinks included)
 /// and the result must lie under the data folder, must not be the data folder itself, and must not
@@ -551,8 +565,7 @@ async fn leased_backup(
             }
         };
     if due {
-        // A failure that passes (a busy database, a bucket out of reach) doesn't cost the slot.
-        for attempt in 1..=ATTEMPTS {
+        retried(RETRY_AFTER, |attempt| async move {
             match run_backup(store, settings, layout).await {
                 Ok(report) => {
                     tracing::info!(
@@ -561,16 +574,15 @@ async fn leased_backup(
                         pruned = report.pruned.len(),
                         "backup stored"
                     );
-                    break;
+                    true
                 }
                 Err(e) => {
                     tracing::error!(error = %e, attempt, "the backup failed");
-                    if attempt < ATTEMPTS {
-                        tokio::time::sleep(RETRY_AFTER).await;
-                    }
+                    false
                 }
             }
-        }
+        })
+        .await;
     }
     if let Err(e) = store.release_lease(BACKUP_LEASE, holder).await {
         tracing::warn!(error = %e, "couldn't release the backup lease");
@@ -822,6 +834,19 @@ mod tests {
         ));
         assert!(missed(Schedule::Nightly, None, back));
         assert!(!missed(Schedule::Off, None, back));
+    }
+
+    #[tokio::test]
+    async fn a_failed_scheduled_backup_is_tried_twice_more_and_no_further() {
+        for (works_at, tries) in [(1, 1), (2, 2), (9, 3)] {
+            let mut seen = 0;
+            retried(Duration::ZERO, |attempt| {
+                seen = attempt;
+                std::future::ready(attempt >= works_at)
+            })
+            .await;
+            assert_eq!(seen, tries, "works at {works_at}");
+        }
     }
 
     #[test]
