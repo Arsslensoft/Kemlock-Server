@@ -66,6 +66,7 @@ const LABELS: Record<string, MessageId> = {
   security_contact: 'admin.settings.key.security_contact',
   security_encryption: 'admin.settings.key.security_encryption',
   space_chain_external_changes: 'admin.settings.key.space_chain_external_changes',
+  allow_web_vault: 'admin.settings.key.allow_web_vault',
   federation_promotion: 'admin.settings.key.federation_promotion',
   breach_lookup_enabled: 'admin.settings.key.breach_lookup_enabled',
   hibp_api_key: 'admin.settings.key.hibp_api_key',
@@ -99,6 +100,7 @@ const CHOICE_LABELS: Record<string, Record<string, MessageId>> = {
 export const SWITCH_HINTS: Record<string, MessageId> = {
   signups_allowed: 'admin.settings.hint.signups_allowed',
   signups_verify: 'admin.settings.hint.signups_verify',
+  allow_web_vault: 'admin.settings.hint.allow_web_vault',
   invitations_allowed: 'admin.settings.hint.invitations_allowed',
   kemlock_push_relay: 'admin.settings.hint.kemlock_push_relay',
   breach_lookup_enabled: 'admin.settings.hint.breach_lookup_enabled',

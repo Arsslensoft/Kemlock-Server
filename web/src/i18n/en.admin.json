@@ -272,6 +272,8 @@
   "admin.settings.key.smtp_from": "From address",
   "admin.settings.key.smtp_from_name": "From name",
   "admin.settings.key.signups_allowed": "Anyone may make an account",
+  "admin.settings.key.allow_web_vault": "Allow the web vault",
+  "admin.settings.hint.allow_web_vault": "Off, no account can open its vault in a browser on this server; the apps still work.",
   "admin.settings.key.signups_verify": "Verify the email of a new account",
   "admin.settings.key.signups_domains_whitelist": "Only these email domains may make an account",
   "admin.settings.key.invitations_allowed": "Admins may invite people",
