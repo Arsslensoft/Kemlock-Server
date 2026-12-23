@@ -1876,7 +1876,10 @@ async fn a_new_identity_key_is_accepted_through_a_rotation_and_a_revocation_stop
     assert!(matches!(b.visit(&a).await, RunOutcome::Done(_)));
 
     // A record signed by a key B never pinned for A is not a rotation.
-    let thief = TestRotator.rotate(&old, unix_now()).expect("an identity");
+    let thief = TestRotator
+        .rotate(&old, unix_now())
+        .expect("an identity")
+        .identity;
     let (_, forged) = rotation_record(&thief, &thief, unix_now()).expect("a record");
     assert!(
         b.built

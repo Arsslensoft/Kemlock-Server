@@ -538,3 +538,24 @@ async fn the_grants_of_a_disabled_or_erasing_account_are_inactive_until_it_is_ba
     s.world.store.set_erasure_pending(s.sam_id, false);
     assert!(access.release_key(&s.kim, grant.id).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_request_nudges_the_owners_devices_with_or_without_mail() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 7).await;
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    assert_eq!(s.notices.nudged(), [grant.grantor]);
+
+    // No mail ever gets out: the devices are told again in the last day of the wait.
+    s.world
+        .env
+        .clock
+        .advance(Duration::days(6) + Duration::hours(1));
+    approve_due(&s.world, &s.notices)
+        .execute()
+        .await
+        .expect("runs");
+    assert_eq!(s.notices.nudged(), [grant.grantor, grant.grantor]);
+}

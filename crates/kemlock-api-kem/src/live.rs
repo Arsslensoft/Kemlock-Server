@@ -131,9 +131,12 @@ impl LiveHub {
         self
     }
 
-    /// The sender of the emails the use cases raise.
+    /// The sender of the emails the use cases raise. Its nudges go to this hub.
     pub fn notices(&self) -> Notices {
-        self.notices.clone()
+        let hub = self.clone();
+        self.notices
+            .clone()
+            .with_nudge(move |user| hub.wake(Owner::User(user)))
     }
 
     /// Nudges every socket of `owner` on this replica. Sockets that aren't open miss it, which is

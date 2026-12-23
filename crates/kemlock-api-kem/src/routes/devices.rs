@@ -362,16 +362,24 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
                 api.now(),
             )?;
         }
-        let requested = api
-            .request_approval()
-            .execute(ApprovalRequestInput {
-                email: request.email,
-                device,
-                public_key,
-                jkt: proof.jkt,
-                ip: proof.ip,
-            })
-            .await?;
+        let approvals = api.request_approval();
+        let prepared = approvals.prepare(ApprovalRequestInput {
+            email: request.email,
+            device,
+            public_key,
+            jkt: proof.jkt,
+            ip: proof.ip,
+        })?;
+        let requested = prepared.answer.clone();
+        // Everything that depends on whether the email has an account, the mail included, runs
+        // behind the answer, so the time it takes says nothing.
+        api.background.spawn(async move {
+            if let Err(error) = approvals.complete(prepared).await {
+                tracing::warn!(%error, "an approval request was not stored");
+            }
+        });
+        // Lets it start at once: on an idle server the request is stored before the first poll.
+        tokio::task::yield_now().await;
         Ok((
             StatusCode::CREATED,
             Json(ApprovalRequestResponse {

@@ -36,6 +36,16 @@ pub trait RecoveryCodeRepo: Send + Sync {
         at: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
+    /// Stores `sealed` while the account's code is still `was` (`None`: while it has none), as one
+    /// step. `false`: it is another one by now, or gone, and nothing was written.
+    fn replace_recovery_code(
+        &self,
+        user: UserId,
+        was: Option<&[u8]>,
+        sealed: &[u8],
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
     /// Removes the account's code. `true` when there was one: of two calls racing
     /// for it, one gets `true`.
     fn remove_recovery_code(
@@ -88,9 +98,21 @@ where
     /// Call it before turning the method on: a failure here then leaves the step off, to try
     /// again, and never on with no code or with the old one.
     pub async fn ensure_for_first_step(&self, user: UserId) -> Result<(), AppError> {
+        // The code is read before the steps. Of two first steps turned on at once, both see none
+        // on, and only one writes over the code it read: the other keeps that new code, which
+        // may have been shown by now.
+        let was = self.recovery.recovery_code(user).await?;
         let had_step = self.two_factor.list(user).await?.iter().any(|t| t.enabled);
         if !had_step {
-            self.recovery.remove_recovery_code(user).await?;
+            let code = base32(&self.env.bytes::<CODE_BYTES>());
+            let sealed = seal_bound(&self.seal, PURPOSE_RECOVERY, user, code.as_bytes());
+            if self
+                .recovery
+                .replace_recovery_code(user, was.as_deref(), &sealed, self.env.now())
+                .await?
+            {
+                return Ok(());
+            }
         }
         self.ensure(user).await
     }

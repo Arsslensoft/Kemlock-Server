@@ -10,6 +10,17 @@ use time::OffsetDateTime;
 
 /// The passkeys of every account (`passkeys`).
 pub trait PasskeyRepo: Send + Sync {
+    /// `LastWayIn` when [`delete_passkey`](Self::delete_passkey) would refuse to take away the last
+    /// thing that opens the vault, so that it is said before a proof is spent. Writes nothing; the
+    /// delete checks again itself.
+    fn check_vault_without_passkey(
+        &self,
+        _user: UserId,
+        _id: PasskeyId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async { Ok(()) }
+    }
+
     /// The account's passkeys, oldest first.
     fn passkeys_of(
         &self,
