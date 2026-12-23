@@ -71,6 +71,22 @@ describe('PeerSecurityView', () => {
     expect(onNavigate).toHaveBeenCalledWith({ to: 'mismatch', peerId: PEER_SECURITY.peer.serverId });
   });
 
+  it('names the vaults that still list the peer before revoking it', async () => {
+    const user = userEvent.setup();
+    view({ namedIn: ['Family', 'Side projects'] });
+    await user.click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/^These vaults still list this server: Family, Side projects\. /)).toBeInTheDocument();
+  });
+
+  it('asks about no vault when none lists the peer', async () => {
+    const user = userEvent.setup();
+    view({ namedIn: [] });
+    await user.click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText(/still list this server/)).not.toBeInTheDocument();
+  });
+
   it('asks before revoking a peer', async () => {
     const { onRevoke } = view();
     const user = userEvent.setup();
