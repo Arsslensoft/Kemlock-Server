@@ -306,7 +306,11 @@ export default function Security() {
               const view = current.view;
               const fingerprint = current.fingerprint;
               void change(() =>
-                confirmEmergencyContact({ api: emergencyApi, crypto: sharingCrypto }, view, fingerprint),
+                confirmEmergencyContact(
+                  { api: emergencyApi, crypto: sharingCrypto, keyVersion: () => vaultCrypto.ownKeyVersion() },
+                  view,
+                  fingerprint,
+                ),
               ).then((done) => {
                 if (done) setConfirming(null);
               });

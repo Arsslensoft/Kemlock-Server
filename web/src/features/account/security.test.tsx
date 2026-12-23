@@ -111,6 +111,8 @@ function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<Emer
 }
 
 describe('emergency helpers', () => {
+  const keyVersion = async () => 3;
+
   it('group a secret in fours', () => {
     expect(groupSecret('KQ7M4XZPABCD')).toBe('KQ7M 4XZP ABCD');
   });
@@ -126,12 +128,14 @@ describe('emergency helpers', () => {
     const crypto = fakeSharingCrypto();
     const api: Pick<EmergencyApi, 'confirm'> = { confirm: vi.fn(async () => grant({ state: 'confirmed' })) };
     const fp = { text: 'x', bytes: new Uint8Array(64), consistent: true };
-    await confirmEmergencyContact({ api, crypto }, viewOf(), fp);
+    await confirmEmergencyContact({ api, crypto, keyVersion }, viewOf(), fp);
     expect(crypto.calls).toEqual(['sealEmergencyKey']);
+    // The server refuses a box of an older root key only if it is told which one this is.
+    expect(vi.mocked(api.confirm).mock.calls[0]?.[2]).toBe(3);
     const sealed = vi.mocked(api.confirm).mock.calls[0]?.[1] ?? '';
     expect(fromUtf8(decodeB64(sealed))).toBe(`root>emergency-access>${CONTACT}>${decodeB64(makeBundleB64(CONTACT)).length}`);
-    await expect(confirmEmergencyContact({ api, crypto }, viewOf(), { ...fp, consistent: false })).rejects.toThrow();
-    await expect(confirmEmergencyContact({ api, crypto }, viewOf({}, false), fp)).rejects.toThrow();
+    await expect(confirmEmergencyContact({ api, crypto, keyVersion }, viewOf(), { ...fp, consistent: false })).rejects.toThrow();
+    await expect(confirmEmergencyContact({ api, crypto, keyVersion }, viewOf({}, false), fp)).rejects.toThrow();
     expect(api.confirm).toHaveBeenCalledTimes(1);
   });
 
@@ -141,9 +145,9 @@ describe('emergency helpers', () => {
     const fp = { text: 'x', bytes: new Uint8Array(64), consistent: true };
     const stranger = '70000000-0000-4000-8000-0000000000ff';
     await expect(
-      confirmEmergencyContact({ api, crypto }, viewOf({ granteeId: stranger }), fp),
+      confirmEmergencyContact({ api, crypto, keyVersion }, viewOf({ granteeId: stranger }), fp),
     ).rejects.toThrow(/another account/);
-    await expect(confirmEmergencyContact({ api, crypto }, viewOf({ granteeId: null }), fp)).rejects.toThrow(
+    await expect(confirmEmergencyContact({ api, crypto, keyVersion }, viewOf({ granteeId: null }), fp)).rejects.toThrow(
       /no account/,
     );
     expect(crypto.calls).toEqual([]);
