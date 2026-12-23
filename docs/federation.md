@@ -822,8 +822,10 @@ session), then sends `POST /kem/v1/account/password/first/start` and
 server did not take over, and any account that has a password here. The server that was the home
 follows the new one for an account that began on it: the name, the wrapped root key and the keys (it
 drops its own password record when those changed, since that password no longer opens them) and the
-devices. It never takes an address, a role or a security stamp from the new home, never adds a device
-to an admin's account, and lets nobody sign in by device key there.
+devices. It never takes an address, a role or a security stamp from the new home and never adds a
+device to an admin's account. A device the new home adds cannot sign in there by its key, not even
+once that server is the home again: only a device that registered at that server itself, with the
+key it had there, can, and none while the account has a single sign-on link.
 
 **Space roles, policies and keys.** The home of a space also publishes the rest of what only it may
 change, one home record per entity whenever the entity changes, and a record saying it is gone when

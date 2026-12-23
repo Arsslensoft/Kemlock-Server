@@ -9,7 +9,7 @@ use kemlock_app::devices::{DeviceUseRepo, USE_GRANULARITY};
 use kemlock_app::ports::{DeviceRepo, StoreError};
 use kemlock_app::sso::SsoSession;
 use kemlock_domain::{Device, DeviceId, UserId};
-use sea_orm::ActiveValue::NotSet;
+use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait};
 use time::OffsetDateTime;
@@ -41,24 +41,16 @@ impl DeviceUseRepo for SqlStore {
     }
 }
 
-impl DeviceRepo for SqlStore {
-    async fn get(&self, id: DeviceId) -> Result<Option<Device>, StoreError> {
-        devices::Entity::find_by_id(id.0)
-            .one(self.reader())
-            .await
-            .store()?
-            .map(devices::Model::into_domain)
-            .transpose()
-    }
-
-    /// Inserts the device, or updates it when the id is the same account's. An id that is another
-    /// account's is `Duplicate`, however the two requests raced: the update names the account, so
-    /// a device is never moved between accounts (the use case checks the owner first, but reads and
-    /// writes are separate statements).
-    async fn upsert(&self, device: &Device) -> Result<(), StoreError> {
+impl SqlStore {
+    /// [`DeviceRepo::upsert`] of the columns `row` sets for `device`.
+    async fn write_device(
+        &self,
+        row: devices::ActiveModel,
+        device: &Device,
+    ) -> Result<(), StoreError> {
         // A few rounds, for a row that is deleted between the insert and the update.
         for _ in 0..3 {
-            match devices::Entity::insert(devices::active(device))
+            match devices::Entity::insert(row.clone())
                 .exec(self.writer())
                 .await
             {
@@ -70,7 +62,7 @@ impl DeviceRepo for SqlStore {
                 .set(devices::ActiveModel {
                     id: NotSet,
                     user_id: NotSet,
-                    ..devices::active(device)
+                    ..row.clone()
                 })
                 .filter(devices::Column::Id.eq(device.id.0))
                 .filter(devices::Column::UserId.eq(device.user.0))
@@ -92,6 +84,31 @@ impl DeviceRepo for SqlStore {
             }
         }
         Err(StoreError::Duplicate)
+    }
+}
+
+impl DeviceRepo for SqlStore {
+    async fn get(&self, id: DeviceId) -> Result<Option<Device>, StoreError> {
+        devices::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+            .map(devices::Model::into_domain)
+            .transpose()
+    }
+
+    /// Inserts the device, or updates it when the id is the same account's. An id that is another
+    /// account's is `Duplicate`, however the two requests raced: the update names the account, so
+    /// a device is never moved between accounts (the use case checks the owner first, but reads and
+    /// writes are separate statements).
+    async fn upsert(&self, device: &Device) -> Result<(), StoreError> {
+        self.write_device(devices::active(device), device).await
+    }
+
+    async fn register(&self, device: &Device) -> Result<(), StoreError> {
+        let mut row = devices::active(device);
+        row.registered_jkt = Set(device.dpop_jkt.clone());
+        self.write_device(row, device).await
     }
 
     async fn clear_key(&self, id: DeviceId, jkt: &str) -> Result<(), StoreError> {

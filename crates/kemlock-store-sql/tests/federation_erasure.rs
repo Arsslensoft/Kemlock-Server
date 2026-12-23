@@ -9,6 +9,7 @@ use kemlock_app::dedup::TagStore;
 use kemlock_app::ports::{DeviceRepo, ItemStore, ServerInfo, UserRepo};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
+use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
 use kemlock_domain::{
     DedupTag, DeviceId, DeviceKind, ItemId, Owner, Revision, Role, ServerId, SpaceId, TagSet, User,
@@ -871,13 +872,18 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
             name: "stolen".to_owned(),
             ..kept.clone()
         };
-        DeviceRepo::upsert(&store, &kept).await.expect("a device");
-        DeviceRepo::upsert(&store, &stolen).await.expect("a device");
+        DeviceRepo::register(&store, &kept).await.expect("a device");
+        DeviceRepo::register(&store, &stolen)
+            .await
+            .expect("a device");
 
         let mut record = copy_of(account.id, "someone-else@example.org");
         record.updated_at = account.updated_at.unix_timestamp() + 10;
         record.wrapped_root_key = vec![0x77; 100];
-        record.devices = vec![registration(kept.id, "kept")];
+        // The new home lists a device of its own too, with a key it holds.
+        let added = DeviceId::random();
+        record.devices = vec![registration(kept.id, "kept"), registration(added, "added")];
+        let added_jkt = record.devices[1].dpop_jkt.clone().expect("a key");
         // Nobody handed the vault over yet.
         store
             .put_vault(&VaultFederation::federated(vault, me, vec![new_home]))
@@ -900,8 +906,13 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
         );
 
         let devices = DeviceRepo::list(&store, account.id).await.expect("devices");
-        assert_eq!(devices.len(), 1);
-        assert_eq!(devices[0].id, kept.id);
+        let ids: std::collections::HashSet<DeviceId> = devices.iter().map(|d| d.id).collect();
+        let expected = if role == Role::Admin {
+            vec![kept.id]
+        } else {
+            vec![kept.id, added]
+        };
+        assert_eq!(ids, expected.into_iter().collect());
         let after = UserRepo::by_id(&store, account.id)
             .await
             .expect("read")
@@ -925,6 +936,42 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
         // The account signs in with its device key and is given a password again; an admin,
         // who kept theirs, is not.
         assert_eq!(store.became_home(account.id).await, Ok(role == Role::User));
+        // Only the device that registered here signs in by its key, and with the key it had here:
+        // never one the other home listed, renamed here or not.
+        let may = async |device, jkt: &str| {
+            store
+                .may_sign_in_by_key(account.id, device, jkt)
+                .await
+                .expect("read")
+        };
+        assert!(may(kept.id, "kept-jkt").await);
+        assert!(!may(kept.id, "another-jkt").await);
+        assert!(!may(added, &added_jkt).await);
+        if role == Role::User {
+            let mut renamed = DeviceRepo::get(&store, added)
+                .await
+                .expect("read")
+                .expect("the added device");
+            renamed.name = "renamed".to_owned();
+            DeviceRepo::upsert(&store, &renamed).await.expect("renamed");
+            assert!(!may(added, &added_jkt).await);
+        }
+        // With single sign-on linked, a device key would go past the identity provider.
+        SsoIdentityRepo::insert_identity(
+            &store,
+            &SsoIdentity {
+                issuer: "https://idp.example.org".to_owned(),
+                subject: account.id.0.to_string(),
+                user: account.id,
+                email: account.email.as_str().to_owned(),
+                linked_at: MADE_AT,
+                last_login_at: MADE_AT,
+                confirmed: true,
+            },
+        )
+        .await
+        .expect("linked");
+        assert!(!may(kept.id, "kept-jkt").await);
     }
 }
 

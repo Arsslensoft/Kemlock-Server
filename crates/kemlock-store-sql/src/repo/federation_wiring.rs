@@ -10,6 +10,7 @@ use crate::convert::{corrupt, from_i64};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments::{self, READY};
+use crate::tables::devices;
 use crate::tables::events;
 use crate::tables::federation::{item_siblings, peers, vault_federation};
 use crate::tables::federation_keys::peer_trusted_addresses;
@@ -19,6 +20,7 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{self, owner_from, owner_parts};
 use crate::tables::settings;
+use crate::tables::sso::identities;
 use kemlock_app::manifests::{ManifestRepo, space_manifest_writer};
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
@@ -102,8 +104,10 @@ impl SqlStore {
     /// Takes what the new home of its vault says of an account that began here. The account stays
     /// this server's: its role, email and second step are its own, and nothing the home sends can
     /// sign anyone in here. A password record is kept only while the password it was made for is
-    /// unchanged, and none is added. A device the home no longer lists goes, with its sessions. An
-    /// admin's account only ever loses devices, so that no other server can become an admin here.
+    /// unchanged, and none is added. A device the home no longer lists goes, with its sessions. One
+    /// it adds has not registered here, so it never signs in here by its key, this server home
+    /// again or not ([`MemberStore::may_sign_in_by_key`]). An admin's account only ever loses
+    /// devices, so that no other server can become an admin here.
     async fn follow_home(
         &self,
         current: User,
@@ -986,6 +990,28 @@ impl MemberStore for SqlStore {
         Ok(UserRepo::by_id(self, user)
             .await?
             .is_some_and(|account| account.opaque_record.is_none()))
+    }
+
+    async fn may_sign_in_by_key(
+        &self,
+        user: UserId,
+        device: DeviceId,
+        jkt: &str,
+    ) -> Result<bool, StoreError> {
+        let registered = devices::Entity::find_by_id(device.0)
+            .one(self.writer())
+            .await
+            .store()?
+            .is_some_and(|row| {
+                row.user_id == user.0 && row.registered_jkt.as_deref() == Some(jkt)
+            });
+        Ok(registered
+            && identities::Entity::find()
+                .filter(identities::Column::UserId.eq(user.0))
+                .one(self.writer())
+                .await
+                .store()?
+                .is_none())
     }
 
     async fn account_standing(&self, user: UserId) -> Result<AccountStanding, StoreError> {

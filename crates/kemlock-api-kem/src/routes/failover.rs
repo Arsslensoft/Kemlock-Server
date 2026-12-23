@@ -6,9 +6,11 @@
 //! `POST /kem/v1/auth/device-key/challenge`, sent back to `POST /kem/v1/auth/device-key/verify`
 //! with a proof of the same key. No password is typed and no token key is shared between servers.
 //!
-//! The routes are for copied accounts only: an account that lives on this server signs in the
-//! ordinary ways, so a challenge for it is refused. Both answer 404 when the server has no
-//! federation wired.
+//! The routes are for copied accounts: an account that lives on this server signs in the ordinary
+//! ways, so a challenge for it is refused. The one other case is an account that began here and
+//! came back from another home without its password, and there only a device that registered at
+//! this server may ([`may_use_device_key`]). Both answer 404 when the server has no federation
+//! wired.
 
 use super::devices::{DeviceChallengeResponse, DeviceVerifyRequest, token_response};
 use super::guard;
@@ -24,13 +26,34 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use kemlock_app::devices::DeviceKeySignIn;
+use kemlock_app::federation_view::SharedView;
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::sso::RequireSso;
 use kemlock_app::{AppError, Sessions, b64url};
-use kemlock_domain::DeviceId;
+use kemlock_domain::{DeviceId, UserId};
 use serde::Deserialize;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
+
+/// Whether `device` of `user` may sign in with the key `jkt` alone. An account that lives here
+/// signs in the ordinary ways: this is for copies, and for an account this server took back without
+/// its password, where only a device that registered here counts.
+pub(crate) async fn may_use_device_key(
+    view: &SharedView,
+    user: UserId,
+    device: DeviceId,
+    jkt: &str,
+) -> Result<bool, Problem> {
+    let store = |e| Problem::from(AppError::from(e));
+    if view.is_replica_account(user).await.map_err(store)? {
+        return Ok(true);
+    }
+    Ok(view.became_home(user).await.map_err(store)?
+        && view
+            .may_sign_in_by_key(user, device, jkt)
+            .await
+            .map_err(store)?)
+}
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -74,17 +97,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let device = sign_in
             .registered(DeviceId(request.device_id), &proof.jkt)
             .await?;
-        // An account that lives here signs in the ordinary ways; this route is for copies, and
-        // for an account this server took back without its password.
-        let keyed = view
-            .is_replica_account(device.user)
-            .await
-            .map_err(|e| Problem::from(AppError::from(e)))?
-            || view
-                .became_home(device.user)
-                .await
-                .map_err(|e| Problem::from(AppError::from(e)))?;
-        if !keyed {
+        if !may_use_device_key(&view, device.user, device.id, &proof.jkt).await? {
             return Err(AppError::Unauthorized.into());
         }
         let challenge = sign_in.challenge(device.id, &proof.jkt).await?;

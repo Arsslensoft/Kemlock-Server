@@ -30,7 +30,7 @@ use kemlock_app::federation_view::{
 use kemlock_app::ports::{Event, EventLog, ServerInfo, StoreError, Zeroizing};
 use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
-use kemlock_domain::{ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{DeviceId, ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
@@ -492,6 +492,17 @@ impl FederationView for View {
 
     fn became_home(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async move { MemberStore::became_home(self.replica.store(), user).await })
+    }
+
+    fn may_sign_in_by_key<'a>(
+        &'a self,
+        user: UserId,
+        device: DeviceId,
+        jkt: &'a str,
+    ) -> BoxFut<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            MemberStore::may_sign_in_by_key(self.replica.store(), user, device, jkt).await
+        })
     }
 
     fn peer_health(&self, server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {
