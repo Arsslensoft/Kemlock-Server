@@ -22,13 +22,16 @@ export interface NewItem {
   id: string;
   kind: string;
   data: ItemData;
+  /** The id it has in a Kemlock export, which says the same entry on every reading. */
+  origin?: string;
 }
 
 /**
  * Why something of the file is not in the vault as it was: the reader's reasons, a `file` that
- * can't be attached, a `code` whose codes can't be made here, and an SSH `key` kept as a note.
+ * can't be attached, a `code` whose codes can't be made here, an SSH `key` kept as a note, and an
+ * entry too `large` to be saved.
  */
-export type LeftReason = SkipReasonName | 'file' | 'code' | 'key';
+export type LeftReason = SkipReasonName | 'file' | 'code' | 'key' | 'large';
 
 export interface LeftOut {
   /** The entry's or file's name, never a secret; empty when it has none. */
@@ -39,9 +42,14 @@ export interface LeftOut {
 export interface Conversion {
   items: NewItem[];
   /** Things a person should know before importing: files left behind, entries skipped. */
-  warnings: Array<{ code: 'files' | 'skipped' | 'spaces' | 'folders' | 'codes' | 'keys' | 'references'; count: number }>;
+  warnings: Array<{
+    code: 'files' | 'skipped' | 'limit' | 'large' | 'spaces' | 'folders' | 'codes' | 'keys' | 'references';
+    count: number;
+  }>;
   /** What the warnings count, by name. */
   left?: LeftOut[];
+  /** The mark of the file read (`sourceMark`), so that an import of it can be run again. */
+  source?: string;
 }
 
 const MATCH: Record<UriMatchName, WebsiteRule['match']> = {
@@ -170,6 +178,23 @@ function ofBatch(passkey: BatchPasskey) {
   };
 }
 
+/** The most an item's body may be: the server takes 1 MiB of it sealed. */
+export const MAX_BODY_BYTES = 1024 * 1024 - 1024;
+
+/**
+ * The items the server would take; the others are named in `left`. One it refuses would fail its
+ * whole batch, on every try.
+ */
+function fitting(items: NewItem[], left: LeftOut[]): NewItem[] {
+  const utf8 = new TextEncoder();
+  return items.filter((item) => {
+    if (utf8.encode(JSON.stringify(item.data)).length <= MAX_BODY_BYTES) return true;
+    const name = item.data['name'] ?? item.data['title'];
+    left.push({ name: typeof name === 'string' ? name : '', reason: 'large' });
+    return false;
+  });
+}
+
 /** What is said of the entries the reader left out, and of those in `left` found here. */
 function summary(batch: ImportBatch, left: LeftOut[], folders: number): Pick<Conversion, 'warnings' | 'left'> {
   for (const file of batch.files) left.push({ name: file.name, reason: 'file' });
@@ -178,7 +203,9 @@ function summary(batch: ImportBatch, left: LeftOut[], folders: number): Pick<Con
     batch.skipped.filter((s) => wanted(s.reason)).reduce((sum, s) => sum + Math.max(1, s.count), 0);
   const counts: Conversion['warnings'] = [
     { code: 'files', count: left.filter((entry) => entry.reason === 'file').length },
-    { code: 'skipped', count: skipped((reason) => reason !== 'unresolved-reference') },
+    { code: 'skipped', count: skipped((reason) => reason !== 'unresolved-reference' && reason !== 'over-limit') },
+    { code: 'limit', count: skipped((reason) => reason === 'over-limit') },
+    { code: 'large', count: left.filter((entry) => entry.reason === 'large').length },
     { code: 'references', count: skipped((reason) => reason === 'unresolved-reference') },
     { code: 'codes', count: left.filter((entry) => entry.reason === 'code').length },
     { code: 'keys', count: left.filter((entry) => entry.reason === 'key').length },
@@ -202,7 +229,8 @@ export function batchToItems(
   // A Kemlock export holds its items whole, and the reader then reads nothing else.
   if (batch.kemlock && batch.kemlock.length > 0) {
     const restored = restoreItems(batch.kemlock, newId);
-    return { items: restored.items, ...summary(batch, restored.left, 0) };
+    const fit = fitting(restored.items, restored.left);
+    return { items: fit, ...summary(batch, restored.left, 0) };
   }
 
   const items: NewItem[] = [];
@@ -362,5 +390,6 @@ export function batchToItems(
     });
   });
 
-  return { items, ...summary(batch, left, folders) };
+  const fit = fitting(items, left);
+  return { items: fit, ...summary(batch, left, folders) };
 }

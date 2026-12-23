@@ -176,7 +176,8 @@ describe('batchToItems', () => {
     );
     expect(warnings).toEqual([
       { code: 'files', count: 1 },
-      { code: 'skipped', count: 41 },
+      { code: 'skipped', count: 1 },
+      { code: 'limit', count: 40 },
       { code: 'spaces', count: 1 },
     ]);
   });
@@ -326,5 +327,22 @@ describe('what an export holds is stored where every client reads it', () => {
     expect(file?.data).toMatchObject({ title: 'Scan', text: 'front\n\nscan.pdf' });
     expect(file?.data).not.toHaveProperty('file');
     expect(left).toEqual([{ name: 'scan.pdf', reason: 'file' }]);
+  });
+
+  it('names what the server would refuse, and the entries over the limit, each by itself', () => {
+    const big = 'x'.repeat(1024 * 1024);
+    const { items, warnings, left } = batchToItems(
+      batch({
+        notes: [{ name: 'Huge', text: big, fields: [], meta: { ...META } }],
+        skipped: [{ name: null, reason: 'over-limit', detail: null, count: 40 }],
+      }),
+      ids(),
+      NOW,
+    );
+    expect(items).toEqual([]);
+    expect(left).toContainEqual({ name: 'Huge', reason: 'large' });
+    expect(warnings).toContainEqual({ code: 'limit', count: 40 });
+    expect(warnings).toContainEqual({ code: 'large', count: 1 });
+    expect(warnings.map((warning) => warning.code)).not.toContain('skipped');
   });
 });

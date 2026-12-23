@@ -12,7 +12,7 @@ import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
-import { repairImportedItems } from '@/import/repairImported';
+import { repairImportedItems, vaultAsSigned, withoutRepairs } from '@/import/repairImported';
 import { createOwnerSigningApi } from '@/api/ownerSigning';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
@@ -155,9 +155,14 @@ const syncCoordinator = createVaultSyncCoordinator({
     // Items an earlier import wrote under names nothing reads are written again, once.
     const account = session.getState().userId;
     if (account) {
-      void repairImportedItems(deps, vaultStore, `user:${account}`).then((changed) => {
-        if (changed) publish();
-      });
+      const owner = `user:${account}`;
+      repairImportedItems(deps, vaultStore, owner, () => vaultAsSigned(manifestKeeper, owner)).then(
+        (changed) => {
+          if (changed) publish();
+        },
+        // Tried again after the next sync.
+        () => undefined,
+      );
     }
   },
 });
@@ -189,28 +194,31 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
  * as the base, everything is read again, what this page held that is newer is written back, and the
  * signed lists are made anew.
  */
-export async function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
-  const account = session.getState().userId;
-  // A restored server answers 410 first: what was held before that counts too.
-  const held = newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]).filter((item) =>
-    owners.includes(item.owner),
-  );
-  for (const owner of owners) {
-    await manifestKeeper.acceptServed(owner);
-    // What this browser saw signed is of the server before the restore.
-    if (account) await floorStore.save(account, owner, {});
-  }
-  syncCoordinator.reset();
-  vaultStore.reset();
-  spaceKeys.forget();
-  manifestKeeper.reset();
-  await syncCoordinator.runSync();
-  const result = await resendNewer(deps, vaultStore, held);
-  publish();
-  await manifestKeeper.settled();
-  for (const owner of owners) await manifestKeeper.republish(owner);
-  void manifestKeeper.verify(true);
-  return result;
+export function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
+  // Nothing rewrites the served copies before what this page holds that is newer has gone back.
+  return withoutRepairs(async () => {
+    const account = session.getState().userId;
+    // A restored server answers 410 first: what was held before that counts too.
+    const held = newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]).filter((item) =>
+      owners.includes(item.owner),
+    );
+    for (const owner of owners) {
+      await manifestKeeper.acceptServed(owner);
+      // What this browser saw signed is of the server before the restore.
+      if (account) await floorStore.save(account, owner, {});
+    }
+    syncCoordinator.reset();
+    vaultStore.reset();
+    spaceKeys.forget();
+    manifestKeeper.reset();
+    await syncCoordinator.runSync();
+    const result = await resendNewer(deps, vaultStore, held);
+    publish();
+    await manifestKeeper.settled();
+    for (const owner of owners) await manifestKeeper.republish(owner);
+    void manifestKeeper.verify(true);
+    return result;
+  });
 }
 
 /** Forgets the opened items (on lock and sign-out). */
@@ -310,7 +318,7 @@ async function afterFailure(): Promise<void> {
  * Reads the vault again, after a write whose answer was lost. Twice: the first may join a sync
  * that began before the write. False when the server can't be read.
  */
-async function readBack(): Promise<boolean> {
+export async function readBack(): Promise<boolean> {
   try {
     await syncCoordinator.runSync();
     await syncCoordinator.runSync();

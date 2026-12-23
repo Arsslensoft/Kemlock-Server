@@ -20,7 +20,7 @@ function text(value: unknown): string {
 }
 
 /** `value` with every string that is an old id replaced by its new one. */
-function renamed(value: unknown, ids: ReadonlyMap<string, string>): unknown {
+export function renamed(value: unknown, ids: ReadonlyMap<string, string>): unknown {
   if (typeof value === 'string') return ids.get(value.toLowerCase()) ?? value;
   if (Array.isArray(value)) return value.map((entry) => renamed(entry, ids));
   if (!isObject(value)) return value;
@@ -29,7 +29,7 @@ function renamed(value: unknown, ids: ReadonlyMap<string, string>): unknown {
 
 export function restoreItems(entries: KemlockEntry[], newId: () => string): { items: NewItem[]; left: LeftOut[] } {
   const left: LeftOut[] = [];
-  const kept: Array<{ id: string; kind: string; data: Record<string, unknown> }> = [];
+  const kept: Array<{ id: string; kind: string; data: Record<string, unknown>; origin: string }> = [];
   const ids = new Map<string, string>();
   for (const entry of entries) {
     if (isHiddenKind(entry.kind) || INTERNAL_KINDS.includes(entry.kind)) continue;
@@ -41,10 +41,10 @@ export function restoreItems(entries: KemlockEntry[], newId: () => string): { it
     // Its item's id, and an older one an entry may name itself by, which others link to. A short
     // one could be any text of another item, so only a long one is followed.
     for (const old of [entry.id, text(entry.data['id'])]) if (old.length >= 16) ids.set(old.toLowerCase(), id);
-    kept.push({ id, kind: entry.kind, data: entry.data });
+    kept.push({ id, kind: entry.kind, data: entry.data, origin: entry.id });
   }
 
-  const items = kept.map(({ id, kind, data: source }): NewItem => {
+  const items = kept.map(({ id, kind, data: source, origin }): NewItem => {
     const data = renamed(source, ids) as ItemData;
     data['id'] = id;
     delete data['spaceId'];
@@ -57,7 +57,7 @@ export function restoreItems(entries: KemlockEntry[], newId: () => string): { it
       }
       delete data['attachments'];
     }
-    if (kind !== 'file') return { id, kind, data };
+    if (kind !== 'file') return { id, kind, data, origin };
     // A File item without its file is a note that says which file it was.
     const file = isObject(data['file']) ? text(data['file']['name']) : '';
     left.push({ name: file || name, reason: 'file' });
@@ -65,6 +65,7 @@ export function restoreItems(entries: KemlockEntry[], newId: () => string): { it
     return {
       id,
       kind: 'note',
+      origin,
       data: {
         ...rest,
         title: name,

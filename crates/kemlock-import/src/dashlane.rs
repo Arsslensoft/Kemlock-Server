@@ -626,14 +626,15 @@ mod tests {
 
     #[test]
     fn a_second_email_number_or_address_is_kept() {
-        let text = "type,first_name,email,phone_number,address,city\n\
-                    name,Ada,,,,\n\
-                    email,,a@example.com,,,\n\
-                    email,,b@example.com,,,\n\
-                    number,,,1,,\n\
-                    number,,,2,,\n\
-                    address,,,,1 Way,London\n\
-                    address,,,,2 Way,Leeds\n";
+        // A personal-information file is known by its first two columns, `type,title`.
+        let text = "type,title,first_name,email,phone_number,address,city\n\
+                    name,,Ada,,,,\n\
+                    email,,,a@example.com,,,\n\
+                    email,,,b@example.com,,,\n\
+                    number,,,,1,,\n\
+                    number,,,,2,,\n\
+                    address,,,,,1 Way,London\n\
+                    address,,,,,2 Way,Leeds\n";
         let batch = read(text.as_bytes()).expect("batch");
         let id = &batch.identities[0];
         assert_eq!(id.email.as_deref(), Some("a@example.com"));
