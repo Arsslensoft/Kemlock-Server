@@ -81,6 +81,37 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
+/** What tells the host of an address apart, as core's `_hostKey` does. */
+function hostKey(address: string): string {
+  return normaliseWebsite(address) ?? hostOfWebsite(address).toLowerCase().replace(/^www\./, '');
+}
+
+/**
+ * `rules` brought in step with `websites`, the hosts the apps go by, as core's `reconcileRules`
+ * does: a build of the apps may have edited that list alone. An address whose host is no longer in
+ * it was removed there; a listed host no address has was added. Regular expressions, Never rules,
+ * later rules and addresses with no host stay, as the list never held them. Without the list the
+ * rules stand as they are.
+ */
+function reconciled(rules: WebsiteRule[], websites: unknown): WebsiteRule[] {
+  const wanted = new Map<string, string>();
+  for (const site of strings(websites)) {
+    const key = hostKey(site);
+    if (!wanted.has(key)) wanted.set(key, normaliseWebsite(site) ?? site);
+  }
+  if (wanted.size === 0) return rules;
+  const held = new Set<string>();
+  const kept = rules.filter((rule) => {
+    if (rule.match === 'regex' || rule.match === 'never' || isLaterRule(rule)) return true;
+    const key = hostKey(rule.uri);
+    if (normaliseWebsite(rule.uri) !== null && !wanted.has(key)) return false;
+    held.add(key);
+    return true;
+  });
+  const added = [...wanted].filter(([key]) => !held.has(key));
+  return [...kept, ...added.map(([, uri]) => ({ uri, match: 'default' as const }))];
+}
+
 /** The websites of a login, from whichever form its JSON holds. */
 export function readWebsites(data: ItemData | null | undefined): WebsiteRule[] {
   if (!data) return [];
@@ -99,11 +130,14 @@ export function readWebsites(data: ItemData | null | undefined): WebsiteRule[] {
         out.push({ uri, match: ruleOfNumber(record['match']), ...(more ? { kept: record } : {}) });
       }
     }
-    return out;
+    return reconciled(out, data['websites']);
   }
   const urls = strings(data['urls']);
-  const list = urls.length > 0 ? urls : strings(data['websites']);
-  return list.map((uri) => ({ uri, match: 'default' as const }));
+  if (urls.length === 0) return strings(data['websites']).map((uri) => ({ uri, match: 'default' as const }));
+  return reconciled(
+    urls.map((uri) => ({ uri, match: 'default' as const })),
+    data['websites'],
+  );
 }
 
 /**
