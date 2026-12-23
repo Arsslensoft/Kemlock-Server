@@ -201,17 +201,23 @@ where
     .spend(api, &caller.0, &user)
     .await?;
 
-    let outcome = EraseAccount {
+    let erasing = EraseAccount {
         users: api.store.clone(),
         eraser: env.privacy.clone(),
         files: env.files.clone(),
         settings: env.privacy.clone(),
         log: env.privacy.clone(),
         env: api.crypto.clone(),
-        notices: api.hub.notices(),
-    }
-    .execute(user.id, Requester::Account)
-    .await?;
+        notices: api.background_notices(),
+    };
+    let account = user.id;
+    // To its end even if the page is closed: the rows go in one transaction, and the event, the
+    // mail and the files follow it.
+    let outcome = api
+        .background
+        .finish(async move { erasing.execute(account, Requester::Account).await })
+        .await
+        .ok_or_else(|| AppError::Store("the erasure stopped".to_owned()))??;
     Ok(match outcome {
         Erasure::Erased(_) => StatusCode::NO_CONTENT.into_response(),
         Erasure::Scheduled { due } => (

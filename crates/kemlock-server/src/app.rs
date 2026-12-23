@@ -493,7 +493,7 @@ where
         settings: store.clone(),
         log: store.clone(),
         env: api.crypto.clone(),
-        notices: api.hub.notices(),
+        notices: api.background_notices(),
     };
     let account_routes = kemlock_api_kem::account_router(api.clone(), store.clone(), erasure_files);
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
