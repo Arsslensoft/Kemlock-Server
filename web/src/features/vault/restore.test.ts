@@ -173,6 +173,18 @@ describe('sending again what a restored server lacks', () => {
     ]);
   });
 
+  it('leaves to the person a new item the server refuses for what it does not show', async () => {
+    const stale = new ApiError(409, {
+      type: 'urn:kemlock:problem:stale-revision',
+      title: 'stale',
+      status: 409,
+      currentRevision: 2,
+    } as never);
+    const { env, store } = setup([], { unseen: stale });
+    const result = await sendUnsent(env.deps, store, [unsent('unseen', 5)]);
+    expect(result).toEqual({ sent: 0, left: [{ ...unsent('unseen', 5), differs: true }], deletedAgain: [] });
+  });
+
   it('does not call a write refused while nothing is written to its space', async () => {
     const { env, store } = setup([], { held: new SpaceWritesHeldError() });
     const result = await sendUnsent(env.deps, store, [unsent('held', 2), unsent('next', 2)]);

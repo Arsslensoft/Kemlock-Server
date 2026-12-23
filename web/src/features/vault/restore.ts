@@ -2,7 +2,7 @@
 // cursor"). One rule: it is put by, sealed in the browser (restoreOutbox.ts), before the page lets
 // go of anything, for every owner; an owner's entries are sent only once the person has said its
 // server was restored, and each goes only when the server has it. No React in here.
-import { ApiError, NetworkError, SessionRenewedError } from '@/api/errors';
+import { ApiError, NetworkError, SessionRenewedError, isApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { DELETED_RETENTION_MS, type DeletedRecord } from '@/manifest/compare';
 import { encodeB64 } from '@/lib/b64url';
@@ -441,6 +441,12 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
         sizes: { ciphertext: sealed.ciphertext.length, itemKey: sealed.itemKey.length },
       });
     } catch (error) {
+      // A new item refused as stale: the server holds something under this id that the page does not
+      // show, a deletion or a revision not taken in. No other try writes there, so the person says.
+      if (!entry.deleted && !served && isApiError(error, 'stale-revision') && typeof error.currentRevision === 'number') {
+        if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
+        continue;
+      }
       const what = refusedBy(error);
       if (what === 'stop') {
         left.push(...entries.slice(index));

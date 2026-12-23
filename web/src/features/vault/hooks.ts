@@ -364,8 +364,9 @@ export function useKept() {
   const held = useSyncExternalStore(restoreOffered.subscribe, restoreOffered.get, restoreOffered.get);
   const offered = held.filter((entry) => !(entry.owner in (query.data?.accepted ?? {})));
   const send = useMutation({
-    mutationFn: async () => {
-      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))]);
+    // `unstored`: the person was told it can't be stored here, and goes on.
+    mutationFn: async (unstored: boolean) => {
+      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))], { unstored });
       restoreOffered.set([]);
       return result;
     },
