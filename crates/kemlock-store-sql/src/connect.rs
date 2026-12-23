@@ -66,6 +66,16 @@ pub(crate) async fn open(url: &str, options: &StoreOptions) -> Result<Pools, Sto
     }
 }
 
+/// One connection to the database at `url` as it is: nothing is migrated or configured. For the
+/// few things done beside a store, such as before a migration and after a restore.
+pub(crate) async fn raw(url: &str) -> Result<DatabaseConnection, StoreError> {
+    let mut connect = ConnectOptions::new(url.to_owned());
+    connect.max_connections(1).sqlx_logging(false);
+    Database::connect(connect)
+        .await
+        .map_err(|e| connect_error(url, e))
+}
+
 /// A connect error, with the URL (it may hold a password) taken out of the message.
 pub(crate) fn connect_error(url: &str, err: sea_orm::DbErr) -> StoreError {
     match map_db(err) {

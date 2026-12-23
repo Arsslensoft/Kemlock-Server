@@ -52,6 +52,7 @@ pub(crate) mod unlock;
 
 #[derive(Default)]
 struct StoreInner {
+    restore_mark: Option<ServerId>,
     sso_sessions: Vec<kemlock_app::sso::SsoSession>,
     users: HashMap<UserId, User>,
     devices: HashMap<DeviceId, Device>,
@@ -319,6 +320,11 @@ impl FakeStore {
 
     pub(crate) fn server(&self) -> ServerId {
         self.server
+    }
+
+    /// The store is now one that was restored from a backup, under `mark`.
+    pub(crate) fn mark_restore(&self, mark: ServerId) {
+        self.lock().restore_mark = Some(mark);
     }
 
     /// Says which spaces `user` belongs to, for the Require SSO check.
@@ -774,6 +780,10 @@ impl RecoveryCodeRepo for FakeStore {
 }
 
 impl ItemStore for FakeStore {
+    async fn restore_mark(&self) -> Result<Option<ServerId>, StoreError> {
+        Ok(self.lock().restore_mark)
+    }
+
     async fn get(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
         Ok(self.item(id))
     }

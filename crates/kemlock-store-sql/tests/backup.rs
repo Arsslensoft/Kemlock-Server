@@ -298,3 +298,21 @@ async fn learned_keys_are_no_part_of_a_snapshot_and_an_old_snapshot_of_them_is_p
         source.row_counts().await.expect("counts")
     );
 }
+
+#[tokio::test]
+async fn a_restored_database_is_marked_and_gives_no_sequence_number_twice() {
+    let store = memory().await;
+    let account = user(&unique_email("restored"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let owner = Owner::User(account.id);
+    let before = put(&store, draft(ItemId::random(), owner, None, 1)).await;
+    assert_eq!(store.restore_mark().await, Ok(None));
+
+    store.mark_restored().await.expect("marked");
+    let first = store.restore_mark().await.expect("read").expect("a mark");
+    let after = put(&store, draft(ItemId::random(), owner, None, 1)).await;
+    assert!(after.change.seq > before.change.seq + 1_000_000);
+
+    store.mark_restored().await.expect("marked again");
+    assert_ne!(store.restore_mark().await, Ok(Some(first)));
+}

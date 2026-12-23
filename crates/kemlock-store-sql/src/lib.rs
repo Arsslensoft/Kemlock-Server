@@ -27,6 +27,7 @@ mod migration;
 mod owner_lock;
 mod repo;
 mod request_ip;
+mod restore_mark;
 mod store;
 mod tables;
 
@@ -38,4 +39,5 @@ pub use migrate::{pending_migrations, pre_migration_path};
 #[doc(hidden)]
 pub use owner_lock::AccountHold;
 pub use request_ip::{request_ip, with_request_ip};
+pub use restore_mark::mark_restored_at;
 pub use store::SqlStore;

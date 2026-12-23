@@ -3,7 +3,7 @@ mod fakes;
 use fakes::*;
 use kemlock_app::ports::ChangePage;
 use kemlock_app::{AppError, SyncOutcome, SyncPage};
-use kemlock_domain::{ItemId, Owner, SyncCursor, UserId, VersionVector};
+use kemlock_domain::{ItemId, Owner, ServerId, SyncCursor, UserId, VersionVector};
 use time::Duration;
 
 async fn page(world: &World, user: UserId, since: &SyncCursor, limit: Option<u32>) -> SyncPage {
@@ -359,4 +359,66 @@ async fn another_accounts_purged_tombstone_does_not_force_a_full_sync() {
             .map(|_| ()),
         Err(AppError::FullSyncRequired)
     );
+}
+
+#[tokio::test]
+async fn a_cursor_from_before_a_restore_is_refused_and_the_next_one_is_good() {
+    let world = World::new().with_signups();
+    let user = make_user(&world, "sam@example.org").await;
+    put_new(&world, user).await;
+    let before = page(&world, user, &SyncCursor::default(), None).await;
+
+    world.store.mark_restore(ServerId::random());
+
+    assert_eq!(
+        world
+            .sync_delta()
+            .execute(user, &before.next, None)
+            .await
+            .map(|_| ()),
+        Err(AppError::FullSyncRequired)
+    );
+    // Reading everything, one item a page, then nothing more.
+    put_new(&world, user).await;
+    let first = page(&world, user, &SyncCursor::default(), Some(1)).await;
+    assert!(first.more);
+    let second = page(&world, user, &first.next, Some(1)).await;
+    assert!(!second.more);
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(
+        world
+            .sync_delta()
+            .execute(user, &second.next, None)
+            .await
+            .expect("the sync works"),
+        SyncOutcome::Unchanged
+    );
+}
+
+#[tokio::test]
+async fn a_full_sync_of_more_than_one_page_finishes_after_a_purge() {
+    let world = World::new().with_signups();
+    let user = make_user(&world, "sam@example.org").await;
+    put_new(&world, user).await;
+    put_new(&world, user).await;
+    let gone = put_new(&world, user).await;
+    world
+        .put_item()
+        .execute(&actor(user), delete(user, gone, 1, 2))
+        .await
+        .expect("delete");
+    world.env.clock.advance(Duration::days(40));
+    kemlock_app::ports::ItemStore::purge_tombstones(
+        &world.store,
+        kemlock_app::ports::Clock::now(&world.env),
+    )
+    .await
+    .expect("purges");
+
+    // The first page ends before the purged change; the second must still be given.
+    let first = page(&world, user, &SyncCursor::default(), Some(1)).await;
+    assert!(first.more);
+    let second = page(&world, user, &first.next, Some(1)).await;
+    assert!(!second.more);
+    assert_eq!(second.items.len(), 1);
 }

@@ -1,0 +1,88 @@
+//! What a restore leaves behind, so that devices read everything again.
+//!
+//! A restore puts back the server's id and its next sequence number with the rows. A device that
+//! synced after the backup was made then holds a cursor ahead of the server: what it has seen was
+//! taken back, and the next writes would reuse sequence numbers it counts as seen. So a restore
+//! does two things. It moves the next sequence number far ahead, so no number is given twice. And
+//! it stores a new random mark, which every sync cursor given from then on carries: a cursor
+//! without it was made before the restore and is refused (`full-sync-required`).
+
+use crate::error::{StoreResult, map_db};
+use crate::store::SqlStore;
+use crate::tables::{server_meta, settings};
+use kemlock_app::ports::StoreError;
+use kemlock_domain::ServerId;
+use sea_orm::ActiveValue::Set;
+use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait,
+};
+use uuid::Uuid;
+
+/// The `settings` key of the mark.
+const MARK_KEY: &str = "sync.restore_mark";
+/// How far a restore moves the next sequence number: more than a server takes between two backups.
+const SEQUENCE_GAP: i64 = 1 << 32;
+
+async fn mark(db: &DatabaseConnection) -> Result<(), StoreError> {
+    // Only here: with `ExprTrait` in scope, `Column::eq` would be ambiguous.
+    let ahead = {
+        use sea_orm::sea_query::ExprTrait;
+        Expr::col(server_meta::Column::NextSeq).add(SEQUENCE_GAP)
+    };
+    let txn = db.begin().await.store()?;
+    server_meta::Entity::update_many()
+        .col_expr(server_meta::Column::NextSeq, ahead)
+        .filter(server_meta::Column::Id.eq(server_meta::ROW_ID))
+        .exec(&txn)
+        .await
+        .store()?;
+    let stored = settings::Entity::insert(settings::ActiveModel {
+        key: Set(MARK_KEY.to_owned()),
+        value: Set(Uuid::new_v4().to_string()),
+    })
+    .on_conflict(
+        OnConflict::column(settings::Column::Key)
+            .update_column(settings::Column::Value)
+            .to_owned(),
+    )
+    .exec(&txn)
+    .await;
+    match stored {
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+        Err(err) => return Err(map_db(err)),
+    }
+    txn.commit().await.store()
+}
+
+/// The mark of the last restore of this database, or `None` when it never was restored.
+pub(crate) async fn read(db: &DatabaseConnection) -> Result<Option<ServerId>, StoreError> {
+    let Some(row) = settings::Entity::find_by_id(MARK_KEY.to_owned())
+        .one(db)
+        .await
+        .store()?
+    else {
+        return Ok(None);
+    };
+    Uuid::parse_str(&row.value)
+        .map(|id| Some(ServerId(id)))
+        .map_err(|_| StoreError::Backend("the restore mark is damaged".to_owned()))
+}
+
+impl SqlStore {
+    /// Call after the rows were restored from a backup: see the module comment.
+    pub async fn mark_restored(&self) -> Result<(), StoreError> {
+        mark(self.writer()).await
+    }
+}
+
+/// [`SqlStore::mark_restored`] on the database at `url` as it is, without migrating it: for a copy
+/// put back for an older release.
+pub async fn mark_restored_at(url: &str) -> Result<(), StoreError> {
+    let db = crate::connect::raw(url).await?;
+    let marked = mark(&db).await;
+    if let Err(e) = db.close().await {
+        tracing::warn!(error = %e, "couldn't close the database");
+    }
+    marked
+}

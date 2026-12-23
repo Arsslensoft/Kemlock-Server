@@ -401,10 +401,16 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
     let restored = store
         .restore_from(&unpacked.join("db"), &snapshot_tables(&manifest))
         .await;
-    let compared = match restored {
+    let mut compared = match restored {
         Ok(()) => compare_counts(&store, &manifest).await,
         Err(e) => Err(format!("restoring the rows: {e}")),
     };
+    // After the counts: it adds a row of its own.
+    if compared.is_ok() {
+        compared = store.mark_restored().await.map_err(|e| {
+            format!("the rows are back, but not marked as restored, so devices would miss changes (run the restore again): {e}")
+        });
+    }
     if let Err(e) = store.close().await {
         tracing::warn!(error = %e, "couldn't close the database cleanly");
     }

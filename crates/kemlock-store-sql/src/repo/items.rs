@@ -37,6 +37,10 @@ const MAX_BATCH: usize = 500;
 const GROUPS_PER_QUERY: usize = 100;
 
 impl ItemStore for SqlStore {
+    async fn restore_mark(&self) -> Result<Option<ServerId>, StoreError> {
+        crate::restore_mark::read(self.reader()).await
+    }
+
     async fn get(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
         items::Entity::find_by_id(id.0)
             .one(self.reader())
