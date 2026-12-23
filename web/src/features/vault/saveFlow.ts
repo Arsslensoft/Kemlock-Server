@@ -181,7 +181,8 @@ export function asNewItem(result: FormResult, lost: VaultItem, made?: VaultItem)
     if (wentWithIt(out['file'])) delete out['file'];
     return out;
   };
-  const { id: _id, trashedAt: _trashedAt, ...body } = lost.data ?? {};
+  const held: ItemData = lost.data ?? {};
+  const { id: _id, trashedAt: _trashedAt, ...body } = held;
   return {
     ...result,
     fields: withoutThem(made ? result.fields : { ...body, ...result.fields }),
