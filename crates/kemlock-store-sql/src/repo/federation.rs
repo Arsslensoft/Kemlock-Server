@@ -815,6 +815,50 @@ impl ReplicaStore for SqlStore {
             .ok_or_else(|| corrupt("an export without lineage"))
     }
 
+    async fn count_uncovered(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+    ) -> Result<(u64, Option<u64>), StoreError> {
+        // Times only, on the reader: no ciphertext is loaded and writers aren't held up. A console
+        // page asks for every peer and vault.
+        let mut heads = items::Entity::find().filter(items_of(owner));
+        let mut siblings = item_siblings::Entity::find().filter(siblings_of(owner));
+        if !since.is_empty() {
+            heads = heads.filter(uncovered_items(since));
+            siblings = siblings.filter(uncovered_siblings(since));
+        }
+        let most = u64::from(limit) + 1;
+        let heads: Vec<time::OffsetDateTime> = heads
+            .select_only()
+            .column(items::Column::UpdatedAt)
+            .order_by_asc(items::Column::UpdatedAt)
+            .limit(most)
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let siblings: Vec<i64> = siblings
+            .select_only()
+            .column(item_siblings::Column::UpdatedAtMs)
+            .order_by_asc(item_siblings::Column::UpdatedAtMs)
+            .limit(most)
+            .into_tuple()
+            .all(self.reader())
+            .await
+            .store()?;
+        let count = (heads.len() as u64 + siblings.len() as u64).min(most);
+        let oldest = heads
+            .first()
+            .map(|at| at.unix_timestamp())
+            .into_iter()
+            .chain(siblings.first().map(|ms| ms / 1000))
+            .filter_map(|at| u64::try_from(at).ok())
+            .min();
+        Ok((count, oldest))
+    }
+
     async fn export_since_within(
         &self,
         owner: Owner,

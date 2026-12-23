@@ -1080,3 +1080,28 @@ async fn the_rotations_before_the_newest_are_kept_to_pass_on() {
         ]
     );
 }
+
+#[tokio::test]
+async fn waiting_versions_are_counted_by_what_the_vector_leaves_out() {
+    let store = memory().await;
+    let owner = user_owner();
+    for _ in 0..3 {
+        put(&store, draft(ItemId::random(), owner, None, 1)).await;
+    }
+    let none = VersionVector::new();
+    let (count, oldest) = ReplicaStore::count_uncovered(&store, owner, &none, 100)
+        .await
+        .expect("counted");
+    assert_eq!(count, 3);
+    assert!(oldest.is_some());
+    // Counted to one past the limit, which says there are more.
+    let (count, _) = ReplicaStore::count_uncovered(&store, owner, &none, 1)
+        .await
+        .expect("counted");
+    assert_eq!(count, 2);
+    let latest = ReplicaStore::latest(&store, owner).await.expect("latest");
+    assert_eq!(
+        ReplicaStore::count_uncovered(&store, owner, &latest, 100).await,
+        Ok((0, None))
+    );
+}

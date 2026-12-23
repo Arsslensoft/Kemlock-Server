@@ -287,6 +287,27 @@ pub trait ReplicaStore: Send + Sync {
         limit: u32,
     ) -> impl Future<Output = std::result::Result<ExportPage, StoreError>> + Send;
 
+    /// How many versions of `owner`'s items `since` doesn't cover, counted to one past `limit`,
+    /// and the oldest time one of them was written, Unix seconds. A store that can counts them
+    /// without reading what they hold, and without holding up writes.
+    fn count_uncovered(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+    ) -> impl Future<Output = std::result::Result<(u64, Option<u64>), StoreError>> + Send {
+        let page = self.export_since(owner, since, limit.saturating_add(1));
+        async move {
+            let page = page.await?;
+            let oldest = page
+                .entries
+                .iter()
+                .filter_map(|e| u64::try_from(e.item.updated_at.unix_timestamp()).ok())
+                .min();
+            Ok((page.entries.len() as u64, oldest))
+        }
+    }
+
     /// [`export_since`](Self::export_since), stopping once the ciphertext read passes
     /// `max_bytes`, so a page of large items isn't loaded whole to send a part of it.
     fn export_since_within(
