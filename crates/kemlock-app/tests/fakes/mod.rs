@@ -651,6 +651,9 @@ impl TokenRepo for FakeStore {
         if g.revoked.contains(&token.family) {
             return Err(StoreError::NotFound);
         }
+        if g.tokens.contains_key(&token.hash) {
+            return Err(StoreError::Duplicate);
+        }
         g.tokens.insert(token.hash, token.clone());
         Ok(())
     }
@@ -659,6 +662,7 @@ impl TokenRepo for FakeStore {
         &self,
         hash: [u8; 32],
         now: OffsetDateTime,
+        salt: [u8; 32],
     ) -> Result<Option<RefreshToken>, StoreError> {
         let mut g = self.lock();
         let revoked = g.revoked.clone();
@@ -666,15 +670,49 @@ impl TokenRepo for FakeStore {
             let before = t.clone();
             if t.used_at.is_none() {
                 t.used_at = Some(now);
+                t.successor_salt = Some(salt);
             }
             if revoked.contains(&before.family) {
                 return RefreshToken {
                     used_at: before.used_at.or(Some(now)),
+                    successor_salt: None,
                     ..before
                 };
             }
             before
         }))
+    }
+
+    async fn find(&self, hash: [u8; 32]) -> Result<Option<RefreshToken>, StoreError> {
+        Ok(self.lock().tokens.get(&hash).cloned())
+    }
+
+    async fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        let used = g
+            .tokens
+            .get(&retired.hash)
+            .is_some_and(|t| t.used_at.is_some());
+        let held = g.tokens.get(&hash).and_then(|t| t.successor_salt);
+        if used || held != Some(was) {
+            return Ok(false);
+        }
+        g.tokens
+            .entry(retired.hash)
+            .and_modify(|t| t.used_at = Some(now))
+            .or_insert_with(|| retired.clone());
+        if let Some(token) = g.tokens.get_mut(&hash) {
+            token.successor_salt = Some(salt);
+            token.used_at = Some(now);
+        }
+        Ok(true)
     }
 
     async fn revoke_family(&self, family: Uuid) -> Result<(), StoreError> {
@@ -702,6 +740,8 @@ impl TokenRepo for FakeStore {
 
 impl TwoFactorRepo for FakeStore {
     async fn list(&self, user: UserId) -> Result<Vec<TwoFactor>, StoreError> {
+        // A real read waits for the database: two requests overlap here.
+        tokio::task::yield_now().await;
         Ok(self.two_factor_of(user))
     }
 
@@ -804,6 +844,24 @@ impl RecoveryCodeRepo for FakeStore {
             return Err(StoreError::Backend("the database is away".to_owned()));
         }
         if g.recovery.contains_key(&user) {
+            return Ok(false);
+        }
+        g.recovery.insert(user, sealed.to_vec());
+        Ok(true)
+    }
+
+    async fn replace_recovery_code(
+        &self,
+        user: UserId,
+        was: Option<&[u8]>,
+        sealed: &[u8],
+        _at: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        if g.recovery_code_fails {
+            return Err(StoreError::Backend("the database is away".to_owned()));
+        }
+        if g.recovery.get(&user).map(Vec::as_slice) != was {
             return Ok(false);
         }
         g.recovery.insert(user, sealed.to_vec());

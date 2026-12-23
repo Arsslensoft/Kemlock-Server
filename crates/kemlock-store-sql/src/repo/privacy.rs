@@ -1144,40 +1144,44 @@ impl SqlStore {
     }
 }
 
+/// Whether no admin but `user` could sign in: none, or each disabled or due to be erased.
+async fn no_other_admin<C: ConnectionTrait>(db: &C, user: Uuid) -> Result<bool, StoreError> {
+    let others: Vec<Uuid> = users::Entity::find()
+        .filter(users::Column::Role.eq(users::ROLE_ADMIN))
+        .filter(users::Column::Id.ne(user))
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    let mut gone: HashSet<Uuid> = user_state::Entity::find()
+        .filter(user_state::Column::UserId.is_in(others.clone()))
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(|row| row.user_id)
+        .collect();
+    gone.extend(
+        pending_erasures::Entity::find()
+            .filter(pending_erasures::Column::UserId.is_in(others.clone()))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.user_id),
+    );
+    Ok(others.iter().all(|id| gone.contains(id)))
+}
+
 impl AccountEraser for SqlStore {
     async fn blocking_spaces(&self, user: UserId) -> Result<Vec<SpaceId>, StoreError> {
         blocking(self.reader(), user.0).await
     }
 
     async fn is_last_admin(&self, user: UserId) -> Result<bool, StoreError> {
-        let db = self.reader();
-        let others: Vec<Uuid> = users::Entity::find()
-            .filter(users::Column::Role.eq(users::ROLE_ADMIN))
-            .filter(users::Column::Id.ne(user.0))
-            .all(db)
-            .await
-            .store()?
-            .into_iter()
-            .map(|row| row.id)
-            .collect();
-        let mut gone: HashSet<Uuid> = user_state::Entity::find()
-            .filter(user_state::Column::UserId.is_in(others.clone()))
-            .all(db)
-            .await
-            .store()?
-            .into_iter()
-            .map(|row| row.user_id)
-            .collect();
-        gone.extend(
-            pending_erasures::Entity::find()
-                .filter(pending_erasures::Column::UserId.is_in(others.clone()))
-                .all(db)
-                .await
-                .store()?
-                .into_iter()
-                .map(|row| row.user_id),
-        );
-        Ok(others.iter().all(|id| gone.contains(id)))
+        no_other_admin(self.reader(), user.0).await
     }
 
     async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
@@ -1262,12 +1266,27 @@ impl AccountEraser for SqlStore {
                 pending_erasures::Column::DueAt,
             ])
             .to_owned();
-        match pending_erasures::Entity::insert(row)
-            .on_conflict(conflict)
-            .exec(self.writer())
+        let txn = self.writer().begin().await.store()?;
+        // The last admin is looked for where the schedule is written, one writer at a time, so
+        // two admins who delete their accounts at once can't both see the other still standing.
+        lock_meta(&txn).await?;
+        let admin = users::Entity::find_by_id(user.0)
+            .one(&txn)
             .await
-        {
-            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+            .store()?
+            .is_some_and(|row| row.role == users::ROLE_ADMIN);
+        if admin && no_other_admin(&txn, user.0).await? {
+            txn.rollback().await.store()?;
+            return Err(StoreError::Backend(
+                kemlock_app::privacy::LAST_ADMIN.to_owned(),
+            ));
+        }
+        let inserted = pending_erasures::Entity::insert(row)
+            .on_conflict(conflict)
+            .exec(&txn)
+            .await;
+        match inserted {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => txn.commit().await.store(),
             Err(err) => Err(map_db(err)),
         }
     }

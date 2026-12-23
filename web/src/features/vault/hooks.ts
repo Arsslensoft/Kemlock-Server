@@ -12,7 +12,7 @@ import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
 import { manifestKeeper, writeChecker } from '@/manifest/instance';
 import { onForget } from '@/app/forget';
-import { repairImportedItems } from '@/import/repairImported';
+import { repairImportedItems, vaultAsSigned, withoutRepairs } from '@/import/repairImported';
 import { createOwnerSigningApi } from '@/api/ownerSigning';
 import { signedApi } from '@/api/signedWrites';
 import { trackedApi } from '@/manifest/tracked';
@@ -128,6 +128,10 @@ function publish(): void {
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
 }
 
+// What a restore still has to send, sealed in this browser so it outlives the tab.
+const outbox = createOutboxStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto);
+export const keptKey = ['vault-restore'] as const;
+
 // Coordinates full vault syncs with `vaultHooks.chainedSpaces` without deadlocking `deferredSpace`
 // against `remember()` or failing open across `410 full-sync-required` resets.
 const syncCoordinator = createVaultSyncCoordinator({
@@ -155,9 +159,20 @@ const syncCoordinator = createVaultSyncCoordinator({
     // Items an earlier import wrote under names nothing reads are written again, once.
     const account = session.getState().userId;
     if (account) {
-      void repairImportedItems(deps, vaultStore, `user:${account}`).then((changed) => {
-        if (changed) publish();
-      });
+      const owner = `user:${account}`;
+      // While a restore still has items to send, a rewrite would set the server's copy against them.
+      outbox
+        .load(account)
+        .then((kept) =>
+          kept ? false : repairImportedItems(deps, vaultStore, owner, () => vaultAsSigned(manifestKeeper, owner)),
+        )
+        .then(
+          (changed) => {
+            if (changed) publish();
+          },
+          // Tried again after the next sync.
+          () => undefined,
+        );
     }
   },
 });
@@ -183,10 +198,6 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
     return saved;
   },
 });
-
-// What a restore still has to send, sealed in this browser so it outlives the tab.
-const outbox = createOutboxStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto);
-export const keptKey = ['vault-restore'] as const;
 
 function restoreEnv(): RestoreEnv {
   const account = session.getState().userId;
@@ -232,7 +243,8 @@ async function thenRepublish(owners: string[], send: () => Promise<RestoreResult
  * signed lists are made anew (restore.ts).
  */
 export function acceptRestored(owners: string[]): Promise<RestoreResult> {
-  return thenRepublish(owners, () => restore(restoreEnv(), owners));
+  // Nothing rewrites the served copies before what this page holds that is newer has gone back.
+  return withoutRepairs(() => thenRepublish(owners, () => restore(restoreEnv(), owners)));
 }
 
 /** What a restore has still to send, and what the person can do about it. */
@@ -248,7 +260,7 @@ export function useKept() {
     retry: false,
   });
   const retry = useMutation({
-    mutationFn: () => thenRepublish(query.data?.owners ?? [], () => sendKept(restoreEnv())),
+    mutationFn: () => withoutRepairs(() => thenRepublish(query.data?.owners ?? [], () => sendKept(restoreEnv()))),
   });
   const copy = useMutation({
     mutationFn: () => saveAsCopies(restoreEnv()),
@@ -362,7 +374,7 @@ async function afterFailure(): Promise<void> {
  * Reads the vault again, after a write whose answer was lost. Twice: the first may join a sync
  * that began before the write. False when the server can't be read.
  */
-async function readBack(): Promise<boolean> {
+export async function readBack(): Promise<boolean> {
   try {
     await syncCoordinator.runSync();
     await syncCoordinator.runSync();

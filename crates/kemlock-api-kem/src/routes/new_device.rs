@@ -45,7 +45,7 @@ where
         ip: truncate_ip(ip),
         at: device.last_seen_at,
     };
-    tokio::spawn(async move {
+    api.background.spawn(async move {
         notices.send(Notice::NewDevice(notice)).await;
     });
 }

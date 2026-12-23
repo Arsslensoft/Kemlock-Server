@@ -857,6 +857,11 @@ export interface SaveInput {
    * item's, and `addedAt` and `updatedAt` as epoch milliseconds, as the app reads them.
    */
   entry?: boolean;
+  /**
+   * The `updatedAt` to write, in epoch ms, instead of now. For a write nobody asked for, which must
+   * not pass for a later change than those other devices made (`saveBatch` only).
+   */
+  at?: number | undefined;
 }
 
 /** Seals and stores one item. A new item is revision 1; an edit is the previous revision plus one. */

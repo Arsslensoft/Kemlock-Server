@@ -317,25 +317,61 @@ async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
         created_at: MADE_AT,
         expires_at,
         used_at: None,
+        successor_salt: None,
     };
     let cutoff = datetime!(2026-01-01 00:00 UTC);
     let old = token(1, cutoff - Duration::days(1));
     let live = token(2, cutoff + Duration::days(1));
-    for row in [&old, &live] {
+    // Used, and its successor never was: it stays for as long as it could be answered again.
+    let waiting = RefreshToken {
+        used_at: Some(cutoff - Duration::days(20)),
+        successor_salt: Some([9; 32]),
+        ..token(3, cutoff + Duration::days(1))
+    };
+    for row in [&old, &live, &waiting] {
         TokenRepo::insert(&store, row).await.expect("insert");
     }
-    TokenRepo::revoke_family(&store, Uuid::new_v4())
+    let revoked = Uuid::new_v4();
+    TokenRepo::revoke_family(&store, revoked)
         .await
         .expect("revoked now");
+    let of_revoked = RefreshToken {
+        family: revoked,
+        ..token(4, cutoff + Duration::days(1))
+    };
 
     assert_eq!(
         RetentionStore::purge_refresh_tokens(&store, cutoff, cutoff).await,
         Ok(1)
     );
+    // A revocation newer than the cutoff stays: its family takes no token.
+    assert_eq!(
+        TokenRepo::insert(&store, &of_revoked).await,
+        Err(StoreError::NotFound)
+    );
     let left = TokenRepo::device_tokens(&store, phone.id)
         .await
         .expect("tokens");
-    assert_eq!(left.iter().map(|t| t.hash).collect::<Vec<_>>(), [live.hash]);
+    let mut hashes = left.iter().map(|t| t.hash).collect::<Vec<_>>();
+    hashes.sort_unstable();
+    assert_eq!(hashes, [live.hash, waiting.hash]);
+    assert_eq!(
+        TokenRepo::find(&store, waiting.hash)
+            .await
+            .expect("find")
+            .and_then(|t| t.successor_salt),
+        Some([9; 32])
+    );
+
+    // An older one is deleted.
+    RetentionStore::purge_refresh_tokens(
+        &store,
+        cutoff,
+        OffsetDateTime::now_utc() + Duration::days(1),
+    )
+    .await
+    .expect("purged");
+    assert_eq!(TokenRepo::insert(&store, &of_revoked).await, Ok(()));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -580,6 +616,7 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
             created_at: MADE_AT,
             expires_at: MADE_AT + Duration::days(30),
             used_at: None,
+            successor_salt: None,
         },
     )
     .await
@@ -1356,5 +1393,31 @@ async fn the_last_admin_is_never_erased_and_one_of_two_admins_can_be() {
         SendRepo::send_by_id(&store, send.id).await,
         Ok(Some(send)),
         "a refused erasure keeps the Sends"
+    );
+}
+
+#[tokio::test]
+async fn two_admins_who_delete_themselves_at_once_are_not_both_scheduled() {
+    let store = memory().await;
+    let mut first = user(&unique_email("admin-one"));
+    first.role = kemlock_domain::Role::Admin;
+    let mut second = user(&unique_email("admin-two"));
+    second.role = kemlock_domain::Role::Admin;
+    for account in [&first, &second] {
+        UserRepo::insert(&store, account).await.expect("insert");
+    }
+    let due = MADE_AT + Duration::days(7);
+
+    // Both passed `is_last_admin` before either was written.
+    let (one, two) = tokio::join!(
+        AccountEraser::schedule_erasure(&store, first.id, MADE_AT, due),
+        AccountEraser::schedule_erasure(&store, second.id, MADE_AT, due),
+    );
+    let refused = Err(StoreError::Backend(
+        kemlock_app::privacy::LAST_ADMIN.to_owned(),
+    ));
+    assert!(
+        (one == Ok(()) && two == refused) || (two == Ok(()) && one == refused),
+        "{one:?} {two:?}"
     );
 }

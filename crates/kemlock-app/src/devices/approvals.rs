@@ -93,6 +93,16 @@ pub struct Requested {
     pub held_back: bool,
 }
 
+/// A request that has been checked and has its answer, not yet looked up or stored.
+#[derive(Clone, Debug)]
+pub struct PreparedRequest {
+    /// What the new device is told, whatever the email turns out to be.
+    pub answer: Requested,
+    email: Email,
+    input: ApprovalRequestInput,
+    asked_at: OffsetDateTime,
+}
+
 /// A new device asks for approval.
 #[derive(Debug)]
 pub struct RequestApproval<U, A, N, E> {
@@ -112,7 +122,18 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
     /// all-addresses limit, and the first one that is held back mails the owner once to say
     /// approvals are being throttled. (A route may answer a source that asks too often with a
     /// 429, but it must do so for any email alike.)
+    ///
+    /// [`prepare`](Self::prepare) followed by [`complete`](Self::complete). A route answers
+    /// between the two, so that the time an answer takes says nothing about the account either.
     pub async fn execute(&self, input: ApprovalRequestInput) -> Result<Requested, AppError> {
+        let prepared = self.prepare(input)?;
+        let mut answer = prepared.answer.clone();
+        answer.held_back = self.complete(prepared).await?;
+        Ok(answer)
+    }
+
+    /// Checks the request and settles the answer. Nothing is read or written.
+    pub fn prepare(&self, input: ApprovalRequestInput) -> Result<PreparedRequest, AppError> {
         if input.public_key.len() != KX1_PUBLIC_KEY_LEN {
             return Err(AppError::Invalid(
                 "the public key must be a 1600-byte kx1 key",
@@ -124,16 +145,31 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         let email =
             Email::parse(&input.email).map_err(|_| AppError::Invalid("not an email address"))?;
         let now = self.env.now();
-        let phrase = phrase_for(&self.env, &input.public_key);
-        let expires_at = now + REQUEST_TTL;
+        let answer = Requested {
+            id: request_id(&self.env, now),
+            phrase: phrase_for(&self.env, &input.public_key),
+            expires_at: now + REQUEST_TTL,
+            held_back: false,
+        };
+        Ok(PreparedRequest {
+            answer,
+            email,
+            input,
+            asked_at: now,
+        })
+    }
 
+    /// Stores the request, if the email has an account and the limits allow, and mails its owner.
+    /// Says whether it was held back among the account's many requests.
+    pub async fn complete(&self, prepared: PreparedRequest) -> Result<bool, AppError> {
+        let PreparedRequest {
+            answer,
+            email,
+            input,
+            asked_at: now,
+        } = prepared;
         let Some(user) = self.users.by_email(&email).await? else {
-            return Ok(Requested {
-                id: request_id(&self.env, now),
-                phrase,
-                expires_at,
-                held_back: false,
-            });
+            return Ok(false);
         };
 
         let recent = self
@@ -143,15 +179,10 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         let source = truncate_ip(input.ip);
         // One address takes only a few an hour for one account, so a few addresses can't use up
         // the account's whole hour. A refusal would tell anyone who asks which emails have
-        // accounts: answer as for an email with no account.
+        // accounts: the request is dropped, as for an email with no account.
         let from_source = recent.iter().filter(|r| r.ip == source).count();
         if from_source >= SOURCE_HOURLY_REQUEST_LIMIT {
-            return Ok(Requested {
-                id: request_id(&self.env, now),
-                phrase,
-                expires_at,
-                held_back: false,
-            });
+            return Ok(false);
         }
         // All addresses together take only so many "normal" ones too. An address one of whose
         // requests was answered in the last hour is the owner's own: its request is not held back.
@@ -162,7 +193,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
 
         let device_name = Device::clean_name(&input.device.name);
         let request = AuthRequest {
-            id: request_id(&self.env, now),
+            id: answer.id,
             user: user.id,
             device: input.device.resolve(&self.env),
             device_name: device_name.clone(),
@@ -180,7 +211,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             approver_device: None,
             approver_stamp: None,
             created_at: now,
-            expires_at,
+            expires_at: answer.expires_at,
         };
         // The count and the insert are one step, so racing requests can't pass the limit
         // together. The owner's own address is not held to the hard limit.
@@ -197,12 +228,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             // Past the hard limit nothing was stored, so there is nothing to list: answered like
             // a dropped request, not as held back, so the client doesn't say it is shown on the
             // account's open devices. Nobody is mailed either.
-            return Ok(Requested {
-                id: request_id(&self.env, now),
-                phrase,
-                expires_at,
-                held_back: false,
-            });
+            return Ok(false);
         }
         if held_back {
             // The first one held back in an hour tells the owner approvals are being
@@ -221,12 +247,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
                     })
                     .await;
             }
-            return Ok(Requested {
-                id: request.id,
-                phrase,
-                expires_at,
-                held_back: true,
-            });
+            return Ok(true);
         }
         // Only the first few requests of an hour are mailed: the rest are still shown on the
         // account's open devices, but cost its owner no more mail.
@@ -241,12 +262,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
                 })
                 .await;
         }
-        Ok(Requested {
-            id: request.id,
-            phrase,
-            expires_at,
-            held_back: false,
-        })
+        Ok(false)
     }
 }
 

@@ -3,6 +3,10 @@
 //! An unknown email gets settings and a salt derived from an HMAC of the email under a server
 //! secret, so the answer is the same every time and looks like a real account's (docs/crypto.md,
 //! "Master key"). An unknown account can't be told from a known one by asking.
+//!
+//! That goes for the OPRF epoch too. A client needs it only for `opaque2`; with `opaque1` the
+//! server takes the account's own epoch inside the exchange, so both kinds of email are told the
+//! active one.
 
 use crate::error::AppError;
 use crate::platform::Hasher;
@@ -59,11 +63,20 @@ impl<U: UserRepo, H: Hasher> Prelogin<U, H> {
             && let Some(user) = self.users.by_email(&parsed).await?
         {
             let resilience = self.users.resilience(user.id).await?;
+            let auth_protocol_version = resilience.auth_protocol_version.max(1);
+            // An account left on an older epoch after a rotation must not answer unlike an
+            // unknown email. An `opaque2` client signs its first message for the epoch, so it
+            // is told the account's own.
+            let opaque_epoch = if auth_protocol_version == 1 {
+                active_epoch.max(1)
+            } else {
+                resilience.opaque_epoch
+            };
             return Ok(PreloginInfo {
                 kdf: user.kdf,
                 secret_key_version: resilience.secret_key_version,
-                opaque_epoch: resilience.opaque_epoch,
-                auth_protocol_version: resilience.auth_protocol_version.max(1),
+                opaque_epoch,
+                auth_protocol_version,
             });
         }
         Ok(PreloginInfo {

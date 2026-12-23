@@ -133,7 +133,6 @@ async fn bad_smtp_settings_stop_the_start_and_name_the_setting() {
 
 #[tokio::test]
 async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
-    use kemlock_app::admin::SettingsRepo;
     use kemlock_app::push::{PushInstallation, PushRepo};
     let dir = TempDir::new("relay-kept");
     let store = memory_store().await;

@@ -1290,16 +1290,18 @@ fn item_out(
             if let Some(value) = text(data, "pin") {
                 fields.push(field("PIN".to_string(), value, 1));
             }
-            let from = [
+            // A date with one half only is written as that half.
+            let from = match (
                 scalar(data, "validFromMonth"),
                 scalar(data, "validFromYear"),
-            ];
-            if let [Some(month), Some(year)] = from {
-                fields.push(field(
-                    "Valid from".to_string(),
-                    format!("{month}/{year}"),
-                    0,
-                ));
+            ) {
+                (Some(month), Some(year)) => Some(("Valid from", format!("{month}/{year}"))),
+                (Some(month), None) => Some(("Valid from month", month)),
+                (None, Some(year)) => Some(("Valid from year", year)),
+                (None, None) => None,
+            };
+            if let Some((name, value)) = from {
+                fields.push(field(name.to_string(), value, 0));
             }
             extra_fields(
                 data,
@@ -1320,6 +1322,18 @@ fn item_out(
         "identity" => {
             base.kind = 4;
             base.identity = Some(identity_of(data));
+            // Bitwarden has three address lines: the ones after are fields.
+            if let Some(address) = data.get("address") {
+                for (n, line) in jarr(address, "lines").iter().enumerate().skip(3) {
+                    if let Some(line) = line.as_str().filter(|line| !is_blank(line)) {
+                        fields.push(field(
+                            format!("Address line {}", n + 1),
+                            line.to_string(),
+                            0,
+                        ));
+                    }
+                }
+            }
             if let Some(birth) = text(data, "birthDate") {
                 fields.push(field("Birth date".to_string(), birth, 0));
             }
@@ -1928,6 +1942,26 @@ mod tests {
             Some("2030-01-01")
         );
         assert_eq!(field_value(me, "ID card number"), Some("I1"));
+    }
+
+    #[test]
+    fn half_a_date_and_a_fourth_address_line_are_fields() {
+        let root = exported(&[
+            item("c", "card", json!({"name": "Card", "validFromYear": "2024"})),
+            item(
+                "i",
+                "identity",
+                json!({"name": "Me", "address": {"lines": ["a", "b", "c", "d", "e"]}}),
+            ),
+        ]);
+        assert_eq!(
+            field_value(&root["items"][0], "Valid from year"),
+            Some("2024")
+        );
+        let me = &root["items"][1];
+        assert_eq!(me["identity"]["address3"], "c");
+        assert_eq!(field_value(me, "Address line 4"), Some("d"));
+        assert_eq!(field_value(me, "Address line 5"), Some("e"));
     }
 
     #[test]

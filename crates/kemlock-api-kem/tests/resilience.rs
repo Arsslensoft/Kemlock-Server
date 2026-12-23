@@ -649,6 +649,20 @@ async fn oprf_epoch_rotation_signals_rekey_and_migrates_account_online() {
     let new_epoch = rig.app.crypto.password.rotate_epoch();
     assert_eq!(new_epoch, 2);
 
+    // The account has not re-keyed, and prelogin says of it what it says of an email with none:
+    // everything but the salt, which differs from account to account anyway.
+    let mut answers = Vec::new();
+    for email in ["epoch@example.org", "nobody@example.org"] {
+        let mut answer = client
+            .post("/kem/v1/auth/prelogin", json!({"email": email}))
+            .await
+            .json();
+        answer.as_object_mut().expect("an object").remove("kdf");
+        answers.push(answer);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0]["opaqueEpoch"], 2);
+
     // Account registered at epoch 1 still logs in seamlessly and receives rekeyOpaqueEpoch = 2!
     let (login1, _) = rig
         .sign_in_with_secret(&client, "epoch@example.org", &PASSWORD, test_device())

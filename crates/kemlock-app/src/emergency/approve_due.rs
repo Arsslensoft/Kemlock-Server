@@ -109,8 +109,13 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
             kind: grant.kind,
             wait_days: u32::try_from(left).unwrap_or(grant.wait_days),
         };
-        if self.notices.notify_checked(notice).await {
+        let mailed = self.notices.notify_checked(notice).await;
+        if mailed {
             self.grants.set_request_told_at(grant.id, now).await?;
+        }
+        // In the last day the devices are told every hour until a mail gets out, if one can.
+        if mailed || now >= last_day {
+            self.notices.nudge(grant.grantor);
         }
         Ok(())
     }
