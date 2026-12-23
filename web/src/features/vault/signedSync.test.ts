@@ -176,7 +176,12 @@ describe('syncing with write signatures', () => {
 
     await sync(await signedItem(crypto, tombstone(B, 2)));
     expect(store.items.has(B)).toBe(false);
-    expect(served).toHaveBeenLastCalledWith(expect.objectContaining({ id: B, deleted: true }), false, 'signed');
+    expect(served).toHaveBeenCalledWith(expect.objectContaining({ id: B, deleted: true }), false, 'signed');
+    // The same sync judges A's held deletion again, so the keeper hears of it after B's: still as
+    // one with no signature, and A stays.
+    expect(served).not.toHaveBeenCalledWith(expect.objectContaining({ id: A, deleted: true }), false, 'signed');
+    expect(served).toHaveBeenLastCalledWith(expect.objectContaining({ id: A, revision: 2 }), false, 'unsigned');
+    expect(store.items.has(A)).toBe(true);
   });
 
   it('remembers across a reload which items it saw signed, and refuses an unsigned newer revision of one', async () => {

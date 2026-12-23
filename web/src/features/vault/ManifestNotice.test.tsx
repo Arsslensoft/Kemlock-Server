@@ -50,7 +50,7 @@ describe('ManifestNoticeView', () => {
     };
     renderWithIntl(<ManifestNoticeView warning={warning} />);
     expect(screen.getByText(/1 change to an item carries a signature that is not its writer/)).toBeInTheDocument();
-    expect(screen.getByText(/2 changes to items have no signature, though this vault/)).toBeInTheDocument();
+    expect(screen.getByText(/2 changes to items have no signature and are in no signed list yet/)).toBeInTheDocument();
   });
 
   it.each([

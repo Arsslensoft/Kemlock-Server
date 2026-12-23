@@ -296,6 +296,19 @@ describe('checking what the server serves against the manifest', () => {
     expect(run.keeper.getWarning().items.map(({ id, verdict }) => [id, verdict])).toEqual([[A, 'resurrected']]);
   });
 
+  it('takes a deletion for signed once its signature verifies, though it was served unverified first', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [await listed(A, 1)] }));
+    run.keeper.served(tombstone(A, 2), false, 'unknown');
+    await run.sync([]);
+    expect(run.keeper.getWarning().items.map(({ id, verdict }) => [id, verdict])).toEqual([[A, 'deleted']]);
+
+    // The writer's keys are known now: the same revision, verified.
+    run.keeper.served(tombstone(A, 2), false, 'signed');
+    await run.sync([]);
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+  });
+
   it('flags what the server serves lower than it already served, and tells whoever is watching', async () => {
     const run = setup();
     const heard = vi.fn();
@@ -373,9 +386,14 @@ describe('a space’s manifest', () => {
 
   it('is still read when it is the very bytes accepted before, whoever signed them', async () => {
     let member = true;
-    const run = setup({ spaceSigner: async () => (member ? utf8(MEMBER) : null) });
+    // The space is one of the account's, so a sync reads its list though it serves no item of it.
+    const run = setup({
+      spaceSigner: async () => (member ? utf8(MEMBER) : null),
+      spaces: async () => [SPACE_ID],
+    });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
     await run.sync([]);
+    expect((await run.records.get(`${ACCOUNT}|${SPACE}`))?.counter).toBe(2);
     member = false;
     expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
     // Other bytes from a signer nothing vouches for are refused.
