@@ -7,6 +7,7 @@
 // against spreadsheet formulas", on by default), those cells get a `'` in front. That changes the
 // text, which is why it is a choice. The password and the one-time code secret are never changed,
 // since a `'` there would change the secret, and the export warning says so.
+import { isFavorite } from '@/features/vault/favorite';
 import type { VaultItem } from '@/features/vault/vault';
 import { readWebsites } from '@/features/vault/websites';
 import type { ExportItem } from './contract';
@@ -42,6 +43,29 @@ function text(item: VaultItem, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
+/**
+ * The addresses of a login as one cell: a comma-separated line of its own, which is how Bitwarden's
+ * CSV, and the import of it, hold several.
+ */
+function addresses(uris: string[]): string {
+  const [only] = uris;
+  return uris.length === 1 && only !== undefined && !/[",]/.test(only) ? only : uris.map(cell).join(',');
+}
+
+/** The custom fields as `name: value` lines, which the import reads back. */
+function fieldLines(item: VaultItem): string {
+  const fields: unknown = item.data?.['fields'];
+  if (!Array.isArray(fields)) return '';
+  return fields
+    .flatMap((field: unknown) => {
+      if (typeof field !== 'object' || field === null) return [];
+      const { name, value } = field as { name?: unknown; value?: unknown };
+      if (value === undefined || value === null || value === '') return [];
+      return [`${typeof name === 'string' ? name : ''}: ${String(value)}`];
+    })
+    .join('\n');
+}
+
 export interface CsvResult {
   csv: string;
   written: number;
@@ -66,13 +90,14 @@ export function toCsv(items: VaultItem[], options: { protectFormulas?: boolean }
     const uris = isLogin ? readWebsites(item.data).map((rule) => rule.uri) : [];
     const values = [
       guard(text(item, 'folder')),
-      item.data['favorite'] === true ? '1' : '',
+      isFavorite(item) ? '1' : '',
       isLogin ? 'login' : 'note',
-      guard(text(item, 'name')),
-      guard(isLogin ? text(item, 'notes') : text(item, 'text')),
-      '',
+      // A note's name is its `title`.
+      guard((isLogin ? '' : text(item, 'title')) || text(item, 'name')),
+      guard(isLogin ? text(item, 'note') || text(item, 'notes') : text(item, 'text')),
+      guard(fieldLines(item)),
       '0',
-      guard(uris.join('\n')),
+      guard(addresses(uris)),
       guard(isLogin ? text(item, 'username') : ''),
       // Written as they are: a `'` in front would change the secret.
       isLogin ? text(item, 'password') : '',
