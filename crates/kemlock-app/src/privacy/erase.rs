@@ -254,7 +254,10 @@ where
         };
         // The account is gone either way; unmarked, a copy stays erased.
         if matches!(requested_by, Requester::Admin(_))
-            && let Err(e) = self.eraser.erased_by_admin(account.id).await
+            && let Err(e) = self
+                .eraser
+                .erased_by_admin(account.id, rows.vault_held)
+                .await
         {
             tracing::warn!(error = %e, "couldn't note that an admin erased the account");
         }

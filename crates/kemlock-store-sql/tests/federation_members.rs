@@ -599,11 +599,14 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
             UserRepo::insert(store, &local).await.expect("account");
         }
         let here = found(store, id).await.expect("an account");
-        AccountEraser::erase_user(store, &here)
+        let rows = AccountEraser::erase_user(store, &here)
             .await
             .expect("erased");
         if by_admin {
-            store.erased_by_admin(id).await.expect("noted");
+            store
+                .erased_by_admin(id, rows.vault_held)
+                .await
+                .expect("noted");
         }
         assert_eq!(
             store.apply_member_account(a_space(), home, &account).await,
@@ -635,10 +638,13 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
     // An admin here erased the copy first, and the vault was accepted again: its home's erasure
     // still ends it, with no account held here.
     let here = found(store, id).await.expect("an account");
-    AccountEraser::erase_user(store, &here)
+    let rows = AccountEraser::erase_user(store, &here)
         .await
         .expect("erased");
-    store.erased_by_admin(id).await.expect("noted");
+    store
+        .erased_by_admin(id, rows.vault_held)
+        .await
+        .expect("noted");
     accept(store, vault, home).await;
     store.erase_vault(vault).await.expect("its home erased it");
     accept(store, vault, home).await;
@@ -661,10 +667,13 @@ async fn the_word_of_its_home_ends_a_copys_way_back(store: &SqlStore) {
             .await
             .expect("the copy");
         let here = found(store, id).await.expect("an account");
-        AccountEraser::erase_user(store, &here)
+        let rows = AccountEraser::erase_user(store, &here)
             .await
             .expect("erased");
-        store.erased_by_admin(id).await.expect("noted");
+        store
+            .erased_by_admin(id, rows.vault_held)
+            .await
+            .expect("noted");
 
         let said_by = if from_home { home } else { ServerId::random() };
         store
