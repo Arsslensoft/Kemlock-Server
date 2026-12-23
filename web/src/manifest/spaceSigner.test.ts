@@ -167,6 +167,28 @@ describe('the signer of a space with a chain', () => {
     }
   });
 
+  it('answers for a manifest of a member taken out only as far as the space allows', async () => {
+    const gone = (over: Partial<ChainMember>) =>
+      chained([
+        confirmed(SIGNER, {
+          status: 'removed',
+          formerBundle: encodeB64(bundleOf(SIGNER)),
+          formerWriter: true,
+          ...over,
+        }),
+      ]);
+    const ask = async (trust: SpaceTrust, holdsOne: boolean) =>
+      (await setup([], { trust })).signer(SPACE, SIGNER, { former: true, manifest: { holdsOne } });
+    // Until the space key is replaced, theirs may be the only manifest there is.
+    expect(await ask(gone({}), true)).toEqual(bundleOf(SIGNER));
+    // Replaced once, and after any later removal: only for a browser that holds none.
+    expect(await ask(gone({ formerReplaced: true }), true)).toBeNull();
+    expect(await ask(gone({ formerReplaced: true }), false)).toEqual(bundleOf(SIGNER));
+    // One who could not write when taken out, or is still here and may write no more, signed none.
+    expect(await ask(gone({ formerWriter: false }), false)).toBeNull();
+    expect(await ask(chained([confirmed(SIGNER)]), false)).toBeNull();
+  });
+
   it('is a member the chain shows removed only for a write signed before', async () => {
     const trust = chained([confirmed(SIGNER, { status: 'removed' })]);
     const run = await setup([], { trust });

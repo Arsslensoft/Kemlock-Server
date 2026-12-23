@@ -20,6 +20,13 @@
 // out, or one still confirmed whose edit on the item's collection is gone. What they signed while
 // they could is still theirs, so `standing` says `removed` and the write counts only as what was
 // accepted before (`writes.ts`).
+//
+// A manifest is another matter (`manifest`, the apps' rule): of those who may write no more, only a
+// member taken out who could write then answers, and once the space key was replaced after their
+// removal only to a browser that holds no manifest of the space yet. A key replacement under way,
+// or items left under an old key, is no reason to take one: every browser behind a finished
+// replacement would, and the member taken out holds those keys, so a server working with them
+// could make such a manifest up.
 import type {
   CollectionPermission,
   GrantDto,
@@ -98,6 +105,8 @@ interface Asked {
   former: boolean;
   /** The collection of the item: the right to edit is asked of it, not of the space. */
   collection?: string | undefined;
+  /** A former signer of the space's manifest is asked for; `holdsOne` when this browser has one. */
+  manifest?: { holdsOne: boolean } | undefined;
 }
 
 /** A signer's bundle and whether they may write no more: then the write counts only up to what was accepted before (`writes.ts`). */
@@ -107,21 +116,28 @@ interface Standing {
 }
 
 /** The bundle the chain records for `signer`, null unless it shows them confirmed with `edit`. A write signed before the member was taken out or lost that right is still theirs (docs/crypto.md, "Signed item writes"), so for `former` they count too; whether they could edit then isn't known. */
-function chained(view: ChainView, signer: string, { former, collection }: Asked): Standing | null {
+function chained(view: ChainView, signer: string, { former, collection, manifest }: Asked): Standing | null {
   const member = view.members.find((candidate) => candidate.id === signer);
-  if (!member || !member.bundle) return null;
+  if (!member) return null;
+  let text: string | undefined;
   let removed = false;
-  if (member.status === 'confirmed') {
-    removed = !editsByGrant(signer, view, collection);
-  } else if (member.status === 'removed') {
+  if (manifest) {
+    if (member.formerWriter && !(manifest.holdsOne && member.formerReplaced)) text = member.formerBundle;
     removed = true;
   } else {
-    return null;
+    if (member.status === 'confirmed') {
+      text = member.bundle;
+      removed = !editsByGrant(signer, view, collection);
+    } else if (member.status === 'removed') {
+      text = member.bundle ?? member.formerBundle;
+      removed = true;
+    }
+    if (removed && !former) return null;
   }
-  if (removed && !former) return null;
+  if (!text) return null;
   let bundle: Uint8Array;
   try {
-    bundle = decodeB64(member.bundle);
+    bundle = decodeB64(text);
   } catch {
     return null;
   }
@@ -136,8 +152,11 @@ async function unchained(
   space: string,
   signer: string,
   me: string,
-  { former, collection }: Asked,
+  { former, collection, manifest }: Asked,
 ): Promise<Standing | null> {
+  // With no chain nothing says what was replaced since: a browser that holds a manifest takes none
+  // from a former signer, and one still in the space who may write no more never signs it.
+  if (manifest?.holdsOne) return null;
   const [members, view]: [MemberViewDto[], SpaceViewDto] = await Promise.all([
     deps.spaces.members(space),
     deps.spaces.get(space),
@@ -156,6 +175,7 @@ async function unchained(
       : editsByGrant(member.user, view, collection);
   const removed = member.state === 'revoked' || !edits;
   if (removed && !former) return null;
+  if (manifest && member.state !== 'revoked') return null;
   let bundle: Uint8Array;
   try {
     bundle = decodeB64(member.publicBundle);
@@ -198,7 +218,8 @@ export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
   const standings = new Map<string, 'member' | 'removed'>();
   const answer: SpaceSigner = async (space, signer, options) => {
     const collection = options?.collection;
-    const found = await lookup(deps, space, signer, { former: options?.former === true, collection });
+    const asked = { former: options?.former === true, collection, manifest: options?.manifest };
+    const found = await lookup(deps, space, signer, asked);
     if (!found) return null;
     const { bundle } = found;
     if (signer === deps.accountId()) {

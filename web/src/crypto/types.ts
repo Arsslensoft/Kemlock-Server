@@ -279,6 +279,13 @@ export interface ChainMember {
   confirmedBy?: string;
   confirmedSeq?: number;
   rekeySeq?: number;
+  /**
+   * Of a member taken out (kept if they join again): the bundle they had, whether they could edit
+   * a collection then, and whether the space key was replaced since.
+   */
+  formerBundle?: string;
+  formerWriter?: boolean;
+  formerReplaced?: boolean;
 }
 
 /** What the person compares on first contact. */

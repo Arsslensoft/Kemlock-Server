@@ -81,7 +81,11 @@ function served(manifest: Manifest, signer = ACCOUNT, forged = false): ManifestD
 
 function setup(
   options: {
-    spaceSigner?: (space: string, signer: string, options?: { former?: boolean }) => Promise<Uint8Array | null>;
+    spaceSigner?: (
+      space: string,
+      signer: string,
+      options?: { former?: boolean; manifest?: { holdsOne: boolean } },
+    ) => Promise<Uint8Array | null>;
     spaces?: () => Promise<string[]>;
     maxBytes?: number;
   } = {},
@@ -352,6 +356,19 @@ describe('a space’s manifest', () => {
     expect(run.keeper.getWarning().manifests).toEqual([]);
     expect((await run.records.get(`${ACCOUNT}|${SPACE}`))?.counter).toBe(2);
     expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+  });
+
+  it('takes a newer one from a signer taken out only with what the space still allows', async () => {
+    const asked = vi.fn(async (_space: string, _signer: string, options?: { manifest?: { holdsOne: boolean } }) =>
+      // The space key was replaced since: a browser that holds a manifest takes none from them.
+      options?.manifest && !options.manifest.holdsOne ? utf8(MEMBER) : null,
+    );
+    const run = setup({ spaceSigner: asked });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
+    // Holding none yet, it is taken.
+    expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }, MEMBER));
+    expect(await run.keeper.acceptedManifest(SPACE)).toBeNull();
   });
 
   it('is still read when it is the very bytes accepted before, whoever signed them', async () => {

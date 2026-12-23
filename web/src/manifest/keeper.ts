@@ -81,7 +81,7 @@ export interface SpaceSigner {
      * For a write signature: a member taken out since, or one who has since lost the right to edit
      * `collection`, signed what they signed before.
      */
-    options?: { former?: boolean; collection?: string | undefined },
+    options?: { former?: boolean; collection?: string | undefined; manifest?: { holdsOne: boolean } | undefined },
   ): Promise<Uint8Array | null>;
   /**
    * Whether the bundle it answers for a member other than this account is vouched: by the verified
@@ -287,13 +287,19 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (!(await deps.crypto.manifestVerifyOwn(bytes, signature))) return null;
     } else {
       // A failure to reach the member list is not a verdict: it propagates.
-      // The last list may be signed by someone since taken out or set to view: the server takes
-      // none from them any more, and without theirs there is nothing to replace a marked key from.
+      // The last list may be signed by someone since taken out: the server takes none from them
+      // any more, and until a key replacement there is nothing else to replace a marked key from
+      // (spaceSigner.ts says when theirs still counts).
       const space = owner.slice('space:'.length);
-      const bundle =
-        (await deps.spaceSigner(space, dto.signer)) ??
-        (await deps.spaceSigner(space, dto.signer, { former: true }));
-      if (!bundle || !(await deps.crypto.manifestVerify(bundle, bytes, signature))) return null;
+      const signed = async (bundle: Uint8Array | null): Promise<boolean> =>
+        bundle !== null && (await deps.crypto.manifestVerify(bundle, bytes, signature));
+      const holdsOne = record !== undefined;
+      if (
+        !(await signed(await deps.spaceSigner(space, dto.signer))) &&
+        !(await signed(await deps.spaceSigner(space, dto.signer, { former: true, manifest: { holdsOne } })))
+      ) {
+        return null;
+      }
     }
     return { manifest, bytes };
   }

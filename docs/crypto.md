@@ -1527,11 +1527,19 @@ deletion by that writer, not a "deleted by another device or the server". It is 
 next manifest may list the item as deleted.
 
 A space's manifest stays readable after its signer is gone. A client accepts the very bytes it
-verified before, whoever may sign now, and otherwise one signed by a member since taken out or set
-to view, under the bundle the chain state keeps for them. Without that, removing whoever signed last
-would leave a space whose marked keys could never be replaced. A client cannot tell when such a list
-was signed, so a removed member together with the server could sign one afterwards and have it read
-as the last one; the honest server refuses it, and the counter still cannot go back.
+verified before, whoever may sign now. Any other manifest is signed by a member who may write now, or
+by one taken out who could write when taken out, under the bundle they had then: the server takes no
+manifest while their removal leaves a key marked, so without that the space's marked keys could never
+be replaced. A removed member's signature counts only until the space key is replaced, or for a client
+that holds no manifest of the space. After that it counts for nothing again, a later removal that marks
+the keys included. A key replacement under way, or items a stopped replacement left under an old key,
+is no reason to take one: every client behind a finished replacement would, and the removed member
+holds those keys, so a server working with them could make such a manifest up. A member still in the
+space who may no longer write is refused. In a space with no chain nothing says what was replaced, so
+only a client that holds no manifest takes a removed member's.
+
+A client that holds no manifest has no other way to tell a stopped replacement from a list that a
+hostile server and a removed member made up, so it takes theirs.
 
 ### The signed-only flag
 
