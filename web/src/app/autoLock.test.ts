@@ -112,6 +112,14 @@ describe('the clock', () => {
     expect(expire).toHaveBeenCalledTimes(1);
   });
 
+  it('locks, not restarts, when the first thing done after a sleep comes before the timer', () => {
+    const { expire, clock } = make();
+    clock.start(limitsFor(), false);
+    vi.setSystemTime(Date.now() + 20 * MIN);
+    clock.activity();
+    expect(expire).toHaveBeenCalledTimes(1);
+  });
+
   it('takes the policy when it arrives, which may already have run out', () => {
     const { expire, clock } = make();
     clock.start(limitsFor(), false);
