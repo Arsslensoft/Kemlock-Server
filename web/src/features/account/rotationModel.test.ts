@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApi } from '@/api/client';
 import { ApiError, NetworkError } from '@/api/errors';
 import type { InstallRequest, RotationPlanDto, StagedItemDto } from '@/api/rotation';
 import type { ItemDto } from '@/api/types';
+import { createSession } from '@/app/session';
+import { startSessionCheck } from '@/app/sessionCheck';
 import { encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { makeBundleB64 } from '@/test/bundles';
+import { problem } from '@/test/render';
 import { crypto as fakeCrypto, fakeCalls, resetFakeCrypto } from '@/test/fake-crypto';
 import { SecretKeyRequiredError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
@@ -17,6 +21,7 @@ import {
   type RotationDeps,
   readdPasskeyUnlock,
   rotateKeys,
+  rotationSession,
 } from './rotationModel';
 import { verifiedRotationContacts } from './useRotateKeys';
 
@@ -370,6 +375,80 @@ describe('rotateKeys', () => {
       await expect(rotateKeys(deps, { email: 'sam@example.org', password: 'pw', makeKit: false })).rejects.toBeInstanceOf(ApiError);
       expect(reseal).not.toHaveBeenCalled();
     } finally {
+      remove();
+    }
+  });
+
+  it('keeps the session through a check and a refused renewal between the install and the new keys', async () => {
+    const soon = Date.now() + 600_000;
+    const answered = { userId: USER, deviceId: DEVICE, admin: false } as const;
+    const stored = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    };
+    const seal = {
+      seal: async (_tab: string, _account: string, _device: string, text: string) => text,
+      open: async (_tab: string, _account: string, _device: string, text: string) => text,
+      reset: async () => undefined,
+    };
+    const page = createSession({ storage, seal });
+    page.signedIn({ email: 'sam@example.org', ...answered });
+    page.unlocked();
+    page.tokenStore.set({ access: 'old', refresh: 'old-refresh', accessExpiresAt: soon, refreshExpiresAt: soon });
+
+    // The server has the new keys: it refuses the old access token and the old refresh token.
+    const ended = vi.fn(() => page.end());
+    const client = createApi({
+      origin: 'https://vault.example.org',
+      tokens: page.tokenStore,
+      dpop: async () => 'proof',
+      fetch: async () => problem(401, 'session-ended', {}, { 'WWW-Authenticate': 'DPoP error="invalid_token"' }),
+      onSessionEnded: ended,
+    });
+    const stop = startSessionCheck({ open: () => true, ping: () => client.accountKeys() });
+    let reloaded: string | undefined;
+    const remove = registerLocalStore({
+      name: 'test-store',
+      resealAll: async () => {
+        // Inside the gap: the minute's check, and another call, both refused.
+        window.dispatchEvent(new Event('focus'));
+        await expect(client.accountKeys()).rejects.toBeInstanceOf(ApiError);
+        expect(page.tokenStore.get()?.access).toBe('old');
+        // And what a reload here takes back.
+        page.leaving();
+        const next = createSession({ storage: { ...storage, removeItem: () => undefined }, seal, navigationType: () => 'reload' });
+        await next.restore();
+        reloaded = next.tokenStore.get()?.access;
+      },
+    });
+    try {
+      const { api, deps } = setup();
+      api.install.mockImplementation(async () => ({
+        keyVersion: 2,
+        tokens: {
+          accessToken: 'new',
+          refreshToken: 'new-refresh',
+          tokenType: 'DPoP',
+          expiresIn: 600,
+          refreshExpiresIn: 600,
+          ...answered,
+        },
+      }) as never);
+      await rotateKeys(
+        { ...deps, session: rotationSession(client, page) },
+        { email: 'sam@example.org', password: 'pw', makeKit: false },
+      );
+      expect(ended).not.toHaveBeenCalled();
+      expect(page.getState().status).toBe('unlocked');
+      expect(reloaded).toBe('new');
+      expect(page.tokenStore.get()?.access).toBe('new');
+      // The hold is let go: a session ended later is ended.
+      await expect(client.accountKeys()).rejects.toBeInstanceOf(ApiError);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally {
+      stop();
       remove();
     }
   });

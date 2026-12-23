@@ -308,6 +308,11 @@ export function createSession(options: SessionOptions = {}) {
       return () => listeners.delete(listener);
     },
     tokenStore,
+    /**
+     * Tokens a reload of this tab is to take back, not yet used by this page: the ones a key
+     * replacement handed out, while the worker still holds the old keys.
+     */
+    keepForReload: (next: Tokens): void => persistTokens(next),
     sealedRoot,
     passwordless,
     /** This tab's id, made on first use; it names the key the reload copy is sealed under. */

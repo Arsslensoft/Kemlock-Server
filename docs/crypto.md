@@ -673,7 +673,12 @@ opens the vault with the new keys can finish the spaces: it opens `sealedPreviou
   the account under the old user key (the web vault's space anchors and pins, a key-box store, a
   signed-owner memory): they are sealed under a child of the user key, so none opens after a
   rotation. A client that did not rotate and finds them unreadable treats them as lost, not as
-  damaged: it asks again (first contact), and does not trust or refuse on what it cannot read.
+  damaged: it asks again (first contact), and does not trust or refuse on what it cannot read. So
+  that a reload, a lock or a crash between the two loses nothing, the web vault keeps each value's
+  copy under the new keys beside it before the install, and writes it in the old one's place at the
+  next unlock where the sealing after the install never got to it. Meanwhile it ends no session on a
+  refused renewal: the install has ended its tokens, and it uses the new ones only once it has
+  committed (a reload takes them back before that).
 - Sign the manifest of what the install writes and send it in the install as `manifest`: the server
   checks it under the new bundle and refuses the whole install (`409 rotation-incomplete`) when its
   counter does not follow the stored one. A client that cannot signs and `PUT`s one after it.

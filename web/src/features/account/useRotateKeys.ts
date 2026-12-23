@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { tokensFromResponse } from '@/api/client';
 import { ApiError, isApiError } from '@/api/errors';
 import { createPasskeysApi } from '@/api/passkeys';
 import { type RotationPlanDto, createRotationApi } from '@/api/rotation';
@@ -28,6 +27,7 @@ import {
   RotationProofSpentError,
   RotationUnknownError,
   rotateKeys,
+  rotationSession,
 } from './rotationModel';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
@@ -261,6 +261,9 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
             installed.kit = kit;
             installed.seen = true;
           },
+          // The new security stamp ends this device's tokens with the install: it carries on with
+          // the ones it is given, and nothing ends the session while the two are changed over.
+          session: rotationSession(api, session),
         };
         setProgress({ phase: 'plan', done: 0, total: 1 });
         const result = await run(() =>
@@ -309,12 +312,13 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           }
           return false;
         }
-        // The new security stamp ended this device's tokens: carry on with the ones it was given.
-        if (result.tokens) session.tokenStore.set(tokensFromResponse(result.tokens, Date.now()));
         // This tab's reload copy is for the old key version: make it again, or the next reload asks.
         try {
           const sealed = await vaultCrypto.deviceCopySeal(userId, deviceId, result.keyVersion, session.tabId());
-          session.sealedRoot.set({ sealed: encodeB64(sealed), keyVersion: result.keyVersion });
+          // Locked meanwhile: a copy kept now would open the vault again after a reload.
+          if (session.getState().status === 'unlocked') {
+            session.sealedRoot.set({ sealed: encodeB64(sealed), keyVersion: result.keyVersion });
+          }
         } catch {
           session.sealedRoot.clear();
         }

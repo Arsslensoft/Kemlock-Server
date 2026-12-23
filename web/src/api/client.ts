@@ -154,6 +154,14 @@ export function createApi(deps: ApiDeps) {
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let nonce: string | undefined;
   let refreshing: Promise<Tokens> | undefined;
+  /** Key replacements at work (`holdSession`): meanwhile a refused renewal ends nothing. */
+  let held = 0;
+
+  function end(): void {
+    if (held > 0) return;
+    deps.tokens.clear();
+    deps.onSessionEnded?.();
+  }
 
   async function once(call: Call): Promise<Response> {
     const htu = `${deps.origin}${call.path}`;
@@ -226,10 +234,7 @@ export function createApi(deps: ApiDeps) {
     refreshing ??= (async () => {
       const current = deps.tokens.get();
       if (!current || current.refreshExpiresAt <= now()) {
-        if (deps.tokens.get() === current) {
-          deps.tokens.clear();
-          deps.onSessionEnded?.();
-        }
+        if (deps.tokens.get() === current) end();
         throw new ApiError(401, undefined, 'The session has ended');
       }
       try {
@@ -243,10 +248,7 @@ export function createApi(deps: ApiDeps) {
         deps.tokens.set(tokens);
         return tokens;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401 && deps.tokens.get() === current) {
-          deps.tokens.clear();
-          deps.onSessionEnded?.();
-        }
+        if (error instanceof ApiError && error.status === 401 && deps.tokens.get() === current) end();
         throw error;
       }
     })().finally(() => {
@@ -316,6 +318,20 @@ export function createApi(deps: ApiDeps) {
      * own clients on: `request` reads a JSON answer, `send` ignores the body (a 204), `raw` hands
      * back the Response (a file). Every one carries the DPoP proof and the refresh described above.
      */
+    /**
+     * For a step that ends this session's tokens and hands out others, such as a key replacement:
+     * until the returned function is called, a refused renewal does not end the session. Calls
+     * still fail meanwhile. A session that really ended is found by the next call after.
+     */
+    holdSession(): () => void {
+      held += 1;
+      let done = false;
+      return () => {
+        if (!done) held -= 1;
+        done = true;
+      };
+    },
+
     request: <T>(call: FeatureCall) => json<T>({ mode: 'auth', ...call }),
     send: (call: FeatureCall) => none({ mode: 'auth', ...call }),
     raw: (call: FeatureCall) => run({ mode: 'auth', ...call }),

@@ -45,6 +45,16 @@ if (!root) throw new Error('index.html has no #root');
 
 const persistence = { session, api, crypto: vaultCrypto, claimTab: claimTabKey };
 keepRootSealed(persistence);
+// A key replacement that a reload or a lock cut short is finished as the vault opens again.
+let status = session.getState().status;
+session.subscribe(() => {
+  const now = session.getState();
+  const opened = now.status === 'unlocked' && status !== 'unlocked';
+  status = now.status;
+  const account = now.userId;
+  if (!opened || !account) return;
+  void import('@/local/finishReseal').then(({ finishReseal }) => finishReseal(account)).catch(() => undefined);
+});
 // A reload keeps the person signed in and the vault open. The route guards read the session
 // synchronously, so the router waits for this (a spinner shows meanwhile, and a server that does not
 // answer is given up on after a few seconds); on any failure the vault is just shut.
