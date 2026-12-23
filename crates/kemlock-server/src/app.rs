@@ -139,6 +139,8 @@ pub struct Built {
     pub mailer: SwitchMailer,
     /// Outgoing email notices used by background jobs (such as `ApproveDue`).
     pub notices: kemlock_app::notices::Notices,
+    /// Mail to the admins about what the server did.
+    pub admin_mail: kemlock_notify::mail::AdminMail,
     /// Makes the push relays follow the saved settings.
     pub push: crate::notify::PushFollower,
 }
@@ -624,6 +626,7 @@ where
         settings,
         mailer: notifications.mailer,
         notices: notifications.notices,
+        admin_mail: notifications.admin_mail,
         push: notifications.push_follower,
     })
 }
@@ -746,6 +749,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         settings,
         mailer,
         notices,
+        admin_mail,
         push,
         ..
     } = build(&config).await?;
@@ -782,7 +786,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     // The background jobs (old tombstones, emergency-access timer, expired device approvals,
     // orphaned files) each run on one replica at a time, under a lease.
-    let background = jobs::spawn_all(&store, &api.crypto, files, &notices);
+    let background = jobs::spawn_all(&store, &api.crypto, files, &notices, &admin_mail);
     // Retention, backups and accounts whose deletion grace period ended.
     let retention = crate::privacy::spawn_retention(
         store.clone(),

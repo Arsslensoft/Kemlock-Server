@@ -4,6 +4,7 @@ use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::sso::{domains, identities, sessions, settings};
+use kemlock_app::admin::SettingsRepo;
 use kemlock_app::ports::StoreError;
 use kemlock_app::sso::{
     SsoIdentity, SsoIdentityRepo, SsoSession, SsoSettings, SsoSettingsRepo, VerifiedDomain,
@@ -199,6 +200,12 @@ impl SqlStore {
     }
 }
 
+/// The settings row that remembers a missed proof. By token, not domain: a domain can be longer
+/// than the key column, and a claim made again starts over.
+fn missing_key(token: &str) -> String {
+    format!("sso.domain_missing.{token}")
+}
+
 impl VerifiedDomainRepo for SqlStore {
     async fn domain_claim(&self, domain: &str) -> Result<Option<VerifiedDomain>, StoreError> {
         Ok(domains::Entity::find_by_id(domain.to_owned())
@@ -236,6 +243,46 @@ impl VerifiedDomainRepo for SqlStore {
             Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
             Err(err) if is_unique_violation(&err) => Err(StoreError::Duplicate),
             Err(err) => Err(map_db(err)),
+        }
+    }
+
+    async fn update_domain_claim(&self, claim: &VerifiedDomain) -> Result<bool, StoreError> {
+        let done = domains::Entity::update_many()
+            .set(domains::ActiveModel {
+                verified_at: Set(claim.verified_at.map(utc)),
+                ..Default::default()
+            })
+            .filter(domains::Column::Domain.eq(claim.domain.as_str()))
+            .filter(domains::Column::Token.eq(claim.token.as_str()))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(done.rows_affected > 0)
+    }
+
+    async fn domain_proof_missing_since(
+        &self,
+        token: &str,
+    ) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(self
+            .setting(&missing_key(token))
+            .await?
+            .and_then(|value| value.parse().ok())
+            .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok()))
+    }
+
+    async fn set_domain_proof_missing_since(
+        &self,
+        token: &str,
+        since: Option<OffsetDateTime>,
+    ) -> Result<(), StoreError> {
+        let key = missing_key(token);
+        match since {
+            Some(since) => {
+                self.put_setting(&key, &since.unix_timestamp().to_string())
+                    .await
+            }
+            None => self.delete_setting(&key).await,
         }
     }
 

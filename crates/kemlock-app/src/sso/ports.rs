@@ -78,6 +78,23 @@ pub trait VerifiedDomainRepo: Send + Sync {
         &self,
         claim: &VerifiedDomain,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Writes `claim.verified_at` to the claim of the same domain and token, and never inserts:
+    /// `false` when that claim is gone, or was made again with another token.
+    fn update_domain_claim(
+        &self,
+        claim: &VerifiedDomain,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+    /// When a re-check first missed the record of the proven claim with this `token`.
+    fn domain_proof_missing_since(
+        &self,
+        token: &str,
+    ) -> impl Future<Output = Result<Option<OffsetDateTime>, StoreError>> + Send;
+    /// Remembers that time, or forgets it with `None`.
+    fn set_domain_proof_missing_since(
+        &self,
+        token: &str,
+        since: Option<OffsetDateTime>,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
     fn remove_domain_claim(
         &self,
         domain: &str,
