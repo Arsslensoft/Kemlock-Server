@@ -118,6 +118,9 @@ pub struct VaultStatus {
     pub in_step: Option<bool>,
     /// Why the vault wasn't (fully) synced, if it wasn't.
     pub note: Option<String>,
+    /// The vault's work ran to the end. One that didn't (not accepted yet, a missed promotion, a
+    /// failure, not reached) waits for the regular visit, whatever it has to tell.
+    pub active: bool,
 }
 
 impl VaultStatus {
@@ -137,6 +140,7 @@ impl VaultStatus {
             tags_pulled: 0,
             in_step: None,
             note: None,
+            active: true,
         }
     }
 }
@@ -496,6 +500,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             return false;
         };
         for vault in vaults {
+            // Nothing can be told of a vault whose work stopped short (an offer nobody has
+            // answered, say): a visit every tick wouldn't change that.
+            if status
+                .vaults
+                .iter()
+                .any(|seen| seen.vault == vault.owner && !seen.active)
+            {
+                continue;
+            }
             let Ok(latest) = self.replica.store().latest(vault.owner).await else {
                 continue;
             };
@@ -668,7 +681,13 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                 tracing::debug!(error = %e, "a peer session did not close cleanly");
             }
         }
-        let mut statuses: Vec<VaultStatus> = runs.into_iter().map(|run| run.status).collect();
+        let mut statuses: Vec<VaultStatus> = runs
+            .into_iter()
+            .map(|run| VaultStatus {
+                active: run.active,
+                ..run.status
+            })
+            .collect();
         outcome?;
         let cut_short = incomplete;
         if cut_short {
