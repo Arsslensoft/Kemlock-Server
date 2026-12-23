@@ -5,14 +5,13 @@ import { useState } from 'react';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { readBytes } from '@/lib/files';
-import { api, queryClient, session } from '@/app/services';
-import { vaultCrypto } from '@/crypto-port';
+import { queryClient, session } from '@/app/services';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/tools.css';
-import { useVault, vaultKey } from '@/features/vault/hooks';
+import { deps as vaultDeps, useVault, vaultKey } from '@/features/vault/hooks';
 import { type VaultItem, vaultStore } from '@/features/vault/vault';
 import { type ImportClient, importClient } from '@/import/client';
 import {
@@ -23,6 +22,7 @@ import {
   type ImportFormat,
   ImportWorkerError,
 } from '@/import/contract';
+import { manifestKeeper } from '@/manifest/instance';
 import { download, exportFilename, exportItemsOf, toCsv } from '@/import/exporter';
 import { importItems } from '@/import/importItems';
 import { type Conversion, batchToItems } from '@/import/toItems';
@@ -90,6 +90,8 @@ export interface ImportState {
   busy?: 'detecting' | 'reading' | 'importing' | undefined;
   progress?: { done: number; total: number } | undefined;
   imported?: number | undefined;
+  /** The items are saved, but the signed list the other devices check could not be. */
+  unlisted?: boolean | undefined;
   error?: MessageId | undefined;
 }
 
@@ -244,6 +246,11 @@ export function ImportExportView({
                 <p>{t('ie.imported', { count: state.imported })}</p>
               </Notice>
             ) : null}
+            {state.unlisted ? (
+              <Notice tone="warn" live>
+                <p>{t('ie.unlisted')}</p>
+              </Notice>
+            ) : null}
 
             <div className="actions">
               {preview ? (
@@ -375,6 +382,8 @@ export interface ImportFlowDeps {
   items: () => VaultItem[];
   scopes: Scope[];
   importInto: (conversion: Conversion, owner: string, onProgress: (done: number, total: number) => void) => Promise<number>;
+  /** Whether the manifest that lists what was written could not be saved. */
+  notListed?: () => boolean;
   now?: () => Date;
   /** Hands a file to the browser; a test passes its own. */
   save?: typeof download;
@@ -424,9 +433,15 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
       const imported = await deps.importInto(conversion, scope.owner, (done, total) =>
         setState((s) => ({ ...s, progress: { done, total } })),
       );
-      setState((s) => ({ ...s, busy: undefined, imported, progress: undefined }));
+      setState((s) => ({ ...s, busy: undefined, imported, progress: undefined, unlisted: deps.notListed?.() }));
     } catch (error) {
-      setState((s) => ({ ...s, busy: undefined, error: importErrorId(error), progress: undefined }));
+      setState((s) => ({
+        ...s,
+        busy: undefined,
+        error: importErrorId(error),
+        progress: undefined,
+        unlisted: deps.notListed?.(),
+      }));
     }
   }
 
@@ -478,16 +493,41 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
 /**
  * Runs an import and publishes the vault however it ends: items saved before a failure are in the
  * store already, and would not be listed until the next sync if only a success published them.
+ * `list` then saves the signed list of what was written, and is waited for: the other devices hold
+ * back an item no list names, so an import is not done before it is.
  */
 export async function importThenPublish(
   run: () => Promise<{ imported: number }>,
   publish: () => void,
+  list: () => Promise<void> = async () => undefined,
 ): Promise<number> {
   try {
     return (await run()).imported;
   } finally {
     publish();
+    // A list that can't be saved is reported by the keeper (`notListed`), not thrown over the result.
+    await list().catch(() => undefined);
   }
+}
+
+/** Writes an imported batch as every other vault write is made: signed, and listed in the manifest. */
+export function importIntoVault(
+  conversion: Conversion,
+  owner: string,
+  onProgress: (done: number, total: number) => void,
+): Promise<number> {
+  const epoch = vaultStore.epoch;
+  return importThenPublish(
+    () => importItems(vaultDeps, vaultStore, conversion.items, owner, onProgress),
+    () => {
+      // Not after a lock or a sign-out: that would put the opened items back in memory.
+      if (vaultStore.epoch === epoch) queryClient.setQueryData(vaultKey, vaultStore.snapshot());
+    },
+    async () => {
+      await manifestKeeper.settled();
+      await manifestKeeper.flush();
+    },
+  );
 }
 
 export default function ImportExport() {
@@ -507,11 +547,8 @@ export default function ImportExport() {
     client: importClient,
     items: () => active,
     scopes,
-    importInto: (conversion, into, onProgress) =>
-      importThenPublish(
-        () => importItems({ api, crypto: vaultCrypto }, vaultStore, conversion.items, into, onProgress),
-        () => queryClient.setQueryData(vaultKey, vaultStore.snapshot()),
-      ),
+    importInto: importIntoVault,
+    notListed: () => manifestKeeper.getWarning().publishFailed,
   };
   return <ImportExportScreen deps={deps} />;
 }

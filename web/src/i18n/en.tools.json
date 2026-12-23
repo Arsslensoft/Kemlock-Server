@@ -76,6 +76,7 @@
   "ie.importCount": "{count, plural, one {Import # item} other {Import # items}}",
   "ie.progress": "Encrypted and saved {done} of {total}",
   "ie.imported": "{count, plural, one {Imported # item.} other {Imported # items.}} They sync to your apps now.",
+  "ie.unlisted": "Your other devices may not take in the imported items yet: this browser couldn't save the signed list of your items. Save any item here to try again.",
   "ie.export": "Export",
   "ie.format": "Format",
   "ie.export.kemlock": "Kemlock export, encrypted",
