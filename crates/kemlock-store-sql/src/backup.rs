@@ -577,6 +577,26 @@ fn start_after(select: &mut SelectStatement, key: &[(&'static str, Value)]) {
     select.cond_where(any);
 }
 
+/// One page of `table` in its key's order: the rows after the one with `after`.
+fn page_query(
+    table: &TableSpec,
+    columns: &[ColumnSpec],
+    after: Option<&[(&'static str, Value)]>,
+) -> SelectStatement {
+    let mut select = Query::select();
+    select
+        .columns(columns.iter().map(|c| Alias::new(c.name)))
+        .from(Alias::new(table.name));
+    for key in &table.key {
+        select.order_by(Alias::new(*key), Order::Asc);
+    }
+    if let Some(after) = after {
+        start_after(&mut select, after);
+    }
+    select.limit(BATCH);
+    select
+}
+
 async fn snapshot_in<C: ConnectionTrait>(
     txn: &C,
     dir: &Path,
@@ -600,17 +620,7 @@ async fn snapshot_in<C: ConnectionTrait>(
         // The key of the last row written: each page starts after it.
         let mut after: Option<Vec<(&'static str, Value)>> = None;
         loop {
-            let mut select = Query::select();
-            select
-                .columns(columns.iter().map(|c| Alias::new(c.name)))
-                .from(Alias::new(table.name));
-            for key in &table.key {
-                select.order_by(Alias::new(*key), Order::Asc);
-            }
-            if let Some(after) = &after {
-                start_after(&mut select, after);
-            }
-            select.limit(BATCH);
+            let select = page_query(&table, &columns, after.as_deref());
             let page = txn.query_all(&select).await.store()?;
             let count = page.len() as u64;
             for row in &page {
@@ -913,6 +923,24 @@ async fn insert_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Skipping rows by position reads every earlier one again for each page.
+    #[test]
+    fn a_later_page_starts_after_the_last_key_instead_of_skipping_rows() {
+        let registry = registry().expect("a registry");
+        let items = registry.iter().find(|t| t.name == "items").expect("items");
+        let after: Vec<(&'static str, Value)> = items
+            .key
+            .iter()
+            .map(|name| (*name, Value::from(1_i64)))
+            .collect();
+        let select = page_query(items, &items.columns, Some(&after));
+        let sql = DbBackend::Sqlite.build(&select).to_string();
+        assert!(!sql.contains("OFFSET"), "{sql}");
+        for key in &items.key {
+            assert!(sql.contains(&format!("\"{key}\" > ")), "{sql}");
+        }
+    }
 
     #[test]
     fn the_registry_builds_and_names_users_first() {
