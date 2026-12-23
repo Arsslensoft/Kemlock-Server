@@ -306,6 +306,26 @@ describe('what Send writes below what this browser saw before', () => {
     expect(await run.left()).not.toContain(NEWER);
   });
 
+  it('reads the signed list once for the copies, and once after storing it', async () => {
+    const run = await setup();
+    const more = ['55555555-5555-4555-8555-555555555555', '66666666-6666-4666-8666-666666666666'];
+    await putBy({ account: ACCOUNT, outbox: run.outbox }, more.map((id) => item(id, 6)));
+    await run.check();
+    let stored = false;
+    const list = vi.fn(async (): Promise<ManifestEntry[]> =>
+      stored ? Promise.all([NEWER, ...more].map((id) => entry(id, 1))) : [],
+    );
+    run.env.list = list;
+    run.env.publish = async () => void (stored = true);
+
+    await sendOffered(run.env, restoreOffered.get());
+
+    expect(run.puts).toHaveLength(3);
+    expect(list).toHaveBeenCalledTimes(2);
+    // The second read is of what was stored: all three are named, and let go of.
+    expect(await run.left()).toEqual([MOVED_ON]);
+  });
+
   it('is not written again over what was written since', async () => {
     const run = await setup();
     await run.check();
