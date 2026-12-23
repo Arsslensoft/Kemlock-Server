@@ -153,6 +153,37 @@ describe('a held item', () => {
     expect(findHeld(store)).toHaveLength(1);
   });
 
+  it('is what a revision under a key version ahead of the chain is, until the chain has it', async () => {
+    const { store, sync, chain } = setup();
+    await sync(await sealed(1, 'ours'));
+    // The chain read here is behind the revision served.
+    chain.keyVersion = CURRENT - 1;
+    await sync(await sealed(2, 'newer'));
+    expect(store.items.get(ITEM)).toMatchObject({ revision: 1, held: true, data: { name: 'ours' } });
+    expect(store.floors.get(OWNER)?.get(ITEM)?.revision).toBe(1);
+
+    chain.keyVersion = CURRENT;
+    await sync();
+    expect(store.items.get(ITEM)).toMatchObject({ revision: 2, data: { name: 'newer' } });
+    expect(store.items.get(ITEM)?.held).toBeFalsy();
+    expect(findHeld(store)).toEqual([]);
+  });
+
+  it.each(['signed', 'former', 'unknown'] as const)(
+    'loses its mark with the held revision when that is served without the flag (%s)',
+    async (verdict) => {
+      const { store, sync, verdicts } = setup();
+      const copy = await sealed(1, 'ours');
+      await sync(copy);
+      await sync({ ...copy, held: true } as ItemDto);
+      verdicts.set(1, verdict);
+      await sync(verdict === 'signed' ? { ...copy, keyVersion: 1 } : copy);
+      expect(store.items.get(ITEM)).toMatchObject({ revision: 1, data: { name: 'ours' } });
+      expect(store.items.get(ITEM)?.held).toBeFalsy();
+      expect(findHeld(store)).toEqual([]);
+    },
+  );
+
   it('keeps the open copy when the same revision is served under a replaced key, unflagged', async () => {
     const { store, sync } = setup();
     const copy = await sealed(1, 'ours');

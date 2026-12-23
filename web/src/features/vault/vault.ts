@@ -619,8 +619,8 @@ async function heldByKeys(
   if (!dto.collectionId) return undefined;
   const collection = await deps.chainCollection?.(space, dto.collectionId);
   if (!collection) return undefined;
-  // A version ahead of the chain read here is not refused for good: it is tried again.
-  if (dto.keyVersion > collection.keyVersion) return undefined;
+  // A version ahead of the chain read here is held too, not refused for good: taken now it would not
+  // open, would empty the item and raise its floor. It is judged again at every sync.
   if (dto.keyVersion === collection.keyVersion) {
     if (!collection.marked || (await acceptedBefore(deps, store, floor, floored, dto))) return undefined;
   }
@@ -666,6 +666,16 @@ async function oldCopyOfDeleted(deps: VaultDeps, store: VaultStore, dto: ItemDto
  * each party checks"). Nothing already taken in is ever taken away by it.
  */
 async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
+  const epoch = store.epoch;
+  await judgeServed(deps, store, dto);
+  if (store.epoch !== epoch) return;
+  // The mark on the accepted copy goes with the held revision it stood for, however that one left.
+  const item = store.items.get(dto.id);
+  if (!item?.held || item.owner !== dto.owner || store.held.get(dto.id)?.verdict === 'held') return;
+  store.items.set(dto.id, { ...item, held: false });
+}
+
+async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<void> {
   // A lock or sign-out resets the store while this waits: nothing is kept after that, not an item
   // that did not open for want of the keys, and not a floor.
   const epoch = store.epoch;
