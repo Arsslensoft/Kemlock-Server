@@ -141,6 +141,9 @@ pub trait DeviceNotices: Send + Sync {
     /// `expires_at`, so it can show a notification while locked.
     fn nudge_approval(&self, _user: UserId, _expires_at: OffsetDateTime) {}
 
+    /// Tells the account's signed-in devices to look, and no locked phone to ring.
+    fn nudge_quietly(&self, _user: UserId) {}
+
     fn new_device(&self, notice: NewDeviceNotice) -> impl Future<Output = ()> + Send;
 }
 

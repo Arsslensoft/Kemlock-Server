@@ -20,7 +20,7 @@ use kemlock_domain::unlock::{
 };
 use kemlock_domain::{DeviceId, Email, UserId};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 
@@ -384,6 +384,8 @@ pub(crate) struct FakeNotices {
     /// Emergency mails don't go out, as with a mail server that is down.
     mail_down: Arc<AtomicBool>,
     nudged: Arc<Mutex<Vec<UserId>>>,
+    /// How many of those ring a locked phone.
+    rung: Arc<AtomicUsize>,
 }
 
 impl FakeNotices {
@@ -397,6 +399,11 @@ impl FakeNotices {
             .lock()
             .expect("the notices lock isn't poisoned")
             .clone()
+    }
+
+    /// How many times a locked phone was told that a device asks to sign in.
+    pub(crate) fn rung(&self) -> usize {
+        self.rung.load(Ordering::SeqCst)
     }
 
     pub(crate) fn new_devices(&self) -> Vec<NewDeviceNotice> {
@@ -416,6 +423,14 @@ impl FakeNotices {
 
 impl DeviceNotices for FakeNotices {
     fn nudge_approval(&self, user: UserId, _expires_at: OffsetDateTime) {
+        self.rung.fetch_add(1, Ordering::SeqCst);
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .push(user);
+    }
+
+    fn nudge_quietly(&self, user: UserId) {
         self.nudged
             .lock()
             .expect("the notices lock isn't poisoned")

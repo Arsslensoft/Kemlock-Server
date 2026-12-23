@@ -385,6 +385,12 @@ impl DeviceNotices for Notices {
         }
     }
 
+    fn nudge_quietly(&self, user: UserId) {
+        if let Some(nudge) = &self.nudger {
+            nudge(user, Nudge::Sync);
+        }
+    }
+
     async fn new_device(&self, notice: NewDeviceNotice) {
         self.send(Notice::ApprovalRequest(notice)).await;
     }

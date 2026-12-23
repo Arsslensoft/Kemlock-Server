@@ -2,8 +2,8 @@
 //!
 //! Nudges queue and are gathered for a short window, so a burst of writes (an import, a batch)
 //! sends one push per device rather than one per item. An account with a sign-in request among
-//! them gets one `approval` push, and no `sync` beside it: the app syncs when it reads requests. Only the replica that took the write
-//! pushes: the dispatcher is fed by the local commit, never by the fan-out between replicas.
+//! them gets one `approval` push, and no `sync` beside it: an app that hears it syncs too. Only the
+//! replica that took the write pushes: the dispatcher is fed by the local commit, never by the fan-out between replicas.
 //!
 //! Each device is pushed to by its kind:
 //!

@@ -286,6 +286,8 @@ async fn all_addresses_take_thirty_an_hour_and_the_rest_are_stored_held_back_and
     assert_eq!(notices.new_devices().len(), NOTICES_PER_HOUR + 1);
     // Nor do they wake its devices, which find them at their next sync.
     assert_eq!(notices.nudged().len(), HOURLY_REQUEST_LIMIT);
+    // And only the first few ring a locked phone.
+    assert_eq!(notices.rung(), NOTICES_PER_HOUR);
     let listed = list_approvals(&world).execute(&open).await.expect("lists");
     assert_eq!(listed.len(), HOURLY_REQUEST_LIMIT + 2);
     assert!(listed.iter().any(|p| p.id == held.id));

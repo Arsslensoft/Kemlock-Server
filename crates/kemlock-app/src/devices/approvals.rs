@@ -65,7 +65,8 @@ fn answer_error(e: ApprovalError) -> AppError {
     }
 }
 
-/// How many of an account's requests in an hour the owner is mailed about.
+/// How many of an account's requests in an hour the owner is mailed about, and a locked phone
+/// rings for.
 pub const NOTICES_PER_HOUR: usize = 3;
 
 /// What a new device says when it asks.
@@ -250,11 +251,13 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             return Ok(true);
         }
         // The person is waiting at the new device: the account's others show the request now, not
-        // at their next sync. One held back is found then.
-        self.notices.nudge_approval(user.id, answer.expires_at);
-        // Only the first few requests of an hour are mailed: the rest are still shown on the
-        // account's open devices, but cost its owner no more mail.
-        if recent.len() < NOTICES_PER_HOUR {
+        // at their next sync. One held back is found then. Only the first few requests of an hour
+        // are mailed and ring a locked phone, or anyone who knows the email could keep it ringing:
+        // the rest are still shown on the account's open devices.
+        if recent.len() >= NOTICES_PER_HOUR {
+            self.notices.nudge_quietly(user.id);
+        } else {
+            self.notices.nudge_approval(user.id, answer.expires_at);
             self.notices
                 .new_device(NewDeviceNotice {
                     to: user.email,
