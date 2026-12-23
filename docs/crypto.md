@@ -1387,12 +1387,18 @@ keeps one of them from freezing it.
   so the manifest does not outgrow the server's size limit.
 - **A deleted item served again.** At a revision above its tombstone's it was written since, or made
   up: it is taken like any item no list names (on its write signature, or held). At or below it,
-  within 180 days of the deletion, it is *resurrected*; later, it is taken only when the manifest
-  lists exactly it as live (an id made again once the tombstone was dropped), never on its write
-  signature alone, which an old copy has too.
-- **Leaving items out.** A list signed over one that can't be read carries the entries of the old one
-  that still match what is served. Where it would still leave out an item the client has not seen
-  deleted, the client names the items and signs only once the person has said so.
+  within 180 days of the deletion, it is *resurrected*. Later the id may have been made again from
+  revision 1, and no list or signature tells that from the deleted copy served once more: it is a
+  new write only when this device made it, or when the `updatedAt` or `addedAt` in it is more than
+  5 minutes after the deletion was first seen, and is then judged as any item. Anything else,
+  content that can't be read included, is **held**: not shown as current, not newly listed, and
+  named to the person, who deletes it or keeps it (written again, `updatedAt` now). After a restored
+  server is accepted, a client keeps the deletions older than 180 days and holds by them; the
+  younger ones it makes again.
+- **Leaving items out.** A list signed over one that can't be read, or over a former-signed one,
+  carries the entries of the old one that still match what the client accepts. Where it would still
+  leave out an item the client has not seen deleted, the client names the items and signs only once
+  the person has said so.
 
 ## Signed item writes
 
