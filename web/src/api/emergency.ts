@@ -1,6 +1,7 @@
 // Emergency access (crates/kemlock-api-kem/src/routes/emergency.rs): a contact the account's owner
 // names, the wait before they can ask, and the root key sealed to their kx1 key.
 import type { Api } from './client';
+import type { Proof } from './twoStep';
 
 export type EmergencyKind = 'view' | 'takeover';
 export type EmergencyState =
@@ -92,7 +93,9 @@ export function createEmergencyApi(http: Http) {
         body: keyVersion === undefined ? { sealedKey } : { sealedKey, keyVersion },
       }),
     initiate: (id: string) => post(id, 'initiate'),
-    approve: (id: string) => post(id, 'approve'),
+    /** Skips the wait and releases the key at once, so it takes a fresh proof. */
+    approve: (id: string, proof: Proof) =>
+      http.request<EmergencyGrantDto>({ method: 'POST', path: `${grants}/${id}/approve`, body: { proof } }),
     reject: (id: string) => post(id, 'reject'),
     key: (id: string) => http.request<KeyReleaseDto>({ method: 'GET', path: `${grants}/${id}/key` }),
     /** The live items of the grantor's own vault; only while the key is released. */

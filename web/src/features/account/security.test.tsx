@@ -48,6 +48,7 @@ function emergencyProps(over: Partial<EmergencyCardProps> = {}): EmergencyCardPr
     grantors: [],
     confirming: null,
     released: null,
+    askProof: vi.fn(),
     cryptoAvailable: true,
     busy: false,
     now: new Date('2026-11-22T00:00:00Z'),
@@ -57,7 +58,7 @@ function emergencyProps(over: Partial<EmergencyCardProps> = {}): EmergencyCardPr
       startConfirm: vi.fn(),
       cancelConfirm: vi.fn(),
       confirm: vi.fn(),
-      approve: vi.fn(),
+      approve: vi.fn(async () => true),
       reject: vi.fn(),
       accept: vi.fn(),
       initiate: vi.fn(),
@@ -496,7 +497,15 @@ describe('EmergencyCard', () => {
     await user.click(screen.getByRole('button', { name: 'Refuse the request of jordan@example.co' }));
     expect(props.emergency.actions.reject).toHaveBeenCalledWith('g1');
     await user.click(screen.getByRole('button', { name: 'Approve the request of jordan@example.co' }));
-    expect(props.emergency.actions.approve).toHaveBeenCalledWith('g1');
+    // One press releases nothing: a warning and a fresh proof come first.
+    expect(props.emergency.actions.approve).not.toHaveBeenCalled();
+    expect(props.emergency.askProof).toHaveBeenCalled();
+    const form = screen.getByRole('form', { name: 'Give jordan@example.co your vault now?' });
+    const release = within(form).getByRole('button', { name: 'Release the key' });
+    expect(release).toBeDisabled();
+    await user.type(within(form).getByRole('textbox'), ' 123456 ');
+    await user.click(release);
+    expect(props.emergency.actions.approve).toHaveBeenCalledWith('g1', '123456');
   });
 
   it('removes a contact', async () => {

@@ -293,8 +293,11 @@ export default function Security() {
               onClose={() => setReleased(null)}
             />
           ) : undefined,
+          keyProof: secondSteps.props.keyProof,
+          passwordProof,
+          askProof: () => void secondSteps.props.actions.askProof(),
           cryptoAvailable: sharingCrypto.available,
-          busy: pending,
+          busy: pending || !stepsKnown,
           actions: {
             invite: (input) => change(() => emergencyApi.invite(input)).then((made) => made !== undefined),
             revoke: (id) => void change(() => emergencyApi.revoke(id).then(() => true)),
@@ -315,7 +318,8 @@ export default function Security() {
                 if (done) setConfirming(null);
               });
             },
-            approve: (id) => void change(() => emergencyApi.approve(id)),
+            approve: (id, proof) =>
+              change(async () => emergencyApi.approve(id, await wire(proof))).then((done) => done !== undefined),
             reject: (id) => void change(() => emergencyApi.reject(id)),
             accept: (id) => void change(() => emergencyApi.accept(id)),
             initiate: (id) => void change(() => emergencyApi.initiate(id)),

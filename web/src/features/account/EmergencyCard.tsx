@@ -9,6 +9,8 @@ import { TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
 import { TextInput } from './controls';
 import { daysLeft } from './emergencyModel';
+import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
+import { ProofAgain, ProofHint } from './proofMail';
 
 export interface EmergencyConfirmState {
   view: GrantViewDto;
@@ -23,7 +25,8 @@ export interface EmergencyActions {
   startConfirm: (view: GrantViewDto) => void;
   cancelConfirm: () => void;
   confirm: () => void;
-  approve: (id: string) => void;
+  /** Releases the key now; true when it is done. */
+  approve: (id: string, proof: UiProof) => Promise<boolean>;
   reject: (id: string) => void;
   accept: (id: string) => void;
   initiate: (id: string) => void;
@@ -37,6 +40,12 @@ export interface EmergencyCardProps {
   /** The grantor whose vault is open, and what shows it. */
   released: { grantor: string; kind: EmergencyKind } | null;
   releasedVault?: ReactNode;
+  /** What approving early asks: a fresh proof, as replacing the Recovery Kit does. */
+  keyProof?: KeyProof | undefined;
+  /** No second step is on, so the master password is the proof. */
+  passwordProof?: boolean | undefined;
+  /** Mails the one-time code that proves the owner. */
+  askProof: () => void;
   cryptoAvailable: boolean;
   busy: boolean;
   now?: Date;
@@ -49,6 +58,9 @@ export function EmergencyCard({
   confirming,
   released,
   releasedVault,
+  keyProof,
+  passwordProof = false,
+  askProof,
   cryptoAvailable,
   busy,
   now = new Date(),
@@ -60,6 +72,12 @@ export function EmergencyCard({
   const [wait, setWait] = useState('7');
   // The contact whose Remove was pressed, until the dialog is answered.
   const [removing, setRemoving] = useState<GrantViewDto | null>(null);
+  // The request whose Approve was pressed: nothing is released until the owner proves it is them.
+  const [approving, setApproving] = useState<string | null>(null);
+  const [proof, setProof] = useState<UiProof>('');
+  const approvingView = trustedContacts?.find(
+    (view) => view.grant.id === approving && view.grant.state === 'recovery-initiated',
+  );
 
   const waitDays = Number.parseInt(wait, 10);
   // Invite waits for an address and a wait the server takes, so pressing it never does nothing.
@@ -183,7 +201,11 @@ export function EmergencyCard({
                     size="small"
                     aria-label={t('emergency.approveFor', { name: grant.granteeEmail })}
                     isDisabled={busy}
-                    onPress={() => actions.approve(grant.id)}
+                    onPress={() => {
+                      setProof('');
+                      setApproving(grant.id);
+                      askProof();
+                    }}
                   >
                     {t('emergency.approve')}
                   </Button>
@@ -202,6 +224,47 @@ export function EmergencyCard({
           );
         })
       )}
+
+      {approvingView ? (
+        <form
+          className="panel-body"
+          aria-label={t('emergency.approve.title', { name: approvingView.grant.granteeEmail })}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (busy || proofBlank(proof)) return;
+            void actions.approve(approvingView.grant.id, proofValue(proof)).then((done) => {
+              if (done) {
+                setApproving(null);
+                setProof('');
+              } else {
+                // A security key's answer works once, so it is not kept for another try.
+                setProof(keepAfterFailure);
+              }
+            });
+          }}
+        >
+          <h3 className="lbl">{t('emergency.approve.title', { name: approvingView.grant.granteeEmail })}</h3>
+          <Notice tone="warn">
+            <p>{t('emergency.approve.body', { name: approvingView.grant.granteeEmail })}</p>
+          </Notice>
+          <ProofHint sent="security.kit.proofSent" password={passwordProof} />
+          <ProofInput value={proof} onChange={setProof} keyProof={keyProof} busy={busy} masterPassword={passwordProof} />
+          <div className="actions">
+            <Button type="submit" variant="danger" isDisabled={busy || proofBlank(proof)}>
+              {t('emergency.approve.confirm')}
+            </Button>
+            <ProofAgain busy={busy} onPress={askProof} />
+            <Button
+              onPress={() => {
+                setApproving(null);
+                setProof('');
+              }}
+            >
+              {t('action.cancel')}
+            </Button>
+          </div>
+        </form>
+      ) : null}
 
       {adding ? (
         <form className="inline-form" noValidate onSubmit={submit} aria-label={t('emergency.add')}>
