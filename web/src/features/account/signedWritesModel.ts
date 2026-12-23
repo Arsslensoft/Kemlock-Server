@@ -1,6 +1,7 @@
 // The signed-only flag of the account's own vault: turning it on, and turning it off with the
 // password again. No React in here, so it is tested with fakes.
 import type { OwnerSigningApi } from '@/api/ownerSigning';
+import { type Passwordless, passwordlessReady } from './passwordless';
 import type { StepProof } from './ProofInput';
 import { type ReauthDeps, reauthenticate } from './reauth';
 
@@ -17,8 +18,8 @@ export function requireSignedWrites(deps: Pick<SignedWritesDeps, 'api'>, userId:
 }
 
 /**
- * Takes the flag off: the password again and, with a second step on, a fresh proof. False, with
- * nothing sent, when the password is missing or a second step is on and the proof is.
+ * Takes the flag off: the password again and, with a second step on, a fresh proof, or without a
+ * password as `passwordless` says. False, with nothing sent, when what that takes is missing.
  */
 export async function clearSignedWrites(
   deps: SignedWritesDeps,
@@ -29,9 +30,15 @@ export async function clearSignedWrites(
     secretKey?: string | undefined;
     proof?: StepProof | undefined;
     secondStep: boolean;
+    passwordless?: Passwordless | undefined;
   },
 ): Promise<boolean> {
   const proof = typeof input.proof === 'string' ? input.proof.trim() : input.proof;
+  if (input.passwordless) {
+    if (!passwordlessReady(input.passwordless, proof)) return false;
+    await deps.api.clear(ownVault(input.userId), undefined, input.passwordless === 'key' ? proof : undefined);
+    return true;
+  }
   if (input.password === '' || (input.secondStep && (proof === undefined || proof === ''))) return false;
   const password = await reauthenticate(deps, input.email, input.password, input.secretKey);
   await deps.api.clear(ownVault(input.userId), password, input.secondStep ? proof : undefined);

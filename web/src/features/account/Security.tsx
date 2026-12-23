@@ -19,6 +19,7 @@ import { sharingCrypto } from '@/sharing/crypto';
 import type { EmergencyConfirmState } from './EmergencyCard';
 import { bundleIsGranteesOwn, confirmEmergencyContact } from './emergencyModel';
 import { EmergencyVault } from './EmergencyVault';
+import { passwordlessKind } from './passwordless';
 import type { ReleasedGrant } from './emergencyVault';
 import { useDeleteAccount } from './useDeleteAccount';
 import { useRecoveryKit } from './useRecoveryKit';
@@ -102,13 +103,23 @@ export default function Security() {
   const accountEmail = profile.data?.email ?? state.email ?? '';
   const usesSecretKey = (profile.data?.secretKeyVersion ?? 0) >= 1;
   const rotation = useRotateKeys(accountEmail, hasSecondStep, usesSecretKey);
-  const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey);
+  // With no password, deleting the account and clearing signed writes prove by a key, or by a fresh
+  // single sign-on where there is none. Both lists have to be read to know which.
+  const passwordless = passwordlessKind(
+    hasPassword,
+    (passkeys.data?.length ?? 0) + (secondSteps.props.securityKeys?.length ?? 0),
+  );
+  // A browser with no WebAuthn is never told the security keys: it can use none anyway.
+  const keysUnknown =
+    hasPassword === false && secondSteps.props.securityKeys === undefined && secondSteps.props.securityKeysAvailable !== false;
+  const signedWrites = useSignedWrites(accountEmail, hasSecondStep, usesSecretKey, passwordless);
   const navigate = useNavigate();
   const deleteAccount = useDeleteAccount(
     accountEmail,
     hasSecondStep,
     () => void navigate({ to: '/sign-in' }),
     usesSecretKey,
+    passwordless,
   );
   const loadFailed =
     twoStepList.isError || secondSteps.loadFailed || profile.isError || passkeys.isError;
@@ -201,8 +212,8 @@ export default function Security() {
         }}
         recoveryKit={{ ...recoveryKit.props, busy: recoveryKit.props.busy || !stepsKnown }}
         rotateKeys={{ ...rotation.props, busy: rotation.props.busy || !stepsKnown }}
-        signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown }}
-        deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown }}
+        signedWrites={{ ...signedWrites.props, busy: signedWrites.props.busy || !stepsKnown || keysUnknown }}
+        deleteAccount={{ ...deleteAccount.props, busy: deleteAccount.props.busy || !stepsKnown || keysUnknown }}
         totpError={totpRun.error}
         onTurnOffTotp={async (proof) => {
           const done = await totpRun.run(async () => api.totpOff(await wire(proof)).then(() => true));
