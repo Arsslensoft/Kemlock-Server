@@ -513,19 +513,20 @@ impl<S: FedStore> Replica<S> {
         }
     }
 
-    /// Applies a `member-signed-out` home record this server stored as applied.
-    pub(crate) async fn apply_signed_out_record(&self, record: &HomeRecord) {
+    /// Applies a `member-signed-out` home record this server stored as applied. `false` when the
+    /// store failed, so it is worth doing again.
+    pub(crate) async fn apply_signed_out_record(&self, record: &HomeRecord) -> bool {
         let gone = match SignedOut::from_payload(&record.payload) {
             Ok(gone) => gone,
             Err(e) => {
                 tracing::warn!(error = %e, "a signed-out record is not valid");
-                return;
+                return true;
             }
         };
         if !matches!(record.vault, Owner::Space(_))
             || !self.belongs_to(record.vault, gone.user).await
         {
-            return;
+            return true;
         }
         // The servers this space has a record of the account by. A space whose home was never
         // that of the member has none, so it can't touch the copy.
@@ -533,7 +534,7 @@ impl<S: FedStore> Replica<S> {
             Ok(records) => whole_records(&records),
             Err(e) => {
                 tracing::warn!(error = %e, "the records of a space could not be read");
-                return;
+                return false;
             }
         };
         let vouched: Vec<ServerId> = records
@@ -547,7 +548,9 @@ impl<S: FedStore> Replica<S> {
             .await
         {
             tracing::warn!(error = %e, "a member's devices could not be signed out");
+            return false;
         }
+        true
     }
 
     /// Applies, once, the member records of the kinds a server stored before it knew them: a
@@ -558,6 +561,7 @@ impl<S: FedStore> Replica<S> {
         }
         // What this server signed itself it has nothing to learn from.
         let me = self.server_id();
+        let mut complete = true;
         for settings in self.store.list_vaults().await? {
             if !matches!(settings.owner, Owner::Space(_)) || settings.policy != Policy::Federated {
                 continue;
@@ -580,22 +584,27 @@ impl<S: FedStore> Replica<S> {
             }
             // The sign-outs go on both sides of the accounts, as when a member's record arrives.
             for record in &signed_out {
-                self.apply_signed_out_record(record).await;
+                complete &= self.apply_signed_out_record(record).await;
             }
             for record in accounts.values() {
                 if record.kind == members::HEIR_KIND && record.signer != me {
-                    self.apply_member_record(record).await;
+                    complete &= self.apply_member_record(record).await;
                 }
             }
             for record in &signed_out {
-                self.apply_signed_out_record(record).await;
+                complete &= self.apply_signed_out_record(record).await;
             }
         }
-        Ok(self.store.mark_member_records_replayed().await?)
+        // What the store failed to take is tried again at the next start.
+        if complete {
+            self.store.mark_member_records_replayed().await?;
+        }
+        Ok(())
     }
 
     /// Applies a `member-account` or `member-heir` home record this server stored as applied.
-    pub(crate) async fn apply_member_record(&self, record: &HomeRecord) {
+    /// `false` when the store failed, so it is worth doing again.
+    pub(crate) async fn apply_member_record(&self, record: &HomeRecord) -> bool {
         let parsed = if record.kind == members::HEIR_KIND {
             Inherited::from_payload(&record.payload).map(|h| (Some(h.origin), h.account))
         } else {
@@ -605,11 +614,11 @@ impl<S: FedStore> Replica<S> {
             Ok(parsed) => parsed,
             Err(e) => {
                 tracing::warn!(error = %e, "a member account record is not valid");
-                return;
+                return true;
             }
         };
         if origin.is_some() && !matches!(record.vault, Owner::Space(_)) {
-            return;
+            return true;
         }
         // The home may only publish accounts that belong to its vault: the owner of a personal
         // vault, or a confirmed member of a space as this server knows it. Otherwise the home of
@@ -621,7 +630,7 @@ impl<S: FedStore> Replica<S> {
                 vault = ?record.vault,
                 "a member account record for an account that is not in the vault was refused"
             );
-            return;
+            return true;
         }
         // The server keeps only a public-key bundle whose own signature verifies (docs/crypto.md),
         // and a peer's copy is no exception. An account with no keys yet has an empty bundle.
@@ -630,14 +639,14 @@ impl<S: FedStore> Replica<S> {
                 user = %account.id,
                 "a member account record whose public-key bundle does not verify was refused"
             );
-            return;
+            return true;
         }
         if !past_bundles_are_signed(&account) {
             tracing::warn!(
                 user = %account.id,
                 "a member account record whose past bundles do not verify was refused"
             );
-            return;
+            return true;
         }
         let applied = match origin {
             Some(origin) => {
@@ -657,8 +666,12 @@ impl<S: FedStore> Replica<S> {
                 "a member's account was not copied: this server has an account with that id or email"
             ),
             Ok(MemberApply::Applied | MemberApply::Unchanged) => {}
-            Err(e) => tracing::warn!(error = %e, "a member account could not be stored"),
+            Err(e) => {
+                tracing::warn!(error = %e, "a member account could not be stored");
+                return false;
+            }
         }
+        true
     }
 
     /// At the home: publishes a home record for every member account of `vault` that changed since
