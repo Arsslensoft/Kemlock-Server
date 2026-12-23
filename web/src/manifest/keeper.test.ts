@@ -81,7 +81,7 @@ function served(manifest: Manifest, signer = ACCOUNT, forged = false): ManifestD
 
 function setup(
   options: {
-    spaceSigner?: (space: string, signer: string) => Promise<Uint8Array | null>;
+    spaceSigner?: (space: string, signer: string, options?: { former?: boolean }) => Promise<Uint8Array | null>;
     spaces?: () => Promise<string[]>;
     maxBytes?: number;
   } = {},
@@ -341,6 +341,30 @@ describe('checking what the server serves against the manifest', () => {
 
 describe('a space’s manifest', () => {
   const SPACE_ID = SPACE.slice('space:'.length);
+
+  it('is still read when its signer has since been taken out', async () => {
+    // The member answers only for what they signed before.
+    const run = setup({
+      spaceSigner: async (_space, _signer, options) => (options?.former ? utf8(MEMBER) : null),
+    });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 2, 'one')] }, MEMBER));
+    await run.sync([item(A, 2, 'one', SPACE)]);
+    expect(run.keeper.getWarning().manifests).toEqual([]);
+    expect((await run.records.get(`${ACCOUNT}|${SPACE}`))?.counter).toBe(2);
+    expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+  });
+
+  it('is still read when it is the very bytes accepted before, whoever signed them', async () => {
+    let member = true;
+    const run = setup({ spaceSigner: async () => (member ? utf8(MEMBER) : null) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
+    await run.sync([]);
+    member = false;
+    expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
+    // Other bytes from a signer nothing vouches for are refused.
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }, MEMBER));
+    expect(await run.keeper.acceptedManifest(SPACE)).toBeNull();
+  });
 
   it('is checked with the bundle of a signer the space vouches for, and only then', async () => {
     const vouched = vi.fn(async () => utf8(MEMBER));

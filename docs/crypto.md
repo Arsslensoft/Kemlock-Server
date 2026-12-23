@@ -1525,6 +1525,13 @@ signature verifies, by the account itself or by a member allowed to write the co
 deletion by that writer, not a "deleted by another device or the server". It is not flagged, and the
 next manifest may list the item as deleted.
 
+A space's manifest stays readable after its signer is gone. A client accepts the very bytes it
+verified before, whoever may sign now, and otherwise one signed by a member since taken out or set
+to view, under the bundle the chain state keeps for them. Without that, removing whoever signed last
+would leave a space whose marked keys could never be replaced. A client cannot tell when such a list
+was signed, so a removed member together with the server could sign one afterwards and have it read
+as the last one; the honest server refuses it, and the counter still cannot go back.
+
 ### The signed-only flag
 
 An older Kemlock client and the import tools can't sign. So the server keeps,

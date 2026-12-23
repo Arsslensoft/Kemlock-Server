@@ -240,10 +240,14 @@ export function createManifestKeeper(deps: KeeperDeps) {
     return ledger;
   }
 
-  /** A manifest the server served, if it is one of `owner`'s with a good signature; else null. */
+  /**
+   * A manifest the server served, if it is one of `owner`'s with a good signature, or the very bytes
+   * this browser accepted before (`record`); else null.
+   */
   async function read(
     owner: string,
     dto: ManifestDto,
+    record: ManifestRecord | undefined,
   ): Promise<{ manifest: Manifest; bytes: Uint8Array } | null> {
     let bytes: Uint8Array;
     let signature: Uint8Array;
@@ -256,12 +260,19 @@ export function createManifestKeeper(deps: KeeperDeps) {
       return null;
     }
     if (!manifest || manifest.owner !== owner || manifest.counter !== dto.counter) return null;
+    // Verified when it was recorded; its signer may have lost the right to sign since.
+    if (record && encodeB64(bytes) === record.manifest) return { manifest, bytes };
     if (isOwnVault(owner)) {
       // The account's own key, never a bundle the server served.
       if (!(await deps.crypto.manifestVerifyOwn(bytes, signature))) return null;
     } else {
       // A failure to reach the member list is not a verdict: it propagates.
-      const bundle = await deps.spaceSigner(owner.slice('space:'.length), dto.signer);
+      // The last list may be signed by someone since taken out or set to view: the server takes
+      // none from them any more, and without theirs there is nothing to replace a marked key from.
+      const space = owner.slice('space:'.length);
+      const bundle =
+        (await deps.spaceSigner(space, dto.signer)) ??
+        (await deps.spaceSigner(space, dto.signer, { former: true }));
       if (!bundle || !(await deps.crypto.manifestVerify(bundle, bytes, signature))) return null;
     }
     return { manifest, bytes };
@@ -285,7 +296,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (record) checked.problem = 'dropped';
       return checked;
     }
-    const verified = await read(owner, served);
+    const verified = await read(owner, served, record);
     if (!verified) {
       checked.problem = 'invalid';
       return checked;
