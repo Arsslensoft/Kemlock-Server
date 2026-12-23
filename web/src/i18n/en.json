@@ -459,10 +459,10 @@
   "newItem.conflict.overwrite": "Overwrite with my changes",
 
   "trash.title": "Trash",
-  "trash.lede": "Deleted items wait here for 30 days on every app, still encrypted, then go for good.",
+  "trash.lede": "Deleted items wait here, still encrypted. The Kemlock apps delete them for good after 30 days; the web vault leaves them until you delete them.",
   "trash.empty": "Empty trash",
   "trash.none.title": "The Trash is empty",
-  "trash.none.body": "Items you delete wait here for 30 days before they go for good.",
+  "trash.none.body": "Items you delete wait here. The Kemlock apps delete them for good after 30 days.",
   "trash.deleted": "Deleted",
   "trash.goneOn": "Gone for good",
   "trash.restoreItem": "Restore {name}",
