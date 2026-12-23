@@ -35,6 +35,6 @@ pub use session::{
     serve_session_within,
 };
 pub use state::{
-    FAILED_HELLOS_PER_MINUTE, FedEvent, FedState, KEY_RECORDS_PER_MINUTE,
-    KEY_RECORDS_PER_MINUTE_ALL,
+    FAILED_HELLOS_PER_MINUTE, FedEvent, FedState, IDLE_TIMEOUT, KEY_RECORDS_PER_MINUTE,
+    KEY_RECORDS_PER_MINUTE_ALL, MAX_SESSIONS_PER_PEER,
 };

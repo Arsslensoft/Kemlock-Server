@@ -6,6 +6,7 @@ use kemlock_federation::{FedStore, NonceCache, Replica};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -23,6 +24,35 @@ pub const KEY_RECORDS_PER_MINUTE: u32 = 20;
 pub const KEY_RECORDS_PER_MINUTE_ALL: u32 = 300;
 /// The most addresses whose failed hellos or key-record posts are counted at once.
 const MAX_SOURCES: usize = 8192;
+
+/// The most sessions one paired server may hold open at once. A visit is one session and each file
+/// fetched on demand is another, so this is far above what an honest peer needs, and keeps one
+/// that opens them and stays from using up the listener's connections.
+pub const MAX_SESSIONS_PER_PEER: u32 = 64;
+/// How long an open session may go without a frame before it is let go: longer than a whole visit
+/// may take, so an honest peer busy with what it was sent is never cut.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// The sessions each peer holds open.
+type Sessions = Arc<std::sync::Mutex<HashMap<ServerId, u32>>>;
+
+/// One of a peer's sessions; dropping it gives the place back.
+pub(crate) struct SessionSlot {
+    sessions: Sessions,
+    peer: ServerId,
+}
+
+impl Drop for SessionSlot {
+    fn drop(&mut self) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = sessions.get_mut(&self.peer) {
+            *open = open.saturating_sub(1);
+            if *open == 0 {
+                sessions.remove(&self.peer);
+            }
+        }
+    }
+}
 
 /// The network a source address is counted as: an IPv6 address by its `/64`, which is what one
 /// subscriber is given, so one host can't take a fresh address for each request; an IPv4 address
@@ -143,6 +173,9 @@ pub struct FedState<S> {
     pub(crate) failed_hellos: Arc<std::sync::Mutex<FailedHellos>>,
     pub(crate) key_records: Arc<std::sync::Mutex<KeyRecordLimits>>,
     pub(crate) events: Option<UnboundedSender<FedEvent>>,
+    sessions: Sessions,
+    max_sessions_per_peer: u32,
+    pub(crate) idle_timeout: Duration,
 }
 
 impl<S> Clone for FedState<S> {
@@ -153,6 +186,9 @@ impl<S> Clone for FedState<S> {
             failed_hellos: self.failed_hellos.clone(),
             key_records: self.key_records.clone(),
             events: self.events.clone(),
+            sessions: self.sessions.clone(),
+            max_sessions_per_peer: self.max_sessions_per_peer,
+            idle_timeout: self.idle_timeout,
         }
     }
 }
@@ -165,6 +201,9 @@ impl<S: FedStore> FedState<S> {
             failed_hellos: Arc::new(std::sync::Mutex::new(FailedHellos::default())),
             key_records: Arc::new(std::sync::Mutex::new(KeyRecordLimits::default())),
             events: None,
+            sessions: Sessions::default(),
+            max_sessions_per_peer: MAX_SESSIONS_PER_PEER,
+            idle_timeout: IDLE_TIMEOUT,
         }
     }
 
@@ -172,6 +211,32 @@ impl<S: FedStore> FedState<S> {
     pub fn with_events(mut self, events: UnboundedSender<FedEvent>) -> FedState<S> {
         self.events = Some(events);
         self
+    }
+
+    /// Replaces [`MAX_SESSIONS_PER_PEER`].
+    pub fn with_max_sessions_per_peer(mut self, limit: u32) -> FedState<S> {
+        self.max_sessions_per_peer = limit;
+        self
+    }
+
+    /// Replaces [`IDLE_TIMEOUT`].
+    pub fn with_idle_timeout(mut self, timeout: Duration) -> FedState<S> {
+        self.idle_timeout = timeout;
+        self
+    }
+
+    /// A place for one more session of `peer`, or `None` when it holds as many as it may.
+    pub(crate) fn open_session(&self, peer: ServerId) -> Option<SessionSlot> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = sessions.entry(peer).or_insert(0);
+        if *open >= self.max_sessions_per_peer {
+            return None;
+        }
+        *open += 1;
+        Some(SessionSlot {
+            sessions: self.sessions.clone(),
+            peer,
+        })
     }
 
     pub fn replica(&self) -> &Arc<Replica<S>> {

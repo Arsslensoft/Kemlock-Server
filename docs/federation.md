@@ -229,6 +229,9 @@ nonce  = iv, with u64be(counter) XORed into its last 8 bytes
   epoch or the next and never an earlier one.
 - **Limits.** A payload is at most 4 MiB; a frame at most `29 + 4 MiB + 4096 + 16 + 1` bytes; a
   server also caps frames per peer per minute.
+- **Open sessions.** A server ends a session that has sent no frame for five minutes, holds at most
+  64 at once from one peer, and serves no further frame to a peer that is no longer paired. A
+  client opens a new session when one ends.
 
 ## Messages
 

@@ -323,6 +323,73 @@ async fn a_connection_that_never_sends_its_hello_is_let_go() {
 }
 
 #[tokio::test]
+async fn a_peer_holds_only_so_many_sessions_and_a_silent_one_is_let_go() {
+    use kemlock_federation::ports::{PeerRepo as _, PeerState};
+
+    let a = server(10);
+    let b = server(11);
+    pin_each_other(&a, &b).await;
+    let state = FedState::new(a.clone())
+        .with_max_sessions_per_peer(1)
+        .with_idle_timeout(std::time::Duration::from_secs(2));
+    let open = |state: FedState<MemoryStore>| {
+        let (mut server_end, client_end) = ends();
+        let running = tokio::spawn(async move { serve(&state, &mut server_end).await });
+        (running, client_end)
+    };
+
+    let (first, client_end) = open(state.clone());
+    let silent = b
+        .connect(
+            a.server_id(),
+            &a.identity().descriptor,
+            client_end,
+            unix_now(),
+        )
+        .await
+        .expect("connect");
+    let (second, client_end) = open(state.clone());
+    let refused = b
+        .connect(
+            a.server_id(),
+            &a.identity().descriptor,
+            client_end,
+            unix_now(),
+        )
+        .await;
+    assert!(refused.is_err(), "one session at a time");
+    assert!(matches!(
+        second.await.expect("the session task"),
+        SessionEnd::Refused(_)
+    ));
+
+    // It says nothing, and is let go; its place is free again.
+    assert_eq!(first.await.expect("the session task"), SessionEnd::Cut);
+    drop(silent);
+
+    let (third, client_end) = open(state.clone());
+    let mut channel = b
+        .connect(
+            a.server_id(),
+            &a.identity().descriptor,
+            client_end,
+            unix_now(),
+        )
+        .await
+        .expect("the place is free");
+    a.store()
+        .set_peer_state(b.server_id(), PeerState::Revoked)
+        .await
+        .expect("revoke");
+    let vault = Owner::User(UserId::random());
+    assert!(b.nudge(&mut channel, vault).await.is_err());
+    assert_eq!(
+        third.await.expect("the session task"),
+        SessionEnd::Refused(FedError::UnknownPeer)
+    );
+}
+
+#[tokio::test]
 async fn an_address_that_sends_failing_hellos_is_refused_unread_and_nobody_else_is() {
     let a = server(8);
     let b = server(9);
