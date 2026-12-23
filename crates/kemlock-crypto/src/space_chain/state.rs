@@ -45,7 +45,8 @@ pub struct Member {
     pub status: Status,
     pub invited_by: Id,
     /// Once confirmed: the member's bundle, its self-signature, and either the confirmation or
-    /// the `seq` of the member's last `rekey`.
+    /// the `seq` of the member's last `rekey`. A removal keeps the bundle and its signature, only
+    /// to verify what the member signed before it; it drops the rest.
     pub bundle: Option<Bundle>,
     pub bundle_signature: Vec<u8>,
     pub confirmation: Option<Confirmation>,

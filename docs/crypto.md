@@ -1737,7 +1737,7 @@ Verification turns a chain into a **state**. The state before the first record i
 | --- | --- |
 | head, epoch | `(seq, link)` of the last record, and its epoch. |
 | home | The server id and promotion hash of the last `fence`, or none. |
-| members | By account id: role, custom permissions (a set), status (`invited`, `confirmed` or `removed`), who invited them, and once confirmed their bundle, its self-signature, and either their confirmation (statement, signature, confirmer, `seq`) or the `seq` of their last `rekey`. |
+| members | By account id: role, custom permissions (a set), status (`invited`, `confirmed` or `removed`), who invited them, and once confirmed their bundle, its self-signature, and either their confirmation (statement, signature, confirmer, `seq`) or the `seq` of their last `rekey`. A removed member keeps only their last bundle and its self-signature. |
 | space | The space key version and whether it is **marked**; the space name's hash and name version. |
 | collections | By id: parent or none, name hash and name version, key version, marked or not. |
 | groups | By id: name hash and name version, and the set of member ids. |
@@ -1958,7 +1958,9 @@ is by grant only.
 - `member` is in the space (invalid).
 - `replace` is exactly the key refs `k` with a non-empty Lost(`k`) across this record (invalid).
 
-State: the member's status is `removed`, and the record keeps nothing else of them. Every grant
+State: the member's status is `removed`. The state keeps their last bundle and its
+self-signature, only to verify what they signed before the removal (a manifest, say): a removed
+member signs no record, and no key is sealed to them. Nothing else of them is kept. Every grant
 `user:<member>` is deleted, and the member leaves every group. Every key in `replace` is marked. So a
 confirmed member's removal always marks the space key, and every collection key they held. See
 "Removal and replacement".
