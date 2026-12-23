@@ -2,6 +2,7 @@
 // rules are part of the item's ciphertext: the server sees nothing of them.
 import { Link, useCanGoBack, useNavigate, useParams, useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
+import { isApiError } from '@/api/errors';
 import { type MessageId, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { Button, IconButton, buttonClass } from '@/ui/Button';
@@ -9,8 +10,9 @@ import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import '@/styles/tools.css';
 import '@/styles/item.css';
+import { siteProblem } from './forms/siteRows';
 import { useVaultActions, useVaultItem } from './hooks';
-import { itemName } from './vault';
+import { type VaultItem, itemName } from './vault';
 import {
   MATCH_RULES,
   type MatchRule,
@@ -39,6 +41,7 @@ export function WebsitesView({
   onCancel,
   pending,
   error,
+  conflict,
 }: {
   name: string;
   rows: WebsiteRow[];
@@ -47,6 +50,8 @@ export function WebsitesView({
   onCancel: () => void;
   pending?: boolean;
   error?: Described;
+  /** The item changed elsewhere since these rows were begun; `onOverwrite` once the change is here. */
+  conflict?: { onReload: () => void; onOverwrite?: (() => void) | undefined } | undefined;
 }) {
   const t = useT();
   const update = (key: number, patch: Partial<WebsiteRule>) =>
@@ -57,6 +62,9 @@ export function WebsitesView({
   };
   const phones = phoneDomains(rows);
   const filled = rows.filter((row) => row.uri.trim() !== '');
+  // The same check the login form makes of an address.
+  const problemOf = (row: WebsiteRow) => siteProblem({ key: String(row.key), uri: row.uri, match: row.match });
+  const invalid = rows.some((row) => problemOf(row) !== undefined);
   return (
     <>
       <div className="page-head">
@@ -66,11 +74,27 @@ export function WebsitesView({
         </div>
         <div className="item-actions">
           <Button onPress={onCancel}>{t('action.cancel')}</Button>
-          <Button variant="primary" isDisabled={pending} onPress={onSave}>
+          <Button variant="primary" isDisabled={pending || invalid} onPress={onSave}>
             {t('action.save')}
           </Button>
         </div>
       </div>
+
+      {conflict ? (
+        <Notice tone="warn" live>
+          <p>{t('newItem.conflict')}</p>
+          <div className="actions">
+            <Button size="small" onPress={conflict.onReload}>
+              {t('newItem.conflict.reload')}
+            </Button>
+            {conflict.onOverwrite ? (
+              <Button size="small" onPress={conflict.onOverwrite}>
+                {t('newItem.conflict.overwrite')}
+              </Button>
+            ) : null}
+          </div>
+        </Notice>
+      ) : null}
 
       {error ? (
         <Notice tone="error" live>
@@ -86,6 +110,7 @@ export function WebsitesView({
           </div>
           {rows.map((row, index) => {
             const hint = hintOf(row);
+            const problem = problemOf(row);
             const n = index + 1;
             return (
               <div className="website-row" key={row.key}>
@@ -131,6 +156,12 @@ export function WebsitesView({
                 </IconButton>
                 <div className="website-hint">
                   <p className="hint">{t(hint.id, hint.values)}</p>
+                  {problem ? (
+                    <p className="warn-line" role="alert">
+                      <Icon name="alert" />
+                      {t(problem)}
+                    </p>
+                  ) : null}
                   {isRisky(row.match) ? (
                     <p className="warn-line">
                       <Icon name="alert" />
@@ -210,8 +241,10 @@ export default function ItemWebsites() {
   const { itemId } = useParams({ strict: false }) as { itemId?: string };
   const { item, isLoading } = useVaultItem(itemId);
   const { save } = useVaultActions();
-  // Edited rows live here once the person starts; until then they are the item's own.
-  const [edited, setEdited] = useState<WebsiteRow[] | undefined>(undefined);
+  // Once the person starts, the edited rows live here with the item as it was then, which Save writes
+  // against: a change made elsewhere meanwhile is a conflict to decide, never silently replaced.
+  // Until then the rows are the item's own.
+  const [held, setHeld] = useState<{ base: VaultItem; rows: WebsiteRow[] } | undefined>(undefined);
 
   if (isLoading) {
     return (
@@ -231,20 +264,39 @@ export default function ItemWebsites() {
       </div>
     );
   }
-  const rows = edited ?? rowsOf(readWebsites(item.data));
+  const rows = held?.rows ?? rowsOf(readWebsites(item.data));
+  const base = held?.base ?? item;
+  const moved = item.revision > base.revision;
+  const stale = isApiError(save.error, 'stale-revision');
   const toItem = () => void navigate({ to: '/vault/$itemId', params: { itemId: item.id }, replace: true });
   const cancel = () => (canGoBack ? router.history.back() : toItem());
   return (
     <WebsitesView
       name={itemName(item)}
       rows={rows}
-      onChange={setEdited}
+      onChange={(next) => setHeld((before) => ({ base: before?.base ?? item, rows: next }))}
+      conflict={
+        moved || stale
+          ? {
+              onReload: () => {
+                setHeld(undefined);
+                save.reset();
+              },
+              onOverwrite: moved
+                ? () => {
+                    setHeld({ base: item, rows });
+                    save.reset();
+                  }
+                : undefined,
+            }
+          : undefined
+      }
       onCancel={cancel}
       pending={save.isPending}
       error={save.error ? describeError(save.error) : undefined}
       onSave={() =>
         save.mutate(
-          { existing: item, kind: item.kind, owner: item.owner, fields: writeWebsites(rows) },
+          { existing: base, kind: base.kind, owner: base.owner, fields: writeWebsites(rows) },
           { onSuccess: toItem },
         )
       }
