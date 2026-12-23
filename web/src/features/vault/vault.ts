@@ -6,6 +6,7 @@
 // any other field another app wrote when it saves an item again.
 import type { Api, SyncResult } from '@/api/client';
 import { isApiError } from '@/api/errors';
+import type { ServedItemDto } from '@/api/spaces';
 import type { ItemDto } from '@/api/types';
 import type { CryptoPort, SealedItem } from '@/crypto-port';
 import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
@@ -13,7 +14,7 @@ import { DELETED_RETENTION_MS, type DeletedRecord, tombstoneExpired } from '@/ma
 import { type Manifest, TOMBSTONE_HASH, ciphertextHash, isBlank } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
-import { SpaceWritesHeldError } from '@/lib/errors';
+import { ItemHeldError, SpaceWritesHeldError } from '@/lib/errors';
 import { spaceWritesHeld } from '@/spaces/holds';
 import { isHiddenKind } from './kinds';
 
@@ -58,6 +59,12 @@ export interface VaultItem {
    * for writing.
    */
   readOnlyKey?: 'untrusted' | 'former';
+  /**
+   * Set on the copy accepted before when a newer revision is held: the server keeps it apart after a
+   * key replacement, or the space's keys refuse it. It is read, and not written, until the person
+   * settles the held one.
+   */
+  held?: boolean;
   /** Served with no write signature: what `repair.ts` offers to sign when no list names it. */
   unsigned?: boolean;
   /** Served with a write signature this browser had no key to check: not offered to be signed. */
@@ -94,9 +101,11 @@ export interface HeldRevision {
   dto: ItemDto;
   /**
    * `older`: signed, and behind what this browser accepted before. `sibling`: a space's signed copy
-   * that says something else than the list at the revision the list names.
+   * that says something else than the list at the revision the list names. `held`: a space's item
+   * the server holds back after a key replacement, or one the space's keys refuse (written under a
+   * replaced key, or new under a marked one). The person keeps or deletes it.
    */
-  verdict: Exclude<WriteVerdict, 'signed' | 'invalid'> | 'older' | 'sibling';
+  verdict: Exclude<WriteVerdict, 'signed' | 'invalid'> | 'older' | 'sibling' | 'held';
   /** An older copy of an item deleted for good, held until the person keeps or deletes it. */
   oldCopy?: boolean;
 }
@@ -209,6 +218,14 @@ export interface VaultDeps {
   isUnsignedKey?: (spaceId: string, collectionId?: string) => boolean;
   /** Why a signed key of the space is read-only here, when it is (`untrusted` or `former`). */
   readOnlyKey?: (spaceId: string, collectionId?: string) => 'untrusted' | 'former' | undefined;
+  /**
+   * The key version of a collection as the space's verified chain has it, and whether its key or the
+   * space's is marked; undefined for a space with no chain.
+   */
+  chainCollection?: (
+    spaceId: string,
+    collectionId: string,
+  ) => Promise<{ keyVersion: number; marked: boolean } | undefined>;
   /**
    * Told of every item the server serves in a sync, as the vault takes it in: `opened` says
    * whether its envelope opened. The manifest keeper (src/manifest) is what listens. It must
@@ -558,7 +575,8 @@ async function hold(
   oldCopy = false,
 ): Promise<void> {
   const epoch = store.epoch;
-  deps.served?.(dto, false, verdict);
+  // The server's own holding is no finding about the revision: it is listed in the held items.
+  deps.served?.(dto, false, verdict === 'held' ? undefined : verdict);
   // Deleting what nothing here holds or lists as live changes nothing: no warning for it (a
   // tombstone signed under a key that was since replaced, for one), and nothing to keep aside.
   if (dto.deleted && !store.items.has(dto.id)) {
@@ -567,11 +585,46 @@ async function hold(
     if (store.epoch !== epoch) return;
     if ((!floored || floored.deleted === true) && (!entry || entry.deleted)) return;
   }
-  deps.rejected?.(dto, verdict);
+  if (verdict !== 'held') deps.rejected?.(dto, verdict);
   const current = store.items.get(dto.id);
-  if (!current || dto.revision > current.revision) {
+  // At the revision accepted here, only what the server holds back is kept aside: the replacement
+  // didn't take the copy this browser did.
+  if (!current || dto.revision > current.revision || (verdict === 'held' && dto.revision === current.revision)) {
     store.held.set(dto.id, { dto, verdict, ...(oldCopy ? { oldCopy } : {}) });
   }
+  if (verdict === 'held' && current?.owner === dto.owner && dto.revision >= current.revision) {
+    store.items.set(dto.id, { ...current, held: true });
+  }
+}
+
+/**
+ * Whether a space's served item is held rather than the item (docs/crypto.md, I4 and "Items"): the
+ * server says it holds it, or the verified chain refuses it, under a key since replaced, or new
+ * under a marked one. A member taken out still has those keys, so the server's flag is only a hint.
+ * `keep` is for the copy already open here at this revision, which stays as it is.
+ */
+async function heldByKeys(
+  deps: VaultDeps,
+  store: VaultStore,
+  floor: Map<string, FloorEntry>,
+  floored: FloorEntry | undefined,
+  dto: ItemDto,
+  current: VaultItem | undefined,
+): Promise<'hold' | 'keep' | undefined> {
+  const space = spaceOf(dto.owner);
+  if (space === null || dto.deleted) return undefined;
+  // An older revision than the one here is not taken in either way.
+  if (current && current.revision > dto.revision) return undefined;
+  if ((dto as ServedItemDto).held === true) return 'hold';
+  if (!dto.collectionId) return undefined;
+  const collection = await deps.chainCollection?.(space, dto.collectionId);
+  if (!collection) return undefined;
+  // A version ahead of the chain read here is not refused for good: it is tried again.
+  if (dto.keyVersion > collection.keyVersion) return undefined;
+  if (dto.keyVersion === collection.keyVersion) {
+    if (!collection.marked || (await acceptedBefore(deps, store, floor, floored, dto))) return undefined;
+  }
+  return current?.revision === dto.revision && current.data !== null ? 'keep' : 'hold';
 }
 
 /** How far after a deletion was seen something must be written to count as written since. */
@@ -639,6 +692,19 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   if (stale()) return;
   const kept = floor.get(dto.id);
   const before = signedEntry(kept);
+  // Ahead of who signed it: a held revision raises no floor and takes no item's place.
+  if (verdict !== 'invalid') {
+    const held = await heldByKeys(deps, store, floor, before, dto, current);
+    if (stale()) return;
+    if (held === 'keep') {
+      deps.served?.(dto, false, verdict);
+      return;
+    }
+    if (held === 'hold') {
+      await hold(deps, store, floor, dto, 'held');
+      return;
+    }
+  }
   // A write signed by a member taken out of the space counts only as the copy accepted before:
   // anything else may have been made after, by whoever holds their key.
   let former = false;
@@ -790,8 +856,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   deps.served?.(dto, item?.opened === true, verdict);
   if (item) store.items.set(item.id, item);
   if (item && verdict !== 'signed') notePlace(store, floor, dto);
-  // What a key replacement left held stays shut until it is written again, as a new revision.
-  if (item && space !== null && !item.opened && !(dto as ItemDto & { held?: boolean }).held) {
+  if (item && space !== null && !item.opened) {
     store.unopened.set(dto.id, dto);
   } else {
     store.unopened.delete(dto.id);
@@ -838,12 +903,13 @@ async function judgeHeld(
   held: (owner: string) => Promise<boolean>,
 ): Promise<void> {
   const epoch = store.epoch;
-  for (const [id, { dto }] of [...store.held]) {
+  for (const [id, { dto, verdict }] of [...store.held]) {
     if (store.epoch !== epoch) return;
     if (judged.has(id) || (await held(dto.owner))) continue;
     const current = store.items.get(id);
-    // This browser has written past it since.
-    if (current && current.revision >= dto.revision) {
+    // This browser has written past it since. What the server holds back stays at the revision
+    // accepted here until it is written again.
+    if (current && (current.revision > dto.revision || (current.revision === dto.revision && verdict !== 'held'))) {
       store.held.delete(id);
       continue;
     }
@@ -1048,6 +1114,7 @@ export async function saveItem(
   input: SaveInput,
 ): Promise<VaultItem> {
   const { existing } = input;
+  if (existing?.held) throw new ItemHeldError();
   // A lock or sign-out while this waits empties the store: nothing opened goes back into it.
   const epoch = store.epoch;
   const id = existing?.id ?? input.id ?? (deps.newId ?? (() => globalThis.crypto.randomUUID()))();

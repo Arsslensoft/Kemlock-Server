@@ -265,6 +265,12 @@ export default function Item() {
           <p>{t('item.unsignedKey.body')}</p>
         </Notice>
       ) : null}
+      {item.held ? (
+        <Notice tone="warn">
+          <b>{t('item.held.title')}</b>
+          <p>{t('item.held.body')}</p>
+        </Notice>
+      ) : null}
       {item.readOnlyKey ? (
         <Notice tone="warn">
           <b>{t(item.readOnlyKey === 'former' ? 'item.formerKey.title' : 'item.untrustedKey.title')}</b>

@@ -1,0 +1,125 @@
+// Nothing reads or writes what this browser keeps sealed before a key replacement that was cut
+// short has been finished (`./resealJournal`): read too early, a value still under the old keys
+// passes for one no key opens any more, and is dropped. Every such store waits here first. The app
+// says what finishing is (`main.tsx`); it runs once for each time the vault opens.
+//
+// Nor does a tab whose keys have been replaced, in this browser or elsewhere, read or write one:
+// what it can't open it would take for dropped and drop, and what it seals nothing else would open.
+// Each unlock and each replacement says which key version the browser is on now, in the clear; a
+// tab that holds an older one locks. An unlock says it even where it is lower, as after a server
+// restored from before a replacement.
+type Finisher = (account: string) => Promise<void>;
+
+let finish: Finisher | undefined;
+const runs = new Map<string, Promise<void>>();
+
+export interface KeyWatch {
+  /** The key version of the keys this tab holds; rejects while it holds none. */
+  held(): Promise<number>;
+  /** The version said last for `account` in this browser, by any tab. */
+  marked(account: string): Promise<number | undefined>;
+  mark(account: string, version: number): Promise<void>;
+  /** This tab's keys are not the browser's: it locks. */
+  behind(): void;
+}
+
+/** A sealed store was asked for by a tab whose keys were replaced. */
+export class StaleKeysError extends Error {
+  constructor() {
+    super('the account keys were replaced');
+    this.name = 'StaleKeysError';
+  }
+}
+
+let watch: KeyWatch | undefined;
+const claims = new Map<string, Promise<void>>();
+
+export function setKeyWatch(next: KeyWatch | undefined): void {
+  watch = next;
+  claims.clear();
+}
+
+export function setResealFinisher(run: Finisher | undefined): void {
+  finish = run;
+  runs.clear();
+}
+
+/** The vault opened again, under keys that may be new: the next access looks once more. */
+export function resealAgain(): void {
+  runs.clear();
+  claims.clear();
+}
+
+/** Writers share this lock; saying which keys the browser is on, and moving to them, hold it alone. */
+async function underKeys<T>(account: string, mode: 'shared' | 'exclusive', run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  return locks ? ((await locks.request(`kemlock-keys/${account}`, { mode }, run)) as T) : run();
+}
+
+/** Says, once for each unlock, that the browser is on the keys just opened. */
+function claim(account: string): Promise<void> {
+  const watching = watch;
+  if (!watching) return Promise.resolve();
+  let made = claims.get(account);
+  if (!made) {
+    made = underKeys(account, 'exclusive', async () => {
+      const version = await watching.held().catch(() => undefined);
+      if (version === undefined) claims.delete(account);
+      else await watching.mark(account, version);
+    });
+    claims.set(account, made);
+    made.catch(() => claims.delete(account));
+  }
+  return made;
+}
+
+/** Resolves once nothing is left to finish for `account`; rejects where that couldn't be done. */
+export async function localReady(account: string | undefined): Promise<void> {
+  if (!account) return;
+  await claim(account);
+  if (!finish) return;
+  let run = runs.get(account);
+  if (!run) {
+    run = finish(account);
+    runs.set(account, run);
+    run.catch(() => runs.delete(account));
+  }
+  return run;
+}
+
+/** Runs a read or a write of a sealed store, unless the browser has moved on from this tab's keys. */
+export async function withKeys<T>(account: string | undefined, run: () => Promise<T>): Promise<T> {
+  await localReady(account);
+  const watching = watch;
+  if (!watching || !account) return run();
+  // With no keys nothing seals or opens anyway: the store says so itself.
+  const keys = () =>
+    Promise.all([watching.held().catch(() => undefined), watching.marked(account)] as const);
+  const [newer, last] = await keys();
+  // Keys newer than any said, of a sign-in not yet counted as an unlock: the browser is on them.
+  if (newer !== undefined && last !== undefined && newer > last) {
+    await underKeys(account, 'exclusive', () => watching.mark(account, newer));
+  }
+  return underKeys(account, 'shared', async () => {
+    const [held, marked] = await keys();
+    if (held !== undefined && marked !== undefined && held < marked) {
+      watching.behind();
+      throw new StaleKeysError();
+    }
+    return run();
+  });
+}
+
+/**
+ * Runs a replacement's move to `version` with no other tab at the stores, and none with the old
+ * keys after it. `run` must not ask for `withKeys`: it would wait for itself.
+ */
+export function replacingKeys<T>(account: string, version: number, run: () => Promise<T>): Promise<T> {
+  const watching = watch;
+  if (!watching) return run();
+  return underKeys(account, 'exclusive', async () => {
+    // The server has the new keys whether or not this is said.
+    await watching.mark(account, version).catch(() => undefined);
+    return run();
+  });
+}

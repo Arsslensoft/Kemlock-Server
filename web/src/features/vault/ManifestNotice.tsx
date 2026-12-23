@@ -121,42 +121,68 @@ const KEPT: Record<'differs' | 'gone' | 'refused' | 'waiting' | 'toDelete', Mess
 };
 
 /**
- * Newer copies this browser holds that the server, restored and already accepted elsewhere, doesn't.
+ * Copies this browser holds that the server lacks or has older, with no restore accepted here: sent
+ * only as named, or given up.
  */
 export function OfferedNoticeView({
   items,
   busy = false,
   error,
-  anyway = false,
   onSend,
+  onCopy,
   onDiscard,
 }: {
   items: Unsent[];
   busy?: boolean;
-  /** Why the last send did not happen. */
+  /** Why the last send or copy did not happen. */
   error?: string | undefined;
-  /** It was refused only for want of storage: the button says it goes on without it. */
-  anyway?: boolean;
   onSend(): void;
+  /** Keeps as new items those the server has otherwise, or deleted. */
+  onCopy(): void;
   onDiscard(): void;
 }) {
   const t = useT();
   if (items.length === 0) return null;
+  const name = (item: Unsent) =>
+    itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
+  // Why one was not sent, once that was tried.
+  const line = (item: Unsent) => {
+    const state = item.gone ? 'gone' : item.differs ? 'differs' : item.refused ? 'refused' : undefined;
+    return state ? t(KEPT[state], { name: name(item) }) : name(item);
+  };
+  const list = (entries: Unsent[]) => (
+    <ul>
+      {entries.slice(0, SHOWN).map((item, index) => (
+        <li key={`${item.owner}|${item.id}|${index}`}>{line(item)}</li>
+      ))}
+    </ul>
+  );
+  const old = items.filter((item) => item.ask);
+  const rest = items.filter((item) => !item.ask);
   return (
     <Notice tone="warn" live>
-      <p>{t('manifest.restore.held', { count: items.length })}</p>
-      <ul>
-        {items.slice(0, SHOWN).map((item, index) => (
-          <li key={`${item.owner}|${item.id}|${index}`}>
-            {itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } })}
-          </li>
-        ))}
-      </ul>
+      {old.length > 0 ? (
+        <>
+          <p>{t('manifest.restore.old', { count: old.length })}</p>
+          {list(old)}
+        </>
+      ) : null}
+      {rest.length > 0 ? (
+        <>
+          <p>{t('manifest.restore.held', { count: rest.length })}</p>
+          {list(rest)}
+        </>
+      ) : null}
       {error ? <p>{error}</p> : null}
       <div className="actions">
         <Button size="small" isDisabled={busy} onPress={onSend}>
-          {t(anyway ? 'manifest.restore.anyway' : 'manifest.restore.send')}
+          {t('manifest.restore.send')}
         </Button>
+        {items.some((item) => item.differs) ? (
+          <Button size="small" isDisabled={busy} onPress={onCopy}>
+            {t('manifest.restore.copy')}
+          </Button>
+        ) : null}
         <Button size="small" isDisabled={busy} onPress={onDiscard}>
           {t('manifest.restore.discard')}
         </Button>
@@ -324,8 +350,8 @@ export function ManifestNotice() {
     kept.dropAsked.error;
   const keptError = failure ? describeError(failure) : undefined;
   // Said on the offer itself: nothing else is on screen while what it offers is all there is.
-  const sendError = kept.send.error ? describeError(kept.send.error) : undefined;
-  const sendAnyway = kept.send.error instanceof NotStored;
+  const offerFailure = kept.send.error ?? kept.copyOffered.error;
+  const offerError = offerFailure ? describeError(offerFailure) : undefined;
   return (
     <>
       <ManifestNoticeView
@@ -354,10 +380,10 @@ export function ManifestNotice() {
       ) : null}
       <OfferedNoticeView
         items={kept.offered}
-        busy={kept.send.isPending || kept.drop.isPending}
-        error={sendError ? t(sendError.id, sendError.values) : undefined}
-        anyway={sendAnyway}
-        onSend={() => kept.send.mutate(sendAnyway, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
+        busy={kept.send.isPending || kept.copyOffered.isPending || kept.drop.isPending}
+        error={offerError ? t(offerError.id, offerError.values) : undefined}
+        onSend={() => kept.send.mutate(undefined, { onSuccess: (result) => setChainFirst(result.waiting?.length ?? 0) })}
+        onCopy={() => kept.copyOffered.mutate()}
         onDiscard={() => kept.drop.mutate()}
       />
       <AsideNoticeView count={kept.aside} busy={kept.dropAside.isPending} onDiscard={() => kept.dropAside.mutate()} />

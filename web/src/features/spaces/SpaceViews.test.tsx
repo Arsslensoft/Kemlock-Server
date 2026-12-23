@@ -533,6 +533,7 @@ describe('SpaceDetailView', () => {
     view({ detail: invited({ kind: 'pick', owners: [{ id: ME, fingerprint: '55555 44444' }] }) });
     await userEvent.setup().selectOptions(screen.getByLabelText('Owner to compare with'), ME);
     expect(screen.getByRole('option', { name: 'Owner 1' })).toBeInTheDocument();
+    expect(screen.getByText(/Ask whoever sent the invitation who owns this space/)).toBeInTheDocument();
     expect(screen.getByLabelText("Fingerprint of Owner 1's keys")).toHaveTextContent('55555 44444');
   });
 

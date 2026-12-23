@@ -53,6 +53,14 @@ export class SpaceWritesHeldError extends Error {
   }
 }
 
+/** An edit of an item whose newest revision is held: the person settles the held one first. */
+export class ItemHeldError extends Error {
+  constructor() {
+    super('This item is held');
+    this.name = 'ItemHeldError';
+  }
+}
+
 /** The browser's storage didn't take what a restore must put by: only this page holds it. */
 export class NotStored extends Error {
   constructor() {
@@ -71,6 +79,7 @@ export function describeError(error: unknown): Described {
   if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
   if (error instanceof TooMuchAtOnceError) return { id: 'error.tooMuchAtOnce' };
   if (error instanceof SpaceWritesHeldError) return { id: 'error.spaceWritesHeld' };
+  if (error instanceof ItemHeldError) return { id: 'error.itemHeld' };
   if (error instanceof NotStored) return { id: 'manifest.restore.notStored' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
   if (error instanceof WrongCodeError) return { id: 'error.codeWrong' };

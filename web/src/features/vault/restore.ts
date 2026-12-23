@@ -56,8 +56,9 @@ let offered: Unsent[] = [];
 const offeredWatchers = new Set<() => void>();
 
 /**
- * What is put by and the server, its list good again, lacks or has older: someone else said it was
- * restored first. It is shown and asked about.
+ * What is put by and the server, its list good, lacks or has older, of owners not said to be
+ * restored: after a restore accepted on another device, or a server that only asked for everything
+ * again. It is shown by name and asked about.
  */
 export const restoreOffered = {
   get: (): Unsent[] => offered,
@@ -243,6 +244,9 @@ export function unsentOf(state: RestoreState | null): Unsent[] {
   return state ? acceptedOf(state) : [];
 }
 
+/** A copy of an item the server has a newer put-by copy of: kept for the person, never sent. */
+const beside = (entry: Unsent): Unsent => ({ ...entry, differs: true, otherSent: true, ask: false });
+
 /** Each item's entries together, the newest first: the others are then had otherwise. */
 function newestFirst(entries: Unsent[]): Unsent[] {
   const byItem = new Map<string, Unsent[]>();
@@ -338,7 +342,13 @@ function writtenSince(data: VaultItem['data'], seenAt: number | undefined): bool
  * same or a higher revision, or written later, is kept for the person to decide (`saveAsCopies`, or
  * dropping it).
  */
-export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Unsent[]): Promise<RestoreResult> {
+export async function sendUnsent(
+  deps: VaultDeps,
+  store: VaultStore,
+  entries: Unsent[],
+  /** `keepFloors`: no restore was accepted, so what this browser saw signed stays as it is. */
+  { keepFloors = false } = {},
+): Promise<RestoreResult> {
   const epoch = store.epoch;
   let sent = 0;
   const left: Unsent[] = [];
@@ -362,15 +372,31 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
     };
   };
   const many = entries.filter((entry) => entry.deleted && !entry.approved && broughtBack(entry)).length > MANY_DELETIONS;
+  // The items the server has a copy put by of now. `entries` has each item's newest first.
+  const had = new Set<string>();
+  const older = (entry: Unsent) => !entry.deleted && (entry.otherSent || had.has(keyOf(entry)));
+  // What a run cut short leaves, each older copy marked before the newer one is forgotten.
+  const rest = (index: number) => entries.slice(index).map((entry) => (older(entry) ? beside(entry) : entry));
   for (const [index, entry] of entries.entries()) {
     if (store.epoch !== epoch) {
-      left.push(...entries.slice(index));
+      left.push(...rest(index));
       break;
     }
     const served = store.items.get(entry.id);
     if (served && served.owner !== entry.owner) {
       // The id is another owner's now, and this may be the only copy.
       if (!entry.deleted && !isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
+      continue;
+    }
+    // What the server holds back is the person's to keep or delete, not a copy put by's.
+    const aside = store.held.get(entry.id);
+    if (aside?.verdict === 'held' && aside.dto.owner === entry.owner) {
+      left.push(entry);
+      continue;
+    }
+    // Sent, this one would be written over a newer copy, which may be nowhere else.
+    if (older(entry)) {
+      if (!isHiddenKind(entry.kind) && !(served && same(served.data, entry.data))) left.push(beside(entry));
       continue;
     }
     try {
@@ -393,7 +419,8 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
       }
       if (served && (served.revision >= entry.revision || writtenAt(served.data) > writtenAt(entry.data))) {
         // Of the account's own hidden data the server's copy stands: there is nothing to decide.
-        if (!isHiddenKind(entry.kind) && !same(served.data, entry.data)) left.push({ ...entry, differs: true });
+        if (same(served.data, entry.data)) had.add(keyOf(entry));
+        else if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
         continue;
       }
       // Deleted on the server since: the same id would be refused now, and would bring the item back
@@ -434,9 +461,10 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
       };
       await deps.api.putItem(dto, served ? { ifMatch: served.revision } : { ifNoneMatch: true });
       sent += 1;
+      had.add(keyOf(entry));
       if (store.epoch !== epoch) continue;
       // What was accepted before the restore says nothing of this revision.
-      await forgetFloor(deps, store, entry.owner, entry.id);
+      if (!keepFloors) await forgetFloor(deps, store, entry.owner, entry.id);
       store.items.set(entry.id, {
         id: entry.id,
         owner: entry.owner,
@@ -458,7 +486,7 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
       }
       const what = refusedBy(error);
       if (what === 'stop') {
-        left.push(...entries.slice(index));
+        left.push(...rest(index));
         break;
       }
       // A deletion carries no body: the name is the served item's, so it can be told.
@@ -500,12 +528,28 @@ export async function dropConfirmed(
   if (store.epoch !== epoch || store.cursor === undefined) return;
   const done = new Set<string>();
   const offer: Unsent[] = [];
+  // The highest revision, by item, of a copy put by that the server has.
+  const had = new Map<string, number>();
   for (const entry of undecided) {
+    const served = store.items.get(entry.id);
+    if (served?.owner !== entry.owner || served.collectionId !== entry.collectionId) continue;
+    if (same(served.data, entry.data)) had.set(keyOf(entry), Math.max(had.get(keyOf(entry)) ?? 0, entry.revision));
+  }
+  const older = new Set<string>();
+  for (let entry of undecided) {
     const served = store.items.get(entry.id);
     const here = served?.owner === entry.owner ? served : undefined;
     if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
       done.add(signatureOf(entry));
       continue;
+    }
+    if (!entry.otherSent && entry.revision <= (had.get(keyOf(entry)) ?? 0)) {
+      if (isHiddenKind(entry.kind)) {
+        done.add(signatureOf(entry));
+        continue;
+      }
+      older.add(signatureOf(entry));
+      entry = beside(entry);
     }
     const { listed, seen } = owners.get(entry.owner) ?? { listed: false, seen: null };
     // Whether the server has gone past this copy: a higher revision, or deleted above it.
@@ -519,10 +563,12 @@ export async function dropConfirmed(
     }
   }
   restoreOffered.set(offer);
-  if (done.size === 0) return;
+  if (done.size === 0 && older.size === 0) return;
   await env.outbox.update(env.account, (latest) => ({
     ...latest,
-    items: latest.items.filter((entry) => entry.owner in latest.accepted || !done.has(signatureOf(entry))),
+    items: latest.items
+      .filter((entry) => entry.owner in latest.accepted || !done.has(signatureOf(entry)))
+      .map((entry) => (!(entry.owner in latest.accepted) && older.has(signatureOf(entry)) ? beside(entry) : entry)),
   }));
 }
 
@@ -564,12 +610,12 @@ export const dropOld = (env: Kept): Promise<void> => refuse(env, false);
  * Keeps the page's version of each item the server has otherwise, as a new item beside it: nothing
  * is written over. Each is dropped from what is put by once its copy is stored.
  */
-export async function saveAsCopies(env: RestoreEnv): Promise<void> {
-  const state = await env.outbox.load(env.account);
-  if (!state) return;
+export async function saveAsCopies(env: RestoreEnv, offered?: Unsent[]): Promise<void> {
+  const state = offered ? null : await env.outbox.load(env.account);
+  const entries = offered ?? (state ? acceptedOf(state) : []);
   // One the server refuses holds up no other; the first such refusal is thrown at the end.
   const failures: unknown[] = [];
-  for (const entry of acceptedOf(state).filter((candidate) => candidate.differs)) {
+  for (const entry of entries.filter((candidate) => candidate.differs)) {
     try {
       await saveItem(env.deps, env.store, {
         kind: entry.kind,
@@ -588,8 +634,43 @@ export async function saveAsCopies(env: RestoreEnv): Promise<void> {
     await env.outbox.update(env.account, (latest) =>
       pruned({ ...latest, items: latest.items.filter((other) => signatureOf(other) !== copied) }),
     );
+    restoreOffered.set(restoreOffered.get().filter((other) => signatureOf(other) !== copied));
   }
   if (failures.length > 0) throw failures[0];
+}
+
+/**
+ * The person said to send what was offered: those copies, and nothing else. It is no restore, so
+ * what the server serves is not taken as the base: the manifest record, its counter and the floors
+ * stay, and a server that hid or rolled items back is still held to them. What can't be sent stays
+ * offered, saying why.
+ */
+export async function sendOffered(env: RestoreEnv, offered: Unsent[]): Promise<RestoreResult> {
+  const waiting: string[] = [];
+  for (const owner of new Set(offered.map((entry) => entry.owner))) {
+    if (!(await env.ready(owner).catch(() => false))) waiting.push(owner);
+  }
+  const taken = offered.filter((entry) => !waiting.includes(entry.owner));
+  const epoch = env.store.epoch;
+  // One asked about as old was shown with that question: sending again is the answer to it.
+  const asked = taken.map((entry) => (entry.ask ? { ...entry, ask: false, approved: true } : entry));
+  const result = await sendUnsent(env.deps, env.store, newestFirst(asked), { keepFloors: true });
+  // A lock meanwhile leaves what was put by as it was.
+  if (env.store.epoch === epoch) {
+    const signatures = new Set(taken.map(signatureOf));
+    await env.outbox.update(env.account, (latest) => {
+      const open = (entry: Unsent) => !(entry.owner in latest.accepted);
+      return {
+        ...latest,
+        items: [
+          ...latest.items.filter((entry) => !(open(entry) && signatures.has(signatureOf(entry)))),
+          ...result.left.filter(open),
+        ],
+      };
+    });
+    restoreOffered.set([...restoreOffered.get().filter((entry) => !signatures.has(signatureOf(entry))), ...result.left]);
+  }
+  return { ...result, waiting };
 }
 
 /** The person gives up what was offered; nothing else that is put by goes. */

@@ -19,6 +19,8 @@ import { claimTabKey, keepTabKeyAlive, purgeClosedTabKeys } from '@/app/tabKey';
 import { vaultCrypto } from '@/crypto-port';
 import { I18nProvider } from '@/i18n';
 import { installImportWorker } from '@/import/install';
+import { localReady, resealAgain, setKeyWatch, setResealFinisher } from '@/local/gate';
+import { resealJournal } from '@/local/resealJournal';
 import './styles/index.css';
 
 // Before anything can read the address: an invitation link's token leaves it (features/invite).
@@ -45,7 +47,20 @@ if (!root) throw new Error('index.html has no #root');
 
 const persistence = { session, api, crypto: vaultCrypto, claimTab: claimTabKey };
 keepRootSealed(persistence);
-// A key replacement that a reload or a lock cut short is finished as the vault opens again.
+// A key replacement that a reload or a lock cut short is finished as the vault opens again, before
+// anything reads what this browser keeps sealed (`local/gate.ts`).
+setResealFinisher(async (account) => (await import('@/local/finishReseal')).finishReseal(account));
+// A tab left with the keys from before a replacement locks, and touches nothing kept (`local/gate.ts`).
+setKeyWatch({
+  held: () => vaultCrypto.ownKeyVersion(),
+  marked: (account) => resealJournal.version(account),
+  mark: (account, version) => resealJournal.setVersion(account, version),
+  behind: () => {
+    if (session.getState().status !== 'unlocked') return;
+    const next = router.state.location.href;
+    void lockVault().then(() => router.navigate({ to: '/unlock', search: { next } }));
+  },
+});
 let status = session.getState().status;
 session.subscribe(() => {
   const now = session.getState();
@@ -53,7 +68,8 @@ session.subscribe(() => {
   status = now.status;
   const account = now.userId;
   if (!opened || !account) return;
-  void import('@/local/finishReseal').then(({ finishReseal }) => finishReseal(account)).catch(() => undefined);
+  resealAgain();
+  void localReady(account).catch(() => undefined);
 });
 // A reload keeps the person signed in and the vault open. The route guards read the session
 // synchronously, so the router waits for this (a spinner shows meanwhile, and a server that does not

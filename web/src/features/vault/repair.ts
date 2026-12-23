@@ -31,7 +31,9 @@ export type FindDeps = Pick<VaultDeps, 'crypto' | 'ensureSpaceKeys'> & { repaira
 export async function findUnlisted(deps: FindDeps, store: VaultStore): Promise<VaultItem[]> {
   const epoch = store.epoch;
   const found = new Map<string, VaultItem>();
-  for (const item of store.items.values()) if (item.unsigned && item.data !== null) found.set(item.id, item);
+  for (const item of store.items.values()) {
+    if (item.unsigned && !item.held && item.data !== null) found.set(item.id, item);
+  }
   for (const { dto, verdict } of [...store.held.values()]) {
     // What a writer who may write no more left is offered only where nothing was accepted of it.
     const former = verdict === 'former' && !store.items.has(dto.id);
@@ -195,6 +197,30 @@ export async function confirmDeletion(
   if (store.epoch !== epoch) return;
   store.items.delete(dto.id);
   store.held.delete(dto.id);
+}
+
+/**
+ * The items a space's server holds back, or its keys refuse (vault.ts), each with the copy accepted
+ * before, null where this browser has none. Settled by the person: `keepHeld` or `confirmDeletion`.
+ */
+export function findHeld(store: VaultStore): UnsignedDeletion[] {
+  const out: UnsignedDeletion[] = [];
+  for (const { dto, verdict } of store.held.values()) {
+    if (verdict !== 'held') continue;
+    const item = store.items.get(dto.id);
+    out.push({ dto, item: item?.owner === dto.owner && item.data !== null ? item : null });
+  }
+  return out;
+}
+
+/** Writes the accepted copy once more above the held revision, under the current key: that releases it. */
+export async function keepHeld(
+  deps: Pick<VaultDeps, 'api' | 'crypto'>,
+  store: VaultStore,
+  { dto, item }: UnsignedDeletion,
+): Promise<void> {
+  if (!item) return;
+  await keepUnlisted(deps, store, [{ ...item, revision: dto.revision }]);
 }
 
 /** The older copies of items deleted for good that are held aside (vault.ts), to settle. */

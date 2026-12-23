@@ -770,6 +770,18 @@ describe('signing the next manifest after this browser writes', () => {
     ]);
   });
 
+  it('signs no list ahead of a write while a restore is being answered', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
+    await run.sync([item(A, 1), item(B, 1)]);
+    await run.keeper.acceptServed(OWN);
+    await run.keeper.listFirst(OWN);
+    expect(run.api.put).not.toHaveBeenCalled();
+    // The restore's own last step signs it.
+    expect(await run.keeper.republish(OWN)).toBe(true);
+    expect(run.api.put).toHaveBeenCalled();
+  });
+
   it('signs over a list it can not read only when told so, and above its counter', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 9, entries: [] }, ACCOUNT, true));

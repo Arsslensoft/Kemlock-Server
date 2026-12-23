@@ -304,7 +304,8 @@ export function planLinkWrites(
   const consider = (id: string, wanted: boolean) => {
     if (id === self) return;
     const item = lookup(id);
-    if (!item || item.data === null) return;
+    // A held item isn't written: the item page reads the link from either end.
+    if (!item || item.data === null || item.held) return;
     if (linksOf(item.data).includes(self) === wanted) return;
     const held = readLinks(item.data);
     writes.push(

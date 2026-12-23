@@ -33,9 +33,11 @@ import {
   confirmDeletion,
   findOldCopies,
   findDeletions,
+  findHeld,
   findUnlisted,
   keepDeleted,
   keepOldCopy,
+  keepHeld,
   keepUnlisted,
 } from './repair';
 import {
@@ -52,6 +54,7 @@ import {
   restoreOffered,
   saveAsCopies,
   sendKept,
+  sendOffered,
   sendOld,
   unsentOf,
 } from './restore';
@@ -97,6 +100,13 @@ export const deps: VaultDeps = {
   readOnlyKey: (spaceId, collectionId) => {
     const reason = openedReadOnlyReason(spaceId, collectionId);
     return reason === 'untrusted' || reason === 'former' ? reason : undefined;
+  },
+  chainCollection: async (spaceId, collectionId) => {
+    // The state the worker verified, which checking a write's signer has just brought up to date.
+    const view = await spaceDeps.crypto.spaceChainView(spaceId);
+    if (!view?.chained) return undefined;
+    const found = view.collections.find((collection) => collection.id === collectionId);
+    return found && { keyVersion: found.keyVersion, marked: found.marked || view.space.marked };
   },
   writes: writeChecker,
   spaceHeld,
@@ -363,13 +373,18 @@ export function useKept() {
   const discard = useMutation({ mutationFn: answered(() => discardKept(restoreEnv())) });
   const held = useSyncExternalStore(restoreOffered.subscribe, restoreOffered.get, restoreOffered.get);
   const offered = held.filter((entry) => !(entry.owner in (query.data?.accepted ?? {})));
+  // The copies offered, and no more: accepting what the server serves is the dialog's.
+  const settled = () => {
+    publish();
+    void queryClient.invalidateQueries({ queryKey: keptKey });
+  };
   const send = useMutation({
-    // `unstored`: the person was told it can't be stored here, and goes on.
-    mutationFn: async (unstored: boolean) => {
-      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))], { unstored });
-      restoreOffered.set([]);
-      return result;
-    },
+    mutationFn: () => sendOffered(restoreEnv(), offered),
+    onSettled: settled,
+  });
+  const copyOffered = useMutation({
+    mutationFn: () => saveAsCopies(restoreEnv(), offered),
+    onSettled: settled,
   });
   const drop = useMutation({
     mutationFn: () => discardOffered(restoreEnv(), offered),
@@ -405,6 +420,7 @@ export function useKept() {
     remove,
     leave,
     send,
+    copyOffered,
     drop,
     sendAsked,
     dropAsked,
@@ -630,6 +646,23 @@ export function useUnsignedDeletions() {
   });
   const remove = useMutation({
     mutationFn: (deletion: UnsignedDeletion) => confirmDeletion(deps, vaultStore, deletion),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items, keep, remove };
+}
+
+/** The items held back by a space's server or keys, and the person's say over each. */
+export function useHeldItems() {
+  const vault = useQuery(vaultQuery);
+  const items = useMemo(() => (vault.data === undefined ? [] : findHeld(vaultStore)), [vault.data, vault.dataUpdatedAt]);
+  const keep = useMutation({
+    mutationFn: (held: UnsignedDeletion) => keepHeld(deps, vaultStore, held),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  const remove = useMutation({
+    mutationFn: (held: UnsignedDeletion) => confirmDeletion(deps, vaultStore, held),
     onSuccess: publish,
     onError: afterFailure,
   });

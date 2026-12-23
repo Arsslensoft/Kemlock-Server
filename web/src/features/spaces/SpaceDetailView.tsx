@@ -346,6 +346,7 @@ function ChainNotice({
       ) : owners.length > 0 ? (
         <>
           <p>{t('space.chain.contact.pick')}</p>
+          {owners.some((o) => !known(o.id)) ? <p>{t('space.chain.contact.unnamed')}</p> : null}
           <SelectInput
             label={t('space.chain.contact.owner')}
             value={picked}

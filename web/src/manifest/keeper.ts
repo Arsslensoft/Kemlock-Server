@@ -1012,7 +1012,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const mine = epoch;
       return serially(async () => {
         await ledgerTail;
-        if (mine !== epoch || (await deps.records.get(`${account}|${owner}`))) return;
+        const key = `${account}|${owner}`;
+        // In the middle of a restore there is no record either: the list is signed once the person
+        // has answered for what the backup brought back, or it would vouch for all of it.
+        if (mine !== epoch || restored.has(key) || (await deps.records.get(key))) return;
         await publish(owner, account, mine);
       }).catch(() => undefined);
     },

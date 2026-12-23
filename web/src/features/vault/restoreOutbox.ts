@@ -3,6 +3,7 @@
 // (src/manifest/records.ts). It is put by before the page lets go of anything, and it outlives the
 // tab and the lock on purpose: these may be the only copies there are. Nothing is ever stored
 // unsealed, and no key stays with it.
+import { withKeys } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 import type { LocalSeal } from '@/spaces/anchors';
 import type { ItemData } from './vault';
@@ -19,6 +20,8 @@ export interface Unsent {
   deleted?: boolean;
   /** The server has something else at this revision or a higher one. */
   differs?: boolean;
+  /** The server has a newer copy put by of this item: this one is never written over it. */
+  otherSent?: boolean;
   /** Deleted on the server since: never sent as it is. */
   gone?: boolean;
   /** The server turned it down. */
@@ -169,16 +172,18 @@ export function createOutboxStore(factory: IDBFactory | undefined, seal: LocalSe
   }
 
   return {
-    async load(account) {
-      // Storage that can't be read holds nothing this page can send.
-      const sealed = await sealedOf(account).catch(() => null);
-      const state = sealed === null ? null : await parse(account, sealed);
-      if (!blind.has(account)) return state;
-      const under = await stored(account).catch(() => null);
-      return under === null ? state : joined(await parse(account, under), state ?? nothing());
-    },
-    update(account, change) {
-      return alone(account, async () => {
+    load: (account) =>
+      withKeys(account, async () => {
+        // Storage that can't be read holds nothing this page can send.
+        const sealed = await sealedOf(account).catch(() => null);
+        const state = sealed === null ? null : await parse(account, sealed);
+        if (!blind.has(account)) return state;
+        const under = await stored(account).catch(() => null);
+        return under === null ? state : joined(await parse(account, under), state ?? nothing());
+      }),
+    async update(account, change) {
+      // The keys' lock outside the outbox's own, as a replacement takes them.
+      return withKeys(account, () => alone(account, async () => {
         let durable = factory !== undefined;
         const mine = pageOnly.get(account);
         let under: string | null = null;
@@ -217,31 +222,43 @@ export function createOutboxStore(factory: IDBFactory | undefined, seal: LocalSe
           durable = empty && !unread;
         }
         return durable;
-      });
+      }));
     },
-    async aside(account) {
-      const kept = await setAsideOf(account);
-      return kept.length + ((await shut(account, await sealedOf(account))) ? 1 : 0);
-    },
-    dropAside(account) {
-      return alone(account, async () => {
+    aside: (account) =>
+      withKeys(account, async () => {
+        const kept = await setAsideOf(account);
+        return kept.length + ((await shut(account, await sealedOf(account))) ? 1 : 0);
+      }),
+    async dropAside(account) {
+      return withKeys(account, () => alone(account, async () => {
         if (!factory) return;
         if (await shut(account, await sealedOf(account))) {
           pageOnly.delete(account);
           await withStore(factory, 'readwrite', (s) => s.delete(account));
         }
         await withStore(factory, 'readwrite', (s) => s.delete(asideKey(account)));
-      });
+      }));
     },
   };
 }
 
 /** Seals again what is kept for `account`, during a root-key rotation (src/local/registry.ts). */
 export async function resealOutbox(factory: IDBFactory, account: string, reseal: Reseal): Promise<void> {
-  const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(account));
-  if (typeof raw !== 'string') return;
-  const moved = await reseal(labelOf(account), raw);
-  await withStore(factory, 'readwrite', (s) => s.put(moved, account));
+  const move = async () => {
+    const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(account));
+    if (typeof raw !== 'string') return;
+    let moved: string;
+    try {
+      moved = await reseal(labelOf(account), raw);
+    } catch {
+      // Doesn't open now: left as it is.
+      return;
+    }
+    await withStore(factory, 'readwrite', (s) => s.put(moved, account));
+  };
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (locks) await locks.request(`kemlock-restore/${account}`, move);
+  else await move();
 }
 
 registerLocalStore({

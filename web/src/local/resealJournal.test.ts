@@ -86,6 +86,21 @@ describe('the copies under the new keys', () => {
     expect(data.size).toBe(0);
   });
 
+  it('are kept while one matched nothing', async () => {
+    const values = new Map([
+      ['anchor', 'old:anchor'],
+      ['outbox', 'old:outbox'],
+    ]);
+    sealedStore(values);
+    const data = new Map<string, string>();
+    const journal = createResealJournal(() => storage(data));
+    await journal.prepare(ACCOUNT, reseal);
+    values.delete('anchor');
+    await journal.finish(ACCOUNT, opensNew);
+    expect(values.get('outbox')).toBe('new:outbox');
+    expect(data.size).toBe(1);
+  });
+
   it('are not written where the keys never changed, and wait', async () => {
     const values = new Map([['outbox', 'old:outbox']]);
     sealedStore(values);
