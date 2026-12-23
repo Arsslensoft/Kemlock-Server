@@ -358,6 +358,21 @@ While an account with no password has a current Recovery Kit or a passkey with a
 it keeps one: removing the last of them, the kit or a passkey's wrap, is refused (`409
 last-way-in`), and so is a rotation that would install neither.
 
+### Proof for a first password
+
+An account a server became the home of may hold no password record there (docs/federation.md,
+"Which server speaks for an account"). Where it has no passkey, security key or second step either,
+its device proves it holds the account's keys: `keyProof` in
+`POST /kem/v1/account/password/first` is the signature, with the account's signing key (`sig1` or
+`sig2`, as its bundle says) under context `"first-password"`, over
+
+```text
+u32be(len(ticket)) ‖ ticket ‖ u32be(len(upload)) ‖ upload ‖ u32be(len(wrappedRootKey)) ‖ wrappedRootKey
+```
+
+of the decoded bytes of that request's `ticket`, `upload` and `wrappedRootKey`. The server verifies
+it under the public bundle it holds for the account.
+
 ### Rotating the root key
 
 The root key never changes by itself, so every copy ever made of it keeps opening the account's
@@ -770,8 +785,8 @@ for several keys, one of them with a group that wraps the list.
 - Private key: `ML-DSA-65 seed ξ (32) ‖ Ed25519 seed (32)`, 64 bytes.
 - The signed message is `m' = "kemlock/v1/sig1" ‖ lp(context) ‖ lp(message)`. The contexts are
   `"bundle"`, `"manifest"`, `"confirm"` and `"unchained-confirm"` ("Member confirmation"),
-  `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain") and `"item-write"` ("Signed item
-  writes").
+  `"key-box"` ("Signed key boxes"), `"space-chain"` ("Space chain"), `"item-write"` ("Signed item
+  writes") and `"first-password"` ("Proof for a first password").
 - Signature: `ML-DSA-65.Sign(sk_m, m', ctx = empty) (3309) ‖ Ed25519.Sign(sk_e, m') (64)`,
   3373 bytes. ML-DSA signing may be hedged or deterministic; verifiers accept both.
 - Verification passes only when both verify over the same `m'`.

@@ -10,8 +10,8 @@ mod common;
 use axum::http::StatusCode;
 use axum::{Extension, Router};
 use common::{
-    App, Client, PASSWORD, Reply, Req, Session, b64, register, register_and_sign_in, test_device,
-    unb64,
+    App, Client, PASSWORD, Reply, Req, Session, b64, register, register_and_sign_in,
+    register_and_sign_in_with, test_device, unb64,
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{ProfileApiDoc, profile_router};
@@ -20,11 +20,14 @@ use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
-use kemlock_domain::{ItemId, Owner, User, UserId, UserResilience};
+use kemlock_crypto::bundle::Bundle;
+use kemlock_crypto::sig::SignerKey;
+use kemlock_crypto::{first_password, kx1, sig1};
+use kemlock_domain::{DeviceId, ItemId, Owner, User, UserId, UserResilience};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use time::Duration;
 use utoipa::OpenApi;
@@ -1425,4 +1428,138 @@ async fn only_an_account_taken_over_without_a_password_takes_a_first_one() {
                 .is_none()
         );
     }
+}
+
+/// An account that began here and came back without its password; the flag says whether the
+/// calling device registered here.
+struct Returned(AtomicBool);
+
+impl FederationView for Returned {
+    fn vault_servers(&self, _vault: Owner) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn siblings(&self, _owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn resolve_siblings(
+        &self,
+        _owner: Owner,
+        _item: ItemId,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn is_replica_account(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn became_home(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn may_sign_in_by_key<'a>(
+        &'a self,
+        _user: UserId,
+        _device: DeviceId,
+        _jkt: &'a str,
+    ) -> BoxFut<'a, Result<bool, StoreError>> {
+        Box::pin(async move { Ok(self.0.load(Ordering::SeqCst)) })
+    }
+}
+
+#[tokio::test]
+async fn an_account_with_nothing_to_prove_takes_a_first_password_with_its_keys() {
+    let mailbox = Mailbox::default();
+    let app = App::mailing(true, Arc::new(mailbox.clone()));
+    let repo = FakeProfile::over(&app.store);
+    let returned = Arc::new(Returned(AtomicBool::new(false)));
+    let view: SharedView = returned.clone();
+    let router = app
+        .router
+        .clone()
+        .merge(profile_router(app.api.clone(), repo.clone()))
+        .layer(Extension(view));
+    let rig = Rig {
+        app,
+        router,
+        repo,
+        mailbox,
+    };
+    let key = sig1::SigningKey::generate();
+    let client = rig.client();
+    let session = register_and_sign_in_with(&client, EMAIL, |user| {
+        let bundle = Bundle {
+            account_id: user.0.into_bytes(),
+            key_version: 1,
+            kx1_public: kx1::PublicKey::from_bytes(&[7; kx1::PUBLIC_KEY_LEN]).expect("a key"),
+            sig_public: key.public_key().expect("a public key").into(),
+        };
+        (bundle.to_bytes(), bundle.sign(&key).expect("signs"))
+    })
+    .await;
+    let id = UserId(session.user_id.parse().expect("a user id"));
+    let sam = Person {
+        client,
+        session,
+        id,
+        email: EMAIL.to_owned(),
+        password: Cell::new(PASSWORD),
+    };
+    let mut account = rig.app.store.user(sam.id).expect("the account");
+    account.opaque_record = None;
+    UserRepo::update(&rig.app.store, &account)
+        .await
+        .expect("the password is gone");
+
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&NEW_PASSWORD).expect("start");
+    let started = sam
+        .call(
+            "POST",
+            "/kem/v1/account/password/first/start",
+            Some(json!({"request": b64(&request)})),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{:?}", started.json());
+    let response = unb64(started.json()["response"].as_str().expect("response"));
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &NEW_PASSWORD, &response)
+            .expect("client registration finish");
+    let ticket = unb64(started.json()["ticket"].as_str().expect("a ticket"));
+    let wrapped = [2u8; WRAPPED_ROOT_KEY_LEN];
+    let signed_by = |signer: &sig1::SigningKey| {
+        let message = first_password::message(&ticket, &upload, &wrapped);
+        let signature = signer
+            .sign_sig(sig1::context::FIRST_PASSWORD, &message)
+            .expect("signs");
+        json!({
+            "upload": b64(&upload),
+            "kdf": kdf(),
+            "wrappedRootKey": b64(&wrapped),
+            "ticket": b64(&ticket),
+            "keyProof": b64(&signature),
+        })
+    };
+    let first = "/kem/v1/account/password/first";
+
+    // A device another server put on the account proves nothing, even with the keys.
+    let refused = sam.call("POST", first, Some(signed_by(&key))).await;
+    assert_eq!(refused.problem(), "no-password");
+    // Nor does one registered here without them.
+    returned.0.store(true, Ordering::SeqCst);
+    let other = sig1::SigningKey::generate();
+    let refused = sam.call("POST", first, Some(signed_by(&other))).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.json()
+    );
+
+    let set = sam.call("POST", first, Some(signed_by(&key))).await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{:?}", set.json());
+    let after = rig.app.store.user(sam.id).expect("the account");
+    assert!(after.opaque_record.is_some());
 }
