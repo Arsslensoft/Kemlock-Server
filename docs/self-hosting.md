@@ -575,10 +575,18 @@ holds keys only.
   and, if you have a PGP key, `KEMLOCK_SECURITY_ENCRYPTION` (an `https:` or `openpgp4fpr:`
   address). The file always also lists where flaws in Kemlock Server itself are reported, and its
   `Expires` is always 180 days ahead.
-- Upgrades: migrations run forward at start-up. On SQLite the server first copies the database to
-  `/data/backups/pre-<version>.sqlite3` and keeps the last three such copies (each is a plaintext
-  copy of the whole database, so older ones are deleted). Within a major version migrations only add, so the
-  previous release still runs on the new schema.
+- Upgrades: migrations run forward at start-up and can't be undone. An older release does not
+  start on a database a newer one has migrated, so putting the previous image tag back is not
+  enough. On SQLite the server first copies the database to `/data/backups/pre-<version>.sqlite3`
+  and keeps the last three such copies (each is a plaintext copy of the whole database, so older
+  ones are deleted). On PostgreSQL and MySQL it first writes a backup archive, when a backup
+  recipient is set; without one it only warns, so take a dump yourself before upgrading.
+- Going back to the release before: stop the server, then on SQLite run
+  `kemlock-cli restore --pre-migration <the version you upgraded to> --yes`, which puts that
+  version's copy back and keeps the database it replaces; on PostgreSQL or MySQL restore the dump
+  or the archive written before the upgrade into an empty database (see `docs/backups.md`). Then
+  start the previous release. What was written since the upgrade is not in the copy. Do not roll
+  an upgrade back one pod at a time: an old pod can't start beside a new one that has migrated.
 - Several replicas need PostgreSQL or MySQL, S3-compatible storage and one shared server key.
 
 ## Retention and the trash
