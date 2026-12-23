@@ -3371,6 +3371,27 @@ server has otherwise is kept for the person to decide, and an item deleted befor
 the server brings back is deleted again. It offers this only where a restore can explain the
 refusal, not for a list whose signer may write no more.
 
+### Restored server: a space's chain
+
+A space's chain served after a restore agrees with the anchor and ends before it. At the space's
+home the client says so on its own ("this history goes back"), and not as a chain that can't be
+checked; at a replica, which may only be behind, and for every other failure, it can't be checked.
+The records the server lost are not offered back: a client keeps their links and the state they
+made, not the records, and a server takes a record only from its signer within ten minutes of its
+time.
+
+Before anything changes the person is shown what the shorter chain changes against the newest
+state this device kept, when that state is further on than the served head: members removed there
+who would be back, members with a higher role or more on a collection, members who would be
+missing, keys that go back, and whether the lists are complete (the kept state is exactly the
+anchor's head). Accepting records `{seq, link, at, generation, returned}` for the first record
+given up and drops the anchor. The shorter chain is then held **uncompared**: what is served must
+extend it, and no key is opened until the fingerprint is compared again, a chain of the account's
+own included. A record given up again is `generation + 1`; verifying a chain that holds it sets
+`lifted`. While a member who came back is in the space, nothing is written to it until they are
+removed again or the person keeps them. The web vault keeps all of this in the browser, sealed
+beside the anchors; the apps sync it with their anchors.
+
 ## Server-side secrets
 
 `server.key` is 32 random bytes in `data/server.key` (mode 0600), an environment variable or a
