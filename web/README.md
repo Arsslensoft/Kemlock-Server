@@ -55,6 +55,19 @@ With `BASE_URL=http://localhost:8080` the journeys use a server that is already 
 starting one; it must have been started with `KEMLOCK_DOMAIN` set to that same address, and
 `E2E_SETUP_CODE` is the code it printed if the setup journey is to run.
 
+The cross-client journey (`e2e/x-core-client.spec.ts`) has the web vault and kemlock-core, the Dart code
+of the phone app and the browser extension, read and write one server: items, spaces, attachments and
+merged duplicates. It is skipped unless `KEMLOCK_CORE_DIR` names a kemlock-core checkout, and needs
+`dart` on the `PATH`:
+
+```sh
+(cd ../../kemlock-core && dart pub get)
+KEMLOCK_CORE_DIR="$(realpath ../../kemlock-core)" \
+  npm run e2e -- e2e/1-setup.spec.ts e2e/x-core-client.spec.ts
+```
+
+The phone's half is `test/live/web_vault_test.dart` there, run one step at a time.
+
 The passkey journey (`e2e/a-passkey.spec.ts`) runs with the others after the numbered ones; it uses
 Chromium's virtual authenticator with the PRF extension, so no key is needed: it makes a passkey
 that opens the vault, confirms an admin change with it, and signs in with it.
