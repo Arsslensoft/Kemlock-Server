@@ -373,9 +373,14 @@ describe('a space’s manifest', () => {
 
   it('is still read when it is the very bytes accepted before, whoever signed them', async () => {
     let member = true;
-    const run = setup({ spaceSigner: async () => (member ? utf8(MEMBER) : null) });
+    // The space is one of the account's, so a sync reads its list though it serves no item of it.
+    const run = setup({
+      spaceSigner: async () => (member ? utf8(MEMBER) : null),
+      spaces: async () => [SPACE_ID],
+    });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
     await run.sync([]);
+    expect((await run.records.get(`${ACCOUNT}|${SPACE}`))?.counter).toBe(2);
     member = false;
     expect((await run.keeper.acceptedManifest(SPACE))?.counter).toBe(2);
     // Other bytes from a signer nothing vouches for are refused.
