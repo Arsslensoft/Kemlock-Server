@@ -8,7 +8,9 @@
 // where it is.
 //
 // The rewrite is dated 1 ms after the item as it stands, not now: an edit or a deletion made on
-// another device, offline or not, is the later change and wins over it.
+// another device, offline or not, is the later change and wins over it. And it waits while the
+// server's copy is not the one this account signed (a restored server's question), and runs in one
+// tab at a time.
 import { saveBatch } from '@/features/vault/batch';
 import { readLinks, writeLinks } from '@/features/vault/links';
 import { PREVIOUS_PASSWORDS_KEPT } from '@/features/vault/members';
@@ -20,6 +22,7 @@ import {
   type VaultStore,
   isTrashed,
 } from '@/features/vault/vault';
+import type { ManifestKeeper } from '@/manifest/keeper';
 import { codeMembers, parseOtp } from './otpLink';
 import { readImportedSshKey } from './sshKey';
 import { documentType, passkeyData } from './toItems';
@@ -256,39 +259,104 @@ export async function repairOf(item: VaultItem, store: VaultStore): Promise<Save
   return inputs.map((input) => ({ ...input, at }));
 }
 
+export type RepairKeeper = Pick<ManifestKeeper, 'acceptedManifest' | 'verify' | 'getWarning'>;
+
+/** What an item is, against the signed list, when the server serves an older vault than was signed. */
+const WENT_BACK = new Set(['rolled-back', 'missing', 'resurrected', 'conflict', 'implausible']);
+
+/**
+ * Whether the server's copy of `owner`'s vault is the one this account signed, asked now. False
+ * while its list is refused, missing or can't be read, and while an item is older than, gone from
+ * or apart from that list: a server restored from a backup reads like that until the person has
+ * answered (`acceptRestored`), and nothing is written over it unasked.
+ */
+export async function vaultAsSigned(keeper: RepairKeeper, owner: string): Promise<boolean> {
+  try {
+    if (!(await keeper.acceptedManifest(owner))) return false;
+    await keeper.verify(true);
+  } catch {
+    return false;
+  }
+  const warning = keeper.getWarning();
+  return (
+    !warning.manifests.some((entry) => entry.owner === owner) &&
+    !warning.items.some((entry) => entry.owner === owner && WENT_BACK.has(entry.verdict))
+  );
+}
+
 /** Writes a repair couldn't make, at the revision it failed: not tried again until that changes. */
 const failed = new Set<string>();
-let running = false;
+/** The run under way, and how many callers asked for none (`withoutRepairs`). */
+let running: Promise<boolean> | undefined;
+let stopped = 0;
+
+/** Runs `work` with no repair beside it: one under way ends first, and none starts until `work` has. */
+export async function withoutRepairs<T>(work: () => Promise<T>): Promise<T> {
+  stopped += 1;
+  try {
+    await running?.catch(() => undefined);
+    return await work();
+  } finally {
+    stopped -= 1;
+  }
+}
+
+/** Run by one tab of this browser at a time; another finds it done at its next sync. */
+function inOneTab(task: () => Promise<boolean>): Promise<boolean> {
+  const locks = typeof navigator === 'undefined' ? undefined : (navigator.locks as LockManager | undefined);
+  if (!locks) return task();
+  return locks.request('kemlock-import-repair', { ifAvailable: true }, (lock) =>
+    lock ? task() : Promise.resolve(false),
+  );
+}
 
 /**
  * Writes `owner`'s items that hold an import's old member names again. Run after a sync; answers
  * whether anything changed. A write another device beat is tried again after the next sync.
+ * `asSigned` is asked before each write (`vaultAsSigned`).
  *
  * Only once the account's writes are signed: from its first signed write on, its unsigned items are
  * refused, so this must never be that write. Nor does it sign an item that was taken in unsigned.
  */
-export async function repairImportedItems(deps: VaultDeps, store: VaultStore, owner: string): Promise<boolean> {
-  if (running || !store.signedOwners.has(owner)) return false;
-  running = true;
+export function repairImportedItems(
+  deps: VaultDeps,
+  store: VaultStore,
+  owner: string,
+  asSigned: () => Promise<boolean>,
+): Promise<boolean> {
+  if (running || stopped > 0 || !store.signedOwners.has(owner)) return Promise.resolve(false);
+  running = inOneTab(() => repair(deps, store, owner, asSigned)).finally(() => {
+    running = undefined;
+  });
+  return running;
+}
+
+async function repair(
+  deps: VaultDeps,
+  store: VaultStore,
+  owner: string,
+  asSigned: () => Promise<boolean>,
+): Promise<boolean> {
   const epoch = store.epoch;
+  // A lock, a sign-out or a restore ends it.
+  const over = () => store.epoch !== epoch || stopped > 0;
   let changed = false;
-  try {
-    for (const item of [...store.items.values()]) {
-      if (item.owner !== owner || failed.has(`${item.id}:${item.revision}`)) continue;
-      if (store.unsignedItems.get(owner)?.has(item.id)) continue;
-      const inputs = await repairOf(item, store);
-      // A lock or a sign-out ends it.
-      if (store.epoch !== epoch) return false;
-      if (inputs.length === 0) continue;
-      try {
-        await saveBatch(deps, store, inputs);
-        changed = true;
-      } catch {
-        failed.add(`${item.id}:${item.revision}`);
-      }
+  for (const item of [...store.items.values()]) {
+    if (item.owner !== owner || failed.has(`${item.id}:${item.revision}`)) continue;
+    // Not one with a later revision held aside: the server has moved on from this one.
+    if (store.unsignedItems.get(owner)?.has(item.id) || store.held.has(item.id)) continue;
+    const inputs = await repairOf(item, store);
+    if (over()) return false;
+    if (inputs.length === 0) continue;
+    if (!(await asSigned()) || over()) break;
+    // A sync or an edit got there first: what was made of the older copy is dropped.
+    if (store.items.get(item.id) !== item) continue;
+    try {
+      await saveBatch(deps, store, inputs);
+      changed = true;
+    } catch {
+      failed.add(`${item.id}:${item.revision}`);
     }
-  } finally {
-    running = false;
   }
   return changed && store.epoch === epoch;
 }

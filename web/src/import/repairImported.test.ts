@@ -1,11 +1,13 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import type { BatchRequest } from '@/api/types';
 import { type VaultDeps, VaultStore, saveItem } from '@/features/vault/vault';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
-import { repairImportedItems } from './repairImported';
+import { type RepairKeeper, repairImportedItems, vaultAsSigned, withoutRepairs } from './repairImported';
 
 const OWNER = 'user:00000000-0000-4000-8000-0000000000aa';
+/** The server holds the vault this account signed. */
+const signed = async () => true;
 
 function setup() {
   const batches: BatchRequest[] = [];
@@ -30,6 +32,89 @@ function setup() {
 beforeEach(async () => {
   resetFakeCrypto();
   await crypto.unlock('u', new TextEncoder().encode('wrapped:u'), new Uint8Array(), new Uint8Array());
+});
+
+/** One item an old import left under other names, in a vault that signs. */
+async function due() {
+  const made = setup();
+  const person = await saveItem(made.deps, made.store, { kind: 'identity', owner: OWNER, fields: { firstName: 'Ada' } });
+  made.store.signedOwners.add(OWNER);
+  return { ...made, person };
+}
+
+describe('when the repair waits', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('writes nothing while the server is not as signed', async () => {
+    const { deps, batches, store } = await due();
+    await expect(repairImportedItems(deps, store, OWNER, async () => false)).resolves.toBe(false);
+    expect(batches).toHaveLength(0);
+  });
+
+  it('writes nothing while a restored server is being taken in, and waits for a run to end', async () => {
+    const { deps, batches, store } = await due();
+    await withoutRepairs(async () => {
+      await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(false);
+    });
+    expect(batches).toHaveLength(0);
+
+    const order: string[] = [];
+    let answer: ((yes: boolean) => void) | undefined;
+    const run = repairImportedItems(deps, store, OWNER, () => new Promise<boolean>((resolve) => (answer = resolve)));
+    void run.then(() => order.push('repair'));
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    const work = withoutRepairs(async () => order.push('restore'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer?.(true);
+    await work;
+    expect(order).toEqual(['repair', 'restore']);
+    // Asked to stop before it was told to write.
+    expect(batches).toHaveLength(0);
+  });
+
+  it('leaves it to the tab that is already at it', async () => {
+    const { deps, batches, store } = await due();
+    vi.stubGlobal('navigator', {
+      locks: { request: (_name: string, _options: unknown, run: (lock: null) => unknown) => run(null) },
+    });
+    await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(false);
+    expect(batches).toHaveLength(0);
+  });
+
+  it('takes the server as signed only with an accepted list and no sign that it went back', async () => {
+    const keeper = (over: Partial<RepairKeeper>): RepairKeeper => ({
+      acceptedManifest: async () => ({ owner: OWNER, counter: 1, entries: [] }),
+      verify: async () => undefined,
+      getWarning: () => ({ manifests: [], items: [], publishFailed: false }),
+      ...over,
+    });
+    const went = (verdict: 'missing' | 'unsigned') => () => ({
+      manifests: [],
+      items: [{ owner: OWNER, id: 'x', verdict }],
+      publishFailed: false,
+    });
+    await expect(vaultAsSigned(keeper({}), OWNER)).resolves.toBe(true);
+    // An item held for want of a signature says nothing about the others.
+    await expect(vaultAsSigned(keeper({ getWarning: went('unsigned') }), OWNER)).resolves.toBe(true);
+    await expect(vaultAsSigned(keeper({ getWarning: went('missing') }), OWNER)).resolves.toBe(false);
+    await expect(vaultAsSigned(keeper({ acceptedManifest: async () => null }), OWNER)).resolves.toBe(false);
+    await expect(
+      vaultAsSigned(
+        keeper({
+          acceptedManifest: async () => {
+            throw new Error('offline');
+          },
+        }),
+        OWNER,
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      vaultAsSigned(
+        keeper({ getWarning: () => ({ manifests: [{ owner: OWNER, problem: 'rolled-back' }], items: [], publishFailed: false }) }),
+        OWNER,
+      ),
+    ).resolves.toBe(false);
+  });
 });
 
 describe('repairImportedItems', () => {
@@ -57,9 +142,9 @@ describe('repairImportedItems', () => {
     });
 
     // Not before the account signs: the repair's own signature would hide what is unsigned.
-    await expect(repairImportedItems(deps, store, OWNER)).resolves.toBe(false);
+    await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(false);
     store.signedOwners.add(OWNER);
-    await expect(repairImportedItems(deps, store, OWNER)).resolves.toBe(true);
+    await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(true);
 
     const fixed = store.items.get(login.id)?.data;
     expect(fixed).not.toHaveProperty('passkeys');
@@ -71,7 +156,7 @@ describe('repairImportedItems', () => {
     expect(store.items.get(person.id)?.data).toMatchObject({ givenName: 'Ada', documents: [{ type: 'taxNumber', number: '1' }] });
 
     const written = batches.length;
-    await expect(repairImportedItems(deps, store, OWNER)).resolves.toBe(false);
+    await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(false);
     expect(batches).toHaveLength(written);
   });
 
@@ -91,7 +176,7 @@ describe('repairImportedItems', () => {
     );
     store.signedOwners.add(OWNER);
 
-    await expect(repairImportedItems(deps, store, OWNER)).resolves.toBe(true);
+    await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(true);
 
     expect(store.items.get(person.id)?.data?.['updatedAt']).toBe(made + 1);
     // The passkey item made from the login too: a deletion made before this run would still win.
@@ -114,7 +199,7 @@ describe('repairImportedItems', () => {
       },
     };
 
-    await expect(repairImportedItems(refusing, store, OWNER)).resolves.toBe(false);
+    await expect(repairImportedItems(refusing, store, OWNER, signed)).resolves.toBe(false);
 
     expect(sent).toEqual([person.revision]);
     expect(store.items.get(person.id)?.data).toHaveProperty('firstName', 'Ada');
@@ -145,7 +230,7 @@ describe('repairImportedItems', () => {
     });
     store.signedOwners.add(OWNER);
 
-    await repairImportedItems(deps, store, OWNER);
+    await repairImportedItems(deps, store, OWNER, signed);
 
     // A sixth password would push one out, so both lists stay as they are.
     expect(store.items.get(login.id)?.data?.['previousPasswords']).toEqual(held);
@@ -168,7 +253,7 @@ describe('repairImportedItems', () => {
     });
     store.signedOwners.add(OWNER);
 
-    await repairImportedItems(deps, store, OWNER);
+    await repairImportedItems(deps, store, OWNER, signed);
 
     expect(store.items.get(code.id)?.data).toMatchObject({
       secret: 'JBSWY3DP',
@@ -189,7 +274,7 @@ describe('repairImportedItems', () => {
     });
     store.signedOwners.add(OWNER);
 
-    await repairImportedItems(deps, store, OWNER);
+    await repairImportedItems(deps, store, OWNER, signed);
 
     const data = store.items.get(key.id)?.data;
     expect(data).not.toHaveProperty('privateKey');
