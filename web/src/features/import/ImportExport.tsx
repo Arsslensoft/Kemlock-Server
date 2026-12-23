@@ -25,7 +25,14 @@ import {
   ImportWorkerError,
 } from '@/import/contract';
 import { manifestKeeper } from '@/manifest/instance';
-import { download, exportFilename, exportItemsOf, toCsv } from '@/import/exporter';
+import {
+  RESTORE_MAX_BYTES,
+  RESTORE_MAX_ITEMS,
+  download,
+  exportFilename,
+  exportItemsOf,
+  toCsv,
+} from '@/import/exporter';
 import { type ImportOutcome, importItems, sourceMark } from '@/import/importItems';
 import { readSshKeys } from '@/import/sshKey';
 import { type Conversion, type LeftOut, batchToItems } from '@/import/toItems';
@@ -142,11 +149,15 @@ export interface ExportOptions {
   protectFormulas: boolean;
   /** The person was told what is left out and asked for the export all the same. */
   anyway?: boolean;
+  /** The person was told the backup can't be restored whole and asked for it all the same. */
+  oversize?: boolean;
 }
 
 export interface ExportState {
   busy?: boolean | undefined;
   leftOut?: LeftOutOfExport | undefined;
+  /** The backup made is more than a restore reads; it is not saved until asked again. */
+  oversize?: { count: number; size: number } | undefined;
   done?: string | undefined;
   error?: MessageId | undefined;
 }
@@ -372,6 +383,7 @@ export function ImportExportView({
                   </label>
                 </div>
               ))}
+              <span className="hint">{t('ie.export.noTrash')}</span>
             </fieldset>
             {format !== 'csv' ? (
               <div className="field">
@@ -423,6 +435,29 @@ export function ImportExportView({
                     }
                   >
                     {t('ie.export.anyway')}
+                  </Button>
+                  <Button onPress={onExportCancel}>{t('ie.export.cancel')}</Button>
+                </div>
+              </Notice>
+            ) : null}
+            {exportState.oversize ? (
+              <Notice tone="warn" live>
+                <p>{t('ie.export.oversize', exportState.oversize)}</p>
+                <div className="actions">
+                  <Button
+                    isDisabled={!exportReady}
+                    onPress={() =>
+                      onExport({
+                        format,
+                        scopeIds: included,
+                        password: exportPassword,
+                        protectFormulas,
+                        anyway: true,
+                        oversize: true,
+                      })
+                    }
+                  >
+                    {t('ie.export.saveAnyway')}
                   </Button>
                   <Button onPress={onExportCancel}>{t('ie.export.cancel')}</Button>
                 </div>
@@ -560,11 +595,14 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
         setExportState({ done: name });
         return;
       }
-      const result = await deps.client.exportEncrypted(
-        options.format,
-        exportItemsOf(items, owners),
-        options.password,
-      );
+      const entries = exportItemsOf(items, owners);
+      const result = await deps.client.exportEncrypted(options.format, entries, options.password);
+      // A backup that can't be restored whole must not be taken for one that can.
+      const tooBig = entries.length > RESTORE_MAX_ITEMS || result.bytes.length > RESTORE_MAX_BYTES;
+      if (options.format === 'kemlock-json' && tooBig && !options.oversize) {
+        setExportState({ oversize: { count: entries.length, size: Math.ceil(result.bytes.length / (1024 * 1024)) } });
+        return;
+      }
       (deps.save ?? download)(result.bytes, result.filename, result.mime);
       setExportState({ done: result.filename });
     } catch (error) {
@@ -640,7 +678,7 @@ export function importIntoVault(
 /** Refusals that leave an item out of the store, or an older version of it in there. */
 const NOT_TAKEN_IN = new Set(['forged', 'unsigned', 'after-removal', 'missing']);
 
-function refusedItems(owners: ReadonlySet<string>): number {
+export function refusedItems(owners: ReadonlySet<string>): number {
   return manifestKeeper.getWarning().items.filter((finding) => {
     if (!owners.has(finding.owner) || !NOT_TAKEN_IN.has(finding.verdict)) return false;
     // Not one a later, accepted copy has since caught up with.
@@ -666,7 +704,10 @@ export default function ImportExport() {
     client: importClient,
     // Read from the store, not from this render: an export refreshes it first.
     items: () => vaultStore.snapshot().filter((item) => !isHiddenKind(item.kind) && !isTrashed(item)),
-    refresh: () => queryClient.refetchQueries({ queryKey: vaultKey }),
+    // An export of what the page held before a sync that failed would look complete and not be.
+    refresh: async () => {
+      if (!(await readBack())) throw new NetworkError('the vault could not be read');
+    },
     refused: refusedItems,
     scopes,
     importInto: importIntoVault,

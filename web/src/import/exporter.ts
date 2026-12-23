@@ -111,6 +111,13 @@ export function toCsv(items: VaultItem[], options: { protectFormulas?: boolean }
 }
 
 /** The opened, readable items of `owners`, in the shape the worker's exporters take. */
+/**
+ * What a restore of a Kemlock export reads from one file (kemlock-import `Limits`): more items are
+ * left out, and a bigger file is refused.
+ */
+export const RESTORE_MAX_ITEMS = 10_000;
+export const RESTORE_MAX_BYTES = 32 * 1024 * 1024;
+
 export function exportItemsOf(items: VaultItem[], owners: ReadonlySet<string>): ExportItem[] {
   return items
     .filter((item) => item.data !== null && owners.has(item.owner))

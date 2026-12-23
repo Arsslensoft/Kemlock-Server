@@ -189,6 +189,40 @@ describe('Export', () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   });
 
+  it('warns before saving a backup bigger than a restore reads', async () => {
+    const client = createImportClient(() => createFakeImportWorker());
+    const big = {
+      ...client,
+      exportEncrypted: async () => ({
+        bytes: new Uint8Array(33 * 1024 * 1024),
+        filename: 'kemlock-export.json',
+        mime: 'application/json',
+      }),
+    };
+    const { save } = setup({ client: big });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('New export password'), FAKE_EXPORT_PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText(/This backup can't be restored whole: it has 3 items in 33 MB/)).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save it anyway' }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  });
+
+  it('writes nothing when the vault could not be read first, and says the Trash is left out', async () => {
+    const { save } = setup({
+      refresh: async () => {
+        throw new Error('offline');
+      },
+    });
+    const user = userEvent.setup();
+    expect(screen.getByText('What is in the Trash is left out.')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /CSV, not encrypted/ }));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   describe('protecting a CSV against formulas', () => {
     const hostile = () => [login('=cmd|x', '+user', '=pw', ['github.com'], { totp: '+JBSWY3DP' })];
 

@@ -2,9 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BatchRequest } from '@/api/types';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { vaultStore } from '@/features/vault/vault';
-import { importIntoVault } from './ImportExport';
+import { importIntoVault, refusedItems } from './ImportExport';
 
-const seen = vi.hoisted(() => ({ steps: [] as string[], batches: [] as unknown[], readable: true }));
+const seen = vi.hoisted(() => ({
+  steps: [] as string[],
+  batches: [] as unknown[],
+  readable: true,
+  findings: [] as Array<{ owner: string; id: string; verdict: string; revision?: number }>,
+}));
 
 // The vault's own dependencies, which sign every write and tell the manifest keeper of it. The
 // import must write through these and no others.
@@ -43,7 +48,7 @@ vi.mock('@/manifest/instance', () => ({
       await new Promise((resolve) => setTimeout(resolve, 10));
       seen.steps.push('listed');
     },
-    getWarning: () => ({ manifests: [], items: [], publishFailed: false }),
+    getWarning: () => ({ manifests: [], items: seen.findings, publishFailed: false }),
   },
 }));
 
@@ -53,6 +58,7 @@ beforeEach(async () => {
   seen.steps.length = 0;
   seen.batches.length = 0;
   seen.readable = true;
+  seen.findings = [];
   vaultStore.reset();
   resetFakeCrypto();
   await crypto.unlock('u', new TextEncoder().encode('wrapped:u'), new Uint8Array(), new Uint8Array());
@@ -74,5 +80,22 @@ describe('an import into the vault', () => {
     const items = [{ id: '00000000-0000-4000-8000-000000000001', kind: 'login', data: { name: 'A' } }];
     await expect(importIntoVault({ items, warnings: [] }, OWNER, () => undefined)).rejects.toThrow();
     expect(seen.steps).toEqual(['read']);
+  });
+});
+
+describe('what an export says the server holds and this page did not take in', () => {
+  it('counts the refusals of the chosen places that no later copy has caught up with', async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    await importIntoVault({ items: [{ id: id(1), kind: 'note', data: { title: 'held' } }], warnings: [] }, OWNER, () => undefined);
+    seen.findings = [
+      { owner: OWNER, id: id(1), verdict: 'unsigned', revision: 2 },
+      // The page holds this revision by now.
+      { owner: OWNER, id: id(1), verdict: 'forged', revision: 1 },
+      { owner: OWNER, id: id(2), verdict: 'missing', revision: 1 },
+      // Taken in all the same: nothing is left out for it.
+      { owner: OWNER, id: id(3), verdict: 'resurrected', revision: 4 },
+      { owner: 'space:other', id: id(4), verdict: 'forged', revision: 1 },
+    ];
+    expect(refusedItems(new Set([OWNER]))).toBe(2);
   });
 });
