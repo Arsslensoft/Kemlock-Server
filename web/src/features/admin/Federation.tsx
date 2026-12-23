@@ -45,7 +45,7 @@ function Offer({
   now,
 }: {
   vault: FedVault;
-  changes: { home: string | null; adds: string[]; removes: string[] } | null;
+  changes: { home: string | null; adds: string[]; removes: string[]; order: string[] | null } | null;
   nameOf: (id: string) => string;
   now: number | undefined;
 }) {
@@ -61,6 +61,9 @@ function Offer({
       {changes && changes.adds.length > 0 ? <div>{t('admin.fed.asks.adds', { servers: named(changes.adds) })}</div> : null}
       {changes && changes.removes.length > 0 ? (
         <div>{t('admin.fed.asks.removes', { servers: named(changes.removes) })}</div>
+      ) : null}
+      {changes && !changes.home && changes.adds.length === 0 && changes.removes.length === 0 ? (
+        <div>{changes.order ? t('admin.fed.asks.order', { servers: named(changes.order) }) : t('admin.fed.asks.same')}</div>
       ) : null}
       <div className="adm-cell-sub">
         {request.by} · {relative(request.at, now)}
@@ -161,7 +164,8 @@ export function FederationView({
     const others = (ids: string[]) => ids.filter((id) => id !== self.serverId);
     const adds = others(terms.replicas).filter((id) => !vault.replicas.includes(id));
     const removes = others(vault.replicas).filter((id) => !terms.replicas.includes(id));
-    return { home: terms.home === vault.homeId ? null : terms.home, adds, removes };
+    const order = terms.replicas.join() === vault.replicas.join() ? null : terms.replicas;
+    return { home: terms.home === vault.homeId ? null : terms.home, adds, removes, order };
   };
   const offline = peers.filter((p) => p.state === 'offline');
   const promoted = vaults.find((v) => v.id === promoting);

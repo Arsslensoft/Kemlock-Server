@@ -585,6 +585,8 @@
   "admin.fed.asks.home": "New home: {server}",
   "admin.fed.asks.adds": "Adds: {servers}",
   "admin.fed.asks.removes": "Removes: {servers}",
+  "admin.fed.asks.order": "New order: {servers}",
+  "admin.fed.asks.same": "The same servers, in the same order",
   "admin.fed.split.tag": "Two homes",
   "admin.fed.split": "{peer} is also the home of this vault. Changes made on one server do not reach the other, and they can't be joined. Decide which server people use, and unpair the other.",
   "admin.fed.demotion.asks": "{peer} asks to become the home",

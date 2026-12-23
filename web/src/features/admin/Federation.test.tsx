@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { FedVault, FederationOverview } from '@/api/admin';
@@ -130,6 +130,22 @@ describe('FederationView', () => {
     expect(screen.getByText('Asks to change its servers')).toBeInTheDocument();
     expect(screen.getByText('Adds: eeeeeeee (eeeeeeee)')).toBeInTheDocument();
     expect(screen.getByText('Removes: dddddddd (dddddddd)')).toBeInTheDocument();
+  });
+
+  it('says what an offer that adds and removes nothing changes', () => {
+    const held = OVERVIEW.vaults[0]!;
+    const other = 'd'.repeat(32);
+    const asked = (replicas: string[]) =>
+      ({
+        ...held,
+        replicas: [OVERVIEW.self.serverId, other],
+        request: { by: 'Home server', at: NOW - 60, terms: { home: held.homeId, epoch: 2, replicas } },
+      }) as FedVault;
+    view({ ...OVERVIEW, vaults: [asked([other, OVERVIEW.self.serverId])] });
+    expect(screen.getByText(/^New order: /)).toBeInTheDocument();
+    cleanup();
+    view({ ...OVERVIEW, vaults: [asked([OVERVIEW.self.serverId, other])] });
+    expect(screen.getByText('The same servers, in the same order')).toBeInTheDocument();
   });
 
   it('says why both buttons are there when a promotion and an offer wait on one vault', () => {
