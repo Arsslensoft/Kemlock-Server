@@ -2,6 +2,9 @@
 // login, a code whose secret is a whole link, an SSH key in `privateKey`, an identity's names in
 // `firstName` and `lastName`, and old passwords in `passwordHistory`. They are written again, once,
 // as every other client holds them. Only the account's own vault: an import goes nowhere else.
+//
+// The rewrite is dated 1 ms after the item as it stands, not now: an edit or a deletion made on
+// another device, offline or not, is the later change and wins over it.
 import { saveBatch } from '@/features/vault/batch';
 import { readLinks, writeLinks } from '@/features/vault/links';
 import {
@@ -37,6 +40,12 @@ async function passkeyId(login: string, credential: string): Promise<string> {
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** When the item last changed, as kemlock-core's merge reads it: `updatedAt`, else `addedAt`. */
+function changedAt(data: ItemData): number {
+  if (typeof data['updatedAt'] === 'number') return data['updatedAt'];
+  return typeof data['addedAt'] === 'number' ? data['addedAt'] : 0;
 }
 
 function addedAt(data: ItemData): number {
@@ -160,9 +169,14 @@ async function renamedMembers(kind: string, data: ItemData): Promise<ItemData | 
 export async function repairOf(item: VaultItem, store: VaultStore): Promise<SaveInput[]> {
   const data = item.data;
   if (!data) return [];
-  if (item.kind === 'login') return loginRepair(item, data, store);
-  const fields = await renamedMembers(item.kind, data);
-  return fields ? [{ existing: item, kind: item.kind, owner: item.owner, fields }] : [];
+  let inputs: SaveInput[];
+  if (item.kind === 'login') inputs = await loginRepair(item, data, store);
+  else {
+    const fields = await renamedMembers(item.kind, data);
+    inputs = fields ? [{ existing: item, kind: item.kind, owner: item.owner, fields }] : [];
+  }
+  const at = changedAt(data) + 1;
+  return inputs.map((input) => ({ ...input, at }));
 }
 
 /** Writes a repair couldn't make, at the revision it failed: not tried again until that changes. */
