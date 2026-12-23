@@ -9,6 +9,7 @@ use kemlock_domain::{
     Owner, Revision, Role, User, UserId,
 };
 use kemlock_store_sql::SqlStore;
+use sea_orm::ConnectionTrait;
 use std::path::Path;
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -38,21 +39,52 @@ pub(crate) async fn file() -> (SqlStore, tempfile::TempDir) {
     (store, dir)
 }
 
-/// A store on the server named by the environment variable, or `None` (with a note) when it is
-/// not set, so PostgreSQL and MySQL tests run only where someone set a database up. The database
-/// may hold earlier runs' rows, so tests use ids of their own.
+/// A store on a new, empty database of the server the environment variable names, or `None` (with
+/// a note) when it is not set, so PostgreSQL and MySQL tests run only where someone set a server
+/// up. With `KEMLOCK_TEST_REQUIRE_EXTERNAL_DB=1` an unset variable fails the test instead.
+///
+/// The variable's URL names a database to connect to first, and its user may create databases.
+/// Each call makes one of its own (`kemlock_test_<random>`) and leaves it behind, so point the
+/// variable at a server that can be thrown away.
 pub(crate) async fn external(var: &str) -> Option<SqlStore> {
-    match std::env::var(var) {
-        Ok(url) if !url.is_empty() => Some(
-            SqlStore::connect(&url)
-                .await
-                .expect("the external database connects"),
-        ),
+    let url = match std::env::var(var) {
+        Ok(url) if !url.is_empty() => url,
         _ => {
+            assert!(
+                std::env::var("KEMLOCK_TEST_REQUIRE_EXTERNAL_DB").as_deref() != Ok("1"),
+                "{var} is not set, and KEMLOCK_TEST_REQUIRE_EXTERNAL_DB=1 asks for it"
+            );
             eprintln!("{var} is not set; skipping");
-            None
+            return None;
         }
+    };
+    let name = format!("kemlock_test_{}", Uuid::new_v4().simple());
+    let server = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("the external server connects");
+    server
+        .execute_unprepared(&format!("CREATE DATABASE {name}"))
+        .await
+        .expect("the user may create a database");
+    server.close().await.expect("closed");
+    Some(
+        SqlStore::connect(&with_database(&url, &name))
+            .await
+            .expect("the new database connects"),
+    )
+}
+
+/// `url` with its database replaced by `name`, its parameters kept.
+fn with_database(url: &str, name: &str) -> String {
+    let (base, query) = url.split_once('?').map_or((url, None), |(b, q)| (b, Some(q)));
+    let host = base.find("://").map_or(0, |i| i + 3);
+    let end = base[host..].find('/').map_or(base.len(), |i| host + i);
+    let mut out = format!("{}/{name}", &base[..end]);
+    if let Some(query) = query {
+        out.push('?');
+        out.push_str(query);
     }
+    out
 }
 
 pub(crate) fn kind(name: &str) -> ItemKind {
