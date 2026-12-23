@@ -185,9 +185,10 @@ pub(super) async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreErro
     Ok(())
 }
 
-/// Writes a vault's federation row, and for a federated personal vault moves the account copy's
-/// marker to the vault's home with it: after a promotion the copy follows the new home, so that
-/// unpairing the old one can't take the account with it.
+/// Writes a vault's federation row, and for a personal vault that is federated, or homed here
+/// whatever its policy, moves the account copy's marker to the vault's home with it: after a
+/// promotion the copy follows the new home, so that unpairing the old one can't take the account
+/// with it, and a vault this server made local stays this server's account.
 pub(super) async fn write_vault(
     txn: &DatabaseTransaction,
     vault: &VaultFederation,
@@ -224,8 +225,14 @@ pub(super) async fn write_vault(
             .await
             .store()?;
     }
+    let follows = vault.policy == Policy::Federated
+        || server_meta::Entity::find_by_id(server_meta::ROW_ID)
+            .one(txn)
+            .await
+            .store()?
+            .is_some_and(|meta| meta.server_id == vault.home.0);
     if let Owner::User(user) = vault.owner
-        && vault.policy == Policy::Federated
+        && follows
     {
         replicated_accounts::Entity::update_many()
             .col_expr(replicated_accounts::Column::Home, Expr::value(vault.home.0))

@@ -927,3 +927,50 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
         );
     }
 }
+
+#[tokio::test]
+async fn an_account_copy_stays_with_this_server_once_its_vault_is_homed_here() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let old_home = ServerId::random();
+    let owner = UserId::random();
+    let vault = Owner::User(owner);
+    assert_eq!(
+        store
+            .apply_member_account(vault, old_home, &copy_of(owner, &unique_email("ada")))
+            .await,
+        Ok(MemberApply::Applied)
+    );
+    // This server took the vault over and the old home was unpaired: a local row, homed here.
+    store
+        .put_vault(&VaultFederation::local(vault, me))
+        .await
+        .expect("settings");
+    assert_eq!(
+        store.account_standing(owner).await,
+        Ok(AccountStanding::Local)
+    );
+    store.close().await.expect("closed");
+
+    // A marker an earlier version left behind is put right by the migration.
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    for sql in [
+        format!("UPDATE replicated_accounts SET home = X'{}'", old_home.0.simple()),
+        "DELETE FROM seaql_migrations WHERE version = 'm20261222_040002_s4_account_copy_home'"
+            .to_owned(),
+    ] {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, &sql)
+            .await
+            .expect("the old state is put back");
+    }
+    db.close().await.expect("closed");
+    let store = SqlStore::connect(&url).await.expect("the migration runs");
+    assert_eq!(
+        store.account_standing(owner).await,
+        Ok(AccountStanding::Local)
+    );
+}
