@@ -18,6 +18,7 @@ import type { DeviceDto, TokenResponse } from '@/api/types';
 import type { Session } from '@/app/session';
 import { encodeB64 } from '@/lib/b64url';
 import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
+import { type StepApi, type StepCode, answerStep } from './signIn';
 import { SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 import { webAddress } from '@/lib/web-address';
 
@@ -36,7 +37,7 @@ type Area = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export interface SsoDeps {
   sso: SsoApi;
-  api: Pick<Api, 'twoFactor'>;
+  api: StepApi;
   securityKey: SecurityKeyStepApi;
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
   assert?: (options: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -136,13 +137,24 @@ export async function completeSso(
 }
 
 /** The second step, with a code from the authenticator app. */
-export async function secondSsoStep(deps: SsoDeps, email: string, code: string): Promise<SsoOutcome> {
+export async function secondSsoStep(
+  deps: SsoDeps,
+  email: string,
+  code: string,
+  kind: StepCode = 'totp',
+): Promise<SsoOutcome> {
   if (!waiting) throw new Error('there is no sign-in waiting for a code');
   const { challenge, next } = waiting;
-  const tokens = await deps.api.twoFactor({ challenge, method: 'totp', code });
+  const tokens = await answerStep(deps.api, challenge, code, kind);
   waiting = undefined;
   signedIn(deps, email, tokens);
   return { status: 'signed-in', email, admin: tokens.admin, next };
+}
+
+/** Mails a code for the second step. */
+export async function sendSsoMailedCode(deps: SsoDeps): Promise<void> {
+  if (!waiting || !deps.api.sendEmailStep) throw new Error('there is no sign-in waiting for a code');
+  await deps.api.sendEmailStep({ challenge: waiting.challenge });
 }
 
 /**

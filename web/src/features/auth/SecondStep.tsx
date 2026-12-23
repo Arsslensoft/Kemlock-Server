@@ -1,26 +1,53 @@
+import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
+import { isApiError } from '@/api/errors';
 import { type MessageId, useT } from '@/i18n';
+import { type Described, describeError } from '@/lib/errors';
+import { normaliseCode } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { CodeForm } from '@/ui/CodeForm';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
+import type { StepCode } from './signIn';
 
 const NOTES = {
   password: {
-    code: 'password.codeNote',
+    totp: 'password.codeNote',
     key: 'password.keyNote',
     either: 'password.eitherNote',
+    email: 'password.mailNote',
+    recovery: 'password.recoveryNote',
   },
   sso: {
-    code: 'sso.codeNote',
+    totp: 'sso.codeNote',
     key: 'sso.keyNote',
     either: 'sso.eitherNote',
+    email: 'sso.mailNote',
+    recovery: 'password.recoveryNote',
   },
 } as const satisfies Record<string, Record<string, MessageId>>;
 
+/** How long "send again" waits after a code was mailed. */
+const RESEND_SECONDS = 30;
+
+/** A mailed code's length is the server's setting, six digits or more. */
+const mailedSchema = z.object({
+  code: z.string().refine((v) => /^\d{6,19}$/.test(normaliseCode(v)), 'password.mailCodeShape'),
+});
+const recoverySchema = z.object({
+  code: z.string().refine((v) => normaliseCode(v) !== '', 'password.recoveryShape'),
+});
+
+const FIELDS = {
+  totp: { label: 'password.codeLabel', other: 'password.useApp' },
+  email: { label: 'password.mailLabel', other: 'password.useMail' },
+  recovery: { label: 'password.recoveryLabel', other: 'password.useRecovery' },
+} as const satisfies Record<StepCode, Record<string, MessageId>>;
+
 /**
- * The second step of a sign-in, as the account has it: a code from an authenticator app (`totp`),
- * a security key (`webauthn`), or both, in which case both are offered. A list with neither (a
- * method this page can't do) falls back to the code box.
+ * The second step of a sign-in, with every method the account has on: a code from an authenticator
+ * app (`totp`), a mailed code (`email`), a security key (`webauthn`), and the recovery code, which
+ * is all there is when the server can answer none of them.
  */
 export function SecondStep({
   methods,
@@ -28,6 +55,7 @@ export function SecondStep({
   pending,
   error,
   onCode,
+  onSendMail,
   onSecurityKey,
 }: {
   methods: string[];
@@ -35,38 +63,107 @@ export function SecondStep({
   source: keyof typeof NOTES;
   pending?: boolean;
   error?: { id: MessageId; values?: Record<string, string | number> } | undefined;
-  onCode: (code: string) => void;
+  onCode: (code: string, kind: StepCode) => void;
+  /** Mails a code to the address set up for two-step login. */
+  onSendMail: () => Promise<void>;
   onSecurityKey: () => void;
 }) {
   const t = useT();
   const key = methods.includes('webauthn');
-  const code = methods.includes('totp') || !key;
+  const kinds: StepCode[] = [
+    ...(methods.includes('totp') ? (['totp'] as const) : []),
+    ...(methods.includes('email') ? (['email'] as const) : []),
+    'recovery',
+  ];
+  // A security key alone needs no code box; the recovery code stays one press away.
+  const [kind, setKind] = useState<StepCode | undefined>(() => (key && kinds[0] === 'recovery' ? undefined : kinds[0]));
+  const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [wait, setWait] = useState(0);
+  const [sendError, setSendError] = useState<Described>();
+  const asked = useRef(false);
+
+  async function send() {
+    setSending(true);
+    setSendError(undefined);
+    try {
+      await onSendMail();
+      setSent(true);
+      setWait(RESEND_SECONDS);
+    } catch (caught) {
+      if (isApiError(caught, 'rate-limited')) setWait(caught.retryAfter ?? RESEND_SECONDS);
+      setSendError(
+        isApiError(caught) && caught.status === 401 ? { id: 'password.stepExpired' } : describeError(caught),
+      );
+    } finally {
+      setSending(false);
+    }
+  }
+
+  // The first code goes out by itself once mail is the way shown; again only on a press.
+  useEffect(() => {
+    if (kind !== 'email' || asked.current) return;
+    asked.current = true;
+    void send();
+    // `send` reads only state setters and the handler of this sign-in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
+
+  useEffect(() => {
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setWait(wait - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [wait]);
+
   const notes = NOTES[source];
+  const note = kind === undefined ? notes.key : kind === 'totp' && key ? notes.either : notes[kind];
   return (
     <>
       <Notice icon="shield">
-        <p>{t(key && code ? notes.either : key ? notes.key : notes.code)}</p>
+        <p>{t(note)}</p>
       </Notice>
-      {code ? (
+      {kind === 'email' ? (
+        <>
+          {sent ? (
+            <p role="status" className="hint">
+              {t('password.mailSent')}
+            </p>
+          ) : null}
+          {sendError ? (
+            <Notice tone="error" live>
+              <p>{t(sendError.id, sendError.values)}</p>
+            </Notice>
+          ) : null}
+        </>
+      ) : null}
+      {kind ? (
         <CodeForm
-          label={t('password.codeLabel')}
+          key={kind}
+          label={t(FIELDS[kind].label)}
           submitLabel={t('password.codeSubmit')}
           pending={pending}
           error={error}
-          onSubmit={onCode}
+          onSubmit={(code) => onCode(code, kind)}
+          {...(kind === 'email' ? { schema: mailedSchema } : {})}
+          {...(kind === 'recovery' ? { schema: recoverySchema, text: true } : {})}
         />
       ) : null}
-      {key && code ? <div className="or">{t('signIn.or')}</div> : null}
+      {kind === 'email' ? (
+        <Button block isDisabled={sending || wait > 0} onPress={() => void send()}>
+          {wait > 0 ? t('password.mailWait', { seconds: wait }) : t('password.mailAgain')}
+        </Button>
+      ) : null}
+      {key && kind ? <div className="or">{t('signIn.or')}</div> : null}
       {key ? (
         <>
-          {code ? null : error ? (
+          {kind ? null : error ? (
             <Notice tone="error" live>
               <p>{t(error.id, error.values)}</p>
             </Notice>
           ) : null}
           <Button
-            variant={code ? 'default' : 'primary'}
-            size={code ? 'medium' : 'large'}
+            variant={kind ? 'default' : 'primary'}
+            size={kind ? 'medium' : 'large'}
             block
             isDisabled={pending}
             onPress={onSecurityKey}
@@ -76,6 +173,13 @@ export function SecondStep({
           </Button>
         </>
       ) : null}
+      {kinds
+        .filter((other) => other !== kind)
+        .map((other) => (
+          <Button key={other} block isDisabled={pending} onPress={() => setKind(other)}>
+            {t(FIELDS[other].other)}
+          </Button>
+        ))}
     </>
   );
 }

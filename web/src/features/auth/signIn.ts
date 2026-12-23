@@ -11,11 +11,7 @@ import type { Session } from '@/app/session';
 import type { CryptoPort, OpaqueState } from '@/crypto-port';
 import { decodeB64, encodeB64, wipe } from '@/lib/b64url';
 import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
-import {
-  CredentialsError,
-  SecretKeyInvalidError,
-  SecretKeyRequiredError,
-} from '@/lib/errors';
+import { CredentialsError, SecretKeyInvalidError, SecretKeyRequiredError, WrongCodeError } from '@/lib/errors';
 import { PasskeyError, SecurityKeyRejectedError, assertWithPasskey } from '@/lib/passkey';
 
 export type PasswordKeyCrypto = Pick<CryptoPort, 'masterKey'> &
@@ -111,7 +107,7 @@ export async function preloginPasswordAuthKeys(
 
 export interface SignInDeps {
   api: Pick<Api, 'prelogin' | 'opaqueStart' | 'opaqueFinish' | 'twoFactor' | 'accountKeys'> &
-    Partial<Pick<Api, 'preloginInfo'>>;
+    Partial<Pick<Api, 'preloginInfo' | 'sendEmailStep' | 'emailStep' | 'recoveryStep'>>;
   crypto: Pick<CryptoPort, 'masterKey' | 'opaqueLoginStart' | 'opaqueLoginFinish' | 'unlock'> &
     Partial<
       Pick<
@@ -137,6 +133,27 @@ export class NoSignInWaiting extends Error {
   constructor(what: 'code' | 'key') {
     super(`there is no sign-in waiting for a ${what}`);
     this.name = 'NoSignInWaiting';
+  }
+}
+
+/** Where a typed second-step code comes from. */
+export type StepCode = 'totp' | 'email' | 'recovery';
+
+/** The second-step calls, which only some sign-ins make. */
+export type StepApi = Pick<Api, 'twoFactor'> &
+  Partial<Pick<Api, 'sendEmailStep' | 'emailStep' | 'recoveryStep'>>;
+
+/** Trades a second-step code for tokens. */
+export async function answerStep(api: StepApi, challenge: string, code: string, kind: StepCode): Promise<TokenResponse> {
+  if (kind === 'totp') return api.twoFactor({ challenge, method: 'totp', code });
+  const call = kind === 'email' ? api.emailStep : api.recoveryStep;
+  if (!call) throw new Error('the second step is unavailable');
+  try {
+    return await call({ challenge, code });
+  } catch (error) {
+    // Not a wrong password: the challenge stands, and another code may be typed.
+    if (isApiError(error) && error.status === 401) throw new WrongCodeError();
+    throw error;
   }
 }
 
@@ -295,15 +312,21 @@ export function createSignIn(deps: SignInDeps) {
     },
     start,
     /** The second step, with the challenge the first one returned. */
-    async secondStep(code: string): Promise<SignInStatus> {
+    async secondStep(code: string, kind: StepCode = 'totp'): Promise<SignInStatus> {
       if (!challenge) throw new NoSignInWaiting('code');
       try {
-        const tokens = await deps.api.twoFactor({ challenge, method: 'totp', code });
+        const tokens = await answerStep(deps.api, challenge, code, kind);
         return await unlock(tokens);
       } catch (error) {
-        if (!isApiError(error)) forget();
+        if (!isApiError(error) && !(error instanceof WrongCodeError)) forget();
         throw error;
       }
+    },
+    /** Mails a code for the second step. */
+    async sendMailedCode(): Promise<void> {
+      if (!challenge) throw new NoSignInWaiting('code');
+      if (!deps.api.sendEmailStep) throw new Error('the second step is unavailable');
+      await deps.api.sendEmailStep({ challenge });
     },
     /**
      * The second step with a security key, when the first step listed `webauthn` among its

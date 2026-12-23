@@ -14,6 +14,8 @@ export function CodeForm({
   pending,
   error,
   hint,
+  schema = codeSchema,
+  text = false,
 }: {
   label: string;
   submitLabel: string;
@@ -21,10 +23,14 @@ export function CodeForm({
   pending?: boolean;
   error?: { id: MessageId; values?: Record<string, string | number> } | undefined;
   hint?: string;
+  /** What a code must look like, when it isn't six digits. */
+  schema?: typeof codeSchema;
+  /** The code has letters in it (a recovery code). */
+  text?: boolean;
 }) {
   const t = useT();
   const { control, handleSubmit } = useForm<CodeValues>({
-    resolver: zodResolver(codeSchema),
+    resolver: zodResolver(schema),
     defaultValues: { code: '' },
   });
   return (
@@ -39,8 +45,8 @@ export function CodeForm({
         label={label}
         hint={hint}
         code
-        inputMode="numeric"
-        autoComplete="one-time-code"
+        inputMode={text ? 'text' : 'numeric'}
+        autoComplete={text ? 'off' : 'one-time-code'}
         autoFocus
       />
       {error ? (
