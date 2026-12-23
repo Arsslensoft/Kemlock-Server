@@ -3,10 +3,15 @@
 // `firstName` and `lastName`, and old passwords in `passwordHistory`. They are written again, once,
 // as every other client holds them. Only the account's own vault: an import goes nowhere else.
 //
+// It runs unasked, so it only moves and adds. A member the item holds keeps its value, so what was
+// changed since the import stays as it is, and what can't be moved without losing any of it stays
+// where it is.
+//
 // The rewrite is dated 1 ms after the item as it stands, not now: an edit or a deletion made on
 // another device, offline or not, is the later change and wins over it.
 import { saveBatch } from '@/features/vault/batch';
 import { readLinks, writeLinks } from '@/features/vault/links';
+import { PREVIOUS_PASSWORDS_KEPT } from '@/features/vault/members';
 import {
   type ItemData,
   type SaveInput,
@@ -53,45 +58,62 @@ function addedAt(data: ItemData): number {
   return Date.parse(text(data['createdAt'])) || Date.now();
 }
 
-/** `previousPasswords`, with those `passwordHistory` held: newest first, at most five. */
-function previousPasswords(data: ItemData): Array<Record<string, unknown>> {
-  const held = Array.isArray(data['previousPasswords']) ? data['previousPasswords'].filter(isObject) : [];
-  const history = (data['passwordHistory'] as unknown[]).filter(isObject).map((entry) => ({
-    password: text(entry['password']),
-    until: Date.parse(text(entry['replacedAt'])) || 0,
-  }));
-  const seen = new Set<string>();
-  return [...held, ...history]
-    .sort((a, b) => Number(b['until'] ?? 0) - Number(a['until'] ?? 0))
-    .filter((entry) => {
-      const password = text(entry['password']);
-      if (password === '' || seen.has(password)) return false;
-      seen.add(password);
-      return true;
-    })
-    .slice(0, 5);
+/** A `passwordHistory` entry that says nothing `previousPasswords` can't. */
+function isHistoryEntry(entry: unknown): entry is Record<string, unknown> {
+  if (!isObject(entry) || typeof entry['password'] !== 'string') return false;
+  if (Object.keys(entry).some((key) => key !== 'password' && key !== 'replacedAt')) return false;
+  return entry['replacedAt'] === undefined || !Number.isNaN(Date.parse(text(entry['replacedAt'])));
+}
+
+/**
+ * `passwordHistory` moved into `previousPasswords`, newest first. Nothing when the two together are
+ * more than a login keeps: that would drop one, and every reader reads both as they are.
+ */
+function historyMembers(data: ItemData): ItemData {
+  const history = data['passwordHistory'];
+  const held = data['previousPasswords'];
+  if (!Array.isArray(history) || !history.every(isHistoryEntry)) return {};
+  if (held !== undefined && !Array.isArray(held)) return {};
+  const list: unknown[] = [...((held as unknown[] | undefined) ?? [])];
+  const seen = new Set(list.map((entry) => (isObject(entry) ? text(entry['password']) : '')));
+  for (const entry of history) {
+    const password = text(entry['password']);
+    if (password === '' || seen.has(password)) continue;
+    seen.add(password);
+    list.push({ password, until: Date.parse(text(entry['replacedAt'])) || 0 });
+  }
+  if (list.length > PREVIOUS_PASSWORDS_KEPT) return {};
+  const until = (entry: unknown) => (isObject(entry) ? Number(entry['until'] ?? 0) : 0);
+  list.sort((a, b) => until(b) - until(a));
+  return { previousPasswords: list.length > 0 ? list : undefined, passwordHistory: undefined };
 }
 
 async function loginRepair(item: VaultItem, data: ItemData, store: VaultStore): Promise<SaveInput[]> {
-  const fields: ItemData = {};
+  const fields: ItemData = historyMembers(data);
   const made: SaveInput[] = [];
-  if (Array.isArray(data['passwordHistory'])) {
-    fields['previousPasswords'] = previousPasswords(data);
-    fields['passwordHistory'] = undefined;
-  }
   const passkeys = data['passkeys'];
   // A passkey of a login in the Trash waits until the login is restored.
   if (Array.isArray(passkeys) && passkeys.some(isPasskey) && !isTrashed(item)) {
     const links = new Set(readLinks(data));
+    const moved = new Set<unknown>();
     for (const entry of passkeys.filter(isPasskey)) {
       const id = await passkeyId(item.id, text(entry['credentialId']));
+      // One deleted for good is not made again, and one that holds another key is not this one:
+      // either way the entry stays in the login.
+      if (store.floors.get(item.owner)?.get(id)?.deleted) continue;
+      const there = store.items.get(id);
+      if (there && there.data?.['privateKey'] !== entry['privateKey']) continue;
       links.add(id);
-      if (store.items.has(id)) continue;
+      moved.add(entry);
+      if (there) continue;
+      // Whatever else the entry held goes with it.
+      const { id: _id, ...held } = entry;
       made.push({
         id,
         kind: 'passkey',
         owner: item.owner,
         fields: {
+          ...held,
           ...passkeyData(
             {
               credentialId: text(entry['credentialId']),
@@ -110,58 +132,113 @@ async function loginRepair(item: VaultItem, data: ItemData, store: VaultStore): 
         },
       });
     }
-    // What can't be made into a passkey stays where it is.
-    const rest = passkeys.filter((entry) => !isPasskey(entry));
-    fields['passkeys'] = rest.length > 0 ? rest : undefined;
-    fields['links'] = writeLinks(data, links);
+    if (moved.size > 0) {
+      const rest = passkeys.filter((entry) => !moved.has(entry));
+      fields['passkeys'] = rest.length > 0 ? rest : undefined;
+      fields['links'] = writeLinks(data, links);
+    }
   }
   if (Object.keys(fields).length === 0) return [];
   return [{ existing: item, kind: item.kind, owner: item.owner, fields }, ...made];
 }
 
+/** `data`'s custom fields with `more` after them; undefined when what it holds is no list of them. */
+function withFields(data: ItemData, more: Array<Record<string, string>>): unknown[] | undefined {
+  const held = data['fields'];
+  if (held === undefined) return more;
+  return Array.isArray(held) ? [...held, ...more] : undefined;
+}
+
+/** What a code link carries that a code item holds in members of its own. */
+const LINK_PARAMETERS = new Set(['secret', 'issuer', 'algorithm', 'digits', 'period', 'counter', 'encoder']);
+
+/** A code whose `secret` is a whole link, as the members a code item holds. */
+function codeRepair(data: ItemData): ItemData | undefined {
+  const link = text(data['secret']).trim();
+  if (!/^(otpauth|steam):\/\//i.test(link)) return undefined;
+  const parsed = parseOtp(link);
+  if (!parsed) return undefined;
+  const read = codeMembers(parsed, '', '');
+  const fields: ItemData = { secret: parsed.secret };
+  for (const key of ['type', 'algorithm', 'digits', 'period', 'counter']) {
+    if (read[key] === undefined) continue;
+    if (data[key] === undefined) fields[key] = read[key];
+    // Set to something else since: which of the two makes the codes is not for this to say.
+    else if (data[key] !== read[key]) return undefined;
+  }
+  const issuer = text(data['issuer']) || parsed.issuer || text(data['name']);
+  const label = text(data['label']) || parsed.label;
+  if (issuer !== text(data['issuer'])) fields['issuer'] = issuer;
+  if (label !== text(data['label'])) fields['label'] = label;
+  // A link that says more than the members now do is kept as it was written.
+  const query = /\?([^#]*)/.exec(link)?.[1] ?? '';
+  const more =
+    link.includes('#') || [...new URLSearchParams(query).keys()].some((key) => !LINK_PARAMETERS.has(key.toLowerCase()));
+  if (more || (parsed.issuer !== '' && parsed.issuer !== issuer) || (parsed.label !== '' && parsed.label !== label)) {
+    const custom = withFields(data, [{ name: 'Original link', value: link, kind: 'hidden' }]);
+    if (!custom) return undefined;
+    fields['fields'] = custom;
+  }
+  return fields;
+}
+
+/** An SSH key kept as text in `privateKey`, as the halves every client holds. */
+async function sshKeyRepair(data: ItemData): Promise<ItemData | undefined> {
+  const key = text(data['privateKey']);
+  if (key === '' || text(data['private']) !== '') return undefined;
+  if (data['kind'] !== undefined && data['kind'] !== 'ssh') return undefined;
+  const material = await readImportedSshKey(key);
+  if (material) {
+    // A public half or an algorithm of another key: the item is not what the import left.
+    for (const member of ['public', 'algorithm'] as const) {
+      if (data[member] !== undefined && data[member] !== material[member]) return undefined;
+    }
+    const fields: ItemData = { privateKey: undefined };
+    for (const [member, value] of Object.entries({ kind: 'ssh', ...material, origin: 'imported' })) {
+      if (data[member] === undefined || data[member] === '') fields[member] = value;
+    }
+    return fields;
+  }
+  // Locked with a passphrase, or a kind the vault doesn't hold: shown as custom fields. `publicKey`
+  // stays where it is, too.
+  const shown = [{ name: 'Private key', value: key, kind: 'hidden' }];
+  if (text(data['publicKey']) !== '') shown.push({ name: 'Public key', value: text(data['publicKey']), kind: 'text' });
+  const custom = withFields(data, shown);
+  return custom ? { privateKey: undefined, fields: custom } : undefined;
+}
+
+/** An identity's names and documents under the members every client reads. */
+function identityRepair(data: ItemData): ItemData | undefined {
+  const fields: ItemData = {};
+  for (const [from, to] of [
+    ['firstName', 'givenName'],
+    ['lastName', 'familyName'],
+  ] as const) {
+    if (text(data[from]) !== '' && (data[to] === undefined || data[to] === '')) {
+      fields[to] = data[from];
+      fields[from] = undefined;
+    }
+  }
+  const documents = data['documents'];
+  const old = (entry: unknown): entry is Record<string, unknown> =>
+    isObject(entry) && typeof entry['kind'] === 'string' && entry['type'] === undefined;
+  if (Array.isArray(documents) && documents.some(old)) {
+    fields['documents'] = documents.map((entry) => {
+      if (!old(entry)) return entry;
+      const { kind: was, ...rest } = entry;
+      const type = documentType(text(was));
+      // A kind that has no type of its own keeps its name.
+      const named = type === 'other' && was !== 'other' ? { kind: was } : {};
+      return { id: crypto.randomUUID(), number: '', ...rest, ...named, type };
+    });
+  }
+  return Object.keys(fields).length > 0 ? fields : undefined;
+}
+
 async function renamedMembers(kind: string, data: ItemData): Promise<ItemData | undefined> {
-  if (kind === 'otp' && /^\s*(otpauth|steam):\/\//i.test(text(data['secret']))) {
-    const parsed = parseOtp(text(data['secret']));
-    if (!parsed) return undefined;
-    const label = text(data['label']);
-    const issuer = text(data['issuer']);
-    return {
-      ...codeMembers(parsed, issuer || text(data['name']), label),
-      ...(issuer ? { issuer } : {}),
-      ...(label ? { label } : {}),
-    };
-  }
-  if (kind === 'ssh-key' && text(data['private']) === '' && text(data['privateKey']) !== '') {
-    const material = await readImportedSshKey(text(data['privateKey']));
-    const old = { privateKey: undefined, publicKey: undefined };
-    if (material) return { ...old, kind: 'ssh', ...material, origin: 'imported', fingerprint: undefined };
-    // Locked with a passphrase, or a kind the vault doesn't hold: shown as a hidden field.
-    const fields = Array.isArray(data['fields']) ? data['fields'] : [];
-    return { ...old, fields: [...fields, { name: 'Private key', value: data['privateKey'], kind: 'hidden' }] };
-  }
-  if (kind === 'identity') {
-    const fields: ItemData = {};
-    for (const [from, to] of [
-      ['firstName', 'givenName'],
-      ['lastName', 'familyName'],
-    ] as const) {
-      if (text(data[from]) !== '' && text(data[to]) === '') {
-        fields[to] = data[from];
-        fields[from] = undefined;
-      }
-    }
-    const documents = data['documents'];
-    const old = (entry: unknown): entry is Record<string, unknown> =>
-      isObject(entry) && typeof entry['kind'] === 'string' && entry['type'] === undefined;
-    if (Array.isArray(documents) && documents.some(old)) {
-      fields['documents'] = documents.map((entry) => {
-        if (!old(entry)) return entry;
-        const { kind: was, ...rest } = entry;
-        return { id: crypto.randomUUID(), number: '', ...rest, type: documentType(text(was)) };
-      });
-    }
-    return Object.keys(fields).length > 0 ? fields : undefined;
-  }
+  if (kind === 'otp') return codeRepair(data);
+  if (kind === 'ssh-key') return sshKeyRepair(data);
+  if (kind === 'identity') return identityRepair(data);
   return undefined;
 }
 
