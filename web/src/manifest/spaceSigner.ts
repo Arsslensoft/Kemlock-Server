@@ -21,12 +21,13 @@
 // they could is still theirs, so `standing` says `removed` and the write counts only as what was
 // accepted before (`writes.ts`).
 //
-// A manifest is another matter (`manifest`, the apps' rule): of those who may write no more, only a
-// member taken out who could write then answers, and once the space key was replaced after their
-// removal only to a browser that holds no manifest of the space yet. A key replacement under way,
+// A manifest is another matter (`manifest`, the apps' rule): of those who may write no more, one who
+// could write once (taken out, or left without edit) answers, and once the space key was replaced
+// after that only to a browser that holds no manifest of the space yet. A key replacement under way,
 // or items left under an old key, is no reason to take one: every browser behind a finished
-// replacement would, and the member taken out holds those keys, so a server working with them
-// could make such a manifest up.
+// replacement would, and a former member holds those keys, so a server working with them could make
+// such a manifest up. What such a manifest vouches for is limited, and a browser with none takes it
+// only when nothing was served under a key made since (keeper.ts, `formerSince`).
 import type {
   CollectionPermission,
   GrantDto,
@@ -113,6 +114,8 @@ interface Asked {
 interface Standing {
   bundle: Uint8Array;
   removed: boolean;
+  /** Of a former signer of a list whose space key was replaced since: see `SpaceSigner.formerSince`. */
+  since?: Record<string, number> | undefined;
 }
 
 /** The bundle the chain records for `signer`, null unless it shows them confirmed with `edit`. A write signed before the member was taken out or lost that right is still theirs (docs/crypto.md, "Signed item writes"), so for `former` they count too; whether they could edit then isn't known. */
@@ -121,9 +124,14 @@ function chained(view: ChainView, signer: string, { former, collection, manifest
   if (!member) return null;
   let text: string | undefined;
   let removed = false;
+  let since: Record<string, number> | undefined;
   if (manifest) {
     if (member.formerWriter && !(manifest.holdsOne && member.formerReplaced)) text = member.formerBundle;
     removed = true;
+    if (member.formerReplaced) {
+      // A collection made after the replacement is under newer keys whatever its version.
+      since = Object.fromEntries(view.collections.map((c) => [c.id, member.replacedKeys?.[c.id] ?? 0]));
+    }
   } else {
     if (member.status === 'confirmed') {
       text = member.bundle;
@@ -143,7 +151,7 @@ function chained(view: ChainView, signer: string, { former, collection, manifest
   }
   const parsed = parseBundle(bundle);
   if (!parsed || uuidText(parsed.accountId) !== signer) return null;
-  return { bundle, removed };
+  return { bundle, removed, since };
 }
 
 /** The member list's view of who may sign for a space with no chain: the bundle of `signer`, or null. */
@@ -216,6 +224,7 @@ async function lookup(
 export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
   /** What the last answer for each (space, signer) found: removed, or a member. */
   const standings = new Map<string, 'member' | 'removed'>();
+  const replaced = new Map<string, Record<string, number> | undefined>();
   const answer: SpaceSigner = async (space, signer, options) => {
     const collection = options?.collection;
     const asked = { former: options?.former === true, collection, manifest: options?.manifest };
@@ -227,7 +236,8 @@ export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
       const own = await deps.crypto.ownFingerprint().catch(() => null);
       if (own === null || own !== (await deps.crypto.fingerprint(bundle))) return null;
     }
-    standings.set(`${space}/${signer}/${collection ?? ''}`, found.removed ? 'removed' : 'member');
+    if (options?.manifest) replaced.set(`${space}/${signer}`, found.since);
+    else standings.set(`${space}/${signer}/${collection ?? ''}`, found.removed ? 'removed' : 'member');
     return bundle;
   };
   // What it answers is the verified chain's, or keys traced to a confirmation this browser can follow:
@@ -236,5 +246,6 @@ export function createSpaceSigner(deps: SpaceSignerDeps): SpaceSigner {
   // Whether the member it last answered for may write there no more; a write of theirs counts
   // only up to what this browser accepted before.
   answer.standing = (space, signer, collection) => standings.get(`${space}/${signer}/${collection ?? ''}`);
+  answer.formerSince = (space, signer) => replaced.get(`${space}/${signer}`);
   return answer;
 }

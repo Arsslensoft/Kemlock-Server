@@ -71,7 +71,9 @@ function describeSpaceError(error: unknown): Described {
       ? { id: 'space.error.replaceTooLarge' }
       : error.reason === 'no-manifest'
         ? { id: 'space.error.replaceNoManifest' }
-        : { id: 'space.error.replaceUnreadable', values: { count: error.count } };
+        : error.reason === 'former-signer'
+          ? { id: 'space.error.replaceFormerSigner' }
+          : { id: 'space.error.replaceUnreadable', values: { count: error.count } };
   }
   return describeAccountError(error);
 }

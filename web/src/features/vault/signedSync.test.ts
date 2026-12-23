@@ -236,6 +236,51 @@ describe('syncing with write signatures', () => {
     expect(await floors.load(ACCOUNT, OWN)).toEqual({ [A]: { revision: 6, hash: hash6, deleted: false } });
   });
 
+  it('refuses a signed revision behind the floor, and a deleted item come back, after a reload', async () => {
+    const floors = memoryFloorStore();
+    const first = setup(floors);
+    const rev3 = await signedItem(crypto, await sealed(A, 3));
+    await first.sync(rev3, await signedItem(crypto, tombstone(B, 3)));
+
+    const second = setup(floors);
+    await second.sync(await signedItem(crypto, await sealed(A, 2)), await signedItem(crypto, await sealed(B, 2)));
+    expect(second.store.items.size).toBe(0);
+    expect(second.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: A, revision: 2 }), 'older');
+    expect(second.rejected).toHaveBeenCalledWith(expect.objectContaining({ id: B, revision: 2 }), 'older');
+
+    // Unless the accepted list names exactly that revision: an id made again long after.
+    const third = setup(floors);
+    const again = await signedItem(crypto, await sealed(B, 1));
+    const hash = await ciphertextHash(decodeB64(again.ciphertext ?? ''));
+    third.deps.acceptedManifest = async (owner) => ({
+      owner,
+      counter: 1,
+      entries: [{ id: B, revision: 1, hash, deleted: false }],
+    });
+    await third.sync(again);
+    expect(third.store.items.get(B)?.revision).toBe(1);
+    expect((await floors.load(ACCOUNT, OWN))[B]).toEqual({ revision: 1, hash, deleted: false });
+  });
+
+  it('takes what a restored server serves as the base, however far behind the floor', async () => {
+    const floors = memoryFloorStore();
+    await setup(floors).sync(await signedItem(crypto, await sealed(A, 5)));
+    const restored = setup(floors);
+    restored.store.restoring.add(OWN);
+    await restored.sync(await signedItem(crypto, await sealed(A, 2)));
+    expect(restored.store.items.get(A)?.revision).toBe(2);
+    expect((await floors.load(ACCOUNT, OWN))[A]?.revision).toBe(2);
+  });
+
+  it('never lets an item of another owner take the place of one held, or delete it', async () => {
+    const { store, sync } = setup();
+    await sync(await sealed(A, 1));
+    const other = 'space:44444444-4444-4444-8444-444444444444';
+    await sync({ ...tombstone(A, 9), owner: other });
+    await sync({ ...(await sealed(A, 9)), owner: other });
+    expect(store.items.get(A)).toMatchObject({ owner: OWN, revision: 1 });
+  });
+
   it('keeps the floors of each page, though a later page never arrives', async () => {
     const floors = memoryFloorStore();
     const { store, deps } = setup(floors);

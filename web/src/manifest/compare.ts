@@ -6,7 +6,8 @@
 //   rolled-back  the item has a lower revision than its entry;
 //   missing      the entry is live and the server serves the item not at all, not even a tombstone;
 //   resurrected  an id this device saw deleted comes back at or below the tombstone's revision, or
-//                is served live where the manifest lists it deleted;
+//                is served live where the manifest lists it deleted. Above that revision it was
+//                written since, and is unlisted like any other;
 //   deleted      a tombstone for an item the manifest lists live, which this browser did not write
 //                and whose write signature did not verify: an app that can't sign deleted it, or the
 //                server is hiding it, and nothing here can tell. A tombstone signed by the account
@@ -45,6 +46,11 @@ export interface Served {
   signed?: boolean;
   /** Signed by this account, on whichever device: its own to list when no manifest does. */
   mine?: boolean;
+  /** For an item of a space: its collection and the key version it was served under. */
+  collection?: string;
+  keyVersion?: number;
+  /** The copy taken in before this newer one, which is held: it stays the one listed. */
+  kept?: { revision: number; hash: string };
 }
 
 /**
@@ -64,8 +70,15 @@ export interface SeenDeleted {
 
 export type DeletedRecord = Record<string, SeenDeleted>;
 
-/** How long a device remembers an id it saw deleted: as long as the server keeps tombstones. */
+/**
+ * How long the server keeps a tombstone. After that an id may honestly be made again from revision
+ * 1, and a deleted entry leaves the manifest; what a device saw deleted it remembers for good.
+ */
 export const DELETED_RETENTION_MS = 180 * 24 * 3600 * 1000;
+
+/** Whether a tombstone first seen then is older than the server keeps one. */
+export const tombstoneExpired = (seen: SeenDeleted, now: number): boolean =>
+  seen.seenAt < now - DELETED_RETENTION_MS;
 
 export type FlaggedVerdict =
   | 'rolled-back'
@@ -93,17 +106,30 @@ export interface Finding {
 
 type Verdict = FlaggedVerdict | 'expected' | 'unlisted' | 'sibling';
 
-function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt: number | undefined): Verdict {
+function classify(
+  item: Served,
+  entry: ManifestEntry | undefined,
+  seen: SeenDeleted | undefined,
+  now: number,
+): Verdict {
   if (!item.own && entry && item.revision > entry.revision + MAX_JUMP) return 'implausible';
+  const listedLive = entry !== undefined && !entry.deleted;
   if (!item.deleted) {
-    if (seenDeletedAt !== undefined) {
-      // An id this device saw deleted is back. A later live entry the manifest lists (an undelete
-      // its writer signed) is the one way through.
-      const listedLaterAndLive = entry !== undefined && !entry.deleted && entry.revision > seenDeletedAt;
-      if (item.revision <= seenDeletedAt || !listedLaterAndLive) return 'resurrected';
+    // A tombstone is a revision of its own: a live copy at or below it is not the item's. A later
+    // live entry the manifest lists (an undelete its writer signed) is the one way through.
+    const seenAtOrAbove =
+      seen !== undefined && item.revision <= seen.revision && !(listedLive && entry.revision > seen.revision);
+    const listedDeleted = entry !== undefined && entry.deleted && item.revision <= entry.revision;
+    if (seenAtOrAbove || listedDeleted) {
+      if (seen === undefined) return 'resurrected';
+      if (item.revision <= seen.revision) {
+        if (!tombstoneExpired(seen, now)) return 'resurrected';
+        // An id made again since the server dropped the tombstone: only the list vouches for it.
+        if (listedLive && item.revision < entry.revision) return 'rolled-back';
+        return listedLive && item.revision === entry.revision && item.hash === entry.hash ? 'expected' : 'unlisted';
+      }
+      return 'unlisted';
     }
-    // A tombstone is a revision of its own: a live copy at or below it is not the item's.
-    if (entry?.deleted && item.revision <= entry.revision) return 'resurrected';
   }
   if (!entry) return 'unlisted';
   if (item.deleted && !item.own && !item.signed && !entry.deleted && item.revision > entry.revision) {
@@ -121,12 +147,17 @@ function classify(item: Served, entry: ManifestEntry | undefined, seenDeletedAt:
  * sent every envelope of it, the collections they hold no key for included (sync_delta.rs), so an
  * entry the server did not serve is missing there as in an account's own vault.
  */
-export function compareLedger(manifest: Manifest, deleted: DeletedRecord, ledger: Ledger): Finding[] {
+export function compareLedger(
+  manifest: Manifest,
+  deleted: DeletedRecord,
+  ledger: Ledger,
+  now: number = Date.now(),
+): Finding[] {
   const entries = new Map(manifest.entries.map((entry) => [entry.id, entry]));
   const findings: Finding[] = [];
   for (const [id, item] of ledger) {
     const entry = entries.get(id);
-    const verdict = classify(item, entry, deleted[id]?.revision);
+    const verdict = classify(item, entry, deleted[id], now);
     if (
       verdict === 'rolled-back' ||
       verdict === 'resurrected' ||
@@ -152,15 +183,17 @@ export function compareLedger(manifest: Manifest, deleted: DeletedRecord, ledger
 
 /**
  * The deleted ids after seeing `manifest` and `ledger`: every tombstone in either, at its highest
- * revision, with the time it was first seen. Ids seen more than the retention ago are dropped once
- * neither lists them: dropped earlier, they would be read back from the manifest as new ones.
- * `mergeEntries` leaves the old ones out of the next manifest.
+ * revision, with the time it was first seen. None is ever dropped: once the server and the manifest
+ * have dropped a tombstone, this is all that says an old copy of the item was deleted. A tombstone
+ * that is held is none: one in `held` (the vault refused it), or one served with no signature for
+ * an item the manifest lists live.
  */
 export function recordDeleted(
   before: DeletedRecord,
   manifest: Manifest | undefined,
   ledger: Ledger,
   now: number,
+  held: ReadonlySet<string> = new Set(),
 ): DeletedRecord {
   const out: DeletedRecord = { ...before };
   const see = (id: string, revision: number) => {
@@ -169,19 +202,13 @@ export function recordDeleted(
       out[id] = { revision, seenAt: existing?.seenAt ?? now };
     }
   };
-  const listed = new Set<string>();
-  for (const entry of manifest?.entries ?? []) {
-    if (!entry.deleted) continue;
-    listed.add(entry.id);
-    see(entry.id, entry.revision);
-  }
+  const listed = new Map((manifest?.entries ?? []).map((entry) => [entry.id, entry]));
+  for (const entry of listed.values()) if (entry.deleted) see(entry.id, entry.revision);
   for (const [id, item] of ledger) {
-    if (!item.deleted) continue;
-    listed.add(id);
+    if (!item.deleted || held.has(id)) continue;
+    const entry = listed.get(id);
+    if (!item.own && !item.signed && entry && !entry.deleted && item.revision >= entry.revision) continue;
     see(id, item.revision);
-  }
-  for (const [id, seen] of Object.entries(out)) {
-    if (!listed.has(id) && seen.seenAt < now - DELETED_RETENTION_MS) delete out[id];
   }
   return out;
 }
@@ -194,17 +221,22 @@ export function recordDeleted(
  *   listed, no more than `MAX_JUMP` above it;
  * - a signed sibling: a copy at the listed revision of a live entry that says something else and
  *   carries a verified write signature;
- * - a tombstone this browser wrote, or a higher one for an entry already deleted. A tombstone the
- *   server served for a live item is never signed in: it may be the server hiding the item;
- * - nothing for an id in `skip` (what the check flagged), and no live item for an id this device
- *   saw deleted unless the last manifest lists it live above that tombstone: a person's own write
- *   to an item the server brought back must not sign the resurrection in.
+ * - a tombstone this browser wrote, one with a verified signature, or a higher one for an entry
+ *   already deleted. An unsigned tombstone the server served for a live item is never signed in:
+ *   it may be the server hiding the item;
+ * - the copy taken in before a newer one that is held (`kept`);
+ * - nothing for an id in `skip` (what the check flagged). A live item over a tombstone this device
+ *   saw is listed only when it is above it and this account's or a member's signed write (kemlock-
+ *   core takes those too), or, once the server keeps the tombstone no longer, made again by this
+ *   account or listed live already.
  *
- * Nothing is taken from a lower revision (a rollback), no entry is dropped for being unserved (a
- * hidden item), and a deleted entry stays deleted, so signing never makes what the server did
- * permanent. A tombstone the server no longer serves, and that this device no longer remembers
- * deleting or (with `now`) first saw longer ago than the retention, is dropped, so the manifest
- * does not grow for ever.
+ * With `unopened`, a signed item that doesn't open here and no entry names is listed as well: what
+ * a list signed over one that can't be trusted must not leave out.
+ *
+ * Nothing is taken from a lower revision (a rollback) and no entry is dropped for being unserved (a
+ * hidden item), so signing never makes what the server did permanent. A tombstone the server no
+ * longer serves, and that was first seen (with `now`) longer ago than the retention, is dropped, so
+ * the manifest does not grow for ever.
  */
 export function mergeEntries(
   base: ManifestEntry[],
@@ -212,21 +244,40 @@ export function mergeEntries(
   deleted: DeletedRecord,
   skip: ReadonlySet<string>,
   now?: number,
+  unopened = false,
 ): ManifestEntry[] {
   const remembered = (id: string): boolean => {
     const seen = deleted[id];
-    return seen !== undefined && (now === undefined || seen.seenAt >= now - DELETED_RETENTION_MS);
+    return seen !== undefined && (now === undefined || !tombstoneExpired(seen, now));
+  };
+  /** Whether a live item may be listed for all that this device saw its id deleted. */
+  const afterDeletion = (item: Served, listed: ManifestEntry | undefined, seen: SeenDeleted): boolean => {
+    const live = listed !== undefined && !listed.deleted;
+    if (live && listed.revision > seen.revision) return true;
+    if (item.revision > seen.revision) return item.own || item.signed === true;
+    const expired = now !== undefined && tombstoneExpired(seen, now);
+    return expired && (item.own || (item.signed === true && live));
   };
   const byId = new Map(base.map((entry) => [entry.id, entry]));
   for (const [id, item] of ledger) {
+    const before = byId.get(id);
+    // Held for a newer copy nobody vouches for: the accepted one stays listed, so that it can't be
+    // withheld or served older to a device that never had it.
+    if (item.kept && !item.opened && !item.own && !item.deleted && !deleted[id]) {
+      if (!before || (!before.deleted && item.kept.revision > before.revision)) {
+        byId.set(id, { id, revision: item.kept.revision, hash: item.kept.hash, deleted: false });
+      }
+    }
     if (skip.has(id)) continue;
     const listed = byId.get(id);
+    const seen = deleted[id];
     if (item.deleted) {
       if (!item.own && !item.signed && !listed?.deleted) continue;
     } else {
-      if (!item.opened && !item.own) continue;
-      const seen = deleted[id];
-      if (seen && !(listed && !listed.deleted && listed.revision > seen.revision)) continue;
+      if (!item.opened && !item.own && !(unopened && item.signed && !listed)) continue;
+      if (seen && !afterDeletion(item, listed, seen)) continue;
+      // Listed deleted and nothing seen of it: only its writer's later write takes the entry.
+      if (!seen && listed?.deleted && !item.own && !item.signed) continue;
     }
     if (listed && !item.own && item.revision > listed.revision + MAX_JUMP) continue;
     const entry: ManifestEntry = {
@@ -236,7 +287,10 @@ export function mergeEntries(
       deleted: item.deleted,
     };
     if (!listed) byId.set(id, entry);
-    else if (item.revision > listed.revision && !(listed.deleted && !item.deleted)) {
+    else if (item.revision > listed.revision) {
+      byId.set(id, entry);
+    } else if (!item.deleted && listed.deleted && seen && now !== undefined && tombstoneExpired(seen, now)) {
+      // Made again from revision 1: it takes the place of the tombstone the server dropped.
       byId.set(id, entry);
     } else if (item.revision === listed.revision && item.signed && !listed.deleted) {
       byId.set(id, entry);

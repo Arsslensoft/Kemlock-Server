@@ -6,7 +6,7 @@ import { defaultBoxStore } from '@/spaces/boxstore';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import { spaceCrypto } from '@/spaces/crypto';
 import type { ItemDto } from '@/api/types';
-import type { Manifest } from '@/manifest/format';
+import type { AcceptedList } from '@/manifest/keeper';
 import type { WriteVerdict } from '@/manifest/writes';
 import type { SpaceDeps } from './model';
 
@@ -25,7 +25,7 @@ export const bundlePinStore = stores.bundles;
  */
 export const manifestHooks: {
   wrote?: (items: ItemDto[]) => Promise<void>;
-  accepted?: (spaceId: string) => Promise<Manifest | null>;
+  list?: (spaceId: string) => Promise<AcceptedList>;
   published?: () => Promise<boolean>;
   writeVerdicts?: (items: ItemDto[]) => Promise<Array<WriteVerdict | undefined>>;
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
@@ -61,7 +61,12 @@ export const spaceDeps: SpaceDeps = {
   // The account signed in here: what this browser keeps is keyed by it, not by what the server says.
   account: () => session.getState().userId,
   wrote: (items) => manifestHooks.wrote?.(items) ?? Promise.resolve(),
-  acceptedManifest: (spaceId) => manifestHooks.accepted?.(spaceId) ?? Promise.resolve(null),
+  acceptedList: (spaceId) =>
+    manifestHooks.list?.(spaceId) ?? Promise.resolve({ manifest: null, byFormer: false, vouched: [], deleted: {} }),
+  floorOf: async (spaceId) => {
+    const account = session.getState().userId;
+    return account ? floorStore.load(account, `space:${spaceId}`) : {};
+  },
   pastBundle: (account, version) => manifestHooks.pastBundle?.(account, version) ?? Promise.resolve(null),
   published: () => manifestHooks.published?.() ?? Promise.resolve(true),
   writeVerdicts: (items) => manifestHooks.writeVerdicts?.(items) ?? Promise.resolve(items.map(() => undefined)),

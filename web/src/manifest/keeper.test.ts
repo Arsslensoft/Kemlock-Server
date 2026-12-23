@@ -384,6 +384,51 @@ describe('a space’s manifest', () => {
     expect(await run.keeper.acceptedManifest(SPACE)).toBeNull();
   });
 
+  it('vouches, when a former writer signs a newer one, only for what was accepted before', async () => {
+    let member = true;
+    const run = setup({
+      spaceSigner: async (_space, _signer, options) => (member || options?.former ? utf8(MEMBER) : null),
+    });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 1)] }, MEMBER));
+    await run.keeper.acceptedManifest(SPACE);
+    member = false;
+    const next = [await listed(A, 1), await listed(B, 7)];
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: next }, MEMBER));
+    const found = await run.keeper.acceptedManifest(SPACE);
+    expect(found?.byFormer).toBe(true);
+    expect(found?.entries).toEqual([await listed(A, 1)]);
+    // And it is remembered of the record: the same bytes read again vouch no further.
+    expect((await run.keeper.acceptedManifest(SPACE))?.entries).toEqual([await listed(A, 1)]);
+  });
+
+  it('refuses a former writer’s list, holding none, when items were served under keys made since', async () => {
+    const spaceSigner = Object.assign(
+      async (_space: string, _signer: string, options?: { former?: boolean }) => (options?.former ? utf8(MEMBER) : null),
+      { formerSince: () => ({ [C]: 2 }) },
+    );
+    const older = setup({ spaceSigner });
+    older.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
+    await older.sync([item(A, 1, 'one', SPACE)]);
+    expect(older.keeper.getWarning()).toBe(NO_WARNING);
+
+    const newer = setup({ spaceSigner });
+    newer.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [] }, MEMBER));
+    await newer.sync([{ ...item(A, 1, 'one', SPACE), keyVersion: 2 }]);
+    expect(newer.keeper.getWarning().manifests).toEqual([{ owner: SPACE, problem: 'former-signer' }]);
+    expect(await newer.keeper.acceptedManifest(SPACE)).toBeNull();
+    expect(await newer.records.get(`${ACCOUNT}|${SPACE}`)).toBeUndefined();
+  });
+
+  it('keeps listing the accepted copy of an item whose newer one is held', async () => {
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    await run.sync([item(A, 1, 'one', SPACE)]);
+    // Served newer and not taken in.
+    run.keeper.served(item(A, 2, 'two', SPACE), false, 'unsigned');
+    await run.keeper.wrote([item(B, 1, 'other', SPACE)]);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries).toEqual([await listed(A, 1, 'one'), await listed(B, 1, 'other')]);
+  });
+
   it('is still read when it is the very bytes accepted before, whoever signed them', async () => {
     let member = true;
     // The space is one of the account's, so a sync reads its list though it serves no item of it.
@@ -646,6 +691,46 @@ describe('signing the next manifest after this browser writes', () => {
     await run.keeper.republish(OWN);
     expect(putBody(run.api).manifest?.counter).toBe(10);
     expect(run.stored.get(OWN)?.counter).toBe(10);
+  });
+
+  it('says what it saw deleted, so a restore can delete it again', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
+    await run.sync([item(A, 1), item(B, 4, { deleted: true })]);
+    await run.keeper.verify();
+    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 4 });
+    // Asked once: the restore keeps it from there.
+    expect(await run.keeper.acceptServed(OWN)).toEqual({});
+  });
+
+  it('asks before a list signed over an unreadable one leaves anything out, and carries what matches', async () => {
+    const run = setup();
+    const entries = [await listed(A, 1), await listed(B, 2)];
+    run.stored.set(OWN, served({ owner: OWN, counter: 9, entries }, ACCOUNT, true));
+    // None of them opens here: A is served as the list has it, B older, and C is in no list.
+    await run.sync([item(A, 1), item(B, 1), item(C, 1)], true, false);
+    await run.keeper.acceptServed(OWN);
+    await run.keeper.republish(OWN);
+    expect(run.api.put).not.toHaveBeenCalled();
+    expect(run.keeper.getWarning().leftOut).toEqual([{ owner: OWN, ids: [B, C] }]);
+    expect(run.keeper.getWarning().publishFailed).toBe(false);
+
+    await run.keeper.agreeLeftOut(OWN);
+    expect(putBody(run.api).manifest?.entries).toEqual([await listed(A, 1)]);
+    expect(run.keeper.getWarning().leftOut).toBeUndefined();
+  });
+
+  it('drops the word that the server was restored even when there was nothing to sign', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [] }));
+    await run.sync([]);
+    await run.keeper.acceptServed(OWN);
+    await run.keeper.republish(OWN);
+    // A list that can't be read, later on, is asked about again, not signed over.
+    run.stored.set(OWN, served({ owner: OWN, counter: 4, entries: [] }, ACCOUNT, true));
+    await run.keeper.wrote([item(A, 1)]);
+    await run.keeper.flush();
+    expect(run.api.put).not.toHaveBeenCalled();
   });
 
   it('goes above the counter the server says it holds when it answers 409', async () => {

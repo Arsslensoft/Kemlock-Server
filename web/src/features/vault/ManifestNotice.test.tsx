@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import { NO_WARNING, type ManifestWarning } from '@/manifest/keeper';
 import { renderWithIntl } from '@/test/render';
 import { ManifestNoticeView } from './ManifestNotice';
@@ -83,5 +84,32 @@ describe('ManifestNoticeView', () => {
       />,
     );
     expect(screen.getAllByText(/could not be verified/)).toHaveLength(1);
+  });
+
+  it('offers a restore only where one explains the refusal', () => {
+    const restored = vi.fn();
+    const former = { manifests: [{ owner: OWN, problem: 'former-signer' as const }], items: [], publishFailed: false };
+    const { unmount } = renderWithIntl(<ManifestNoticeView warning={former} onRestored={restored} />);
+    expect(screen.getByText(/signed by someone who can no longer edit it/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'The server was restored from a backup' })).not.toBeInTheDocument();
+    unmount();
+    const older = { manifests: [{ owner: OWN, problem: 'rolled-back' as const }], items: [], publishFailed: false };
+    renderWithIntl(<ManifestNoticeView warning={older} onRestored={restored} />);
+    expect(screen.getByRole('button', { name: 'The server was restored from a backup' })).toBeInTheDocument();
+  });
+
+  it('names what a new list would leave out, and signs only when told', async () => {
+    const leaveOut = vi.fn();
+    renderWithIntl(
+      <ManifestNoticeView
+        warning={{ manifests: [], items: [], publishFailed: false, leftOut: [{ owner: OWN, ids: [ID] }] }}
+        onLeaveOut={leaveOut}
+        nameOf={() => 'Router'}
+      />,
+    );
+    expect(screen.getByText('Router')).toBeInTheDocument();
+    expect(leaveOut).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign without them' }));
+    expect(leaveOut).toHaveBeenCalledWith(OWN);
   });
 });
