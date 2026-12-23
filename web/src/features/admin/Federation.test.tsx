@@ -6,7 +6,7 @@ import { renderWithIntl } from '@/test/render';
 import { FederationView } from './Federation';
 import { NOW, OVERVIEW, fakeLabels, peer } from './fixtures';
 
-function view(overview: FederationOverview = OVERVIEW) {
+function view(overview: FederationOverview = OVERVIEW, more: { onUnpair?: (peer: unknown) => void } = {}) {
   const handlers = {
     onNavigate: vi.fn(),
     onSetLogs: vi.fn(),
@@ -16,7 +16,7 @@ function view(overview: FederationOverview = OVERVIEW) {
     onAccept: vi.fn(),
     onDecline: vi.fn(),
   };
-  renderWithIntl(<FederationView overview={overview} labelsOf={fakeLabels} now={NOW} {...handlers} />);
+  renderWithIntl(<FederationView overview={overview} labelsOf={fakeLabels} now={NOW} {...handlers} {...more} />);
   return handlers;
 }
 
@@ -105,6 +105,25 @@ describe('FederationView', () => {
     expect(onDecline).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }));
   });
 
+  it('still offers a promotion beside a request to change the servers of a vault held here', () => {
+    const asked = { ...OVERVIEW.vaults[0], request: { by: 'Home server', at: NOW - 60 } } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByRole('button', { name: 'Promote to home: this server for Family' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept request to federate Family' })).toBeInTheDocument();
+  });
+
+  it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {
+    const onUnpair = vi.fn();
+    view({ ...OVERVIEW, peers: [peer({ state: 'revoked', name: 'Old box' })] }, { onUnpair });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Unpair Old box to pair it again with a new code' }));
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
+    expect(within(dialog).getByText(/isn't asked to delete anything/)).toBeInTheDocument();
+    expect(onUnpair).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
+    expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
+  });
+
   it('shows a revoked peer as revoked', () => {
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked' })] });
     expect(screen.getByText('Revoked')).toBeInTheDocument();
@@ -116,7 +135,7 @@ describe('FederationView', () => {
       id: 'space:44444444-4444-4444-8444-444444444444',
       name: null,
       sizeBytes: null,
-      request: { by: 'Home server', at: NOW - 60 },
+      request: { by: 'Home server', at: NOW - 60, newVault: true },
     } as FedVault;
     view({ ...OVERVIEW, vaults: [offered] });
     expect(screen.getByText('44444444')).toBeInTheDocument();

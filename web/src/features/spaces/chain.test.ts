@@ -351,6 +351,25 @@ describe('the space as its chain says', () => {
     const out = overlayChain(spaceView(), [], view());
     expect(out.members.map((m) => m.user)).toEqual([ME, LEE, THEO]);
     expect(out.members[0]?.email).toBe(ME);
+    // Sam manages the space, so the server would have listed anyone whose account is there.
+    expect(out.members.every((m) => m.erased)).toBe(true);
+  });
+
+  it('takes no unconfirmed member for erased where the server lists confirmed ones only', () => {
+    const chained = view({
+      members: [
+        chainMember(ME, 'member'),
+        chainMember(LEE, 'member'),
+        chainMember(THEO, 'member', 'invited'),
+      ],
+    });
+    const mine = members().filter((m) => m.user === ME);
+    const out = overlayChain(spaceView(), mine, chained);
+    expect(out.members.map((m) => [m.user, m.erased === true])).toEqual([
+      [ME, false],
+      [LEE, true],
+      [THEO, false],
+    ]);
   });
 
   it('uses the chain’s bundle of a member, not the server’s', () => {

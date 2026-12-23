@@ -292,9 +292,13 @@ const CHAIN_STATE: Record<ChainMember['status'], MemberDto['state']> = {
   removed: 'revoked',
 };
 
-/** A member the chain has and the server's list doesn't: only what the chain says of them. */
-function unlisted(member: ChainMember): MemberViewDto {
+/**
+ * A member the chain has and the server's list doesn't: only what the chain says of them. `erased`
+ * when the server would have listed an account that is there.
+ */
+function unlisted(member: ChainMember, erased: boolean): MemberViewDto {
   return {
+    ...(erased ? { erased } : {}),
     user: member.id,
     role: member.role,
     custom: member.custom as CustomPermission[],
@@ -329,10 +333,15 @@ export function overlayChain(
   chain: ChainView,
 ): { view: SpaceViewDto; members: MemberViewDto[] } {
   const serverMember = new Map(members.map((m) => [m.user, m]));
+  // The server leaves out an erased account. Who manages users is otherwise sent everyone, and
+  // anyone else the confirmed members only.
+  const own = chain.members.find((m) => m.id === view.me.user);
+  const seesAll =
+    own?.role === 'owner' || own?.role === 'admin' || (own?.role === 'custom' && own.custom.includes('manage-users'));
   const merged: MemberViewDto[] = [];
   for (const chained of chain.members) {
     if (chained.status === 'removed') continue;
-    const server = serverMember.get(chained.id) ?? unlisted(chained);
+    const server = serverMember.get(chained.id) ?? unlisted(chained, seesAll || chained.status === 'confirmed');
     const state: MemberDto['state'] =
       chained.status === 'confirmed'
         ? 'confirmed'

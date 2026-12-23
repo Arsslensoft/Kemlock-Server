@@ -129,6 +129,18 @@ describe('SpaceDetailView', () => {
     expect(within(screen.getByRole('region', { name: 'Groups' })).getByText('Ops')).toBeInTheDocument();
   });
 
+  it('shows an erased account as deleted, with removing it the only thing to do', () => {
+    const roster = detail().members.map((m) =>
+      m.user === THEO ? { ...m, name: null, email: THEO, erased: true } : m,
+    );
+    view({ detail: detail({ members: roster }) });
+    const name = 'Deleted account 20000000';
+    const row = screen.getByRole('row', { name: new RegExp(name) });
+    expect(within(row).getByText('Account erased')).toBeInTheDocument();
+    expect(within(row).getAllByRole('button')).toHaveLength(1);
+    expect(within(row).getByRole('button', { name: `Remove ${name}` })).toBeInTheDocument();
+  });
+
   it('opens the space report for an owner', async () => {
     const onReport = vi.fn();
     view({ onReport });

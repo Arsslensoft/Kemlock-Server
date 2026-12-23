@@ -295,7 +295,8 @@ describe('overviewOf', () => {
     // The request carries the offer's own terms, which accepting sends back.
     expect(view.vaults[0]?.request).toEqual({ by: 'home.example.co', at: 5_000, terms: { home: HOME, epoch: 2, replicas: [SELF] } });
     expect(view.vaults[1]).toMatchObject({ id: SIDE, federated: true, homeId: HOME, epoch: 4 });
-    expect(view.vaults[1]?.request).toEqual({ by: 'home.example.co', at: 6_000, terms: { home: HOME, epoch: 4, replicas: [SELF] } });
+    const offered = { by: 'home.example.co', at: 6_000, terms: { home: HOME, epoch: 4, replicas: [SELF] }, newVault: true };
+    expect(view.vaults[1]?.request).toEqual(offered);
   });
 
   it('turns the hash-tree comparisons of the last runs into one line per peer, newest first', () => {
