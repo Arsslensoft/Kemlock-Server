@@ -3221,3 +3221,15 @@ async fn a_login_state_that_proved_the_password_signs_nobody_in_afterwards() {
         replayed.json()
     );
 }
+
+#[tokio::test]
+async fn a_finish_held_back_is_documented_to_begin_again() {
+    let app = App::new(true);
+    let json = app.client().get("/kem/v1/openapi.json").await.json();
+    for path in ["/kem/v1/auth/opaque/finish", "/kem/v2/auth/login/finish"] {
+        let told = json["paths"][path]["post"]["responses"]["429"]["description"]
+            .as_str()
+            .expect("a 429 answer");
+        assert!(told.contains("begin again at"), "{path}: {told}");
+    }
+}
