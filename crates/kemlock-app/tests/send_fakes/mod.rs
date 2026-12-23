@@ -212,6 +212,11 @@ impl FakeSendBlobs {
         self.lock().blobs.insert(blob, bytes);
     }
 
+    /// The bytes are gone, as when they were never copied here.
+    pub(crate) fn lose(&self, blob: BlobId) {
+        self.lock().blobs.remove(&blob);
+    }
+
     pub(crate) fn fail_deletes(&self) {
         self.lock().fail_deletes = true;
     }

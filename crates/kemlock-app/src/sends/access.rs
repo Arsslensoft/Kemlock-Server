@@ -133,13 +133,15 @@ impl<S: SendRepo, U: UserRepo, B: BlobStore, E: Platform> AccessSend<S, U, B, E>
         let Some(file) = send.file else {
             return Err(SendsError::NotFound);
         };
-        if !self.sends.count_send_view(send.id, self.env.now()).await? {
-            return Err(SendsError::NotFound);
-        }
+        // Opened before the view is counted: a file that can't be had (a replica fetches a large
+        // one from its peer at the first download) must not use one up.
         let read = self.blobs.open(file.blob).await.map_err(|e| {
             tracing::warn!(error = %e, send = %send.id, "a ready Send's blob can't be read");
             SendsError::from(e)
         })?;
+        if !self.sends.count_send_view(send.id, self.env.now()).await? {
+            return Err(SendsError::NotFound);
+        }
         Ok(SendDownload { id: send.id, read })
     }
 }

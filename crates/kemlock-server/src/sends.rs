@@ -19,8 +19,10 @@ use kemlock_app::sends::{PurgeSends, SendsConfig, SendsError};
 use kemlock_blob::{BlobConfig, ObjectBlobStore};
 use kemlock_crypto::rand;
 use kemlock_domain::sends::SendLimits;
+use kemlock_federation::blobs::{BlobFetcher, OnDemandBlobs};
 use kemlock_store_sql::SqlStore;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 
@@ -57,10 +59,12 @@ impl std::fmt::Debug for SendJobs {
 
 /// The routes of Sends and space policies, and the job. The first router goes under the longer
 /// timeout; the second (policies, and the spaces routes with the join check) under the usual one.
+/// A file a peer holds and this server doesn't yet is brought by `fetcher` at its first download.
 pub fn wire(
     data_folder: &Path,
     api: &Api<SqlStore, ServerCrypto, JwsTokenSigner>,
     store: &SqlStore,
+    fetcher: Arc<dyn BlobFetcher>,
 ) -> Result<(Router, Router, SendJobs), RunError> {
     let settings =
         BlobConfig::from_env(data_folder).map_err(|e| RunError::Config(e.to_string()))?;
@@ -76,7 +80,8 @@ pub fn wire(
         spaces: store.clone(),
         policies: store.clone(),
     };
-    let sends = sends_router(api.clone(), store.clone(), blobs.clone(), rules, config);
+    let served = OnDemandBlobs::new(blobs.clone(), fetcher);
+    let sends = sends_router(api.clone(), store.clone(), served, rules, config);
     let spaces = with_join_guard(
         spaces_router(api.clone(), store.clone()),
         api.clone(),

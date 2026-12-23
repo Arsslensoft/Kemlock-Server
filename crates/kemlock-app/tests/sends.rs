@@ -909,6 +909,30 @@ async fn a_file_send_describes_freely_and_counts_the_download() {
 }
 
 #[tokio::test]
+async fn a_file_that_cannot_be_read_uses_up_no_view() {
+    let s = Sends::new();
+    let sam = s.user("sam@example.org").await;
+    let mut limited = s.file(120, SendFileFormat::Kma1);
+    limited.options.max_access = Some(1);
+    let send = s.make(&sam, limited).await;
+    let mut body = VecBody::new(&kma1_bytes(120), 64);
+    s.upload()
+        .execute(&sam, send.id, 120, &mut body)
+        .await
+        .expect("uploaded");
+    let file = s.sends.get(send.id).expect("stored").file.expect("a file");
+    s.blobs.lose(file.blob);
+
+    assert!(
+        s.access()
+            .download(&access_id(send.id), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(s.sends.get(send.id).expect("stored").access_count, 0);
+}
+
+#[tokio::test]
 async fn a_file_download_needs_the_password_and_a_note_has_no_download() {
     let s = Sends::new();
     let sam = s.user("sam@example.org").await;
