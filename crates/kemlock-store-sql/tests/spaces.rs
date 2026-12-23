@@ -11,6 +11,7 @@ use kemlock_app::spaces::{
     ChangePasswordRequest,
     CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
     GetSpace, InviteInput, InviteMember, KeyReplacement, MEMBER_CHANGED, NewCollection,
+    SPACE_CHANGED,
     OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey,
     SealedSpaceKey, SpaceChanges, SpaceRepo, SyncOwners,
 };
@@ -1449,6 +1450,63 @@ async fn a_change_from_a_member_row_that_has_moved_on_is_refused() {
     )
     .await
     .expect("the row is as it was read");
+}
+
+#[tokio::test]
+async fn a_change_made_before_a_key_was_marked_cannot_clear_the_mark() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let (space, collection) = make_space(&store, sam.id).await;
+    let base = SpaceRepo::load(&store, space)
+        .await
+        .expect("loads")
+        .expect("exists");
+    let held = base
+        .collections
+        .iter()
+        .find(|c| c.id == collection)
+        .expect("the collection")
+        .clone();
+
+    // A key is marked for replacement while a rename made from the earlier read waits.
+    let mut marked = held.clone();
+    marked.stale_since = Some(marked.created_at);
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            collections: vec![marked.clone()],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("marked");
+    let refused = SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            base: Some(Box::new(base)),
+            collections: vec![held],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await;
+    assert_eq!(refused, Err(StoreError::Backend(SPACE_CHANGED.to_owned())));
+    let after = SpaceRepo::load(&store, space)
+        .await
+        .expect("loads")
+        .expect("exists");
+    assert!(after.collections[0].stale_since.is_some(), "the mark stays");
+
+    // Made from the space as it is now, the change applies.
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            base: Some(Box::new(after)),
+            collections: vec![marked],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("nothing moved");
 }
 
 #[tokio::test]

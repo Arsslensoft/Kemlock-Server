@@ -58,6 +58,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> ChangeRole<R, V, C> {
         authority::check(&state, &after, actor.user, None)?;
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 members: vec![member.clone()],
                 members_expected: vec![(target, read_state)],
                 ..SpaceChanges::new(space)
@@ -159,6 +160,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> Offboard<R, V, C> {
         authority::check(&state, &after, actor.user, None)?;
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 members: vec![member.clone()],
                 members_expected: vec![(target, MemberState::Revoked)],
                 ..SpaceChanges::new(space)
@@ -220,6 +222,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> Offboard<R, V, C> {
         } else {
             self.spaces
                 .apply(SpaceChanges {
+                    base: Some(Box::new(state.clone())),
                     members_removed: vec![target],
                     ..SpaceChanges::new(space)
                 })
@@ -290,6 +293,7 @@ impl<R: SpaceRepo, V: EventLog + TwoFactorRepo, C: Clock> Offboard<R, V, C> {
             }
         }
         let changes = SpaceChanges {
+            base: Some(Box::new(before.clone())),
             space: Some(space),
             members: member.into_iter().collect(),
             collections: stale,

@@ -29,6 +29,12 @@ use std::future::Future;
 pub struct SpaceChanges {
     /// The space these changes are to.
     pub space_id: SpaceId,
+    /// The state the change was made from. A store reads the space again in the transaction that
+    /// writes the change and refuses it (`SPACE_CHANGED`) when anything differs, so a change made
+    /// from a stale read can't undo one made meanwhile: a removal, a key replacement or a mark
+    /// that a key must be replaced. `None`: no check, as for a new space or a signed record,
+    /// which is checked against its head.
+    pub base: Option<Box<SpaceState>>,
     pub space: Option<Space>,
     pub members: Vec<Member>,
     /// The state each of these members had in the row the change was made from. A store checks it
@@ -59,6 +65,7 @@ impl SpaceChanges {
     pub fn new(space_id: SpaceId) -> SpaceChanges {
         SpaceChanges {
             space_id,
+            base: None,
             space: None,
             members: Vec::new(),
             members_expected: Vec::new(),
@@ -92,6 +99,11 @@ pub const COLLECTION_HOLDS_ITEMS: &str = "the collection still holds items";
 /// invitee accepting while an admin removes them, say. [`SpacesError`](super::SpacesError) turns it
 /// into a rule error that asks to try again.
 pub const MEMBER_CHANGED: &str = "a member changed while the change was being made";
+
+/// What a store says (as `StoreError::Backend`) when the space is no longer as
+/// [`SpaceChanges::base`] read it. [`SpacesError`](super::SpacesError) turns it into a rule error
+/// that asks to try again.
+pub const SPACE_CHANGED: &str = "the space changed while the change was being made";
 
 /// What the server knows about one item of a space without opening it.
 #[derive(Clone, Debug, PartialEq, Eq)]

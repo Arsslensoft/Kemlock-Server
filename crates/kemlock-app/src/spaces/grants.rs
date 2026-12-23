@@ -63,6 +63,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock, K: KeyBoxVerifier> GrantAccess<R, V, C
         let sealed = key_changes(&after, &delta, keys, now, &self.boxes, actor.user).await?;
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 grants: vec![grant],
                 key_copies: sealed.key_copies,
                 key_copies_removed: sealed.key_copies_removed,
@@ -126,6 +127,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> RevokeGrant<R, V, C> {
         let sealed = key_removals(&after, &delta, now)?;
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 grants_removed: vec![(collection, grantee)],
                 key_copies_removed: sealed.key_copies_removed,
                 collections: sealed.collections,

@@ -158,6 +158,7 @@ impl<R: SpaceRepo, U: UserRepo, F: BundleFingerprints, V: EventLog, C: Clock, K:
         });
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 members: vec![confirmed.clone()],
                 members_expected: vec![(member, target.state)],
                 key_copies: keys.key_copies,

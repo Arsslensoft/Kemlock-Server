@@ -133,6 +133,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock, K: KeyBoxVerifier> CreateCollection<R,
 
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 collections: vec![collection.clone()],
                 grants,
                 key_copies: keys.key_copies,
@@ -191,6 +192,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> EditCollection<R, V, C> {
         }
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 collections: vec![edited.clone()],
                 ..SpaceChanges::new(space)
             })
@@ -241,6 +243,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> DeleteCollection<R, V, C> {
         }
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 collections_removed: vec![collection],
                 ..SpaceChanges::new(space)
             })

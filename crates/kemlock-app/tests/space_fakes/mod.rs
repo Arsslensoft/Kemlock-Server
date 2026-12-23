@@ -17,6 +17,7 @@ use kemlock_app::spaces::{
     ReplaceKeys, ResealKeys, RevokeGrant, SealedCollectionKey, SealedSpaceKey, SpaceChainRepo,
     SpaceChanges, SpaceFacts, SpaceItemInfo, SpaceRecoveryRepo, SpaceRepo, SpacesError,
     StoredRecord, StoredSeal, SyncOwners,
+    SPACE_CHANGED,
 };
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee,
@@ -375,6 +376,11 @@ impl<I: ItemStore> SpaceRepo for FakeSpaces<I> {
         if foreign(&g, &changes) {
             return Err(StoreError::Duplicate);
         }
+        if let Some(base) = &changes.base
+            && !Self::state_of(&g, changes.space_id).is_some_and(|held| held.same_rows(base))
+        {
+            return Err(StoreError::Backend(SPACE_CHANGED.to_owned()));
+        }
         apply_in(&mut g, changes);
         Ok(())
     }
@@ -487,6 +493,12 @@ impl<I: ItemStore> SpaceRepo for FakeSpaces<I> {
     async fn replace_keys(&self, replacement: KeyReplacement) -> Result<Vec<Item>, StoreError> {
         let KeyReplacement { changes, writes } = replacement;
         let (drafts, collections): (Vec<ItemDraft>, Vec<CollectionId>) = writes.into_iter().unzip();
+        if let Some(base) = &changes.base
+            && !Self::state_of(&self.lock(), changes.space_id)
+                .is_some_and(|held| held.same_rows(base))
+        {
+            return Err(StoreError::Backend(SPACE_CHANGED.to_owned()));
+        }
         let stored = self.items.put_batch(drafts).await?;
         let mut g = self.lock();
         for (item, collection) in stored.iter().zip(collections) {
