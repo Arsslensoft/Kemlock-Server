@@ -88,6 +88,21 @@ beforeEach(async () => {
 });
 
 describe('moving an item to another owner', () => {
+  it('goes into a space without its earlier versions, which its members could read', async () => {
+    const { deps, store } = setup();
+    const original = await made(deps, store, '00000000-0000-4000-8000-0000000000a2', {
+      name: 'VPN',
+      password: 'pw',
+      history: [{ at: 1, item: { password: 'before' } }],
+    });
+    const moved = await moveItem({ ...deps, newId: () => NEW_ID }, store, original, {
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+    });
+    expect(moved.data).not.toHaveProperty('history');
+    expect(moved.data?.['password']).toBe('pw');
+  });
+
   it('makes it again in the collection under a new id and deletes the old one, in one batch', async () => {
     const { batches, store, deps } = setup();
     const original = await made(deps, store, '00000000-0000-4000-8000-0000000000a1', {

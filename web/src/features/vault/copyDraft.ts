@@ -18,6 +18,9 @@ const LEFT_BEHIND = [
   'attachments',
   'passkeys',
   'passwordHistory',
+  'previousPasswords',
+  // Earlier versions of the whole item: a space the copy goes to must not get the old secrets.
+  'history',
   'addedAt',
   'updatedAt',
   'trashedAt',

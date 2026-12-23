@@ -171,8 +171,11 @@ export async function moveItem(
   }
   if (relinks.length > MAX_RELINKS) throw new MoveError('too-many-links');
 
-  // The body is kept as it is; its own id is dropped so the new one is stamped in.
+  // The body is kept as it is; its own id is dropped so the new one is stamped in. Into a space the
+  // item wasn't in it goes without its earlier versions: the members could read what it held before
+  // (kemlock-core docs/item-history.md, section 6).
   const body: ItemData = { ...item.data, id: undefined };
+  if (spaceOf(target.owner) !== null) delete body['history'];
   const oldFiles = serverFileIds(item.data);
   if (oldFiles.length === 0) {
     const [moved] = await saveBatch(
@@ -197,7 +200,7 @@ export async function moveItem(
   let sent: string[] = [];
   let batched = false;
   try {
-    const copied = await copyFiles(files, item.id, stub.id, item.data as ItemData);
+    const copied = await copyFiles(files, item.id, stub.id, body);
     sent = copied.uploaded;
     batched = true;
     const [moved] = await saveBatch(
