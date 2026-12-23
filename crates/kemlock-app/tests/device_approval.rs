@@ -122,7 +122,24 @@ async fn an_unknown_email_looks_the_same_and_stores_nothing() {
             .execute(ghost.id, NEW_JKT)
             .await
             .expect("polls"),
-        Poll::Pending { expires_at: None }
+        Poll::Pending
+    );
+    // And it runs out when a real one would.
+    world.env.clock.advance(REQUEST_TTL - Duration::seconds(1));
+    assert_eq!(
+        poll_approval(&world)
+            .execute(ghost.id, NEW_JKT)
+            .await
+            .expect("polls"),
+        Poll::Pending
+    );
+    world.env.clock.advance(Duration::seconds(1));
+    assert_eq!(
+        poll_approval(&world)
+            .execute(ghost.id, NEW_JKT)
+            .await
+            .expect("polls"),
+        Poll::Expired
     );
 }
 
@@ -421,9 +438,7 @@ async fn approving_relays_the_sealed_key_to_the_new_device() {
             .execute(requested.id, NEW_JKT)
             .await
             .expect("polls"),
-        Poll::Pending {
-            expires_at: Some(requested.expires_at)
-        }
+        Poll::Pending
     );
 
     answer_approval(&world)
@@ -610,7 +625,7 @@ async fn only_the_requesting_key_can_read_the_answer() {
             .execute(requested.id, "someone-elses-jkt")
             .await
             .expect("polls"),
-        Poll::Pending { expires_at: None }
+        Poll::Pending
     );
 }
 

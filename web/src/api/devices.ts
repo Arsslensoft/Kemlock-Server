@@ -30,11 +30,6 @@ export interface ApprovalRequestResponse {
   /** The server's cross-check only; the new device works the phrase out from its own key. */
   phrase: string;
   expiresAt: string;
-  /**
-   * True when the account was getting so many requests that this one was held back among them:
-   * it still shows on the account's open devices, but the owner may be slow to find it.
-   */
-  heldBack?: boolean;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'used';
@@ -42,7 +37,6 @@ export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired' | 'us
 /** `GET /kem/v1/auth/device/request/{id}`: what the new device polls for. */
 export interface ApprovalPollResponse {
   status: ApprovalStatus;
-  expiresAt: string | null;
   /** With `approved`: the root key sealed to the device's one-time key, base64url. */
   sealedKey: string | null;
   /** With `approved` only: the account the key opens, which the sealed box's aad binds. */

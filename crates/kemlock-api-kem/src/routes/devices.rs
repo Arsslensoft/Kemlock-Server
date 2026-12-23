@@ -103,11 +103,6 @@ pub(crate) struct ApprovalRequestResponse {
     /// Five words, shown beside the ones the approving device shows.
     pub(crate) phrase: String,
     pub(crate) expires_at: String,
-    /// `true` when the account was getting so many requests that this one was held back among
-    /// them: it is stored and shown on the account's open devices like the rest, but its owner
-    /// may be slow to find it. Left out otherwise.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) held_back: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -115,7 +110,6 @@ pub(crate) struct ApprovalRequestResponse {
 pub(crate) struct ApprovalPollResponse {
     /// `"pending"`, `"approved"`, `"denied"`, `"expired"` or `"used"`.
     pub(crate) status: String,
-    pub(crate) expires_at: Option<String>,
     /// With `approved`: the root key sealed to the device's one-time key, base64url.
     pub(crate) sealed_key: Option<String>,
     /// With `approved` only: the account the key opens, which the box's aad binds.
@@ -384,7 +378,6 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
                 request_id: requested.id.0,
                 phrase: requested.phrase,
                 expires_at: iso(requested.expires_at),
-                held_back: requested.held_back,
             }),
         ))
     }
@@ -399,19 +392,18 @@ impl<S: Store + DevicesStore, P: Crypto, K: TokenSigner + Clone + 'static> Api<S
             .poll_approval()
             .execute(approval_id(&id)?, &proof.jkt)
             .await?;
-        let (status, expires_at, sealed_key, account) = match polled {
-            Poll::Pending { expires_at } => ("pending", expires_at, None, None),
+        let (status, sealed_key, account) = match polled {
+            Poll::Pending => ("pending", None, None),
             Poll::Approved {
                 sealed_key,
                 account,
-            } => ("approved", None, Some(sealed_key), Some(account)),
-            Poll::Denied => ("denied", None, None, None),
-            Poll::Expired => ("expired", None, None, None),
-            Poll::Used => ("used", None, None, None),
+            } => ("approved", Some(sealed_key), Some(account)),
+            Poll::Denied => ("denied", None, None),
+            Poll::Expired => ("expired", None, None),
+            Poll::Used => ("used", None, None),
         };
         Ok(Json(ApprovalPollResponse {
             status: status.to_owned(),
-            expires_at: expires_at.map(iso),
             sealed_key: sealed_key.map(|k| b64url::encode(&k)),
             account_id: account.map(|a| a.to_string()),
         }))

@@ -39,12 +39,11 @@ interface Script {
   sealedPrivateKeys?: string;
 }
 
-const pending = (): ApprovalPollResponse => ({ status: 'pending', expiresAt: 'later', sealedKey: null });
+const pending = (): ApprovalPollResponse => ({ status: 'pending', sealedKey: null });
 const approvedFor =
   (account = ACCOUNT, request = REQUEST) =>
   (publicKey: Uint8Array): ApprovalPollResponse => ({
     status: 'approved',
-    expiresAt: null,
     sealedKey: encodeB64(fakeApprovalBox(publicKey, account, request)),
     accountId: account,
   });
@@ -229,11 +228,11 @@ describe('signInWithAnotherDevice', () => {
   });
 
   it('says when the other device refused, and when the request lapsed', async () => {
-    const denied = setup({ polls: [pending, () => ({ status: 'denied', expiresAt: null, sealedKey: null })] });
+    const denied = setup({ polls: [pending, () => ({ status: 'denied', sealedKey: null })] });
     expect(
       await signInWithAnotherDevice(denied.deps, 'a@b.c', () => undefined, new AbortController().signal),
     ).toEqual({ status: 'denied' });
-    const expired = setup({ polls: [() => ({ status: 'expired', expiresAt: null, sealedKey: null })] });
+    const expired = setup({ polls: [() => ({ status: 'expired', sealedKey: null })] });
     expect(
       await signInWithAnotherDevice(expired.deps, 'a@b.c', () => undefined, new AbortController().signal),
     ).toEqual({ status: 'expired' });

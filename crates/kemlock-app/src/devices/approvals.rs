@@ -8,7 +8,7 @@
 use super::ports::{ApprovalRepo, DeviceNotices, NewDeviceNotice};
 use crate::authenticate::Actor;
 use crate::error::AppError;
-use crate::platform::{Hasher, Platform, random_uuid};
+use crate::platform::{Hasher, Platform};
 use crate::ports::{Event, EventLog, UserRepo};
 use crate::session::DeviceInfo;
 use kemlock_domain::unlock::{
@@ -20,10 +20,36 @@ use kemlock_domain::{Device, DeviceKind, Email, UserId};
 use std::net::IpAddr;
 use subtle::ConstantTimeEq;
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 /// The five-word phrase of a request's one-time public key. Every client computes the same one.
 pub fn phrase_for<H: Hasher>(hasher: &H, public_key: &[u8]) -> String {
     phrase_from_digest(&hasher.sha256(&phrase_input(public_key)))
+}
+
+/// The id of a request made at `at`: a version-7 UUID, the time in its first six bytes. Every
+/// answer's id is made this way, stored or not, so that an id that was never stored expires at the
+/// same moment a stored one does and polling can't tell them apart.
+fn request_id<E: Platform>(env: &E, at: OffsetDateTime) -> ApprovalId {
+    let millis = u64::try_from(at.unix_timestamp_nanos() / 1_000_000).unwrap_or(0);
+    let mut bytes = env.bytes::<16>();
+    bytes[..6].copy_from_slice(&millis.to_be_bytes()[2..]);
+    bytes[6] = 0x70 | (bytes[6] & 0x0f);
+    bytes[8] = 0x80 | (bytes[8] & 0x3f);
+    ApprovalId(Uuid::from_bytes(bytes))
+}
+
+/// Whether the request `id` names has run out, from the time the id itself carries. An id without
+/// one (made before ids carried it) has not.
+fn id_is_expired(id: ApprovalId, now: OffsetDateTime) -> bool {
+    let bytes = id.0.as_bytes();
+    if bytes[6] >> 4 != 7 {
+        return false;
+    }
+    let mut millis = [0u8; 8];
+    millis[2..].copy_from_slice(&bytes[..6]);
+    let made = i128::from(u64::from_be_bytes(millis)) * 1_000_000;
+    now.unix_timestamp_nanos() >= made + REQUEST_TTL.whole_nanoseconds()
 }
 
 pub(crate) fn same(a: &str, b: &str) -> bool {
@@ -103,7 +129,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
 
         let Some(user) = self.users.by_email(&email).await? else {
             return Ok(Requested {
-                id: ApprovalId(random_uuid(&self.env)),
+                id: request_id(&self.env, now),
                 phrase,
                 expires_at,
                 held_back: false,
@@ -121,7 +147,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
         let from_source = recent.iter().filter(|r| r.ip == source).count();
         if from_source >= SOURCE_HOURLY_REQUEST_LIMIT {
             return Ok(Requested {
-                id: ApprovalId(random_uuid(&self.env)),
+                id: request_id(&self.env, now),
                 phrase,
                 expires_at,
                 held_back: false,
@@ -136,7 +162,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
 
         let device_name = Device::clean_name(&input.device.name);
         let request = AuthRequest {
-            id: ApprovalId(random_uuid(&self.env)),
+            id: request_id(&self.env, now),
             user: user.id,
             device: input.device.resolve(&self.env),
             device_name: device_name.clone(),
@@ -172,7 +198,7 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             // a dropped request, not as held back, so the client doesn't say it is shown on the
             // account's open devices. Nobody is mailed either.
             return Ok(Requested {
-                id: ApprovalId(random_uuid(&self.env)),
+                id: request_id(&self.env, now),
                 phrase,
                 expires_at,
                 held_back: false,
@@ -353,11 +379,9 @@ impl<U: UserRepo, A: ApprovalRepo, E: Platform, V: EventLog> AnswerApproval<U, A
 /// What the new device learns when it polls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Poll {
-    /// No answer yet. `expires_at` is `None` for an id the server doesn't know or that isn't this
-    /// device's: those poll as pending, so polling can't be used to probe for requests.
-    Pending {
-        expires_at: Option<OffsetDateTime>,
-    },
+    /// No answer yet. An id the server doesn't know or that isn't this device's polls the same, so
+    /// polling can't be used to probe for requests.
+    Pending,
     /// The root key sealed to the device's one-time public key, and the account it opens. The
     /// device needs the account id to rebuild the box's aad (docs/crypto.md, `"device-approval"`);
     /// it learns it only once someone has approved, so polling never reveals whether an email has
@@ -390,13 +414,15 @@ impl<A: ApprovalRepo, E: Platform> PollApproval<A, E> {
             .await?
             .filter(|r| same(&r.jkt, jkt))
         else {
-            return Ok(Poll::Pending { expires_at: None });
+            return Ok(if id_is_expired(id, now) {
+                Poll::Expired
+            } else {
+                Poll::Pending
+            });
         };
         Ok(match request.state {
             ApprovalState::Pending if request.is_expired(now) => Poll::Expired,
-            ApprovalState::Pending => Poll::Pending {
-                expires_at: Some(request.expires_at),
-            },
+            ApprovalState::Pending => Poll::Pending,
             ApprovalState::Approved if request.is_expired(now) => Poll::Expired,
             ApprovalState::Approved => match request.sealed_key {
                 Some(sealed_key) => Poll::Approved {
