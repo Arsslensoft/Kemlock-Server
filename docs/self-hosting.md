@@ -428,8 +428,11 @@ root) to that user. Everything the server writes must be inside `/data/kemlock`:
    `/volume1/docker/kemlock`.
 2. Paste `compose.yaml`. Change the volume to `/volume1/docker/kemlock/data:/data`, and add
    `user: "1026:100"` (your DSM user's id and the `users` group) under the service so it can write
-   that folder. Set `KEMLOCK_DOMAIN`. Change `127.0.0.1:8080:8080` to `8080:8080` if the reverse proxy
-   (Control Panel, Login Portal, Reverse Proxy) is not in a container on the same host.
+   that folder. Set `KEMLOCK_DOMAIN`. Keep the port as `127.0.0.1:8080:8080`: DSM's reverse proxy
+   (Control Panel, Login Portal, Reverse Proxy) runs on the NAS and reaches it as `localhost:8080`.
+   Only for a proxy on another machine, publish on the network, and then set
+   `KEMLOCK_TRUSTED_PROXIES` to that proxy's address alone: with the sample's `172.16.0.0/12`, a
+   client that reaches the port directly may be able to name any address as its own.
 3. Build and start. Open Container Manager, Container, `kemlock`, Log for the setup code.
 4. In Control Panel, Login Portal, Reverse Proxy, add a rule from `https://vault.example.com` to
    `localhost:8080`. Add the custom headers `Upgrade: $http_upgrade` and
