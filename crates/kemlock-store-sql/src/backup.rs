@@ -53,7 +53,7 @@ use crate::tables::{
 };
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;
-use sea_orm::sea_query::{Alias, Expr, Order, Query};
+use sea_orm::sea_query::{Alias, Expr, Order, Query, SelectStatement};
 use sea_orm::{
     AccessMode, ColumnTrait, ColumnType, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, IdenStatic, IsolationLevel, Iterable, PrimaryKeyToColumn, QueryResult, Statement,
@@ -558,6 +558,23 @@ async fn snapshot_db(db: &DatabaseConnection, dir: &Path) -> Result<Snapshot, St
     })
 }
 
+/// Leaves in `select` the rows that sort after the one with `key` (its columns in the key's order,
+/// with their values): `a > x OR (a = x AND b > y) OR …`. Skipping by position instead would read
+/// every earlier row again for each page.
+fn start_after(select: &mut SelectStatement, key: &[(&'static str, Value)]) {
+    // Only here: with `ExprTrait` in scope, `Column::eq` would be ambiguous.
+    use sea_orm::sea_query::*;
+    let mut any = Condition::any();
+    for (depth, (name, value)) in key.iter().enumerate() {
+        let mut all = Condition::all();
+        for (name, value) in &key[..depth] {
+            all = all.add(Expr::col(Alias::new(*name)).eq(value.clone()));
+        }
+        any = any.add(all.add(Expr::col(Alias::new(*name)).gt(value.clone())));
+    }
+    select.cond_where(any);
+}
+
 async fn snapshot_in<C: ConnectionTrait>(
     txn: &C,
     dir: &Path,
@@ -578,6 +595,8 @@ async fn snapshot_in<C: ConnectionTrait>(
         writeln!(writer, "{header}").map_err(|e| io_error("can't write a snapshot file", e))?;
 
         let mut rows = 0u64;
+        // The key of the last row written: each page starts after it.
+        let mut after: Option<Vec<(&'static str, Value)>> = None;
         loop {
             let mut select = Query::select();
             select
@@ -586,7 +605,10 @@ async fn snapshot_in<C: ConnectionTrait>(
             for key in &table.key {
                 select.order_by(Alias::new(*key), Order::Asc);
             }
-            select.limit(BATCH).offset(rows);
+            if let Some(after) = &after {
+                start_after(&mut select, after);
+            }
+            select.limit(BATCH);
             let page = txn.query_all(&select).await.store()?;
             let count = page.len() as u64;
             for row in &page {
@@ -601,6 +623,20 @@ async fn snapshot_in<C: ConnectionTrait>(
             if count < BATCH {
                 break;
             }
+            let Some(last) = page.last() else {
+                break;
+            };
+            let key = table
+                .key
+                .iter()
+                .map(|key| {
+                    let column = columns.iter().find(|c| c.name == *key).ok_or_else(|| {
+                        StoreError::Backend(format!("{} has no column {key}", table.name))
+                    })?;
+                    Ok((column.name, cell_value(column.kind, read_cell(last, column)?)))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            after = Some(key);
         }
         writer
             .flush()

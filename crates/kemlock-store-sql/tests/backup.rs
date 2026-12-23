@@ -316,3 +316,28 @@ async fn a_restored_database_is_marked_and_gives_no_sequence_number_twice() {
     store.mark_restored().await.expect("marked again");
     assert_ne!(store.restore_mark().await, Ok(Some(first)));
 }
+
+#[tokio::test]
+async fn a_table_of_many_pages_is_written_whole_and_each_row_once() {
+    let source = memory().await;
+    let account = user(&unique_email("pages"));
+    UserRepo::insert(&source, &account).await.expect("account");
+    for _ in 0..230 {
+        put(
+            &source,
+            draft(ItemId::random(), Owner::User(account.id), None, 1),
+        )
+        .await;
+    }
+    let dir = tempfile::tempdir().expect("a temp dir");
+
+    let snapshot = source.snapshot_to(dir.path()).await.expect("the snapshot");
+
+    for table in ["items", "changes"] {
+        assert_eq!(rows_of(&snapshot, table), 230, "{table}");
+        let written = std::fs::read_to_string(dir.path().join(format!("{table}.jsonl")))
+            .expect("the file");
+        let rows: std::collections::BTreeSet<&str> = written.lines().skip(1).collect();
+        assert_eq!(rows.len(), 230, "{table}");
+    }
+}
