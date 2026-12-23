@@ -580,6 +580,8 @@ export interface FedVault {
    * has two homes and the promotion can't be accepted (absent from servers that predate it).
    */
   heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number; split?: boolean }>;
+  /** Nobody could sign in to the account on this server, were it the vault's home. */
+  noWayIn?: boolean;
 }
 
 export interface ConsistencyEntry {
