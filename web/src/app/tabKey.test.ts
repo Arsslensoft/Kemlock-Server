@@ -3,6 +3,7 @@ import {
   PURGE_TIMEOUT_MS,
   TAB_HEARTBEAT_MS,
   TAB_KEY_MAX_AGE_MS,
+  anotherTabSignedIn,
   claimTabKey,
   keepTabKeyAlive,
   purgeClosedTabKeys,
@@ -31,6 +32,13 @@ function locks(held: string[]): TabLocks & { requested: string[]; released: stri
 afterEach(() => vi.useRealTimers());
 
 describe('which tabs are open', () => {
+  it('knows that another tab is signed in, and does not count its own', async () => {
+    expect(await anotherTabSignedIn('mine-0001', locks(['kemlock-tab:mine-0001']))).toBe(false);
+    expect(await anotherTabSignedIn(undefined, locks(['something-else']))).toBe(false);
+    expect(await anotherTabSignedIn(undefined, locks(['kemlock-tab:abc12345']))).toBe(true);
+    expect(await anotherTabSignedIn('mine-0001', undefined)).toBe(false);
+  });
+
   it('knows a tab by the lock its page holds', async () => {
     const held = locks(['kemlock-tab:abc12345']);
     expect(await tabIsOpen('abc12345', held)).toBe(true);
@@ -49,7 +57,7 @@ describe('which tabs are open', () => {
 });
 
 describe('an open page says its tab is open', () => {
-  it('stamps the key and holds the tab lock now and every few seconds, and stops when told', () => {
+  it('stamps the key and holds the tab lock now and every few seconds, and stops when told', async () => {
     vi.useFakeTimers();
     const held = locks([]);
     const touch = vi.fn(async () => undefined);
@@ -68,6 +76,9 @@ describe('an open page says its tab is open', () => {
     id = undefined;
     vi.advanceTimersByTime(1000);
     expect(touch).toHaveBeenCalledTimes(5);
+    // Signed out, the page lets its locks go.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(held.released).toHaveLength(2);
     stop();
     id = 'tab-aaaa-0003';
     vi.advanceTimersByTime(5000);

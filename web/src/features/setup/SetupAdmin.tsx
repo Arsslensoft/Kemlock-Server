@@ -9,7 +9,6 @@ import { vaultCrypto } from '@/crypto-port';
 import { type MessageId, useRich, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { thisDevice } from '@/lib/device';
-import { useStrength } from '@/lib/useStrength';
 import { type SetupAdminValues, setupAdminSchema } from '@/lib/schemas';
 import { createSignIn } from '@/features/auth/signIn';
 import { AuthPage } from '@/ui/AuthPage';
@@ -18,27 +17,9 @@ import { Field } from '@/ui/fields';
 import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { SetupSteps } from '@/ui/SetupSteps';
+import { StrengthMeter } from '@/ui/StrengthMeter';
 import { setupMemory } from './memory';
 import { registerAccount } from './registerAccount';
-
-function StrengthMeter({ password }: { password: string }) {
-  const t = useT();
-  const strength = useStrength(password);
-  return (
-    <>
-      <div className="meter" aria-hidden="true">
-        {[1, 2, 3, 4].map((n) => (
-          <span key={n} className={n <= strength ? 'on' : undefined} />
-        ))}
-      </div>
-      {password ? (
-        <span className="hint" aria-live="polite">
-          {t(`setup.admin.strength.${strength}` as MessageId)}
-        </span>
-      ) : null}
-    </>
-  );
-}
 
 /** The admin form. It takes no router or network: submitting hands the values to `onSubmit`. */
 export function SetupAdminForm({
