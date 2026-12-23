@@ -31,12 +31,24 @@ impl DeviceInfo {
     }
 }
 
-/// A rotation the new tokens continue: the family of the refresh token that was just used, and
-/// when the sign-in that family descends from happened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A rotation the new tokens continue: the family of the refresh token that was just used, when
+/// the sign-in that family descends from happened, and the token's successor.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Continued {
     pub family: Uuid,
     pub signed_in_at: OffsetDateTime,
+    /// The refresh token to issue. The same one may be issued again, see `Refresh`.
+    pub token: [u8; 32],
+}
+
+impl std::fmt::Debug for Continued {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Not the token.
+        f.debug_struct("Continued")
+            .field("family", &self.family)
+            .field("signed_in_at", &self.signed_in_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A signed-in session: the tokens and who they are for.
@@ -208,11 +220,8 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         continuing: Option<Continued>,
     ) -> Result<TokenPair, AppError> {
         let now = self.env.now();
-        let (family, signed_in_at) = match continuing {
-            Some(c) => (Some(c.family), c.signed_in_at),
-            None => (None, now),
-        };
-        self.issue_with(user, device, jkt, family, signed_in_at, now)
+        let signed_in_at = continuing.map_or(now, |c| c.signed_in_at);
+        self.issue_with(user, device, jkt, continuing, signed_in_at, now)
             .await
     }
 
@@ -237,12 +246,12 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         user: &User,
         device: &Device,
         jkt: &str,
-        continuing_family: Option<Uuid>,
+        continuing: Option<Continued>,
         signed_in_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<TokenPair, AppError> {
         let admin = is_effective_admin(user, &self.two_factor).await?;
-        let family = continuing_family.unwrap_or_else(|| random_uuid(&self.env));
+        let family = continuing.map_or_else(|| random_uuid(&self.env), |c| c.family);
         let claims = AccessClaims {
             user: user.id,
             device: device.id,
@@ -255,12 +264,13 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             expires_at: now + self.config.access_ttl,
         };
         let access_token = self.signer.sign(&claims);
-        let raw = self.env.bytes::<32>();
-        let refresh_expires_at = now + self.config.refresh_ttl;
+        let raw = continuing.map_or_else(|| self.env.bytes::<32>(), |c| c.token);
+        let hash = self.env.sha256(&raw);
+        let mut refresh_expires_at = now + self.config.refresh_ttl;
         let inserted = self
             .tokens
             .insert(&RefreshToken {
-                hash: self.env.sha256(&raw),
+                hash,
                 family,
                 user: user.id,
                 device: device.id,
@@ -268,14 +278,25 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
                 created_at: signed_in_at,
                 expires_at: refresh_expires_at,
                 used_at: None,
+                successor_salt: None,
             })
             .await;
         match inserted {
             Ok(()) => {}
             // The family was revoked while this rotation ran: the same token was used twice, and
             // the other use was caught. This rotation was the racing half; its session is over.
-            Err(StoreError::NotFound) if continuing_family.is_some() => {
+            Err(StoreError::NotFound) if continuing.is_some() => {
                 return Err(AppError::SessionEnded("refresh-token-reuse"));
+            }
+            // The successor asked for again, or by two renewals at once: it is stored already,
+            // and what is stored stays as it is.
+            Err(StoreError::Duplicate) if continuing.is_some() => {
+                refresh_expires_at = self
+                    .tokens
+                    .find(hash)
+                    .await?
+                    .ok_or(AppError::SessionEnded("refresh-token-reuse"))?
+                    .expires_at;
             }
             Err(e) => return Err(e.into()),
         }

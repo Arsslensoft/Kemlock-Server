@@ -1932,8 +1932,12 @@ async fn a_refresh_token_used_twice_ends_the_session() {
         .post("/kem/v1/auth/token", refresh_body(&first.refresh_token))
         .await;
     let second = Session::from_tokens(&rotated.json());
+    let next = client
+        .post("/kem/v1/auth/token", refresh_body(&second.refresh_token))
+        .await;
+    let third = Session::from_tokens(&next.json());
 
-    // Too late to be a retry of a lost answer.
+    // The device moved on, and it is too late to be a retry of a lost answer.
     app.clock.advance(Duration::seconds(61));
     let reuse = client
         .post("/kem/v1/auth/token", refresh_body(&first.refresh_token))
@@ -1944,7 +1948,7 @@ async fn a_refresh_token_used_twice_ends_the_session() {
 
     // The family is gone, including the token the device legitimately holds.
     let after = client
-        .post("/kem/v1/auth/token", refresh_body(&second.refresh_token))
+        .post("/kem/v1/auth/token", refresh_body(&third.refresh_token))
         .await;
     assert_eq!(after.status, StatusCode::UNAUTHORIZED);
 }
@@ -2684,6 +2688,11 @@ async fn a_live_session_ends_with_a_stamp_change_a_removed_device_or_a_reuse() {
         .post("/kem/v1/auth/token", refresh_body(&session.refresh_token))
         .await;
     assert_eq!(refresh.status, StatusCode::OK);
+    let rotated = Session::from_tokens(&refresh.json());
+    let next = client
+        .post("/kem/v1/auth/token", refresh_body(&rotated.refresh_token))
+        .await;
+    assert_eq!(next.status, StatusCode::OK);
     app.clock.advance(Duration::seconds(61));
     let reuse = client
         .post("/kem/v1/auth/token", refresh_body(&session.refresh_token))

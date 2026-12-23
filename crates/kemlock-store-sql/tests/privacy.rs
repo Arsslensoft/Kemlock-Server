@@ -317,11 +317,18 @@ async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
         created_at: MADE_AT,
         expires_at,
         used_at: None,
+        successor_salt: None,
     };
     let cutoff = datetime!(2026-01-01 00:00 UTC);
     let old = token(1, cutoff - Duration::days(1));
     let live = token(2, cutoff + Duration::days(1));
-    for row in [&old, &live] {
+    // Used, and its successor never was: it stays for as long as it could be answered again.
+    let waiting = RefreshToken {
+        used_at: Some(cutoff - Duration::days(20)),
+        successor_salt: Some([9; 32]),
+        ..token(3, cutoff + Duration::days(1))
+    };
+    for row in [&old, &live, &waiting] {
         TokenRepo::insert(&store, row).await.expect("insert");
     }
     TokenRepo::revoke_family(&store, Uuid::new_v4())
@@ -335,7 +342,16 @@ async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
     let left = TokenRepo::device_tokens(&store, phone.id)
         .await
         .expect("tokens");
-    assert_eq!(left.iter().map(|t| t.hash).collect::<Vec<_>>(), [live.hash]);
+    let mut hashes = left.iter().map(|t| t.hash).collect::<Vec<_>>();
+    hashes.sort_unstable();
+    assert_eq!(hashes, [live.hash, waiting.hash]);
+    assert_eq!(
+        TokenRepo::find(&store, waiting.hash)
+            .await
+            .expect("find")
+            .and_then(|t| t.successor_salt),
+        Some([9; 32])
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -580,6 +596,7 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
             created_at: MADE_AT,
             expires_at: MADE_AT + Duration::days(30),
             used_at: None,
+            successor_salt: None,
         },
     )
     .await

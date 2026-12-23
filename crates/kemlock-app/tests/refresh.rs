@@ -1,10 +1,12 @@
 mod fakes;
 
 use fakes::*;
-use kemlock_app::ports::{Clock, DeviceRepo, RefreshToken, TokenRepo, TokenSigner};
+use kemlock_app::ports::{Clock, DeviceRepo, RefreshToken, StoreError, TokenRepo, TokenSigner};
 use kemlock_app::{AppError, REUSE_GRACE, SignedIn, TokenPair};
-use kemlock_domain::UserId;
-use time::Duration;
+use kemlock_domain::{DeviceId, UserId};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use time::{Duration, OffsetDateTime};
 
 const EMAIL: &str = "sam@example.org";
 const JKT: &str = "jkt-1";
@@ -60,7 +62,12 @@ async fn a_refresh_token_used_twice_revokes_the_whole_family_and_the_device() {
         .await
         .expect("the first use works");
 
-    // The copy of the first token is used again, after the time a retry is given.
+    // The device uses the successor, and the copy of the first token comes back after the grace.
+    let third = world
+        .refresh()
+        .execute(&second.refresh_token, JKT)
+        .await
+        .expect("the successor works");
     world.env.clock.advance(REUSE_GRACE + Duration::seconds(1));
     let reuse = world.refresh().execute(&first.refresh_token, JKT).await;
     assert_eq!(reuse, Err(AppError::SessionEnded("refresh-token-reuse")));
@@ -72,8 +79,8 @@ async fn a_refresh_token_used_twice_revokes_the_whole_family_and_the_device() {
         .expect("the device is kept");
     assert_eq!(device.dpop_jkt, None);
 
-    // The rotated token, which the legitimate device holds, is dead too.
-    let after = world.refresh().execute(&second.refresh_token, JKT).await;
+    // The newest token, which the legitimate device holds, is dead too.
+    let after = world.refresh().execute(&third.refresh_token, JKT).await;
     assert_eq!(after, Err(AppError::Unauthorized));
     assert!(
         world
@@ -138,6 +145,7 @@ async fn a_token_whose_device_is_gone_ends_the_session() {
             created_at: now,
             expires_at: now + Duration::days(1),
             used_at: None,
+            successor_salt: None,
         },
     )
     .await
@@ -178,16 +186,19 @@ async fn a_rotation_that_loses_the_race_with_a_revocation_leaves_no_live_token()
         &world.store,
         kemlock_crypto::hash::sha256(&raw),
         world.env.now(),
+        [1; 32],
     )
     .await
     .expect("take")
     .expect("the token exists");
     assert_eq!(winner.used_at, None, "the winner sees it unused");
 
-    // The second sees it used, too late to be a retry, and revokes the whole family.
-    world.env.clock.advance(REUSE_GRACE + Duration::seconds(1));
+    // A copy of it from another key revokes the whole family.
     assert_eq!(
-        world.refresh().execute(&first.refresh_token, JKT).await,
+        world
+            .refresh()
+            .execute(&first.refresh_token, "jkt-thief")
+            .await,
         Err(AppError::SessionEnded("refresh-token-reuse"))
     );
 
@@ -207,6 +218,7 @@ async fn a_rotation_that_loses_the_race_with_a_revocation_leaves_no_live_token()
             Some(kemlock_app::Continued {
                 family: winner.family,
                 signed_in_at: world.env.now(),
+                token: [8; 32],
             }),
         )
         .await;
@@ -418,43 +430,273 @@ async fn a_refresh_racing_the_end_of_a_session_does_not_put_the_devices_key_back
     assert!(world.store.refresh_tokens().is_empty());
 }
 
-#[tokio::test]
-async fn a_lost_answer_is_retried_within_the_grace() {
-    let (world, user, first) = signed_in().await;
-    let lost = world
+/// Renews with `token` from the device's key, expecting it to work.
+async fn renew(world: &World, token: &str) -> TokenPair {
+    world
         .refresh()
-        .execute(&first.refresh_token, JKT)
+        .execute(token, JKT)
         .await
-        .expect("the first use works");
-    world.env.clock.advance(REUSE_GRACE - Duration::seconds(1));
+        .expect("the refresh works")
+}
 
-    let retried = world
-        .refresh()
-        .execute(&first.refresh_token, JKT)
-        .await
-        .expect("the retry works");
+/// Expects `token` to be reuse, which ends the session.
+async fn expect_reuse(world: &World, token: &str) {
+    assert_eq!(
+        world.refresh().execute(token, JKT).await.map(|_| ()),
+        Err(AppError::SessionEnded("refresh-token-reuse"))
+    );
+    assert!(world.store.refresh_tokens().is_empty());
+}
+
+fn reuse_was_recorded(world: &World) -> bool {
+    world
+        .store
+        .events()
+        .iter()
+        .any(|e| e.action == "auth.refresh_reuse")
+}
+
+#[tokio::test]
+async fn renewals_within_the_grace_get_the_same_successor() {
+    // Two renewals racing, or one retried at once: whichever answer is kept, it is the token.
+    let (world, _user, first) = signed_in().await;
+    let one = renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(REUSE_GRACE - Duration::seconds(1));
+    let other = renew(&world, &first.refresh_token).await;
+    assert_eq!(other.refresh_token, one.refresh_token);
+    assert_eq!(other.refresh_expires_at, one.refresh_expires_at);
+    assert_eq!(world.store.refresh_tokens().len(), 2);
+    renew(&world, &one.refresh_token).await;
+    assert!(!reuse_was_recorded(&world));
+}
+
+#[tokio::test]
+async fn two_renewals_at_once_leave_one_successor() {
+    let (world, _user, first) = signed_in().await;
+    let renewal = world.refresh();
+    let (one, other) = tokio::join!(
+        renewal.execute(&first.refresh_token, JKT),
+        renewal.execute(&first.refresh_token, JKT)
+    );
+    assert_eq!(
+        one.expect("works").refresh_token,
+        other.expect("works").refresh_token
+    );
+    assert_eq!(world.store.refresh_tokens().len(), 2);
+}
+
+#[tokio::test]
+async fn a_used_token_within_the_grace_gets_its_successor_even_once_used() {
+    let (world, _user, first) = signed_in().await;
+    let second = renew(&world, &first.refresh_token).await;
+    let third = renew(&world, &second.refresh_token).await;
+    let again = renew(&world, &first.refresh_token).await;
+    assert_eq!(again.refresh_token, second.refresh_token);
+    // No second chain: that successor leads to the same next token.
+    let next = renew(&world, &again.refresh_token).await;
+    assert_eq!(next.refresh_token, third.refresh_token);
+    assert_eq!(world.store.refresh_tokens().len(), 3);
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_made_up_for_long_after_while_the_successor_is_unused() {
+    let (world, _user, first) = signed_in().await;
+    let lost = renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(Duration::days(3));
+
+    let retried = renew(&world, &first.refresh_token).await;
     assert_ne!(retried.refresh_token, lost.refresh_token);
     let rows = world.store.refresh_tokens();
     assert!(rows.iter().all(|t| t.family == rows[0].family));
-    assert!(
-        !world
-            .store
-            .events()
-            .iter()
-            .any(|e| e.action == "auth.refresh_reuse" && e.actor == Some(user))
-    );
-    world
-        .refresh()
-        .execute(&retried.refresh_token, JKT)
-        .await
-        .expect("the retried session goes on");
+    assert!(!reuse_was_recorded(&world));
+    // A retry of the retry joins it.
+    let joined = renew(&world, &first.refresh_token).await;
+    assert_eq!(joined.refresh_token, retried.refresh_token);
+    // And that answer can be lost as well.
+    world.env.clock.advance(Duration::days(1));
+    let last = renew(&world, &first.refresh_token).await;
+    assert_ne!(last.refresh_token, retried.refresh_token);
+    renew(&world, &last.refresh_token).await;
+}
 
-    // Once the grace is over, the first token is a copy again.
-    world.env.clock.advance(Duration::seconds(2));
+#[tokio::test]
+async fn a_replaced_successor_is_reuse() {
+    // Someone holds it after all: two parties are on the chain.
+    let (world, _user, first) = signed_in().await;
+    let replaced = renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(REUSE_GRACE + Duration::seconds(1));
+    let newer = renew(&world, &first.refresh_token).await;
+
+    expect_reuse(&world, &replaced.refresh_token).await;
+    assert_eq!(
+        world.refresh().execute(&newer.refresh_token, JKT).await,
+        Err(AppError::Unauthorized)
+    );
+}
+
+#[tokio::test]
+async fn a_copied_store_is_caught_whichever_side_renews_first() {
+    // The thief has the token and the key. The device renews, then the thief, later: the
+    // device's successor is retired, and its next renewal ends the session.
+    let (world, _user, stolen) = signed_in().await;
+    let devices = renew(&world, &stolen.refresh_token).await;
+    world.env.clock.advance(Duration::hours(1));
+    let thiefs = renew(&world, &stolen.refresh_token).await;
+    expect_reuse(&world, &devices.refresh_token).await;
+    assert_eq!(
+        world.refresh().execute(&thiefs.refresh_token, JKT).await,
+        Err(AppError::Unauthorized)
+    );
+
+    // The thief first and on: the device's copy is reuse once the thief has moved on.
+    let (world, _user, stolen) = signed_in().await;
+    let thiefs = renew(&world, &stolen.refresh_token).await;
+    renew(&world, &thiefs.refresh_token).await;
+    world.env.clock.advance(Duration::hours(1));
+    expect_reuse(&world, &stolen.refresh_token).await;
+}
+
+#[tokio::test]
+async fn a_late_retry_passes_every_other_check_and_needs_the_same_key() {
+    let (world, user, first) = signed_in().await;
+    renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(Duration::days(2));
+    world.store.set_account_disabled(user, true);
     assert_eq!(
         world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("account-disabled"))
+    );
+
+    let (world, _user, first) = signed_in().await;
+    renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(Duration::days(30));
+    assert_eq!(
+        world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("expired"))
+    );
+
+    let (world, _user, first) = signed_in().await;
+    renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(Duration::days(2));
+    assert_eq!(
+        world
+            .refresh()
+            .execute(&first.refresh_token, "jkt-thief")
+            .await,
         Err(AppError::SessionEnded("refresh-token-reuse"))
     );
+    assert!(world.store.refresh_tokens().is_empty());
+}
+
+/// A token store in which the successor is used just after it is looked at.
+#[derive(Clone)]
+struct UsesTheSuccessor {
+    store: FakeStore,
+    successor: [u8; 32],
+}
+
+impl TokenRepo for UsesTheSuccessor {
+    async fn insert(&self, token: &RefreshToken) -> Result<(), StoreError> {
+        TokenRepo::insert(&self.store, token).await
+    }
+
+    async fn take(
+        &self,
+        hash: [u8; 32],
+        now: OffsetDateTime,
+        salt: [u8; 32],
+    ) -> Result<Option<RefreshToken>, StoreError> {
+        TokenRepo::take(&self.store, hash, now, salt).await
+    }
+
+    async fn find(&self, hash: [u8; 32]) -> Result<Option<RefreshToken>, StoreError> {
+        let found = TokenRepo::find(&self.store, hash).await?;
+        if hash == self.successor {
+            TokenRepo::take(&self.store, hash, OffsetDateTime::UNIX_EPOCH, [6; 32]).await?;
+        }
+        Ok(found)
+    }
+
+    async fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        TokenRepo::replace_successor(&self.store, hash, was, salt, retired, now).await
+    }
+
+    async fn revoke_family(&self, family: uuid::Uuid) -> Result<(), StoreError> {
+        TokenRepo::revoke_family(&self.store, family).await
+    }
+
+    async fn revoke_device(&self, device: DeviceId) -> Result<(), StoreError> {
+        TokenRepo::revoke_device(&self.store, device).await
+    }
+
+    async fn device_tokens(&self, device: DeviceId) -> Result<Vec<RefreshToken>, StoreError> {
+        TokenRepo::device_tokens(&self.store, device).await
+    }
+}
+
+#[tokio::test]
+async fn a_successor_used_while_it_is_being_replaced_is_reuse() {
+    let (world, _user, first) = signed_in().await;
+    let second = renew(&world, &first.refresh_token).await;
+    world.env.clock.advance(REUSE_GRACE + Duration::seconds(1));
+    let raw = kemlock_app::b64url::decode(&second.refresh_token).expect("base64url");
+    let racing = kemlock_app::Refresh {
+        users: world.store.clone(),
+        sessions: kemlock_app::Sessions {
+            devices: world.store.clone(),
+            tokens: UsesTheSuccessor {
+                store: world.store.clone(),
+                successor: kemlock_crypto::hash::sha256(&raw),
+            },
+            signer: world.signer.clone(),
+            env: world.env.clone(),
+            events: world.store.clone(),
+            two_factor: world.store.clone(),
+            config: world.config,
+        },
+    };
+    assert_eq!(
+        racing.execute(&first.refresh_token, JKT).await.map(|_| ()),
+        Err(AppError::SessionEnded("refresh-token-reuse"))
+    );
+    assert!(world.store.refresh_tokens().is_empty());
+}
+
+#[tokio::test]
+async fn another_server_knows_nothing_of_a_refresh_token() {
+    // Refresh tokens are not replicated: a federated replica holds the account and the device's
+    // key but signs its own sessions, so a token of the home server presented there is unknown
+    // and ends nothing.
+    let (home, user, first) = signed_in().await;
+    let replica = World::new();
+    replica
+        .store
+        .put_user(home.store.user(user).expect("the user exists"));
+    let device = DeviceRepo::get(&home.store, first.device)
+        .await
+        .expect("get")
+        .expect("the device exists");
+    DeviceRepo::upsert(&replica.store, &device)
+        .await
+        .expect("replicated");
+    assert_eq!(
+        replica.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::Unauthorized)
+    );
+    assert!(!reuse_was_recorded(&replica));
+    let kept = DeviceRepo::get(&replica.store, first.device)
+        .await
+        .expect("get")
+        .expect("the device is kept");
+    assert_eq!(kept.dpop_jkt.as_deref(), Some(JKT));
+    renew(&home, &first.refresh_token).await;
 }
 
 #[tokio::test]
@@ -538,9 +780,10 @@ async fn a_retry_within_the_grace_still_passes_every_other_check() {
     );
 }
 
-/// A device store where the person removes the device just after it is first read.
+/// A device store where the person removes the device just after it is read the second time: once
+/// to see whose key it holds, and again as the session is ended.
 #[derive(Clone)]
-struct RemovesTheDevice(FakeStore);
+struct RemovesTheDevice(FakeStore, Arc<AtomicUsize>);
 
 impl DeviceRepo for RemovesTheDevice {
     async fn get(
@@ -548,7 +791,7 @@ impl DeviceRepo for RemovesTheDevice {
         id: kemlock_domain::DeviceId,
     ) -> Result<Option<kemlock_domain::Device>, kemlock_app::ports::StoreError> {
         let read = self.0.get(id).await?;
-        if read.is_some() {
+        if read.is_some() && self.1.fetch_add(1, Ordering::SeqCst) == 1 {
             DeviceRepo::remove(&self.0, id).await?;
         }
         Ok(read)
@@ -579,16 +822,13 @@ impl DeviceRepo for RemovesTheDevice {
 #[tokio::test]
 async fn ending_a_session_does_not_bring_back_a_device_removed_meanwhile() {
     let (world, user, first) = signed_in().await;
-    world
-        .refresh()
-        .execute(&first.refresh_token, JKT)
-        .await
-        .expect("the first use works");
+    let second = renew(&world, &first.refresh_token).await;
+    renew(&world, &second.refresh_token).await;
     world.env.clock.advance(REUSE_GRACE);
     let racing = kemlock_app::Refresh {
         users: world.store.clone(),
         sessions: kemlock_app::Sessions {
-            devices: RemovesTheDevice(world.store.clone()),
+            devices: RemovesTheDevice(world.store.clone(), Arc::default()),
             tokens: world.store.clone(),
             signer: world.signer.clone(),
             env: world.env.clone(),
