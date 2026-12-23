@@ -433,6 +433,18 @@ where
             },
             now,
         );
+        // An account erased since the chain listed it stays in the chain until an Admin removes it.
+        // It gets no row back: that would be a confirmed member (perhaps an owner) who doesn't
+        // exist.
+        let mut gone = BTreeSet::new();
+        for row in &changes.members {
+            let known = existing.as_ref().is_some_and(|s| s.member(row.user).is_some());
+            if !known && self.users.by_id(row.user).await?.is_none() {
+                gone.insert(row.user);
+            }
+        }
+        changes.members.retain(|m| !gone.contains(&m.user));
+        changes.key_copies.retain(|c| !gone.contains(&c.user));
         // A `create` or a `policies` record sets the space's policy settings: what the server
         // enforces (Require SSO, two-step login, one space per member, the Send rules) is what the
         // chain says, and nothing else sets it on a chained space (M14).

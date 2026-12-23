@@ -132,6 +132,11 @@ impl FakeStore {
         self.lock().users.get(&id).cloned()
     }
 
+    /// Drops the account, as an erasure does.
+    pub(crate) fn remove_user(&self, id: UserId) {
+        self.lock().users.remove(&id);
+    }
+
     /// Disables or enables the account: `account_disabled` answers for it.
     pub(crate) fn set_account_disabled(&self, id: UserId, disabled: bool) {
         let mut g = self.lock();

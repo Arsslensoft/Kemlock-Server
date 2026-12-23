@@ -548,9 +548,22 @@ async fn blocking<C: sea_orm::ConnectionTrait>(
             .all(db)
             .await
             .store()?;
-        let another_owner = others
+        // An owner counts only while their account exists: a row an erased account left is no
+        // one who can manage the space.
+        let mut another_owner = false;
+        for other in others
             .iter()
-            .any(|o| o.role == "owner" && (o.state == "accepted" || o.state == "confirmed"));
+            .filter(|o| o.role == "owner" && (o.state == "accepted" || o.state == "confirmed"))
+        {
+            let account = users::Entity::find_by_id(other.user_id)
+                .one(db)
+                .await
+                .store()?;
+            if account.is_some() {
+                another_owner = true;
+                break;
+            }
+        }
         if !others.is_empty() && !another_owner {
             out.push(SpaceId(mine.space_id));
         }
