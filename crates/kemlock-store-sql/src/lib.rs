@@ -36,7 +36,8 @@ pub use bind_secrets::BindReport;
 pub use connect::{SqliteSync, StoreOptions};
 pub use fanout::{Dialect, NUDGE_CHANNEL, NudgeListener};
 pub use migrate::{
-    check_database, pending_migrations, pre_migration_path, settings_without_migrating,
+    check_database, pending_migrations, pre_migration_path, put_setting_without_migrating,
+    settings_without_migrating,
 };
 #[doc(hidden)]
 pub use owner_lock::AccountHold;
