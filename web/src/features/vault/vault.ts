@@ -781,6 +781,8 @@ export async function saveItem(
   input: SaveInput,
 ): Promise<VaultItem> {
   const { existing } = input;
+  // A lock or sign-out while this waits empties the store: nothing opened goes back into it.
+  const epoch = store.epoch;
   const id = existing?.id ?? input.id ?? (deps.newId ?? (() => globalThis.crypto.randomUUID()))();
   const revision = existing ? existing.revision + 1 : 1;
   const owner = existing?.owner ?? input.owner;
@@ -821,7 +823,7 @@ export async function saveItem(
     data,
     sizes: { ciphertext: sealed.ciphertext.length, itemKey: sealed.itemKey.length },
   };
-  store.items.set(id, saved);
+  if (store.epoch === epoch) store.items.set(id, saved);
   return saved;
 }
 

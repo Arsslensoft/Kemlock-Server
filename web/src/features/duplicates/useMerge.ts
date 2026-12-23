@@ -13,6 +13,8 @@ import { copyAttachments } from './attachmentCopy';
 import { type MergePlan, applyCopies, mergeWrites, undoWrites } from './merge';
 
 function publish(): void {
+  // As in the vault's hooks: not after a lock or sign-out took the list away.
+  if (vaultStore.items.size === 0 && queryClient.getQueryData(vaultKey) === undefined) return;
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
 }
 

@@ -25,6 +25,8 @@ export async function saveBatch(
   inputs: SaveInput[],
   removed: VaultItem[] = [],
 ): Promise<VaultItem[]> {
+  // As `saveItem`: nothing goes back into a store that was emptied meanwhile.
+  const epoch = store.epoch;
   const now = deps.now?.() ?? new Date();
   const newId = deps.newId ?? (() => globalThis.crypto.randomUUID());
   const saved: VaultItem[] = [];
@@ -75,7 +77,9 @@ export async function saveBatch(
   for (let i = 0; i < writes.length; i += 500) {
     await deps.api.putBatch({ writes: writes.slice(i, i + 500) });
   }
-  for (const item of saved) store.items.set(item.id, item);
-  for (const item of removed) store.items.delete(item.id);
+  if (store.epoch === epoch) {
+    for (const item of saved) store.items.set(item.id, item);
+    for (const item of removed) store.items.delete(item.id);
+  }
   return saved;
 }

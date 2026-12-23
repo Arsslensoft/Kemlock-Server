@@ -117,6 +117,8 @@ export function useAdminFields(): AdminFieldDef[] {
 export const vaultKey = ['vault'] as const;
 
 function publish(): void {
+  // A write that ends after a lock or sign-out must not bring back the list those removed.
+  if (vaultStore.items.size === 0 && queryClient.getQueryData(vaultKey) === undefined) return;
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
 }
 

@@ -220,6 +220,21 @@ describe('sync', () => {
   });
 });
 
+describe('a lock while a save is on its way', () => {
+  it('leaves the emptied store empty', async () => {
+    const { server, store, deps } = setup();
+    const api: VaultDeps['api'] = {
+      ...server.api,
+      async putItem(dto, precondition) {
+        store.reset();
+        return server.api.putItem(dto, precondition);
+      },
+    };
+    await saveItem({ ...deps, api }, store, { kind: 'login', owner: OWNER, fields: { name: 'Mail' } });
+    expect(store.items.size).toBe(0);
+  });
+});
+
 describe('the Trash', () => {
   it('moves an item to the Trash and back', async () => {
     const { store, deps } = setup();
