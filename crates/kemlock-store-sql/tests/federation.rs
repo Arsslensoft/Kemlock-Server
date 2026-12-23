@@ -996,3 +996,29 @@ async fn the_promotions_before_the_current_one_are_kept_in_order() {
         vec![vec![1; 3], vec![2; 3]]
     );
 }
+
+#[tokio::test]
+async fn an_export_stops_at_its_byte_limit_and_goes_on_from_there() {
+    let store = memory().await;
+    let owner = user_owner();
+    for _ in 0..70 {
+        put(&store, draft(ItemId::random(), owner, None, 1)).await;
+    }
+    // Lineage is fixed by the first export; the second reads it.
+    for _ in 0..2 {
+        let mut since = VersionVector::new();
+        let mut seen = 0;
+        loop {
+            let page = ReplicaStore::export_since_within(&store, owner, &since, 500, 1)
+                .await
+                .expect("a page");
+            assert!(page.entries.len() <= 32, "{}", page.entries.len());
+            seen += page.entries.len();
+            since = page.next;
+            if !page.more {
+                break;
+            }
+        }
+        assert_eq!(seen, 70);
+    }
+}

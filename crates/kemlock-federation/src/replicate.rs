@@ -218,6 +218,14 @@ fn error_response(e: &FedError) -> Response {
     }
 }
 
+/// What reading these versions cost.
+fn ciphertext_bytes(entries: &[Exported]) -> u64 {
+    entries
+        .iter()
+        .map(|e| e.item.ciphertext.as_ref().map_or(0, |c| c.len() as u64))
+        .sum()
+}
+
 fn expect_changes(response: Response, vault: Owner) -> Result<(Vec<Vec<u8>>, VersionVector, bool)> {
     match response {
         Response::Changes {
@@ -420,6 +428,17 @@ impl<S: FedStore> Replica<S> {
 
     // ---- serving ----
 
+    /// Counts what `peer` made this server read, and refuses it once it has had its share.
+    fn meter_export(&self, peer: ServerId, bytes: u64, now: u64) -> Result<()> {
+        if self.work.allow_export(&self.work_limits, peer, bytes, now) {
+            Ok(())
+        } else {
+            Err(FedError::Refused(
+                "too much was read for this server: try again later",
+            ))
+        }
+    }
+
     /// Answers one request from `peer`.
     pub async fn serve(&self, peer: ServerId, request: &Request, now: u64) -> Served {
         match self.serve_inner(peer, request, now).await {
@@ -443,10 +462,12 @@ impl<S: FedStore> Replica<S> {
                 limit,
             } => {
                 self.authorize(peer, *vault).await?;
+                self.meter_export(peer, 0, now)?;
                 let page = self
                     .store
-                    .export_since(*vault, since, (*limit).min(MAX_PAGE))
+                    .export_since_within(*vault, since, (*limit).min(MAX_PAGE), PAGE_BYTES)
                     .await?;
+                self.meter_export(peer, ciphertext_bytes(&page.entries), now)?;
                 let mut next = since.clone();
                 let mut records = Vec::new();
                 let mut bytes = 0usize;
@@ -518,9 +539,14 @@ impl<S: FedStore> Replica<S> {
                 self.authorize(peer, *vault).await?;
                 let mut records = Vec::new();
                 let mut bytes = 0usize;
-                let mut cut = false;
+                self.meter_export(peer, 0, now)?;
                 let withheld = self.store.withheld(peer, *vault).await?;
-                for entry in self.store.export_items(*vault, items).await? {
+                let (entries, mut cut) = self
+                    .store
+                    .export_items_within(*vault, items, PAGE_BYTES)
+                    .await?;
+                self.meter_export(peer, ciphertext_bytes(&entries), now)?;
+                for entry in entries {
                     if withheld
                         .as_ref()
                         .is_some_and(|w| w.covers(&entry.item.change))

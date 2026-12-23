@@ -644,6 +644,7 @@ mod tests {
                 // Room for the chunks at offsets 0 and 2 MiB (they cost 2 MiB and 4 MiB) and no more.
                 blob_bytes_per_window: 6 * 1024 * 1024,
                 scans_per_window: 30,
+                ..WorkLimits::default()
             });
         me.pin_peer(&ia.descriptor, NOW).await.expect("pin");
         let vault = Owner::User(UserId::random());

@@ -287,6 +287,28 @@ pub trait ReplicaStore: Send + Sync {
         limit: u32,
     ) -> impl Future<Output = std::result::Result<ExportPage, StoreError>> + Send;
 
+    /// [`export_since`](Self::export_since), stopping once the ciphertext read passes
+    /// `max_bytes`, so a page of large items isn't loaded whole to send a part of it.
+    fn export_since_within(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+        _max_bytes: usize,
+    ) -> impl Future<Output = std::result::Result<ExportPage, StoreError>> + Send {
+        self.export_since(owner, since, limit)
+    }
+
+    /// [`export_items`](Self::export_items) with the same stop. True when items were left out.
+    fn export_items_within(
+        &self,
+        owner: Owner,
+        items: &[ItemId],
+        _max_bytes: usize,
+    ) -> impl Future<Output = std::result::Result<(Vec<Exported>, bool), StoreError>> + Send {
+        async move { Ok((self.export_items(owner, items).await?, false)) }
+    }
+
     /// Every version held of these items of `owner`.
     fn export_items(
         &self,

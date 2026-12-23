@@ -1184,6 +1184,9 @@ A paired peer can ask for things that cost this server much more than they cost 
   one vault, in an hour (the hourly comparison needs two).
 - **Fetches.** An answer to `Fetch` stops at about 1.5 MB, like a pull page, and says `more`; the
   requester then compares again soon.
+- **Item reads.** `Pull` and `Fetch` read from a snapshot, without the write lock (it is taken only
+  to fix the lineage of a change at its first export), stop reading once a page is full, and count
+  what they read: 16 GiB of ciphertext an hour for one peer.
 - **Hash-tree diff.** The two lists of leaves are compared by item id, in time linear in their size.
 - **CBOR.** A message decodes to at most 131,072 values (the existing limits on depth and on a count
   being no larger than the bytes left stay), so a few MiB of one-byte integers can't take hundreds of

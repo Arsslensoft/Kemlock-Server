@@ -43,8 +43,9 @@ use kemlock_federation::wire::{ChangeKey, pack_keys, unpack_keys};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, TransactionTrait,
+    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
+    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -61,6 +62,23 @@ fn key_of(origin: Uuid, seq: i64) -> Result<ChangeKey, StoreError> {
 }
 
 /// Commits when the work succeeded and rolls back when it didn't.
+/// How many versions (or items) are read at once while an export is held to its bytes.
+const EXPORT_STEP: u32 = 32;
+
+fn size_of_entries(entries: &[Exported]) -> usize {
+    entries
+        .iter()
+        .map(|e| e.item.ciphertext.as_ref().map_or(0, Vec::len))
+        .sum()
+}
+
+/// Ends a transaction that only read: rolling back is the same as committing.
+async fn end(txn: DatabaseTransaction) {
+    if let Err(rollback) = txn.rollback().await {
+        tracing::warn!(%rollback, "closing a federation read failed");
+    }
+}
+
 async fn finish<T>(
     txn: DatabaseTransaction,
     result: Result<T, StoreError>,
@@ -137,6 +155,23 @@ pub(super) async fn replace_peer_in(
 }
 
 /// Takes the `server_meta` row's lock by rewriting a column with its own value, as item writes do.
+impl SqlStore {
+    /// A transaction that reads one state of the database and takes no write lock.
+    async fn snapshot(&self) -> Result<DatabaseTransaction, StoreError> {
+        let db = self.reader();
+        // SQLite has no isolation levels to set: a read transaction in WAL mode is one snapshot.
+        let (isolation, access) = if db.get_database_backend() == DbBackend::Sqlite {
+            (None, None)
+        } else {
+            (
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+        };
+        db.begin_with_config(isolation, access).await.store()
+    }
+}
+
 pub(super) async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
     server_meta::Entity::update_many()
         .col_expr(
@@ -352,6 +387,23 @@ async fn ensure_meta(
     Ok((lineage, None))
 }
 
+/// [`ensure_meta`], writing only when `write`: `None` when the lineage still has to be fixed.
+async fn export_meta(
+    txn: &DatabaseTransaction,
+    server: ServerId,
+    item: &Item,
+    siblings: &HashSet<ChangeKey>,
+    write: bool,
+) -> Result<Option<(Vec<ChangeKey>, Option<Vec<u8>>)>, StoreError> {
+    if write {
+        return ensure_meta(txn, server, item, siblings).await.map(Some);
+    }
+    if let Some(meta) = meta_of(txn, ChangeKey::of(&item.change)).await? {
+        return Ok(Some(meta));
+    }
+    Ok((item.change.origin != server).then(|| (Vec::new(), None)))
+}
+
 /// The collection each item of a space is in, for the versions about to be exported.
 async fn collections_of(
     txn: &DatabaseTransaction,
@@ -381,8 +433,11 @@ async fn export_in(
     owner: Owner,
     since: &VersionVector,
     limit: u32,
-) -> Result<ExportPage, StoreError> {
-    lock_meta(txn).await?;
+    write: bool,
+) -> Result<Option<ExportPage>, StoreError> {
+    if write {
+        lock_meta(txn).await?;
+    }
     let limit = limit.max(1);
     let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
 
@@ -434,7 +489,11 @@ async fn export_in(
     for item in versions {
         next.observe(&item.change);
         let (_, siblings) = held_versions(txn, item.id).await?;
-        let (lineage, signature) = ensure_meta(txn, server, &item, &keys_of(&siblings)).await?;
+        let Some((lineage, signature)) =
+            export_meta(txn, server, &item, &keys_of(&siblings), write).await?
+        else {
+            return Ok(None);
+        };
         entries.push(Exported {
             collection: collections.get(&item.id.0).copied(),
             item,
@@ -442,11 +501,11 @@ async fn export_in(
             signature,
         });
     }
-    Ok(ExportPage {
+    Ok(Some(ExportPage {
         entries,
         next,
         more,
-    })
+    }))
 }
 
 async fn export_items_in(
@@ -454,8 +513,11 @@ async fn export_items_in(
     server: ServerId,
     owner: Owner,
     ids: &[ItemId],
-) -> Result<Vec<Exported>, StoreError> {
-    lock_meta(txn).await?;
+    write: bool,
+) -> Result<Option<Vec<Exported>>, StoreError> {
+    if write {
+        lock_meta(txn).await?;
+    }
     let collections = if matches!(owner, Owner::Space(_)) {
         collections_of(txn, ids).await?
     } else {
@@ -469,7 +531,11 @@ async fn export_items_in(
             if item.owner != owner {
                 continue;
             }
-            let (lineage, signature) = ensure_meta(txn, server, &item, &sibling_keys).await?;
+            let Some((lineage, signature)) =
+                export_meta(txn, server, &item, &sibling_keys, write).await?
+            else {
+                return Ok(None);
+            };
             out.push(Exported {
                 collection: collections.get(&item.id.0).copied(),
                 item,
@@ -478,7 +544,7 @@ async fn export_items_in(
             });
         }
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 async fn store_signature_in(
@@ -734,9 +800,50 @@ impl ReplicaStore for SqlStore {
         since: &VersionVector,
         limit: u32,
     ) -> Result<ExportPage, StoreError> {
+        // Read from a snapshot, so a pull holds no writer up.
+        let snapshot = self.snapshot().await?;
+        let read = export_in(&snapshot, self.origin(), owner, since, limit, false).await;
+        end(snapshot).await;
+        if let Some(page) = read? {
+            return Ok(page);
+        }
+        // The lineage of a change accepted here is fixed at its first export: under the lock.
         let txn = self.writer().begin().await.store()?;
-        let result = export_in(&txn, self.origin(), owner, since, limit).await;
-        finish(txn, result).await
+        let result = export_in(&txn, self.origin(), owner, since, limit, true).await;
+        finish(txn, result)
+            .await?
+            .ok_or_else(|| corrupt("an export without lineage"))
+    }
+
+    async fn export_since_within(
+        &self,
+        owner: Owner,
+        since: &VersionVector,
+        limit: u32,
+        max_bytes: usize,
+    ) -> Result<ExportPage, StoreError> {
+        let mut page = ExportPage {
+            entries: Vec::new(),
+            next: since.clone(),
+            more: true,
+        };
+        let mut bytes = 0;
+        let mut left = limit.max(1);
+        while page.more && left > 0 && bytes <= max_bytes {
+            let step = self
+                .export_since(owner, &page.next, left.min(EXPORT_STEP))
+                .await?;
+            if step.entries.is_empty() {
+                page.more = step.more;
+                break;
+            }
+            left = left.saturating_sub(u32::try_from(step.entries.len()).unwrap_or(u32::MAX));
+            bytes += size_of_entries(&step.entries);
+            page.next = step.next;
+            page.more = step.more;
+            page.entries.extend(step.entries);
+        }
+        Ok(page)
     }
 
     async fn export_items(
@@ -744,9 +851,36 @@ impl ReplicaStore for SqlStore {
         owner: Owner,
         items: &[ItemId],
     ) -> Result<Vec<Exported>, StoreError> {
+        let snapshot = self.snapshot().await?;
+        let read = export_items_in(&snapshot, self.origin(), owner, items, false).await;
+        end(snapshot).await;
+        if let Some(entries) = read? {
+            return Ok(entries);
+        }
         let txn = self.writer().begin().await.store()?;
-        let result = export_items_in(&txn, self.origin(), owner, items).await;
-        finish(txn, result).await
+        let result = export_items_in(&txn, self.origin(), owner, items, true).await;
+        finish(txn, result)
+            .await?
+            .ok_or_else(|| corrupt("an export without lineage"))
+    }
+
+    async fn export_items_within(
+        &self,
+        owner: Owner,
+        items: &[ItemId],
+        max_bytes: usize,
+    ) -> Result<(Vec<Exported>, bool), StoreError> {
+        let mut out = Vec::new();
+        let mut bytes = 0;
+        for (step, ids) in items.chunks(EXPORT_STEP as usize).enumerate() {
+            if bytes > max_bytes {
+                return Ok((out, step * (EXPORT_STEP as usize) < items.len()));
+            }
+            let entries = self.export_items(owner, ids).await?;
+            bytes += size_of_entries(&entries);
+            out.extend(entries);
+        }
+        Ok((out, false))
     }
 
     async fn store_signature(

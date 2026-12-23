@@ -125,15 +125,20 @@ pub struct WorkLimits {
     pub blob_bytes_per_window: u64,
     /// Scans of one vault (a summary or a list of leaves) one peer may ask for in a window.
     pub scans_per_window: u32,
+    /// Bytes of item ciphertext one peer may make this server read for pulls and fetches in a
+    /// window.
+    pub export_bytes_per_window: u64,
 }
 
 impl Default for WorkLimits {
     /// Room for the honest hourly comparison and a few large files, and not for a loop: 128 GiB of
-    /// reads (a 512 MiB file fetched whole costs about 64 GiB) and 30 scans of one vault.
+    /// reads (a 512 MiB file fetched whole costs about 64 GiB), 30 scans of one vault and 16 GiB
+    /// of items sent.
     fn default() -> WorkLimits {
         WorkLimits {
             blob_bytes_per_window: 128 << 30,
             scans_per_window: 30,
+            export_bytes_per_window: 16 << 30,
         }
     }
 }
@@ -143,12 +148,14 @@ struct Work {
     start: u64,
     blob_bytes: u64,
     scans: u32,
+    export_bytes: u64,
 }
 
 /// The work each peer asked for, by peer and (for scans) vault.
 #[derive(Debug, Default)]
 pub struct WorkMeter {
     blobs: Mutex<HashMap<ServerId, Work>>,
+    exports: Mutex<HashMap<ServerId, Work>>,
     scans: Mutex<HashMap<(ServerId, kemlock_domain::Owner), Work>>,
 }
 
@@ -158,6 +165,7 @@ impl WorkMeter {
             start,
             blob_bytes: 0,
             scans: 0,
+            export_bytes: 0,
         }
     }
 
@@ -181,6 +189,30 @@ impl WorkMeter {
             return false;
         }
         work.blob_bytes += bytes;
+        true
+    }
+
+    /// Counts `bytes` of items read for the peer; false when it had already used its window. Asked
+    /// with nothing before the read, and told what it read after.
+    pub fn allow_export(
+        &self,
+        limits: &WorkLimits,
+        peer: ServerId,
+        bytes: u64,
+        now: u64,
+    ) -> bool {
+        let mut exports = self.exports.lock().unwrap_or_else(PoisonError::into_inner);
+        if exports.len() >= MAX_ORIGINS && !exports.contains_key(&peer) {
+            exports.retain(|_, w| now < w.start.saturating_add(WINDOW_SECS));
+        }
+        let work = exports.entry(peer).or_insert_with(|| WorkMeter::fresh(now));
+        if now >= work.start.saturating_add(WINDOW_SECS) {
+            *work = WorkMeter::fresh(now);
+        }
+        if work.export_bytes >= limits.export_bytes_per_window {
+            return false;
+        }
+        work.export_bytes = work.export_bytes.saturating_add(bytes);
         true
     }
 
