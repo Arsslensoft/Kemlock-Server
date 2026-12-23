@@ -6,6 +6,7 @@ import { keepRootSealed, restoreSession } from '@/app/persistence';
 import { createAppRouter } from '@/app/router';
 import { forgetEndedSession, lockVault, signOut } from '@/app/actions';
 import { startAutoLock } from '@/app/autoLock';
+import { startSessionCheck } from '@/app/sessionCheck';
 import { startOtherSessionsCleanup } from '@/app/otherSessionsCleanup';
 import { createDevicesApi } from '@/api/devices';
 import { hasDeviceId } from '@/lib/device';
@@ -96,6 +97,9 @@ void restored.then(() =>
     if (target) void router.navigate({ ...target, replace: true });
   }),
 );
+
+// A session ended from elsewhere takes what is on screen with it, in every tab.
+startSessionCheck({ open: () => session.getState().status === 'unlocked', ping: () => api.accountKeys() });
 
 createRoot(root).render(
   <StrictMode>

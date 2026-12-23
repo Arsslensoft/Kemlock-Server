@@ -273,11 +273,12 @@ export function createApi(deps: ApiDeps) {
       }
       // Renew only when the server refuses the access token via
       // WWW-Authenticate: DPoP error="invalid_token", and replay the call unless its body
-      // carries a one-shot proof or challenge (loginState, proof, code, credential).
+      // carries a one-shot proof or challenge (loginState, proof, code, credential). A device
+      // signed out from elsewhere is told `session-ended`: the refresh, refused too, ends it here.
       if (
         call.mode === 'auth' &&
         error.status === 401 &&
-        error.slug === 'unauthorized' &&
+        (error.slug === 'unauthorized' || error.slug === 'session-ended') &&
         isInvalidTokenResponse(res) &&
         !refreshed &&
         deps.tokens.get()

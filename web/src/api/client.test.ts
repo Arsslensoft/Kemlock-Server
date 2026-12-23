@@ -315,6 +315,13 @@ describe('tokens', () => {
     expect(t.tokens()).toBeUndefined();
   });
 
+  it('ends the session of a device signed out from elsewhere', async () => {
+    const t = setup([problem(401, 'session-ended', {}, invalidToken), problem(401, 'session-ended')], fresh);
+    await expect(t.api.sync()).rejects.toBeInstanceOf(ApiError);
+    expect(t.onSessionEnded).toHaveBeenCalledOnce();
+    expect(t.tokens()).toBeUndefined();
+  });
+
   it('refuses an authenticated call with no tokens', async () => {
     const t = setup([]);
     await expect(t.api.sync()).rejects.toMatchObject({ status: 401 });
