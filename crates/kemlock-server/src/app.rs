@@ -237,6 +237,19 @@ where
     let store = SqlStore::connect(&config.database_url)
         .await
         .map_err(|e| RunError::Store(e.to_string()))?;
+    // A server with a data folder of its own has no note of a restore that did not finish: the
+    // database says so too.
+    if store
+        .restore_unfinished()
+        .await
+        .map_err(|e| RunError::Store(e.to_string()))?
+    {
+        return Err(RunError::Config(
+            "a restore into this database did not finish: run the same `kemlock-cli restore` again \
+             before starting the server"
+                .to_owned(),
+        ));
+    }
     // Each key file has a copy in the database, which every replica takes (see `shared_keys`).
     let folder = &config.data_folder;
     let opaque = shared_keys::shared(&store, folder, keys::OPAQUE_SETUP_FILE, || {

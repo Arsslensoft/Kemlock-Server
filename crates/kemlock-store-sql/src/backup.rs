@@ -72,15 +72,14 @@ use uuid::Uuid;
 /// Tables that are no part of a snapshot: the lease table is this process's, the migration table is
 /// the migrator's, and `live_nudges` is a one-minute buffer of wake-ups for replicas. Its rows are
 /// worthless after a restore, and putting back ids a sequence handed out would leave a PostgreSQL
-/// sequence behind them. `learned_keys` holds what peers vouched for, which a visit learns again,
-/// and a snapshot made before the table named a vault carries rows this schema can't take, so a
-/// restore passes over its file.
-const EXCLUDED: [&str; 4] = [
-    "job_leases",
-    "seaql_migrations",
-    "live_nudges",
-    "learned_keys",
-];
+/// sequence behind them.
+const EXCLUDED: [&str; 3] = ["job_leases", "seaql_migrations", "live_nudges"];
+
+/// Whether a snapshot's table has a shape this schema can't take: `learned_keys` from before it
+/// named a vault. A restore passes over such rows: a visit to each peer learns them again.
+fn of_old_shape(table: &SnapshotTable) -> bool {
+    table.name == "learned_keys" && !table.columns.iter().any(|c| c == "owner_type")
+}
 
 /// Rows read or inserted at a time.
 const BATCH: u64 = 100;
@@ -254,6 +253,7 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         federation_wiring::peer_blob_cursors::Entity,
         federation_logs::peer_events::Entity,
         federation_keys::key_records::Entity,
+        federation_keys::learned_keys::Entity,
         federation_keys::peer_key_history::Entity,
         federation_keys::peer_pending_addresses::Entity,
         federation_keys::peer_held_rotations::Entity,
@@ -383,6 +383,11 @@ async fn plan<C: ConnectionTrait>(db: &C) -> Result<Vec<(TableSpec, Vec<ColumnSp
             continue;
         }
         let have = live_columns(db, table.name).await?;
+        // A table of an older schema without its key (`learned_keys` before it named a vault),
+        // met by the backup before a migration: its rows fit no restore.
+        if table.key.iter().any(|key| !have.contains(*key)) {
+            continue;
+        }
         let extra: Vec<&String> = have
             .iter()
             .filter(|c| !table.columns.iter().any(|spec| spec.name == c.as_str()))
@@ -696,7 +701,8 @@ impl SqlStore {
 
     /// [`restore_from`](Self::restore_from) for the database a server goes on with: the restore
     /// mark (see [`mark_restored`](Self::mark_restored)) goes in with the rows, so there is never
-    /// one without the other.
+    /// one without the other, and so does the note that the restore's files are still to come
+    /// ([`restore_unfinished`](Self::restore_unfinished)).
     pub async fn restore_and_mark(
         &self,
         dir: &Path,
@@ -732,6 +738,9 @@ impl SqlStore {
         }
         if done.is_ok() && mark {
             done = crate::restore_mark::mark_in(&txn).await;
+        }
+        if done.is_ok() && mark {
+            done = crate::restore_mark::unfinished_in(&txn).await;
         }
         match done {
             // What came back may hold secrets sealed the old way: the server is stopped for a
@@ -786,7 +795,7 @@ async fn check_counts(
     tables: &[SnapshotTable],
 ) -> Result<(), StoreError> {
     for table in tables {
-        if EXCLUDED.contains(&table.name.as_str()) {
+        if EXCLUDED.contains(&table.name.as_str()) || of_old_shape(table) {
             continue;
         }
         let found = count_rows(txn, &table.name).await?;
@@ -816,7 +825,10 @@ async fn restore_in(
 
     // Put the snapshot back, parents before children.
     for spec in registry {
-        let Some(table) = tables.iter().find(|t| t.name == spec.name) else {
+        let Some(table) = tables
+            .iter()
+            .find(|t| t.name == spec.name && !of_old_shape(t))
+        else {
             continue;
         };
         if !live.contains(spec.name) {
@@ -959,6 +971,33 @@ mod tests {
         assert!(at("users") < at("emergency_access"));
         assert!(at("users") < at("sso_identities"));
         assert!(at("users") < at("sso_sessions"));
+    }
+
+    /// PostgreSQL and MySQL get an archive of the old schema before a migration changes it.
+    #[tokio::test]
+    async fn a_schema_from_before_learned_keys_named_a_vault_is_still_backed_up() {
+        let mut options = sea_orm::ConnectOptions::new("sqlite::memory:".to_owned());
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let db = sea_orm::Database::connect(options)
+            .await
+            .expect("an in-memory database");
+        loop {
+            let pending = Migrator::get_pending_migrations(&db)
+                .await
+                .expect("the pending migrations");
+            let next = pending.first().expect("the migration is pending");
+            if next.name() == "m20261219_010001_learned_keys_per_vault" {
+                break;
+            }
+            Migrator::up(&db, Some(1)).await.expect("a migration");
+        }
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let snapshot = snapshot_db(&db, dir.path()).await.expect("the snapshot");
+        assert!(snapshot.tables.iter().any(|t| t.name == "users"));
+        assert!(snapshot.tables.iter().all(|t| t.name != "learned_keys"));
     }
 
     /// Applies the migrations one at a time to an empty SQLite database and holds the registry to

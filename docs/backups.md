@@ -95,7 +95,9 @@ archives carried a code; check it with the drill first).
 
 If a restore is cut off (a power cut, a stopped container) or can't put a file in its place, it
 leaves `restore.unfinished` in the data folder and the server doesn't start: the rows and the key
-files may not belong together. Run the same restore again.
+files may not belong together. Once the rows are back the database says so too, so another server
+on it with a data folder of its own doesn't start either. Run the same restore again; `restore
+--pre-migration` does not stand in for a restore of an archive.
 
 Every device reads everything again after a restore, because it may have seen changes the archive
 doesn't have. A device that holds newer signed records than the restored server asks its owner
