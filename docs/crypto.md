@@ -2470,7 +2470,10 @@ made as a chain wherever the client can build one.
   Refused revisions are held and shown, as unlisted items are. The member who replaces `c`'s key
   writes again only the items it accepted and the latest manifest lists, under the new version, and
   names every other live item as held ("What the server checks", I3). So a removed member's write
-  under a key they kept is never re-wrapped into the new key.
+  under a key they kept is never re-wrapped into the new key. An item that member would write again
+  and can't open stops the replacement; it is named held instead only when the person, told which
+  items and that they can then only be deleted, says so, and never an item the client can open.
+  Without that, one item nobody can open would keep a marked key in use for good.
 - **Manifest.** The space manifest at `/kem/v1/manifests/space:<id>` is accepted only from a signer the
   verified chain shows as `confirmed` with `edit` on at least one collection, and its `"manifest"`
   signature is checked with that signer's chain-recorded bundle.
