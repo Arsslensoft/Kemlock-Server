@@ -73,11 +73,11 @@ manifestHooks.published = async () => {
   await manifestKeeper.settled();
   return manifestKeeper.flush();
 };
-manifestHooks.writeVerdicts = async (items) => {
+manifestHooks.writeVerdicts = async (items, from) => {
   // Looked up afresh: a member taken out a moment ago must not pass on an answer from before.
   writeChecker.beginSync();
   const verdicts: Array<WriteVerdict | undefined> = [];
-  for (const item of items) verdicts.push(await writeChecker.verdict(item));
+  for (const [i, item] of items.entries()) verdicts.push(await writeChecker.verdict(item, from?.[i]));
   return verdicts;
 };
 // A key box its sealer signed under a key version they have since replaced is checked against that

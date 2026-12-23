@@ -440,6 +440,16 @@ async function dtoHash(dto: ItemDto): Promise<string | undefined> {
   }
 }
 
+/** What the floor keeps of a revision taken as signed: a space item's collection with it. */
+function floorEntry(dto: ItemDto, hash: string | undefined): FloorEntry {
+  return {
+    revision: dto.revision,
+    ...(hash !== undefined ? { hash } : {}),
+    deleted: dto.deleted,
+    ...(spaceOf(dto.owner) !== null && dto.collectionId ? { collection: dto.collectionId } : {}),
+  };
+}
+
 /**
  * Whether this is the very copy this browser accepted before: the signed floor's revision,
  * ciphertext hash and deleted state, or the accepted manifest's entry, which may list a sibling of
@@ -462,7 +472,7 @@ async function acceptedBefore(
       const hash = await dtoHash(dto);
       if (floored.hash === undefined) {
         if (hash !== undefined && store.epoch === epoch) {
-          floor.set(dto.id, { revision: floored.revision, hash, deleted: dto.deleted });
+          floor.set(dto.id, floorEntry(dto, hash));
           store.dirtyFloors.add(dto.owner);
         }
         return true;
@@ -534,14 +544,15 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   // What is served now stands in for an earlier revision kept aside.
   const aside = store.held.get(dto.id);
   if (aside && aside.dto.revision <= dto.revision) store.held.delete(dto.id);
-  let verdict = await deps.writes?.verdict(dto);
-  if (stale()) return;
   const floor = await floorOf(deps, store, dto.owner);
   if (stale()) return;
   if (store.restoring.has(dto.owner) && (floor.get(dto.id)?.revision ?? 0) > dto.revision) {
     floor.delete(dto.id);
     store.dirtyFloors.add(dto.owner);
   }
+  // Where the copy accepted before sits: the writer of this one must have edit there as well.
+  let verdict = await deps.writes?.verdict(dto, current?.collectionId ?? floor.get(dto.id)?.collection);
+  if (stale()) return;
   const before = floor.get(dto.id);
   // A write signed by a member taken out of the space counts only as the copy accepted before:
   // anything else may have been made after, by whoever holds their key.
@@ -566,13 +577,10 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
       // still be taken in once its writer has left the space.
       if (
         known?.revision !== dto.revision ||
-        (hash !== undefined && (known.hash !== hash || Boolean(known.deleted) !== dto.deleted))
+        (hash !== undefined && (known.hash !== hash || Boolean(known.deleted) !== dto.deleted)) ||
+        known.collection !== floorEntry(dto, hash).collection
       ) {
-        floor.set(dto.id, {
-          revision: dto.revision,
-          ...(hash !== undefined ? { hash } : {}),
-          deleted: dto.deleted,
-        });
+        floor.set(dto.id, floorEntry(dto, hash));
         store.dirtyFloors.add(dto.owner);
       }
     }
@@ -607,7 +615,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     }
     const hash = await dtoHash(dto);
     if (stale()) return;
-    floor.set(dto.id, { revision: dto.revision, ...(hash !== undefined ? { hash } : {}), deleted: dto.deleted });
+    floor.set(dto.id, floorEntry(dto, hash));
     store.dirtyFloors.add(dto.owner);
   }
   // A signature that fails is never taken in.

@@ -147,7 +147,9 @@ describe('the signed floors this browser keeps', () => {
       a: { revision: 2, hash: h, deleted: false },
       b: { revision: 3, deleted: true },
     });
+    expect(parseFloor('{"a":{"revision":2,"collection":"c"}}')).toEqual({ a: { revision: 2, collection: 'c' } });
     for (const bad of [
+      '{"a":{"revision":1,"collection":""}}',
       '',
       'null',
       '[]',

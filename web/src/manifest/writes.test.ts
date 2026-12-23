@@ -109,6 +109,25 @@ describe('the verdict on a write signature', () => {
     );
   });
 
+  it('is former for a write that takes an item out of a collection its writer only views', async () => {
+    resetFakeCrypto();
+    await crypto.unlock(MEMBER, utf8(`wrapped:${MEMBER}`), new Uint8Array(), new Uint8Array());
+    const signed = await signedItem(crypto, item(SPACE));
+    resetFakeCrypto();
+    await crypto.unlock(ACCOUNT, utf8(`wrapped:${ACCOUNT}`), new Uint8Array(), new Uint8Array());
+    const theirs = 'their own collection';
+    const viewed = 'a collection they view';
+    const signer = Object.assign(
+      vi.fn(async (_space: string, who: string) => (who === MEMBER ? fakeBundleOf(MEMBER, 1) : null)),
+      { standing: (_space: string, _who: string, collection?: string) => (collection === viewed ? 'removed' : 'member') as const },
+    );
+    const from = createWriteChecker({ crypto, accountId: () => ACCOUNT, spaceSigner: signer });
+    expect(await from.verdict(signed)).toBe('signed');
+    expect(await from.verdict(signed, theirs)).toBe('signed');
+    expect(await from.verdict(signed, viewed)).toBe('former');
+    expect(signer).toHaveBeenCalledWith(SPACE_ID, MEMBER, { former: true, collection: viewed });
+  });
+
   it('is unknown for a space writer the space does not vouch for', async () => {
     const signed = await signedItem(crypto, item(SPACE));
     expect(signed.writer).toBe(ACCOUNT);

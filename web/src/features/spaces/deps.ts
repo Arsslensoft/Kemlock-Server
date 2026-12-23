@@ -28,7 +28,7 @@ export const manifestHooks: {
   wrote?: (items: ItemDto[]) => Promise<void>;
   list?: (spaceId: string) => Promise<AcceptedList>;
   published?: () => Promise<boolean>;
-  writeVerdicts?: (items: ItemDto[]) => Promise<Array<WriteVerdict | undefined>>;
+  writeVerdicts?: (items: ItemDto[], from?: Array<string | undefined>) => Promise<Array<WriteVerdict | undefined>>;
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
 } = {};
 
@@ -77,7 +77,8 @@ export const spaceDeps: SpaceDeps = {
   },
   pastBundle: (account, version) => manifestHooks.pastBundle?.(account, version) ?? Promise.resolve(null),
   published: () => manifestHooks.published?.() ?? Promise.resolve(true),
-  writeVerdicts: (items) => manifestHooks.writeVerdicts?.(items) ?? Promise.resolve(items.map(() => undefined)),
+  writeVerdicts: (items, from) =>
+    manifestHooks.writeVerdicts?.(items, from) ?? Promise.resolve(items.map(() => undefined)),
 };
 
 export { spacesKey } from './refresh';

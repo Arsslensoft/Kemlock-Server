@@ -1454,6 +1454,9 @@ signature covers those).
   member list stands now. A write signed by a member since taken out of the space, or since left
   without edit on that collection, is still theirs, but it may have been made after: the client takes
   it in only as the copy it accepted before, its floor or what the verified manifest lists.
+- **A move.** A write that names another collection than the copy the client accepted before takes
+  edit on both, or a member could take over an item of a collection they can only view by writing it
+  into one of their own. Short of that it counts as a write of a writer who may write no more.
 
 ### Where it travels
 
@@ -1506,7 +1509,8 @@ owner is `422` `signature-required`. Nothing is stored.
 **A client, on sync**, for each `kem1` revision it is served, tombstones included. It checks the
 signature under the writer's bundle, taken as follows: the account's own `sig1` key for its own
 vault, never a bundle the server served; for a space, the bundle of a writer the space vouches for
-("Using the state"), who must be allowed to write the item's collection. The verdict is one of:
+("Using the state"), who must be allowed to write the item's collection and, when the client has
+accepted a copy of the item in another collection, that one too. The verdict is one of:
 
 - `signed`: the signature verifies and the writer is allowed.
 - `unsigned`: none came.

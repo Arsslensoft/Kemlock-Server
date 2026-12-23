@@ -632,6 +632,53 @@ describe('a revision signed by a member the space has taken out', () => {
   });
 });
 
+describe('a space item moved between collections', () => {
+  const SPACE_OWNER = 'space:33333333-3333-4333-8333-333333333333';
+  const OLD = '44444444-4444-4444-8444-444444444444';
+  const NEW = '55555555-5555-4555-8555-555555555555';
+
+  const inCollection = async (collectionId: string, revision: number): Promise<ItemDto> => ({
+    ...(await sealed(A, revision)),
+    owner: SPACE_OWNER,
+    collectionId,
+  });
+
+  it('is judged with the collection of the copy accepted before, after a reload too', async () => {
+    const floors = memoryFloorStore();
+    const verdict = vi.fn(async (_dto: ItemDto, _from?: string) => 'signed' as const);
+    const run = () => {
+      const pages: ItemDto[][] = [];
+      const store = new VaultStore();
+      const deps: VaultDeps = {
+        api: {
+          putItem: vi.fn(),
+          putBatch: vi.fn(),
+          async sync(): Promise<SyncResult> {
+            return { notModified: false, page: { items: pages.shift() ?? [], cursor: 'c', more: false } };
+          },
+        },
+        crypto,
+        writes: { beginSync: () => undefined, verdict },
+        floors: {
+          load: (owner: string) => floors.load(ACCOUNT, owner),
+          save: (owner: string, floor: SignedFloor) => floors.save(ACCOUNT, owner, floor),
+        },
+      };
+      return async (dto: ItemDto) => {
+        pages.push([dto]);
+        await syncVault(deps, store);
+      };
+    };
+
+    await run()(await inCollection(OLD, 1));
+    expect(verdict.mock.lastCall?.[1]).toBeUndefined();
+    expect((await floors.load(ACCOUNT, SPACE_OWNER))[A]?.collection).toBe(OLD);
+    // A new session holds nothing but the floor.
+    await run()(await inCollection(NEW, 2));
+    expect(verdict.mock.lastCall?.[1]).toBe(OLD);
+  });
+});
+
 describe('an item under a marked collection key', () => {
   const SPACE_ID = '33333333-3333-4333-8333-333333333333';
   const SPACE_OWNER = `space:${SPACE_ID}`;

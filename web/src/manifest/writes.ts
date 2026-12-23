@@ -54,8 +54,11 @@ export interface WriteChecker {
    * bundle) is asked again. Within a sync each is asked once, however many items name it.
    */
   beginSync(): void;
-  /** The verdict for an item as served. */
-  verdict(dto: ItemDto): Promise<WriteVerdict | undefined>;
+  /**
+   * The verdict for an item as served. `from` is the collection of the copy this browser accepted
+   * of it, when it has one: a write of a space counts only when its writer has edit there too.
+   */
+  verdict(dto: ItemDto, from?: string): Promise<WriteVerdict | undefined>;
 }
 
 /** How long what was looked up is kept when no sync says otherwise. */
@@ -94,7 +97,7 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
       memo = new Map();
       since = now();
     },
-    async verdict(dto) {
+    async verdict(dto, from) {
       const { writer, writerKeyVersion, writeSignature } = dto;
       if (!writer && writerKeyVersion == null && !writeSignature) return 'unsigned';
       if (!writer || writerKeyVersion == null || !writeSignature) return 'invalid';
@@ -134,7 +137,14 @@ export function createWriteChecker(deps: WriteCheckerDeps): WriteChecker {
           signer = past;
         }
         if (!(await deps.crypto.itemWriteVerify(signer, fields, writeSignature))) return 'invalid';
-        return deps.spaceSigner.standing?.(space, writer, collection) === 'removed' ? 'former' : 'signed';
+        if (deps.spaceSigner.standing?.(space, writer, collection) === 'removed') return 'former';
+        // Or a member who only views a collection could take an item out of it, by writing it into
+        // one of their own.
+        if (from !== undefined && from !== collection) {
+          if (!(await spaceBundle(space, writer, from))) return 'unknown';
+          if (deps.spaceSigner.standing?.(space, writer, from) === 'removed') return 'former';
+        }
+        return 'signed';
       } catch {
         // The worker is locked, or the member list could not be reached: no verdict.
         return 'unknown';

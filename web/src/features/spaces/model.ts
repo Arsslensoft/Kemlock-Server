@@ -100,7 +100,11 @@ export interface SpaceDeps {
    * The write signature verdict of each of `items`, in order, against the space as it is now
    * (src/manifest/writes.ts). Left out, only the manifest vouches for an item.
    */
-  writeVerdicts?: (items: ItemDto[]) => Promise<Array<WriteVerdict | undefined>>;
+  writeVerdicts?: (
+    items: ItemDto[],
+    /** Each item's collection as accepted before, where its writer must have edit too. */
+    from?: Array<string | undefined>,
+  ) => Promise<Array<WriteVerdict | undefined>>;
   /**
    * The space report routes: a key replacement seals the space's report data again under the new key
    * with them (docs/security-reports.md of kemlock-core, section 13.4). Left out, nothing is.
@@ -1262,7 +1266,10 @@ async function vouchedOf(
   const verdicts =
     candidates.length === 0 || !deps.writeVerdicts
       ? []
-      : await deps.writeVerdicts(candidates.map((item) => served.get(item.id) as ServedItemDto));
+      : await deps.writeVerdicts(
+          candidates.map((item) => served.get(item.id) as ServedItemDto),
+          candidates.map((item) => floor[item.id]?.collection),
+        );
   candidates.forEach((item, i) => (verdicts[i] === 'signed' ? accepted : rest).push(item));
   return { accepted, rest };
 }
