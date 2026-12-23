@@ -91,6 +91,7 @@ mod m20261219_010001_learned_keys_per_vault;
 mod m20261222_000001_email_change_credentials;
 mod m20261222_000002_auth_request_approver_auth_time;
 mod m20261222_010001_s1_auth_request_approver;
+mod m20261222_010002_s1_refresh_token_indexes;
 
 use sea_orm_migration::prelude::*;
 
@@ -187,6 +188,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_000001_email_change_credentials::Migration),
             Box::new(m20261222_000002_auth_request_approver_auth_time::Migration),
             Box::new(m20261222_010001_s1_auth_request_approver::Migration),
+            Box::new(m20261222_010002_s1_refresh_token_indexes::Migration),
         ]
     }
 }

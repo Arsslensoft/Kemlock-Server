@@ -297,6 +297,43 @@ async fn the_retention_deletes_remove_only_what_is_older_than_the_cutoff() {
     );
 }
 
+#[tokio::test]
+async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
+    let store = memory().await;
+    let account = user(&unique_email("purge-tokens"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let phone = device(account.id, "Phone", MADE_AT);
+    DeviceRepo::upsert(&store, &phone).await.expect("device");
+    let token = |n: u8, expires_at: OffsetDateTime| RefreshToken {
+        hash: [n; 32],
+        family: Uuid::new_v4(),
+        user: account.id,
+        device: phone.id,
+        security_stamp: account.security_stamp,
+        created_at: MADE_AT,
+        expires_at,
+        used_at: None,
+    };
+    let cutoff = datetime!(2026-01-01 00:00 UTC);
+    let old = token(1, cutoff - Duration::days(1));
+    let live = token(2, cutoff + Duration::days(1));
+    for row in [&old, &live] {
+        TokenRepo::insert(&store, row).await.expect("insert");
+    }
+    TokenRepo::revoke_family(&store, Uuid::new_v4())
+        .await
+        .expect("revoked now");
+
+    assert_eq!(
+        RetentionStore::purge_refresh_tokens(&store, cutoff, cutoff).await,
+        Ok(1)
+    );
+    let left = TokenRepo::device_tokens(&store, phone.id)
+        .await
+        .expect("tokens");
+    assert_eq!(left.iter().map(|t| t.hash).collect::<Vec<_>>(), [live.hash]);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Files.
 

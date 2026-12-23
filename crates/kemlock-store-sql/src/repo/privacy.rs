@@ -24,6 +24,7 @@ use crate::tables::federation_wiring::{
 use crate::tables::items;
 use crate::tables::items::owner_parts;
 use crate::tables::pending_erasures;
+use crate::tables::revoked_families;
 use crate::tables::settings;
 use crate::tables::sign_in_log;
 use crate::tables::space_recovery;
@@ -1050,6 +1051,25 @@ impl RetentionStore for SqlStore {
             .await
             .store()?
             .rows_affected)
+    }
+
+    async fn purge_refresh_tokens(
+        &self,
+        expired_before: OffsetDateTime,
+        revoked_before: OffsetDateTime,
+    ) -> Result<u64, StoreError> {
+        let tokens = refresh_tokens::Entity::delete_many()
+            .filter(refresh_tokens::Column::ExpiresAt.lt(utc(expired_before)))
+            .exec(self.writer())
+            .await
+            .store()?
+            .rows_affected;
+        revoked_families::Entity::delete_many()
+            .filter(revoked_families::Column::RevokedAt.lt(utc(revoked_before)))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(tokens)
     }
 
     async fn drop_full_ips(&self, before: OffsetDateTime) -> Result<u64, StoreError> {

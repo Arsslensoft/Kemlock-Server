@@ -261,6 +261,17 @@ impl RetentionStore for FakePrivacy {
         Ok(1)
     }
 
+    async fn purge_refresh_tokens(
+        &self,
+        expired_before: OffsetDateTime,
+        revoked_before: OffsetDateTime,
+    ) -> Result<u64, StoreError> {
+        let mut g = self.lock();
+        g.calls.push(("expired_tokens", expired_before));
+        g.calls.push(("revoked_families", revoked_before));
+        Ok(4)
+    }
+
     async fn purge_email_log(&self, before: OffsetDateTime) -> Result<u64, StoreError> {
         self.lock().calls.push(("email_log", before));
         Ok(5)

@@ -221,6 +221,15 @@ pub trait RetentionStore: Send + Sync {
         async { Ok(0) }
     }
 
+    /// Deletes refresh tokens that expired before `expired_before`, and the records of families
+    /// revoked before `revoked_before`: every token of such a family has expired too. Returns how
+    /// many tokens went.
+    fn purge_refresh_tokens(
+        &self,
+        expired_before: OffsetDateTime,
+        revoked_before: OffsetDateTime,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send;
+
     /// Deletes email-log rows older than `before`. The email log belongs to the mail sender; a
     /// store that has none leaves this as it is.
     fn purge_email_log(
