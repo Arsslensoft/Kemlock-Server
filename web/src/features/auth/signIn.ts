@@ -10,7 +10,7 @@ import type { DeviceDto, TokenResponse } from '@/api/types';
 import type { Session } from '@/app/session';
 import type { CryptoPort, OpaqueState } from '@/crypto-port';
 import { decodeB64, encodeB64, wipe } from '@/lib/b64url';
-import { rememberDeviceId } from '@/lib/device';
+import { type DeviceAccount, rememberDeviceId } from '@/lib/device';
 import {
   CredentialsError,
   SecretKeyInvalidError,
@@ -128,7 +128,7 @@ export interface SignInDeps {
   /** Asks the person's authenticator: the browser's own by default, a fake in tests. */
   assert?: (options: Record<string, unknown>) => Promise<Record<string, unknown>>;
   session: Session;
-  device: () => DeviceDto;
+  device: (account?: DeviceAccount) => DeviceDto;
   now?: () => number;
 }
 
@@ -176,7 +176,7 @@ export function createSignIn(deps: SignInDeps) {
 
   async function unlock(tokens: TokenResponse): Promise<SignInStatus> {
     deps.session.tokenStore.set(tokensFromResponse(tokens, now()));
-    rememberDeviceId(tokens.deviceId);
+    rememberDeviceId(tokens.deviceId, { userId: tokens.userId, email });
     deps.session.signedIn({
       email,
       userId: tokens.userId,
@@ -267,7 +267,7 @@ export function createSignIn(deps: SignInDeps) {
         email: address,
         loginState: started.loginState,
         finalization: encodeB64(last.finalization),
-        device: deps.device(),
+        device: deps.device({ email }),
       });
       if (result.status === 'signed_in' && result.tokens) return await unlock(result.tokens);
       if (result.status === 'two_factor_required' && result.challenge) {

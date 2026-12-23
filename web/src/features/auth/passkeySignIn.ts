@@ -15,7 +15,7 @@ import type { DeviceDto } from '@/api/types';
 import type { Session } from '@/app/session';
 import type { CryptoPort } from '@/crypto-port';
 import { decodeB64, wipe } from '@/lib/b64url';
-import { rememberDeviceId } from '@/lib/device';
+import { type DeviceAccount, rememberAddress, rememberDeviceId } from '@/lib/device';
 import type { PasskeyAnswer } from '@/lib/passkey';
 
 export interface PasskeySignInDeps {
@@ -23,7 +23,7 @@ export interface PasskeySignInDeps {
   api: Pick<Api, 'accountKeys'>;
   crypto: Pick<CryptoPort, 'prfOpenRoot' | 'unlockWithRoot' | 'release'>;
   session: Session;
-  device: () => DeviceDto;
+  device: (account?: DeviceAccount) => DeviceDto;
   /** Asks the authenticator, with the PRF extension. */
   assert: (options: Record<string, unknown>) => Promise<PasskeyAnswer>;
   now?: () => number;
@@ -34,6 +34,14 @@ export type PasskeySignInResult =
   | { status: 'unlocked'; admin: boolean }
   /** Signed in, the vault shut: the master password opens it. */
   | { status: 'needs-password'; admin: boolean };
+
+/** The account a discoverable credential names: its user handle is the account id's 16 bytes. */
+function userIdOf(credential: Record<string, unknown>): string | undefined {
+  const response = credential['response'] as { userHandle?: unknown } | undefined;
+  if (typeof response?.userHandle !== 'string') return undefined;
+  const hex = Array.from(decodeB64(response.userHandle), (b) => b.toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
 
 /** `email` is what the person typed; it is only shown, the passkey says who signs in. */
 export async function signInWithPasskey(
@@ -47,11 +55,12 @@ export async function signInWithPasskey(
     const signed = await deps.passkeys.verify({
       challenge,
       credential: answer.credential,
-      device: deps.device(),
+      device: deps.device({ userId: userIdOf(answer.credential) }),
     });
     const { tokens } = signed;
     deps.session.tokenStore.set(tokensFromResponse(tokens, now()));
-    rememberDeviceId(tokens.deviceId);
+    rememberDeviceId(tokens.deviceId, { userId: tokens.userId });
+    rememberAddress(email, tokens.userId);
     deps.session.signedIn({
       email,
       userId: tokens.userId,
