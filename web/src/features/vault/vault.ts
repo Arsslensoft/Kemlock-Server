@@ -169,6 +169,8 @@ export interface VaultDeps {
    */
   reloadSpaceKeys?: (spaceId: string) => Promise<void>;
   spaceKeysSync?: () => void;
+  /** The spaces the account is a confirmed member of now; throws when that can't be read. */
+  memberSpaces?: () => Promise<ReadonlySet<string>>;
   /**
    * Reports whether the space or collection key used to open an item came from an unsigned box, so
    * the item can be flagged in the UI as opened under an unverified key.
@@ -659,6 +661,29 @@ async function retryUnopened(deps: VaultDeps, store: VaultStore, judged: Readonl
   }
 }
 
+/**
+ * Drops what the store holds of spaces the account has left or was removed from: the server stops
+ * sending them and sends no deletions.
+ */
+async function dropLeftSpaces(deps: VaultDeps, store: VaultStore): Promise<void> {
+  if (!deps.memberSpaces || !store.snapshot().some((item) => spaceOf(item.owner) !== null)) return;
+  const epoch = store.epoch;
+  let member: ReadonlySet<string>;
+  try {
+    member = await deps.memberSpaces();
+  } catch {
+    return;
+  }
+  if (store.epoch !== epoch) return;
+  const left = (owner: string): boolean => {
+    const space = spaceOf(owner);
+    return space !== null && !member.has(space);
+  };
+  for (const [id, item] of store.items) if (left(item.owner)) store.items.delete(id);
+  for (const [id, dto] of store.unopened) if (left(dto.owner)) store.unopened.delete(id);
+  for (const [id, { dto }] of store.held) if (left(dto.owner)) store.held.delete(id);
+}
+
 /** Pulls every change since the stored cursor (everything, the first time) into the store. */
 export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<VaultItem[]> {
   deps.writes?.beginSync();
@@ -729,6 +754,8 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
   await judgeHeld(deps, store, judged);
   if (store.epoch !== epoch) return store.snapshot();
   await retryUnopened(deps, store, judged);
+  if (store.epoch !== epoch) return store.snapshot();
+  await dropLeftSpaces(deps, store);
   if (store.epoch !== epoch) return store.snapshot();
   await keepFloors(deps, store);
   if (store.epoch !== epoch) return store.snapshot();

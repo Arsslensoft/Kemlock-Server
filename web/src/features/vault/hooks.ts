@@ -57,6 +57,10 @@ export const deps: VaultDeps = {
   ensureSpaceKeys: spaceKeys.ensure,
   reloadSpaceKeys: spaceKeys.reload,
   spaceKeysSync: spaceKeys.newSync,
+  memberSpaces: async () =>
+    new Set(
+      (await spaceDeps.api.list()).filter((summary) => summary.member.state === 'confirmed').map((summary) => summary.space.id),
+    ),
   isUnsignedKey: (spaceId, collectionId) =>
     spaceKeys.isUnsignedKey(spaceId, collectionId) || isOpenedUnsigned(spaceId, collectionId),
   readOnlyKey: (spaceId, collectionId) => {
