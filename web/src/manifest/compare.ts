@@ -190,7 +190,8 @@ export function compareLedger(
 
 /**
  * The deleted ids after seeing `manifest` and `ledger`, at their highest revision, with the time
- * each was first seen. None is ever dropped: once the server and the manifest have dropped a
+ * that deletion was first seen: a tombstone two revisions or more above the one recorded is another
+ * deletion, of an item made again in between, and has its own time. None is ever dropped: once the server and the manifest have dropped a
  * tombstone, this is all that says an old copy of the item was deleted. Only a deletion someone
  * allowed made counts (kemlock-core): one the list names, which its signer vouches for, and one
  * served that this account wrote or whose write signature verified. A server's own, which it can
@@ -207,7 +208,9 @@ export function recordDeleted(
   const see = (id: string, revision: number) => {
     const existing = out[id];
     if (!existing || existing.revision < revision) {
-      out[id] = { revision, seenAt: existing?.seenAt ?? now };
+      // The next revision is the same deletion written again; further up, the item lived between.
+      const same = existing !== undefined && revision <= existing.revision + 1;
+      out[id] = { revision, seenAt: same ? existing.seenAt : now };
     }
   };
   for (const entry of manifest?.entries ?? []) if (entry.deleted) see(entry.id, entry.revision);

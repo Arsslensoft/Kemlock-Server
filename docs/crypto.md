@@ -1423,7 +1423,9 @@ keeps one of them from freezing it.
   within 180 days of the deletion, it is *resurrected*. Later the id may have been made again from
   revision 1, and no list or signature tells that from the deleted copy served once more: it is a
   new write only when this device made it, or when the `updatedAt` or `addedAt` in it is more than
-  5 minutes after the deletion was first seen, and is then judged as any item. Anything else,
+  5 minutes after the deletion was first seen, and is then judged as any item. A tombstone two
+  revisions or more above the one remembered is another deletion (the item lived in between), and
+  the time is that one's. Anything else,
   content that can't be read included, is **held**: not shown as current, not newly listed, and
   named to the person, who deletes it or keeps it (written again, `updatedAt` now; who may not
   write it can read it). After a restored server is accepted, a client makes a space's remembered
