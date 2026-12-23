@@ -296,6 +296,19 @@ describe('checking what the server serves against the manifest', () => {
     expect(run.keeper.getWarning().items.map(({ id, verdict }) => [id, verdict])).toEqual([[A, 'resurrected']]);
   });
 
+  it('takes a deletion for signed once its signature verifies, though it was served unverified first', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [await listed(A, 1)] }));
+    run.keeper.served(tombstone(A, 2), false, 'unknown');
+    await run.sync([]);
+    expect(run.keeper.getWarning().items.map(({ id, verdict }) => [id, verdict])).toEqual([[A, 'deleted']]);
+
+    // The writer's keys are known now: the same revision, verified.
+    run.keeper.served(tombstone(A, 2), false, 'signed');
+    await run.sync([]);
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+  });
+
   it('flags what the server serves lower than it already served, and tells whoever is watching', async () => {
     const run = setup();
     const heard = vi.fn();

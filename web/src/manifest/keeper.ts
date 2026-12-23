@@ -596,9 +596,17 @@ export function createManifestKeeper(deps: KeeperDeps) {
             publishWarning();
           }
           if (served.revision <= have.revision && !sibling) {
-            // Held or unopened before, and opened now: it may be listed from here on.
-            if (served.revision === have.revision && !differs && served.opened && !have.opened) {
-              ledger.set(dto.id, { ...have, opened: true, signed: have.signed === true || served.signed === true });
+            // The same revision again, saying more: opened now where it was held or unopened, or
+            // its signature verified now that the writer's keys are known (a deletion opens
+            // nothing, so that is all that tells). It may be listed from here on.
+            const more = (served.opened && !have.opened) || (served.signed === true && have.signed !== true);
+            if (served.revision === have.revision && !differs && more) {
+              ledger.set(dto.id, {
+                ...have,
+                opened: have.opened || served.opened,
+                signed: have.signed === true || served.signed === true,
+                ...(served.mine ? { mine: true } : {}),
+              });
               dirty = true;
             }
             return;
