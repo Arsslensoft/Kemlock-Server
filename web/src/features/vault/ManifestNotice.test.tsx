@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_WARNING, type ManifestWarning } from '@/manifest/keeper';
 import { renderWithIntl } from '@/test/render';
-import { ManifestNoticeView } from './ManifestNotice';
+import { KeptNoticeView, ManifestNoticeView } from './ManifestNotice';
 
 const OWN = 'user:99999999-9999-4999-8999-999999999999';
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -111,5 +111,24 @@ describe('ManifestNoticeView', () => {
     expect(leaveOut).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Sign without them' }));
     expect(leaveOut).toHaveBeenCalledWith(OWN);
+  });
+});
+
+describe('KeptNoticeView', () => {
+  it('names what a restore has not sent, and offers copies only where the server differs', () => {
+    const item = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' } };
+    const nothing = () => undefined;
+    const { unmount } = renderWithIntl(
+      <KeptNoticeView items={[item]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} />,
+    );
+    expect(screen.getByText('Router: not sent yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep my versions as copies' })).not.toBeInTheDocument();
+    unmount();
+    renderWithIntl(
+      <KeptNoticeView items={[{ ...item, differs: true }]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} />,
+    );
+    expect(screen.getByText('Router: the server has another version')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep my versions as copies' })).toBeInTheDocument();
   });
 });

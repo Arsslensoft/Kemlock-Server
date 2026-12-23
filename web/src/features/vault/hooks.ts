@@ -27,7 +27,8 @@ import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
 import { findUnlisted, keepUnlisted } from './repair';
-import { resendNewer } from './restore';
+import { type RestoreEnv, type RestoreResult, discardKept, restore, saveAsCopies, sendKept } from './restore';
+import { createOutboxStore } from './restoreOutbox';
 import {
   type ItemData,
   type SaveInput,
@@ -36,7 +37,6 @@ import {
   deleteForGood,
   emptyTrash,
   isTrashed,
-  newestOf,
   restoreItem,
   saveItem,
   syncVault,
@@ -184,33 +184,84 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
   },
 });
 
+// What a restore still has to send, sealed in this browser so it outlives the tab.
+const outbox = createOutboxStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto);
+export const keptKey = ['vault-restore'] as const;
+
+function restoreEnv(): RestoreEnv {
+  const account = session.getState().userId;
+  if (!account) throw new Error('the vault is locked');
+  return {
+    account,
+    deps,
+    store: vaultStore,
+    outbox,
+    accept: (owner) => manifestKeeper.acceptServed(owner),
+    async readAgain(owners) {
+      syncCoordinator.reset();
+      vaultStore.reset();
+      for (const owner of owners) vaultStore.restoring.add(owner);
+      spaceKeys.forget();
+      manifestKeeper.reset();
+      try {
+        await syncCoordinator.runSync();
+      } finally {
+        vaultStore.restoring.clear();
+      }
+    },
+  };
+}
+
+/** Sends what was put by, then has the signed lists made anew. */
+async function thenRepublish(owners: string[], send: () => Promise<RestoreResult>): Promise<RestoreResult> {
+  try {
+    const result = await send();
+    publish();
+    await manifestKeeper.settled();
+    for (const owner of owners) await manifestKeeper.republish(owner);
+    void manifestKeeper.verify(true);
+    return result;
+  } finally {
+    void queryClient.invalidateQueries({ queryKey: keptKey });
+  }
+}
+
 /**
  * The person said the server was restored from a backup. What it serves for these owners is taken
  * as the base, everything is read again, what this page held that is newer is written back, and the
- * signed lists are made anew.
+ * signed lists are made anew (restore.ts).
  */
-export async function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
-  const account = session.getState().userId;
-  // A restored server answers 410 first: what was held before that counts too.
-  const held = newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]).filter((item) =>
-    owners.includes(item.owner),
-  );
-  for (const owner of owners) {
-    await manifestKeeper.acceptServed(owner);
-    // What this browser saw signed is of the server before the restore.
-    if (account) await floorStore.save(account, owner, {});
-  }
-  syncCoordinator.reset();
-  vaultStore.reset();
-  spaceKeys.forget();
-  manifestKeeper.reset();
-  await syncCoordinator.runSync();
-  const result = await resendNewer(deps, vaultStore, held);
-  publish();
-  await manifestKeeper.settled();
-  for (const owner of owners) await manifestKeeper.republish(owner);
-  void manifestKeeper.verify(true);
-  return result;
+export function acceptRestored(owners: string[]): Promise<RestoreResult> {
+  return thenRepublish(owners, () => restore(restoreEnv(), owners));
+}
+
+/** What a restore has still to send, and what the person can do about it. */
+export function useKept() {
+  const vault = useQuery(vaultQuery);
+  const query = useQuery({
+    queryKey: keptKey,
+    queryFn: async () => {
+      const account = session.getState().userId;
+      return account ? await outbox.load(account) : null;
+    },
+    enabled: vault.data !== undefined,
+    retry: false,
+  });
+  const retry = useMutation({
+    mutationFn: () => thenRepublish(query.data?.owners ?? [], () => sendKept(restoreEnv())),
+  });
+  const copy = useMutation({
+    mutationFn: () => saveAsCopies(restoreEnv()),
+    onSettled: () => {
+      publish();
+      void queryClient.invalidateQueries({ queryKey: keptKey });
+    },
+  });
+  const discard = useMutation({
+    mutationFn: () => discardKept(restoreEnv()),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
+  });
+  return { items: query.data?.items ?? [], retry, copy, discard };
 }
 
 /** Forgets the opened items (on lock and sign-out). */
@@ -225,6 +276,7 @@ export function clearVault(): void {
   duplicatesViewStore.reset();
   queryClient.removeQueries({ queryKey: writableCollectionsKey });
   queryClient.removeQueries({ queryKey: unlistedKey });
+  queryClient.removeQueries({ queryKey: keptKey });
   queryClient.removeQueries({ queryKey: vaultKey });
 }
 onForget(clearVault);
