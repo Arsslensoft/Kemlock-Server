@@ -28,6 +28,7 @@ import {
   MAX_JUMP,
   type DeletedRecord,
   type Finding,
+  tombstoneExpired,
   type Ledger,
   type Served,
   compareLedger,
@@ -35,7 +36,7 @@ import {
   recordDeleted,
   sameEntries,
 } from './compare';
-import { type Manifest, TOMBSTONE_HASH, ciphertextHash, decodeManifest, encodeManifest } from './format';
+import { type Manifest, type ManifestEntry, TOMBSTONE_HASH, ciphertextHash, decodeManifest, encodeManifest } from './format';
 import type { WriteVerdict } from './writes';
 import type { ManifestRecord, RecordStore } from './records';
 
@@ -46,10 +47,18 @@ export type ManifestProblem =
   /** The one it served is not a manifest of this owner, or its signature does not verify. */
   | 'invalid'
   /** The server has none, though this browser has seen one. */
-  | 'dropped';
+  | 'dropped'
+  /**
+   * A space's list is signed by someone who may write there no more, and the space has gone on
+   * since. It clears when a member who may write syncs a change; a restore of the server would not
+   * help.
+   */
+  | 'former-signer';
 
 /** What the page shows: nothing at all when everything matches. */
 export interface ManifestWarning {
+  /** After a restore: what the list to be signed would leave out, until the person agrees. */
+  leftOut?: Array<{ owner: string; ids: string[] }>;
   manifests: Array<{ owner: string; problem: ManifestProblem }>;
   items: Array<Finding & { owner: string }>;
   /**
@@ -97,6 +106,12 @@ export interface SpaceSigner {
    * every signer is a member.
    */
   standing?: (space: string, signer: string, collection?: string) => 'member' | 'removed' | undefined;
+  /**
+   * After a former signer of a space's list was answered for: per collection of the chain, the first
+   * key version made since they could write. Undefined while the space key hasn't been replaced
+   * since.
+   */
+  formerSince?: (space: string, signer: string) => Record<string, number> | undefined;
 }
 
 export interface KeeperDeps {
@@ -139,18 +154,19 @@ async function servedOf(
   dto: ItemDto,
   opened: boolean,
   own: boolean,
-  verdict?: WriteVerdict,
+  verdict?: WriteVerdict | 'older',
 ): Promise<Served | null> {
   // This browser's own writes are signed by it; what the server served is signed when its write
   // signature verified (writes.ts).
   const signed = own || verdict === 'signed';
+  const under = dto.collectionId ? { collection: dto.collectionId, keyVersion: dto.keyVersion } : {};
   if (dto.deleted) {
-    return { revision: dto.revision, hash: TOMBSTONE_HASH, deleted: true, opened: false, own, signed };
+    return { ...under, revision: dto.revision, hash: TOMBSTONE_HASH, deleted: true, opened: false, own, signed };
   }
   if (!dto.ciphertext) return null;
   try {
     const hash = await ciphertextHash(decodeB64(dto.ciphertext));
-    return { revision: dto.revision, hash, deleted: false, opened: opened || own, own, signed };
+    return { ...under, revision: dto.revision, hash, deleted: false, opened: opened || own, own, signed };
   } catch {
     return null;
   }
@@ -174,6 +190,22 @@ class ManifestHeld extends Error {
   }
 }
 
+/** The list to be signed over a refused one would leave items out: the person is asked first. */
+class LeftOut extends ManifestHeld {}
+
+/** The last list of `owner` that is good, and what of it vouches for an item. */
+export interface AcceptedList {
+  /** Why the served list is refused; then there is no list to go by. */
+  problem?: ManifestProblem;
+  manifest: Manifest | null;
+  /** The list was signed by a member who may no longer write. */
+  byFormer: boolean;
+  /** The entries that vouch by themselves: all of them, but for a former writer's list. */
+  vouched: ManifestEntry[];
+  /** The ids this browser saw deleted. */
+  deleted: DeletedRecord;
+}
+
 interface Checked {
   /** What to compare against and to build on: the newest manifest known to be good. */
   accepted: Manifest | undefined;
@@ -186,14 +218,51 @@ interface Checked {
   problem: ManifestProblem | undefined;
   record: ManifestRecord | undefined;
   key: string;
+  /** Whether `accepted` was signed by a former writer, and the last list before it that wasn't. */
+  byFormer: boolean;
+  trusted: string | undefined;
+  /** The entries of a list that is signed over after a restore, for what can be carried of it. */
+  refusedEntries: ManifestEntry[];
 }
+
+/** The entries of `checked` that vouch by themselves (kemlock-core: a former writer's vouch for
+ * nothing that wasn't accepted before them). */
+function vouchedEntries(checked: Checked): ManifestEntry[] {
+  const entries = checked.accepted?.entries ?? [];
+  if (!checked.byFormer) return entries;
+  let before: Manifest | null = null;
+  try {
+    before = checked.trusted ? decodeManifest(decodeB64(checked.trusted)) : null;
+  } catch {
+    before = null;
+  }
+  const known = new Map((before?.entries ?? []).map((entry) => [entry.id, entry]));
+  return entries.filter((entry) => {
+    const old = known.get(entry.id);
+    return old?.revision === entry.revision && old.hash === entry.hash && old.deleted === entry.deleted;
+  });
+}
+
+/** What this browser keeps of an accepted list. */
+function recordOf(checked: Checked, manifest: string, counter: number, deleted: DeletedRecord): ManifestRecord {
+  return {
+    manifest,
+    counter,
+    deleted,
+    ...(checked.byFormer ? { byFormer: true } : {}),
+    ...(checked.byFormer && checked.trusted ? { trusted: checked.trusted } : {}),
+  };
+}
+
+/** How far above the stored list's counter a rotation signs its own. */
+const ROTATION_ROOM = 1_000;
 
 export function createManifestKeeper(deps: KeeperDeps) {
   const now = deps.now ?? (() => Date.now());
   const schedule = deps.schedule ?? defaultSchedule;
   let ledgers = new Map<string, Ledger>();
   /** Items the server served lower than it already had, this session: `owner|id`. */
-  const anomalies = new Map<string, Finding & { owner: string }>();
+  const anomalies = new Map<string, Finding & { owner: string; refused?: boolean }>();
   const results = new Map<string, { problem?: ManifestProblem; findings: Finding[] }>();
   const pending = new Set<string>();
   /** Owners the server refused our manifest for (not allowed to write); not asked again. */
@@ -205,6 +274,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
    * what is served is taken as the base. Kept across `reset`: the full sync that follows resets.
    */
   const restored = new Set<string>();
+  /** With `restored`: what the record held before it was dropped, to carry over. */
+  const before = new Map<string, ManifestEntry[]>();
+  /** With `restored`: by owner, what the list to be signed would leave out, and what was agreed to. */
+  const leftOut = new Map<string, string[]>();
+  const agreed = new Map<string, Set<string>>();
   let complete = false;
   let dirty = false;
   let lastVerify = 0;
@@ -237,10 +311,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
     const seen = new Set(items.map((item) => `${item.owner}|${item.id}`));
     for (const [key, finding] of anomalies) if (!seen.has(key)) items.push(finding);
     const publishFailed = failed.size > 0;
+    const unlisted = [...leftOut].map(([owner, ids]) => ({ owner, ids }));
     setWarning(
-      manifests.length === 0 && items.length === 0 && !publishFailed
+      manifests.length === 0 && items.length === 0 && unlisted.length === 0 && !publishFailed
         ? NO_WARNING
-        : { manifests, items, publishFailed },
+        : { manifests, items, publishFailed, ...(unlisted.length > 0 ? { leftOut: unlisted } : {}) },
     );
   }
 
@@ -260,15 +335,26 @@ export function createManifestKeeper(deps: KeeperDeps) {
     return ledger;
   }
 
+  /** Whether an item of the space was served under a key made since `since`. */
+  function newerThan(owner: string, since: Record<string, number>): boolean {
+    for (const item of ledgers.get(owner)?.values() ?? []) {
+      if (!item.collection || item.keyVersion === undefined) continue;
+      const first = since[item.collection];
+      if (first !== undefined && item.keyVersion >= first) return true;
+    }
+    return false;
+  }
+
   /**
    * A manifest the server served, if it is one of `owner`'s with a good signature, or the very bytes
-   * this browser accepted before (`record`); else null.
+   * this browser accepted before (`record`); else null, or `former-signer` when a former writer
+   * signed it and it can't be taken any more (kemlock-core's `checkSpaceManifest`).
    */
   async function read(
     owner: string,
     dto: ManifestDto,
     record: ManifestRecord | undefined,
-  ): Promise<{ manifest: Manifest; bytes: Uint8Array } | null> {
+  ): Promise<{ manifest: Manifest; bytes: Uint8Array; byFormer: boolean } | 'former-signer' | null> {
     let bytes: Uint8Array;
     let signature: Uint8Array;
     let manifest: Manifest | null;
@@ -281,27 +367,38 @@ export function createManifestKeeper(deps: KeeperDeps) {
     }
     if (!manifest || manifest.owner !== owner || manifest.counter !== dto.counter) return null;
     // Verified when it was recorded; its signer may have lost the right to sign since.
-    if (record && encodeB64(bytes) === record.manifest) return { manifest, bytes };
+    if (record && encodeB64(bytes) === record.manifest) {
+      return { manifest, bytes, byFormer: record.byFormer === true };
+    }
     if (isOwnVault(owner)) {
       // The account's own key, never a bundle the server served.
       if (!(await deps.crypto.manifestVerifyOwn(bytes, signature))) return null;
-    } else {
-      // A failure to reach the member list is not a verdict: it propagates.
-      // The last list may be signed by someone since taken out: the server takes none from them
-      // any more, and until a key replacement there is nothing else to replace a marked key from
-      // (spaceSigner.ts says when theirs still counts).
-      const space = owner.slice('space:'.length);
-      const signed = async (bundle: Uint8Array | null): Promise<boolean> =>
-        bundle !== null && (await deps.crypto.manifestVerify(bundle, bytes, signature));
-      const holdsOne = record !== undefined;
-      if (
-        !(await signed(await deps.spaceSigner(space, dto.signer))) &&
-        !(await signed(await deps.spaceSigner(space, dto.signer, { former: true, manifest: { holdsOne } })))
-      ) {
-        return null;
-      }
+      return { manifest, bytes, byFormer: false };
     }
-    return { manifest, bytes };
+    // A failure to reach the member list is not a verdict: it propagates.
+    const space = owner.slice('space:'.length);
+    const signed = async (bundle: Uint8Array | null): Promise<boolean> =>
+      bundle !== null && (await deps.crypto.manifestVerify(bundle, bytes, signature));
+    // The key of a member who may write now first: what it verifies is theirs as a writer.
+    if (await signed(await deps.spaceSigner(space, dto.signer))) return { manifest, bytes, byFormer: false };
+    // The last list may be signed by someone who may write no more: there may be no other, and the
+    // server takes none while the space key is marked (spaceSigner.ts says when theirs counts).
+    const former = (holdsOne: boolean) =>
+      deps.spaceSigner(space, dto.signer, { former: true, manifest: { holdsOne } });
+    if (!(await signed(await former(record !== undefined)))) {
+      // A good signature, and only the right is gone: a restore of the server would not help.
+      if (record !== undefined && manifest.counter >= record.counter && (await signed(await former(false)))) {
+        return 'former-signer';
+      }
+      return null;
+    }
+    if (record === undefined) {
+      // With nothing to compare it with, a former writer's list is believed only where a key
+      // replacement that stopped would leave the space: nothing under a key made since.
+      const since = deps.spaceSigner.formerSince?.(space, dto.signer);
+      if (since && (!complete || newerThan(owner, since))) return 'former-signer';
+    }
+    return { manifest, bytes, byFormer: true };
   }
 
   async function check(owner: string, account: string): Promise<Checked> {
@@ -317,16 +414,24 @@ export function createManifestKeeper(deps: KeeperDeps) {
       problem: undefined,
       record,
       key,
+      byFormer: record?.byFormer === true,
+      trusted: record?.trusted,
+      refusedEntries: [],
     };
     if (!served) {
       if (record) checked.problem = 'dropped';
       return checked;
     }
     const verified = await read(owner, served, record);
+    if (verified === 'former-signer') {
+      checked.problem = 'former-signer';
+      return checked;
+    }
     if (!verified) {
       // Restored, on the person's word: a list that can't be read is signed over, above its counter.
       if (restored.has(key) && served.counter <= checked.floor + MAX_JUMP) {
         checked.floor = Math.max(checked.floor, served.counter);
+        checked.refusedEntries = recordedManifest({ manifest: served.manifest, counter: 0, deleted: {} })?.entries ?? [];
         return checked;
       }
       checked.problem = 'invalid';
@@ -349,9 +454,36 @@ export function createManifestKeeper(deps: KeeperDeps) {
     }
     checked.accepted = verified.manifest;
     checked.acceptedBytes = encoded;
+    checked.byFormer = verified.byFormer;
+    checked.trusted = !verified.byFormer
+      ? undefined
+      : record?.byFormer
+        ? record.trusted
+        : record?.manifest;
     checked.fresh = !record || verified.manifest.counter > record.counter;
     checked.floor = Math.max(checked.floor, verified.manifest.counter);
     return checked;
+  }
+
+  /** What `owner`'s refused items are, so that none of their tombstones is taken for a deletion. */
+  function heldOf(owner: string): Set<string> {
+    const held = new Set<string>();
+    for (const anomaly of anomalies.values()) {
+      if (anomaly.owner !== owner) continue;
+      if (anomaly.verdict === 'unsigned' || anomaly.verdict === 'forged' || anomaly.verdict === 'after-removal') {
+        held.add(anomaly.id);
+      }
+    }
+    return held;
+  }
+
+  /** Keeps a list items are about to be taken in on: its counter is one the server is held to. */
+  async function remember(checked: Checked): Promise<void> {
+    if (!checked.fresh || !checked.acceptedBytes || !checked.accepted) return;
+    await deps.records.put(
+      checked.key,
+      recordOf(checked, checked.acceptedBytes, checked.accepted.counter, checked.record?.deleted ?? {}),
+    );
   }
 
   async function verifyOwner(
@@ -366,15 +498,14 @@ export function createManifestKeeper(deps: KeeperDeps) {
     if (!knownMember && checked.problem === 'dropped') checked.problem = undefined;
     const ledger = ledgers.get(owner) ?? new Map<string, Served>();
     const deletedBefore: DeletedRecord = checked.record?.deleted ?? {};
-    const findings = checked.accepted ? compareLedger(checked.accepted, deletedBefore, ledger) : [];
+    const findings = checked.accepted ? compareLedger(checked.accepted, deletedBefore, ledger, now()) : [];
     if (checked.accepted && checked.acceptedBytes) {
-      const deleted = recordDeleted(deletedBefore, checked.accepted, ledger, now());
+      const deleted = recordDeleted(deletedBefore, checked.accepted, ledger, now(), heldOf(owner));
       if (checked.fresh || JSON.stringify(deleted) !== JSON.stringify(deletedBefore)) {
-        await deps.records.put(checked.key, {
-          manifest: checked.acceptedBytes,
-          counter: checked.accepted.counter,
-          deleted,
-        });
+        await deps.records.put(
+          checked.key,
+          recordOf(checked, checked.acceptedBytes, checked.accepted.counter, deleted),
+        );
       }
     }
     if (mine !== epoch) return;
@@ -382,7 +513,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
     // What the account itself signed and no manifest lists (a tab closed before it could, a phone
     // that stopped after its write) is listed now: the apps hold an unlisted item back.
     if (checked.problem || refused.has(owner)) return;
-    const listed = new Map((checked.accepted?.entries ?? []).map((entry) => [entry.id, entry.revision]));
+    const listed = new Map(vouchedEntries(checked).map((entry) => [entry.id, entry.revision]));
     const flagged = new Set(findings.map((finding) => finding.id));
     const behind = [...ledger].some(
       ([id, item]) =>
@@ -434,18 +565,51 @@ export function createManifestKeeper(deps: KeeperDeps) {
         pending.add(owner);
         throw new ManifestHeld();
       }
-      const ledger = ledgers.get(owner);
-      if (!ledger) return;
-      const base = checked.accepted;
+      const accepted = checked.accepted;
+      const ledger = ledgers.get(owner) ?? new Map<string, Served>();
+      const restoring = restored.has(checked.key);
+      // Signed over a list that can't be trusted, after a restore.
+      const over = restoring && !checked.accepted;
+      if (!ledgers.has(owner) && !over) {
+        // The served list reads and nothing is to be added: a restore asks for no more.
+        if (accepted) restored.delete(checked.key);
+        return;
+      }
       // What the check flags, and what this device saw deleted, is not signed in: a write of the
       // person's own must not make a rollback, a hidden item or a resurrection permanent.
-      const deleted = recordDeleted(checked.record?.deleted ?? {}, base, ledger, now());
+      const deleted = recordDeleted(checked.record?.deleted ?? {}, accepted, ledger, now(), heldOf(owner));
       const skip = new Set<string>(
-        (base ? compareLedger(base, deleted, ledger) : []).map((finding) => finding.id),
+        (accepted ? compareLedger(accepted, deleted, ledger, now()) : []).map((finding) => finding.id),
       );
       for (const anomaly of anomalies.values()) if (anomaly.owner === owner) skip.add(anomaly.id);
-      const entries = mergeEntries(base?.entries ?? [], ledger, deleted, skip, now());
-      if (base ? sameEntries(entries, base.entries) : entries.length === 0) return;
+      // What a former writer's list names is never signed on: only what was accepted before it.
+      const carried = over ? [...(before.get(checked.key) ?? []), ...checked.refusedEntries] : [];
+      const base = over
+        ? carried.filter((entry) => {
+            const item = ledger.get(entry.id);
+            return (
+              item?.revision === entry.revision && item.hash === entry.hash && item.deleted === entry.deleted
+            );
+          })
+        : vouchedEntries(checked);
+      const entries = mergeEntries(base, ledger, deleted, skip, now(), over || checked.byFormer);
+      if (over) {
+        const signing = new Set(entries.map((entry) => entry.id));
+        const dropped = new Set(
+          [
+            ...[...ledger].filter(([, item]) => !item.deleted).map(([id]) => id),
+            ...carried.filter((entry) => !entry.deleted).map((entry) => entry.id),
+          ].filter((id) => !signing.has(id)),
+        );
+        if ([...dropped].some((id) => !agreed.get(checked.key)?.has(id))) {
+          leftOut.set(owner, [...dropped].sort());
+          throw new LeftOut();
+        }
+      }
+      if (accepted ? sameEntries(entries, accepted.entries) : entries.length === 0) {
+        restored.delete(checked.key);
+        return;
+      }
       const counter = Math.max(checked.floor, above) + 1;
       const next: Manifest = { owner, counter, entries };
       const bytes = encodeManifest(next);
@@ -469,9 +633,12 @@ export function createManifestKeeper(deps: KeeperDeps) {
       await deps.records.put(checked.key, {
         manifest: encodeB64(bytes),
         counter,
-        deleted: recordDeleted(deleted, next, ledger, now()),
+        deleted: recordDeleted(deleted, next, ledger, now(), heldOf(owner)),
       });
       restored.delete(checked.key);
+      before.delete(checked.key);
+      agreed.delete(checked.key);
+      leftOut.delete(owner);
       return;
     }
     // Other devices wrote first every time.
@@ -515,7 +682,9 @@ export function createManifestKeeper(deps: KeeperDeps) {
           // Not allowed to write a space's manifest is no failure. Anything else (too big, a
           // counter it would not go above, no network) is shown, and the next write tries again.
           stored = false;
-          if (!(isApiError(error) && (error.status === 403 || error.status === 404))) {
+          if (error instanceof LeftOut) {
+            if (mine === epoch) pending.add(owner);
+          } else if (!(isApiError(error) && (error.status === 403 || error.status === 404))) {
             failed.add(owner);
             // Still to be listed. A refused list waits for the person, not for a timer.
             if (mine === epoch) {
@@ -550,6 +719,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       pending.clear();
       refused.clear();
       failed.clear();
+      leftOut.clear();
       misses = 0;
       cancelTimer?.();
       cancelTimer = undefined;
@@ -565,7 +735,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * order the items were served. Anything served lower than before is flagged. A tombstone is
      * recorded as served, but never signed in for an item this browser did not delete.
      */
-    served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict): void {
+    served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict | 'older'): void {
       const mine = epoch;
       const hashing = servedOf(dto, opened, false, verdict);
       const bySelf = verdict === 'signed' && dto.writer === deps.accountId();
@@ -612,7 +782,12 @@ export function createManifestKeeper(deps: KeeperDeps) {
             return;
           }
         }
-        ledger.set(dto.id, served);
+        // A newer copy that is held (or opens nothing) doesn't replace the accepted one in the list.
+        const took =
+          have && !have.deleted && (have.opened || have.own)
+            ? { revision: have.revision, hash: have.hash }
+            : have?.kept;
+        ledger.set(dto.id, !served.opened && !served.deleted && took ? { ...served, kept: took } : served);
         dirty = true;
       });
     },
@@ -622,12 +797,14 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * (`invalid`: one came and fails; `unsigned` or `unknown`: the owner's writes are signed and this
      * one isn't or can't be checked), and shows it.
      */
-    rejected(dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'>): void {
+    rejected(dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'> | 'older'): void {
+      const said = { invalid: 'forged', former: 'after-removal', unsigned: 'unsigned', unknown: 'unsigned', older: 'rolled-back' } as const;
       anomalies.set(`${dto.owner}|${dto.id}`, {
         owner: dto.owner,
         id: dto.id,
-        verdict: verdict === 'invalid' ? 'forged' : verdict === 'former' ? 'after-removal' : 'unsigned',
+        verdict: said[verdict],
         revision: dto.revision,
+        refused: true,
       });
       publishWarning();
     },
@@ -639,11 +816,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
     taken(dto: ItemDto): void {
       const key = `${dto.owner}|${dto.id}`;
       const finding = anomalies.get(key);
-      if (
-        finding &&
-        (finding.verdict === 'unsigned' || finding.verdict === 'after-removal' || finding.verdict === 'forged') &&
-        dto.revision >= (finding.revision ?? 0)
-      ) {
+      if (finding?.refused && dto.revision >= (finding.revision ?? 0)) {
         anomalies.delete(key);
         publishWarning();
       }
@@ -665,6 +838,13 @@ export function createManifestKeeper(deps: KeeperDeps) {
           const have = ledger.get(dto.id);
           if (have && have.revision > served.revision) return;
           ledger.set(dto.id, served);
+          // Written by the person since a revision of it was refused: that warning is over.
+          const key = `${dto.owner}|${dto.id}`;
+          const finding = anomalies.get(key);
+          if (finding?.refused && served.revision >= (finding.revision ?? 0)) {
+            anomalies.delete(key);
+            publishWarning();
+          }
           pending.add(dto.owner);
           dirty = true;
         });
@@ -676,24 +856,37 @@ export function createManifestKeeper(deps: KeeperDeps) {
     /**
      * The last manifest of `owner` that is good: the server's, fetched and checked as a sync's is
      * (its signature, its signer, its counter against the highest seen), or null when there is
-     * none or something is wrong with it. What an item has to match to be taken as accepted.
+     * none or something is wrong with it. What an item has to match to be taken as accepted: of a
+     * former writer's list (`byFormer`) only what was accepted before it is in there.
      * Throws when the server or the member list can't be reached.
      */
-    async acceptedManifest(owner: string): Promise<Manifest | null> {
+    async acceptedManifest(owner: string): Promise<(Manifest & { byFormer?: boolean }) | null> {
       const account = deps.accountId();
       if (!account) return null;
       const checked = await check(owner, account);
       if (checked.problem || !checked.accepted) return null;
-      // Items are about to be taken in on its word: its counter is one a server is held to from
-      // now on.
-      if (checked.fresh && checked.acceptedBytes) {
-        await deps.records.put(checked.key, {
-          manifest: checked.acceptedBytes,
-          counter: checked.accepted.counter,
-          deleted: checked.record?.deleted ?? {},
-        });
+      await remember(checked);
+      return checked.byFormer
+        ? { ...checked.accepted, entries: vouchedEntries(checked), byFormer: true }
+        : checked.accepted;
+    },
+
+    /** As `acceptedManifest`, with why there is none and what a key replacement also asks. */
+    async acceptedList(owner: string): Promise<AcceptedList> {
+      const account = deps.accountId();
+      if (!account) return { problem: 'invalid', manifest: null, byFormer: false, vouched: [], deleted: {} };
+      const checked = await check(owner, account);
+      const deleted = checked.record?.deleted ?? {};
+      if (checked.problem) {
+        return { problem: checked.problem, manifest: null, byFormer: false, vouched: [], deleted };
       }
-      return checked.accepted;
+      await remember(checked);
+      return {
+        manifest: checked.accepted ?? null,
+        byFormer: checked.byFormer,
+        vouched: vouchedEntries(checked),
+        deleted,
+      };
     },
 
     /**
@@ -709,7 +902,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (!account) return null;
       const checked = await check(owner, account);
       if (checked.problem) return null;
-      const listed = new Map((checked.accepted?.entries ?? []).map((entry) => [entry.id, entry]));
+      const listed = new Map(vouchedEntries(checked).map((entry) => [entry.id, entry]));
       const deleted = checked.record?.deleted ?? {};
       return new Set(
         items
@@ -717,7 +910,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
             const flagged = anomalies.get(`${owner}|${id}`)?.verdict;
             if (flagged === 'rolled-back' || flagged === 'resurrected' || flagged === 'conflict') return false;
             const entry = listed.get(id);
-            if (entry?.deleted || deleted[id] !== undefined) return false;
+            const seen = deleted[id];
+            // Written over a deletion, or an id made again long after one: the person may keep it.
+            if (entry?.deleted && revision <= entry.revision && !(seen && tombstoneExpired(seen, now()))) return false;
+            if (seen && revision <= seen.revision && !tombstoneExpired(seen, now())) return false;
             return !entry || entry.revision < revision;
           })
           .map((item) => item.id),
@@ -738,15 +934,9 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (checked.problem) return null;
       const base = checked.accepted;
       // Recorded, so that it is still read here if the server keeps it past the change of keys.
-      if (checked.fresh && checked.acceptedBytes && base) {
-        await deps.records.put(checked.key, {
-          manifest: checked.acceptedBytes,
-          counter: base.counter,
-          deleted: checked.record?.deleted ?? {},
-        });
-      }
+      await remember(checked);
       const ledger: Ledger = new Map(ledgers.get(owner) ?? []);
-      const deleted = recordDeleted(checked.record?.deleted ?? {}, base, ledger, now());
+      const deleted = recordDeleted(checked.record?.deleted ?? {}, base, ledger, now(), heldOf(owner));
       const skip = new Set<string>();
       for (const anomaly of anomalies.values()) if (anomaly.owner === owner) skip.add(anomaly.id);
       const listed = new Map((base?.entries ?? []).map((entry) => [entry.id, entry]));
@@ -754,20 +944,23 @@ export function createManifestKeeper(deps: KeeperDeps) {
         const entry = listed.get(dto.id);
         const next = await servedOf(dto, true, true);
         // A rewrite of a copy older than the list, or of an item said to be gone, is not signed in.
-        if (!next || entry?.deleted || deleted[dto.id] || (entry && entry.revision >= dto.revision)) {
+        const gone = deleted[dto.id] !== undefined && !entry && dto.revision <= deleted[dto.id]!.revision;
+        if (!next || entry?.deleted || gone || (entry && entry.revision >= dto.revision)) {
           skip.add(dto.id);
         } else {
           ledger.set(dto.id, next);
         }
       }
       if (base) {
-        for (const finding of compareLedger(base, deleted, ledger)) {
+        for (const finding of compareLedger(base, deleted, ledger, now())) {
           if (finding.verdict !== 'missing') skip.add(finding.id);
         }
       }
       const bytes = encodeManifest({
         owner,
-        counter: checked.floor + 1,
+        // Room for the lists this browser's other tabs sign before the install takes this one: it
+        // must still be above the stored one then, or the second-step proof is asked for again.
+        counter: checked.floor + ROTATION_ROOM,
         entries: mergeEntries(base?.entries ?? [], ledger, deleted, skip, now()),
       });
       return bytes.length > (deps.maxBytes ?? MAX_MANIFEST_BYTES) ? null : bytes;
@@ -808,21 +1001,44 @@ export function createManifestKeeper(deps: KeeperDeps) {
 
     /**
      * The person said the server was restored from a backup: what it serves for `owner` is the new
-     * base, whatever this browser saw before (docs/crypto.md, "Sync cursor").
+     * base, whatever this browser saw before (docs/crypto.md, "Sync cursor"). Returns the ids it saw
+     * deleted and its last list didn't name live, each with its tombstone's revision: what the
+     * restore may bring back.
      */
-    acceptServed(owner: string): Promise<void> {
+    async acceptServed(owner: string): Promise<Record<string, number>> {
       const account = deps.accountId();
-      if (!account) return Promise.resolve();
-      return serially(async () => {
+      const gone: Record<string, number> = {};
+      if (!account) return gone;
+      await serially(async () => {
         const key = `${account}|${owner}`;
+        const record = await deps.records.get(key).catch(() => undefined);
+        const held = recordedManifest(record);
+        if (held) before.set(key, held.entries);
+        const live = new Set(held?.entries.filter((entry) => !entry.deleted).map((entry) => entry.id));
+        for (const [id, seen] of Object.entries(record?.deleted ?? {})) if (!live.has(id)) gone[id] = seen.revision;
         await deps.records.remove(key);
         restored.add(key);
+        agreed.delete(key);
+        leftOut.delete(owner);
         results.delete(owner);
         failed.delete(owner);
         pending.delete(owner);
         for (const [id, anomaly] of anomalies) if (anomaly.owner === owner) anomalies.delete(id);
         publishWarning();
       });
+      return gone;
+    },
+
+    /** The person has seen what the list leaves out and says to sign it without them. */
+    agreeLeftOut(owner: string): Promise<boolean> {
+      const account = deps.accountId();
+      const ids = leftOut.get(owner);
+      if (!account || !ids) return Promise.resolve(true);
+      agreed.set(`${account}|${owner}`, new Set(ids));
+      leftOut.delete(owner);
+      pending.add(owner);
+      publishWarning();
+      return flush();
     },
 
     /** Signs the list of `owner` as this browser now has it, after a restore. */

@@ -1966,6 +1966,14 @@ impl Vault {
         self.session.accept_first_contact(&space).map_err(fail)
     }
 
+    /// Forgets the verified chain of a space and its keys, after the person accepted the shorter
+    /// chain of a restored server.
+    #[wasm_bindgen(js_name = forgetSpaceChain)]
+    pub fn forget_space_chain(&mut self, space_id: &str) -> Result<(), JsError> {
+        let space = ids::parse_uuid(space_id).map_err(fail)?;
+        self.session.forget_space_chain(&space).map_err(fail)
+    }
+
     /// Opens a key of a chained space (`space` or `collection:<uuid>`) at the chain's current
     /// version: `servedVersion` and `sealed` are what the server served for this account, and
     /// `list` the JSON of the server's seal hash list for the record that committed the seal

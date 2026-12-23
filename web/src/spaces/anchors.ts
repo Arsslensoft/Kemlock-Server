@@ -6,7 +6,9 @@
 //    done for that space, so it is only ever stored after the person compared the fingerprint (or
 //    the chain is the account's own);
 //  - the **pins**: members whose fingerprint a person compared in this browser. A member's
-//    confirmation vouches for another member's keys only when the confirmer is me or a pinned one.
+//    confirmation vouches for another member's keys only when the confirmer is me or a pinned one;
+//  - what a server **restored from a backup** needs ("Restored server"): the shorter chains the
+//    person accepted, and who was in each space by the last chain verified here.
 //
 // Both live in IndexedDB, in a database of their own, keyed by account and space or member, and
 // each value is sealed by the worker under the account's user key (`sealLocal`), bound to its key:
@@ -45,6 +47,48 @@ export interface AnchorStore {
    */
   seen(account: string, space: string): Promise<boolean>;
   markSeen(account: string, space: string): Promise<void>;
+  /** Forgets the anchor of a space: only once the person accepted a restored server's chain. */
+  drop(account: string, space: string): Promise<void>;
+}
+
+/** One shorter chain the person accepted: it names the first record that was given up. */
+export interface ChainRestore {
+  seq: number;
+  link: string;
+  /** When it was accepted, in milliseconds since the epoch. */
+  at: number;
+  /** Counts the times the same record was given up. */
+  generation: number;
+  /** A chain holding that record was verified again: the server has it after all. */
+  lifted?: boolean;
+  /** The members this browser knew as removed who are in the space in the shorter chain. */
+  returned?: string[];
+  /** Those of them removed since, or whom the person chose to keep. */
+  cleared?: string[];
+}
+
+/** Who was in a space by the last chain verified here: what a shorter chain is compared with. */
+export interface KeptRoster {
+  head: { seq: number; link: string };
+  spaceKeyVersion: number;
+  /** Each collection's key version. */
+  collections: Record<string, number>;
+  members: Record<string, { rank: number; in: boolean; access: Record<string, number> }>;
+}
+
+export interface RestoreMemory {
+  restores: ChainRestore[];
+  /**
+   * The accepted shorter chain while its fingerprint hasn't been compared again: what is served
+   * has to extend it, and no key is opened.
+   */
+  uncompared?: ChainAnchor;
+  roster?: KeptRoster;
+}
+
+export interface RestoreStore {
+  load(account: string, space: string): Promise<RestoreMemory>;
+  save(account: string, space: string, memory: RestoreMemory): Promise<void>;
 }
 
 /**
@@ -106,6 +150,7 @@ const SEEN_PREFIX = 'seen/';
 const seenKey = (account: string, space: string) => `${SEEN_PREFIX}${account}/${space}`;
 const pinKey = (account: string, member: string) => `pin/${account}/${member}`;
 const floorKey = (account: string, owner: string) => `floor/${account}/${owner}`;
+const restoreKey = (account: string, space: string) => `restore/${account}/${space}`;
 const bundleKey = (account: string, writer: string, version: number) =>
   `bundle/${account}/${writer}/${version}`;
 
@@ -144,6 +189,26 @@ export function parseFloor(text: string): SignedFloor {
     };
   }
   return floor;
+}
+
+/** Reads what is kept for restored servers; anything that isn't it is an error. */
+export function parseRestoreMemory(text: string): RestoreMemory {
+  const damaged = () => new Error('what is kept of a restore is damaged');
+  const value = JSON.parse(text) as Partial<RestoreMemory> | null;
+  if (typeof value !== 'object' || value === null || !Array.isArray(value.restores)) throw damaged();
+  for (const restore of value.restores) {
+    if (!Number.isSafeInteger(restore.seq) || !isText(restore.link) || !Number.isSafeInteger(restore.generation)) {
+      throw damaged();
+    }
+    if (![restore.returned ?? [], restore.cleared ?? []].every((ids) => Array.isArray(ids) && ids.every(isText))) {
+      throw damaged();
+    }
+  }
+  return {
+    restores: value.restores,
+    ...(value.uncompared ? { uncompared: parseAnchor(JSON.stringify(value.uncompared)) } : {}),
+    ...(value.roster ? { roster: value.roster } : {}),
+  };
 }
 
 /** Whether `kept` is at least as far along as `next`, so `next` must not replace it. */
@@ -226,7 +291,9 @@ export function memoryStores(): {
   pins: PinStore;
   floors: FloorStore;
   bundles: BundlePinStore;
+  restores: RestoreStore;
 } {
+  const restores = new Map<string, string>();
   const floors = new Map<string, SignedFloor>();
   const bundles = new Map<string, string>();
   const anchors = new Map<string, ChainAnchor>();
@@ -246,6 +313,18 @@ export function memoryStores(): {
       },
       async markSeen(account, space) {
         seen.add(seenKey(account, space));
+      },
+      async drop(account, space) {
+        anchors.delete(anchorKey(account, space));
+      },
+    },
+    restores: {
+      async load(account, space) {
+        const text = restores.get(restoreKey(account, space));
+        return text === undefined ? { restores: [] } : parseRestoreMemory(text);
+      },
+      async save(account, space, memory) {
+        restores.set(restoreKey(account, space), JSON.stringify(memory));
       },
     },
     pins: {
@@ -330,7 +409,7 @@ function open(factory: IDBFactory): Promise<IDBDatabase> {
 export function indexedDbStores(
   seal: LocalSeal,
   factory: IDBFactory = indexedDB,
-): { anchors: AnchorStore; pins: PinStore; floors: FloorStore; bundles: BundlePinStore } {
+): { anchors: AnchorStore; pins: PinStore; floors: FloorStore; bundles: BundlePinStore; restores: RestoreStore } {
   async function withStore<T>(
     name: string,
     mode: IDBTransactionMode,
@@ -435,6 +514,16 @@ export function indexedDbStores(
     async markSeen(account, space) {
       await write(ANCHORS, seenKey(account, space), '1');
     },
+    async drop(account, space) {
+      await withStore(ANCHORS, 'readwrite', (s) => s.delete(anchorKey(account, space)));
+    },
+  };
+  const restores: RestoreStore = {
+    async load(account, space) {
+      const text = await read(ANCHORS, restoreKey(account, space));
+      return text === undefined ? { restores: [] } : parseRestoreMemory(text);
+    },
+    save: (account, space, memory) => write(ANCHORS, restoreKey(account, space), JSON.stringify(memory)),
   };
   const pins: PinStore = {
     load: (account, member) => read(PINS, pinKey(account, member)),
@@ -454,7 +543,7 @@ export function indexedDbStores(
       if ((await read(ANCHORS, key)) === undefined) await write(ANCHORS, key, fingerprint);
     },
   };
-  return { anchors, pins, floors, bundles };
+  return { anchors, pins, floors, bundles, restores };
 }
 
 /**
@@ -507,6 +596,7 @@ export function defaultStores(seal: LocalSeal): {
   pins: PinStore;
   floors: FloorStore;
   bundles: BundlePinStore;
+  restores: RestoreStore;
 } {
   try {
     if (typeof indexedDB !== 'undefined') return indexedDbStores(seal);

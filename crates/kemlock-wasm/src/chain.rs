@@ -170,19 +170,29 @@ impl HeldChain {
     }
 }
 
-/// What the chain says of a member it took out, for their signature on the space's manifest.
+/// What the chain says of a member who could write once and may not any more, taken out or left
+/// without edit, for their signature on the space's manifest (kemlock-core's `space_state.dart`).
 struct Former {
-    /// Their last bundle: it only verifies what they signed before the removal.
+    /// The bundle they had while they could write: it only verifies what they signed then.
     bundle: Bundle,
-    /// Whether they could edit a collection when they were removed.
+    /// Whether they ever lost edit on their last collection, or were removed holding it.
     writer: bool,
-    /// Whether the space key was replaced since. The server takes a manifest again from then on, so
-    /// their signature counts for none a device doesn't hold yet, and a later removal that marks
-    /// the keys again changes nothing of that.
-    replaced: bool,
+    /// Set once the space key was replaced after that: for each collection then in the space, the
+    /// first key version made by the replacement or after it. The server takes a manifest again
+    /// from then on, and a later removal that marks the keys again changes nothing of it.
+    replaced: Option<BTreeMap<Id, u32>>,
 }
 
-/// The members taken out, read off the records of a chain `verify_chain` has just accepted.
+/// Whether `member` has edit on a collection.
+fn writes(state: &State, member: &Id) -> bool {
+    state
+        .collections
+        .keys()
+        .any(|c| state.access(member, c).is_some_and(|rights| rights.edit))
+}
+
+/// The former writers and the members taken out, read off the records of a chain `verify_chain` has
+/// just accepted.
 fn formers(space: &Id, chain: &[SignedRecord]) -> BTreeMap<Id, Former> {
     let mut state = State::empty();
     let mut out: BTreeMap<Id, Former> = BTreeMap::new();
@@ -193,30 +203,68 @@ fn formers(space: &Id, chain: &[SignedRecord]) -> BTreeMap<Id, Former> {
         };
         let next = applied.state;
         for (id, before) in &state.members {
-            let removed = next
-                .members
-                .get(id)
-                .is_some_and(|after| after.status == Status::Removed);
-            if before.status == Status::Confirmed
-                && removed
-                && let Some(bundle) = &before.bundle
+            let Some(after) = next.members.get(id) else {
+                continue;
+            };
+            if before.status != Status::Removed && after.status == Status::Removed {
+                let wrote = before.bundle.is_some() && writes(&state, id);
+                let existing = out.remove(id);
+                let writer = existing.as_ref().is_some_and(|f| f.writer);
+                // One who lost their last edit earlier stays the former writer they were then.
+                let replaced = if wrote {
+                    None
+                } else {
+                    existing.as_ref().and_then(|f| f.replaced.clone())
+                };
+                let bundle = if wrote || !writer {
+                    before.bundle.clone().or(existing.map(|f| f.bundle))
+                } else {
+                    existing.map(|f| f.bundle)
+                };
+                if let Some(bundle) = bundle {
+                    out.insert(
+                        *id,
+                        Former {
+                            bundle,
+                            writer: wrote || writer,
+                            replaced,
+                        },
+                    );
+                }
+            } else if after.status == Status::Confirmed
+                && writes(&state, id)
+                && !writes(&next, id)
+                && let Some(bundle) = &after.bundle
             {
-                let writer = state
-                    .collections
-                    .keys()
-                    .any(|c| state.access(id, c).is_some_and(|rights| rights.edit));
+                // The manifest they signed last may be the only one the space has.
                 out.insert(
                     *id,
                     Former {
                         bundle: bundle.clone(),
-                        writer,
-                        replaced: false,
+                        writer: true,
+                        replaced: None,
                     },
                 );
             }
         }
         if state.head.is_some() && next.space.key_version > state.space.key_version {
-            out.values_mut().for_each(|former| former.replaced = true);
+            let since: BTreeMap<Id, u32> = next
+                .collections
+                .iter()
+                .map(|(id, collection)| {
+                    let rotated = state
+                        .collections
+                        .get(id)
+                        .is_none_or(|before| collection.key_version > before.key_version);
+                    let first = collection.key_version + u32::from(!rotated);
+                    (*id, first)
+                })
+                .collect();
+            for former in out.values_mut() {
+                if former.writer && former.replaced.is_none() {
+                    former.replaced = Some(since.clone());
+                }
+            }
         }
         state = next;
     }
@@ -285,12 +333,15 @@ struct MemberOut {
     /// member did not sign for: the page asks for the new fingerprint to be compared.
     #[serde(skip_serializing_if = "Option::is_none")]
     reconfirmed_seq: Option<u64>,
-    /// Of a member taken out (kept if they join again): the bundle they had, whether they could
-    /// edit a collection then, and whether the space key was replaced since.
+    /// Of a member taken out or left without edit (kept if they join again): the bundle they had,
+    /// whether they could edit a collection, and whether the space key was replaced since.
     #[serde(skip_serializing_if = "Option::is_none")]
     former_bundle: Option<String>,
     former_writer: bool,
     former_replaced: bool,
+    /// With `formerReplaced`: per collection, the first key version made after they could write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replaced_keys: Option<BTreeMap<String, u32>>,
 }
 
 #[derive(Serialize)]
@@ -442,7 +493,12 @@ fn view_of(held: &HeldChain, me: &Id) -> ChainView {
                 .get(id)
                 .map(|f| b64::encode(&f.bundle.to_bytes())),
             former_writer: held.former.get(id).is_some_and(|f| f.writer),
-            former_replaced: held.former.get(id).is_some_and(|f| f.replaced),
+            former_replaced: held.former.get(id).is_some_and(|f| f.replaced.is_some()),
+            replaced_keys: held
+                .former
+                .get(id)
+                .and_then(|f| f.replaced.as_ref())
+                .map(|since| since.iter().map(|(c, v)| (uuid(c), *v)).collect()),
         })
         .collect();
     let keys = state
@@ -879,6 +935,17 @@ impl Session {
             .ok_or(Error::Invalid)?;
         held.trusted = true;
         held.refresh(&me)
+    }
+
+    /// Forgets the chain this unlock verified for `space`, with its keys: the person accepted the
+    /// shorter chain of a server restored from a backup, so the next one read is verified on its
+    /// own and waits for first contact again. The space stays closed until it verifies.
+    pub(crate) fn forget_space_chain(&mut self, space: &Id) -> Result<(), Error> {
+        let unlocked = self.unlocked_mut()?;
+        unlocked.spaces.chains.remove(space);
+        unlocked.spaces.drop_keys(space);
+        unlocked.spaces.refused.insert(*space);
+        Ok(())
     }
 
     /// Opens the space key or a collection key of a chained space at the chain's current version,

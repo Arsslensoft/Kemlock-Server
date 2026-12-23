@@ -191,6 +191,8 @@ export interface SpaceCrypto extends SharingCrypto {
   spaceChainView(spaceId: string): Promise<ChainView | null>;
   /** The person compared the fingerprint first contact asked for and it matched. */
   acceptFirstContact(spaceId: string): Promise<void>;
+  /** Forgets the verified chain and its keys (a restored server, once the person accepted it). */
+  forgetSpaceChain(spaceId: string): Promise<void>;
   /** Opens a key of a chained space ("space" or "collection:<uuid>") at the chain's current version. */
   openChainKey(input: {
     spaceId: string;
@@ -244,6 +246,7 @@ export const unavailableSpaceCrypto: SpaceCrypto = {
   sealLocal: () => unavailable(),
   openLocal: () => unavailable(),
   acceptFirstContact: () => unavailable(),
+  forgetSpaceChain: () => unavailable(),
   openChainKey: () => unavailable(),
 };
 
@@ -276,6 +279,7 @@ type SpaceWorker = Pick<
   | 'sealLocal'
   | 'openLocal'
   | 'acceptFirstContact'
+  | 'forgetSpaceChain'
   | 'openChainKey'
 >;
 
@@ -370,6 +374,7 @@ export function createSpaceCrypto(api: SpaceWorker): SpaceCrypto {
     sealLocal: (label, text) => api.sealLocal(label, text),
     openLocal: (label, sealed) => api.openLocal(label, sealed),
     acceptFirstContact: (spaceId) => api.acceptFirstContact(spaceId),
+    forgetSpaceChain: (spaceId) => api.forgetSpaceChain(spaceId),
     openChainKey: ({ sealed, ...rest }) => api.openChainKey({ ...rest, sealed: encodeB64(sealed) }),
     verifyBundle: (bundle, signature) => api.verifyBundle(encodeB64(bundle), encodeB64(signature)),
     ownFingerprint: () => api.ownFingerprint(),

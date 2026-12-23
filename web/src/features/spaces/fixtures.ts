@@ -153,7 +153,7 @@ export function fakeSpacesApi() {
     create: vi.fn<SpacesApi['create']>(async () => spaceView()),
     get: vi.fn<SpacesApi['get']>(async () => spaceView()),
     // No chain by default: a space made before chains.
-    chain: vi.fn<SpacesApi['chain']>(async () => []),
+    chain: vi.fn<SpacesApi['chain']>(async (_space, from) => (from ? [{ entry: 'ZQ', signature: 'cw' }] : [])),
     chainSeals: vi.fn<SpacesApi['chainSeals']>(async () => []),
     appendChain: vi.fn<SpacesApi['appendChain']>(async () => ({ link: 'bGluaw', seq: 0 })),
     sync: vi.fn<SpacesApi['sync']>(async () => ({ items: [], cursor: 'c', more: false })),

@@ -23,11 +23,20 @@ import { vaultFilterStore } from './vaultFilter';
 import { canWriteItem } from './writeAccess';
 import { type AdminFieldDef, type CustomFieldDefinitions, NO_DEFINITIONS, createCustomFieldsApi } from '@/api/customFields';
 import { createItemFilesApi } from '@/api/itemFiles';
+import { inBatches, writeBytes } from '@/import/batches';
 import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
-import { findUnlisted, keepUnlisted } from './repair';
-import { resendNewer } from './restore';
+import {
+  type UnsignedDeletion,
+  confirmDeletion,
+  findDeletions,
+  findUnlisted,
+  keepDeleted,
+  keepUnlisted,
+} from './repair';
+import { type RestoreEnv, type RestoreResult, discardKept, restore, saveAsCopies, sendKept } from './restore';
+import { createOutboxStore } from './restoreOutbox';
 import {
   type ItemData,
   type SaveInput,
@@ -36,7 +45,6 @@ import {
   deleteForGood,
   emptyTrash,
   isTrashed,
-  newestOf,
   restoreItem,
   saveItem,
   syncVault,
@@ -128,6 +136,10 @@ function publish(): void {
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
 }
 
+// What a restore still has to send, sealed in this browser so it outlives the tab.
+const outbox = createOutboxStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto);
+export const keptKey = ['vault-restore'] as const;
+
 // Coordinates full vault syncs with `vaultHooks.chainedSpaces` without deadlocking `deferredSpace`
 // against `remember()` or failing open across `410 full-sync-required` resets.
 const syncCoordinator = createVaultSyncCoordinator({
@@ -156,13 +168,19 @@ const syncCoordinator = createVaultSyncCoordinator({
     const account = session.getState().userId;
     if (account) {
       const owner = `user:${account}`;
-      repairImportedItems(deps, vaultStore, owner, () => vaultAsSigned(manifestKeeper, owner)).then(
-        (changed) => {
-          if (changed) publish();
-        },
-        // Tried again after the next sync.
-        () => undefined,
-      );
+      // While a restore still has items to send, a rewrite would set the server's copy against them.
+      outbox
+        .load(account)
+        .then((kept) =>
+          kept ? false : repairImportedItems(deps, vaultStore, owner, () => vaultAsSigned(manifestKeeper, owner)),
+        )
+        .then(
+          (changed) => {
+            if (changed) publish();
+          },
+          // Tried again after the next sync.
+          () => undefined,
+        );
     }
   },
 });
@@ -189,36 +207,81 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
   },
 });
 
-/**
- * The person said the server was restored from a backup. What it serves for these owners is taken
- * as the base, everything is read again, what this page held that is newer is written back, and the
- * signed lists are made anew.
- */
-export function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
-  // Nothing rewrites the served copies before what this page holds that is newer has gone back.
-  return withoutRepairs(async () => {
-    const account = session.getState().userId;
-    // A restored server answers 410 first: what was held before that counts too.
-    const held = newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]).filter((item) =>
-      owners.includes(item.owner),
-    );
-    for (const owner of owners) {
-      await manifestKeeper.acceptServed(owner);
-      // What this browser saw signed is of the server before the restore.
-      if (account) await floorStore.save(account, owner, {});
-    }
-    syncCoordinator.reset();
-    vaultStore.reset();
-    spaceKeys.forget();
-    manifestKeeper.reset();
-    await syncCoordinator.runSync();
-    const result = await resendNewer(deps, vaultStore, held);
+function restoreEnv(): RestoreEnv {
+  const account = session.getState().userId;
+  if (!account) throw new Error('the vault is locked');
+  return {
+    account,
+    deps,
+    store: vaultStore,
+    outbox,
+    accept: (owner) => manifestKeeper.acceptServed(owner),
+    async readAgain(owners) {
+      syncCoordinator.reset();
+      vaultStore.reset();
+      for (const owner of owners) vaultStore.restoring.add(owner);
+      spaceKeys.forget();
+      manifestKeeper.reset();
+      try {
+        await syncCoordinator.runSync();
+      } finally {
+        vaultStore.restoring.clear();
+      }
+    },
+  };
+}
+
+/** Sends what was put by, then has the signed lists made anew. */
+async function thenRepublish(owners: string[], send: () => Promise<RestoreResult>): Promise<RestoreResult> {
+  try {
+    const result = await send();
     publish();
     await manifestKeeper.settled();
     for (const owner of owners) await manifestKeeper.republish(owner);
     void manifestKeeper.verify(true);
     return result;
+  } finally {
+    void queryClient.invalidateQueries({ queryKey: keptKey });
+  }
+}
+
+/**
+ * The person said the server was restored from a backup. What it serves for these owners is taken
+ * as the base, everything is read again, what this page held that is newer is written back, and the
+ * signed lists are made anew (restore.ts).
+ */
+export function acceptRestored(owners: string[]): Promise<RestoreResult> {
+  // Nothing rewrites the served copies before what this page holds that is newer has gone back.
+  return withoutRepairs(() => thenRepublish(owners, () => restore(restoreEnv(), owners)));
+}
+
+/** What a restore has still to send, and what the person can do about it. */
+export function useKept() {
+  const vault = useQuery(vaultQuery);
+  const query = useQuery({
+    queryKey: keptKey,
+    queryFn: async () => {
+      const account = session.getState().userId;
+      return account ? await outbox.load(account) : null;
+    },
+    enabled: vault.data !== undefined,
+    retry: false,
   });
+  const retry = useMutation({
+    mutationFn: () => withoutRepairs(() => thenRepublish(query.data?.owners ?? [], () => sendKept(restoreEnv()))),
+  });
+  const copy = useMutation({
+    mutationFn: () => saveAsCopies(restoreEnv()),
+    onSettled: () => {
+      publish();
+      void queryClient.invalidateQueries({ queryKey: keptKey });
+    },
+  });
+  const discard = useMutation({
+    mutationFn: () => discardKept(restoreEnv()),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
+  });
+  return { items: query.data?.items ?? [], retry, copy, discard };
 }
 
 /** Forgets the opened items (on lock and sign-out). */
@@ -233,6 +296,7 @@ export function clearVault(): void {
   duplicatesViewStore.reset();
   queryClient.removeQueries({ queryKey: writableCollectionsKey });
   queryClient.removeQueries({ queryKey: unlistedKey });
+  queryClient.removeQueries({ queryKey: keptKey });
   queryClient.removeQueries({ queryKey: vaultKey });
 }
 onForget(clearVault);
@@ -389,7 +453,9 @@ export function useVaultActions() {
   // Several items in one batch, all or none (a dismissal on every member of a reuse group).
   const saveMany = useMutation({
     mutationFn: async (inputs: SaveInput[]) => {
-      for (let i = 0; i < inputs.length; i += 500) await saveBatch(deps, vaultStore, inputs.slice(i, i + 500));
+      // All or none while they fit one request; a longer list goes in several.
+      const size = (input: SaveInput) => writeBytes({ ...input.existing?.data, ...input.fields });
+      for (const batch of inBatches(inputs.map((input) => [input]), size)) await saveBatch(deps, vaultStore, batch);
     },
     onSuccess: publish,
     onError: afterFailure,
@@ -422,6 +488,23 @@ export function useUnlisted() {
     onError: afterFailure,
   });
   return { items: query.data ?? [], keep };
+}
+
+/** The deletions that came without a signature, and the person's say over each. */
+export function useUnsignedDeletions() {
+  const vault = useQuery(vaultQuery);
+  const items = useMemo(() => (vault.data === undefined ? [] : findDeletions(vaultStore)), [vault.data, vault.dataUpdatedAt]);
+  const keep = useMutation({
+    mutationFn: (deletion: UnsignedDeletion) => keepDeleted(deps, vaultStore, deletion),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  const remove = useMutation({
+    mutationFn: (deletion: UnsignedDeletion) => confirmDeletion(deps, vaultStore, deletion),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items, keep, remove };
 }
 
 /** Stable text fields for a form: only strings the form owns. */

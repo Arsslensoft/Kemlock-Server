@@ -6,8 +6,9 @@
 // Only what opens here under its own id, revision, kind and owner is offered, and never what a
 // signed list says is older or deleted (the keeper answers that). No React in here.
 import type { ItemDto } from '@/api/types';
+import { inBatches, writeBytes } from '@/import/batches';
 import { encodeB64 } from '@/lib/b64url';
-import { type VaultDeps, type VaultItem, type VaultStore, openDto, sealFor, spaceOf } from './vault';
+import { type VaultDeps, type VaultItem, type VaultStore, openDto, sealFor, spaceOf, tombstone } from './vault';
 
 /** Which of these unsigned revisions may be offered; null while the owner's signed list is refused. */
 export type Repairable = (
@@ -41,7 +42,7 @@ export async function findUnlisted(deps: FindDeps, store: VaultStore): Promise<V
 /**
  * Writes each item once more as it is, at the next revision: the signed API signs it and the
  * manifest lists it. The body is left alone, so no device takes it for an edit of its content.
- * Each owner's items go in batches of 500, all or none within a batch.
+ * The items go in batches the server reads (500 writes, and by size), all or none within a batch.
  */
 export async function keepUnlisted(
   deps: Pick<VaultDeps, 'api' | 'crypto'>,
@@ -89,8 +90,7 @@ export async function keepUnlisted(
       },
     });
   }
-  for (let i = 0; i < writes.length; i += 500) {
-    const batch = writes.slice(i, i + 500);
+  for (const batch of inBatches(writes.map((write) => [write]), (write) => writeBytes(write.saved.data))) {
     await deps.api.putBatch({
       writes: batch.map(({ expectedRevision, item }) => ({ expectedRevision, item })),
     });
@@ -100,4 +100,88 @@ export async function keepUnlisted(
       store.held.delete(saved.id);
     }
   }
+}
+
+/**
+ * A deletion that came without a signature, held aside. The item stays here as it was, and every
+ * edit of it would be refused, so the person settles it.
+ */
+export interface UnsignedDeletion {
+  dto: ItemDto;
+  /** The item as this browser has it; null where it has none. */
+  item: VaultItem | null;
+}
+
+export function findDeletions(store: VaultStore): UnsignedDeletion[] {
+  const out: UnsignedDeletion[] = [];
+  for (const { dto, verdict } of store.held.values()) {
+    if (verdict !== 'unsigned' || !dto.deleted) continue;
+    const item = store.items.get(dto.id);
+    out.push({ dto, item: item?.owner === dto.owner && item.data !== null ? item : null });
+  }
+  return out;
+}
+
+/** Writes the item once more above the deletion, so it stays. */
+export async function keepDeleted(
+  deps: Pick<VaultDeps, 'api' | 'crypto'>,
+  store: VaultStore,
+  { dto, item }: UnsignedDeletion,
+): Promise<void> {
+  if (!item) return;
+  const epoch = store.epoch;
+  const revision = dto.revision + 1;
+  const sealed = await sealFor(deps.crypto, {
+    id: item.id,
+    owner: item.owner,
+    kind: item.kind,
+    revision,
+    json: JSON.stringify(item.data),
+    collectionId: item.collectionId,
+  });
+  const inCollection = spaceOf(item.owner) !== null && item.collectionId ? { collectionId: item.collectionId } : {};
+  await deps.api.putItem(
+    {
+      id: item.id,
+      owner: item.owner,
+      kind: item.kind,
+      format: 'kem1',
+      revision,
+      keyVersion: sealed.keyVersion,
+      ciphertext: encodeB64(sealed.ciphertext),
+      itemKey: encodeB64(sealed.itemKey),
+      deleted: false,
+      ...inCollection,
+    },
+    { ifMatch: dto.revision },
+  );
+  if (store.epoch !== epoch) return;
+  store.items.set(item.id, { ...item, revision, keyVersion: sealed.keyVersion, unsigned: false });
+  store.held.delete(item.id);
+}
+
+/** Deletes it for good, signed, which every app takes. */
+export async function confirmDeletion(
+  deps: Pick<VaultDeps, 'api'>,
+  store: VaultStore,
+  { dto, item }: UnsignedDeletion,
+): Promise<void> {
+  const epoch = store.epoch;
+  const collectionId = item?.collectionId ?? dto.collectionId;
+  await deps.api.putItem(
+    tombstone({
+      id: dto.id,
+      owner: dto.owner,
+      kind: item?.kind ?? dto.kind,
+      revision: dto.revision,
+      keyVersion: item?.keyVersion ?? dto.keyVersion ?? 1,
+      ...(collectionId ? { collectionId } : {}),
+      data: null,
+      sizes: { ciphertext: 0, itemKey: 0 },
+    }),
+    { ifMatch: dto.revision },
+  );
+  if (store.epoch !== epoch) return;
+  store.items.delete(dto.id);
+  store.held.delete(dto.id);
 }

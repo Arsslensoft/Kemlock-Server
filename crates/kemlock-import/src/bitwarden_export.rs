@@ -895,7 +895,7 @@ fn field(name: String, value: String, kind: u8) -> FieldOut {
 /// Members that are the vault's own bookkeeping, or that are written some other way. Not `links`,
 /// which name items by an id that means nothing to Bitwarden, and not `file` and `attachments`:
 /// each holds the key of a file.
-const NOT_FIELDS: [&str; 26] = [
+const NOT_FIELDS: [&str; 27] = [
     "id",
     "name",
     "note",
@@ -922,6 +922,7 @@ const NOT_FIELDS: [&str; 26] = [
     "accountId",
     "noBackupCodes",
     "healthIgnore",
+    "importedFrom",
 ];
 
 /// Every member of `data` that has no place of its own in the item, as a custom field: hidden,
@@ -2040,6 +2041,27 @@ mod tests {
             Some("2030-01-01")
         );
         assert_eq!(field_value(me, "ID card number"), Some("I1"));
+    }
+
+    #[test]
+    fn the_mark_of_an_import_is_no_field_of_the_persons() {
+        let mark = "0123456789abcdef0123456789abcdef";
+        let items = [
+            item(
+                "l",
+                "login",
+                json!({"name": "Mail", "accountId": "c", "importedFrom": mark}),
+            ),
+            item(
+                "c",
+                "otp",
+                json!({"secret": "JBSWY3DP", "importedFrom": mark}),
+            ),
+            item("n", "note", json!({"title": "Titled", "importedFrom": mark})),
+        ];
+        let text = plain_json(ExportKind::Bitwarden, &items).expect("plain");
+        assert!(!text.contains("importedFrom"));
+        assert!(!text.contains(mark));
     }
 
     #[test]
