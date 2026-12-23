@@ -74,6 +74,8 @@
   "manifest.restore.differs": "{name}: the server has another version",
   "manifest.restore.refused": "{name}: the server refused it",
   "manifest.restore.waiting": "{name}: not sent yet",
+  "manifest.restore.held": "{count, plural, one {This browser holds # item that is newer than what the server has since it was restored. Send it?} other {This browser holds # items that are newer than what the server has since it was restored. Send them?}}",
+  "manifest.restore.send": "Send",
   "manifest.restore.toDelete": "{name}: not deleted again yet",
   "manifest.restore.ask": "{count, plural, one {The restored server brought back # item that was deleted. Delete it again?} other {The restored server brought back # items that were deleted. Delete them again?}}",
   "manifest.restore.deleteAgain": "Delete them again",

@@ -15,6 +15,7 @@ import {
   keepBroughtBack,
   putBy,
   restore,
+  restoreOffered,
   saveAsCopies,
   sendKept,
   sendUnsent,
@@ -318,13 +319,15 @@ describe('what was put by of an owner nothing was said of', () => {
     await putBy(run.env, [item('same', 2), item('newer', 2), item('gone', 2), item('lost', 2)]);
     run.store.cursor = 'c';
     run.store.items.set('same', item('same', 2));
-    run.store.items.set('newer', item('newer', 3));
+    run.store.items.set('newer', item('newer', 3, 'changed'));
     run.store.deletedServed.set(`${OWNER}|gone`, 3);
     const left = async () => (await run.outbox.load(ACCOUNT))?.items.map((entry) => entry.id);
     await drop(run, false);
     expect(await left()).toEqual(['newer', 'gone', 'lost']);
     await drop(run, true);
     expect(await left()).toEqual(['lost']);
+    // The server's list is good and it lacks this one: it is shown and asked about.
+    expect(restoreOffered.get().map((entry) => entry.id)).toEqual(['lost']);
     await drop(run, true, { lost: 3 });
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });

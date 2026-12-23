@@ -52,6 +52,26 @@ export const restoreStorage = {
   },
 };
 
+let offered: Unsent[] = [];
+const offeredWatchers = new Set<() => void>();
+
+/**
+ * What is put by and the server, its list good again, lacks or has older: someone else said it was
+ * restored first. It is shown and asked about.
+ */
+export const restoreOffered = {
+  get: (): Unsent[] => offered,
+  set(entries: Unsent[]): void {
+    if (entries.length === 0 && offered.length === 0) return;
+    offered = entries;
+    for (const watcher of offeredWatchers) watcher();
+  },
+  subscribe(watcher: () => void): () => void {
+    offeredWatchers.add(watcher);
+    return () => offeredWatchers.delete(watcher);
+  },
+};
+
 export interface RestoreEnv {
   account: string;
   deps: VaultDeps;
@@ -400,8 +420,8 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
 
 /**
  * Drops what was put by of owners not said to be restored once the server is seen to have it: the
- * very copy always, a newer or deleted one only where the owner's signed list and items agree
- * (`clean`), which no restored server's do.
+ * same content at any revision always, a newer or deleted one only where the owner's signed list
+ * and items agree (`clean`). What is left of such an owner is offered (`restoreOffered`).
  */
 export async function dropConfirmed(
   env: Kept & {
@@ -413,6 +433,7 @@ export async function dropConfirmed(
   const { store } = env;
   const state = await env.outbox.load(env.account);
   const undecided = state?.items.filter((entry) => !(entry.owner in state.accepted)) ?? [];
+  if (undecided.length === 0) restoreOffered.set([]);
   // Only against a whole read of the server.
   if (undecided.length === 0 || store.cursor === undefined) return;
   const epoch = store.epoch;
@@ -426,7 +447,7 @@ export async function dropConfirmed(
       .filter((entry) => {
         const served = store.items.get(entry.id);
         const here = served?.owner === entry.owner ? served : undefined;
-        if (here && here.revision === entry.revision && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
+        if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
           return true;
         }
         const seen = clean.get(entry.owner);
@@ -436,6 +457,7 @@ export async function dropConfirmed(
       })
       .map(signatureOf),
   );
+  restoreOffered.set(undecided.filter((entry) => clean.get(entry.owner) && !done.has(signatureOf(entry))));
   if (done.size === 0) return;
   await env.outbox.update(env.account, (latest) => ({
     ...latest,
@@ -489,6 +511,15 @@ export async function saveAsCopies(env: RestoreEnv): Promise<void> {
       pruned({ ...latest, items: latest.items.filter((other) => signatureOf(other) !== copied) }),
     );
   }
+}
+
+/** The person gives up what was offered; nothing else that is put by goes. */
+export async function discardOffered(env: Kept, entries: Unsent[]): Promise<void> {
+  const gone = new Set(entries.map(signatureOf));
+  await env.outbox.update(env.account, (state) =>
+    pruned({ ...state, items: state.items.filter((entry) => !gone.has(signatureOf(entry))) }),
+  );
+  restoreOffered.set(restoreOffered.get().filter((entry) => !gone.has(signatureOf(entry))));
 }
 
 /** The person gives up what is still to be sent. What no restore was accepted for stays put by. */

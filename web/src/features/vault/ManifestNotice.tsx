@@ -119,6 +119,44 @@ const KEPT: Record<'differs' | 'refused' | 'waiting' | 'toDelete', MessageId> = 
   toDelete: 'manifest.restore.toDelete',
 };
 
+/**
+ * Newer copies this browser holds that the server, restored and already accepted elsewhere, doesn't.
+ */
+export function OfferedNoticeView({
+  items,
+  busy = false,
+  onSend,
+  onDiscard,
+}: {
+  items: Unsent[];
+  busy?: boolean;
+  onSend(): void;
+  onDiscard(): void;
+}) {
+  const t = useT();
+  if (items.length === 0) return null;
+  return (
+    <Notice tone="warn" live>
+      <p>{t('manifest.restore.held', { count: items.length })}</p>
+      <ul>
+        {items.slice(0, SHOWN).map((item, index) => (
+          <li key={`${item.owner}|${item.id}|${index}`}>
+            {itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } })}
+          </li>
+        ))}
+      </ul>
+      <div className="actions">
+        <Button size="small" isDisabled={busy} onPress={onSend}>
+          {t('manifest.restore.send')}
+        </Button>
+        <Button size="small" isDisabled={busy} onPress={onDiscard}>
+          {t('manifest.restore.discard')}
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
 /** What a restore has still to send, by name, with what can be done about it. */
 export function KeptNoticeView({
   items,
@@ -227,7 +265,14 @@ export function ManifestNotice() {
   });
   const unstored = accept.error instanceof NotStored;
   const described = accept.error ? describeError(accept.error) : undefined;
-  const failure = kept.retry.error ?? kept.copy.error ?? kept.discard.error ?? kept.remove.error ?? kept.leave.error;
+  const failure =
+    kept.retry.error ??
+    kept.copy.error ??
+    kept.discard.error ??
+    kept.remove.error ??
+    kept.leave.error ??
+    kept.send.error ??
+    kept.drop.error;
   const keptError = failure ? describeError(failure) : undefined;
   return (
     <>
@@ -255,6 +300,12 @@ export function ManifestNotice() {
           <p>{t('manifest.restore.spacesWaiting', { count: waiting })}</p>
         </Notice>
       ) : null}
+      <OfferedNoticeView
+        items={kept.offered}
+        busy={kept.send.isPending || kept.drop.isPending}
+        onSend={() => kept.send.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
+        onDiscard={() => kept.drop.mutate()}
+      />
       <KeptNoticeView
         items={kept.items}
         busy={accept.isPending || kept.retry.isPending || kept.copy.isPending || kept.remove.isPending}
