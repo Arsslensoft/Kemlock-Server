@@ -4,6 +4,7 @@
 // lists the hosts. The web vault's own `urls` is kept in step so older readers still see them.
 // Reading tolerates any of the three.
 import type { MessageId } from '@/i18n';
+import { normaliseWebsite } from '@/features/reports/sites';
 import { hostOfWebsite, registrableDomain } from '@/lib/psl';
 import type { ItemData } from './vault';
 
@@ -81,6 +82,10 @@ export function readWebsites(data: ItemData | null | undefined): WebsiteRule[] {
  * The fields to merge into the item: the three forms, in step. A blank website is dropped. `websites`
  * lists the hosts the rules fill on, so a regular expression and the Never rule leave it; `urls`
  * keeps the Never ones (they are the person's record) and leaves only the regular expressions out.
+ *
+ * The hosts are spelled as core spells them (no `www.`, Punycode): core treats `websites` as the
+ * authority and drops a rule whose host it doesn't find there. An address core reads no host from
+ * (a lone label, an IPv6 literal) stays in `uris` alone, as core keeps it.
  */
 export function writeWebsites(rules: WebsiteRule[]): {
   uris: Array<{ uri: string; match?: number }>;
@@ -91,8 +96,8 @@ export function writeWebsites(rules: WebsiteRule[]): {
   const hosts = new Set<string>();
   for (const rule of kept) {
     if (rule.match === 'regex' || rule.match === 'never') continue;
-    const host = hostOfWebsite(rule.uri);
-    if (host !== '') hosts.add(host);
+    const host = normaliseWebsite(rule.uri);
+    if (host !== null) hosts.add(host);
   }
   return {
     uris: kept.map((r) =>

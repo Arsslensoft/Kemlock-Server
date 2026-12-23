@@ -3,18 +3,24 @@
 // read-only ("Change it there"); only the original item edits them. Unlinked, the code has a
 // website field of its own, stored as `websites`, the list of hosts the Kemlock app writes on a
 // code (kemlock-core `OtpAccount.websites`).
+import { normaliseWebsite } from '@/features/reports/sites';
 import { hostOfWebsite } from '@/lib/psl';
 import type { ItemData, VaultItem } from './vault';
 import { type WebsiteRule, readWebsites, writeWebsites } from './websites';
 
+/** The host of an address: as core spells it, else as this app reads it (a lone label, IPv6). */
+function hostKey(uri: string): string {
+  return normaliseWebsite(uri) ?? hostOfWebsite(uri);
+}
+
 function fillsOnHost(rule: WebsiteRule): boolean {
-  return rule.match !== 'regex' && rule.match !== 'never' && hostOfWebsite(rule.uri) !== '';
+  return rule.match !== 'regex' && rule.match !== 'never' && hostKey(rule.uri) !== '';
 }
 
 /** The hosts an item's websites fill on, each once, in order. */
 export function hostsOfItem(data: ItemData | null | undefined): string[] {
   const hosts = new Set<string>();
-  for (const rule of readWebsites(data)) if (fillsOnHost(rule)) hosts.add(hostOfWebsite(rule.uri));
+  for (const rule of readWebsites(data)) if (fillsOnHost(rule)) hosts.add(hostKey(rule.uri));
   return [...hosts];
 }
 
@@ -45,7 +51,7 @@ export function linkedWebsites(links: readonly string[], items: readonly VaultIt
 export function parseHosts(text: string): string[] {
   const hosts = new Set<string>();
   for (const part of text.split(/[\s,;]+/)) {
-    const host = hostOfWebsite(part);
+    const host = hostKey(part);
     if (host !== '') hosts.add(host);
   }
   return [...hosts];
@@ -67,7 +73,7 @@ export function websiteFields(text: string, existing: ItemData | null | undefine
   const rules = readWebsites(existing);
   const next: WebsiteRule[] = hosts.map(
     (host) =>
-      rules.find((rule) => fillsOnHost(rule) && hostOfWebsite(rule.uri) === host) ?? { uri: host, match: 'default' },
+      rules.find((rule) => fillsOnHost(rule) && hostKey(rule.uri) === host) ?? { uri: host, match: 'default' },
   );
   const written = writeWebsites([...next, ...rules.filter((rule) => !fillsOnHost(rule))]);
   return {
