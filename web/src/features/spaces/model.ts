@@ -27,7 +27,11 @@ import type { SpaceReportsApi } from '@/api/spaceReports';
 import type { ItemDto } from '@/api/types';
 import type { ChainBuilt, ChainChange, ChainReplacement, ChainView } from '@/crypto/types';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
-import { type ManifestEntry, ciphertextHash } from '@/manifest/format';
+import {
+  type ManifestEntry,
+  ciphertextHash,
+  isBlank,
+} from '@/manifest/format';
 import type { AcceptedList } from '@/manifest/keeper';
 import type { WriteVerdict } from '@/manifest/writes';
 import { type Fingerprint, fingerprintBytes } from '@/sharing/bundle';
@@ -1258,7 +1262,10 @@ async function vouchedOf(
       continue;
     }
     const later =
-      (list.byFormer || !entry || entry.revision < item.revision) &&
+      (list.byFormer ||
+        !entry ||
+        entry.revision < item.revision ||
+        (isBlank(entry) && entry.revision === item.revision)) &&
       (list.deleted[item.id]?.revision ?? 0) < item.revision &&
       (!floored || floored.revision < item.revision);
     (later && served.has(item.id) ? candidates : rest).push(item);

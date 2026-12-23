@@ -36,7 +36,15 @@ import {
   recordDeleted,
   sameEntries,
 } from './compare';
-import { type Manifest, type ManifestEntry, TOMBSTONE_HASH, ciphertextHash, decodeManifest, encodeManifest } from './format';
+import {
+  type Manifest,
+  type ManifestEntry,
+  TOMBSTONE_HASH,
+  ciphertextHash,
+  decodeManifest,
+  encodeManifest,
+  isBlank,
+} from './format';
 import type { WriteVerdict } from './writes';
 import type { ManifestRecord, RecordStore } from './records';
 
@@ -247,6 +255,21 @@ function vouchedEntries(checked: Checked): ManifestEntry[] {
   });
 }
 
+/**
+ * What the next list starts from: what `checked` vouches for, and a blank entry for every other
+ * item a former writer's names, so that none drops off it because this browser didn't take it in.
+ * The former writer's own entry is never copied.
+ */
+function carriedEntries(checked: Checked): ManifestEntry[] {
+  const vouched = vouchedEntries(checked);
+  if (!checked.byFormer) return vouched;
+  const kept = new Set(vouched.map((entry) => entry.id));
+  const blank = (checked.accepted?.entries ?? [])
+    .filter((entry) => !entry.deleted && !kept.has(entry.id))
+    .map((entry) => ({ ...entry, hash: TOMBSTONE_HASH }));
+  return [...vouched, ...blank];
+}
+
 /** What this browser keeps of an accepted list. */
 function recordOf(checked: Checked, manifest: string, counter: number, deleted: DeletedRecord): ManifestRecord {
   return {
@@ -283,8 +306,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
   /** With `restored`: what the record held before it was dropped, to carry over. */
   const before = new Map<string, ManifestEntry[]>();
   /**
-   * By owner, what the list to be signed would leave out of one signed after a restore or over a
-   * former writer's, and what was agreed to.
+   * With `restored`: by owner, what the list to be signed would leave out, and what was agreed
+   * to.
    */
   const leftOut = new Map<string, string[]>();
   const agreed = new Map<string, Set<string>>();
@@ -511,13 +534,12 @@ export function createManifestKeeper(deps: KeeperDeps) {
   }
 
   /**
-   * Whether the list of a space, accepted here while its signer could still write, is now a former
-   * writer's, and this account may sign it in their place: a browser with no copy of its own takes
-   * next to nothing on a former writer's list.
+   * Whether the signer of a space's list may write no more, and this account may sign it in their
+   * place: a browser with no copy of its own takes next to nothing on a former writer's list.
    */
   async function signerLeft(owner: string, account: string, checked: Checked): Promise<boolean> {
     const { signer } = checked;
-    if (!owner.startsWith('space:') || checked.byFormer || !checked.accepted || !signer || signer === account) {
+    if (!owner.startsWith('space:') || !checked.accepted || !signer || signer === account) {
       return false;
     }
     const space = owner.slice('space:'.length);
@@ -554,9 +576,15 @@ export function createManifestKeeper(deps: KeeperDeps) {
     if (checked.problem || refused.has(owner)) return;
     const listed = new Map(vouchedEntries(checked).map((entry) => [entry.id, entry.revision]));
     const flagged = new Set(findings.map((finding) => finding.id));
+    const blank = new Map(
+      (checked.accepted?.entries ?? []).filter(isBlank).map((entry) => [entry.id, entry.revision]),
+    );
+    // A blank entry whose item was taken in is signed with its hash.
     const behind = [...ledger].some(
       ([id, item]) =>
-        item.mine === true && (item.opened || item.deleted) && !flagged.has(id) && (listed.get(id) ?? 0) < item.revision,
+        !flagged.has(id) &&
+        ((item.mine === true && (item.opened || item.deleted) && (listed.get(id) ?? 0) < item.revision) ||
+          (item.opened && blank.get(id) === item.revision)),
     );
     const left = await signerLeft(owner, account, checked);
     if (mine !== epoch) return;
@@ -634,21 +662,16 @@ export function createManifestKeeper(deps: KeeperDeps) {
               item?.revision === entry.revision && item.hash === entry.hash && item.deleted === entry.deleted
             );
           })
-        : vouchedEntries(checked);
+        : carriedEntries(checked);
       const entries = mergeEntries(base, ledger, deleted, skip, now(), over || checked.byFormer);
-      if (over || checked.byFormer) {
+      if (over) {
         const signing = new Set(entries.map((entry) => entry.id));
-        // What a list names is never left out of the next one in silence: here, one a former
-        // writer signed, or what there was before a restore.
-        const named = over
-          ? [
-              ...[...ledger].filter(([, item]) => !item.deleted).map(([id]) => id),
-              ...carried.filter((entry) => !entry.deleted).map((entry) => entry.id),
-            ]
-          : (accepted?.entries ?? [])
-              .filter((entry) => !entry.deleted && ledger.get(entry.id)?.deleted !== true)
-              .map((entry) => entry.id);
-        const dropped = new Set(named.filter((id) => !signing.has(id)));
+        const dropped = new Set(
+          [
+            ...[...ledger].filter(([, item]) => !item.deleted).map(([id]) => id),
+            ...carried.filter((entry) => !entry.deleted).map((entry) => entry.id),
+          ].filter((id) => !signing.has(id)),
+        );
         if ([...dropped].some((id) => !agreed.get(checked.key)?.has(id))) {
           leftOut.set(owner, [...dropped].sort());
           throw new LeftOut();
@@ -964,7 +987,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
             // Written over a deletion, or an id made again long after one: the person may keep it.
             if (entry?.deleted && revision <= entry.revision && !(seen && tombstoneExpired(seen, now()))) return false;
             if (seen && revision <= seen.revision && !tombstoneExpired(seen, now())) return false;
-            return !entry || entry.revision < revision;
+            return !entry || entry.revision < revision || (isBlank(entry) && entry.revision === revision);
           })
           .map((item) => item.id),
       );

@@ -23,7 +23,12 @@
 // kemlock-core): two servers of a federation may each pick another head at one revision, and the
 // next signed manifest lists the one served. A copy signed by a member since removed counts as
 // signed only when it is the very copy this browser accepted before (vault.ts).
-import { TOMBSTONE_HASH, type Manifest, type ManifestEntry } from './format';
+import {
+  TOMBSTONE_HASH,
+  type Manifest,
+  type ManifestEntry,
+  isBlank,
+} from './format';
 
 /** What the server served of one item: its revision and the hash of its ciphertext (hex). */
 export interface Served {
@@ -138,6 +143,8 @@ function classify(
   if (item.revision < entry.revision) return 'rolled-back';
   if (item.revision > entry.revision) return 'unlisted';
   if (item.deleted === entry.deleted && item.hash === entry.hash) return 'expected';
+  // A blank entry says nothing of the copy: its signature, or the vault, decides.
+  if (!item.deleted && isBlank(entry)) return 'unlisted';
   return item.signed ? 'sibling' : 'conflict';
 }
 
@@ -264,7 +271,11 @@ export function mergeEntries(
     // Held for a newer copy nobody vouches for: the accepted one stays listed, so that it can't be
     // withheld or served older to a device that never had it.
     if (item.kept && !item.opened && !item.own && !item.deleted && !deleted[id]) {
-      if (!before || (!before.deleted && item.kept.revision > before.revision)) {
+      if (
+        !before ||
+        (!before.deleted && item.kept.revision > before.revision) ||
+        (isBlank(before) && item.kept.revision === before.revision)
+      ) {
         byId.set(id, { id, revision: item.kept.revision, hash: item.kept.hash, deleted: false });
       }
     }
@@ -292,7 +303,7 @@ export function mergeEntries(
     } else if (!item.deleted && listed.deleted && seen && now !== undefined && tombstoneExpired(seen, now)) {
       // Made again from revision 1: it takes the place of the tombstone the server dropped.
       byId.set(id, entry);
-    } else if (item.revision === listed.revision && item.signed && !listed.deleted) {
+    } else if (item.revision === listed.revision && !listed.deleted && (item.signed || isBlank(listed))) {
       byId.set(id, entry);
     }
   }

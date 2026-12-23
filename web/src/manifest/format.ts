@@ -17,6 +17,12 @@ const ENTRY_LEN = 16 + 8 + 32 + 1;
 /** SHA-256 of a tombstone: 32 zero bytes, as hex. */
 export const TOMBSTONE_HASH = '0'.repeat(64);
 
+/**
+ * A live entry with a tombstone's hash: it names an item at a revision and vouches for no copy of
+ * it. What a list signed over a former writer's carries of an item its signer didn't take in.
+ */
+export const isBlank = (entry: ManifestEntry): boolean => !entry.deleted && entry.hash === TOMBSTONE_HASH;
+
 /** One item the manifest vouches for. `hash` is lower-case hex of SHA-256(ciphertext). */
 export interface ManifestEntry {
   /** hyphenated lower-case UUID */

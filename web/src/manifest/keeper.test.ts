@@ -404,7 +404,7 @@ describe('a space’s manifest', () => {
     expect((await run.keeper.acceptedManifest(SPACE))?.entries).toEqual([await listed(A, 1)]);
   });
 
-  it('never leaves out in silence what a former writer’s list names', async () => {
+  it('carries what a former writer’s list names and this browser didn’t take in, as blank entries', async () => {
     const run = setup({ spaceSigner: async (_space, _signer, options) => (options?.former ? utf8(MEMBER) : null) });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 1)] }, MEMBER));
     // A was last written by the former writer, and nothing here accepted it before.
@@ -414,11 +414,21 @@ describe('a space’s manifest', () => {
     run.keeper.markComplete();
     await run.keeper.wrote([item(B, 1, 'mine', SPACE)]);
     await run.keeper.flush();
-    expect(run.api.put).not.toHaveBeenCalled();
-    expect(run.keeper.getWarning().leftOut).toEqual([{ owner: SPACE, ids: [A] }]);
+    expect(run.keeper.getWarning().leftOut).toBeUndefined();
+    expect(putBody(run.api).manifest?.entries).toEqual([
+      { id: A, revision: 1, hash: TOMBSTONE_HASH, deleted: false },
+      await listed(B, 1, 'mine'),
+    ]);
+  });
 
-    await run.keeper.agreeLeftOut(SPACE);
-    expect(putBody(run.api).manifest?.entries).toEqual([await listed(B, 1, 'mine')]);
+  it('takes a blank entry for no copy, and signs the hash once the item is taken in', async () => {
+    const run = setup();
+    const blank = { id: A, revision: 2, hash: TOMBSTONE_HASH, deleted: false };
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [blank] }));
+    await run.sync([item(A, 2)]);
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries).toEqual([await listed(A, 2)]);
   });
 
   it('signs a list again, unchanged, once its signer may write no more', async () => {

@@ -1395,10 +1395,9 @@ keeps one of them from freezing it.
   named to the person, who deletes it or keeps it (written again, `updatedAt` now). After a restored
   server is accepted, a client keeps the deletions older than 180 days and holds by them; the
   younger ones it makes again.
-- **Leaving items out.** A list signed over one that can't be read, or over a former-signed one,
-  carries the entries of the old one that still match what the client accepts. Where it would still
-  leave out an item the client has not seen deleted, the client names the items and signs only once
-  the person has said so.
+- **Leaving items out.** A list signed over one that can't be read carries the entries of the old one
+  that still match what is served. Where it would still leave out an item the client has not seen
+  deleted, the client names the items and signs only once the person has said so.
 
 ## Signed item writes
 
@@ -1596,9 +1595,15 @@ A client takes a manifest in this order:
    an old key can't have been made for those. The client says who can fix it: any member who can
    edit opens Kemlock and syncs a change.
 
-A client that may write, and accepted a space's list while its signer still could, signs that list
-again, its entries unchanged, once the signer no longer may (at the next check), so that a browser with
-no copy of its own does not meet a former writer's list.
+A blank entry names an item at a revision and vouches for no copy of it. A served revision below it
+is rolled back and an item not served at all is missing, as for any entry; a copy at its revision or
+above is taken on the client's own accepted copy or on the write signature of a member who may write
+now, and held otherwise. A client that takes the item in signs its real hash in the next list. A held
+one stays blank, so it drops off no list.
+
+A client that may write signs a space's list again once its signer no longer may (at the next check),
+whether it accepted that list before or takes it as former-signed, so that a browser with no copy of
+its own does not meet a former writer's list.
 
 **A former-signed list vouches for little.** A client takes an item on it only as a copy it accepted
 before (its floor, or an earlier list), or, above that revision, on the write signature of a member
@@ -1606,9 +1611,9 @@ who may write now; everything else is held and named. It is never a reason to li
 and a key replacement carries the same items and names the rest: nothing is sent until the person
 says to hold them, after which nobody can read them again. When the web vault signs over such a list,
 it carries an entry of it only if the last list a current writer signed, and this browser accepted,
-has the very same one; it would have listed that entry anyway. A live item the former-signed list
-names that the next list would not is never left out in silence: the person is shown which, and
-nothing is signed until they say so. A removed member's signature counts for
+has the very same one; it would have listed that entry anyway. Every other live item the
+former-signed list names it writes as a **blank entry**, never the former writer's own: the id and
+the revision with 32 zero bytes for the hash, `deleted` 0. A removed member's signature counts for
 nothing else, so a server working with them can't have what they write after the removal taken in.
 In a space with no chain nothing says what was replaced, so only a client that holds no manifest
 takes a former member's, and only as former-signed.
