@@ -326,13 +326,6 @@ pub const DEFINITIONS: &[Definition] = &[
         env: "KEMLOCK_SPACE_CHAIN_EXTERNAL_CHANGES",
     },
     Definition {
-        key: "require_2skd",
-        group: "security",
-        kind: Kind::Bool,
-        default: "false",
-        env: "KEMLOCK_REQUIRE_2SKD",
-    },
-    Definition {
         key: "allow_web_vault",
         group: "security",
         kind: Kind::Bool,
@@ -940,6 +933,11 @@ mod tests {
 
     fn def(key: &str) -> &'static Definition {
         definition(key).expect("a defined setting")
+    }
+
+    #[test]
+    fn requiring_a_secret_key_is_not_a_setting_while_no_client_can_enrol_one() {
+        assert!(definition("require_2skd").is_none());
     }
 
     #[test]

@@ -1186,7 +1186,8 @@ async fn opaque2_sk2_sig2_registration_login_upgrade_downgrade_and_epoch_rotatio
         .post("/kem/v1/auth/prelogin", json!({"email": email}))
         .await
         .json();
-    assert_eq!(pre["authProtocolVersion"], 2);
+    // What a real account registered by any client says, so it doesn't tell them apart.
+    assert_eq!(pre["authProtocolVersion"], 1);
     assert_eq!(pre["oprfSuite"], 1);
     let epoch = pre["opaqueEpoch"].as_u64().unwrap() as u32;
     let srv_kx1_pk = kx1::PublicKey::from_bytes(&unb64(

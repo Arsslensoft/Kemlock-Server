@@ -422,8 +422,9 @@ where
                 _ => None,
             })
     };
-    if let Some(v) = env_bool("KEMLOCK_REQUIRE_2SKD") {
-        api.live.set_require_2skd(v);
+    // No client can enrol a Secret Key yet, so requiring one would refuse every sign-up.
+    if env_bool("KEMLOCK_REQUIRE_2SKD") == Some(true) {
+        tracing::warn!("KEMLOCK_REQUIRE_2SKD is ignored: Secret Keys are not offered yet");
     }
     if let Some(v) = env_bool("KEMLOCK_ALLOW_WEB_VAULT") {
         api.live.set_allow_web_vault(v);

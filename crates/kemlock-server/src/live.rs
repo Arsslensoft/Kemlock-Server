@@ -230,8 +230,7 @@ pub struct Snapshot {
     pub federation_promotion: String,
     /// `space_chain_external_changes`: `queue`, `refuse` or `unchained`.
     pub space_chain_external_changes: String,
-    /// Post-breach resilience policy settings (`resilience-spec.md`, Pillars 2 & 4).
-    pub require_2skd: bool,
+    /// Post-breach resilience policy settings (`resilience-spec.md`, Pillar 4).
     pub allow_web_vault: bool,
 }
 
@@ -361,7 +360,6 @@ impl Snapshot {
             backup_recipient: text("backup_recipient")?,
             federation_promotion: text("federation_promotion")?,
             space_chain_external_changes: text("space_chain_external_changes")?,
-            require_2skd: flag(view("require_2skd")?),
             allow_web_vault: flag(view("allow_web_vault")?),
         })
     }
@@ -506,7 +504,6 @@ pub fn apply(snapshot: &Snapshot, live: &Live, limits: &Limits, mailer: &SwitchM
         .challenges
         .set_limit(snapshot.rate_second_step_challenges);
     limits.register.set_limit(snapshot.rate_register_per_hour);
-    live.set_require_2skd(snapshot.require_2skd);
     live.set_allow_web_vault(snapshot.allow_web_vault);
     mailer.follow(snapshot);
 }

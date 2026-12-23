@@ -82,11 +82,12 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let request: EmailRequest = body.json()?;
         let default_sk = u8::from(api.live.require_2skd());
         let active_epoch = api.crypto.active_epoch();
-        let has_opaque2 = api.crypto.opaque2_server_key(active_epoch).is_some();
-        let default_auth_proto = if has_opaque2 { 2 } else { 1 };
+        // What an unknown email is said to use is what a real account does: clients register with
+        // version 1, so any other answer would say the email has no account. It changes when
+        // they register with another.
         let info = api
             .prelogin()
-            .execute_with_protocol(&request.email, default_sk, active_epoch, default_auth_proto)
+            .execute_with_protocol(&request.email, default_sk, active_epoch, 1)
             .await?;
         let (server_kx1_public, server_kx1_sig, oprf_suite) =
             match api.crypto.opaque2_server_key(info.opaque_epoch) {
