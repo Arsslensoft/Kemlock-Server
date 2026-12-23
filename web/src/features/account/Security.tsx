@@ -66,6 +66,13 @@ export default function Security() {
   // The passkey made for the proof being asked for, so a wrong code is retried without the
   // authenticator being touched again.
   const preparedPasskey = useRef<{ made: PreparedPasskey; at: number } | null>(null);
+  // From the account's private keys, which this browser opened when it unlocked, not from the server.
+  const fingerprint = useQuery({
+    queryKey: ['own-fingerprint'],
+    queryFn: () => vaultCrypto.ownFingerprint(),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
   const overview = useQuery({ queryKey: ['security', 'emergency'], queryFn: () => emergencyApi.overview() });
   const [totp, setTotp] = useState<TotpState>({ open: false, enrol: undefined });
   const totpRun = useRun();
@@ -215,6 +222,7 @@ export default function Security() {
           signedWrites.error ??
           deleteAccount.error
         }
+        ownFingerprint={fingerprint.data}
         firstPassword={firstPassword.card}
         proofNeeded={proofNeeded}
         passwordProof={passwordProof}

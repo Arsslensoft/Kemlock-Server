@@ -198,6 +198,16 @@ describe('SecurityView', () => {
     expect(screen.queryByText('Duo')).not.toBeInTheDocument();
   });
 
+  it('shows the fingerprint others are told to compare here, in numbered groups', () => {
+    security({ ownFingerprint: '58184 62640 83049' });
+    const card = screen.getByRole('region', { name: "Your account's key fingerprint" });
+    expect(within(card).getAllByRole('listitem').map((group) => group.textContent)).toEqual([
+      '1Group 1: 58184',
+      '2Group 2: 62640',
+      '3Group 3: 83049',
+    ]);
+  });
+
   it('does not offer or crash on a legacy YubiKey or Duo method the server still lists', () => {
     const methods = enabledMethods({
       methods: [

@@ -242,6 +242,7 @@
   "devices.approval.phraseLabel": "The phrase worked out from the request's key",
   "devices.fingerprint.title": "Your account's key fingerprint",
   "devices.fingerprint.hint": "When you approve a new device, it asks you to type some groups of this fingerprint. Type there the groups it asks for, and continue only if the two fingerprints are the same. If it differs, the server is handing out keys that are not yours.",
+  "security.fingerprint.hint": "Someone who shares a space with you, or names you for emergency access, compares this with what their app shows for you. Read it out to them yourself, in person or on a call. If it differs, they must not confirm you.",
   "devices.approval.noFingerprint": "This browser can't show your account's key fingerprint, so the new device's keys can't be compared with it. Approve from a device that can.",
   "devices.approval.what": "Approving sends that device your account key, encrypted to a key it made for this request. The server passes it on without being able to read it. Afterwards the new device asks for some groups of your account's key fingerprint: read the groups it asks for from the one at the top of this page.",
   "devices.approval.noKey": "The server didn't send this request's key, so this browser can't work out its phrase and won't approve it. Approve it from a Kemlock app, or deny it.",

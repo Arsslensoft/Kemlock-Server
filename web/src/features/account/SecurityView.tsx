@@ -7,6 +7,7 @@ import { CopyButton } from '@/ui/CopyButton';
 import { Notice } from '@/ui/Notice';
 import { QrCode } from '@/ui/QrCode';
 import '@/styles/account.css';
+import { FingerprintCard } from './FingerprintCard';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
 import { EmergencyCard, type EmergencyCardProps } from './EmergencyCard';
 import { FirstPasswordCard, type FirstPasswordCardProps } from './FirstPasswordCard';
@@ -38,6 +39,11 @@ export interface SecurityViewProps {
   totpError?: Described | undefined;
   /** A read of the second steps failed: said above, with a button that reads again. */
   loadFailed?: { retry: () => void } | undefined;
+  /**
+   * This account's key fingerprint, which the person reads out to someone who shares a space with them;
+   * null when this browser can't work it out, undefined while it does.
+   */
+  ownFingerprint?: string | null | undefined;
   /** Turns the authenticator app off on a fresh proof; true when it went through. */
   onTurnOffTotp?: ((proof: UiProof) => Promise<boolean>) | undefined;
   onStartTotp: () => void;
@@ -103,6 +109,7 @@ export function SecurityView({
   firstPassword,
   signedWrites,
   deleteAccount,
+  ownFingerprint,
 }: SecurityViewProps) {
   const t = useT();
   const totpOn = methods?.includes('totp') ?? false;
@@ -176,6 +183,8 @@ export function SecurityView({
               <span className="tag off">{t('security.later')}</span>
             </div>
           </section>
+
+          {ownFingerprint ? <FingerprintCard fingerprint={ownFingerprint} hint={t('security.fingerprint.hint')} /> : null}
 
           <section className="card" aria-labelledby="h-2fa">
             <div className="card-head">

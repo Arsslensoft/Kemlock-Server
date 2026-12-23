@@ -10,6 +10,7 @@ import { Notice } from '@/ui/Notice';
 import { RowMenu, type RowMenuItem } from '@/ui/RowMenu';
 import '@/styles/account.css';
 import { timeAgo } from '../vault/kinds';
+import { FingerprintCard } from './FingerprintCard';
 import { type ApprovalRow, deviceKindLabelId, deviceMenu, isKemlockApp } from './devicesModel';
 import type { Described } from './errors';
 
@@ -266,33 +267,7 @@ export function DevicesView({
       ) : null}
 
       {ownFingerprint !== undefined ? (
-        <section className="card" aria-labelledby="h-fp">
-          <div className="card-head">
-            <h2 id="h-fp">{t('devices.fingerprint.title')}</h2>
-          </div>
-          {ownFingerprint ? (
-            // Numbered: the new device asks for groups by number.
-            <ol className="phrase fp-groups">
-              {ownFingerprint
-                .trim()
-                .split(/\s+/)
-                .map((group, i) => (
-                  <li key={i}>
-                    <span className="fp-n" aria-hidden="true">
-                      {i + 1}
-                    </span>
-                    <span className="sr">{t('deviceApproval.fingerprint.group', { n: i + 1 })}: </span>
-                    <span className="fp-digits">{group}</span>
-                  </li>
-                ))}
-            </ol>
-          ) : (
-            <Notice tone="warn">
-              <p>{t('devices.approval.noFingerprint')}</p>
-            </Notice>
-          )}
-          <p className="hint">{t('devices.fingerprint.hint')}</p>
-        </section>
+        <FingerprintCard fingerprint={ownFingerprint} hint={t('devices.fingerprint.hint')} />
       ) : null}
 
       {(approvals ?? []).map((row) => (
