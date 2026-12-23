@@ -23,16 +23,21 @@ const route = getRouteApi('/sign-in/device');
 
 type Ended = Exclude<ApprovalOutcome, { status: 'signed-in' }>;
 
-/** Two of the groups, numbered from 0 and ascending, picked at random. */
+/** How many of the fingerprint's groups are typed rather than shown. */
+const ASKED = 4;
+
+/** `ASKED` of the groups, numbered from 0 and ascending, picked at random. */
 function pickGroups(count: number): number[] {
-  const [a = 0, b = 0] = globalThis.crypto.getRandomValues(new Uint32Array(2));
-  const first = a % count;
-  const second = (first + 1 + (b % (count - 1))) % count;
-  return [first, second].sort((x, y) => x - y);
+  const left = Array.from({ length: count }, (_, group) => group);
+  const picked: number[] = [];
+  for (const value of globalThis.crypto.getRandomValues(new Uint32Array(ASKED))) {
+    if (left.length > 0) picked.push(...left.splice(value % left.length, 1));
+  }
+  return picked.sort((x, y) => x - y);
 }
 
 /**
- * The comparison. Two of the fingerprint's groups are hidden here and typed as the approving device
+ * The comparison. Some of the fingerprint's groups are hidden here and typed as the approving device
  * shows them, so "the same" can't be pressed without looking. They are picked at random once the
  * keys have arrived (this is mounted then), so keys made up beforehand can't have been made to
  * agree in the groups asked.
@@ -51,7 +56,6 @@ function FingerprintCompare({
   const answers = asked.map((group) => ({ want: groups[group] ?? '', got: (typed[group] ?? '').replace(/\s+/g, '') }));
   const right = answers.every(({ want, got }) => got === want);
   const filled = answers.every(({ want, got }) => got.length >= want.length);
-  const [first = 0, second = 0] = asked;
   return (
     <>
       <div className="stack">
@@ -66,7 +70,7 @@ function FingerprintCompare({
           {groups.map((group, i) => (asked.includes(i) ? '\u2022'.repeat(group.length) : group)).join(' ')}
         </p>
         <p className="hint">{t('deviceApproval.fingerprint.hint')}</p>
-        <p>{t('deviceApproval.fingerprint.typeGroups', { first: first + 1, second: second + 1 })}</p>
+        <p>{t('deviceApproval.fingerprint.typeGroups')}</p>
       </div>
       {asked.map((group) => (
         <TextInput

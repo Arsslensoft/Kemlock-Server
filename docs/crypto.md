@@ -747,8 +747,8 @@ phrase = the five words, lower case, joined by single spaces
   The new device therefore needs the account's bundle and sealed private keys, and opens its vault
   only if the public halves of the `kx1` and `sig1` private keys it opens are exactly the bundle's,
   for the account and key version it signed in with. It then shows the bundle's fingerprint
-  ("Public-key bundle and fingerprint") with two of its twelve groups hidden, picked at random after
-  the bundle arrived, and treats the vault as open only after the person has typed those two groups
+  ("Public-key bundle and fingerprint") with four of its twelve groups hidden, picked at random after
+  the bundle arrived, and treats the vault as open only after the person has typed those four groups
   as the approving device shows them (so "same" is not pressed blindly) and confirmed. Picking them
   afterwards means a forged bundle cannot have been made to agree in the groups asked. A mismatch,
   or no answer, locks the vault and ends the session. A server that forged the bundle too is caught
@@ -1593,7 +1593,9 @@ A client takes a manifest in this order:
 before (its floor, or an earlier list), or, above that revision, on the write signature of a member
 who may write now; everything else is held and named. It is never a reason to list an entry again,
 and a key replacement carries the same items and names the rest: nothing is sent until the person
-says to hold them, after which nobody can read them again. A removed member's signature counts for
+says to hold them, after which nobody can read them again. When the web vault signs over such a list,
+it carries an entry of it only if the last list a current writer signed, and this browser accepted,
+has the very same one; it would have listed that entry anyway. A removed member's signature counts for
 nothing else, so a server working with them can't have what they write after the removal taken in.
 In a space with no chain nothing says what was replaced, so only a client that holds no manifest
 takes a former member's, and only as former-signed.

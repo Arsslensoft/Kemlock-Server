@@ -41,7 +41,7 @@ describe('DeviceApprovalView', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('hides two groups of the fingerprint and opens only once both are typed as shown elsewhere', async () => {
+  it('hides four groups of the fingerprint and opens only once all are typed as shown elsewhere', async () => {
     const onCompare = vi.fn();
     const groups = ['11111', '22222', '33333', '44444', '55555', '66666', '77777', '88888', '99999', '00000', '12345', '67890'];
     renderWithIntl(
@@ -54,9 +54,10 @@ describe('DeviceApprovalView', () => {
       />,
     );
     const inputs = screen.getAllByLabelText(/^Group \d+$/);
-    expect(inputs).toHaveLength(2);
+    expect(inputs).toHaveLength(4);
     const asked = inputs.map((input) => Number((input as HTMLInputElement).labels?.[0]?.textContent?.replace('Group ', '')));
-    expect(screen.getByText(`Type groups ${asked[0]} and ${asked[1]} from your other device`)).toBeInTheDocument();
+    expect(new Set(asked).size).toBe(4);
+    expect(screen.getByText('Type the hidden groups as your other device shows them')).toBeInTheDocument();
     // The asked groups are not on this screen to copy.
     const shown = groups.map((group, i) => (asked.includes(i + 1) ? '•••••' : group)).join(' ');
     expect(screen.getByText(shown)).toBeInTheDocument();
@@ -64,14 +65,16 @@ describe('DeviceApprovalView', () => {
     const user = userEvent.setup();
     const same = screen.getByRole('button', { name: 'They are the same' });
     expect(same).toBeDisabled();
-    await user.type(inputs[0] as HTMLElement, groups[(asked[0] as number) - 1] as string);
+    for (const i of [0, 1, 2]) {
+      await user.type(inputs[i] as HTMLElement, groups[(asked[i] as number) - 1] as string);
+    }
     expect(same).toBeDisabled();
     // The last group, which was once all that was asked, or any other wrong digits, opens nothing.
-    await user.type(inputs[1] as HTMLElement, '01010');
+    await user.type(inputs[3] as HTMLElement, '01010');
     expect(same).toBeDisabled();
-    expect(screen.getByText(/not the two hidden groups/)).toBeInTheDocument();
-    await user.clear(inputs[1] as HTMLElement);
-    await user.type(inputs[1] as HTMLElement, groups[(asked[1] as number) - 1] as string);
+    expect(screen.getByText(/not the hidden groups/)).toBeInTheDocument();
+    await user.clear(inputs[3] as HTMLElement);
+    await user.type(inputs[3] as HTMLElement, groups[(asked[3] as number) - 1] as string);
     expect(same).toBeEnabled();
     await user.click(same);
     expect(onCompare).toHaveBeenLastCalledWith(true);

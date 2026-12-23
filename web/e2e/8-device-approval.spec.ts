@@ -45,12 +45,12 @@ test('a new browser signs in through an open device, with the phrase matching on
   await expect(approver.first()).toHaveText(words, { timeout: 60_000 });
   await page.getByRole('button', { name: /^Approve / }).first().click();
 
-  // The new device hides two groups of the account's key fingerprint and opens only when they are
+  // The new device hides four groups of the account's key fingerprint and opens only when they are
   // typed as the approving device shows them.
   const fingerprint = page.getByRole('region', { name: "Your account's key fingerprint" }).locator('.phrase');
   const shown = ((await fingerprint.textContent()) ?? '').trim();
   const groups = shown.split(/\s+/);
-  await expect(fresh.getByText(/^Type groups \d+ and \d+ from your other device$/)).toBeVisible({ timeout: 60_000 });
+  await expect(fresh.getByText('Type the hidden groups as your other device shows them')).toBeVisible({ timeout: 60_000 });
   for (const input of await fresh.getByLabel(/^Group \d+$/).all()) {
     const asked = await input.evaluate((element) => (element as HTMLInputElement).labels?.[0]?.textContent ?? '');
     await input.fill(groups[Number(asked.replace('Group ', '')) - 1] ?? '');
