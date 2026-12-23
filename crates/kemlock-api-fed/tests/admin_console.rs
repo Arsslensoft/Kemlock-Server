@@ -950,3 +950,24 @@ async fn the_document_names_routes_the_router_answers_and_every_write_names_the_
         );
     }
 }
+
+#[tokio::test]
+async fn one_change_of_the_servers_keys_happens_at_a_time() {
+    let e = env(1);
+    let kem = format!("{BASE}/self/kem-rotation");
+    let identity = format!("{BASE}/identity/rotate");
+    // As while another change, or the hourly refresh, holds the turn.
+    let turn = e.replica.try_identity_turn().expect("nothing else is");
+    let (status, body) = write(&e.app, Method::POST, &kem, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    // A new identity key waits for the turn and doesn't run beside the other change.
+    let early = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        write(&e.app, Method::POST, &identity, None),
+    )
+    .await;
+    assert!(early.is_err(), "{early:?}");
+    drop(turn);
+    let (status, body) = write(&e.app, Method::POST, &identity, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
