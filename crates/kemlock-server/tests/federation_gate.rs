@@ -1751,8 +1751,10 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
     DeviceRepo::remove_signed_out(c.store(), phone.id)
         .await
         .expect("signed out");
+    // The home makes the record at its visit; each replica pulls it at its own.
     c.visit(&b).await;
-    c.visit(&d).await;
+    b.visit(&c).await;
+    d.visit(&c).await;
     for server in [&at_b, &at_c, &at_d] {
         assert!(
             refuses_device(server, phone.id).await,
@@ -1854,6 +1856,9 @@ async fn a_device_added_at_one_new_home_survives_the_next_promotion_elsewhere() 
     b.visit(&c).await;
     c.visit(&b).await;
     b.visit(&c).await;
+    // D holds B's records, the one that lists the new phone among them, and applies none of
+    // the account: its copy follows A.
+    d.visit(&b).await;
 
     // B is lost and D, whose copy still follows A, takes over.
     fabric.set_down(b.id, true);
@@ -1871,6 +1876,8 @@ async fn a_device_added_at_one_new_home_survives_the_next_promotion_elsewhere() 
         .expect("B's admin accepts D");
     d.visit(&b).await;
     d.visit(&c).await;
+    b.visit(&d).await;
+    c.visit(&d).await;
 
     for node in [&b, &c] {
         Phone::new(node, &new_key).sign_in(new.id).await;
@@ -1935,6 +1942,7 @@ async fn a_former_home_cannot_have_another_spaces_member_published() {
         .await
         .expect("published");
     b.visit(&c).await;
+    c.visit(&b).await;
 
     // C takes the space over and adds D: the member's account from X goes nowhere.
     fabric.set_down(b.id, true);
