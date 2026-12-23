@@ -161,18 +161,31 @@ impl<
             Some(Again::Same(held)) => held,
             Some(Again::Replace(held)) => self.replace(&token, &raw, held, salt, now).await?,
         };
+        let rotation = |salt: &[u8; 32]| Continued {
+            family: token.family,
+            signed_in_at: token.created_at,
+            token: successor(&self.sessions.env, salt, &raw),
+        };
+        if let Some(pair) = self
+            .sessions
+            .issue_successor(&user, &device, jkt, rotation(&salt))
+            .await?
+        {
+            return Ok(pair);
+        }
+        // Another renewal replaced the successor between the look and the write: this one joins
+        // it, on the successor the token has now.
+        let theirs = self
+            .sessions
+            .tokens
+            .find(token.hash)
+            .await?
+            .and_then(|current| current.successor_salt)
+            .ok_or(AppError::SessionEnded("refresh-token-reuse"))?;
         self.sessions
-            .issue(
-                &user,
-                &device,
-                jkt,
-                Some(Continued {
-                    family: token.family,
-                    signed_in_at: token.created_at,
-                    token: successor(&self.sessions.env, &salt, &raw),
-                }),
-            )
-            .await
+            .issue_successor(&user, &device, jkt, rotation(&theirs))
+            .await?
+            .ok_or(AppError::SessionEnded("refresh-token-reuse"))
     }
 
     /// Whether `jkt` is the key of the device the token was issued to.

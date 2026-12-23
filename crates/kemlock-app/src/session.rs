@@ -222,6 +222,22 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         let now = self.env.now();
         let signed_in_at = continuing.map_or(now, |c| c.signed_in_at);
         self.issue_with(user, device, jkt, continuing, signed_in_at, now)
+            .await?
+            .ok_or(AppError::SessionEnded("refresh-token-reuse"))
+    }
+
+    /// [`issue`](Sessions::issue) for a rotation. `None`: another renewal retired this successor
+    /// after it was chosen, and put its own in its place.
+    pub(crate) async fn issue_successor(
+        &self,
+        user: &User,
+        device: &Device,
+        jkt: &str,
+        continuing: Continued,
+    ) -> Result<Option<TokenPair>, AppError> {
+        let now = self.env.now();
+        let signed_in_at = continuing.signed_in_at;
+        self.issue_with(user, device, jkt, Some(continuing), signed_in_at, now)
             .await
     }
 
@@ -238,7 +254,8 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
     ) -> Result<TokenPair, AppError> {
         let now = self.env.now();
         self.issue_with(user, device, jkt, None, signed_in_at, now)
-            .await
+            .await?
+            .ok_or(AppError::SessionEnded("refresh-token-reuse"))
     }
 
     async fn issue_with(
@@ -249,7 +266,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
         continuing: Option<Continued>,
         signed_in_at: OffsetDateTime,
         now: OffsetDateTime,
-    ) -> Result<TokenPair, AppError> {
+    ) -> Result<Option<TokenPair>, AppError> {
         let admin = is_effective_admin(user, &self.two_factor).await?;
         let family = continuing.map_or_else(|| random_uuid(&self.env), |c| c.family);
         let claims = AccessClaims {
@@ -291,16 +308,21 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             // The successor asked for again, or by two renewals at once: it is stored already,
             // and what is stored stays as it is.
             Err(StoreError::Duplicate) if continuing.is_some() => {
-                refresh_expires_at = self
+                let stored = self
                     .tokens
                     .find(hash)
                     .await?
-                    .ok_or(AppError::SessionEnded("refresh-token-reuse"))?
-                    .expires_at;
+                    .ok_or(AppError::SessionEnded("refresh-token-reuse"))?;
+                // Used and with no successor of its own: it was retired. Handing it out would
+                // make its first use reuse.
+                if stored.used_at.is_some() && stored.successor_salt.is_none() {
+                    return Ok(None);
+                }
+                refresh_expires_at = stored.expires_at;
             }
             Err(e) => return Err(e.into()),
         }
-        Ok(TokenPair {
+        Ok(Some(TokenPair {
             access_token,
             access_expires_at: claims.expires_at,
             refresh_token: b64url::encode(&raw),
@@ -308,7 +330,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
             user: user.id,
             device: device.id,
             admin,
-        })
+        }))
     }
 
     /// Writes an event; a failure is logged, never raised, because what the event describes has

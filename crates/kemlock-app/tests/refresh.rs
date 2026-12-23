@@ -844,3 +844,97 @@ async fn ending_a_session_does_not_bring_back_a_device_removed_meanwhile() {
     );
     assert!(world.store.devices_of(user).is_empty());
 }
+
+/// A token store in which another renewal replaces the successor just before it is written.
+#[derive(Clone)]
+struct RetiresTheSuccessor {
+    store: FakeStore,
+    used: [u8; 32],
+    successor: [u8; 32],
+    at: OffsetDateTime,
+}
+
+impl TokenRepo for RetiresTheSuccessor {
+    async fn insert(&self, token: &RefreshToken) -> Result<(), StoreError> {
+        if token.hash == self.successor {
+            let used = TokenRepo::find(&self.store, self.used).await?;
+            let held = used.and_then(|t| t.successor_salt).expect("a successor");
+            let retired = RefreshToken {
+                used_at: Some(self.at),
+                successor_salt: None,
+                ..token.clone()
+            };
+            TokenRepo::replace_successor(&self.store, self.used, held, [9; 32], &retired, self.at)
+                .await?;
+        }
+        TokenRepo::insert(&self.store, token).await
+    }
+
+    async fn take(
+        &self,
+        hash: [u8; 32],
+        now: OffsetDateTime,
+        salt: [u8; 32],
+    ) -> Result<Option<RefreshToken>, StoreError> {
+        TokenRepo::take(&self.store, hash, now, salt).await
+    }
+
+    async fn find(&self, hash: [u8; 32]) -> Result<Option<RefreshToken>, StoreError> {
+        TokenRepo::find(&self.store, hash).await
+    }
+
+    async fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> Result<bool, StoreError> {
+        TokenRepo::replace_successor(&self.store, hash, was, salt, retired, now).await
+    }
+
+    async fn revoke_family(&self, family: uuid::Uuid) -> Result<(), StoreError> {
+        TokenRepo::revoke_family(&self.store, family).await
+    }
+
+    async fn revoke_device(&self, device: DeviceId) -> Result<(), StoreError> {
+        TokenRepo::revoke_device(&self.store, device).await
+    }
+
+    async fn device_tokens(&self, device: DeviceId) -> Result<Vec<RefreshToken>, StoreError> {
+        TokenRepo::device_tokens(&self.store, device).await
+    }
+}
+
+#[tokio::test]
+async fn a_successor_retired_before_it_is_written_is_not_handed_out() {
+    let (world, _user, first) = signed_in().await;
+    let second = renew(&world, &first.refresh_token).await;
+    let hash = |token: &str| {
+        kemlock_crypto::hash::sha256(&kemlock_app::b64url::decode(token).expect("base64url"))
+    };
+    let racing = kemlock_app::Refresh {
+        users: world.store.clone(),
+        sessions: kemlock_app::Sessions {
+            devices: world.store.clone(),
+            tokens: RetiresTheSuccessor {
+                store: world.store.clone(),
+                used: hash(&first.refresh_token),
+                successor: hash(&second.refresh_token),
+                at: world.env.now(),
+            },
+            signer: world.signer.clone(),
+            env: world.env.clone(),
+            events: world.store.clone(),
+            two_factor: world.store.clone(),
+            config: world.config,
+        },
+    };
+    let joined = racing
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("joins the renewal that replaced the successor");
+    assert_ne!(joined.refresh_token, second.refresh_token);
+    renew(&world, &joined.refresh_token).await;
+}
