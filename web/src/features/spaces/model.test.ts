@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '@/api/errors';
+import { ApiError, NetworkError } from '@/api/errors';
 import { writeFields } from '@/api/signedWrites';
 import type { MemberViewDto, ServedItemDto } from '@/api/spaces';
 import type { ChainView } from '@/crypto/types';
@@ -960,6 +960,13 @@ describe('replacing the keys of a space that has a chain', () => {
       expect(space).toBe(SPACE);
       expect(body).toMatchObject({ keyVersion: 1, expectedRevision: 4 });
       expect(await crypto.openSpaceReport({ spaceId: SPACE, keyVersion: 1, sealed: decodeB64(body?.sealed ?? '') })).toBe(TEXT);
+    });
+
+    it('are sealed again when the answer to the replacement is lost', async () => {
+      const { spaceDeps, api, loaded, reports } = await withReports();
+      api.appendChain.mockRejectedValue(new NetworkError('offline'));
+      await expect(replaceKeys(spaceDeps, loaded)).rejects.toBeInstanceOf(NetworkError);
+      expect(reports.putReportMeta).toHaveBeenCalledTimes(1);
     });
 
     it('never fail the replacement, when they can\'t be read or written', async () => {
