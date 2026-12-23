@@ -18,7 +18,7 @@ import { resealKeys } from './reseal';
 import { spaceDeps } from './deps';
 import { acceptFirstContact } from './chain';
 import { acceptRestored } from '@/features/vault/hooks';
-import { RestoreRefused, type RestorePreview, acceptRestoredChain, keepReturned, restorePreview } from './restore';
+import { RestoreRefused, type RestorePreview, acceptRestoredChain, confirmMembers, keepReturned, restorePreview } from './restore';
 import { refreshSpaces } from './refresh';
 import {
   type SpaceDetail as Detail,
@@ -296,6 +296,13 @@ export default function SpaceDetail() {
           }).then(() => setReview(null));
         },
         dismissRestore: () => setReview(null),
+        confirmMembers: () => {
+          if (!detail) return;
+          void change(async () => {
+            await confirmMembers(spaceDeps, spaceId, meIn(detail));
+            return true;
+          });
+        },
         keepReturned: (members) => {
           if (!detail) return;
           void change(async () => {

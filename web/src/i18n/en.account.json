@@ -70,6 +70,8 @@
   "space.restore.own.accept": "Open the space",
   "space.restore.returned.body": "The restored server brought back people who had been removed: {names}. Nothing is added, changed or deleted in this space until they are removed again, or you keep them.",
   "space.restore.returned.keep": "Keep them",
+  "space.restore.unreviewed.body": "This browser couldn't tell everything the restored server lost, so someone who had been removed may be back. Nothing is added, changed or deleted in this space until you have checked the list of members. Remove anyone who shouldn't be there, then confirm.",
+  "space.restore.unreviewed.confirm": "I checked the list of members",
   "space.chain.contact.title": "Check this space before trusting it",
   "space.chain.contact.compare": "Ask {name} to read out the numbers their app shows for their account (Settings, Account security), and check they match these:",
   "space.chain.contact.pick": "The person who added you can't be used for this check any more. Pick an owner, ask them to read out the numbers their app shows for their account, and check they match:",

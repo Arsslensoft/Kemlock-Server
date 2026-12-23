@@ -136,6 +136,7 @@ export async function acceptRestoredChain(
     at: now(),
     generation,
     ...(preview.returning.length > 0 ? { returned: preview.returning } : {}),
+    ...(preview.complete ? {} : { unreviewed: true }),
   };
   // Saved first: from here on the old anchor counts for nothing, whatever happens next.
   await restoresOf(deps).save(me, spaceId, {
@@ -152,6 +153,20 @@ export async function acceptRestoredChain(
   await anchorStoreOf(deps).drop(me, spaceId);
 }
 
+/**
+ * The person checked the member list of a space whose restore couldn't be compared in full. Members
+ * known to be back still hold writes until they are removed or kept.
+ */
+export async function confirmMembers(deps: ChainDeps, spaceId: string, me: string): Promise<void> {
+  const memory = await restoresOf(deps).load(me, spaceId);
+  await restoresOf(deps).save(me, spaceId, {
+    ...memory,
+    restores: memory.restores.map(({ unreviewed: _checked, ...restore }) => restore),
+  });
+  // The next check of the chain holds them again if someone known is still back.
+  holdSpaceWrites(spaceId, false);
+}
+
 /** Writes go on although a restore brought `members` back: the person chose to keep them. */
 export async function keepReturned(deps: ChainDeps, spaceId: string, me: string, members: string[]): Promise<void> {
   const memory = await restoresOf(deps).load(me, spaceId);
@@ -163,5 +178,6 @@ export async function keepReturned(deps: ChainDeps, spaceId: string, me: string,
       return chosen.length === 0 ? restore : { ...restore, cleared: [...new Set([...(restore.cleared ?? []), ...chosen])] };
     }),
   });
-  holdSpaceWrites(spaceId, false);
+  // The member list may still wait to be checked.
+  holdSpaceWrites(spaceId, memory.restores.some((restore) => restore.unreviewed && !restore.lifted));
 }

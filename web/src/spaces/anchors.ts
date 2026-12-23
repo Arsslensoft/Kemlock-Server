@@ -65,6 +65,11 @@ export interface ChainRestore {
   returned?: string[];
   /** Those of them removed since, or whom the person chose to keep. */
   cleared?: string[];
+  /**
+   * What was lost couldn't all be told, so someone may be back unnamed: nothing is written until
+   * the person has checked the member list.
+   */
+  unreviewed?: boolean;
 }
 
 /** Who was in a space by the last chain verified here: what a shorter chain is compared with. */

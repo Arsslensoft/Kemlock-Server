@@ -57,7 +57,8 @@ export interface ChainDeps {
 export type SpaceTrust =
   | { kind: 'unchained' }
   // `returned`: members a restored server brought back, for whom nothing is written yet.
-  | { kind: 'verified'; view: ChainView; returned?: string[] }
+  // `unreviewed`: a restore couldn't be compared in full, and the member list wasn't checked since.
+  | { kind: 'verified'; view: ChainView; returned?: string[]; unreviewed?: boolean }
   // `restored`: the fingerprint is compared again because a shorter chain was accepted.
   | { kind: 'first-contact'; view: ChainView; restored?: boolean }
   // `restorable`: the chain only ends earlier than the one accepted here, at the space's home.
@@ -129,9 +130,13 @@ async function holdReturned(
       }),
     }));
   }
-  holdSpaceWrites(spaceId, returned.size > 0);
+  holdSpaceWrites(spaceId, returned.size > 0 || unreviewed(memory));
   return [...returned];
 }
+
+/** Whether a restore that still stands waits for the member list to be checked. */
+const unreviewed = (memory: RestoreMemory): boolean =>
+  memory.restores.some((restore) => restore.unreviewed && !restore.lifted);
 
 /** How far a verified view is trusted, given what is kept of restores. */
 async function settle(
@@ -149,7 +154,12 @@ async function settle(
   }
   if (!view.trusted) return { kind: 'first-contact', view };
   const returned = await holdReturned(deps, me, spaceId, view, memory);
-  return returned.length > 0 ? { kind: 'verified', view, returned } : { kind: 'verified', view };
+  return {
+    kind: 'verified',
+    view,
+    ...(returned.length > 0 ? { returned } : {}),
+    ...(unreviewed(memory) ? { unreviewed: true } : {}),
+  };
 }
 
 /** Keeps who is in the space by this chain, unless a chain further along was noted. */

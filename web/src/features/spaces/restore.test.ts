@@ -8,7 +8,7 @@ import { fakeSpaceCrypto } from '@/test/fake-space-crypto';
 import { acceptFirstContact, checkSpaceChain } from './chain';
 import { fakeSpacesApi } from './fixtures';
 import type { SpaceDeps } from './model';
-import { RestoreRefused, acceptRestoredChain, keepReturned, previewOf, restorePreview } from './restore';
+import { RestoreRefused, acceptRestoredChain, keepReturned, previewOf, restorePreview, confirmMembers } from './restore';
 import { rosterOf } from './roster';
 
 const SPACE = '20000000-0000-4000-8000-000000000001';
@@ -159,6 +159,23 @@ describe('a space whose server was restored', () => {
 
     await keepReturned(run.deps, SPACE, ME, [LEE]);
     expect(await checkSpaceChain(page(SERVED).deps, SPACE, ME)).not.toHaveProperty('returned');
+    expect(spaceWritesHeld(SPACE)).toBe(false);
+  });
+
+  it('writes nothing after a restore it could not compare, until the member list was checked', async () => {
+    await acceptedBefore();
+    // Nothing was kept of who was in the space, so nobody can be named.
+    await stores.restores.save(ME, SPACE, { restores: [] });
+    await accept();
+    const run = page(SERVED);
+    await checkSpaceChain(run.deps, SPACE, ME);
+    const trust = await acceptFirstContact(run.deps, SPACE, ME);
+    expect(trust).toMatchObject({ kind: 'verified', unreviewed: true });
+    expect(trust).not.toHaveProperty('returned');
+    expect(spaceWritesHeld(SPACE)).toBe(true);
+
+    await confirmMembers(run.deps, SPACE, ME);
+    expect(await checkSpaceChain(page(SERVED).deps, SPACE, ME)).not.toHaveProperty('unreviewed');
     expect(spaceWritesHeld(SPACE)).toBe(false);
   });
 

@@ -50,6 +50,8 @@ export interface SpaceActions extends StructureActions {
   dismissRestore?: () => void;
   /** The person keeps the members a restored server brought back. */
   keepReturned?: (members: string[]) => void;
+  /** The member list was checked after a restore that couldn't be compared in full. */
+  confirmMembers?: () => void;
   /** The person chose to open an unchained space's unsigned keys as unverified and read-only. */
   acceptUnsigned?: () => void;
   /** Replaces the keys that wait for it, for a space with a verified chain. */
@@ -629,6 +631,16 @@ export function SpaceDetailView({
               onPress={() => detail.trust?.kind === 'verified' && actions.keepReturned?.(detail.trust.returned ?? [])}
             >
               {t('space.restore.returned.keep')}
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+      {detail.trust?.kind === 'verified' && detail.trust.unreviewed ? (
+        <Notice tone="warn">
+          <p>{t('space.restore.unreviewed.body')}</p>
+          <div className="actions">
+            <Button isDisabled={busy} onPress={() => actions.confirmMembers?.()}>
+              {t('space.restore.unreviewed.confirm')}
             </Button>
           </div>
         </Notice>
