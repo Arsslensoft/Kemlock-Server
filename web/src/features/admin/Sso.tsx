@@ -371,8 +371,9 @@ export function SsoView({
                 <div className="grow">
                   <div className="mono">{entry.domain}</div>
                   <div className="hint">
+                    {/* The record is checked again later, so its value stays on screen after it passed. */}
                     {entry.verified
-                      ? t('admin.sso.domain.verified')
+                      ? t('admin.sso.domain.verified', { txt: entry.txtValue })
                       : t('admin.sso.domain.addTxt', { txt: entry.txtValue })}
                   </div>
                 </div>
