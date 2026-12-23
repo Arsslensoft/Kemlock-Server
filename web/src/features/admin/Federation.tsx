@@ -27,6 +27,38 @@ function held(vault: FedVault) {
   return vault.heldDemotion ? [vault.heldDemotion] : [];
 }
 
+/** An offer that waits: who asks, and for a vault held here, which servers it adds and removes. */
+function Offer({
+  vault,
+  changes,
+  nameOf,
+  now,
+}: {
+  vault: FedVault;
+  changes: { home: string | null; adds: string[]; removes: string[] } | null;
+  nameOf: (id: string) => string;
+  now: number | undefined;
+}) {
+  const t = useT();
+  const request = vault.request;
+  if (!request) return null;
+  // A name can be any text a peer chose: the id beside it says which server is meant.
+  const named = (ids: string[]) => ids.map((id) => `${nameOf(id)} (${shortId(id)})`).join(', ');
+  return (
+    <>
+      <div>{t(changes ? 'admin.fed.asks.change' : 'admin.fed.asks')}</div>
+      {changes?.home ? <div>{t('admin.fed.asks.home', { server: named([changes.home]) })}</div> : null}
+      {changes && changes.adds.length > 0 ? <div>{t('admin.fed.asks.adds', { servers: named(changes.adds) })}</div> : null}
+      {changes && changes.removes.length > 0 ? (
+        <div>{t('admin.fed.asks.removes', { servers: named(changes.removes) })}</div>
+      ) : null}
+      <div className="adm-cell-sub">
+        {request.by} · {relative(request.at, now)}
+      </div>
+    </>
+  );
+}
+
 function stateTag(state: PeerState): string {
   return state === 'online'
     ? 'tag ok'
@@ -112,6 +144,15 @@ export function FederationView({
   const nameOf = (id: string) => (id === self.serverId ? self.name : (peers.find((p) => p.serverId === id)?.name ?? id.slice(0, 8)));
   const stateOf = (id: string): PeerState =>
     id === self.serverId ? self.state : (peers.find((p) => p.serverId === id)?.state ?? 'online');
+  /** What accepting an offer for a vault already held changes: the admin accepts these by name. */
+  const changesOf = (vault: FedVault) => {
+    const terms = vault.request?.newVault ? undefined : vault.request?.terms;
+    if (!terms) return null;
+    const others = (ids: string[]) => ids.filter((id) => id !== self.serverId);
+    const adds = others(terms.replicas).filter((id) => !vault.replicas.includes(id));
+    const removes = others(vault.replicas).filter((id) => !terms.replicas.includes(id));
+    return { home: terms.home === vault.homeId ? null : terms.home, adds, removes };
+  };
   const offline = peers.filter((p) => p.state === 'offline');
   const promoted = vaults.find((v) => v.id === promoting);
 
@@ -383,25 +424,16 @@ export function FederationView({
                     </td>
                     <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
                     <td>
-                      {held(vault).length > 0 ? (
-                        held(vault).map((promotion) => (
-                          <div key={promotion.newHomeId}>
-                            <div>{t('admin.fed.demotion.asks', { peer: nameOf(promotion.newHomeId) })}</div>
-                            <div className="adm-cell-sub">
-                              {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
-                            </div>
-                          </div>
-                        ))
-                      ) : vault.request ? (
-                        <>
-                          <div>{t('admin.fed.asks')}</div>
+                      {held(vault).map((promotion) => (
+                        <div key={promotion.newHomeId}>
+                          <div>{t('admin.fed.demotion.asks', { peer: nameOf(promotion.newHomeId) })}</div>
                           <div className="adm-cell-sub">
-                            {vault.request.by} · {relative(vault.request.at, now)}
+                            {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
                           </div>
-                        </>
-                      ) : (
-                        t('admin.fed.none')
-                      )}
+                        </div>
+                      ))}
+                      {vault.request ? <Offer vault={vault} changes={changesOf(vault)} nameOf={nameOf} now={now} /> : null}
+                      {held(vault).length === 0 && !vault.request ? t('admin.fed.none') : null}
                     </td>
                     <td>
                       <div className="adm-row-actions">

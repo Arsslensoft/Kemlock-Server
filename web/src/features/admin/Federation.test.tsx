@@ -118,6 +118,31 @@ describe('FederationView', () => {
     expect(screen.getByRole('button', { name: 'Accept request to federate Family' })).toBeInTheDocument();
   });
 
+  it('names the servers an offer for a vault held here adds and removes, before it is accepted', () => {
+    const added = 'e'.repeat(32);
+    const held = OVERVIEW.vaults[0]!;
+    const asked = {
+      ...held,
+      replicas: [OVERVIEW.self.serverId, 'd'.repeat(32)],
+      request: { by: 'Home server', at: NOW - 60, terms: { home: held.homeId, epoch: 1, replicas: [OVERVIEW.self.serverId, added] } },
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByText('Asks to change its servers')).toBeInTheDocument();
+    expect(screen.getByText('Adds: eeeeeeee (eeeeeeee)')).toBeInTheDocument();
+    expect(screen.getByText('Removes: dddddddd (dddddddd)')).toBeInTheDocument();
+  });
+
+  it('says why both buttons are there when a promotion and an offer wait on one vault', () => {
+    const asked = {
+      ...OVERVIEW.vaults[0]!,
+      heldPromotions: [{ newHomeId: 'f'.repeat(32), epoch: 2, at: NOW - 60 }],
+      request: { by: 'Home server', at: NOW - 60 },
+    } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByText('Asks to be federated')).toBeInTheDocument();
+    expect(screen.getByText(/^Home server ·/)).toBeInTheDocument();
+  });
+
   it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {
     const onUnpair = vi.fn();
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked', name: 'Old box' })] }, { onUnpair });
