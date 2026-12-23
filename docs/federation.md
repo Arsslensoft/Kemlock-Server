@@ -857,9 +857,15 @@ account records none.
 A device signed out at a new home is **not** signed out at the account's own server, if that still
 runs or comes back: its next record lists the device again, and the replicas that follow it take it
 back. Sign a lost or stolen device out there too. A server that never held the device can't name it.
+A device whose key was cleared before its sign-out, and that had signed in again at the account's own
+server without being removed there, is the same registration, so a replica removes it until that
+server's next change of the account brings it back.
 
 A replica that was updated after it stored these two records applies them once, when it first starts
-on the new version.
+on the new version. An account record stored earlier is applied again only where no account is held
+yet, or when the space's home signed it and the copy held is not newer. So a replica updated after
+several changes of home can keep out a device that an up-to-date one would have taken back: the
+member approves it there again.
 
 **An account erased here stays erased.** A server remembers the accounts that a person, an admin or
 their home erased on it, and no `member-account` or `member-heir` record makes one again. One case
