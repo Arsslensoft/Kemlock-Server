@@ -17,6 +17,8 @@ import { signedInAccount } from './boxes';
 import { resealKeys } from './reseal';
 import { spaceDeps } from './deps';
 import { acceptFirstContact } from './chain';
+import { acceptRestored } from '@/features/vault/hooks';
+import { RestoreRefused, type RestorePreview, acceptRestoredChain, keepReturned, restorePreview } from './restore';
 import { refreshSpaces } from './refresh';
 import {
   type SpaceDetail as Detail,
@@ -59,6 +61,7 @@ function describeSpaceError(error: unknown): Described {
       values: { name: error.member.name || error.member.email },
     };
   }
+  if (error instanceof RestoreRefused) return { id: `space.restore.refused.${error.reason}` };
   if (error instanceof SpaceNotChecked) {
     return { id: error.kind === 'verified' ? 'space.error.chained' : 'space.error.unchecked' };
   }
@@ -123,6 +126,7 @@ export default function SpaceDetail() {
       });
     });
   const [replaced, setReplaced] = useState<Replaced | null>(null);
+  const [review, setReview] = useState<RestorePreview | null>(null);
   const [toReseal, setToReseal] = useState(0);
   const [resealed, setResealed] = useState<Resealed | null>(null);
   const [offboarded, setOffboarded] = useState<{ name: string; outcome: OffboardedDto } | null>(null);
@@ -195,6 +199,8 @@ export default function SpaceDetail() {
     return result;
   }
 
+  const meIn = (current: Detail) => signedInAccount(spaceDeps, current.view.me.user);
+
   /** Runs a change and says whether it worked, so a form can keep its input when it didn't. */
   async function worked(action: () => Promise<unknown>): Promise<boolean> {
     return (await change(action)) !== undefined;
@@ -248,6 +254,7 @@ export default function SpaceDetail() {
       </ConfirmDialog>
     <SpaceDetailView
       detail={detail}
+      review={review}
       loading={query.isPending}
       loadError={query.error ? describeAccountError(query.error) : undefined}
       confirming={confirming}
@@ -265,10 +272,35 @@ export default function SpaceDetail() {
         invite: (input) => worked(() => inviteMember(spaceDeps, spaceId, input, detail)),
         acceptFirstContact: () => {
           if (!detail) return;
-          void change(() => acceptFirstContact(spaceDeps, spaceId, signedInAccount(spaceDeps, detail.view.me.user))).then(
+          const restored = detail.trust?.kind === 'first-contact' && detail.trust.restored === true;
+          void change(() => acceptFirstContact(spaceDeps, spaceId, meIn(detail))).then((trust) => {
             // Its items open now that the space is trusted: the next sync tries them again.
-            () => void queryClient.invalidateQueries({ queryKey: ['vault'] }),
-          );
+            void queryClient.invalidateQueries({ queryKey: ['vault'] });
+            // What this page holds that is newer goes back to the restored server, and the signed
+            // list it serves is taken as the base.
+            if (restored && trust?.kind === 'verified') {
+              void acceptRestored([`space:${spaceId}`]).catch(() => undefined);
+            }
+          });
+        },
+        reviewRestore: () => {
+          if (!detail) return;
+          void run(() => restorePreview(spaceDeps, spaceId, meIn(detail))).then((found) => setReview(found ?? null));
+        },
+        acceptRestore: () => {
+          if (!detail || !review) return;
+          void change(async () => {
+            await acceptRestoredChain(spaceDeps, spaceId, meIn(detail), review);
+            return true;
+          }).then(() => setReview(null));
+        },
+        dismissRestore: () => setReview(null),
+        keepReturned: (members) => {
+          if (!detail) return;
+          void change(async () => {
+            await keepReturned(spaceDeps, spaceId, meIn(detail), members);
+            return true;
+          });
         },
         acceptUnsigned: () => {
           if (!detail) return;

@@ -215,6 +215,7 @@ export function createCryptoClient(factory: () => WorkerPort): CryptoApi {
     openLocal: (label, sealed) => call('openLocal', [label, sealed]),
     spaceChainView: (spaceId) => call('spaceChainView', [spaceId]),
     acceptFirstContact: (spaceId) => call('acceptFirstContact', [spaceId]),
+    forgetSpaceChain: (spaceId) => call('forgetSpaceChain', [spaceId]),
     openChainKey: (input) => call('openChainKey', [input]),
   };
 }

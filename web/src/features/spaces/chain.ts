@@ -21,10 +21,20 @@ import type {
 } from '@/api/spaces';
 import type { ChainAnchor, ChainAnchorPromotion, ChainMember, ChainView } from '@/crypto/types';
 import { decodeB64 } from '@/lib/b64url';
-import { type AnchorStore, type PinStore, memoryStores } from '@/spaces/anchors';
+import {
+  type AnchorStore,
+  type ChainRestore,
+  type KeptRoster,
+  type PinStore,
+  type RestoreMemory,
+  type RestoreStore,
+  memoryStores,
+} from '@/spaces/anchors';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import type { SpaceCrypto } from '@/spaces/crypto';
+import { holdSpaceWrites } from '@/spaces/holds';
 import { markOpenedKey } from './boxes';
+import { rosterOf } from './roster';
 
 export interface ChainDeps {
   api: SpacesApi;
@@ -35,25 +45,99 @@ export interface ChainDeps {
   chainedSpaces?: ChainedSpaceStore;
   /** Where it keeps the members whose fingerprint a person compared; in memory when left out. */
   pins?: PinStore;
+  /** What it keeps for restored servers; in memory when left out. */
+  restores?: RestoreStore;
+  /**
+   * Whether this server is the space's home: a replica may only be behind. Taken as the home when
+   * left out, for a server that federates nothing.
+   */
+  atHome?: (spaceId: string) => Promise<boolean>;
 }
 
 export type SpaceTrust =
   | { kind: 'unchained' }
-  | { kind: 'verified'; view: ChainView }
-  | { kind: 'first-contact'; view: ChainView }
-  | { kind: 'unverified'; reason: string; seq: number | null };
+  // `returned`: members a restored server brought back, for whom nothing is written yet.
+  | { kind: 'verified'; view: ChainView; returned?: string[] }
+  // `restored`: the fingerprint is compared again because a shorter chain was accepted.
+  | { kind: 'first-contact'; view: ChainView; restored?: boolean }
+  // `restorable`: the chain only ends earlier than the one accepted here, at the space's home.
+  | { kind: 'unverified'; reason: string; seq: number | null; restorable?: boolean };
 
 let fallback: ReturnType<typeof memoryStores> | undefined;
 
-function storeOf(deps: ChainDeps): AnchorStore {
+export function anchorStoreOf(deps: ChainDeps): AnchorStore {
   if (deps.anchors) return deps.anchors;
   fallback ??= memoryStores();
   return fallback.anchors;
 }
 
-function classify(view: ChainView): SpaceTrust {
+export function restoresOf(deps: ChainDeps): RestoreStore {
+  if (deps.restores) return deps.restores;
+  fallback ??= memoryStores();
+  return fallback.restores;
+}
+
+/** Whether the chain `view` is of holds the record a restore gave up. */
+function holdsRecord(restore: ChainRestore, links: readonly string[]): boolean {
+  return links[restore.seq] === restore.link;
+}
+
+/**
+ * The members a restore brought back who are in the space and neither removed again nor kept.
+ * One seen out of the space is noted: a later invitation is a new decision.
+ */
+async function holdReturned(
+  deps: ChainDeps,
+  me: string,
+  spaceId: string,
+  view: ChainView,
+  memory: RestoreMemory,
+): Promise<string[]> {
+  const inSpace = new Set(view.members.filter((m) => m.status !== 'removed').map((m) => m.id));
+  const returned = new Set<string>();
+  let changed = false;
+  const restores = memory.restores.map((restore) => {
+    if (restore.lifted) return restore;
+    const cleared = new Set(restore.cleared ?? []);
+    for (const id of restore.returned ?? []) {
+      if (cleared.has(id)) continue;
+      if (inSpace.has(id)) {
+        if (id !== me) returned.add(id);
+        continue;
+      }
+      cleared.add(id);
+      changed = true;
+    }
+    return cleared.size === 0 ? restore : { ...restore, cleared: [...cleared] };
+  });
+  if (changed) await restoresOf(deps).save(me, spaceId, { ...memory, restores });
+  holdSpaceWrites(spaceId, returned.size > 0);
+  return [...returned];
+}
+
+/** How far a verified view is trusted, given what is kept of restores. */
+async function settle(
+  deps: ChainDeps,
+  me: string,
+  spaceId: string,
+  view: ChainView,
+  memory: RestoreMemory,
+): Promise<SpaceTrust> {
   if (!view.chained) return { kind: 'unchained' };
-  return view.trusted ? { kind: 'verified', view } : { kind: 'first-contact', view };
+  // No shortcut after a restore, the account's own chain included.
+  if (memory.uncompared) {
+    holdSpaceWrites(spaceId, true);
+    return { kind: 'first-contact', view, restored: true };
+  }
+  if (!view.trusted) return { kind: 'first-contact', view };
+  const returned = await holdReturned(deps, me, spaceId, view, memory);
+  return returned.length > 0 ? { kind: 'verified', view, returned } : { kind: 'verified', view };
+}
+
+/** Keeps who is in the space by this chain, unless a chain further along was noted. */
+function rosterFor(view: ChainView, kept: KeptRoster | undefined): KeptRoster | undefined {
+  if (!view.head || (kept && kept.head.seq > view.head.seq)) return kept;
+  return rosterOf(view);
 }
 
 /** The promotions of both lists, each once: what the page already holds is never dropped. */
@@ -95,7 +179,7 @@ function anchorOf(view: ChainView, kept?: ChainAnchor): ChainAnchor | undefined 
 async function keepHeldAnchor(deps: ChainDeps, me: string, spaceId: string, view: ChainView): Promise<void> {
   try {
     if (!view.trusted || !view.head) return;
-    const store = storeOf(deps);
+    const store = anchorStoreOf(deps);
     const kept = await store.load(me, spaceId);
     if (kept?.owners && kept.seq === view.head.seq) return;
     const next = anchorOf(view, kept);
@@ -157,15 +241,28 @@ export async function checkSpaceChain(
   try {
     const held = await deps.crypto.spaceChainView(spaceId);
     if (held?.chained && held.head) {
-      const tail = await deps.api.chain(spaceId, held.head.seq + 1);
-      if (tail.length === 0) {
-        await keepHeldAnchor(deps, me, spaceId, held);
+      // Read from the head itself: a server that no longer has it was rolled back, not up to date.
+      const tail = await deps.api.chain(spaceId, held.head.seq);
+      const accepted = await anchorStoreOf(deps).load(me, spaceId);
+      if (tail.length === 1 && (accepted?.seq ?? 0) <= held.head.seq) {
+        const memory = await restoresOf(deps).load(me, spaceId);
+        if (!memory.uncompared) await keepHeldAnchor(deps, me, spaceId, held);
         void rememberChained(deps, me, spaceId);
-        return classify(held);
+        return await settle(deps, me, spaceId, held, memory);
       }
     }
-    const store = storeOf(deps);
-    const [records, anchor] = await Promise.all([deps.api.chain(spaceId), store.load(me, spaceId)]);
+    const store = anchorStoreOf(deps);
+    const [records, stored, memory] = await Promise.all([
+      deps.api.chain(spaceId),
+      store.load(me, spaceId),
+      restoresOf(deps).load(me, spaceId),
+    ]);
+    let anchor = stored;
+    // An anchor from before an accepted restore, which a tab that still held it may have put back.
+    if (anchor && (memory.uncompared || memory.restores.some((r) => !r.lifted && holdsRecord(r, anchor?.links ?? [])))) {
+      await store.drop(me, spaceId);
+      anchor = undefined;
+    }
     // When the server serves an empty chain and this browser holds no anchor, check both local
     // `seen` marks and the account's synced chained-space set before verifying so the worker itself
     // refuses the stripped chain and closes the space to unchained key operations.
@@ -183,7 +280,30 @@ export async function checkSpaceChain(
         await store.markSeen(me, spaceId);
         void rememberChained(deps, me, spaceId);
       }
-      return { kind: 'unverified', reason: verdict.reason, seq: verdict.seq };
+      // Only a chain that agrees with the anchor and ends before it has a `seq` here.
+      const restorable =
+        verdict.reason === 'rolled back' && verdict.seq !== null && anchor !== undefined && (await atHome(deps, spaceId));
+      return {
+        kind: 'unverified',
+        reason: verdict.reason,
+        seq: verdict.seq,
+        ...(restorable ? { restorable: true } : {}),
+      };
+    }
+    const accepted = memory.uncompared;
+    if (accepted && verdict.links[accepted.seq] !== accepted.links[accepted.seq]) {
+      // Not the chain the person accepted: shorter still, or another one.
+      const shorter = verdict.head !== undefined && verdict.head.seq < accepted.seq;
+      const agrees = verdict.links.every((link, i) => link === accepted.links[i]);
+      await deps.crypto.forgetSpaceChain(spaceId);
+      return shorter && agrees
+        ? {
+            kind: 'unverified',
+            reason: 'rolled back',
+            seq: verdict.head?.seq ?? null,
+            ...((await atHome(deps, spaceId)) ? { restorable: true } : {}),
+          }
+        : { kind: 'unverified', reason: 'forked', seq: null };
     }
     if (verdict.chained) {
       await store.markSeen(me, spaceId);
@@ -193,12 +313,37 @@ export async function checkSpaceChain(
       // state): a server that serves none now has taken it back.
       return { kind: 'unverified', reason: 'rolled back', seq: null };
     }
+    let kept = memory;
+    if (memory.restores.some((r) => !r.lifted && holdsRecord(r, verdict.links))) {
+      kept = {
+        ...memory,
+        restores: memory.restores.map((r) => (holdsRecord(r, verdict.links) ? { ...r, lifted: true } : r)),
+      };
+      await restoresOf(deps).save(me, spaceId, kept);
+    }
     // The anchor is kept once first contact is done, and moves forward with every chain verified.
-    const next = verdict.chained && verdict.trusted ? anchorOf(verdict, anchor) : undefined;
-    if (next) await store.save(me, spaceId, next, verdict.divergence !== undefined);
-    return classify(verdict);
+    const trusted = verdict.chained && verdict.trusted && !kept.uncompared;
+    const next = trusted ? anchorOf(verdict, anchor) : undefined;
+    if (next) {
+      await store.save(me, spaceId, next, verdict.divergence !== undefined);
+      const roster = rosterFor(verdict, kept.roster);
+      if (roster && roster.head.link !== kept.roster?.head.link) {
+        kept = { ...kept, roster };
+        await restoresOf(deps).save(me, spaceId, kept);
+      }
+    }
+    return await settle(deps, me, spaceId, verdict, kept);
   } catch {
     return { kind: 'unverified', reason: 'unreachable', seq: null };
+  }
+}
+
+/** `ChainDeps.atHome`, taken as away when it can't be told. */
+export async function atHome(deps: ChainDeps, spaceId: string): Promise<boolean> {
+  try {
+    return deps.atHome ? await deps.atHome(spaceId) : true;
+  } catch {
+    return false;
   }
 }
 
@@ -215,8 +360,12 @@ export async function acceptFirstContact(
   const view = await deps.crypto.spaceChainView(spaceId);
   if (!view?.chained) return { kind: 'unverified', reason: 'unreachable', seq: null };
   const anchor = anchorOf(view);
-  if (anchor) await storeOf(deps).save(me, spaceId, anchor);
-  return classify(view);
+  if (anchor) await anchorStoreOf(deps).save(me, spaceId, anchor);
+  const memory = await restoresOf(deps).load(me, spaceId);
+  const roster = rosterFor(view, memory.roster);
+  const compared: RestoreMemory = { restores: memory.restores, ...(roster ? { roster } : {}) };
+  await restoresOf(deps).save(me, spaceId, compared);
+  return settle(deps, me, spaceId, view, compared);
 }
 
 /** What a space is called in one of its keys' lists: the key of the space or of a collection. */

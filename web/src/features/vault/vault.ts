@@ -12,6 +12,8 @@ import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
 import { type Manifest, TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
+import { SpaceWritesHeldError } from '@/lib/errors';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { isHiddenKind } from './kinds';
 
 export type ItemData = {
@@ -279,6 +281,7 @@ export async function sealFor(crypto: VaultCrypto, item: ItemToSeal): Promise<Se
   }
   if (!item.collectionId) throw new Error('an item of a space needs a collection');
   if (!crypto.sealSpaceItem) throw new Error('this build cannot seal an item of a space');
+  if (spaceWritesHeld(space)) throw new SpaceWritesHeldError();
   return crypto.sealSpaceItem({
     spaceId: space,
     collectionId: item.collectionId,

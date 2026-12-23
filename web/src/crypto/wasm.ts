@@ -235,6 +235,7 @@ export interface WasmVault {
   sealLocal(label: string, text: string): string;
   openLocal(label: string, sealed: string): string;
   acceptFirstContact(spaceId: string): void;
+  forgetSpaceChain(spaceId: string): void;
   openChainKey(
     spaceId: string,
     key: string,

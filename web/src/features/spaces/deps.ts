@@ -1,3 +1,4 @@
+import { createPlacementApi } from '@/api/placement';
 import { api, session } from '@/app/services';
 import { createSpaceReportsApi } from '@/api/spaceReports';
 import { createSpacesApi } from '@/api/spaces';
@@ -45,6 +46,13 @@ export const spaceDeps: SpaceDeps = {
   // A key replacement seals the space's critical sites again under the new key with these.
   reports: createSpaceReportsApi(api),
   anchors: stores.anchors,
+  restores: stores.restores,
+  // This server is the space's home unless the account's placement says another one is.
+  atHome: async (spaceId) => {
+    const placement = await createPlacementApi(api).placement();
+    const vault = placement?.vaults.find((candidate) => candidate.id === spaceId);
+    return !vault || vault.servers.some((server) => server.inUse && server.role === 'home');
+  },
   chainedSpaces: {
     load: (account) =>
       vaultHooks.chainedSpaces

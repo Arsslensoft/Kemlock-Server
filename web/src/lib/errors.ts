@@ -37,6 +37,14 @@ export class TooMuchAtOnceError extends Error {
   }
 }
 
+/** A write into a space a restored server brought a removed member back to. */
+export class SpaceWritesHeldError extends Error {
+  constructor() {
+    super('Nothing is written to this space for now');
+    this.name = 'SpaceWritesHeldError';
+  }
+}
+
 export interface Described {
   id: MessageId;
   values?: Values;
@@ -46,6 +54,7 @@ export function describeError(error: unknown): Described {
   if (error instanceof NetworkError) return { id: 'error.network' };
   if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
   if (error instanceof TooMuchAtOnceError) return { id: 'error.tooMuchAtOnce' };
+  if (error instanceof SpaceWritesHeldError) return { id: 'error.spaceWritesHeld' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
   if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
   if (error instanceof SecretKeyInvalidError) {

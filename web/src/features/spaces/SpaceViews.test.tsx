@@ -448,6 +448,38 @@ describe('SpaceDetailView', () => {
     expect(screen.queryByText(/can't seal or sign keys yet/)).not.toBeInTheDocument();
   });
 
+  it('offers to review a space whose history goes back, and accepts only after the review', async () => {
+    const trust = { kind: 'unverified' as const, reason: 'rolled back', seq: 2, restorable: true };
+    const reviewRestore = vi.fn();
+    view({ detail: detail({ readable: false, name: null, trust }), actions: { ...actions(), reviewRestore } });
+    expect(screen.queryByRole('button', { name: "Use the server's copy" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Review what changes' }));
+    expect(reviewRestore).toHaveBeenCalled();
+  });
+
+  it('names who would be back before the server’s copy is used', async () => {
+    const trust = { kind: 'unverified' as const, reason: 'rolled back', seq: 2, restorable: true };
+    const acceptRestore = vi.fn();
+    view({
+      detail: detail({ readable: false, name: null, trust }),
+      actions: { ...actions(), acceptRestore },
+      review: {
+        acceptedSeq: 4,
+        servedSeq: 2,
+        head: 'l2',
+        complete: false,
+        returning: [LEE],
+        widened: [],
+        missing: [],
+        keysRolledBack: true,
+      },
+    });
+    expect(screen.getByText(/Removed members who would be back:/)).toBeInTheDocument();
+    expect(screen.getByText(/there may be more than is listed here/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: "Use the server's copy" }));
+    expect(acceptRestore).toHaveBeenCalled();
+  });
+
   it('asks to compare the confirmer’s fingerprint on first contact, and goes on only when it matches', async () => {
     const accept = vi.fn();
     const props = view({

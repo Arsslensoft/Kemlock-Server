@@ -20,6 +20,8 @@ import type {
   SpacesApi,
 } from '@/api/spaces';
 import { isApiError } from '@/api/errors';
+import { SpaceWritesHeldError } from '@/lib/errors';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { onForget } from '@/app/forget';
 import type { SpaceReportsApi } from '@/api/spaceReports';
 import type { ItemDto } from '@/api/types';
@@ -29,7 +31,7 @@ import { type ManifestEntry, ciphertextHash } from '@/manifest/format';
 import type { AcceptedList } from '@/manifest/keeper';
 import type { WriteVerdict } from '@/manifest/writes';
 import { type Fingerprint, fingerprintBytes } from '@/sharing/bundle';
-import type { AnchorStore, PinStore, SignedFloor } from '@/spaces/anchors';
+import type { AnchorStore, PinStore, RestoreStore, SignedFloor } from '@/spaces/anchors';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import type { SpaceCrypto } from '@/spaces/crypto';
 import { openSpaceKeys } from './keys';
@@ -63,6 +65,9 @@ export interface SpaceDeps {
   chainedSpaces?: ChainedSpaceStore;
   /** Where it keeps the members whose fingerprint a person compared here. */
   pins?: PinStore;
+  /** What it keeps for restored servers (`ChainDeps`). */
+  restores?: RestoreStore;
+  atHome?: (spaceId: string) => Promise<boolean>;
   /** Where it keeps the key boxes it accepted, so one sealed before keys were signed is flagged once. */
   boxes?: BoxStore;
   /** The id of the account signed in here, from the session; the server's word for it is only checked against it. */
@@ -1312,6 +1317,8 @@ export async function replaceKeys(
     // Everything this depends on is read now, so a retry after a conflict builds on the new state.
     const trust = await checkSpaceChain(deps, spaceId, detail.view.me.user);
     if (trust.kind !== 'verified') throw new SpaceNotChecked(trust.kind);
+    // New keys would be sealed to whoever a restored server brought back, and items written.
+    if (trust.returned) throw new SpaceWritesHeldError();
     const marked = new Set(trust.view.collections.filter((c) => c.marked).map((c) => c.id));
     const served = await deps.api.get(spaceId);
     const current = new Map<string, ServedItemDto>();
@@ -1437,6 +1444,7 @@ export async function resealItems(
   const { accepted, rest } = await vouchedOf(deps, spaceId, list, found, current);
   if (accepted.length === 0) return { rewritten: 0, stuck: rest.length };
   progress({ phase: 'sealing', done: 0, total: accepted.length });
+  if (spaceWritesHeld(spaceId)) throw new SpaceWritesHeldError();
   const built = await deps.crypto.buildReseal({ spaceId, items: accepted });
   if (!built.ok) throw new ChainRefused(built.reason, built.seq);
   const writes = built.writes ?? [];

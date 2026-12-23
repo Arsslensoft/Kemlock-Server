@@ -79,6 +79,7 @@ function worker() {
     sealLocal: vi.fn(async () => 'c2VhbGVk'),
     openLocal: vi.fn(async () => 'text'),
     acceptFirstContact: vi.fn(async () => undefined),
+    forgetSpaceChain: vi.fn(async () => undefined),
     openChainKey: vi.fn(async () => undefined),
   };
 }

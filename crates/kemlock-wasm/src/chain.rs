@@ -937,6 +937,17 @@ impl Session {
         held.refresh(&me)
     }
 
+    /// Forgets the chain this unlock verified for `space`, with its keys: the person accepted the
+    /// shorter chain of a server restored from a backup, so the next one read is verified on its
+    /// own and waits for first contact again. The space stays closed until it verifies.
+    pub(crate) fn forget_space_chain(&mut self, space: &Id) -> Result<(), Error> {
+        let unlocked = self.unlocked_mut()?;
+        unlocked.spaces.chains.remove(space);
+        unlocked.spaces.drop_keys(space);
+        unlocked.spaces.refused.insert(*space);
+        Ok(())
+    }
+
     /// Opens the space key or a collection key of a chained space at the chain's current version,
     /// and keeps it. `served_version` and `sealed` are what the server served for this account;
     /// `list` is the server's seal hash list for the record that committed the seal, when the

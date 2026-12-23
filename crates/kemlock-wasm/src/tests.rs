@@ -2302,6 +2302,24 @@ fn a_chain_that_ends_earlier_than_one_already_verified_is_rolled_back() {
 }
 
 #[wasm_bindgen_test]
+fn a_forgotten_chain_is_verified_on_its_own_and_waits_for_first_contact() {
+    let (space, records) = vector_chain("valid-every-kind");
+    let (mut session, _) = open_account([0xDA; 16]);
+    assert_eq!(verdict_json(&mut session, &space, &records)["ok"], true);
+    session.accept_first_contact(&space).expect("accepted");
+
+    session.forget_space_chain(&space).expect("forgotten");
+    assert!(session.space_chain_view(&space).expect("view").is_none());
+    assert_eq!(
+        session.new_space(&space, &[1; 16], "a", "b").map(|_| ()),
+        Err(Error::Invalid)
+    );
+    let shorter = verdict_json(&mut session, &space, &records[..10]);
+    assert_eq!(shorter["ok"], true);
+    assert_eq!(shorter["trusted"], false);
+}
+
+#[wasm_bindgen_test]
 fn the_page_s_anchor_makes_first_contact_done_and_refuses_a_fork() {
     let (space, records) = vector_chain("valid-every-kind");
     let (mut first, _) = open_account([0xD4; 16]);
