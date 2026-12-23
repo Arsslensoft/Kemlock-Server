@@ -106,7 +106,10 @@ function one(report: Report, kind: string, name: string): Record<string, unknown
   return found[0] as Record<string, unknown>;
 }
 
-const sitesOf = (report: Report, json: Record<string, unknown>): string[] => report.sites[String(json['id'])] ?? [];
+/** The hosts of an entry's websites, each once: the phone keeps the host it fills on and the address as it was typed. */
+const sitesOf = (report: Report, json: Record<string, unknown>): string[] => [
+  ...new Set((report.sites[String(json['id'])] ?? []).map((site) => (site.includes('://') ? new URL(site).host : site))),
+];
 
 /** Nothing the phone was served is held back, unreadable or left out. */
 function whole(report: Report, when: string): void {
@@ -484,7 +487,13 @@ test('the web vault and kemlock-core read and write the same vault and space', a
       await expect(page.locator('.row', { hasText: `${MEMBER.name} → Team logins` })).toContainText('Can view', {
         timeout: 60_000,
       });
-      const viewOnly = await phone<SpaceReport>(device, 'space', { space });
+      // The phone never saw the member's login. It holds it until the owner's browser has signed the list again, seconds
+      // after the grant (docs/crypto.md, "Former writers").
+      let viewOnly = await phone<SpaceReport>(device, 'space', { space });
+      await expect(async () => {
+        if (viewOnly.unread.length > 0) viewOnly = await phone<SpaceReport>(device, 'space', { space });
+        expect(viewOnly.unread).toEqual([]);
+      }).toPass({ timeout: 60_000 });
       whole(viewOnly, 'after the member was made view-only');
       expect.soft(one(viewOnly, 'login', written.name)).toMatchObject({ password: written.password });
 
