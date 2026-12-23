@@ -50,7 +50,9 @@ with that hint otherwise. `--target binaries` does not need it.
 
 Two-step login offers an authenticator app, security keys (WebAuthn and the older U2F) and emailed
 codes. Emailed codes are offered when `KEMLOCK_SMTP_HOST` is set (`KEMLOCK_EMAIL_2FA`,
-`KEMLOCK_EMAIL_TOKEN_SIZE`, `KEMLOCK_EMAIL_EXPIRATION_TIME` and `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` tune them). Yubico cloud OTP
+`KEMLOCK_EMAIL_TOKEN_SIZE`, `KEMLOCK_EMAIL_EXPIRATION_TIME` and `KEMLOCK_EMAIL_ATTEMPTS_LIMIT` tune them). A sign-in
+that may use an emailed code waits for it for twice as long as a code lives, and mails no new code
+in the second half: the person signs in again instead. Yubico cloud OTP
 and Duo are not supported. Use a YubiKey as a security key (FIDO2) instead.
 
 ### Browser extension sign-in (`KEMLOCK_BROWSER_EXTENSION_IDS`)

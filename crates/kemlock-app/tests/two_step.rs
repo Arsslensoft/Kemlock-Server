@@ -478,6 +478,36 @@ async fn a_code_survives_two_wrong_entries_and_is_gone_after_the_third() {
 }
 
 #[tokio::test]
+async fn a_code_asked_for_again_late_still_has_its_whole_time() {
+    let fx = Fx::new();
+    let user = fx.user().await;
+    fx.enable_email(user.id).await;
+    let step = fx.password_step().await;
+    let late = fx.password_step().await;
+
+    // Asked for at the last moment that leaves it its ten minutes, and entered at their end.
+    fx.world.env.clock.advance(Duration::seconds(600));
+    fx.step()
+        .send_email_code(&step.challenge, JKT)
+        .await
+        .expect("a code is sent");
+    let code = fx.mailbox.last_code();
+    fx.world.env.clock.advance(Duration::seconds(599));
+    fx.step()
+        .verify(fx.input(&step, TwoFactorMethod::Email, &code))
+        .await
+        .expect("signed in");
+
+    // Later than that no code is mailed, since it would die before its time.
+    let mailed = fx.mailbox.codes().len();
+    assert_eq!(
+        fx.step().send_email_code(&late.challenge, JKT).await,
+        Err(AppError::ChallengeExpired)
+    );
+    assert_eq!(fx.mailbox.codes().len(), mailed);
+}
+
+#[tokio::test]
 async fn a_code_expires() {
     let fx = Fx::new();
     let user = fx.user().await;

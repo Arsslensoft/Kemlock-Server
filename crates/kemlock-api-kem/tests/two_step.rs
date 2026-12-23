@@ -1804,7 +1804,7 @@ async fn a_mailed_code_can_be_used_after_six_minutes_and_not_after_the_code_ran_
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
 
-    rig.app.clock.advance(time::Duration::minutes(4));
+    rig.app.clock.advance(time::Duration::minutes(14));
     every_route_says(&rig, &late_device, &late_challenge, "challenge-expired").await;
 }
 
