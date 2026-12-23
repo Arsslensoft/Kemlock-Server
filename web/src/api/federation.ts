@@ -422,7 +422,7 @@ function vaultsOf(wire: WireOverview): FedVault[] {
           waitingChanges: 0,
           waitingNote: null,
         }),
-        request,
+        request: { ...request, newVault: true },
       });
     }
   }

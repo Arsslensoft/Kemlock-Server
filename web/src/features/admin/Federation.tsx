@@ -427,7 +427,8 @@ export function FederationView({
                             ) : null}
                           </Fragment>
                         ))}
-                        {vault.federated && !homeHere && !vault.request ? (
+                        {/* A request to change the set of a vault held here doesn't take promoting away. */}
+                        {vault.federated && !homeHere && !vault.request?.newVault ? (
                           <Button
                             size="small"
                             aria-expanded={promoting === vault.id}

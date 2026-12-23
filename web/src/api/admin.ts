@@ -566,7 +566,8 @@ export interface FedVault {
   sizeBytes: number | null;
   waitingChanges: number;
   waitingNote: string | null;
-  request: { by: string; at: number; terms?: OfferTerms } | null;
+  /** An offer that waits. `newVault`: this server does not hold the vault yet. */
+  request: { by: string; at: number; terms?: OfferTerms; newVault?: boolean } | null;
   /**
    * Another server signed a promotion that would make it this vault's home. It waits for this
    * server's admin, and the vault doesn't sync until then (absent from servers that predate it).

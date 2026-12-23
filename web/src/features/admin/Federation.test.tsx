@@ -105,6 +105,13 @@ describe('FederationView', () => {
     expect(onDecline).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }));
   });
 
+  it('still offers a promotion beside a request to change the servers of a vault held here', () => {
+    const asked = { ...OVERVIEW.vaults[0], request: { by: 'Home server', at: NOW - 60 } } as FedVault;
+    view({ ...OVERVIEW, vaults: [asked] });
+    expect(screen.getByRole('button', { name: 'Promote to home: this server for Family' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept request to federate Family' })).toBeInTheDocument();
+  });
+
   it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {
     const onUnpair = vi.fn();
     view({ ...OVERVIEW, peers: [peer({ state: 'revoked', name: 'Old box' })] }, { onUnpair });
@@ -128,7 +135,7 @@ describe('FederationView', () => {
       id: 'space:44444444-4444-4444-8444-444444444444',
       name: null,
       sizeBytes: null,
-      request: { by: 'Home server', at: NOW - 60 },
+      request: { by: 'Home server', at: NOW - 60, newVault: true },
     } as FedVault;
     view({ ...OVERVIEW, vaults: [offered] });
     expect(screen.getByText('44444444')).toBeInTheDocument();
