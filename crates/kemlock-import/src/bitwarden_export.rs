@@ -1160,9 +1160,17 @@ mod tests {
         let bitwarden_only = plain_json(ExportKind::Bitwarden, &items).expect("plain");
         assert!(!bitwarden_only.contains("\"kemlock\""));
 
+        // Kemlock reads the items back whole, not the Bitwarden part.
         let text =
             write_with(ExportKind::Kemlock, &items, PASSWORD, FAST, &entropy()).expect("write");
-        assert_eq!(read_back(&text).logins.len(), 2);
+        let batch = read_back(&text);
+        assert!(batch.logins.is_empty() && batch.skipped.is_empty());
+        assert_eq!(batch.kemlock.len(), items.len());
+        assert_eq!(batch.kemlock[7].kind, "backup-codes");
+        assert_eq!(
+            Value::Object(batch.kemlock[1].data.as_object().cloned().expect("an object")),
+            root["kemlock"]["items"][1]["data"]
+        );
     }
 
     #[test]

@@ -546,6 +546,17 @@ pub struct Skipped {
     pub count: usize,
 }
 
+/// An item of a Kemlock export, as the vault stored it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KemlockItem {
+    /// The id it had, which other items of the export may name.
+    pub id: String,
+    /// Its kind, such as `login`.
+    pub kind: String,
+    /// Its plaintext JSON object.
+    pub data: serde_json::Value,
+}
+
 /// What one export held.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportBatch {
@@ -571,6 +582,10 @@ pub struct ImportBatch {
     pub files: Vec<ImportFile>,
     /// Entries left out.
     pub skipped: Vec<Skipped>,
+    /// The items of a Kemlock export, whole. When there are any, the lists above but `skipped`
+    /// are empty: the Bitwarden part of the file says the same with less.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kemlock: Vec<KemlockItem>,
 }
 
 impl ImportBatch {
@@ -588,10 +603,11 @@ impl ImportBatch {
             ssh_keys: Vec::new(),
             files: Vec::new(),
             skipped: Vec::new(),
+            kemlock: Vec::new(),
         }
     }
 
-    /// Logins, codes, notes, cards, identities and keys together.
+    /// Logins, codes, notes, cards, identities, keys and Kemlock items together.
     pub fn entry_count(&self) -> usize {
         self.logins.len()
             + self.codes.len()
@@ -599,6 +615,7 @@ impl ImportBatch {
             + self.cards.len()
             + self.identities.len()
             + self.ssh_keys.len()
+            + self.kemlock.len()
     }
 
     /// How many entries were left out, counting each [`Skipped::count`].

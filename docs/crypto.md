@@ -3094,8 +3094,10 @@ One JSON object, two-space indented, members in this order:
 - `kemlock` is present in the `kemlock-json` variant only, and Bitwarden ignores it. `version` is 1;
   `items` lists every item of the export, of every kind and in the vault's order, each as
   `{ "id", "kind", "data" }` with `data` the item's plaintext JSON object exactly as Kemlock stores
-  it. Kemlock's own reader (`kemlock-import`) imports from `folders` and `items`, the Bitwarden
-  part, and doesn't read this member; it is there for a reader that wants every field.
+  it. Kemlock's own reader (`kemlock-import`) reads this member when `version` is 1 and `items`
+  holds anything, and then nothing of the Bitwarden part: restoring an export gives every item back
+  as it was, under new ids. The export holds no file bytes, so attachments and File items' files
+  are not restored.
 
 ## Duplicate tags
 

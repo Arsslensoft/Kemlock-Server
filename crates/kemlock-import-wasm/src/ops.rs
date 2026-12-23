@@ -331,9 +331,15 @@ mod tests {
             assert_eq!(found["format"], "bitwarden-json");
             assert_eq!(found["encrypted"], true);
             let batch = json(&parse(&bytes, None, Some(PASSWORD), None).expect("parse"));
-            assert_eq!(batch["logins"][0]["name"], "Mail");
-            assert_eq!(batch["logins"][0]["password"], "pw");
-            assert_eq!(batch["notes"][0]["text"], "on the fridge");
+            if kind == "kemlock-json" {
+                assert_eq!(batch["kemlock"][0]["data"]["name"], "Mail");
+                assert_eq!(batch["kemlock"][0]["data"]["password"], "pw");
+                assert_eq!(batch["kemlock"][1]["data"]["text"], "on the fridge");
+            } else {
+                assert_eq!(batch["logins"][0]["name"], "Mail");
+                assert_eq!(batch["logins"][0]["password"], "pw");
+                assert_eq!(batch["notes"][0]["text"], "on the fridge");
+            }
             assert_eq!(
                 parse(&bytes, None, Some("wrong"), None),
                 Err(Code::BadPassword)
