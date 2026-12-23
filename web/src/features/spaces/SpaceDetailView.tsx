@@ -428,7 +428,7 @@ function Progress({ progress }: { progress: ReplaceProgress | null }) {
 type Offboard = { kind: 'revoke' | 'remove'; member: MemberViewDto } | null;
 
 export function SpaceDetailView({
-  detail,
+  detail: loaded,
   loading,
   loadError,
   confirming,
@@ -445,6 +445,13 @@ export function SpaceDetailView({
   onReport,
 }: SpaceDetailViewProps) {
   const t = useT();
+  // An erased account leaves no name or address: the chain keeps its id alone.
+  const detail = loaded && {
+    ...loaded,
+    members: loaded.members.map((m) =>
+      m.erased ? { ...m, name: t('space.members.erased', { id: m.user.slice(0, 8) }) } : m,
+    ),
+  };
   const [inviting, setInviting] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const offboarding = useAsk<NonNullable<Offboard>>((target) =>
@@ -678,13 +685,15 @@ export function SpaceDetailView({
                       ) : null}
                     </td>
                     <td>
-                      <span className={member.state === 'confirmed' ? 'tag ok' : 'tag warn'}>
-                        {t(`space.state.${member.state}`)}
+                      <span className={member.state === 'confirmed' && !member.erased ? 'tag ok' : 'tag warn'}>
+                        {member.erased ? t('space.members.erasedState') : t(`space.state.${member.state}`)}
                       </span>
                       {member.needsReconfirmation ? (
                         <span className="tag warn">{t('space.members.reconfirm')}</span>
                       ) : null}
-                      {unverified ? <span className="tag warn">{t('space.members.untraced')}</span> : null}
+                      {unverified && !member.erased ? (
+                        <span className="tag warn">{t('space.members.untraced')}</span>
+                      ) : null}
                     </td>
                     <td>
                       <div className="actions">
@@ -693,7 +702,7 @@ export function SpaceDetailView({
                             {t('space.members.accept')}
                           </Button>
                         ) : null}
-                        {!isMe && manage && unverified ? (
+                        {!isMe && manage && unverified && !member.erased ? (
                           <>
                             {compareWith && actions.startPin ? (
                               <Button
@@ -708,6 +717,7 @@ export function SpaceDetailView({
                         ) : null}
                         {!isMe &&
                         manage &&
+                        !member.erased &&
                         (member.state === 'accepted' || member.needsReconfirmation || unverified) ? (
                           <Button
                             size="small"
@@ -718,7 +728,7 @@ export function SpaceDetailView({
                             {t('space.members.confirm')}
                           </Button>
                         ) : null}
-                        {!isMe && manage && member.state !== 'revoked' ? (
+                        {!isMe && manage && !member.erased && member.state !== 'revoked' ? (
                           <>
                             <Button
                               size="small"
@@ -736,7 +746,7 @@ export function SpaceDetailView({
                             </Button>
                           </>
                         ) : null}
-                        {!isMe && manage && member.state === 'revoked' ? (
+                        {!isMe && manage && !member.erased && member.state === 'revoked' ? (
                           <Button
                             size="small"
                             aria-label={t('space.members.restoreFor', { name })}

@@ -200,6 +200,7 @@ export default function SpaceDetail() {
 
   function nameOf(user: string): string {
     const member = detail?.members.find((m) => m.user === user);
+    if (member?.erased) return t('space.members.erased', { id: user.slice(0, 8) });
     return member ? member.name || member.email : user;
   }
 

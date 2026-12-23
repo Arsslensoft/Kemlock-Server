@@ -127,6 +127,8 @@
   "space.members.restoreFor": "Restore {name}",
   "space.members.remove": "Remove",
   "space.members.removeFor": "Remove {name}",
+  "space.members.erased": "Deleted account {id}",
+  "space.members.erasedState": "Account erased",
   "space.revoke.title": "Revoke {name}?",
   "space.revoke.body": "They lose access at once. Everything they could open counts as seen, and the space's keys must be replaced.",
   "space.remove.title": "Remove {name}?",

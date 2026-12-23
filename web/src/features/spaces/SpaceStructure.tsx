@@ -183,8 +183,9 @@ function GroupsCard({
   const [chosen, setChosen] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ id: string; members: string[] } | null>(null);
   const can = canManageGroups(detail.view.me);
+  // An erased account is offered only where it is already in the group being edited.
   const people = detail.members
-    .filter((m) => m.state !== 'revoked')
+    .filter((m) => m.state !== 'revoked' && (!m.erased || (editing?.members.includes(m.user) ?? false)))
     .map((m) => ({ value: m.user, label: m.name || m.email }));
   const removal = useAsk<{ id: string; title: string }>((target) => actions.deleteGroup(target.id));
 
@@ -325,7 +326,7 @@ function GrantsCard({
   };
   const granteeOptions = [
     ...detail.members
-      .filter((m) => m.state === 'confirmed' || m.state === 'accepted' || m.state === 'invited')
+      .filter((m) => !m.erased && (m.state === 'confirmed' || m.state === 'accepted' || m.state === 'invited'))
       .map((m) => ({ value: `user:${m.user}`, label: m.name || m.email })),
     ...detail.groups.map((g) => ({
       value: `group:${g.id}`,
