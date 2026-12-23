@@ -108,6 +108,8 @@ export interface HeldRevision {
   verdict: Exclude<WriteVerdict, 'signed' | 'invalid'> | 'older' | 'sibling' | 'held';
   /** An older copy of an item deleted for good, held until the person keeps or deletes it. */
   oldCopy?: boolean;
+  /** Held for a key version ahead of the chain read here: taken in once the chain has it. */
+  ahead?: boolean;
 }
 
 export class VaultStore {
@@ -572,7 +574,7 @@ async function hold(
   floor: Map<string, FloorEntry>,
   dto: ItemDto,
   verdict: HeldRevision['verdict'],
-  oldCopy = false,
+  extra: Pick<HeldRevision, 'oldCopy' | 'ahead'> = {},
 ): Promise<void> {
   const epoch = store.epoch;
   // The server's own holding is no finding about the revision: it is listed in the held items.
@@ -590,7 +592,7 @@ async function hold(
   // At the revision accepted here, only what the server holds back is kept aside: the replacement
   // didn't take the copy this browser did.
   if (!current || dto.revision > current.revision || (verdict === 'held' && dto.revision === current.revision)) {
-    store.held.set(dto.id, { dto, verdict, ...(oldCopy ? { oldCopy } : {}) });
+    store.held.set(dto.id, { dto, verdict, ...extra });
   }
   if (verdict === 'held' && current?.owner === dto.owner && dto.revision >= current.revision) {
     store.items.set(dto.id, { ...current, held: true });
@@ -601,7 +603,8 @@ async function hold(
  * Whether a space's served item is held rather than the item (docs/crypto.md, I4 and "Items"): the
  * server says it holds it, or the verified chain refuses it, under a key since replaced, or new
  * under a marked one. A member taken out still has those keys, so the server's flag is only a hint.
- * `keep` is for the copy already open here at this revision, which stays as it is.
+ * `keep` is for the copy already open here at this revision, which stays as it is; `ahead` holds
+ * what is under a key version the chain read here hasn't reached.
  */
 async function heldByKeys(
   deps: VaultDeps,
@@ -610,7 +613,7 @@ async function heldByKeys(
   floored: FloorEntry | undefined,
   dto: ItemDto,
   current: VaultItem | undefined,
-): Promise<'hold' | 'keep' | undefined> {
+): Promise<'hold' | 'ahead' | 'keep' | undefined> {
   const space = spaceOf(dto.owner);
   if (space === null || dto.deleted) return undefined;
   // An older revision than the one here is not taken in either way.
@@ -624,7 +627,8 @@ async function heldByKeys(
   if (dto.keyVersion === collection.keyVersion) {
     if (!collection.marked || (await acceptedBefore(deps, store, floor, floored, dto))) return undefined;
   }
-  return current?.revision === dto.revision && current.data !== null ? 'keep' : 'hold';
+  if (current?.revision === dto.revision && current.data !== null) return 'keep';
+  return dto.keyVersion > collection.keyVersion ? 'ahead' : 'hold';
 }
 
 /** How far after a deletion was seen something must be written to count as written since. */
@@ -710,8 +714,8 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
       deps.served?.(dto, false, verdict);
       return;
     }
-    if (held === 'hold') {
-      await hold(deps, store, floor, dto, 'held');
+    if (held === 'hold' || held === 'ahead') {
+      await hold(deps, store, floor, dto, 'held', held === 'ahead' ? { ahead: true } : {});
       return;
     }
   }
@@ -850,7 +854,7 @@ async function judgeServed(deps: VaultDeps, store: VaultStore, dto: ItemDto): Pr
       if (kept) floor.set(dto.id, kept);
       else floor.delete(dto.id);
       store.dirtyFloors.add(dto.owner);
-      await hold(deps, store, floor, dto, 'older', true);
+      await hold(deps, store, floor, dto, 'older', { oldCopy: true });
       return;
     }
   }
