@@ -57,9 +57,19 @@ const RETRY_FIRST_SECS: u64 = 15;
 const RETRY_CEILING_SECS: u64 = 5 * 60;
 
 /// How a connector says the peer was reached and turned the request down.
+pub(crate) const TURNED_DOWN: &str = "the peer turned the request down";
+/// How a connector says something answered at the peer's address, but not with a yes or a no: the
+/// peer is busy or broken, or a proxy stands in for it.
 pub(crate) const ANSWERED_WITH_ERROR: &str = "the peer answered with an error status";
 /// A key record a peer turned down is offered again after this long.
 const REFUSED_KEY_WAIT_SECS: u64 = 24 * 60 * 60;
+
+/// A peer whose key records wait: until when, and how long this wait is.
+#[derive(Clone, Copy, Debug)]
+struct KeyWait {
+    until: u64,
+    secs: u64,
+}
 
 /// Opens sessions to peers.
 pub trait Connector: Send + Sync {
@@ -250,6 +260,8 @@ struct RunnerState {
     told_keys: HashSet<(ServerId, ServerId, String, u64)>,
     /// Key records a peer turned down, and when each may be offered to it again.
     refused_keys: HashMap<(ServerId, ServerId, String, u64), u64>,
+    /// The peers that answered a key record with neither a yes nor a no, and when to ask again.
+    key_waits: HashMap<ServerId, KeyWait>,
     /// What the probes and visits found of each peer.
     health: HashMap<ServerId, PeerHealth>,
     /// Peers a run is in progress for in this process: a peer never runs twice at once.
@@ -454,6 +466,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
         state.unverified.retain(|(p, _), _| *p != peer);
         state.told_keys.retain(|(p, _, _, _)| *p != peer);
         state.refused_keys.retain(|(p, _, _, _), _| *p != peer);
+        state.key_waits.remove(&peer);
         state.told.retain(|(p, _), _| *p != peer);
         state.health.remove(&peer);
         state.announced.retain(|(p, _, _)| *p != peer);
@@ -496,6 +509,15 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             return true;
         }
         if dirty {
+            return true;
+        }
+        // Key records waiting to be offered again.
+        let waited_out = self
+            .state()
+            .key_waits
+            .get(&peer.id)
+            .is_some_and(|w| now >= w.until);
+        if waited_out {
             return true;
         }
         // A vault this server erased since the last visit, whose copy at the peer must go. One the
@@ -732,10 +754,18 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
     }
 
     /// Gives `peer` the key records this server holds (its own, and those it was given to pass on)
-    /// that it hasn't had. A peer that can't be reached ends the round, and is tried again at the
-    /// next run; a record it turns down waits a day. Each send may take the full network timeout,
-    /// and this runs before the visit and its deadline.
+    /// that it hasn't had. A record it turns down waits a day. A peer that can't be reached ends
+    /// the round, and is tried again at the next run; so does one that answers with an error that
+    /// is no refusal, which is then left alone for a while, longer each time. Each send may take
+    /// the full network timeout, and this runs before the visit and its deadline.
     async fn deliver_key_records(&self, peer: &Peer, now: u64) {
+        let waited = {
+            let mut state = self.state();
+            if state.key_waits.get(&peer.id).is_some_and(|w| now < w.until) {
+                return;
+            }
+            state.key_waits.remove(&peer.id).map(|w| w.secs)
+        };
         let mut records = match self.replica.store().key_records().await {
             Ok(records) => records,
             Err(e) => {
@@ -776,10 +806,21 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
                 Err(e) => {
                     tracing::debug!(peer = %peer.id, error = %e, "a key record was not delivered");
                     match &e {
-                        FedError::Remote(why) if why == ANSWERED_WITH_ERROR => {
+                        FedError::Remote(why) if why == TURNED_DOWN => {
                             self.state()
                                 .refused_keys
                                 .insert(told, now.saturating_add(REFUSED_KEY_WAIT_SECS));
+                        }
+                        // The records keep their order: none goes ahead of this one.
+                        FedError::Remote(why) if why == ANSWERED_WITH_ERROR => {
+                            let secs = waited
+                                .map_or(RETRY_FIRST_SECS, |secs| secs.saturating_mul(2))
+                                .min(RETRY_CEILING_SECS);
+                            let until = now.saturating_add(secs);
+                            self.state()
+                                .key_waits
+                                .insert(peer.id, KeyWait { until, secs });
+                            return;
                         }
                         // Out of reach: the records after it would wait as long for the same.
                         FedError::Remote(_) => return,
@@ -1436,8 +1477,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_key_record_a_peer_turns_down_waits_a_day() {
+    async fn a_busy_peer_or_its_proxy_is_asked_again_soon_and_then_less_often() {
         let (runner, peer, sent) = delivering(ANSWERED_WITH_ERROR).await;
+        let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
+        // The round ends at the first: the second record doesn't go ahead of it.
+        runner.deliver_key_records(&peer, 100).await;
+        assert_eq!(count(), 1);
+        runner
+            .deliver_key_records(&peer, 100 + RETRY_FIRST_SECS - 1)
+            .await;
+        assert_eq!(count(), 1);
+        let mut now = 100;
+        let mut wait = RETRY_FIRST_SECS;
+        for sends in 2..=8 {
+            now += wait;
+            runner.deliver_key_records(&peer, now).await;
+            assert_eq!(count(), sends);
+            wait = (wait * 2).min(RETRY_CEILING_SECS);
+        }
+        runner.deliver_key_records(&peer, now + wait - 1).await;
+        assert_eq!(count(), 8);
+    }
+
+    #[tokio::test]
+    async fn a_key_record_a_peer_turns_down_waits_a_day() {
+        let (runner, peer, sent) = delivering(TURNED_DOWN).await;
         let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
         runner.deliver_key_records(&peer, 100).await;
         assert_eq!(count(), 2);

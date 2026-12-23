@@ -48,6 +48,15 @@ fn unreachable_peer(what: &'static str) -> FedError {
     FedError::Remote(what.to_owned())
 }
 
+/// What a status that is not a success says. Only an answer about the request itself is a refusal:
+/// a busy peer says 429, and a proxy in front of one says 404 or 502 while it restarts.
+fn error_of(status: u16) -> &'static str {
+    match status {
+        400 | 413 | 415 | 422 => crate::job::TURNED_DOWN,
+        _ => crate::job::ANSWERED_WITH_ERROR,
+    }
+}
+
 /// `address` and `path` joined: `https://a.example.org/` and `/fed/v1/x` give
 /// `https://a.example.org/fed/v1/x`. The address is a plain `http` or `https` base URL with no
 /// user name, query or fragment, and the path is joined as a path.
@@ -110,7 +119,7 @@ impl Http {
     /// peer that sends more is cut off, not buffered.
     async fn read(mut response: reqwest::Response) -> Result<Vec<u8>> {
         if !response.status().is_success() {
-            return Err(unreachable_peer(crate::job::ANSWERED_WITH_ERROR));
+            return Err(unreachable_peer(error_of(response.status().as_u16())));
         }
         if response
             .content_length()
@@ -499,6 +508,16 @@ mod tests {
             ws_url("http://10.0.0.5:8080/").expect("a url"),
             "ws://10.0.0.5:8080/fed/v1/session"
         );
+    }
+
+    #[test]
+    fn only_an_answer_about_the_request_is_a_refusal() {
+        for status in [400, 413, 415, 422] {
+            assert_eq!(error_of(status), crate::job::TURNED_DOWN, "{status}");
+        }
+        for status in [302, 401, 403, 404, 405, 408, 429, 500, 502, 503, 504] {
+            assert_eq!(error_of(status), crate::job::ANSWERED_WITH_ERROR, "{status}");
+        }
     }
 
     #[tokio::test]
