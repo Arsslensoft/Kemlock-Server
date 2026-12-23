@@ -297,6 +297,29 @@ impl Pk {
 // Signing in with a passkey
 
 #[tokio::test]
+async fn a_passkey_does_not_sign_in_to_a_web_vault_the_admin_turned_off() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let (_, mut authenticator) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+    pk.app.api.live.set_allow_web_vault(false);
+
+    let web = pk.device();
+    let mut body = pk.passkey_answer(&web, &mut authenticator).await;
+    body["device"] = json!({"name": "Browser", "kind": "kemlock-web"});
+    let refused = pk.verify(&web, body).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "{:?}",
+        refused.json()
+    );
+    assert_eq!(
+        refused.json()["type"],
+        "urn:kemlock:problem:web-vault-disabled"
+    );
+}
+
+#[tokio::test]
 async fn a_passkey_with_prf_signs_in_a_new_device_and_hands_back_its_copy() {
     let pk = pk();
     let (d1, s1) = pk.signed_in("sam@example.org").await;

@@ -330,7 +330,7 @@ where
         env: api.crypto.clone(),
         events: api.store.clone(),
         two_factor: api.store.clone(),
-        config: api.config.auth,
+        config: api.auth_config(),
     }
 }
 
@@ -352,7 +352,7 @@ where
         webauthn: runtime.webauthn.clone(),
         env: api.crypto.clone(),
         events: api.store.clone(),
-        config: api.config.auth,
+        config: api.auth_config(),
     }
 }
 
@@ -398,7 +398,7 @@ where
         webauthn: runtime.webauthn.clone(),
         seal: api.crypto.clone(),
         env: api.crypto.clone(),
-        config: api.config.auth,
+        config: api.auth_config(),
     }
 }
 
@@ -997,7 +997,7 @@ where
                 webauthn: self.webauthn.clone(),
                 seal: api.crypto.clone(),
                 env: api.crypto.clone(),
-                config: api.config.auth,
+                config: api.auth_config(),
             },
             passkeys: self.repos.clone(),
         }
