@@ -1089,14 +1089,14 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             if self.state().announced.contains(&key) {
                 continue;
             }
-            match self.replica.announce(channel, record).await {
-                Ok(()) => {}
-                Err(FedError::Remote(detail)) => {
-                    tracing::debug!(%detail, "a peer didn't take a promotion (already applied?)");
-                }
-                Err(e) => return Err(e),
+            // Said once it took hold there; one it holds or refuses is said again.
+            if self
+                .replica
+                .announce_up_to(channel, vault.owner, &record)
+                .await?
+            {
+                self.state().announced.insert(key);
             }
-            self.state().announced.insert(key);
         }
         Ok(())
     }

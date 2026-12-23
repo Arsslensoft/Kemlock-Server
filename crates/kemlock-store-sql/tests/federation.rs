@@ -980,3 +980,19 @@ async fn an_approval_is_written_only_while_what_was_read_still_waits() {
     assert_eq!(store.get_vault(vault).await.expect("read"), Some(settings));
     assert_eq!(store.offer(vault).await.expect("read"), Some(accepted));
 }
+
+#[tokio::test]
+async fn the_promotions_before_the_current_one_are_kept_in_order() {
+    let store = memory().await;
+    let vault = user_owner();
+    let mut settings = VaultFederation::federated(vault, peer(1).id, vec![peer(2).id]);
+    store.put_vault(&settings).await.expect("put");
+    for promotion in [1u8, 2, 2, 3] {
+        settings.promotion = Some(vec![promotion; 3]);
+        store.put_vault(&settings).await.expect("put");
+    }
+    assert_eq!(
+        store.earlier_promotions(vault).await.expect("read"),
+        vec![vec![1; 3], vec![2; 3]]
+    );
+}

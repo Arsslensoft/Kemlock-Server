@@ -1352,7 +1352,7 @@ impl<S: FedStore> Replica<S> {
     }
 
     /// The admin refuses the promotion held for `vault`: it is dropped and nothing changes. The
-    /// server that signed it announces it again at its next run of this process, and it is held
+    /// server that signed it announces it again at its next visit, and it is held
     /// again; the way to stop that is to unpair it, or to take it out of the vault's set.
     pub async fn refuse_demotion(&self, vault: Owner) -> Result<VaultFederation> {
         self.refuse_promotion_of(vault, None).await
@@ -1395,6 +1395,43 @@ impl<S: FedStore> Replica<S> {
             }
         }
         Ok(out)
+    }
+
+    /// Announces `record`, the promotion that made this server `vault`'s home, and first any the
+    /// peer missed before it. True once the peer is at its epoch or past it, false while the peer
+    /// holds it for its admin or won't take it: it is announced again at the next visit.
+    pub async fn announce_up_to<C: Channel>(
+        &self,
+        channel: &mut C,
+        vault: Owner,
+        record: &[u8],
+    ) -> Result<bool> {
+        match self.announce(channel, record.to_vec()).await {
+            Ok(()) => return Ok(true),
+            // The peer is past this epoch already.
+            Err(FedError::Remote(why)) if why == home::ALREADY_PASSED => return Ok(true),
+            Err(FedError::Remote(why)) if why == home::SKIPS_AN_EPOCH => {}
+            Err(FedError::Remote(why)) => {
+                tracing::debug!(%why, "a peer didn't take a promotion");
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        }
+        for earlier in self.store.earlier_promotions(vault).await? {
+            match self.announce(channel, earlier).await {
+                // The ones the peer has passed, or holds for its admin, say so.
+                Ok(()) | Err(FedError::Remote(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        match self.announce(channel, record.to_vec()).await {
+            Ok(()) => Ok(true),
+            Err(FedError::Remote(why)) => {
+                tracing::debug!(%why, "a peer didn't take a promotion");
+                Ok(why == home::ALREADY_PASSED)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Sends a signed promotion record to a peer.
@@ -2000,6 +2037,50 @@ mod tests {
         let last = &records.last().expect("a part").record;
         let joined = t.b.joined_record(last).await.expect("whole");
         assert_eq!((joined.kind.as_str(), joined.payload), ("k", payload));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_missed_a_promotion_is_given_it_before_the_latest() {
+        use crate::extra::PromotionMode;
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let a = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        a.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        b.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ia.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        let settings = VaultFederation::federated(vault, ia.server, vec![ib.server, ic.server]);
+        for replica in [&a, &b, &c] {
+            replica.store.put_vault(&settings).await.expect("put");
+        }
+        // B takes over and A takes it back, all while C is away.
+        let first = b.promote(vault, NOW).await.expect("promote");
+        let mut to_a = Direct {
+            remote: &a,
+            caller: ib.server,
+        };
+        b.announce(&mut to_a, first)
+            .await
+            .expect_err("held for A's admin");
+        a.accept_demotion(vault).await.expect("accepted");
+        let second = a.promote(vault, NOW).await.expect("promote");
+
+        let mut to_c = Direct {
+            remote: &c,
+            caller: ia.server,
+        };
+        // C's admin decides: nothing is said to have taken hold.
+        assert_eq!(a.announce_up_to(&mut to_c, vault, &second).await, Ok(false));
+        c.store.set_promotion_mode(PromotionMode::Auto);
+        assert_eq!(a.announce_up_to(&mut to_c, vault, &second).await, Ok(true));
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert_eq!((at_c.home, at_c.epoch), (ia.server, 3));
+        // Said again, a server that is already there just agrees.
+        assert_eq!(a.announce_up_to(&mut to_c, vault, &second).await, Ok(true));
     }
 
     #[tokio::test]

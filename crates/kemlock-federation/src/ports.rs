@@ -179,6 +179,14 @@ pub trait VaultRepo: Send + Sync {
     fn list_vaults(
         &self,
     ) -> impl Future<Output = std::result::Result<Vec<VaultFederation>, StoreError>> + Send;
+    /// The promotions before the one the vault holds now, oldest first
+    /// ([`keep_earlier`](crate::home::keep_earlier)).
+    fn earlier_promotions(
+        &self,
+        _owner: Owner,
+    ) -> impl Future<Output = std::result::Result<Vec<Vec<u8>>, StoreError>> + Send {
+        std::future::ready(Ok(Vec::new()))
+    }
     /// What we have pulled from `peer` for `vault`: empty before the first pull.
     fn peer_cursor(
         &self,

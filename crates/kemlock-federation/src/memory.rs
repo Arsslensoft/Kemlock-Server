@@ -7,7 +7,7 @@ use crate::conflict::{Rank, Version, merge_ranked};
 use crate::eventsync::{EventSync, LogEntry, PeerEvent};
 use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
-use crate::home::{VaultFederation, home_index};
+use crate::home::{VaultFederation, home_index, keep_earlier};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::keyrecs::{KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
@@ -57,6 +57,7 @@ struct State {
     switches: HashMap<ServerId, LogSwitches>,
     cursors: HashMap<(ServerId, Owner), VersionVector>,
     vaults: HashMap<Owner, VaultFederation>,
+    earlier_promotions: HashMap<Owner, Vec<Vec<u8>>>,
     home_records: Vec<StoredHomeRecord>,
     /// The collection of each item of a space, as the newest version applied names it.
     collections: HashMap<ItemId, kemlock_domain::spaces::CollectionId>,
@@ -227,6 +228,7 @@ impl MemoryStore {
                 switches: HashMap::new(),
                 cursors: HashMap::new(),
                 vaults: HashMap::new(),
+                earlier_promotions: HashMap::new(),
                 home_records: Vec::new(),
                 collections: HashMap::new(),
             })),
@@ -522,8 +524,27 @@ impl VaultRepo for MemoryStore {
     }
 
     async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {
-        self.lock().vaults.insert(vault.owner, vault.clone());
+        let mut state = self.lock();
+        let previous = state
+            .vaults
+            .get(&vault.owner)
+            .and_then(|v| v.promotion.clone());
+        keep_earlier(
+            state.earlier_promotions.entry(vault.owner).or_default(),
+            previous.as_deref(),
+            vault.promotion.as_deref(),
+        );
+        state.vaults.insert(vault.owner, vault.clone());
         Ok(())
+    }
+
+    async fn earlier_promotions(&self, owner: Owner) -> Result<Vec<Vec<u8>>, StoreError> {
+        Ok(self
+            .lock()
+            .earlier_promotions
+            .get(&owner)
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn list_vaults(&self) -> Result<Vec<VaultFederation>, StoreError> {

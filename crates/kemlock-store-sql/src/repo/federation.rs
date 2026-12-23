@@ -32,7 +32,9 @@ use kemlock_federation::FedError;
 use kemlock_federation::change::{ChangeRecord, MAX_LINEAGE};
 use kemlock_federation::conflict::{self, Rank, Version};
 use kemlock_federation::hashtree::{Leaf, leaf_digest};
-use kemlock_federation::home::{Policy, VaultFederation, home_index};
+use kemlock_federation::home::{
+    Policy, VaultFederation, home_index, keep_earlier, pack_held, unpack_held,
+};
 use kemlock_federation::ports::{
     ApplyOutcome, ExportPage, Exported, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
@@ -155,14 +157,21 @@ pub(super) async fn write_vault(
     txn: &DatabaseTransaction,
     vault: &VaultFederation,
 ) -> Result<(), StoreError> {
-    let row = vault_federation::active(vault)?;
+    let mut row = vault_federation::active(vault)?;
     let (owner_type, owner_id) = owner_parts(vault.owner);
-    let exists = vault_federation::Entity::find_by_id((owner_type, owner_id))
+    let held = vault_federation::Entity::find_by_id((owner_type, owner_id))
         .one(txn)
         .await
-        .store()?
-        .is_some();
-    if exists {
+        .store()?;
+    if let Some(held) = held {
+        let mut earlier = unpack_held(held.promotion_chain.as_deref())
+            .map_err(|_| corrupt("earlier promotions"))?;
+        keep_earlier(
+            &mut earlier,
+            held.promotion.as_deref(),
+            vault.promotion.as_deref(),
+        );
+        row.promotion_chain = Set(pack_held(&earlier));
         vault_federation::Entity::update_many()
             .set(vault_federation::ActiveModel {
                 owner_type: NotSet,
@@ -1089,6 +1098,15 @@ impl VaultRepo for SqlStore {
             .store()?
             .map(vault_federation::Model::into_domain)
             .transpose()
+    }
+
+    async fn earlier_promotions(&self, owner: Owner) -> Result<Vec<Vec<u8>>, StoreError> {
+        let chain = vault_federation::Entity::find_by_id(owner_parts(owner))
+            .one(self.reader())
+            .await
+            .store()?
+            .and_then(|row| row.promotion_chain);
+        unpack_held(chain.as_deref()).map_err(|_| corrupt("earlier promotions"))
     }
 
     async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {

@@ -535,6 +535,13 @@ keeps exactly the servers the peer knows. Two replicas that promote themselves a
 record for the next epoch; the first one a peer takes wins and the other fails the previous-home
 check, which is why an admin does it, with a step-up token.
 
+**A server that missed one.** Each server keeps the last 8 promotions before the current one. The
+home announces its own at each visit until the peer says it applied it, or that it is at that epoch
+or past it (`the promotion is for an epoch we already passed`). A peer that answers
+`the promotion skips an epoch` is given the earlier ones in order, each of which it applies or holds
+as any other, and then the latest again. A promotion a peer holds or refuses is announced again at
+the next visit.
+
 **A promotion nobody asked for is held, at every server.** What a server does with a promotion
 another server announces is the admin setting `federation_promotion` (environment
 `KEMLOCK_FEDERATION_PROMOTION`): `hold`, the default, or `auto`.
@@ -557,7 +564,7 @@ The admin sees the held promotions at `GET /admin/v1/federation/promotions` (and
 beside each vault), accepts one with `POST /admin/v1/federation/vaults/{owner}/demotion` (with a
 step-up token) and refuses it with `DELETE` on the same path (with a step-up
 token), naming the server with `?newHome=<server id>` when more than one waits; the console shows both beside the vault. Accepting checks the record again and applies it
-as above; refusing drops it, and the other server announces it again when it restarts. A changed
+as above; refusing drops it, and the other server announces it again at its next visit. A changed
 set of servers drops a held promotion, which no longer fits it.
 
 ## Pairing
