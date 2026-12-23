@@ -395,7 +395,8 @@ pub trait MemberStore: Send + Sync {
 
     /// Takes away, from the copy of `user` held here, the registrations `signer`, the home of a
     /// space, says were signed out, and records that they were. A device held here under a later
-    /// registration or another key has signed in again, and stays. It only ever takes away, and
+    /// registration, or another key than the one named, has signed in again, and stays; an entry
+    /// that names no key matches any. It only ever takes away, and
     /// only where the copy follows `signer` or one of `vouched` (the servers the space has a
     /// record of this account by): never from an account that began here, a copy this server
     /// speaks for, or one whose personal vault is federated here. Returns how many devices went.

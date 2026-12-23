@@ -385,6 +385,63 @@ async fn a_device_that_signed_in_again_is_not_taken_away(store: &SqlStore) {
     );
 }
 
+/// Ending an account's sessions clears its devices' keys. A device signed out after that is named
+/// without one, and a replica that still holds its key takes it away, but not a later
+/// registration of it.
+async fn a_device_whose_key_was_cleared_is_signed_out_everywhere(store: &SqlStore) {
+    let (old_home, new_home) = (ServerId::random(), ServerId::random());
+    let id = UserId::random();
+    let phone = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("cleared"));
+    copy.devices = vec![registration(phone)];
+    let replica = memory().await;
+    for server in [store, &replica] {
+        server
+            .apply_member_account(a_space(), old_home, &copy)
+            .await
+            .expect("the copy");
+    }
+
+    DeviceRepo::clear_key(store, phone, &format!("jkt-{}", phone.0))
+        .await
+        .expect("sessions ended");
+    DeviceRepo::remove_signed_out(store, phone)
+        .await
+        .expect("signed out");
+    let gone = signed_out(store, id).await;
+    assert_eq!(
+        gone,
+        [SignedOutDevice {
+            jkt: None,
+            ..named(phone)
+        }]
+    );
+
+    let later = Device {
+        created_at: MADE_AT + time::Duration::hours(1),
+        ..device(id, phone)
+    };
+    DeviceRepo::upsert(&replica, &later)
+        .await
+        .expect("signed in again");
+    assert_eq!(
+        replica
+            .sign_out_copied_devices(new_home, id, &[old_home], &gone)
+            .await,
+        Ok(0)
+    );
+    DeviceRepo::upsert(&replica, &device(id, phone))
+        .await
+        .expect("as first registered");
+    assert_eq!(
+        replica
+            .sign_out_copied_devices(new_home, id, &[old_home], &gone)
+            .await,
+        Ok(1)
+    );
+    assert!(held(&replica, id).await.is_empty());
+}
+
 /// Two sign-outs of one device at once both succeed.
 async fn one_device_signed_out_twice_at_once_is_no_error(store: &SqlStore) {
     let id = UserId::random();
@@ -599,6 +656,7 @@ async fn run_all(store: &SqlStore) {
     an_account_erased_here_is_never_made_again(store).await;
     the_copy_of_an_unpaired_server_may_come_back(store).await;
     a_device_that_signed_in_again_is_not_taken_away(store).await;
+    a_device_whose_key_was_cleared_is_signed_out_everywhere(store).await;
     one_device_signed_out_twice_at_once_is_no_error(store).await;
     a_server_that_federates_nothing_of_an_account_keeps_no_sign_outs(store).await;
     the_latest_sign_outs_are_the_ones_passed_on(store).await;
