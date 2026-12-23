@@ -339,7 +339,9 @@ describe('more deletions than a few', () => {
     expect(result.left.map((entry) => entry.ask)).toEqual(ids.map(() => true));
     const again = await deleteAgain(run.env);
     expect(again.deletedAgain).toHaveLength(ids.length);
-    expect(run.puts.every(([, , , deleted]) => deleted)).toBe(true);
+    // Each deleted once, and none written again by what the page still held of it.
+    expect(run.puts).toEqual(ids.map((id) => [id, 3, { ifMatch: 2 }, true]));
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });
 
   it('are left alone when the person keeps the items', async () => {

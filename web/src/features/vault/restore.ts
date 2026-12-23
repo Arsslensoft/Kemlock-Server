@@ -103,13 +103,19 @@ function toUnsent(item: VaultItem): Unsent | null {
   };
 }
 
-/** `items` and `added`, one entry for each content of an item, at its highest revision. */
+/**
+ * `items` and `added`, one entry for each content of an item, at its highest revision. A copy no
+ * newer than a deletion still to be made again is what the restore brought back: put by, it would
+ * be written again right after that deletion.
+ */
 function withEntries(items: Unsent[], added: Unsent[]): Unsent[] {
   const out = [...items];
+  const deletedAt = new Map(items.filter((entry) => entry.deleted).map((entry) => [keyOf(entry), entry.revision]));
   const places = new Map<string, number[]>();
   const note = (entry: Unsent, at: number) => places.set(keyOf(entry), [...(places.get(keyOf(entry)) ?? []), at]);
   out.forEach(note);
   for (const entry of added) {
+    if (entry.revision <= (deletedAt.get(keyOf(entry)) ?? 0)) continue;
     const at = (places.get(keyOf(entry)) ?? []).find((index) => {
       const have = out[index] as Unsent;
       return !have.deleted && have.collectionId === entry.collectionId && same(have.data, entry.data);
