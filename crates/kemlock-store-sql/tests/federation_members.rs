@@ -656,7 +656,7 @@ async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) 
 }
 
 /// The owner erases at home a copy this server holds nothing of, an admin here having erased it:
-/// it no longer comes back. Another server's word changes nothing.
+/// it no longer comes back. Another server's word changes nothing, though it offered the vault.
 async fn the_word_of_its_home_ends_a_copys_way_back(store: &SqlStore) {
     for from_home in [false, true] {
         let home = ServerId::random();
@@ -676,6 +676,17 @@ async fn the_word_of_its_home_ends_a_copys_way_back(store: &SqlStore) {
             .expect("noted");
 
         let said_by = if from_home { home } else { ServerId::random() };
+        store
+            .put_offer(&StoredOffer {
+                vault: Owner::User(id),
+                home: said_by,
+                epoch: 1,
+                replicas: vec![ServerInfo::server_id(store)],
+                state: OfferState::Pending,
+                received_at: 1,
+            })
+            .await
+            .expect("an offer");
         store
             .keep_erased(Owner::User(id), said_by)
             .await
