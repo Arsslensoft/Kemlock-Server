@@ -294,6 +294,16 @@ pub trait ReplicaStore: Send + Sync {
     /// This server's id.
     fn server_id(&self) -> ServerId;
 
+    /// Stores the copy of the data folder's file `name` that every replica takes, replacing what
+    /// is there. A store no replicas share has none.
+    fn share_file(
+        &self,
+        _name: &str,
+        _bytes: &[u8],
+    ) -> impl Future<Output = std::result::Result<(), StoreError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     /// The versions (heads and siblings) of `owner`'s items that `since` doesn't cover, at most
     /// `limit`, with the lineage of each.
     fn export_since(

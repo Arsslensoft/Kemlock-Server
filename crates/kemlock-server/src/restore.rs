@@ -878,6 +878,10 @@ pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<Pat
     kemlock_store_sql::mark_restored_at(&url_of(&partial))
         .await
         .map_err(|e| format!("can't mark the copy as restored, nothing was changed: {e}"))?;
+    // The key files stay as they are now, newer than the copies an older database may hold.
+    kemlock_store_sql::forget_shared_files(&url_of(&partial))
+        .await
+        .map_err(|e| format!("can't prepare the copy, nothing was changed: {e}"))?;
 
     let replaced = folder.join(format!(
         "replaced-{}.sqlite3",
@@ -1003,7 +1007,19 @@ mod tests {
         let database = dir.path().join("db.sqlite3");
         let after = database_at(&database).await;
         std::fs::create_dir_all(dir.path().join("backups")).expect("folder");
-        let before = database_at(&dir.path().join("backups").join("pre-0.1.0.sqlite3")).await;
+        let copy = dir.path().join("backups").join("pre-0.1.0.sqlite3");
+        let before = database_at(&copy).await;
+        let older = SqlStore::connect(&format!(
+            "sqlite://{}?mode=rw",
+            copy.to_string_lossy().replace('\\', "/")
+        ))
+        .await
+        .expect("opens");
+        older
+            .add_shared_file("federation-identity.sealed", b"an older key")
+            .await
+            .expect("stored");
+        older.close().await.expect("closes");
 
         let replaced = restore_pre_migration(&config, "0.1.0")
             .await
@@ -1019,6 +1035,9 @@ mod tests {
         let store = SqlStore::connect(&url).await.expect("opens");
         let mark = kemlock_app::ports::ItemStore::restore_mark(&store).await;
         assert!(mark.expect("read").is_some());
+        // And it holds no copy of a key file that could replace the one in use.
+        let copy = store.shared_file("federation-identity.sealed").await;
+        assert_eq!(copy.expect("read"), None);
         store.close().await.expect("closes");
     }
 

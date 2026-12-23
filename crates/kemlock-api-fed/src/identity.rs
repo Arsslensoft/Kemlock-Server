@@ -327,7 +327,8 @@ pub fn rotate_identity(
             tracing::error!(error = %e, staged = %staged.display(), "the new identity key was announced but could not replace the old file: move the staged file over it");
             FedError::Invalid("the new identity key could not be kept")
         })
-    }))
+    })
+    .with_file(FILE_NAME, sealed))
 }
 
 /// The suites an admin chose, if they chose any: the names of [`SUITES_FILE_NAME`] this build knows,

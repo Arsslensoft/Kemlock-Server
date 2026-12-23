@@ -366,6 +366,8 @@ pub trait KeyStore: Send + Sync {
 pub struct Rotation {
     pub identity: LocalIdentity,
     keep: Box<dyn FnOnce() -> Result<()> + Send>,
+    /// The name and the bytes of the file that keeps it, for the copy every replica takes.
+    file: Option<(&'static str, Vec<u8>)>,
 }
 
 impl std::fmt::Debug for Rotation {
@@ -382,7 +384,15 @@ impl Rotation {
         Rotation {
             identity,
             keep: Box::new(keep),
+            file: None,
         }
+    }
+
+    /// Names the sealed file the new key is kept in, so its shared copy is written with it.
+    #[must_use]
+    pub fn with_file(mut self, name: &'static str, bytes: Vec<u8>) -> Rotation {
+        self.file = Some((name, bytes));
+        self
     }
 
     /// Makes the new key the one kept, and hands the identity over.
@@ -926,6 +936,13 @@ impl<S: FedStore> Replica<S> {
                 "a key record as new is kept already: was the server's clock set back?",
             ));
         }
+        // Before the file, which a server stopped here takes from this copy at its next start: the
+        // record that announces the key is stored, so the key must not be lost.
+        if let Some((name, bytes)) = &rotation.file
+            && let Err(error) = self.store.share_file(name, bytes).await
+        {
+            tracing::warn!(%error, "couldn't store the shared copy of the new identity key");
+        }
         let identity = rotation.keep()?;
         self.set_identity(std::sync::Arc::new(identity));
         Ok(())
@@ -1319,6 +1336,23 @@ mod tests {
         ));
         assert_eq!(kept.load(Ordering::SeqCst), 1);
         assert_eq!(p.a.identity().public, first.public);
+    }
+
+    #[tokio::test]
+    async fn the_shared_copy_of_a_new_key_is_written_before_the_key_is_kept() {
+        let p = pair().await;
+        let next = next(&p.old, 5);
+        let (record, signed) = rotation_record(&p.old, &next, NOW).expect("a record");
+        let store = p.a.store().clone();
+        let rotation = Rotation::new(next, move || {
+            // The copy is there already: a server stopped now takes it at its next start.
+            assert_eq!(store.shared_file_of("identity"), Some(b"sealed".to_vec()));
+            Ok(())
+        })
+        .with_file("identity", b"sealed".to_vec());
+        p.a.install_rotated_identity(rotation, &record, signed.encode())
+            .await
+            .expect("installed");
     }
 
     #[tokio::test]
