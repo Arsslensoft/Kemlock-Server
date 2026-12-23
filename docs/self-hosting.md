@@ -567,7 +567,8 @@ person erasing their account.
 
 Erasing an account deletes everything of it at once: its items and the tombstones of its deleted
 items (they are not left for the 180-day tombstone purge), files, Sends, devices, tokens and
-sign-in log. Backups age out under the backup setting.
+sign-in log. The stored files of a large vault, and any the storage refused to delete, go with the
+hourly file job. Backups age out under the backup setting.
 
 A person who deletes their own account may be given a grace period (the retention setting
 "Deleted accounts", 0 to 30 days; 0 erases at once). While it runs the account is refused at

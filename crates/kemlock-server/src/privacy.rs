@@ -16,7 +16,6 @@ use kemlock_app::ports::StoreError;
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasureFiles, ProcessingInputs, ProcessingSource, RunRetention,
 };
-use kemlock_app::sends::EraseSends;
 use kemlock_blob::{BlobConfig, ObjectBlobStore};
 use kemlock_crypto::rand;
 use kemlock_domain::BlobId;
@@ -35,7 +34,7 @@ const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// crash-looping server doesn't run it on every start.
 const FIRST_RETENTION_AFTER: Duration = Duration::from_secs(20 * 60);
 
-/// The files an erasure deletes: attachments (by blob id, in a folder or a
+/// The files an erasure deletes: attachments and file Sends (by blob id, in a folder or a
 /// bucket).
 #[derive(Clone)]
 pub struct ServerFiles {
@@ -52,15 +51,6 @@ impl std::fmt::Debug for ServerFiles {
 impl ServerFiles {
     pub fn new(blobs: ObjectBlobStore, _data_folder: &Path) -> Self {
         ServerFiles { blobs }
-    }
-
-    /// The Sends eraser of an account erasure: every Send of the account in `store`, with the
-    /// bytes of its file Sends in this file storage.
-    pub fn send_eraser(&self, store: &SqlStore) -> EraseSends<SqlStore, ObjectBlobStore> {
-        EraseSends {
-            sends: store.clone(),
-            blobs: self.blobs.clone(),
-        }
     }
 }
 
@@ -192,7 +182,6 @@ async fn run_retention(
         let eraser = EraseAccount {
             users: store.clone(),
             eraser: store.clone(),
-            sends: files.send_eraser(store),
             files: files.clone(),
             settings: store.clone(),
             log: store.clone(),
@@ -200,7 +189,8 @@ async fn run_retention(
         };
         for user in due {
             match eraser.erase_due(user).await {
-                Ok(_) => tracing::info!("erased an account whose grace period ended"),
+                Ok(Some(_)) => tracing::info!("erased an account whose grace period ended"),
+                Ok(None) => tracing::info!("a due erasure was cancelled"),
                 Err(e) => tracing::warn!(error = %e, "couldn't erase an account that was due"),
             }
         }

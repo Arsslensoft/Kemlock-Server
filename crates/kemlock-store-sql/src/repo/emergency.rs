@@ -99,6 +99,32 @@ impl EmergencyRepo for SqlStore {
         )
     }
 
+    async fn request_told_at(&self, id: GrantId) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(emergency_access::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+            .and_then(|row| row.request_told_at))
+    }
+
+    async fn set_request_told_at(
+        &self,
+        id: GrantId,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let row = emergency_access::ActiveModel {
+            request_told_at: Set(Some(utc(at))),
+            ..Default::default()
+        };
+        emergency_access::Entity::update_many()
+            .set(row)
+            .filter(emergency_access::Column::Id.eq(id.0))
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
     async fn remove_grant(&self, id: GrantId) -> Result<(), StoreError> {
         emergency_access::Entity::delete_by_id(id.0)
             .exec(self.writer())
@@ -130,6 +156,7 @@ async fn write_grant(
         recovery_initiated_at: Set(grant.recovery_initiated_at.map(utc)),
         created_at: NotSet,
         updated_at: Set(utc(grant.updated_at)),
+        request_told_at: NotSet,
     };
     // The grant may hold a box of the grantor's root key: written under the grantor's lock.
     let txn = begin_locked_at(store, grant.grantor, key_version).await?;

@@ -365,6 +365,21 @@ impl EmergencyNotices for Notices {
     async fn notify(&self, notice: EmergencyNotice) {
         self.send(Notice::Emergency(notice)).await;
     }
+
+    async fn notify_checked(&self, notice: EmergencyNotice) -> bool {
+        // With no mail server nothing goes out; one set up later gets the next try.
+        if !self.mails() {
+            self.send(Notice::Emergency(notice)).await;
+            return false;
+        }
+        match self.send_checked(Notice::Emergency(notice)).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "an emergency-access mail was not sent");
+                false
+            }
+        }
+    }
 }
 
 #[cfg(test)]

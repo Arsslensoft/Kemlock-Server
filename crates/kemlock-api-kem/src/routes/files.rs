@@ -16,6 +16,7 @@
 use crate::extract::{Authed, Body, DPOP_NONCE};
 use crate::openapi::ProblemDoc;
 use crate::problem::Problem;
+use crate::routes::emergency::grant_id;
 use crate::state::{Api, Crypto, Store};
 use axum::body::{Body as HttpBody, BodyDataStream, Bytes};
 use axum::extract::rejection::QueryRejection;
@@ -24,12 +25,13 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{post, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::StreamExt;
+use kemlock_app::emergency::EmergencyRepo;
 use kemlock_app::files::{
-    AttachmentRepo, BlobStore, BodyError, BodySource, DeleteFile, Download, FileError, FilesConfig,
-    FinishUpload, StartUpload, UploadBytes,
+    AttachmentRepo, BlobRead, BlobStore, BodyError, BodySource, DeleteFile, Download, FileError,
+    FilesConfig, FinishUpload, StartUpload, UploadBytes,
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::quota::QuotaRefusal;
@@ -240,6 +242,27 @@ fn content_length(headers: &HeaderMap) -> Result<u64, Problem> {
         .ok()
         .and_then(|text| text.trim().parse::<u64>().ok())
         .ok_or_else(|| Problem::bad_request("Content-Length isn't a number"))
+}
+
+/// A file's bytes as they are sent.
+fn file_response(read: BlobRead) -> Response {
+    let size = read.size;
+    let mut response = Response::new(HttpBody::from_stream(read.body));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 /// Every response carries the current DPoP nonce, as the other routes do.
@@ -473,23 +496,7 @@ where
             .open(&authed.actor, item, file)
             .await
             .map_err(|e| files.problem(e))?;
-        let size = downloaded.read.size;
-        let mut response = Response::new(HttpBody::from_stream(downloaded.read.body));
-        let headers = response.headers_mut();
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/octet-stream"),
-        );
-        headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("private, no-store"),
-        );
-        headers.insert(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        );
-        Ok(response)
+        Ok(file_response(downloaded.read))
     }
 
     /// `DELETE /kem/v1/items/{id}/files/{fileId}`: removes the file's bytes and row. The client
@@ -509,6 +516,44 @@ where
     }
 }
 
+impl<S, P, K, B, A> FilesApi<S, P, K, B, A>
+where
+    S: Store + EmergencyRepo,
+    P: Crypto,
+    K: TokenSigner + Clone + 'static,
+    B: BlobStore + Clone + 'static,
+    A: AttachmentRepo + Clone + 'static,
+{
+    /// `GET /kem/v1/emergency/grants/{id}/files/{fileId}`: a file of the grantor's own vault, for
+    /// the grant's contact while its key is released. It only reads.
+    pub(crate) async fn handle_emergency_download(
+        State(files): State<Self>,
+        FileAuthed(authed): FileAuthed,
+        Path((grant, file)): Path<(String, String)>,
+    ) -> Result<Response, Problem> {
+        let (grant, file) = (grant_id(&grant)?, parse_file(&file)?);
+        let attachment = files
+            .0
+            .api
+            .emergency_access()
+            .released_file(
+                &files.0.api.store,
+                &files.0.attachments,
+                &authed.actor,
+                grant,
+                file,
+            )
+            .await?;
+        let read = files
+            .0
+            .blobs
+            .open(attachment.blob)
+            .await
+            .map_err(|e| files.problem(e.into()))?;
+        Ok(file_response(read))
+    }
+}
+
 /// The file routes. Merge them into the `/kem/v1` router, under a timeout of their own: an
 /// upload takes as long as the connection does.
 pub fn files_router<S, P, K, B, A>(
@@ -518,7 +563,7 @@ pub fn files_router<S, P, K, B, A>(
     config: FilesConfig,
 ) -> Router
 where
-    S: Store,
+    S: Store + EmergencyRepo,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     B: BlobStore + Clone + 'static,
@@ -539,6 +584,10 @@ where
         .route(
             "/kem/v1/items/{id}/files/{file}/finish",
             post(FilesApi::<S, P, K, B, A>::handle_finish),
+        )
+        .route(
+            "/kem/v1/emergency/grants/{id}/files/{file}",
+            get(FilesApi::<S, P, K, B, A>::handle_emergency_download),
         )
         .layer(middleware::from_fn_with_state(api, nonce_header::<S, P, K>))
         .with_state(files)

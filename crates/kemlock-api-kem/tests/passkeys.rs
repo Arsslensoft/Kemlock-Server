@@ -1936,3 +1936,33 @@ async fn deleting_the_last_passkey_of_a_passwordless_non_sso_account_answers_409
     );
     assert_eq!(pk.passkeys(&d1, &s1).await, json!([]));
 }
+
+#[tokio::test]
+async fn an_account_with_no_password_turns_signed_only_writes_off_with_its_passkey() {
+    let pk = pk();
+    let (d1, s1) = pk.signed_in("sam@example.org").await;
+    let (_, mut authenticator) = pk.new_passkey(&d1, &s1, "Laptop", None).await;
+    let flag = format!("/kem/v1/owners/user:{}/signed-writes", s1.user_id);
+    let token = Some(s1.access_token.as_str());
+    let on = pk.call(&d1, "PUT", &flag, token, None).await;
+    assert_eq!(on.status, StatusCode::NO_CONTENT, "{:?}", on.json());
+    make_unprovable(&pk, &s1);
+
+    // There is no password to give, and a session alone is not enough.
+    let bare = pk.call(&d1, "DELETE", &flag, token, Some(json!({}))).await;
+    assert_eq!(bare.status, StatusCode::BAD_REQUEST, "{:?}", bare.json());
+
+    let asked = pk.proof_options(&d1, &s1).await;
+    assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
+    let answer = authenticator.get(&asked.json()["options"]);
+    let off = pk
+        .call(
+            &d1,
+            "DELETE",
+            &flag,
+            token,
+            Some(json!({"proof": {"webauthn": answer}})),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::NO_CONTENT, "{:?}", off.body);
+}

@@ -19,7 +19,7 @@ use crate::notices::BoxFuture;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{DeviceRepo, TokenRepo, TwoFactorRepo, UserRepo};
 use crate::privacy::{
-    AccountEraser, EraseAccount, ErasureFiles, PrivacyLog, PrivacySettings, Requester, SendEraser,
+    AccountEraser, EraseAccount, ErasureFiles, PrivacyLog, PrivacySettings, Requester,
 };
 use kemlock_domain::{Email, User, UserId};
 use std::net::IpAddr;
@@ -51,11 +51,10 @@ pub trait AccountErasure: Send + Sync {
     fn erase(&self, user: UserId, admin: UserId) -> BoxFuture<'_, Result<(), AdminError>>;
 }
 
-impl<U, E, S, F, P, L, C> AccountErasure for EraseAccount<U, E, S, F, P, L, C>
+impl<U, E, F, P, L, C> AccountErasure for EraseAccount<U, E, F, P, L, C>
 where
     U: UserRepo + Send + Sync,
     E: AccountEraser + Send + Sync,
-    S: SendEraser + Send + Sync,
     F: ErasureFiles + Send + Sync,
     P: PrivacySettings + Send + Sync,
     L: PrivacyLog + Send + Sync,

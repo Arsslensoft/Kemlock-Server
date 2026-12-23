@@ -442,7 +442,6 @@ where
     let admin_erasure = kemlock_app::privacy::EraseAccount {
         users: store.clone(),
         eraser: store.clone(),
-        sends: erasure_files.send_eraser(&store),
         files: erasure_files.clone(),
         settings: store.clone(),
         log: store.clone(),
@@ -451,7 +450,6 @@ where
     let account_routes = kemlock_api_kem::account_router(
         api.clone(),
         store.clone(),
-        erasure_files.send_eraser(&store),
         erasure_files,
     );
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));

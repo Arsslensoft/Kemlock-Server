@@ -1518,6 +1518,7 @@ async fn a_rotation_keeps_the_old_keys_for_an_account_in_a_space_and_waits_for_t
         drop_recovery: Vec::new(),
         sends: Vec::new(),
         spaces_handled: true,
+        manifest: None,
     };
     let install = |before: &kemlock_domain::User, request: InstallRequest| {
         let mut after = before.clone();
@@ -1531,6 +1532,7 @@ async fn a_rotation_keeps_the_old_keys_for_an_account_in_a_space_and_waits_for_t
             device: DeviceId::random(),
             now: datetime!(2026-12-02 10:00:00 UTC),
             staged_since: datetime!(2026-12-02 08:00:00 UTC),
+            manifest: None,
         }
     };
 

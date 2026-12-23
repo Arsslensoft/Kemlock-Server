@@ -8,20 +8,40 @@
 //! 4. Whenever the contact needs the vault they initiate recovery. The grantor is told and can
 //!    refuse until the wait ends; the timer ([`ApproveDue`](super::ApproveDue)) approves when it
 //!    has run out, unless the grantor refused.
-//! 5. Once approved, the contact fetches the box. A takeover then sets a new password through the
-//!    ordinary registration flow; the server's part ends at releasing the box.
+//! 5. Once approved, the contact fetches the box, and reads the sealed items and files of the
+//!    grantor's own vault to open with it. The access is read-only: nothing here writes the
+//!    grantor's account, and a grant of the takeover kind reads as one of the view kind.
 //!
-//! The server never opens the box. It hands it to the contact only in the `Approved` state.
+//! The server never opens the box. It hands it, and the vault it opens, to the contact only in
+//! the `Approved` state, read afresh on every request.
 
 use super::ports::{EmergencyEvent, EmergencyNotice, EmergencyNotices, EmergencyRepo};
 use crate::authenticate::Actor;
 use crate::error::AppError;
+use crate::files::AttachmentRepo;
 use crate::platform::{Platform, random_uuid};
-use crate::ports::{Event, EventLog, UserRepo};
+use crate::ports::{Event, EventLog, ItemStore, UserRepo};
 use kemlock_domain::unlock::{
     EmergencyError, EmergencyGrant, EmergencyKind, EmergencyState, GrantId, MAX_GRANTS_PER_GRANTOR,
 };
-use kemlock_domain::{Email, User, UserId};
+use kemlock_domain::{
+    Attachment, AttachmentId, Email, Item, Owner, User, UserId, VersionVector,
+};
+
+/// The items of one page of the grantor's vault when the contact asks for no number.
+pub const DEFAULT_ITEMS_PAGE: u32 = 100;
+/// The most items of one page of the grantor's vault.
+pub const MAX_ITEMS_PAGE: u32 = 200;
+/// A page takes no further item once its sealed bytes would pass this. It always takes one.
+const ITEMS_PAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// One page of the live items of a grantor's own vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleasedItems {
+    pub items: Vec<Item>,
+    /// Where the next page starts; `None` after the last one.
+    pub next: Option<VersionVector>,
+}
 
 pub(crate) fn grant_error(e: EmergencyError) -> AppError {
     match e {
@@ -201,13 +221,38 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         self.save(&grant, from).await?;
         self.record("emergency.initiate", actor, id).await;
         if let Some(grantor) = self.users.by_id(grant.grantor).await? {
-            self.notify(grantor.email, &grant, EmergencyEvent::RecoveryInitiated)
+            let told = self
+                .notices
+                .notify_checked(EmergencyNotice {
+                    to: grantor.email,
+                    grant: grant.id,
+                    event: EmergencyEvent::RecoveryInitiated,
+                    kind: grant.kind,
+                    wait_days: grant.wait_days,
+                })
                 .await;
+            // A mail that didn't go out is tried again by the timer (`ApproveDue`).
+            if told
+                && let Err(e) = self
+                    .grants
+                    .set_request_told_at(grant.id, self.env.now())
+                    .await
+            {
+                tracing::warn!(error = %e, "couldn't note that a grantor was told");
+            }
         }
         Ok(grant)
     }
 
-    /// The grantor says yes before the wait ends.
+    /// What [`approve`](Self::approve) would refuse, said before anything one-time is spent on the
+    /// grantor's fresh proof.
+    pub async fn check_approve(&self, actor: &Actor, id: GrantId) -> Result<(), AppError> {
+        let mut grant = self.owned(actor, id).await?;
+        grant.approve_early(self.env.now()).map_err(grant_error)
+    }
+
+    /// The grantor says yes before the wait ends. It releases the root key at once, so the caller
+    /// takes a fresh proof of the grantor first: a session alone is not enough.
     pub async fn approve(&self, actor: &Actor, id: GrantId) -> Result<EmergencyGrant, AppError> {
         let mut grant = self.owned(actor, id).await?;
         let from = grant.state;
@@ -250,15 +295,88 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         Ok(())
     }
 
+    /// The grant behind the contact's reading of the grantor's key and vault: `actor` is its
+    /// contact, its key is released and the grantor's account is active. It is read on every
+    /// request, so a rejection, a revocation, a disabled account or a deletion stops the next one.
+    async fn released(&self, actor: &Actor, id: GrantId) -> Result<EmergencyGrant, AppError> {
+        let grant = self.addressed(actor, id).await?;
+        if !self.grantor_is_active(grant.grantor).await? || !grant.key_released() {
+            return Err(AppError::Forbidden);
+        }
+        Ok(grant)
+    }
+
+    /// A page of the live items of the grantor's own vault after `cursor`, never a space's.
+    pub async fn released_items<I: ItemStore>(
+        &self,
+        items: &I,
+        actor: &Actor,
+        id: GrantId,
+        cursor: Option<VersionVector>,
+        limit: Option<u32>,
+    ) -> Result<ReleasedItems, AppError> {
+        let grant = self.released(actor, id).await?;
+        let limit = limit.unwrap_or(DEFAULT_ITEMS_PAGE).clamp(1, MAX_ITEMS_PAGE);
+        let mut seen = cursor.unwrap_or_default();
+        let page = items
+            .changes_since(&[Owner::User(grant.grantor)], &seen, limit)
+            .await?;
+        let mut more = page.more;
+        let mut live = Vec::with_capacity(page.items.len());
+        let mut bytes = 0usize;
+        for item in page.items {
+            if !item.is_tombstone() {
+                let size = item.ciphertext.as_ref().map_or(0, Vec::len)
+                    + item.item_key.as_ref().map_or(0, Vec::len);
+                if !live.is_empty() && bytes + size > ITEMS_PAGE_BYTES {
+                    more = true;
+                    break;
+                }
+                bytes += size;
+                seen.observe(&item.change);
+                live.push(item);
+            } else {
+                seen.observe(&item.change);
+            }
+        }
+        self.record("emergency.read_items", actor, id).await;
+        Ok(ReleasedItems {
+            items: live,
+            next: more.then_some(seen),
+        })
+    }
+
+    /// The attachment `file` as the contact may read it: uploaded, of the grantor's own vault and
+    /// on a live item there. Anything else is the same `NotFound`, so ids can't be probed.
+    pub async fn released_file<I: ItemStore, A: AttachmentRepo>(
+        &self,
+        items: &I,
+        attachments: &A,
+        actor: &Actor,
+        id: GrantId,
+        file: AttachmentId,
+    ) -> Result<Attachment, AppError> {
+        let grant = self.released(actor, id).await?;
+        let vault = Owner::User(grant.grantor);
+        let found = attachments
+            .by_id(file)
+            .await?
+            .filter(|found| found.owner == vault && found.is_ready())
+            .ok_or(AppError::NotFound)?;
+        let live = items
+            .get(found.item)
+            .await?
+            .is_some_and(|item| item.owner == vault && !item.is_tombstone());
+        if !live {
+            return Err(AppError::NotFound);
+        }
+        self.record("emergency.read_file", actor, id).await;
+        Ok(found)
+    }
+
     /// The sealed key, for the contact, once the grant is approved.
     pub async fn release_key(&self, actor: &Actor, id: GrantId) -> Result<KeyRelease, AppError> {
-        let grant = self.addressed(actor, id).await?;
-        if !self.grantor_is_active(grant.grantor).await? {
-            return Err(AppError::Forbidden);
-        }
-        if !grant.key_released() {
-            return Err(AppError::Forbidden);
-        }
+        let grant = self.released(actor, id).await?;
         let sealed_key = grant.sealed_key.ok_or(AppError::Forbidden)?;
         self.record("emergency.release", actor, id).await;
         Ok(KeyRelease {

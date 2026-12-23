@@ -94,6 +94,8 @@ const ACTIONS: Record<string, MessageId> = {
   [`emergency.reject`]: 'admin.events.action.emergencyReject',
   [`emergency.revoke`]: 'admin.events.action.emergencyRevoke',
   [`emergency.release`]: 'admin.events.action.emergencyRelease',
+  [`emergency.read_items`]: 'admin.events.action.emergencyReadItems',
+  [`emergency.read_file`]: 'admin.events.action.emergencyReadFile',
   // Federation
   [`federation.erasure_forwarded`]: 'admin.events.action.federationErasureForwarded',
   [`federation.vault_erased`]: 'admin.events.action.federationVaultErased',

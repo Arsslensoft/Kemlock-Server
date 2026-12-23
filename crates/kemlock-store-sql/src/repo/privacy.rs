@@ -7,11 +7,14 @@
 
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
+use super::items::lock_meta;
 use crate::store::SqlStore;
 use crate::tables::attachments;
+use crate::tables::blob_deletions;
 use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
+use crate::tables::erased_owners;
 use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
@@ -25,6 +28,7 @@ use crate::tables::items;
 use crate::tables::items::owner_parts;
 use crate::tables::pending_erasures;
 use crate::tables::revoked_families;
+use crate::tables::sends;
 use crate::tables::settings;
 use crate::tables::sign_in_log;
 use crate::tables::space_recovery;
@@ -35,8 +39,9 @@ use crate::tables::space_tables::{
 };
 use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
+use crate::tables::admin::user_state;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
-use crate::tables::{dedup_owners, item_tags};
+use crate::tables::{dedup_owners, duplicate_dismissals, item_tags, policies, space_chain};
 use crate::tables::{
     refresh_tokens, report_email_proofs, report_quotas, second_step_attempts, step_up_attempts,
     two_factor, two_factor_recovery, users,
@@ -58,7 +63,7 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -74,6 +79,9 @@ const ERASED: &str = "[erased]";
 
 /// How many ids go into one `IN (...)` list.
 const CHUNK: usize = 500;
+
+/// How many queued files one pass of the file job takes.
+const QUEUE_PAGE: u64 = 1000;
 
 impl SqlStore {
     /// A small named value the server keeps for itself (`settings`), if there is one.
@@ -287,6 +295,57 @@ fn redact(text: &str, needles: &[String]) -> Option<String> {
     changed.then_some(out)
 }
 
+/// Writes down, in the erasing transaction, files that are about to lose their rows.
+async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), StoreError> {
+    let queued_at = OffsetDateTime::now_utc().unix_timestamp();
+    for chunk in blobs.chunks(CHUNK) {
+        let rows = chunk.iter().map(|blob| blob_deletions::ActiveModel {
+            blob_id: Set(blob.to_uuid()),
+            queued_at: Set(queued_at),
+        });
+        let queued = blob_deletions::Entity::insert_many(rows)
+            .on_conflict(
+                OnConflict::column(blob_deletions::Column::BlobId)
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .exec(txn)
+            .await;
+        match queued {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
+    Ok(())
+}
+
+/// Notes that `owner` is gone, so a write that waited for this transaction is refused.
+async fn mark_erased(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
+    let marked = erased_owners::Entity::insert(erased_owners::ActiveModel {
+        owner_type: Set(owner_type),
+        owner_id: Set(owner_id),
+        erased_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+    })
+    .on_conflict(
+        OnConflict::columns([
+            erased_owners::Column::OwnerType,
+            erased_owners::Column::OwnerId,
+        ])
+        .do_nothing()
+        .to_owned(),
+    )
+    .exec(txn)
+    .await;
+    match marked {
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+        Err(err) => Err(map_db(err)),
+    }
+}
+
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
@@ -297,14 +356,16 @@ async fn delete_owner_data(
     me: ServerId,
     out: &mut ErasedRows,
 ) -> Result<(), StoreError> {
+    mark_erased(txn, owner_type, owner_id).await?;
     let files = attachments::Entity::find()
         .filter(attachments::Column::OwnerType.eq(owner_type))
         .filter(attachments::Column::OwnerId.eq(owner_id))
         .all(txn)
         .await
         .store()?;
-    out.blobs
-        .extend(files.iter().map(|f| BlobId::from_uuid(f.blob_id)));
+    let blobs: Vec<BlobId> = files.iter().map(|f| BlobId::from_uuid(f.blob_id)).collect();
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
 
     attachments::Entity::delete_many()
         .filter(attachments::Column::OwnerType.eq(owner_type))
@@ -427,6 +488,23 @@ async fn delete_owner_data(
         .exec(txn)
         .await
         .store()?;
+    // The duplicate cleaner's tags, its switch and the "not duplicates" answers.
+    item_tags::Entity::delete_many()
+        .filter(item_tags::Column::OwnerType.eq(owner_type))
+        .filter(item_tags::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    dedup_owners::Entity::delete_by_id((owner_type, owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    duplicate_dismissals::Entity::delete_many()
+        .filter(duplicate_dismissals::Column::OwnerType.eq(owner_type))
+        .filter(duplicate_dismissals::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
     Ok(())
 }
 
@@ -437,6 +515,7 @@ pub(super) async fn delete_space(
     me: ServerId,
     out: &mut ErasedRows,
 ) -> Result<(), StoreError> {
+    lock_meta(txn).await?;
     let group_ids: Vec<Uuid> = groups::Entity::find()
         .filter(groups::Column::SpaceId.eq(space))
         .all(txn)
@@ -507,6 +586,36 @@ pub(super) async fn delete_space(
         .exec(txn)
         .await
         .store()?;
+    space_chain::records::Entity::delete_many()
+        .filter(space_chain::records::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::seals::Entity::delete_many()
+        .filter(space_chain::seals::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::names::Entity::delete_many()
+        .filter(space_chain::names::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::pending::Entity::delete_many()
+        .filter(space_chain::pending::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::held::Entity::delete_many()
+        .filter(space_chain::held::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    policies::Entity::delete_many()
+        .filter(policies::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
     delete_owner_data(txn, i16::from(Owner::TYPE_SPACE), space, me, out).await?;
     spaces::Entity::delete_by_id(space)
         .exec(txn)
@@ -565,6 +674,9 @@ async fn erase_in(
     user: &User,
     me: ServerId,
 ) -> Result<ErasedRows, StoreError> {
+    // The writer's lock before any read, as item and space writes take it first: none lands
+    // between the reads here and the deletes.
+    lock_meta(txn).await?;
     let uid = user.id.0;
     if users::Entity::find_by_id(uid)
         .one(txn)
@@ -672,6 +784,26 @@ async fn erase_in(
             .store()?;
         out.space_memberships += 1;
     }
+
+    // The Sends go in this transaction, so a refused or failed erasure keeps them.
+    let theirs = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(uid))
+        .all(txn)
+        .await
+        .store()?;
+    let blobs: Vec<BlobId> = theirs
+        .iter()
+        .filter_map(|send| send.file_blob_id)
+        .map(BlobId::from_uuid)
+        .collect();
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
+    out.sends = sends::Entity::delete_many()
+        .filter(sends::Column::OwnerId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?
+        .rows_affected;
 
     // The account's own vault.
     delete_owner_data(txn, i16::from(Owner::TYPE_USER), uid, me, &mut out).await?;
@@ -837,6 +969,7 @@ pub(crate) async fn erase_replica_vault(
     me: ServerId,
     vault: Owner,
 ) -> Result<VaultErased, StoreError> {
+    lock_meta(txn).await?;
     let (owner_type, owner_id) = owner_parts(vault);
     let copied = match vault {
         Owner::User(user) => replicated_accounts::Entity::find_by_id(user.0)
@@ -875,21 +1008,10 @@ pub(crate) async fn erase_replica_vault(
             .await
             .store()?;
     }
-    // What federation keeps beside the vault's items: the event log copies the peers sent, the
-    // duplicate tags and the matching switch.
+    // What federation keeps beside the vault's items: the event log copies the peers sent.
     peer_events::Entity::delete_many()
         .filter(peer_events::Column::OwnerType.eq(owner_type))
         .filter(peer_events::Column::OwnerId.eq(owner_id))
-        .exec(txn)
-        .await
-        .store()?;
-    item_tags::Entity::delete_many()
-        .filter(item_tags::Column::OwnerType.eq(owner_type))
-        .filter(item_tags::Column::OwnerId.eq(owner_id))
-        .exec(txn)
-        .await
-        .store()?;
-    dedup_owners::Entity::delete_by_id((owner_type, owner_id))
         .exec(txn)
         .await
         .store()?;
@@ -938,7 +1060,35 @@ impl SqlStore {
         user: &User,
         check_owners: bool,
     ) -> Result<ErasedRows, StoreError> {
+        self.erase_account_if_due(user, check_owners, None)
+            .await?
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// [`erase_account`](SqlStore::erase_account); with `due_at`, only when the account's erasure
+    /// is still scheduled for then or earlier (`None` otherwise). The schedule goes first, in the
+    /// same transaction, so a cancellation is either seen here or waits and finds nothing.
+    async fn erase_account_if_due(
+        &self,
+        user: &User,
+        check_owners: bool,
+        due_at: Option<OffsetDateTime>,
+    ) -> Result<Option<ErasedRows>, StoreError> {
         let txn = self.writer().begin().await.store()?;
+        // Before the space rows `blocking` locks: writes take the two in this order.
+        lock_meta(&txn).await?;
+        if let Some(now) = due_at {
+            let taken = pending_erasures::Entity::delete_many()
+                .filter(pending_erasures::Column::UserId.eq(user.id.0))
+                .filter(pending_erasures::Column::DueAt.lte(utc(now)))
+                .exec(&txn)
+                .await
+                .store()?;
+            if taken.rows_affected == 0 {
+                txn.rollback().await.store()?;
+                return Ok(None);
+            }
+        }
         let checked = if check_owners {
             let lock = self.writer().get_database_backend() != sea_orm::DbBackend::Sqlite;
             match blocking(&txn, user.id.0, lock).await {
@@ -952,7 +1102,7 @@ impl SqlStore {
         match checked {
             Ok(rows) => {
                 txn.commit().await.store()?;
-                Ok(rows)
+                Ok(Some(rows))
             }
             Err(err) => {
                 if let Err(rollback) = txn.rollback().await {
@@ -969,10 +1119,100 @@ impl AccountEraser for SqlStore {
         blocking(self.reader(), user.0, false).await
     }
 
+    async fn is_last_admin(&self, user: UserId) -> Result<bool, StoreError> {
+        let db = self.reader();
+        let others: Vec<Uuid> = users::Entity::find()
+            .filter(users::Column::Role.eq(users::ROLE_ADMIN))
+            .filter(users::Column::Id.ne(user.0))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        let mut gone: HashSet<Uuid> = user_state::Entity::find()
+            .filter(user_state::Column::UserId.is_in(others.clone()))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.user_id)
+            .collect();
+        gone.extend(
+            pending_erasures::Entity::find()
+                .filter(pending_erasures::Column::UserId.is_in(others.clone()))
+                .all(db)
+                .await
+                .store()?
+                .into_iter()
+                .map(|row| row.user_id),
+        );
+        Ok(others.iter().all(|id| gone.contains(id)))
+    }
+
+    async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
+        let db = self.reader();
+        let queued: Vec<Uuid> = blob_deletions::Entity::find()
+            .order_by_asc(blob_deletions::Column::QueuedAt)
+            .limit(QUEUE_PAGE)
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.blob_id)
+            .collect();
+        // A file a row names again (a vault copied back from a peer) stays, and leaves the queue.
+        let mut named: HashSet<Uuid> = HashSet::new();
+        for chunk in queued.chunks(CHUNK) {
+            named.extend(
+                attachments::Entity::find()
+                    .filter(attachments::Column::BlobId.is_in(chunk.to_vec()))
+                    .all(db)
+                    .await
+                    .store()?
+                    .into_iter()
+                    .map(|row| row.blob_id),
+            );
+            named.extend(
+                sends::Entity::find()
+                    .filter(sends::Column::FileBlobId.is_in(chunk.to_vec()))
+                    .all(db)
+                    .await
+                    .store()?
+                    .into_iter()
+                    .filter_map(|row| row.file_blob_id),
+            );
+        }
+        for blob in &named {
+            self.blob_deleted(BlobId::from_uuid(*blob)).await?;
+        }
+        Ok(queued
+            .into_iter()
+            .filter(|blob| !named.contains(blob))
+            .map(BlobId::from_uuid)
+            .collect())
+    }
+
+    async fn blob_deleted(&self, blob: BlobId) -> Result<(), StoreError> {
+        blob_deletions::Entity::delete_by_id(blob.to_uuid())
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
+    }
+
     /// The owners are checked again in the erasure's own transaction, under the spaces' row locks:
     /// the use case read them before, and a scheduled erasure runs long after it was asked for.
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
         self.erase_account(user, true).await
+    }
+
+    async fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        self.erase_account_if_due(user, true, Some(now)).await
     }
 
     async fn schedule_erasure(

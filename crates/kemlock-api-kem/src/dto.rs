@@ -1078,11 +1078,13 @@ pub struct SignedWritesDto {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClearSignedWritesRequest {
-    /// What `POST /auth/opaque/start` answered, unread.
-    pub login_state: String,
-    /// The client's OPAQUE `CredentialFinalization`.
-    pub finalization: String,
-    /// A fresh proof, needed beside the password when the account has a second step on.
+    /// What `POST /auth/opaque/start` answered, unread. Needed when the account has a password.
+    pub login_state: Option<String>,
+    /// The client's OPAQUE `CredentialFinalization`. Needed when the account has a password.
+    pub finalization: Option<String>,
+    /// A fresh proof: beside the password, needed when the account has a second step on; with no
+    /// password, the answer of a passkey or security key (an account with neither needs a single
+    /// sign-on of the last 10 minutes instead).
     pub proof: Option<FreshProof>,
 }
 

@@ -515,8 +515,8 @@ fn doc_signed_writes() {}
     params(("owner" = String, Path, description = "The account's own vault `user:<uuid>`, or a space `space:<uuid>` the caller owns or administers")),
     request_body = ClearSignedWritesRequest,
     responses(
-        (status = 204, description = "Unsigned writes are accepted again (docs/crypto.md, \"The signed-only flag\"). Idempotent. Needs the password, and a fresh proof when a second step is on"),
-        (status = 400, description = "The login state was used before, or isn't well formed; or a second step is on and the proof is missing, wrong or spent", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 204, description = "Unsigned writes are accepted again (docs/crypto.md, \"The signed-only flag\"). Idempotent. Needs the password, and a fresh proof when a second step is on; with no password, what deleting the account takes"),
+        (status = 400, description = "The login state was used before, or isn't well formed; the password or the fresh proof is missing, wrong or spent; or `sign-in-again` for an account with no password and no passkey whose single sign-on isn't of the last 10 minutes", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "Another account's vault, or a space the caller is neither owner nor admin of", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong passwords", body = ProblemDoc, content_type = "application/problem+json"),

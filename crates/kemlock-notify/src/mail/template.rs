@@ -189,16 +189,22 @@ fn new_device(notice: &NewDeviceNotice, brand: &Branding) -> Rendered {
     )
 }
 
+/// Only viewing is offered. A grant made as a takeover reads the vault and changes nothing, so it
+/// is named as what it does.
 fn access_label(kind: EmergencyKind) -> &'static str {
     match kind {
-        EmergencyKind::View => "view access",
-        EmergencyKind::Takeover => "takeover access",
+        EmergencyKind::View | EmergencyKind::Takeover => "view access",
     }
 }
 
 fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
     let access = access_label(notice.kind);
     let days = notice.wait_days;
+    let span = if days == 1 {
+        "1 day".to_owned()
+    } else {
+        format!("{days} days")
+    };
     let (subject, lead) = match notice.event {
         EmergencyEvent::Invited => (
             "You were named an emergency contact",
@@ -225,7 +231,7 @@ fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
             "Emergency access was requested",
             format!(
                 "Your emergency contact asked for {access} to your vault. It is granted in \
-                 {days} days unless you refuse. If this isn't right, open the app and reject \
+                 {span} unless you refuse. If this isn't right, open the app and reject \
                  the request now."
             ),
         ),
@@ -734,6 +740,16 @@ mod tests {
         );
         assert!(r.text.contains("7 days"));
         assert!(r.text.contains("view access"));
+    }
+
+    #[test]
+    fn a_takeover_grant_is_named_as_the_viewing_it_gives() {
+        let r = render(
+            &emergency_notice(EmergencyEvent::Invited, EmergencyKind::Takeover),
+            &brand(),
+        );
+        assert!(r.text.contains("view access"));
+        assert!(!r.text.contains("takeover"));
     }
 
     #[test]

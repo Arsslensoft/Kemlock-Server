@@ -14,14 +14,15 @@ use axum::http::StatusCode;
 use common::{App, Client, PASSWORD, Req, Session, b64, register_and_sign_in, unb64};
 use kemlock_api_kem::account_router;
 use kemlock_api_kem::testing::DpopSigner;
+use kemlock_app::ports::{Clock, DeviceRepo};
+use kemlock_app::sso::SsoSession;
 use kemlock_domain::UserId;
-use privacy_fakes::{FakePrivacy, FakeSends};
+use privacy_fakes::FakePrivacy;
 use serde_json::{Value, json};
 
 struct Rig {
     app: App,
     privacy: FakePrivacy,
-    sends: FakeSends,
     router: Router,
 }
 
@@ -29,17 +30,14 @@ impl Rig {
     fn new() -> Rig {
         let app = App::new(true);
         let privacy = FakePrivacy::new(&app.store);
-        let sends = FakeSends::default();
         let router = app.router.clone().merge(account_router(
             app.api.clone(),
             privacy.clone(),
-            sends.clone(),
             privacy.clone(),
         ));
         Rig {
             app,
             privacy,
-            sends,
             router,
         }
     }
@@ -176,7 +174,6 @@ async fn erasing_after_re_authenticating_removes_the_account() {
 
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
     assert_eq!(rig.privacy.lock().erased, vec![sam.id]);
-    assert_eq!(rig.sends.0.lock().expect("lock").clone(), vec![sam.id]);
 
     // The same proof can't be used twice.
     let again = sam.call("DELETE", "/kem/v1/account", Some(body)).await;
@@ -210,6 +207,46 @@ async fn a_token_alone_cannot_erase_an_account() {
     assert_eq!(forged.status, StatusCode::BAD_REQUEST);
 
     assert!(rig.privacy.lock().erased.is_empty(), "nothing was erased");
+}
+
+#[tokio::test]
+async fn an_account_with_no_password_is_erased_only_after_a_fresh_single_sign_on() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org").await;
+    // An account single sign-on made: no master password, and no passkey.
+    let mut account = rig.app.store.user(sam.id).expect("the account");
+    account.opaque_record = None;
+    account.wrapped_root_key = Vec::new();
+    rig.app.store.put_user(account);
+    let device = rig.app.store.devices_of(sam.id)[0].id;
+    let signed_on = |ago: i64| SsoSession {
+        device,
+        user: sam.id,
+        issuer: "https://idp.example".to_owned(),
+        subject: "sam".to_owned(),
+        session_id: None,
+        started_at: rig.app.clock.now() - time::Duration::seconds(ago),
+    };
+
+    // A session alone, or one single sign-on started long ago, erases nothing.
+    for started in [None, Some(signed_on(3600))] {
+        if let Some(session) = &started {
+            DeviceRepo::record_sso_session(&rig.app.store, session)
+                .await
+                .expect("recorded");
+        }
+        let refused = sam.call("DELETE", "/kem/v1/account", Some(json!({}))).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{:?}", refused.json());
+        assert_eq!(refused.problem(), "sign-in-again");
+    }
+    assert!(rig.privacy.lock().erased.is_empty());
+
+    DeviceRepo::record_sso_session(&rig.app.store, &signed_on(0))
+        .await
+        .expect("recorded");
+    let erased = sam.call("DELETE", "/kem/v1/account", Some(json!({}))).await;
+    assert_eq!(erased.status, StatusCode::NO_CONTENT, "{:?}", erased.body);
+    assert_eq!(rig.privacy.lock().erased, vec![sam.id]);
 }
 
 #[tokio::test]

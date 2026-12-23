@@ -4,7 +4,7 @@ use crate::convert::{corrupt, from_i64_u32, to_i64, utc};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, EmergencyState, GrantId};
 use kemlock_domain::{Email, UserId};
-use sea_orm::ActiveValue::Set;
+use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::entity::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -27,6 +27,8 @@ pub struct Model {
     pub recovery_initiated_at: Option<TimeDateTimeWithTimeZone>,
     pub created_at: TimeDateTimeWithTimeZone,
     pub updated_at: TimeDateTimeWithTimeZone,
+    /// When the owner was last mailed about the running request. Not part of the grant.
+    pub request_told_at: Option<TimeDateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -67,6 +69,7 @@ pub(crate) fn active(grant: &EmergencyGrant) -> Result<ActiveModel, StoreError> 
         recovery_initiated_at: Set(grant.recovery_initiated_at.map(utc)),
         created_at: Set(utc(grant.created_at)),
         updated_at: Set(utc(grant.updated_at)),
+        request_told_at: NotSet,
     })
 }
 
@@ -88,6 +91,7 @@ mod tests {
             recovery_initiated_at: Some(datetime!(2026-01-02 03:04:05 UTC)),
             created_at: datetime!(2026-01-01 03:04:05 UTC),
             updated_at: datetime!(2026-01-02 03:04:05 UTC),
+            request_told_at: None,
         }
     }
 

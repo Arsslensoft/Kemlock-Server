@@ -9,16 +9,17 @@ use kemlock_app::b64url;
 use kemlock_app::error::AppError;
 use kemlock_app::ports::{Clock, DeviceRepo, Event, UserRepo};
 use kemlock_app::privacy::{
+    delete_queued_files,
     AccountEraser, EraseAccount, ErasedRows, Erasure, ExportAccount, ExportIncident,
-    ExportProcessingSummary, IncidentRequest, NewSignIn, NoSends, PrivacyLog, PrivacySettings,
-    ProcessingInputs, Reauthenticate, Requester, RunRetention, SendEraser, TwoFactorInfo,
+    ExportProcessingSummary, IncidentRequest, NewSignIn, PrivacyLog, PrivacySettings,
+    ProcessingInputs, Reauthenticate, Requester, RunRetention, TwoFactorInfo,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::{CustomPermissions, Member, SpaceRole};
 use kemlock_domain::{
     BlobId, Device, DeviceId, DeviceKind, Email, ItemId, KdfParams, Role, SpaceId, User, UserId,
 };
-use privacy_fakes::{FakePrivacy, FakeSends};
+use privacy_fakes::FakePrivacy;
 use std::net::IpAddr;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -70,13 +71,12 @@ fn export(world: &World, privacy: &FakePrivacy) -> Export {
 }
 
 type Erase =
-    EraseAccount<FakeStore, FakePrivacy, FakeSends, FakePrivacy, FakePrivacy, FakePrivacy, FakeEnv>;
+    EraseAccount<FakeStore, FakePrivacy, FakePrivacy, FakePrivacy, FakePrivacy, FakeEnv>;
 
-fn erase(world: &World, privacy: &FakePrivacy, sends: &FakeSends) -> Erase {
+fn erase(world: &World, privacy: &FakePrivacy) -> Erase {
     EraseAccount {
         users: world.store.clone(),
         eraser: privacy.clone(),
-        sends: sends.clone(),
         files: privacy.clone(),
         settings: privacy.clone(),
         log: privacy.clone(),
@@ -235,15 +235,14 @@ fn canned_rows(privacy: &FakePrivacy) -> BlobId {
 }
 
 #[tokio::test]
-async fn erasing_an_account_removes_its_rows_sends_and_files() {
+async fn erasing_an_account_removes_its_rows_and_files() {
     let world = World::new();
     let user = account("ada@example.org");
     world.store.put_user(user.clone());
     let privacy = FakePrivacy::new(&world.store);
-    let sends = FakeSends::default();
     let blob = canned_rows(&privacy);
 
-    let outcome = erase(&world, &privacy, &sends)
+    let outcome = erase(&world, &privacy)
         .execute(user.id, Requester::Account)
         .await
         .expect("the erasure works");
@@ -252,11 +251,9 @@ async fn erasing_an_account_removes_its_rows_sends_and_files() {
         panic!("expected an erasure, got {outcome:?}");
     };
     assert_eq!(report.rows.items, 4);
-    assert_eq!(report.sends, 2);
     assert_eq!(report.files_deleted, 1);
     assert_eq!(report.files_failed, 0);
     assert_eq!(privacy.lock().erased, vec![user.id]);
-    assert_eq!(sends.0.lock().expect("lock").clone(), vec![user.id]);
     assert_eq!(privacy.lock().deleted_blobs, vec![blob]);
 
     // The event that says it happened names no one: not the account, not its email or name.
@@ -278,7 +275,7 @@ async fn an_admins_erasure_names_the_admin_and_ignores_the_grace_period() {
     privacy.lock().retention.deleted_account_grace_days = 14;
     let admin = UserId::random();
 
-    let outcome = erase(&world, &privacy, &FakeSends::default())
+    let outcome = erase(&world, &privacy)
         .execute(user.id, Requester::Admin(admin))
         .await
         .expect("the erasure works");
@@ -301,7 +298,7 @@ async fn files_that_wont_delete_are_counted_not_fatal() {
     canned_rows(&privacy);
     privacy.lock().fail_files = true;
 
-    let outcome = erase(&world, &privacy, &FakeSends::default())
+    let outcome = erase(&world, &privacy)
         .execute(user.id, Requester::Account)
         .await
         .expect("the erasure still works");
@@ -312,6 +309,13 @@ async fn files_that_wont_delete_are_counted_not_fatal() {
     assert_eq!(report.files_deleted, 0);
     assert_eq!(report.files_failed, 1);
     assert_eq!(privacy.lock().erased, vec![user.id], "the rows went");
+
+    // The file stays queued until the file job can delete it.
+    assert_eq!(delete_queued_files(&privacy, &privacy).await, Ok(0));
+    assert_eq!(privacy.lock().queued_blobs.len(), 1);
+    privacy.lock().fail_files = false;
+    assert_eq!(delete_queued_files(&privacy, &privacy).await, Ok(1));
+    assert!(privacy.lock().queued_blobs.is_empty());
 }
 
 #[tokio::test]
@@ -322,7 +326,7 @@ async fn the_only_owner_of_a_space_with_others_must_hand_it_over_first() {
     let privacy = FakePrivacy::new(&world.store);
     privacy.lock().blocking = vec![SpaceId::random()];
 
-    let refused = erase(&world, &privacy, &FakeSends::default())
+    let refused = erase(&world, &privacy)
         .execute(user.id, Requester::Account)
         .await;
 
@@ -335,7 +339,7 @@ async fn the_only_owner_of_a_space_with_others_must_hand_it_over_first() {
 async fn erasing_an_unknown_account_is_not_found() {
     let world = World::new();
     let privacy = FakePrivacy::new(&world.store);
-    let missing = erase(&world, &privacy, &FakeSends::default())
+    let missing = erase(&world, &privacy)
         .execute(UserId::random(), Requester::Account)
         .await;
     assert_eq!(missing, Err(AppError::NotFound));
@@ -349,7 +353,7 @@ async fn a_grace_period_schedules_the_erasure_and_ends_the_sessions() {
     world.store.put_user(user.clone());
     let privacy = FakePrivacy::new(&world.store);
     privacy.lock().retention.deleted_account_grace_days = 14;
-    let eraser = erase(&world, &privacy, &FakeSends::default());
+    let eraser = erase(&world, &privacy);
 
     let outcome = eraser
         .execute(user.id, Requester::Account)
@@ -387,7 +391,7 @@ async fn a_grace_period_schedules_the_erasure_and_ends_the_sessions() {
     let due_now = privacy.due_erasures(world.env.now()).await.expect("due");
     assert_eq!(due_now, vec![user.id]);
     let erased = eraser.erase_due(user.id).await.expect("erased");
-    assert!(matches!(erased, Erasure::Erased(_)));
+    assert!(matches!(erased, Some(Erasure::Erased(_))));
     assert_eq!(privacy.lock().erased, vec![user.id]);
 }
 
@@ -398,7 +402,7 @@ async fn a_due_erasure_is_held_while_a_space_would_be_left_with_no_owner() {
     world.store.put_user(user.clone());
     let privacy = FakePrivacy::new(&world.store);
     privacy.lock().retention.deleted_account_grace_days = 14;
-    let eraser = erase(&world, &privacy, &FakeSends::default());
+    let eraser = erase(&world, &privacy);
     eraser
         .execute(user.id, Requester::Account)
         .await
@@ -417,8 +421,65 @@ async fn a_due_erasure_is_held_while_a_space_would_be_left_with_no_owner() {
     privacy.lock().blocking = Vec::new();
     assert!(matches!(
         eraser.erase_due(user.id).await,
-        Ok(Erasure::Erased(_))
+        Ok(Some(Erasure::Erased(_)))
     ));
+}
+
+#[tokio::test]
+async fn an_erasure_cancelled_after_the_job_named_it_is_not_carried_out() {
+    let world = World::new();
+    let user = account("ada@example.org");
+    world.store.put_user(user.clone());
+    let privacy = FakePrivacy::new(&world.store);
+    privacy.lock().retention.deleted_account_grace_days = 14;
+    let eraser = erase(&world, &privacy);
+    eraser
+        .execute(user.id, Requester::Account)
+        .await
+        .expect("scheduled");
+    world.env.clock.advance(Duration::days(15));
+    assert_eq!(
+        privacy.due_erasures(world.env.now()).await,
+        Ok(vec![user.id])
+    );
+
+    privacy.cancel_erasure(user.id).await.expect("an admin");
+
+    assert_eq!(eraser.erase_due(user.id).await, Ok(None));
+    assert!(privacy.lock().erased.is_empty());
+}
+
+#[tokio::test]
+async fn the_last_admin_is_refused_before_anything_is_scheduled() {
+    let world = World::new();
+    let mut user = account("root@example.org");
+    user.role = kemlock_domain::Role::Admin;
+    let stamp = user.security_stamp;
+    world.store.put_user(user.clone());
+    let privacy = FakePrivacy::new(&world.store);
+    privacy.lock().retention.deleted_account_grace_days = 14;
+    privacy.lock().last_admin = true;
+
+    let refused = erase(&world, &privacy)
+        .execute(user.id, Requester::Account)
+        .await;
+
+    assert_eq!(
+        refused,
+        Err(AppError::Invalid("the last admin can't be deleted"))
+    );
+    assert!(
+        privacy
+            .scheduled_erasure(user.id)
+            .await
+            .expect("a read")
+            .is_none()
+    );
+    assert_eq!(
+        world.store.user(user.id).expect("there").security_stamp,
+        stamp,
+        "the sessions go on"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -857,11 +918,6 @@ async fn an_incident_can_be_limited_to_some_accounts_and_needs_a_real_window() {
 }
 
 #[tokio::test]
-async fn no_sends_store_erases_nothing() {
-    assert_eq!(NoSends.erase_sends(UserId::random()).await, Ok(0));
-}
-
-#[tokio::test]
 async fn the_fake_user_repo_still_holds_an_account_after_a_scheduled_request() {
     // The scheduled erasure only changes the security stamp, nothing else of the account.
     let world = World::new();
@@ -869,7 +925,7 @@ async fn the_fake_user_repo_still_holds_an_account_after_a_scheduled_request() {
     world.store.put_user(user.clone());
     let privacy = FakePrivacy::new(&world.store);
     privacy.lock().retention.deleted_account_grace_days = 1;
-    erase(&world, &privacy, &FakeSends::default())
+    erase(&world, &privacy)
         .execute(user.id, Requester::Account)
         .await
         .expect("scheduled");
@@ -974,8 +1030,7 @@ async fn the_store_refusing_the_last_admin_is_a_plain_refusal_and_nothing_is_rep
     let user = make_user(&world, "root@example.org").await;
     let privacy = FakePrivacy::new(&world.store);
     privacy.lock().last_admin = true;
-    let sends = FakeSends::default();
-    let refused = erase(&world, &privacy, &sends)
+    let refused = erase(&world, &privacy)
         .execute(user, kemlock_app::privacy::Requester::Account)
         .await;
     assert_eq!(

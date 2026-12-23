@@ -9,9 +9,7 @@
 //! due. An admin's erasure is always at once.
 
 use super::Requester;
-use super::ports::{
-    AccountEraser, ErasedRows, ErasureFiles, PrivacyLog, PrivacySettings, SendEraser,
-};
+use super::ports::{AccountEraser, ErasedRows, ErasureFiles, PrivacyLog, PrivacySettings};
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{Clock, Event, PasswordAuth, SecretSeal, StoreError, UserRepo};
@@ -21,6 +19,13 @@ use crate::spaces::OWNER_REQUIRED;
 use kemlock_domain::{User, UserId};
 use subtle::ConstantTimeEq;
 use time::{Duration, OffsetDateTime};
+
+/// How many files an erasure deletes before it answers. The rest stay queued for the file job,
+/// so a large vault doesn't run into the request timeout.
+const DELETED_AT_ONCE: usize = 200;
+
+/// What an erasure that would leave the server with no admin is refused with.
+const LAST_ADMIN_REFUSAL: &str = "the last admin can't be deleted";
 
 /// What an erasure that would leave a space with members and no owner is refused with.
 const ONLY_OWNER: &str = "the account is the only owner of a space with other members: hand it over or delete the space first";
@@ -91,16 +96,33 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, C: Clock> Reauthenticate<U, P,
     }
 }
 
+/// Deletes the files erasures queued and left behind, taking each off the queue once it is gone.
+/// The server's file job runs it, so a timeout, a restart or a storage error costs a delay and not
+/// the file. Returns how many went.
+pub async fn delete_queued_files<E: AccountEraser, F: ErasureFiles>(
+    eraser: &E,
+    files: &F,
+) -> Result<u64, StoreError> {
+    let mut deleted = 0;
+    for blob in eraser.queued_blobs().await? {
+        match files.delete_blob(blob).await {
+            Ok(()) => {
+                eraser.blob_deleted(blob).await?;
+                deleted += 1;
+            }
+            Err(e) => tracing::warn!(error = %e, "couldn't delete a queued file"),
+        }
+    }
+    Ok(deleted)
+}
+
 /// What an erasure did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ErasureReport {
     pub rows: ErasedRows,
-    /// Sends removed by the Sends store.
-    pub sends: u64,
-    /// Files deleted.
+    /// Files deleted before answering.
     pub files_deleted: u64,
-    /// Files that couldn't be deleted. Their rows are gone, so the file is left for the
-    /// attachment purge or an operator; it is a leak of space, not of the vault.
+    /// Files that couldn't be deleted. They stay queued, and the file job tries again.
     pub files_failed: u64,
 }
 
@@ -114,21 +136,19 @@ pub enum Erasure {
 }
 
 #[derive(Debug)]
-pub struct EraseAccount<U, E, S, F, P, L, C> {
+pub struct EraseAccount<U, E, F, P, L, C> {
     pub users: U,
     pub eraser: E,
-    pub sends: S,
     pub files: F,
     pub settings: P,
     pub log: L,
     pub env: C,
 }
 
-impl<U, E, S, F, P, L, C> EraseAccount<U, E, S, F, P, L, C>
+impl<U, E, F, P, L, C> EraseAccount<U, E, F, P, L, C>
 where
     U: UserRepo,
     E: AccountEraser,
-    S: SendEraser,
     F: ErasureFiles,
     P: PrivacySettings,
     L: PrivacyLog,
@@ -136,7 +156,7 @@ where
 {
     /// Erases `user`, or schedules it when `requested_by` is the account and the settings give
     /// deleted accounts a grace period. Refused while the account is the only owner of a space
-    /// that still has other members.
+    /// that still has other members, or the last admin who could sign in.
     pub async fn execute(
         &self,
         user: UserId,
@@ -146,12 +166,19 @@ where
         if !self.eraser.blocking_spaces(user).await?.is_empty() {
             return Err(AppError::Invalid(ONLY_OWNER));
         }
+        // Before anything is scheduled: a scheduled account can't sign in to take it back.
+        if account.is_admin() && self.eraser.is_last_admin(user).await? {
+            return Err(AppError::Invalid(LAST_ADMIN_REFUSAL));
+        }
         let grace = match requested_by {
             Requester::Account => self.settings.retention().await?.deleted_account_grace_days,
             Requester::Admin(_) | Requester::Retention => 0,
         };
         if grace == 0 {
-            return self.erase_now(account, requested_by).await;
+            return self
+                .erase_now(account, requested_by, false)
+                .await?
+                .ok_or(AppError::NotFound);
         }
         let now = self.env.now();
         if let Some(due) = self.eraser.scheduled_erasure(user).await? {
@@ -176,32 +203,54 @@ where
     /// Erases an account that is due, or that an admin asked to erase. The retention job calls
     /// this for each account `due_erasures` names. The grace period can end after another owner
     /// stepped down, so the check of `execute` runs again: an erasure that would leave a space with
-    /// members and no owner is held (refused now, tried again at the next run).
-    pub async fn erase_due(&self, user: UserId) -> Result<Erasure, AppError> {
+    /// members and no owner is held (refused now, tried again at the next run). `None` when the
+    /// erasure was cancelled since it was named.
+    pub async fn erase_due(&self, user: UserId) -> Result<Option<Erasure>, AppError> {
         let account = self.users.by_id(user).await?.ok_or(AppError::NotFound)?;
         if !self.eraser.blocking_spaces(user).await?.is_empty() {
             return Err(AppError::Invalid(ONLY_OWNER));
         }
-        self.erase_now(account, Requester::Retention).await
+        self.erase_now(account, Requester::Retention, true).await
     }
 
-    async fn erase_now(&self, account: User, requested_by: Requester) -> Result<Erasure, AppError> {
-        let sends = self.sends.erase_sends(account.id).await?;
+    /// Erases at once. With `scheduled`, only while the erasure is still on the schedule and due.
+    async fn erase_now(
+        &self,
+        account: User,
+        requested_by: Requester,
+        scheduled: bool,
+    ) -> Result<Option<Erasure>, AppError> {
         // The store checks the owners again in the erasure's own transaction: an owner may have
         // stepped down since `blocking_spaces` was read. It also refuses the last admin.
-        let rows = match self.eraser.erase_user(&account).await {
+        let outcome = if scheduled {
+            self.eraser.erase_due_user(&account, self.env.now()).await
+        } else {
+            self.eraser.erase_user(&account).await.map(Some)
+        };
+        let rows = match outcome {
             Err(StoreError::Backend(why)) if why == OWNER_REQUIRED => {
                 return Err(AppError::Invalid(ONLY_OWNER));
             }
             Err(StoreError::Backend(why)) if why == super::LAST_ADMIN => {
-                return Err(AppError::Invalid("the last admin can't be deleted"));
+                return Err(AppError::Invalid(LAST_ADMIN_REFUSAL));
             }
             other => other?,
         };
+        let Some(rows) = rows else {
+            return Ok(None);
+        };
+
+        // The event holds no name or email, and names the admin who acted, never the erased
+        // account. It goes first: deleting the files can outlast the request.
+        let actor = match requested_by {
+            Requester::Admin(admin) => Some(admin),
+            Requester::Account | Requester::Retention => None,
+        };
+        self.record("account.erased", actor, None).await;
 
         let mut files_deleted = 0u64;
         let mut files_failed = 0u64;
-        for blob in &rows.blobs {
+        for blob in rows.blobs.iter().take(DELETED_AT_ONCE) {
             match self.files.delete_blob(*blob).await {
                 Ok(()) => files_deleted += 1,
                 Err(e) => {
@@ -211,19 +260,11 @@ where
             }
         }
 
-        // The event holds no name or email, and names the admin who acted, never the erased
-        // account.
-        let actor = match requested_by {
-            Requester::Admin(admin) => Some(admin),
-            Requester::Account | Requester::Retention => None,
-        };
-        self.record("account.erased", actor, None).await;
-        Ok(Erasure::Erased(ErasureReport {
+        Ok(Some(Erasure::Erased(ErasureReport {
             rows,
-            sends,
             files_deleted,
             files_failed,
-        }))
+        })))
     }
 
     /// Writes an event; the erasure has happened, so a log failure is only logged.

@@ -2,14 +2,21 @@
 //!
 //! The grantor's app seals the root key to the contact's `kx1` key (docs/crypto.md, context
 //! `"emergency-access"`) and sends the box at confirmation; the server hands it to the contact
-//! only once the grant is approved, by the grantor or by the timer after the wait.
+//! only once the grant is approved, by the grantor or by the timer after the wait. From then the
+//! contact also reads the sealed items of the grantor's own vault here, and its files at
+//! `GET /kem/v1/emergency/grants/{id}/files/{fileId}` (the file routes, which have the blob
+//! store).
 
+use super::guard;
+use super::two_step::{ProofRequest, require_proof_via_api};
 use crate::dto::decode;
 use crate::extract::{Authed, Body};
 use crate::openapi::ProblemDoc;
 use crate::problem::{Problem, rate_limited};
+use crate::ratelimit::ip_key;
 use crate::state::{Api, Crypto, Store};
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -19,8 +26,8 @@ use kemlock_app::emergency::{
 };
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::TokenSigner;
-use kemlock_domain::Email;
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyKind, EmergencyState, GrantId};
+use kemlock_domain::{Email, Item, VersionVector};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -31,7 +38,7 @@ fn iso(time: OffsetDateTime) -> String {
     time.format(&Rfc3339).unwrap_or_default()
 }
 
-fn grant_id(raw: &str) -> Result<GrantId, Problem> {
+pub(crate) fn grant_id(raw: &str) -> Result<GrantId, Problem> {
     raw.parse()
         .map_err(|_| Problem::bad_request("the grant id isn't a UUID"))
 }
@@ -186,11 +193,67 @@ impl KeyReleaseResponse {
     }
 }
 
+/// A live item of the grantor's own vault, sealed.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EmergencyItemDto {
+    pub(crate) id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) revision: u64,
+    pub(crate) key_version: u32,
+    /// `nonce ‖ ciphertext ‖ tag`, base64url.
+    pub(crate) ciphertext: String,
+    /// The wrapped item key, base64url.
+    pub(crate) item_key: String,
+    pub(crate) updated_at: String,
+}
+
+impl EmergencyItemDto {
+    fn from_item(item: &Item) -> Option<Self> {
+        Some(EmergencyItemDto {
+            id: item.id.0,
+            kind: item.kind.as_str().to_owned(),
+            revision: item.revision.0,
+            key_version: item.key_version,
+            ciphertext: b64url::encode(item.ciphertext.as_deref()?),
+            item_key: b64url::encode(item.item_key.as_deref()?),
+            updated_at: iso(item.updated_at),
+        })
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EmergencyItemsResponse {
+    pub(crate) items: Vec<EmergencyItemDto>,
+    /// The `cursor` of the next page; null after the last one.
+    pub(crate) next: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EmergencyItemsQuery {
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+/// The longest cursor this server makes is far shorter.
+const MAX_CURSOR_CHARS: usize = 8 * 1024;
+
+fn items_cursor(raw: &str) -> Result<VersionVector, Problem> {
+    let bad = || Problem::bad_request("the cursor isn't one this server gave");
+    if raw.len() > MAX_CURSOR_CHARS {
+        return Err(bad());
+    }
+    let bytes = b64url::decode(raw).ok_or_else(bad)?;
+    VersionVector::from_cursor_bytes(&bytes).map_err(|_| bad())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Handlers.
 
 impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
-    fn emergency_access(&self) -> EmergencyAccess<S, S, Notices, P, S> {
+    pub(crate) fn emergency_access(&self) -> EmergencyAccess<S, S, Notices, P, S> {
         EmergencyAccess {
             users: self.store.clone(),
             grants: self.store.clone(),
@@ -320,15 +383,23 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
     }
 
     /// `POST /kem/v1/emergency/grants/{id}/approve`: the grantor says yes before the wait ends.
+    /// It hands the root key over at once, so it takes the fresh proof replacing the Recovery Kit
+    /// takes: a session alone can't skip the wait.
     pub(crate) async fn handle_emergency_approve(
         State(api): State<Self>,
         authed: Authed,
         Path(id): Path<String>,
+        body: Body,
     ) -> Result<Json<EmergencyGrantDto>, Problem> {
-        let grant = api
-            .emergency_access()
-            .approve(&authed.actor, grant_id(&id)?)
+        guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
+        let id = grant_id(&id)?;
+        let request: ProofRequest = body.json()?;
+        // What can be known to be wrong is said before the proof is spent.
+        api.emergency_access()
+            .check_approve(&authed.actor, id)
             .await?;
+        require_proof_via_api(&api, &authed, authed.actor.user, &request.proof, true).await?;
+        let grant = api.emergency_access().approve(&authed.actor, id).await?;
         Ok(Json(EmergencyGrantDto::from_grant(&grant)))
     }
 
@@ -356,6 +427,33 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
             .release_key(&authed.actor, grant_id(&id)?)
             .await?;
         Ok(Json(KeyReleaseResponse::from_release(&release)))
+    }
+
+    /// `GET /kem/v1/emergency/grants/{id}/items`: the sealed items of the grantor's own vault,
+    /// a page at a time, for the contact while the key is released.
+    pub(crate) async fn handle_emergency_items(
+        State(api): State<Self>,
+        authed: Authed,
+        Path(id): Path<String>,
+        query: Result<Query<EmergencyItemsQuery>, QueryRejection>,
+    ) -> Result<Json<EmergencyItemsResponse>, Problem> {
+        let Query(query) = query.map_err(|e| Problem::bad_request(e.body_text()))?;
+        let id = grant_id(&id)?;
+        let cursor = query.cursor.as_deref().map(items_cursor).transpose()?;
+        let page = api
+            .emergency_access()
+            .released_items(&api.store, &authed.actor, id, cursor, query.limit)
+            .await?;
+        Ok(Json(EmergencyItemsResponse {
+            items: page
+                .items
+                .iter()
+                .filter_map(EmergencyItemDto::from_item)
+                .collect(),
+            next: page
+                .next
+                .map(|next| b64url::encode(&next.to_cursor_bytes())),
+        }))
     }
 
     /// `DELETE /kem/v1/emergency/grants/{id}`: either party ends the grant.
@@ -415,6 +513,10 @@ where
         .route(
             "/kem/v1/emergency/grants/{id}/key",
             get(A::<S, P, K>::handle_emergency_key),
+        )
+        .route(
+            "/kem/v1/emergency/grants/{id}/items",
+            get(A::<S, P, K>::handle_emergency_items),
         )
 }
 
@@ -485,7 +587,11 @@ fn doc_initiate() {}
     post, path = "/kem/v1/emergency/grants/{id}/approve", tag = "emergency-access",
     security(("dpop" = [])),
     params(("id" = String, Path, description = "The grant id")),
-    responses((status = 200, description = "Approved before the wait ended", body = EmergencyGrantDto))
+    request_body = ProofRequest,
+    responses(
+        (status = 200, description = "Approved before the wait ended", body = EmergencyGrantDto),
+        (status = 400, description = "No fresh proof, or a wrong one", body = ProblemDoc, content_type = "application/problem+json"),
+    )
 )]
 #[allow(dead_code)]
 fn doc_approve() {}
@@ -511,6 +617,38 @@ fn doc_reject() {}
 #[allow(dead_code)]
 fn doc_key() {}
 
+#[utoipa::path(
+    get, path = "/kem/v1/emergency/grants/{id}/items", tag = "emergency-access",
+    security(("dpop" = [])),
+    params(
+        ("id" = String, Path, description = "The grant id"),
+        ("cursor" = Option<String>, Query, description = "`next` of the page before"),
+        ("limit" = Option<u32>, Query, description = "Items in the page: 100, at most 200"),
+    ),
+    responses(
+        (status = 200, description = "Live items of the grantor's own vault", body = EmergencyItemsResponse),
+        (status = 403, description = "The grant's key isn't released", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_items() {}
+
+#[utoipa::path(
+    get, path = "/kem/v1/emergency/grants/{id}/files/{file}", tag = "emergency-access",
+    security(("dpop" = [])),
+    params(
+        ("id" = String, Path, description = "The grant id"),
+        ("file" = String, Path, description = "The file's id"),
+    ),
+    responses(
+        (status = 200, description = "The file's sealed bytes", content_type = "application/octet-stream"),
+        (status = 403, description = "The grant's key isn't released", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "No such file in the grantor's own vault", body = ProblemDoc, content_type = "application/problem+json"),
+    )
+)]
+#[allow(dead_code)]
+fn doc_file() {}
+
 /// The documented routes of this module.
 #[derive(Debug, OpenApi)]
 #[openapi(
@@ -523,7 +661,9 @@ fn doc_key() {}
         doc_initiate,
         doc_approve,
         doc_reject,
-        doc_key
+        doc_key,
+        doc_items,
+        doc_file
     ),
     components(schemas(
         EmergencyInviteRequest,
@@ -532,7 +672,10 @@ fn doc_key() {}
         ContactKeysDto,
         GrantViewDto,
         OverviewResponse,
-        KeyReleaseResponse
+        KeyReleaseResponse,
+        ProofRequest,
+        EmergencyItemDto,
+        EmergencyItemsResponse
     ))
 )]
 struct EmergencyDoc;

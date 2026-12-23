@@ -30,7 +30,8 @@ use kemlock_app::rotation::{
     StagedItem, check_install,
 };
 use kemlock_domain::unlock::{EmergencyState, GrantId};
-use kemlock_domain::{ItemId, PasskeyId, Revision, UserId};
+use kemlock_domain::manifest::SignedManifest;
+use kemlock_domain::{ItemId, Owner, PasskeyId, Revision, UserId};
 use serde_json::{Value, json};
 use space_fakes::FakeSpaces;
 use std::net::SocketAddr;
@@ -62,6 +63,8 @@ struct FakeRotation {
     snapshots: Arc<Mutex<u32>>,
     /// The previous private keys an install keeps for an account in a space, as the store does.
     kept: Arc<Mutex<Option<PreviousKeys>>>,
+    /// The manifest the last install was asked to store.
+    manifest: Arc<Mutex<Option<SignedManifest>>>,
 }
 
 impl FakeRotation {
@@ -113,6 +116,7 @@ impl RotationStore for FakeRotation {
             sealed: install.request.sealed_previous_private_keys.clone(),
         });
         *self.installs.lock().expect("lock") += 1;
+        *self.manifest.lock().expect("lock") = install.manifest;
         Ok(Installed {
             change: None,
             reset_grants: self.reset_grants.lock().expect("lock").clone(),
@@ -155,6 +159,7 @@ fn fake_rotation(app: &App) -> FakeRotation {
         reset_grants: Arc::new(Mutex::new(Vec::new())),
         snapshots: Arc::new(Mutex::new(0)),
         kept: Arc::new(Mutex::new(None)),
+        manifest: Arc::new(Mutex::new(None)),
     }
 }
 
@@ -444,6 +449,48 @@ async fn an_install_needs_the_password_and_every_wrap_named() {
         .await;
     assert_eq!(reply.problem(), "spaces-need-rekey");
     assert_eq!(rig.app.store.user(sam.id).expect("user").key_version, 1);
+}
+
+/// A manifest of `user`'s own vault at `counter`, signed by the key of `seed`, as the request
+/// carries it.
+fn signed_manifest(user: UserId, counter: u64, seed: u8) -> Value {
+    let key = kemlock_crypto::sig1::SigningKey::from_bytes(&[seed; 64]);
+    let manifest = kemlock_crypto::manifest::Manifest {
+        owner: kemlock_crypto::owner::Owner::from_bytes(&Owner::User(user).to_bytes())
+            .expect("an owner"),
+        counter,
+        entries: Vec::new(),
+    };
+    json!({
+        "manifest": b64(&manifest.to_bytes().expect("encodes")),
+        "signature": b64(&manifest.sign(&key).expect("signs")),
+    })
+}
+
+#[tokio::test]
+async fn an_install_takes_a_manifest_only_when_the_new_keys_signed_it() {
+    let rig = rig();
+    let sam = rig.person().await;
+
+    // Signed by another key than the bundle the install brings.
+    let mut body = sam.install_body().await;
+    body["manifest"] = signed_manifest(sam.id, 4, 0x11);
+    let reply = sam
+        .call("POST", "/kem/v1/account/rotation", Some(body))
+        .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_eq!(*rig.repo.installs.lock().expect("lock"), 0);
+
+    let mut body = sam.install_body().await;
+    body["manifest"] = signed_manifest(sam.id, 4, 0x5b);
+    let reply = sam
+        .call("POST", "/kem/v1/account/rotation", Some(body))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.json());
+    let stored = rig.repo.manifest.lock().expect("lock").clone();
+    let stored = stored.expect("the install carries it");
+    assert_eq!((stored.owner, stored.counter), (Owner::User(sam.id), 4));
+    assert_eq!(stored.signer, sam.id);
 }
 
 #[tokio::test]

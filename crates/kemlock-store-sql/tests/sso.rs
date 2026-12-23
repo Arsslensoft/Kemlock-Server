@@ -283,6 +283,14 @@ async fn sessions(store: &SqlStore) {
         .await
         .expect("recorded through the device port");
     assert_eq!(find(Some("sub-a"), None).await, vec![laptop.device]);
+    assert_eq!(
+        DeviceRepo::sso_session_of(store, laptop.device).await,
+        Ok(Some(laptop.clone()))
+    );
+    assert_eq!(
+        DeviceRepo::sso_session_of(store, phone.device).await,
+        Ok(None)
+    );
 }
 
 async fn domains(store: &SqlStore) {

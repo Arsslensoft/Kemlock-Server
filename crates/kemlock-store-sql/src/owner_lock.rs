@@ -47,7 +47,10 @@ pub(crate) async fn lock_owner<C: ConnectionTrait>(db: &C, owner: Owner) -> Resu
 /// returns its `key_version` as that locking read saw it, or `None` when there is no such account.
 /// Reading the version from the locking read itself matters on MySQL's REPEATABLE READ: a later
 /// plain read in the same transaction would see the snapshot from before the lock was granted.
-async fn lock_account<C: ConnectionTrait>(db: &C, user: UserId) -> Result<Option<i64>, StoreError> {
+pub(crate) async fn lock_account<C: ConnectionTrait>(
+    db: &C,
+    user: UserId,
+) -> Result<Option<i64>, StoreError> {
     let query = users::Entity::find_by_id(user.0);
     let query = if db.get_database_backend() == DbBackend::Sqlite {
         query
@@ -61,7 +64,7 @@ async fn lock_account<C: ConnectionTrait>(db: &C, user: UserId) -> Result<Option
 /// the row lock's own read saw it, so a rotation's install is either committed (and shows here) or
 /// waits for the writer. The account's own version `0` (no keys yet) and an account that isn't
 /// there accept any, as the foreign key of the insert that follows decides the latter.
-fn check_key_version(current: Option<i64>, key_version: u32) -> Result<(), StoreError> {
+pub(crate) fn check_key_version(current: Option<i64>, key_version: u32) -> Result<(), StoreError> {
     match current {
         Some(current) if current != 0 && current != i64::from(key_version) => {
             Err(StoreError::StaleKeyVersion {

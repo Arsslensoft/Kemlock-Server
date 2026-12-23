@@ -92,6 +92,9 @@ mod m20261222_000001_email_change_credentials;
 mod m20261222_000002_auth_request_approver_auth_time;
 mod m20261222_010001_s1_auth_request_approver;
 mod m20261222_010002_s1_refresh_token_indexes;
+mod m20261222_s2_000001_blob_deletions;
+mod m20261222_s2_000002_erased_owners;
+mod m20261222_s2_000003_emergency_request_told;
 
 use sea_orm_migration::prelude::*;
 
@@ -189,6 +192,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_000002_auth_request_approver_auth_time::Migration),
             Box::new(m20261222_010001_s1_auth_request_approver::Migration),
             Box::new(m20261222_010002_s1_refresh_token_indexes::Migration),
+            Box::new(m20261222_s2_000001_blob_deletions::Migration),
+            Box::new(m20261222_s2_000002_erased_owners::Migration),
+            Box::new(m20261222_s2_000003_emergency_request_told::Migration),
         ]
     }
 }

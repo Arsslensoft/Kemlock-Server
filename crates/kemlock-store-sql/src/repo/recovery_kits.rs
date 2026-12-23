@@ -1,9 +1,10 @@
 //! `RecoveryKitRepo` on `recovery_kits`.
 
+use super::passkeys::keep_vault_open;
 use crate::error::{StoreResult, map_db};
-use crate::owner_lock::begin_locked_at;
+use crate::owner_lock::{begin_locked, begin_locked_at};
 use crate::store::SqlStore;
-use crate::tables::recovery_kits;
+use crate::tables::{recovery_kits, users};
 use kemlock_app::ports::StoreError;
 use kemlock_app::recovery_kit::RecoveryKitRepo;
 use kemlock_domain::{RecoveryKit, UserId};
@@ -63,12 +64,17 @@ impl RecoveryKitRepo for SqlStore {
     }
 
     async fn remove_recovery_kit(&self, user: UserId) -> Result<bool, StoreError> {
+        let txn = begin_locked(self, user).await?;
+        if let Some(account) = users::Entity::find_by_id(user.0).one(&txn).await.store()? {
+            keep_vault_open(&txn, &account, None, true).await?;
+        }
         let removed = recovery_kits::Entity::delete_many()
             .filter(recovery_kits::Column::UserId.eq(user.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?
             .rows_affected;
+        txn.commit().await.store()?;
         Ok(removed > 0)
     }
 }

@@ -6,7 +6,7 @@ use crate::fakes::FakeStore;
 use kemlock_app::ports::{DeviceRepo, Event, ItemStore, StoreError};
 use kemlock_app::privacy::{
     AccountData, AccountEraser, ErasedRows, ErasureFiles, NewSignIn, PrivacyLog, PrivacySettings,
-    ProcessingInputs, ProcessingSource, RetentionStore, SendEraser, TwoFactorInfo,
+    ProcessingInputs, ProcessingSource, RetentionStore, TwoFactorInfo,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, truncate_ip};
 use kemlock_domain::spaces::Member;
@@ -34,6 +34,7 @@ pub(crate) struct Inner {
     /// The store refuses the erasure because the account is the last admin.
     pub(crate) last_admin: bool,
     pub(crate) deleted_blobs: Vec<BlobId>,
+    pub(crate) queued_blobs: Vec<BlobId>,
     pub(crate) fail_files: bool,
     /// Each retention call and the cutoff it was given.
     pub(crate) calls: Vec<(&'static str, OffsetDateTime)>,
@@ -193,6 +194,10 @@ impl AccountEraser for FakePrivacy {
         Ok(self.lock().blocking.clone())
     }
 
+    async fn is_last_admin(&self, _user: UserId) -> Result<bool, StoreError> {
+        Ok(self.lock().last_admin)
+    }
+
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
         let mut g = self.lock();
         if g.last_admin {
@@ -201,7 +206,32 @@ impl AccountEraser for FakePrivacy {
             ));
         }
         g.erased.push(user.id);
+        let blobs = g.canned.blobs.clone();
+        g.queued_blobs.extend(blobs);
         Ok(g.canned.clone())
+    }
+
+    async fn erase_due_user(
+        &self,
+        user: &User,
+        now: OffsetDateTime,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        let due = self.lock().scheduled.get(&user.id).copied();
+        if !due.is_some_and(|due| due <= now) {
+            return Ok(None);
+        }
+        let rows = self.erase_user(user).await?;
+        self.lock().scheduled.remove(&user.id);
+        Ok(Some(rows))
+    }
+
+    async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
+        Ok(self.lock().queued_blobs.clone())
+    }
+
+    async fn blob_deleted(&self, blob: BlobId) -> Result<(), StoreError> {
+        self.lock().queued_blobs.retain(|queued| *queued != blob);
+        Ok(())
     }
 
     async fn schedule_erasure(
@@ -286,15 +316,5 @@ impl RetentionStore for FakePrivacy {
 impl ProcessingSource for FakePrivacy {
     async fn inputs(&self) -> Result<ProcessingInputs, StoreError> {
         Ok(self.lock().inputs.clone())
-    }
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct FakeSends(pub(crate) Arc<Mutex<Vec<UserId>>>);
-
-impl SendEraser for FakeSends {
-    async fn erase_sends(&self, user: UserId) -> Result<u64, StoreError> {
-        self.0.lock().expect("the sends lock").push(user);
-        Ok(2)
     }
 }
