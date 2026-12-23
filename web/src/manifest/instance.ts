@@ -7,6 +7,7 @@ import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { checkSpaceChain } from '@/features/spaces/chain';
 import { bundlePinStore, manifestHooks, spaceDeps } from '@/features/spaces/deps';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { createBundleHistory } from './bundleHistory';
 import { type ManifestKeeper, createManifestKeeper } from './keeper';
 import { browserRecordStore } from './records';
@@ -25,7 +26,19 @@ const spaceSigner = createSpaceSigner({
   trace: { crypto: spaceDeps.crypto, pins: spaceDeps.pins },
 });
 
+/**
+ * Whether a removed member is back in the space after a restore. The chain is read, as that is what
+ * tells.
+ */
+export async function spaceHeld(space: string): Promise<boolean> {
+  const me = accountId();
+  if (me === null) return false;
+  await checkSpaceChain(spaceDeps, space, me).catch(() => undefined);
+  return spaceWritesHeld(space);
+}
+
 export const manifestKeeper: ManifestKeeper = createManifestKeeper({
+  held: spaceHeld,
   api: createManifestsApi(api),
   crypto: vaultCrypto,
   records: browserRecordStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto),

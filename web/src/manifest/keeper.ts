@@ -136,6 +136,11 @@ export interface KeeperDeps {
    * 404 for it is no manifest dropped. Without it, only spaces that served items are checked.
    */
   spaces?: () => Promise<string[]>;
+  /**
+   * Whether a removed member is back in the space after a restore: nothing of it is checked or
+   * signed then (kemlock-core stops the run before it reads any item).
+   */
+  held?: (space: string) => Promise<boolean>;
   now?: () => number;
   /** The most bytes a manifest may hold; the server's limit when left out. */
   maxBytes?: number;
@@ -162,7 +167,7 @@ async function servedOf(
   dto: ItemDto,
   opened: boolean,
   own: boolean,
-  verdict?: WriteVerdict | 'older',
+  verdict?: WriteVerdict | 'older' | 'sibling',
 ): Promise<Served | null> {
   // This browser's own writes are signed by it; what the server served is signed when its write
   // signature verified (writes.ts).
@@ -201,6 +206,9 @@ class ManifestHeld extends Error {
 /** The list to be signed over a refused one would leave items out: the person is asked first. */
 class LeftOut extends ManifestHeld {}
 
+/** Nothing is signed for the space now: it is tried again when something of it changes. */
+class Waiting extends ManifestHeld {}
+
 /** The last list of `owner` that is good, and what of it vouches for an item. */
 export interface AcceptedList {
   /** Why the served list is refused; then there is no list to go by. */
@@ -237,18 +245,43 @@ interface Checked {
   refusedEntries: ManifestEntry[];
 }
 
-/** The entries of `checked` that vouch by themselves (kemlock-core: a former writer's vouch for
- * nothing that wasn't accepted before them). */
-function vouchedEntries(checked: Checked): ManifestEntry[] {
-  const entries = checked.accepted?.entries ?? [];
-  if (!checked.byFormer) return entries;
-  let before: Manifest | null = null;
+/** A list's entries by id, from its bytes; none when there are none or they can't be read. */
+function entriesOf(bytes: string | undefined): Map<string, ManifestEntry> {
+  let list: Manifest | null = null;
   try {
-    before = checked.trusted ? decodeManifest(decodeB64(checked.trusted)) : null;
+    list = bytes ? decodeManifest(decodeB64(bytes)) : null;
   } catch {
-    before = null;
+    list = null;
   }
-  const known = new Map((before?.entries ?? []).map((entry) => [entry.id, entry]));
+  return new Map((list?.entries ?? []).map((entry) => [entry.id, entry]));
+}
+
+const listBytes = (owner: string, counter: number, entries: ManifestEntry[]): string =>
+  encodeB64(encodeManifest({ owner, counter, entries }));
+
+/** For each blank entry of `list`, what `before` said of that revision: it was accepted here. */
+function knownFor(list: Manifest, before: ReadonlyMap<string, ManifestEntry>): string | undefined {
+  const known = list.entries.flatMap((entry) => {
+    const was = before.get(entry.id);
+    return isBlank(entry) && was && !was.deleted && !isBlank(was) && was.revision === entry.revision ? [was] : [];
+  });
+  return known.length > 0 ? listBytes(list.owner, list.counter, known) : undefined;
+}
+
+/**
+ * The entries of `checked` that vouch by themselves. A former writer's vouch for nothing that
+ * wasn't accepted before them (kemlock-core); a blank entry vouches for the copy this browser was
+ * told of at its revision before.
+ */
+function vouchedEntries(checked: Pick<Checked, 'accepted' | 'byFormer' | 'trusted'>): ManifestEntry[] {
+  const entries = checked.accepted?.entries ?? [];
+  const known = entriesOf(checked.trusted);
+  if (!checked.byFormer) {
+    return entries.map((entry) => {
+      const was = known.get(entry.id);
+      return isBlank(entry) && was && !was.deleted && was.revision === entry.revision ? was : entry;
+    });
+  }
   return entries.filter((entry) => {
     const old = known.get(entry.id);
     return old?.revision === entry.revision && old.hash === entry.hash && old.deleted === entry.deleted;
@@ -256,18 +289,35 @@ function vouchedEntries(checked: Checked): ManifestEntry[] {
 }
 
 /**
+ * The accepted list as what is served is compared against it. A former writer's list never takes
+ * an item off: a deletion only it names counts for nothing.
+ */
+function comparedWith(checked: Checked): Manifest | undefined {
+  const { accepted } = checked;
+  if (!accepted || !checked.byFormer) return accepted;
+  const vouched = new Set(vouchedEntries(checked).map((entry) => entry.id));
+  return { ...accepted, entries: accepted.entries.filter((entry) => !entry.deleted || vouched.has(entry.id)) };
+}
+
+/**
  * What the next list starts from: what `checked` vouches for, and a blank entry for every other
  * item a former writer's names, so that none drops off it because this browser didn't take it in.
- * The former writer's own entry is never copied.
+ * The former writer's own entry is never copied, and where theirs says deleted the last trusted
+ * one stands (an accepted copy is listed as it is served, `mergeEntries`).
  */
 function carriedEntries(checked: Checked): ManifestEntry[] {
   const vouched = vouchedEntries(checked);
   if (!checked.byFormer) return vouched;
   const kept = new Set(vouched.map((entry) => entry.id));
-  const blank = (checked.accepted?.entries ?? [])
-    .filter((entry) => !entry.deleted && !kept.has(entry.id))
-    .map((entry) => ({ ...entry, hash: TOMBSTONE_HASH }));
-  return [...vouched, ...blank];
+  const trusted = entriesOf(checked.trusted);
+  const rest = (checked.accepted?.entries ?? [])
+    .filter((entry) => !kept.has(entry.id))
+    .flatMap((entry) => {
+      if (!entry.deleted) return [{ ...entry, hash: TOMBSTONE_HASH }];
+      const was = trusted.get(entry.id);
+      return was ? [was] : [];
+    });
+  return [...vouched, ...rest];
 }
 
 /** What this browser keeps of an accepted list. */
@@ -277,7 +327,7 @@ function recordOf(checked: Checked, manifest: string, counter: number, deleted: 
     counter,
     deleted,
     ...(checked.byFormer ? { byFormer: true } : {}),
-    ...(checked.byFormer && checked.trusted ? { trusted: checked.trusted } : {}),
+    ...(checked.trusted ? { trusted: checked.trusted } : {}),
   };
 }
 
@@ -502,11 +552,23 @@ export function createManifestKeeper(deps: KeeperDeps) {
     checked.accepted = verified.manifest;
     checked.acceptedBytes = encoded;
     checked.byFormer = verified.byFormer;
-    checked.trusted = !verified.byFormer
-      ? undefined
-      : record?.byFormer
-        ? record.trusted
-        : record?.manifest;
+    // What was accepted before is kept: all of it beside a former writer's list, else the copies a
+    // newer one only names.
+    // A list whose signer may write no more, the same bytes or not, keeps all of what was accepted
+    // before it; a newer list keeps the copies it only names.
+    const turned = verified.byFormer && record?.byFormer !== true;
+    if (turned || (!verified.byFormer && encoded !== record?.manifest)) {
+      const before =
+        local && record
+          ? vouchedEntries({ accepted: local, byFormer: record.byFormer === true, trusted: record.trusted })
+          : [];
+      if (turned) {
+        checked.trusted = local ? listBytes(owner, local.counter, before) : undefined;
+      } else {
+        const known = new Map([...entriesOf(record?.trusted), ...before.map((entry) => [entry.id, entry] as const)]);
+        checked.trusted = knownFor(verified.manifest, known);
+      }
+    }
     checked.fresh = !record || verified.manifest.counter > record.counter;
     checked.floor = Math.max(checked.floor, verified.manifest.counter);
     return checked;
@@ -559,9 +621,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
     if (!knownMember && checked.problem === 'dropped') checked.problem = undefined;
     const ledger = ledgers.get(owner) ?? new Map<string, Served>();
     const deletedBefore = checked.deleted;
-    const findings = checked.accepted ? compareLedger(checked.accepted, deletedBefore, ledger, now()) : [];
+    const list = comparedWith(checked);
+    const findings = list ? compareLedger(list, deletedBefore, ledger, now()) : [];
     if (checked.accepted && checked.acceptedBytes) {
-      const deleted = recordDeleted(deletedBefore, checked.accepted, ledger, now(), heldOf(owner));
+      const deleted = recordDeleted(deletedBefore, list, ledger, now(), heldOf(owner));
       if (checked.fresh || JSON.stringify(deleted) !== JSON.stringify(deletedBefore)) {
         await deps.records.put(
           checked.key,
@@ -574,6 +637,18 @@ export function createManifestKeeper(deps: KeeperDeps) {
     // What the account itself signed and no manifest lists (a tab closed before it could, a phone
     // that stopped after its write) is listed now: the apps hold an unlisted item back.
     if (checked.problem || refused.has(owner)) return;
+    // A blank entry vouches for no copy: one naming an item that isn't there, or a revision above
+    // what is served, can't be borne out, and the person may sign without it.
+    if (!restored.has(checked.key)) {
+      const unborne = new Set(
+        findings.filter((finding) => finding.verdict === 'missing' || finding.verdict === 'rolled-back').map((finding) => finding.id),
+      );
+      const stale = vouchedEntries(checked)
+        .filter((entry) => isBlank(entry) && unborne.has(entry.id))
+        .map((entry) => entry.id);
+      if (stale.length > 0) leftOut.set(owner, stale.sort());
+      else leftOut.delete(owner);
+    }
     const listed = new Map(vouchedEntries(checked).map((entry) => [entry.id, entry.revision]));
     const flagged = new Set(findings.map((finding) => finding.id));
     const blank = new Map(
@@ -595,6 +670,9 @@ export function createManifestKeeper(deps: KeeperDeps) {
     }
   }
 
+  const isHeld = async (owner: string): Promise<boolean> =>
+    owner.startsWith('space:') && deps.held !== undefined && (await deps.held(owner.slice('space:'.length)));
+
   async function runVerify(): Promise<void> {
     const account = deps.accountId();
     if (!account || !complete) return;
@@ -613,6 +691,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
     if (member) for (const owner of results.keys()) if (!owners.has(owner)) results.delete(owner);
     for (const owner of owners) {
       try {
+        if (await isHeld(owner)) {
+          results.delete(owner);
+          continue;
+        }
         await verifyOwner(owner, account, mine, member !== null || owner === own);
       } catch {
         // The server or the member list could not be reached: what was found before stands.
@@ -625,6 +707,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
 
   async function publish(owner: string, account: string, mine: number): Promise<void> {
     let above = 0;
+    if (await isHeld(owner)) throw new Waiting();
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const checked = await check(owner, account);
       if (mine !== epoch) return;
@@ -648,10 +731,15 @@ export function createManifestKeeper(deps: KeeperDeps) {
       }
       // What the check flags, and what this device saw deleted, is not signed in: a write of the
       // person's own must not make a rollback, a hidden item or a resurrection permanent.
-      const deleted = recordDeleted(checked.deleted, accepted, ledger, now(), heldOf(owner));
-      const skip = new Set<string>(
-        (accepted ? compareLedger(accepted, deleted, ledger, now()) : []).map((finding) => finding.id),
+      const list = comparedWith(checked);
+      const deleted = recordDeleted(checked.deleted, list, ledger, now(), heldOf(owner));
+      const skip = new Set<string>((list ? compareLedger(list, deleted, ledger, now()) : []).map((finding) => finding.id));
+      // Blank entries the person said to sign without: what is served of them is listed as it is.
+      const without = over ? undefined : agreed.get(checked.key);
+      const dropped = new Set(
+        without ? carriedEntries(checked).filter((entry) => isBlank(entry) && without.has(entry.id)).map((entry) => entry.id) : [],
       );
+      for (const id of dropped) skip.delete(id);
       for (const anomaly of anomalies.values()) if (anomaly.owner === owner) skip.add(anomaly.id);
       // What a former writer's list names is never signed on: only what was accepted before it.
       const carried = over ? [...(before.get(checked.key) ?? []), ...checked.refusedEntries] : [];
@@ -662,18 +750,18 @@ export function createManifestKeeper(deps: KeeperDeps) {
               item?.revision === entry.revision && item.hash === entry.hash && item.deleted === entry.deleted
             );
           })
-        : carriedEntries(checked);
+        : carriedEntries(checked).filter((entry) => !dropped.has(entry.id));
       const entries = mergeEntries(base, ledger, deleted, skip, now(), over || checked.byFormer);
       if (over) {
         const signing = new Set(entries.map((entry) => entry.id));
-        const dropped = new Set(
+        const lost = new Set(
           [
             ...[...ledger].filter(([, item]) => !item.deleted).map(([id]) => id),
             ...carried.filter((entry) => !entry.deleted).map((entry) => entry.id),
           ].filter((id) => !signing.has(id)),
         );
-        if ([...dropped].some((id) => !agreed.get(checked.key)?.has(id))) {
-          leftOut.set(owner, [...dropped].sort());
+        if ([...lost].some((id) => !agreed.get(checked.key)?.has(id))) {
+          leftOut.set(owner, [...lost].sort());
           throw new LeftOut();
         }
       }
@@ -698,13 +786,22 @@ export function createManifestKeeper(deps: KeeperDeps) {
           above = Math.max(above, held);
           continue;
         }
-        if (isApiError(error) && (error.status === 403 || error.status === 404)) refused.add(owner);
+        if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+          refused.add(owner);
+          // Nothing of this browser's will be stored over the list: it is no longer waived.
+          restored.delete(checked.key);
+        }
         throw error;
       }
+      const known = knownFor(
+        next,
+        new Map([...entriesOf(checked.trusted), ...vouchedEntries(checked).map((entry) => [entry.id, entry] as const)]),
+      );
       await deps.records.put(checked.key, {
         manifest: encodeB64(bytes),
         counter,
         deleted: recordDeleted(deleted, next, ledger, now(), heldOf(owner)),
+        ...(known ? { trusted: known } : {}),
       });
       resign.delete(owner);
       restored.delete(checked.key);
@@ -754,7 +851,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
           // Not allowed to write a space's manifest is no failure. Anything else (too big, a
           // counter it would not go above, no network) is shown, and the next write tries again.
           stored = false;
-          if (error instanceof LeftOut) {
+          // 423: the space waits for new keys, and the list is signed after them.
+          if (error instanceof LeftOut || error instanceof Waiting || (isApiError(error) && error.status === 423)) {
             if (mine === epoch) pending.add(owner);
           } else if (!(isApiError(error) && (error.status === 403 || error.status === 404))) {
             failed.add(owner);
@@ -808,7 +906,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * order the items were served. Anything served lower than before is flagged. A tombstone is
      * recorded as served, but never signed in for an item this browser did not delete.
      */
-    served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict | 'older'): void {
+    served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict | 'older' | 'sibling'): void {
       const mine = epoch;
       const hashing = servedOf(dto, opened, false, verdict);
       const bySelf = verdict === 'signed' && dto.writer === deps.accountId();
@@ -870,8 +968,15 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * (`invalid`: one came and fails; `unsigned` or `unknown`: the owner's writes are signed and this
      * one isn't or can't be checked), and shows it.
      */
-    rejected(dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'> | 'older'): void {
-      const said = { invalid: 'forged', former: 'after-removal', unsigned: 'unsigned', unknown: 'unsigned', older: 'rolled-back' } as const;
+    rejected(dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'> | 'older' | 'sibling'): void {
+      const said = {
+        invalid: 'forged',
+        former: 'after-removal',
+        unsigned: 'unsigned',
+        unknown: 'unsigned',
+        older: 'rolled-back',
+        sibling: 'conflict',
+      } as const;
       anomalies.set(`${dto.owner}|${dto.id}`, {
         owner: dto.owner,
         id: dto.id,
@@ -939,9 +1044,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const checked = await check(owner, account);
       if (checked.problem || !checked.accepted) return null;
       await remember(checked);
-      return checked.byFormer
-        ? { ...checked.accepted, entries: vouchedEntries(checked), byFormer: true }
-        : checked.accepted;
+      return { ...checked.accepted, entries: vouchedEntries(checked), ...(checked.byFormer ? { byFormer: true } : {}) };
     },
 
     /** As `acceptedManifest`, with why there is none and what a key replacement also asks. */
@@ -1009,7 +1112,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       // Recorded, so that it is still read here if the server keeps it past the change of keys.
       await remember(checked);
       const ledger: Ledger = new Map(ledgers.get(owner) ?? []);
-      const deleted = recordDeleted(checked.record?.deleted ?? {}, base, ledger, now(), heldOf(owner));
+      const deleted = recordDeleted(checked.deleted, base, ledger, now(), heldOf(owner));
       const skip = new Set<string>();
       for (const anomaly of anomalies.values()) if (anomaly.owner === owner) skip.add(anomaly.id);
       const listed = new Map((base?.entries ?? []).map((entry) => [entry.id, entry]));
@@ -1034,7 +1137,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
         // Room for the lists this browser's other tabs sign before the install takes this one: it
         // must still be above the stored one then, or the second-step proof is asked for again.
         counter: checked.floor + ROTATION_ROOM,
-        entries: mergeEntries(base?.entries ?? [], ledger, deleted, skip, now()),
+        entries: mergeEntries(carriedEntries(checked), ledger, deleted, skip, now()),
       });
       return bytes.length > (deps.maxBytes ?? MAX_MANIFEST_BYTES) ? null : bytes;
     },
@@ -1085,9 +1188,9 @@ export function createManifestKeeper(deps: KeeperDeps) {
 
     /**
      * The person said the server was restored from a backup: what it serves for `owner` is the new
-     * base, whatever this browser saw before (docs/crypto.md, "Sync cursor"). Returns the ids it saw
-     * deleted and its last list didn't name live, each with its tombstone's revision: what the
-     * restore may bring back.
+     * base, whatever this browser saw before (docs/crypto.md, "Sync cursor"). What it saw deleted
+     * is kept. Returns those the restore may bring back and is to delete again, each with its
+     * tombstone's revision.
      */
     async acceptServed(owner: string): Promise<Record<string, number>> {
       const account = deps.accountId();
@@ -1098,20 +1201,20 @@ export function createManifestKeeper(deps: KeeperDeps) {
         const record = await deps.records.get(key).catch(() => undefined);
         const held = recordedManifest(record);
         if (held) before.set(key, held.entries);
-        const live = new Set(held?.entries.filter((entry) => !entry.deleted).map((entry) => entry.id));
+        const live = new Map(held?.entries.filter((entry) => !entry.deleted).map((entry) => [entry.id, entry.revision]));
         const carried = await deps.records.get(carriedKey(key)).catch(() => undefined);
         // In a space every deletion seen is made again (kemlock-core). In the account's own vault
-        // one the server keeps no tombstone of may have been undone on purpose since: it is kept,
-        // and a copy of it is held for the person.
+        // one the server keeps no tombstone of may have been undone on purpose since: it is only
+        // kept, and a copy of it is held for the person.
         const space = owner.startsWith('space:');
-        const old: DeletedRecord = {};
+        const keep: DeletedRecord = {};
         for (const [id, seen] of Object.entries(bothDeleted(carried?.deleted, record?.deleted))) {
-          if (!space && tombstoneExpired(seen, now())) old[id] = seen;
-          else if (!live.has(id)) gone[id] = seen.revision;
+          // Listed live above it, the item was made again.
+          if ((live.get(id) ?? 0) > seen.revision) continue;
+          keep[id] = seen;
+          if (!live.has(id) && (space || !tombstoneExpired(seen, now()))) gone[id] = seen.revision;
         }
-        if (Object.keys(old).length > 0) {
-          await deps.records.put(carriedKey(key), { manifest: '', counter: 0, deleted: old });
-        }
+        await deps.records.put(carriedKey(key), { manifest: '', counter: 0, deleted: keep });
         await deps.records.remove(key);
         restored.add(key);
         agreed.delete(key);
@@ -1125,6 +1228,42 @@ export function createManifestKeeper(deps: KeeperDeps) {
       return gone;
     },
 
+    /**
+     * Lets go of these deletions: after a restore the server holds the items again, and the
+     * deletions are made anew from what the restore put by (kemlock-core drops them the same way,
+     * before it compares).
+     */
+    forgetDeletions(owner: string, ids: string[]): Promise<void> {
+      const account = deps.accountId();
+      if (!account) return Promise.resolve();
+      return serially(async () => {
+        const key = `${account}|${owner}`;
+        for (const at of [key, carriedKey(key)]) {
+          const record = await deps.records.get(at);
+          if (!record || !ids.some((id) => record.deleted[id])) continue;
+          const deleted = { ...record.deleted };
+          for (const id of ids) delete deleted[id];
+          await deps.records.put(at, { ...record, deleted });
+        }
+      });
+    },
+
+    /** Whether the last check found `owner`'s signed list and what is served to agree. */
+    clean(owner: string): boolean {
+      const result = results.get(owner);
+      return (
+        result !== undefined &&
+        !result.problem &&
+        result.findings.length === 0 &&
+        ![...anomalies.values()].some((anomaly) => anomaly.owner === owner)
+      );
+    },
+
+    /** What was found before says nothing of what is read from here on. */
+    forgetResults(): void {
+      results.clear();
+    },
+
     /** The person has seen what the list leaves out and says to sign it without them. */
     agreeLeftOut(owner: string): Promise<boolean> {
       const account = deps.accountId();
@@ -1132,6 +1271,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (!account || !ids) return Promise.resolve(true);
       agreed.set(`${account}|${owner}`, new Set(ids));
       leftOut.delete(owner);
+      // Signed again even where nothing else changed.
+      resign.add(owner);
       pending.add(owner);
       publishWarning();
       return flush();

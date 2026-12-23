@@ -157,7 +157,7 @@ describe('compareLedger, for what the server could be making up', () => {
 
 describe('recordDeleted', () => {
   it('records the tombstones of the manifest and of what was served, at the highest revision, first seen once', () => {
-    const first = recordDeleted({}, manifest([tomb(A, 3), entry(B, 1)]), ledger({ [C]: gone(2) }), 100);
+    const first = recordDeleted({}, manifest([tomb(A, 3), entry(B, 1)]), ledger({ [C]: gone(2, true) }), 100);
     expect(first).toEqual({ [A]: { revision: 3, seenAt: 100 }, [C]: { revision: 2, seenAt: 100 } });
     const later = recordDeleted(first, manifest([tomb(A, 4)]), ledger({}), 500);
     expect(later[A]).toEqual({ revision: 4, seenAt: 100 });
@@ -173,10 +173,11 @@ describe('recordDeleted', () => {
     expect(after).toEqual(before);
   });
 
-  it('records no tombstone that is held: one refused, or an unsigned one for a listed item', () => {
+  it('records no tombstone that is held, nor an unsigned one, listed item or not', () => {
     const listed = manifest([entry(A, 2), entry(B, 2)]);
     const served = ledger({ [A]: gone(3), [B]: gone(3, false, true), [C]: gone(3) });
-    expect(recordDeleted({}, listed, served, 1, new Set([C]))).toEqual({ [B]: { revision: 3, seenAt: 1 } });
+    expect(recordDeleted({}, listed, served, 1)).toEqual({ [B]: { revision: 3, seenAt: 1 } });
+    expect(recordDeleted({}, listed, ledger({ [C]: gone(3, false, true) }), 1, new Set([C]))).toEqual({});
   });
 
   it('drops an old tombstone from the next manifest instead of learning it anew', () => {

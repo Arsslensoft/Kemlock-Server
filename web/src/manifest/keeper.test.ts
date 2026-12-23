@@ -87,6 +87,7 @@ function setup(
       options?: { former?: boolean; manifest?: { holdsOne: boolean } },
     ) => Promise<Uint8Array | null>;
     spaces?: () => Promise<string[]>;
+    held?: (space: string) => Promise<boolean>;
     maxBytes?: number;
   } = {},
 ) {
@@ -127,6 +128,7 @@ function setup(
     accountId: () => ACCOUNT,
     spaceSigner: options.spaceSigner ?? (async () => null),
     ...(options.spaces ? { spaces: options.spaces } : {}),
+    ...(options.held ? { held: options.held } : {}),
     ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
     now: () => clock,
     schedule: (run) => {
@@ -425,10 +427,50 @@ describe('a space’s manifest', () => {
     const run = setup();
     const blank = { id: A, revision: 2, hash: TOMBSTONE_HASH, deleted: false };
     run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [blank] }));
-    await run.sync([item(A, 2)]);
+    run.keeper.served(item(A, 2), true, 'signed');
+    await run.sync([]);
     expect(run.keeper.getWarning()).toBe(NO_WARNING);
     await run.keeper.flush();
     expect(putBody(run.api).manifest?.entries).toEqual([await listed(A, 2)]);
+  });
+
+  it('keeps an item on the list it signs, whatever a former writer’s list says was deleted', async () => {
+    let member = true;
+    const run = setup({
+      spaceSigner: async (_space, signer, options) =>
+        signer === ACCOUNT ? utf8(ACCOUNT) : member || options?.former ? utf8(MEMBER) : null,
+    });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 1)] }, MEMBER));
+    await run.sync([item(A, 1, undefined, SPACE)]);
+    member = false;
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [tomb(A, 2), tomb(B, 2)] }, MEMBER));
+    await run.keeper.verify(true);
+    expect(run.keeper.getWarning().items).toEqual([]);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries).toEqual([await listed(A, 1)]);
+    expect((await run.keeper.deletionsSeen(SPACE))[B]).toBeUndefined();
+  });
+
+  it('vouches for the copy it accepted where a newer list only names it, in this browser', async () => {
+    const blank = { id: A, revision: 2, hash: TOMBSTONE_HASH, deleted: false };
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 2)] }, MEMBER));
+    await run.keeper.acceptedManifest(SPACE);
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [blank] }, MEMBER));
+    expect((await run.keeper.acceptedManifest(SPACE))?.entries).toEqual([await listed(A, 2)]);
+    // Read again, and after the signer's keys say no more: still the accepted copy.
+    expect((await run.keeper.acceptedManifest(SPACE))?.entries).toEqual([await listed(A, 2)]);
+  });
+
+  it('offers to sign without a blank entry nothing bears out, and then does', async () => {
+    const run = setup();
+    const blank = { id: A, revision: 5, hash: TOMBSTONE_HASH, deleted: false };
+    run.stored.set(OWN, served({ owner: OWN, counter: 2, entries: [blank, await listed(B, 1)] }));
+    await run.sync([item(B, 1)]);
+    expect(run.keeper.getWarning().leftOut).toEqual([{ owner: OWN, ids: [A] }]);
+    await run.keeper.agreeLeftOut(OWN);
+    expect(putBody(run.api).manifest?.entries).toEqual([await listed(B, 1)]);
+    expect(run.keeper.getWarning().leftOut).toBeUndefined();
   });
 
   it('signs a list again, unchanged, once its signer may write no more', async () => {
@@ -749,20 +791,33 @@ describe('signing the next manifest after this browser writes', () => {
     expect(decodeManifest(bytes!)?.counter).toBe(1_009);
   });
 
-  it('says what it saw deleted, so a restore can delete it again', async () => {
+  it('says what it saw deleted, so a restore can delete it again, until it was', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
-    await run.sync([item(A, 1), tombstone(B, 4)]);
-    await run.keeper.verify();
+    run.keeper.served(tombstone(B, 4), false, 'signed');
+    await run.sync([item(A, 1)]);
     expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 4 });
-    // Asked once: the restore keeps it from there.
+    // Asked before anything was done about it: it is not forgotten.
+    expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 4 });
+    await run.keeper.forgetDeletions(OWN, [B]);
+    expect(await run.keeper.acceptServed(OWN)).toEqual({});
+  });
+
+  it('records no deletion the server could have made up, so a restore deletes nothing for it', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
+    // For an id no list has, for a listed one, and for one refused.
+    run.keeper.served(tombstone(C, 4), false, 'unsigned');
+    run.keeper.served(tombstone(A, 2), false, 'unknown');
+    await run.sync([tombstone(B, 4)]);
     expect(await run.keeper.acceptServed(OWN)).toEqual({});
   });
 
   it('makes every deletion of a space again after a restore, however old', async () => {
     const run = setup({ spaceSigner: async () => utf8(MEMBER) });
     run.stored.set(SPACE, served({ owner: SPACE, counter: 3, entries: [] }, MEMBER));
-    await run.sync([tombstone(A, 4, SPACE)]);
+    run.keeper.served(tombstone(A, 4, SPACE), false, 'signed');
+    await run.sync([]);
     run.advance(181 * 24 * 3600 * 1000);
     await run.keeper.verify(true);
     expect(await run.keeper.acceptServed(SPACE)).toEqual({ [A]: 4 });
@@ -771,9 +826,11 @@ describe('signing the next manifest after this browser writes', () => {
   it('keeps a deletion the server has forgotten through a restore, and makes a younger one again', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [] }));
-    await run.sync([tombstone(A, 4)]);
+    run.keeper.served(tombstone(A, 4), false, 'signed');
+    await run.sync([]);
     run.advance(181 * 24 * 3600 * 1000);
-    await run.sync([tombstone(B, 2)]);
+    run.keeper.served(tombstone(B, 2), false, 'signed');
+    await run.sync([]);
     await run.keeper.verify(true);
     expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 2 });
     expect((await run.keeper.deletionsSeen(OWN))[A]?.revision).toBe(4);
@@ -1055,6 +1112,32 @@ describe('signing the next manifest after this browser writes', () => {
     expect(run.timers).toHaveLength(1);
     await run.keeper.flush();
     expect(putBody(run.api).manifest?.entries.map((entry) => entry.id)).toEqual([A, B]);
+  });
+
+  it('keeps a list for later, and shows no failure, while the space waits for new keys', async () => {
+    const run = setup({ spaceSigner: async () => utf8(MEMBER) });
+    await run.sync([]);
+    run.api.put.mockRejectedValueOnce(
+      new ApiError(423, { type: 'urn:kemlock:problem:locked', title: 'rekey', status: 423 }),
+    );
+    await run.keeper.wrote([item(A, 1, 'x', SPACE)]);
+    expect(await run.keeper.flush()).toBe(false);
+    expect(run.keeper.getWarning().publishFailed).toBe(false);
+    expect(await run.keeper.flush()).toBe(true);
+    expect(run.api.put).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks and signs nothing of a space a removed member is back in', async () => {
+    let held = true;
+    const run = setup({ spaceSigner: async () => utf8(MEMBER), held: async () => held });
+    await run.sync([item(A, 1, 'x', SPACE)]);
+    await run.keeper.wrote([item(B, 1, 'y', SPACE)]);
+    expect(await run.keeper.flush()).toBe(false);
+    expect(run.api.put).not.toHaveBeenCalled();
+    expect(run.keeper.getWarning()).toBe(NO_WARNING);
+    held = false;
+    expect(await run.keeper.flush()).toBe(true);
+    expect(run.api.put).toHaveBeenCalledTimes(1);
   });
 
   it('drops what it planned when the vault locks', async () => {

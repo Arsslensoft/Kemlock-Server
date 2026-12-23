@@ -189,11 +189,12 @@ export function compareLedger(
 }
 
 /**
- * The deleted ids after seeing `manifest` and `ledger`: every tombstone in either, at its highest
- * revision, with the time it was first seen. None is ever dropped: once the server and the manifest
- * have dropped a tombstone, this is all that says an old copy of the item was deleted. A tombstone
- * that is held is none: one in `held` (the vault refused it), or one served with no signature for
- * an item the manifest lists live.
+ * The deleted ids after seeing `manifest` and `ledger`, at their highest revision, with the time
+ * each was first seen. None is ever dropped: once the server and the manifest have dropped a
+ * tombstone, this is all that says an old copy of the item was deleted. Only a deletion someone
+ * allowed made counts (kemlock-core): one the list names, which its signer vouches for, and one
+ * served that this account wrote or whose write signature verified. A server's own, which it can
+ * make for any id, is none, and nor is one in `held` (the vault refused it).
  */
 export function recordDeleted(
   before: DeletedRecord,
@@ -209,13 +210,9 @@ export function recordDeleted(
       out[id] = { revision, seenAt: existing?.seenAt ?? now };
     }
   };
-  const listed = new Map((manifest?.entries ?? []).map((entry) => [entry.id, entry]));
-  for (const entry of listed.values()) if (entry.deleted) see(entry.id, entry.revision);
+  for (const entry of manifest?.entries ?? []) if (entry.deleted) see(entry.id, entry.revision);
   for (const [id, item] of ledger) {
-    if (!item.deleted || held.has(id)) continue;
-    const entry = listed.get(id);
-    if (!item.own && !item.signed && entry && !entry.deleted && item.revision >= entry.revision) continue;
-    see(id, item.revision);
+    if (item.deleted && !held.has(id) && (item.own || item.signed)) see(id, item.revision);
   }
   return out;
 }
