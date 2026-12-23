@@ -215,7 +215,9 @@ where
     // mail and the files follow it.
     let outcome = api
         .background
-        .finish(async move { erasing.execute(account, Requester::Account).await })
+        .finish("account erasure", async move {
+            erasing.execute(account, Requester::Account).await
+        })
         .await
         .ok_or_else(|| AppError::Store("the erasure stopped".to_owned()))??;
     Ok(match outcome {

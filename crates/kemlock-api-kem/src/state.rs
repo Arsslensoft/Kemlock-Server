@@ -118,7 +118,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> AccountErasure for T
         Box::pin(async move {
             self.api
                 .background
-                .finish(async move { erasure.erase(user, admin).await })
+                .finish("account erasure", async move { erasure.erase(user, admin).await })
                 .await
                 .unwrap_or_else(|| {
                     Err(AdminError::App(AppError::Store(
