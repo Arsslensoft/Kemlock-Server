@@ -28,7 +28,7 @@ impl<U: UserRepo, F: TwoFactorRepo, C: Clock> FinishSetup<U, F, C> {
             Some(_) => return Err(AppError::Forbidden),
             None => return Err(SetupError::AlreadyDone.into()),
         }
-        let mut user = self
+        let user = self
             .users
             .by_id(actor)
             .await?
@@ -40,9 +40,9 @@ impl<U: UserRepo, F: TwoFactorRepo, C: Clock> FinishSetup<U, F, C> {
         // The promotion first, then the in-memory state: if the process dies in between, the
         // next start finds an admin and closes setup.
         if user.role != Role::Admin {
-            user.role = Role::Admin;
-            user.updated_at = self.clock.now();
-            self.users.update(&user).await?;
+            self.users
+                .set_role(actor, Role::Admin, self.clock.now())
+                .await?;
         }
         self.setup.finish(actor)
     }

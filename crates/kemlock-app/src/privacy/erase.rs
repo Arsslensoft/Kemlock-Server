@@ -153,19 +153,20 @@ where
         if grace == 0 {
             return self.erase_now(account, requested_by).await;
         }
+        let now = self.env.now();
         if let Some(due) = self.eraser.scheduled_erasure(user).await? {
+            // An earlier try may have scheduled it and failed before ending the sessions.
+            self.users
+                .set_security_stamp(user, random_uuid(&self.env), now)
+                .await?;
             return Ok(Erasure::Scheduled { due });
         }
-        let now = self.env.now();
         let due = now + Duration::days(i64::from(grace));
         self.eraser.schedule_erasure(user, now, due).await?;
-        // The sessions end now: a new stamp makes every token of the account stale.
+        // The sessions end now: a new stamp makes every token of the account stale. Only the
+        // stamp is written, so a rotation that finished meanwhile keeps its keys.
         self.users
-            .update(&User {
-                security_stamp: random_uuid(&self.env),
-                updated_at: now,
-                ..account
-            })
+            .set_security_stamp(user, random_uuid(&self.env), now)
             .await?;
         self.record("account.erase_scheduled", Some(user), None)
             .await;

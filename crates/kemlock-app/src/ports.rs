@@ -7,7 +7,7 @@
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
     ChangeId, Device, DeviceId, Email, Item, ItemDraft, ItemId, OpaqueEpoch, OpaqueEpochStatus,
-    Owner, Revision, ServerId, User, UserId, UserResilience, VersionVector,
+    Owner, Revision, Role, ServerId, User, UserId, UserResilience, VersionVector,
 };
 use std::future::Future;
 use time::OffsetDateTime;
@@ -118,6 +118,38 @@ pub trait UserRepo: Send + Sync {
         }
     }
     fn update(&self, user: &User) -> impl Future<Output = Result<(), StoreError>> + Send;
+    /// Replaces the account's security stamp and `updated_at`, and nothing else of the row: what a
+    /// rotation or a password change wrote a moment ago stays. `NotFound` for no such account. The
+    /// default reads and writes in two steps; a store that serves requests concurrently overrides it
+    /// with one update of those columns.
+    fn set_security_stamp(
+        &self,
+        id: UserId,
+        stamp: Uuid,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            let mut user = self.by_id(id).await?.ok_or(StoreError::NotFound)?;
+            user.security_stamp = stamp;
+            user.updated_at = at;
+            self.update(&user).await
+        }
+    }
+    /// Replaces the account's role and `updated_at`, and nothing else of the row, as
+    /// [`UserRepo::set_security_stamp`] does.
+    fn set_role(
+        &self,
+        id: UserId,
+        role: Role,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            let mut user = self.by_id(id).await?.ok_or(StoreError::NotFound)?;
+            user.role = role;
+            user.updated_at = at;
+            self.update(&user).await
+        }
+    }
     /// Stores the account's first keys (`public_bundle`, `bundle_signature`,
     /// `sealed_private_keys`, `key_version` and `updated_at` of `user`) only while the account
     /// still has none (`key_version` 0), in one step: of two callers at once, one gets `Ok` and the

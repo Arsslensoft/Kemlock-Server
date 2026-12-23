@@ -130,10 +130,12 @@ where
     /// key is cleared too: a device that kept it could sign straight back in with the key alone
     /// (the device-key sign-in of a replica), undoing the sign-out. Its trusted-device copy stays,
     /// so a password sign-in on the device registers a key again and unlocks as before.
-    async fn end_sessions(&self, mut user: User) -> Result<(), AdminError> {
-        user.security_stamp = random_uuid(&self.env);
-        user.updated_at = self.env.now();
-        self.store.update(&user).await?;
+    async fn end_sessions(&self, user: User) -> Result<(), AdminError> {
+        // Only the stamp is written: the row was read before a key rotation or a password change
+        // that may have finished since, and writing it all back would undo that.
+        self.store
+            .set_security_stamp(user.id, random_uuid(&self.env), self.env.now())
+            .await?;
         for mut device in DeviceRepo::list(&self.store, user.id).await? {
             TokenRepo::revoke_device(&self.store, device.id).await?;
             if device.dpop_jkt.take().is_some() {

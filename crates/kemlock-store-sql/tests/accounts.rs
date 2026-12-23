@@ -777,9 +777,51 @@ async fn first_keys(store: &SqlStore) {
     );
 }
 
+/// The writes that change one thing of an account write only that: what a key rotation or a new
+/// password stored after a caller read the row stays.
+async fn narrow_writes(store: &SqlStore) {
+    let read_earlier = user(&unique_email("narrow"));
+    UserRepo::insert(store, &read_earlier).await.expect("insert");
+    let mut rotated = read_earlier.clone();
+    rotated.wrapped_root_key = vec![0xaa; 92];
+    rotated.key_version = 2;
+    UserRepo::update(store, &rotated).await.expect("rotates");
+
+    let at = datetime!(2026-02-01 00:00:00 UTC);
+    let stamp = Uuid::new_v4();
+    UserRepo::set_security_stamp(store, read_earlier.id, stamp, at)
+        .await
+        .expect("the stamp");
+    UserRepo::set_role(store, read_earlier.id, Role::Admin, at)
+        .await
+        .expect("the role");
+
+    let after = UserRepo::by_id(store, read_earlier.id)
+        .await
+        .expect("by_id")
+        .expect("there");
+    assert_eq!(
+        (after.wrapped_root_key, after.key_version),
+        (vec![0xaa; 92], 2)
+    );
+    assert_eq!(
+        (after.security_stamp, after.role, after.updated_at),
+        (stamp, Role::Admin, at)
+    );
+    assert_eq!(
+        UserRepo::set_security_stamp(store, UserId::random(), stamp, at).await,
+        Err(StoreError::NotFound)
+    );
+    // Back to an ordinary account, for the scenarios that count admins after this one.
+    UserRepo::set_role(store, read_earlier.id, Role::User, at)
+        .await
+        .expect("the role");
+}
+
 async fn run_all(store: &SqlStore) {
     server_info(store).await;
     users(store).await;
+    narrow_writes(store).await;
     first_admin(store).await;
     first_keys(store).await;
     devices(store).await;

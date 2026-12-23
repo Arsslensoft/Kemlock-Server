@@ -43,7 +43,7 @@ impl ActiveModelBehavior for ActiveModel {}
 
 pub(crate) const ROLE_ADMIN: &str = "admin";
 
-fn role_str(role: Role) -> &'static str {
+pub(crate) fn role_str(role: Role) -> &'static str {
     match role {
         Role::User => "user",
         Role::Admin => ROLE_ADMIN,

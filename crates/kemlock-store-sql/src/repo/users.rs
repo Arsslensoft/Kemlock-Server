@@ -11,11 +11,12 @@ use crate::tables::{
     users,
 };
 use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, UserRepo};
-use kemlock_domain::{Email, User, UserId, UserResilience};
+use kemlock_domain::{Email, Role, User, UserId, UserResilience};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 /// Keeps the account's current bundle in its history.
 async fn keep_bundle<C: sea_orm::ConnectionTrait>(conn: &C, user: &User) -> Result<(), StoreError> {
@@ -28,6 +29,20 @@ async fn keep_bundle<C: sea_orm::ConnectionTrait>(conn: &C, user: &User) -> Resu
         user.updated_at,
     )
     .await
+}
+
+/// Writes the columns `row` sets, and no other, to the account `id`.
+async fn update_row(store: &SqlStore, id: UserId, row: users::ActiveModel) -> Result<(), StoreError> {
+    let result = users::Entity::update_many()
+        .set(row)
+        .filter(users::Column::Id.eq(id.0))
+        .exec(store.writer())
+        .await
+        .store()?;
+    if result.rows_affected == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
 }
 
 impl UserRepo for SqlStore {
@@ -159,6 +174,29 @@ impl UserRepo for SqlStore {
         }
         keep_bundle(&txn, user).await?;
         txn.commit().await.store()
+    }
+
+    async fn set_security_stamp(
+        &self,
+        id: UserId,
+        stamp: Uuid,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let row = users::ActiveModel {
+            security_stamp: Set(stamp),
+            updated_at: Set(utc(at)),
+            ..Default::default()
+        };
+        update_row(self, id, row).await
+    }
+
+    async fn set_role(&self, id: UserId, role: Role, at: OffsetDateTime) -> Result<(), StoreError> {
+        let row = users::ActiveModel {
+            role: Set(users::role_str(role).to_owned()),
+            updated_at: Set(utc(at)),
+            ..Default::default()
+        };
+        update_row(self, id, row).await
     }
 
     async fn set_first_keys(&self, user: &User) -> Result<(), StoreError> {
