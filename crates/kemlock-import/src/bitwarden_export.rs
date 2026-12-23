@@ -1947,7 +1947,11 @@ mod tests {
     #[test]
     fn half_a_date_and_a_fourth_address_line_are_fields() {
         let root = exported(&[
-            item("c", "card", json!({"name": "Card", "validFromYear": "2024"})),
+            item(
+                "c",
+                "card",
+                json!({"name": "Card", "validFromYear": "2024"}),
+            ),
             item(
                 "i",
                 "identity",

@@ -251,16 +251,26 @@ async fn devices(store: &SqlStore) {
     DeviceRepo::remove(store, newer.id).await.expect("remove");
     assert_eq!(DeviceRepo::get(store, newer.id).await.expect("get"), None);
     assert_eq!(
-        TokenRepo::take(store, token.hash, datetime!(2026-06-01 00:00:00 UTC), [1; 32])
-            .await
-            .expect("take"),
+        TokenRepo::take(
+            store,
+            token.hash,
+            datetime!(2026-06-01 00:00:00 UTC),
+            [1; 32]
+        )
+        .await
+        .expect("take"),
         None
     );
     assert!(
-        TokenRepo::take(store, keep.hash, datetime!(2026-06-01 00:00:00 UTC), [1; 32])
-            .await
-            .expect("take")
-            .is_some()
+        TokenRepo::take(
+            store,
+            keep.hash,
+            datetime!(2026-06-01 00:00:00 UTC),
+            [1; 32]
+        )
+        .await
+        .expect("take")
+        .is_some()
     );
     // Removing it again is harmless.
     DeviceRepo::remove(store, newer.id).await.expect("remove");
@@ -347,8 +357,15 @@ async fn successors(store: &SqlStore, owner: &UserId, phone: &DeviceId) {
         ..unstored.clone()
     };
     assert_eq!(
-        TokenRepo::replace_successor(store, token.hash, [2; 32], [5; 32], &retired_unstored, later)
-            .await,
+        TokenRepo::replace_successor(
+            store,
+            token.hash,
+            [2; 32],
+            [5; 32],
+            &retired_unstored,
+            later
+        )
+        .await,
         Ok(true)
     );
     assert_eq!(held(unstored.hash).await, Some((Some(later), None)));
@@ -416,10 +433,15 @@ async fn tokens(store: &SqlStore) {
     assert_eq!(taken.used_at, None);
 
     // Taking it again shows it used, at the time of the first take.
-    let again = TokenRepo::take(store, first.hash, datetime!(2026-01-11 10:00:00 UTC), [2; 32])
-        .await
-        .expect("take")
-        .expect("the token exists");
+    let again = TokenRepo::take(
+        store,
+        first.hash,
+        datetime!(2026-01-11 10:00:00 UTC),
+        [2; 32],
+    )
+    .await
+    .expect("take")
+    .expect("the token exists");
     assert_eq!(again.used_at, Some(used_at));
     assert_eq!(again.family, first.family);
     // The salt stored by the first use stays.

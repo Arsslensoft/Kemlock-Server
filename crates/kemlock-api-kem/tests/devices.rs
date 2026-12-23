@@ -275,12 +275,23 @@ async fn an_approval_request_is_answered_before_its_mail_goes() {
         .await
         .expect("answered without waiting for the mail");
     assert_eq!(asked.status, StatusCode::CREATED, "{:?}", asked.json());
-    assert!(!mail.sent.lock().expect("the lock").contains(&"approval-request"));
+    assert!(
+        !mail
+            .sent
+            .lock()
+            .expect("the lock")
+            .contains(&"approval-request")
+    );
 
     // A server that stops waits for it.
     mail.open.add_permits(10);
     app.api.background.drain().await;
-    assert!(mail.sent.lock().expect("the lock").contains(&"approval-request"));
+    assert!(
+        mail.sent
+            .lock()
+            .expect("the lock")
+            .contains(&"approval-request")
+    );
 }
 
 /// A new device that asks from its own address.
