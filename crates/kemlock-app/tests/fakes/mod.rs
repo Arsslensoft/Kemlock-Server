@@ -60,6 +60,8 @@ struct StoreInner {
     revoked: HashSet<Uuid>,
     /// The account the first-admin marker names.
     first_admin: Option<UserId>,
+    /// The first admin's insert never answers, as one a timeout cuts off.
+    first_admin_hangs: bool,
     two_factor: Vec<TwoFactor>,
     /// The newest TOTP step accepted per user.
     totp_steps: HashMap<UserId, u64>,
@@ -133,6 +135,10 @@ impl FakeStore {
     }
 
     /// Disables or enables the account: `account_disabled` answers for it.
+    pub(crate) fn set_first_admin_hangs(&self, hangs: bool) {
+        self.lock().first_admin_hangs = hangs;
+    }
+
     pub(crate) fn set_account_disabled(&self, id: UserId, disabled: bool) {
         let mut g = self.lock();
         if disabled {
@@ -549,6 +555,9 @@ impl kemlock_app::FirstAdminRepo for FakeStore {
         user: &User,
         resilience: kemlock_domain::UserResilience,
     ) -> Result<(), StoreError> {
+        if self.lock().first_admin_hangs {
+            std::future::pending::<()>().await;
+        }
         let mut g = self.lock();
         if g.first_admin.is_some_and(|id| g.users.contains_key(&id)) {
             return Err(StoreError::Duplicate);

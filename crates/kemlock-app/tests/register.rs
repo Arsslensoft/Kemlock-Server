@@ -227,6 +227,44 @@ async fn a_refused_registration_leaves_setup_open_for_another_try() {
 }
 
 #[tokio::test]
+async fn a_dropped_first_admin_registration_does_not_leave_setup_claimed() {
+    let world = World::new();
+    let code = world
+        .first_run()
+        .start()
+        .await
+        .expect("start works")
+        .expect("a code")
+        .as_display();
+    let first_run = world.first_run();
+    let token = first_run
+        .verify(&code, true, "client")
+        .await
+        .expect("the code is right")
+        .token;
+    world.store.set_first_admin_hangs(true);
+    tokio::select! {
+        biased;
+        _ = register_account(&world, "admin@example.org", Some(token)) => panic!("it hangs"),
+        () = std::future::ready(()) => {}
+    }
+    world.store.set_first_admin_hangs(false);
+
+    // The same code still works, without a restart.
+    let token = first_run
+        .verify(&code, true, "client")
+        .await
+        .expect("setup is open again")
+        .token;
+    assert!(
+        register_account(&world, "admin@example.org", Some(token))
+            .await
+            .expect("the admin registers")
+            .admin
+    );
+}
+
+#[tokio::test]
 async fn a_taken_email_spends_the_grant_but_not_the_setup() {
     let world = World::new().with_signups();
     make_user(&world, "taken@example.org").await;

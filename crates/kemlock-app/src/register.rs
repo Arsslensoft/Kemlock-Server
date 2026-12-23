@@ -95,6 +95,15 @@ pub struct Registered {
     pub admin: bool,
 }
 
+/// The claim on the first admin's registration. Dropping it releases a claim that is still held.
+struct Claim<'a>(&'a SetupState);
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, E> {
     /// Registration, first message: the server's `RegistrationResponse`.
     pub async fn start(&self, input: RegisterStartInput) -> Result<Vec<u8>, AppError> {
@@ -200,6 +209,9 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
         } else if !self.config.signups_allowed {
             return Err(AppError::Forbidden);
         }
+        // Gives the claim back however this ends short of `registered` or `resume`: an error, or
+        // the request being dropped half way (a timeout, a closed connection).
+        let _claim = admin.then(|| Claim(&self.setup));
 
         let result = self
             .create(input, email, admin, hold, auth_protocol_version)
@@ -214,9 +226,7 @@ impl<U: UserRepo + FirstAdminRepo, P: PasswordAuth, E: Platform> Register<U, P, 
                     self.setup.resume(other);
                     return Err(SetupError::AlreadyDone.into());
                 }
-                self.setup.release();
             }
-            Err(_) if admin => self.setup.release(),
             Err(_) => {}
         }
         result
