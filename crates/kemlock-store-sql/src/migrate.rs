@@ -4,7 +4,7 @@ use crate::convert::{unix_millis, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::lease;
 use crate::migration::{Migrator, job_leases_table};
-use crate::tables::{job_leases, server_meta};
+use crate::tables::{job_leases, server_meta, settings};
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Hlc, ServerId};
 use sea_orm::ActiveValue::Set;
@@ -88,6 +88,28 @@ pub async fn pending_migrations(url: &str) -> Result<usize, StoreError> {
     } else {
         pending
     })
+}
+
+/// The `(key, value)` rows of `settings` whose key starts with `prefix`, read from the database at
+/// `url` as it is: before a migration, what the console saved decides whether a backup is written.
+pub async fn settings_without_migrating(
+    url: &str,
+    prefix: &str,
+) -> Result<Vec<(String, String)>, StoreError> {
+    let db = crate::connect::raw(url).await?;
+    let rows = match SchemaManager::new(&db).has_table("settings").await {
+        Ok(false) => Ok(Vec::new()),
+        Ok(true) => settings::Entity::find().all(&db).await.store(),
+        Err(e) => Err(map_db(e)),
+    };
+    if let Err(e) = db.close().await {
+        tracing::warn!(error = %e, "couldn't close the settings check's connection");
+    }
+    Ok(rows?
+        .into_iter()
+        .filter(|row| row.key.starts_with(prefix))
+        .map(|row| (row.key, row.value))
+        .collect())
 }
 
 /// This server's id: read from `server_meta`, or made (UUID v4) on the first start and stored.

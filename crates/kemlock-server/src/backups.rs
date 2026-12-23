@@ -14,7 +14,9 @@
 //! what is saved without a restart ([`spawn_backups`]).
 
 use crate::config::Config;
-use crate::live::{SettingsWatch, Snapshot};
+use crate::live::{Layered, SettingsWatch, Snapshot};
+use kemlock_app::admin::EnvSettings;
+use kemlock_app::admin::settings::{DEFINITIONS, KEY_PREFIX};
 use kemlock_app::privacy::PrivacySettings;
 use kemlock_backup::{
     BackupReport, BackupSettings, DataLayout, DestinationConfig, Kind, MacKey, S3Destination,
@@ -23,6 +25,7 @@ use kemlock_backup::{
 use kemlock_blob::{Backend, BlobConfig};
 use kemlock_crypto::{hash, rand};
 use kemlock_store_sql::SqlStore;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -176,23 +179,81 @@ pub fn layout(config: &Config) -> Result<DataLayout, String> {
     })
 }
 
+/// The backup settings of a server that isn't running yet: what the environment or the config file
+/// sets, else what the console saved. Only what an archive written now needs: the schedule is left
+/// off, and a count that is none of the allowed ones is the default.
+fn settings_before_migration(
+    set: &Layered,
+    saved: &BTreeMap<String, String>,
+    data_folder: &Path,
+) -> Result<BackupSettings, String> {
+    let value = |name: &str| {
+        set.get(name).or_else(|| {
+            let key = DEFINITIONS.iter().find(|d| d.env == name)?.key;
+            saved.get(key).cloned()
+        })
+    };
+    let destination = set.get("KEMLOCK_BACKUP_DEST").or_else(|| {
+        let folder = saved.get("backup_destination").filter(|f| !f.is_empty())?;
+        match folder_inside(data_folder, folder) {
+            Ok(path) => Some(path.display().to_string()),
+            Err(e) => {
+                tracing::warn!("{e}; the backup goes to the default folder");
+                None
+            }
+        }
+    });
+    settings_from_env(
+        &|name| match name {
+            "KEMLOCK_BACKUP_RECIPIENT" => value(name),
+            "KEMLOCK_BACKUP_DEST" => destination.clone(),
+            "KEMLOCK_BACKUP_SCHEDULE" => None,
+            "KEMLOCK_BACKUP_KEEP" => {
+                value(name).filter(|keep| matches!(keep.trim(), "7" | "14" | "30"))
+            }
+            other => set.var(other),
+        },
+        data_folder,
+    )
+}
+
 /// On PostgreSQL and MySQL, writes a backup archive before pending migrations change the schema,
-/// when backups are set up (a recipient is named). SQLite is copied by the store itself. An error
-/// here stops the start: a migration over data nobody could restore is worse than a start that
-/// waits for the operator.
+/// when backups are set up (a recipient is named, in the environment, the config file or the
+/// console) and says so when they aren't. SQLite is copied by the store itself. An error here stops
+/// the start: a migration over data nobody could restore is worse than a start that waits for the
+/// operator.
 pub async fn before_migration(config: &Config) -> Result<(), String> {
-    // A bad backup setting stops the start whatever the database is, so it is found now.
-    let settings = settings(config)?;
+    // A bad backup variable stops the start whatever the database is, so it is found now.
+    settings(config)?;
     if sqlite_file(&config.database_url).is_some() || config.database_url.contains(":memory:") {
-        return Ok(());
-    }
-    if settings.recipient.is_empty() {
         return Ok(());
     }
     let pending = kemlock_store_sql::pending_migrations(&config.database_url)
         .await
         .map_err(|e| e.to_string())?;
     if pending == 0 {
+        return Ok(());
+    }
+    let file = crate::live::read_file_settings(config.config_file.as_deref())?;
+    let saved: BTreeMap<String, String> =
+        kemlock_store_sql::settings_without_migrating(&config.database_url, KEY_PREFIX)
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.strip_prefix(KEY_PREFIX)?.to_owned(), value)))
+            .collect();
+    let settings = settings_before_migration(
+        &Layered::from_config(config, file),
+        &saved,
+        &config.data_folder,
+    )?;
+    if settings.recipient.is_empty() {
+        tracing::warn!(
+            pending,
+            "the database is about to be migrated and no backup is written first, because no \
+             backup recipient is set: going back to the release you came from would need a dump \
+             of your own"
+        );
         return Ok(());
     }
     tracing::info!(
@@ -209,9 +270,24 @@ pub async fn before_migration(config: &Config) -> Result<(), String> {
         OffsetDateTime::now_utc(),
     )
     .await
-    .map_err(|e| format!("couldn't write the backup before migrating: {e}"))?;
+    .map_err(|e| {
+        format!(
+            "couldn't write the backup before migrating, so nothing was migrated: {e}. Fix the \
+             backup settings; KEMLOCK_BACKUP_DEST and KEMLOCK_BACKUP_RECIPIENT override what \
+             the console saved"
+        )
+    })?;
     tracing::info!(archive = %report.name, size = report.size, "the backup before migrating is stored");
     Ok(())
+}
+
+/// [`SqlStore::connect`] for a command beside the server: connecting migrates, so the backup the
+/// server would write first is written first.
+pub async fn open_store(config: &Config) -> Result<SqlStore, String> {
+    before_migration(config).await?;
+    SqlStore::connect(&config.database_url)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// One backup now, with the retention period from the saved settings, and its outcome saved for
@@ -471,6 +547,29 @@ mod tests {
                 folder: PathBuf::from("/mnt/nas/kemlock")
             }
         );
+    }
+
+    #[test]
+    fn a_recipient_saved_in_the_console_counts_before_a_migration() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let saved = BTreeMap::from([
+            ("backup_recipient".to_owned(), "age1saved".to_owned()),
+            ("backup_destination".to_owned(), "kept".to_owned()),
+        ]);
+        let none = Layered::new(|_| None, BTreeMap::new());
+        let s = settings_before_migration(&none, &saved, folder.path()).expect("valid");
+        assert_eq!(s.recipient, "age1saved");
+        match s.destination {
+            DestinationConfig::Local { folder } => assert!(folder.ends_with("kept")),
+            other => panic!("expected a folder, got {other:?}"),
+        }
+        // The environment still wins.
+        let set = Layered::new(
+            |name| (name == "KEMLOCK_BACKUP_RECIPIENT").then(|| "age1env".to_owned()),
+            BTreeMap::new(),
+        );
+        let s = settings_before_migration(&set, &saved, folder.path()).expect("valid");
+        assert_eq!(s.recipient, "age1env");
     }
 
     #[test]

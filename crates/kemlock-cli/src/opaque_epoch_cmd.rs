@@ -68,7 +68,7 @@ pub(crate) async fn run(config: &Config, cmd: OpaqueEpochArgs) -> u8 {
             }
         };
     let seal = ServerSeal::new(&server_key);
-    let store = match SqlStore::connect(&config.database_url).await {
+    let store = match kemlock_server::backups::open_store(config).await {
         Ok(s) => s,
         Err(e) => {
             eprintln!("kemlock-cli: database: {e}");
