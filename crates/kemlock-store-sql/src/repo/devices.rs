@@ -1,17 +1,24 @@
 //! `DeviceRepo` on `devices`.
 
+use super::items::lock_meta;
 use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
+use crate::tables::federation::vault_federation;
+use crate::tables::federation_wiring::replicated_accounts;
+use crate::tables::items::owner_parts;
 use crate::tables::sso::sessions as sso_sessions;
 use crate::tables::{auth_requests, devices, refresh_tokens};
 use kemlock_app::devices::{DeviceUseRepo, USE_GRANULARITY};
 use kemlock_app::ports::{DeviceRepo, StoreError};
 use kemlock_app::sso::SsoSession;
-use kemlock_domain::{Device, DeviceId, UserId};
+use kemlock_domain::{Device, DeviceId, Owner, ServerId, UserId};
+use kemlock_federation::home::Policy;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
+};
 use time::OffsetDateTime;
 
 impl DeviceUseRepo for SqlStore {
@@ -87,6 +94,29 @@ impl SqlStore {
     }
 }
 
+/// Whether this server speaks for the account `user`, as `txn` sees it: it is no copy of an
+/// account of another server, and its personal vault, where federated, has this server as home.
+async fn speaks_for(
+    txn: &DatabaseTransaction,
+    me: ServerId,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    let vault = vault_federation::Entity::find_by_id(owner_parts(Owner::User(user)))
+        .one(txn)
+        .await
+        .store()?;
+    if let Some(vault) = vault
+        && vault.policy == Policy::Federated.as_str()
+    {
+        return Ok(vault.home == me.0);
+    }
+    Ok(replicated_accounts::Entity::find_by_id(user.0)
+        .one(txn)
+        .await
+        .store()?
+        .is_none_or(|copy| copy.home == me.0))
+}
+
 impl DeviceRepo for SqlStore {
     async fn get(&self, id: DeviceId) -> Result<Option<Device>, StoreError> {
         devices::Entity::find_by_id(id.0)
@@ -102,13 +132,75 @@ impl DeviceRepo for SqlStore {
     /// a device is never moved between accounts (the use case checks the owner first, but reads and
     /// writes are separate statements).
     async fn upsert(&self, device: &Device) -> Result<(), StoreError> {
+        // A key another server listed for the device takes the registration mark with it. First,
+        // so that a failure between the two leaves no mark rather than a wrong one.
+        if let Some(jkt) = &device.dpop_jkt {
+            devices::Entity::update_many()
+                .col_expr(
+                    devices::Column::RegisteredJkt,
+                    Expr::value(Option::<String>::None),
+                )
+                .filter(devices::Column::Id.eq(device.id.0))
+                .filter(devices::Column::UserId.eq(device.user.0))
+                .filter(devices::Column::RegisteredJkt.ne(jkt.as_str()))
+                .exec(self.writer())
+                .await
+                .store()?;
+        }
         self.write_device(devices::active(device), device).await
     }
 
+    /// The registration mark is written only while this server speaks for the account, decided
+    /// in the transaction that writes it, under the lock every change of a vault's home takes. At
+    /// any other time the device keeps a mark it has for the same key, and loses one made for
+    /// another.
     async fn register(&self, device: &Device) -> Result<(), StoreError> {
-        let mut row = devices::active(device);
-        row.registered_jkt = Set(device.dpop_jkt.clone());
-        self.write_device(row, device).await
+        // A few rounds, for a row another writer puts in between the read and the insert.
+        for _ in 0..3 {
+            let txn = self.writer().begin().await.store()?;
+            lock_meta(&txn).await?;
+            let speaks = speaks_for(&txn, self.origin(), device.user).await?;
+            let held = devices::Entity::find_by_id(device.id.0)
+                .one(&txn)
+                .await
+                .store()?;
+            if held.as_ref().is_some_and(|row| row.user_id != device.user.0) {
+                return Err(StoreError::Duplicate);
+            }
+            let mut row = devices::active(device);
+            row.registered_jkt = Set(if speaks {
+                device.dpop_jkt.clone()
+            } else {
+                held.as_ref()
+                    .and_then(|row| row.registered_jkt.clone())
+                    .filter(|mark| device.dpop_jkt.as_ref() == Some(mark))
+            });
+            if held.is_some() {
+                devices::Entity::update_many()
+                    .set(devices::ActiveModel {
+                        id: NotSet,
+                        user_id: NotSet,
+                        ..row
+                    })
+                    .filter(devices::Column::Id.eq(device.id.0))
+                    .filter(devices::Column::UserId.eq(device.user.0))
+                    .exec(&txn)
+                    .await
+                    .store()?;
+            } else {
+                let inserted = devices::Entity::insert(row).exec(&txn).await;
+                match inserted {
+                    Ok(_) => {}
+                    Err(err) if is_unique_violation(&err) => {
+                        txn.rollback().await.store()?;
+                        continue;
+                    }
+                    Err(err) => return Err(map_db(err)),
+                }
+            }
+            return txn.commit().await.store();
+        }
+        Err(StoreError::Duplicate)
     }
 
     async fn clear_key(&self, id: DeviceId, jkt: &str) -> Result<(), StoreError> {

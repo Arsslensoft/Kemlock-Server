@@ -6,14 +6,19 @@ mod common;
 
 use common::{MADE_AT, draft, memory, put, unique_email, user};
 use kemlock_app::dedup::TagStore;
-use kemlock_app::ports::{DeviceRepo, ItemStore, ServerInfo, UserRepo};
+use kemlock_app::devices::ApprovalRepo;
+use kemlock_app::ports::{
+    DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenRepo, UserRepo,
+};
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
+use kemlock_app::profile::ProfileRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
 use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
+use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
 use kemlock_domain::{
-    DedupTag, DeviceId, DeviceKind, ItemId, Owner, Revision, Role, ServerId, SpaceId, TagSet, User,
-    UserId,
+    DedupTag, DeviceId, DeviceKind, Email, EmailChange, ItemId, Owner, Revision, Role, ServerId,
+    SpaceId, TagSet, User, UserId,
 };
 use kemlock_federation::eventsync::{EventSync, LogEntry};
 use kemlock_federation::extra::{
@@ -1117,4 +1122,250 @@ async fn an_account_copy_keeps_its_marker_when_the_vault_it_came_with_cannot_be_
         old_home.0.simple()
     );
     assert_eq!(rows_in(&url, &marked).await, 1);
+}
+
+/// A device as a sign-in at this server writes it, with the refresh token it got.
+async fn signed_in(store: &SqlStore, account: &User, id: DeviceId, jkt: &str) {
+    DeviceRepo::register(
+        store,
+        &kemlock_domain::Device {
+            id,
+            user: account.id,
+            name: jkt.to_owned(),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: Some(jkt.to_owned()),
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT,
+        },
+    )
+    .await
+    .expect("registered");
+    let mut hash = [0; 32];
+    hash[..16].copy_from_slice(id.0.as_bytes());
+    TokenRepo::insert(
+        store,
+        &RefreshToken {
+            hash,
+            family: id.0,
+            user: account.id,
+            device: id,
+            security_stamp: account.security_stamp,
+            created_at: MADE_AT,
+            expires_at: datetime!(2100-01-01 0:00 UTC),
+            used_at: None,
+            successor_salt: None,
+        },
+    )
+    .await
+    .expect("a refresh token");
+}
+
+/// The key the device's access tokens are checked against, and how many refresh tokens it has.
+async fn session_of(store: &SqlStore, id: DeviceId) -> (Option<String>, usize) {
+    let device = DeviceRepo::get(store, id)
+        .await
+        .expect("read")
+        .expect("the device");
+    let tokens = TokenRepo::device_tokens(store, id).await.expect("tokens");
+    (device.dpop_jkt, tokens.len())
+}
+
+/// The vault of `account`, which began here, handed to `home` and then taken back.
+fn handed_and_back(
+    account: &User,
+    me: ServerId,
+    home: ServerId,
+) -> (VaultFederation, VaultFederation) {
+    let vault = Owner::User(account.id);
+    let mut handed = VaultFederation::federated(vault, home, vec![me]);
+    handed.epoch = 2;
+    handed.home_history = vec![(1, me)];
+    let mut back = VaultFederation::federated(vault, me, vec![home]);
+    back.epoch = 3;
+    back.home_history = vec![(1, me), (2, home)];
+    (handed, back)
+}
+
+#[tokio::test]
+async fn only_what_registered_here_keeps_its_session_when_an_account_comes_back() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let former = ServerId::random();
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let vault = Owner::User(account.id);
+    let (kept, listed, approved) = (DeviceId::random(), DeviceId::random(), DeviceId::random());
+    signed_in(&store, &account, kept, "kept-jkt").await;
+    let (handed, back) = handed_and_back(&account, me, former);
+    store.put_vault(&handed).await.expect("handed over");
+
+    // The other home changes the password, so the record here is dropped, and lists a device of
+    // its own. That device, and one approved from it, sign in here while it speaks for the
+    // account; so does the person's own device once more.
+    let mut record = copy_of(account.id, account.email.as_str());
+    record.updated_at = account.updated_at.unix_timestamp() + 10;
+    record.wrapped_root_key = vec![0x77; 100];
+    record.devices = vec![registration(kept, "kept"), registration(listed, "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    signed_in(&store, &account, listed, "listed-jkt").await;
+    signed_in(&store, &account, approved, "approved-jkt").await;
+    DeviceRepo::register(
+        &store,
+        &DeviceRepo::get(&store, kept)
+            .await
+            .expect("read")
+            .expect("the device"),
+    )
+    .await
+    .expect("registered again");
+    let request = AuthRequest {
+        id: ApprovalId::random(),
+        user: account.id,
+        device: DeviceId::random(),
+        device_name: "another".to_owned(),
+        device_kind: DeviceKind::KemlockWeb,
+        public_key: vec![7; 1600],
+        jkt: "another-jkt".to_owned(),
+        ip: "203.0.113.0/24".to_owned(),
+        state: ApprovalState::Pending,
+        sealed_key: None,
+        answered_at: None,
+        approver_auth_time: None,
+        approver_device: None,
+        approver_stamp: None,
+        created_at: MADE_AT,
+        expires_at: datetime!(2100-01-01 0:00 UTC),
+    };
+    ApprovalRepo::insert_request(&store, &request)
+        .await
+        .expect("an approval request");
+    ProfileRepo::put_email_change(
+        &store,
+        &EmailChange {
+            user: account.id,
+            email: Email::parse(&unique_email("new")).expect("an address"),
+            token_hash: [9; 32],
+            opaque_record: vec![1; 192],
+            kdf: account.kdf.clone(),
+            wrapped_root_key: account.wrapped_root_key.clone(),
+            key_version: account.key_version,
+            opaque_epoch: Some(1),
+            auth_protocol_version: Some(1),
+            secret_key_version: Some(0),
+            requested_at: MADE_AT,
+            expires_at: datetime!(2100-01-01 0:00 UTC),
+        },
+    )
+    .await
+    .expect("a pending address");
+
+    store.put_vault(&back).await.expect("home again");
+
+    let after = UserRepo::by_id(&store, account.id)
+        .await
+        .expect("read")
+        .expect("the account");
+    assert_eq!(after.opaque_record, None);
+    assert_eq!(
+        session_of(&store, kept).await,
+        (Some("kept-jkt".to_owned()), 1)
+    );
+    assert_eq!(session_of(&store, listed).await, (None, 0));
+    assert_eq!(session_of(&store, approved).await, (None, 0));
+    for (device, jkt, may) in [
+        (kept, "kept-jkt", true),
+        (listed, "listed-jkt", false),
+        (approved, "approved-jkt", false),
+    ] {
+        assert_eq!(
+            store.may_sign_in_by_key(account.id, device, jkt).await,
+            Ok(may),
+            "{jkt}"
+        );
+    }
+    assert_eq!(
+        ApprovalRepo::request(&store, request.id).await,
+        Ok(None),
+        "an approval asked for meanwhile is gone"
+    );
+    assert_eq!(
+        ProfileRepo::email_change_of(&store, account.id).await,
+        Ok(None)
+    );
+}
+
+#[tokio::test]
+async fn a_device_listed_again_with_another_key_loses_its_registration() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let id = DeviceId::random();
+    signed_in(&store, &account, id, "first-jkt").await;
+    assert_eq!(
+        store.may_sign_in_by_key(account.id, id, "first-jkt").await,
+        Ok(true)
+    );
+    let mut device = DeviceRepo::get(&store, id)
+        .await
+        .expect("read")
+        .expect("the device");
+    for jkt in ["another-jkt", "first-jkt"] {
+        device.dpop_jkt = Some(jkt.to_owned());
+        DeviceRepo::upsert(&store, &device).await.expect("listed");
+        assert_eq!(
+            store.may_sign_in_by_key(account.id, id, jkt).await,
+            Ok(false),
+            "{jkt}"
+        );
+    }
+}
+
+/// An account that began on another server: that server was its authority until the promotion, so
+/// the devices it had listed by then keep signing in, and nothing it sends later counts.
+#[tokio::test]
+async fn a_promoted_copy_keeps_the_devices_its_home_had_listed() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let old_home = ServerId::random();
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+        .await
+        .expect("settings");
+    let listed = DeviceId::random();
+    let mut copy = copy_of(id, &unique_email("ada"));
+    copy.devices = vec![registration(listed, "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, old_home, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    let account = UserRepo::by_id(&store, id)
+        .await
+        .expect("read")
+        .expect("the copy");
+    signed_in(&store, &account, listed, "listed-jkt").await;
+
+    let mut promoted = VaultFederation::federated(vault, me, vec![old_home]);
+    promoted.epoch = 2;
+    promoted.home_history = vec![(1, old_home)];
+    store.put_vault(&promoted).await.expect("promoted");
+
+    assert_eq!(store.is_replica_account(id).await, Ok(true));
+    assert_eq!(store.became_home(id).await, Ok(true));
+    assert_eq!(
+        session_of(&store, listed).await,
+        (Some("listed-jkt".to_owned()), 1)
+    );
+    copy.updated_at += 10;
+    copy.devices
+        .push(registration(DeviceId::random(), "planted"));
+    assert_eq!(
+        store.apply_member_account(vault, old_home, &copy).await,
+        Ok(MemberApply::Refused)
+    );
+    assert_eq!(DeviceRepo::list(&store, id).await.expect("devices").len(), 1);
 }
