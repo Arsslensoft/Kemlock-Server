@@ -888,7 +888,7 @@ impl<S: FedStore> Replica<S> {
         }
         // Never an old record over a newer copy.
         if let Some(record) = account
-            && self.may_apply_again(record, settings.home).await
+            && matches!(self.may_apply_again(record, settings.home).await, Ok(true))
         {
             self.apply_member_record(record).await;
         }
