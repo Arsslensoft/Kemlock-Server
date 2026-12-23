@@ -1352,8 +1352,10 @@ keeps one of them from freezing it.
   (`user:`) with the `sig1` key of its own keys, never a bundle the server served; a space's with the
   bundle of a signer the space vouches for ("Using the state", Manifest). It keeps, per owner, the
   manifest of the highest counter it has verified and the ids it saw deleted, with the tombstone's
-  revision, for as long as the server keeps tombstones (180 days). It refuses a lower counter, another
-  manifest at the same counter, or none where it has seen one, and shows the person that it did.
+  revision. A deleted id is **remembered for good**: once the server and the manifest have dropped
+  its tombstone (after 180 days) nothing else says an old copy of the item was deleted. It refuses a
+  lower counter, another manifest at the same counter, or none where it has seen one, and shows the
+  person that it did.
 - **Comparing.** Against the manifest it holds, an item served at a lower revision than its entry is
   *rolled back*; a live entry whose item is not served at all, not even as a tombstone, is *missing*
   (a member of a space is sent every envelope of it, so this holds there too); an id seen deleted that
@@ -1380,6 +1382,14 @@ keeps one of them from freezing it.
   nothing for an id it flagged or saw deleted, so signing never makes a rollback, a hidden item
   or a resurrection permanent. A tombstone that is neither served nor remembered as seen is dropped,
   so the manifest does not outgrow the server's size limit.
+- **A deleted item served again.** At a revision above its tombstone's it was written since, or made
+  up: it is taken like any item no list names (on its write signature, or held). At or below it,
+  within 180 days of the deletion, it is *resurrected*; later, it is taken only when the manifest
+  lists exactly it as live (an id made again once the tombstone was dropped), never on its write
+  signature alone, which an old copy has too.
+- **Leaving items out.** A list signed over one that can't be read carries the entries of the old one
+  that still match what is served. Where it would still leave out an item the client has not seen
+  deleted, the client names the items and signs only once the person has said so.
 
 ## Signed item writes
 
@@ -1511,7 +1521,9 @@ owner, or a `signed` revision of it in this session.
 1. A revision lower than the one the client holds is never a change. One at the same revision
    replaces it only when it is `signed` by a current writer (a sibling a federation picked).
 2. An `invalid` revision is never taken in.
-3. A `signed` revision is taken in.
+3. A `signed` revision is taken in, unless it is below the item's floor, or live at or below a floor
+   that is a deletion, and the verified manifest does not list exactly it: that is an old copy served
+   again, or a deleted item come back, and it is **held**.
 4. An `unsigned` or `unknown` revision of an owner the client has not seen sign is taken in.
 5. An `unsigned` or `unknown` revision of an owner it has seen sign, tombstones included:
    - below the item's floor, it is refused;
@@ -1522,7 +1534,8 @@ owner, or a `signed` revision of it in this session.
      person, and it is judged again at each sync, when a newer manifest, a member list that could not
      be read before, or a space since trusted may vouch for it.
 
-A revision already taken in is never taken away by a later verdict. A held tombstone of an item the
+A revision under another owner than the item the client holds with that id never replaces or deletes
+it. A revision already taken in is never taken away by a later verdict. A held tombstone of an item the
 client neither holds nor knows as live (from its floor or the manifest) changes nothing, and is not
 shown.
 
@@ -1547,20 +1560,37 @@ signature verifies, by the account itself or by a member allowed to write the co
 deletion by that writer, not a "deleted by another device or the server". It is not flagged, and the
 next manifest may list the item as deleted.
 
-A space's manifest stays readable after its signer is gone. A client accepts the very bytes it
-verified before, whoever may sign now. Any other manifest is signed by a member who may write now, or
-by one taken out who could write when taken out, under the bundle they had then: the server takes no
-manifest while their removal leaves a key marked, so without that the space's marked keys could never
-be replaced. A removed member's signature counts only until the space key is replaced, or for a client
-that holds no manifest of the space. After that it counts for nothing again, a later removal that marks
-the keys included. A key replacement under way, or items a stopped replacement left under an old key,
-is no reason to take one: every client behind a finished replacement would, and the removed member
-holds those keys, so a server working with them could make such a manifest up. A member still in the
-space who may no longer write is refused. In a space with no chain nothing says what was replaced, so
-only a client that holds no manifest takes a removed member's.
+**Former writers.** A space's manifest stays readable after its signer may write no more: otherwise a
+space whose last list was signed by someone who has since left, or lost edit, could never have its
+marked keys replaced. A **writer** is a confirmed member with edit on a collection. The chain state
+keeps, for each member, a former bundle, whether they were a writer when they lost it, and the keys
+replaced since:
 
-A client that holds no manifest has no other way to tell a stopped replacement from a list that a
-hostile server and a removed member made up, so it takes theirs.
+- a record that leaves a confirmed writer without edit on every collection (`grant`, `ungrant`,
+  `collection-delete`, `group-members`, `group-delete`) keeps their bundle of then, as a removal of a
+  writer does; a later removal keeps it through;
+- after a `keys` record that rotates the space key, each former writer gets, per collection, the
+  first key version made by that record or after it.
+
+A client takes a manifest in this order:
+
+1. the very bytes it verified before, whoever may sign now, with what it noted of their signer;
+2. one signed by a member who may write now; else by a former writer under their former bundle,
+   while the client holds no manifest of the space or no space key has been replaced since. That
+   list is **former-signed**;
+3. a former-signed list is refused (*former signer*) by a client that holds none when keys have been
+   replaced since and any item of the space it reads is under one of the newer keys: a list made with
+   an old key can't have been made for those. The client says who can fix it: any member who can
+   edit opens Kemlock and syncs a change.
+
+**A former-signed list vouches for little.** A client takes an item on it only as a copy it accepted
+before (its floor, or an earlier list), or, above that revision, on the write signature of a member
+who may write now; everything else is held and named. It is never a reason to list an entry again,
+and a key replacement carries the same items and names the rest: nothing is sent until the person
+says to hold them, after which nobody can read them again. A removed member's signature counts for
+nothing else, so a server working with them can't have what they write after the removal taken in.
+In a space with no chain nothing says what was replaced, so only a client that holds no manifest
+takes a former member's, and only as former-signed.
 
 ### The signed-only flag
 
@@ -3335,7 +3365,11 @@ saw, and no client can tell that from a rollback. Every earlier cursor is then r
 (full-sync-required), and a client that finds the list older, gone or unreadable signs nothing over
 it: it shows that and asks. Only when the person says the server was restored does it drop what it
 remembered of that owner, take what is served as the base, send back what it still holds that is
-newer, and sign a new list.
+newer, and sign a new list. The web vault first puts what it holds by, sealed in the browser, and
+keeps each item until the server has it, so a failed sync or a closed tab loses nothing; an item the
+server has otherwise is kept for the person to decide, and an item deleted before the restore that
+the server brings back is deleted again. It offers this only where a restore can explain the
+refusal, not for a list whose signer may write no more.
 
 ## Server-side secrets
 
