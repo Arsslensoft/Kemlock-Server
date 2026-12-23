@@ -972,9 +972,13 @@ fn extra_fields(data: &Value, written: &[&str], fields: &mut Vec<FieldOut>) {
     }
 }
 
-/// The notes of an item: `note`, or the `notes` a File item and an older save have.
+/// The notes of an item: `note`, or the `notes` a File item and an older save have. An item with
+/// both, saying different things, keeps both, joined as core's `readNote` does.
 fn notes_of(data: &Value) -> Option<String> {
-    text(data, "note").or_else(|| text(data, "notes"))
+    match (text(data, "note"), text(data, "notes")) {
+        (Some(note), Some(notes)) if !note.contains(&notes) => Some(format!("{note}\n\n{notes}")),
+        (note, notes) => note.or(notes),
+    }
 }
 
 /// A kind Bitwarden has no item for, written as a secure note that keeps what it held: the notes
@@ -1844,6 +1848,24 @@ mod tests {
             .iter()
             .find(|f| jstr(f, "name") == Some(name))
             .and_then(|f| jstr(f, "value"))
+    }
+
+    #[test]
+    fn an_item_holding_both_note_members_keeps_both_texts() {
+        let root = exported(&[
+            item(
+                "a",
+                "login",
+                json!({"name": "A", "note": "PIN 1234", "notes": "recovery: abc"}),
+            ),
+            item(
+                "b",
+                "login",
+                json!({"name": "B", "note": "kept, and more", "notes": "kept"}),
+            ),
+        ]);
+        assert_eq!(root["items"][0]["notes"], "PIN 1234\n\nrecovery: abc");
+        assert_eq!(root["items"][1]["notes"], "kept, and more");
     }
 
     #[test]
