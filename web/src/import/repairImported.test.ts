@@ -55,6 +55,9 @@ describe('repairImportedItems', () => {
       fields: { name: 'Me', firstName: 'Ada', documents: [{ kind: 'tax-number', number: '1' }] },
     });
 
+    // Not before the account signs: the repair's own signature would hide what is unsigned.
+    await expect(repairImportedItems(deps, store, OWNER)).resolves.toBe(false);
+    store.signedOwners.add(OWNER);
     await expect(repairImportedItems(deps, store, OWNER)).resolves.toBe(true);
 
     const fixed = store.items.get(login.id)?.data;

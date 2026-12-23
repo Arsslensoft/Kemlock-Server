@@ -172,15 +172,19 @@ let running = false;
 /**
  * Writes `owner`'s items that hold an import's old member names again. Run after a sync; answers
  * whether anything changed. A write another device beat is tried again after the next sync.
+ *
+ * Only once the account's writes are signed: from its first signed write on, its unsigned items are
+ * refused, so this must never be that write. Nor does it sign an item that was taken in unsigned.
  */
 export async function repairImportedItems(deps: VaultDeps, store: VaultStore, owner: string): Promise<boolean> {
-  if (running) return false;
+  if (running || !store.signedOwners.has(owner)) return false;
   running = true;
   const epoch = store.epoch;
   let changed = false;
   try {
     for (const item of [...store.items.values()]) {
       if (item.owner !== owner || failed.has(`${item.id}:${item.revision}`)) continue;
+      if (store.unsignedItems.get(owner)?.has(item.id)) continue;
       const inputs = await repairOf(item, store);
       // A lock or a sign-out ends it.
       if (store.epoch !== epoch) return false;
