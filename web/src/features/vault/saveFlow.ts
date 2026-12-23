@@ -19,7 +19,7 @@ import type { ItemFiles } from '@/api/itemFiles';
 import { readBytes } from '@/lib/files';
 import { sha256Hex } from '@/lib/hash';
 import { fileKeyBytes, kma1Length, sealKma1 } from '@/lib/kma1';
-import { type AttachmentEntry, namedEntries } from './attachments';
+import { type AttachmentEntry, namedEntries, serverFileIds } from './attachments';
 import { removeFiles, resendFile, withServerFile } from './fileCopy';
 import { linkWriteFields, planLinkWrites } from './links';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from './vault';
@@ -161,6 +161,32 @@ async function rollBack(
   } catch {
     return new UploadError(reason, item, held);
   }
+}
+
+/**
+ * A form's result for an item that replaces `lost`, deleted while it was being edited: the whole
+ * body under what the form wrote, without its id and without the files that went with it. `made`
+ * is the item an earlier try already made, which holds the body.
+ */
+export function asNewItem(result: FormResult, lost: VaultItem, made?: VaultItem): FormResult {
+  const deleted = new Set(serverFileIds(lost.data));
+  const wentWithIt = (entry: unknown): boolean => {
+    const stored = entry as { kemlockFile?: unknown; fileId?: unknown } | null | undefined;
+    return [stored?.kemlockFile, stored?.fileId].some((id) => typeof id === 'string' && deleted.has(id));
+  };
+  const withoutThem = (fields: ItemData): ItemData => {
+    const out = { ...fields };
+    const list = out['attachments'];
+    if (Array.isArray(list)) out['attachments'] = list.filter((entry) => !wentWithIt(entry));
+    if (wentWithIt(out['file'])) delete out['file'];
+    return out;
+  };
+  const { id: _id, trashedAt: _trashedAt, ...body } = lost.data ?? {};
+  return {
+    ...result,
+    fields: withoutThem(made ? result.fields : { ...body, ...result.fields }),
+    withUploaded: (uploaded) => withoutThem(result.withUploaded(uploaded)),
+  };
 }
 
 export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Promise<SaveOutcome> {

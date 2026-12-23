@@ -457,6 +457,7 @@
   "newItem.generator.length": "Length: {length}",
   "newItem.generator.note": "Made in this browser from its secure random source.",
   "newItem.conflict": "Another app changed this item while you were editing it. Reload the latest version to review those changes, or choose to overwrite them with yours.",
+  "newItem.deleted": "This item was deleted elsewhere. Save keeps what you have typed as a new item; files it held are gone with it.",
   "newItem.conflict.reload": "Reload latest",
   "newItem.conflict.overwrite": "Overwrite with my changes",
 
