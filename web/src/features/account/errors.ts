@@ -12,6 +12,12 @@ export interface Described {
   values?: Record<string, string | number>;
 }
 
+/** The same for the Recovery Kit, which `last-way-in` refuses to remove for a reason of its own. */
+export function describeKitError(error: unknown): Described {
+  if (isApiError(error, 'last-way-in')) return { id: 'security.kit.lastWayIn' };
+  return describeAccountError(error);
+}
+
 export function describeAccountError(error: unknown): Described {
   if (isUnavailable(error)) return { id: 'sharing.unavailable' };
   if (error instanceof WrongPasswordError) return { id: 'profile.error.wrong' };
@@ -31,7 +37,7 @@ export function describeAccountError(error: unknown): Described {
       case 'last-owner':
         return { id: 'space.error.lastOwner' };
       // Profile: the name, the master password and the address.
-      // The account has no password or single sign-on to fall back on.
+      // A passkey that is the last thing to sign in with or to open the vault.
       case 'last-way-in':
         return { id: 'security.passkeys.lastWayIn' };
       case 'email-change-stale':

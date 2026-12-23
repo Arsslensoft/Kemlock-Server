@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { createRecoveryKitApi } from '@/api/recoveryKit';
 import { api } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
+import { describeKitError } from './errors';
 import type { RecoveryKitProps } from './RecoveryKitCard';
 import { type PendingKit, confirmsPiece, keepKit, makeKit } from './recoveryKitModel';
 import { useKeyProof } from './useKeyProof';
@@ -15,7 +16,7 @@ const kitApi = createRecoveryKitApi(api);
 export function useRecoveryKit(secondStepOn: boolean, hasPassword?: boolean) {
   const queryClient = useQueryClient();
   const kit = useQuery({ queryKey: ['security', 'recovery-kit'], queryFn: () => kitApi.show() });
-  const { run, pending, error, clearError } = useRun();
+  const { run, pending, error, clearError } = useRun(describeKitError);
   const keyProof = useKeyProof(run);
   const wire = useWireProof();
   const canMail = useCanMail();
