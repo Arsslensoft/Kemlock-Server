@@ -24,6 +24,7 @@ use crate::tables::federation_wiring::{
 use crate::tables::items;
 use crate::tables::items::owner_parts;
 use crate::tables::pending_erasures;
+use crate::tables::sends;
 use crate::tables::settings;
 use crate::tables::sign_in_log;
 use crate::tables::space_recovery;
@@ -34,6 +35,7 @@ use crate::tables::space_tables::{
 };
 use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
+use crate::tables::admin::user_state;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
 use crate::tables::{dedup_owners, item_tags};
 use crate::tables::{
@@ -57,7 +59,7 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -672,6 +674,25 @@ async fn erase_in(
         out.space_memberships += 1;
     }
 
+    // The Sends go in this transaction, so a refused or failed erasure keeps them.
+    let theirs = sends::Entity::find()
+        .filter(sends::Column::OwnerId.eq(uid))
+        .all(txn)
+        .await
+        .store()?;
+    out.blobs.extend(
+        theirs
+            .iter()
+            .filter_map(|send| send.file_blob_id)
+            .map(BlobId::from_uuid),
+    );
+    out.sends = sends::Entity::delete_many()
+        .filter(sends::Column::OwnerId.eq(uid))
+        .exec(txn)
+        .await
+        .store()?
+        .rows_affected;
+
     // The account's own vault.
     delete_owner_data(txn, i16::from(Owner::TYPE_USER), uid, me, &mut out).await?;
 
@@ -966,6 +987,37 @@ impl SqlStore {
 impl AccountEraser for SqlStore {
     async fn blocking_spaces(&self, user: UserId) -> Result<Vec<SpaceId>, StoreError> {
         blocking(self.reader(), user.0, false).await
+    }
+
+    async fn is_last_admin(&self, user: UserId) -> Result<bool, StoreError> {
+        let db = self.reader();
+        let others: Vec<Uuid> = users::Entity::find()
+            .filter(users::Column::Role.eq(users::ROLE_ADMIN))
+            .filter(users::Column::Id.ne(user.0))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        let mut gone: HashSet<Uuid> = user_state::Entity::find()
+            .filter(user_state::Column::UserId.is_in(others.clone()))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.user_id)
+            .collect();
+        gone.extend(
+            pending_erasures::Entity::find()
+                .filter(pending_erasures::Column::UserId.is_in(others.clone()))
+                .all(db)
+                .await
+                .store()?
+                .into_iter()
+                .map(|row| row.user_id),
+        );
+        Ok(others.iter().all(|id| gone.contains(id)))
     }
 
     /// The owners are checked again in the erasure's own transaction, under the spaces' row locks:

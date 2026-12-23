@@ -9,9 +9,7 @@
 //! due. An admin's erasure is always at once.
 
 use super::Requester;
-use super::ports::{
-    AccountEraser, ErasedRows, ErasureFiles, PrivacyLog, PrivacySettings, SendEraser,
-};
+use super::ports::{AccountEraser, ErasedRows, ErasureFiles, PrivacyLog, PrivacySettings};
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{Clock, Event, PasswordAuth, SecretSeal, StoreError, UserRepo};
@@ -21,6 +19,9 @@ use crate::spaces::OWNER_REQUIRED;
 use kemlock_domain::{User, UserId};
 use subtle::ConstantTimeEq;
 use time::{Duration, OffsetDateTime};
+
+/// What an erasure that would leave the server with no admin is refused with.
+const LAST_ADMIN_REFUSAL: &str = "the last admin can't be deleted";
 
 /// What an erasure that would leave a space with members and no owner is refused with.
 const ONLY_OWNER: &str = "the account is the only owner of a space with other members: hand it over or delete the space first";
@@ -94,8 +95,6 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, C: Clock> Reauthenticate<U, P,
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ErasureReport {
     pub rows: ErasedRows,
-    /// Sends removed by the Sends store.
-    pub sends: u64,
     /// Files deleted.
     pub files_deleted: u64,
     /// Files that couldn't be deleted. Their rows are gone, so the file is left for the
@@ -113,21 +112,19 @@ pub enum Erasure {
 }
 
 #[derive(Debug)]
-pub struct EraseAccount<U, E, S, F, P, L, C> {
+pub struct EraseAccount<U, E, F, P, L, C> {
     pub users: U,
     pub eraser: E,
-    pub sends: S,
     pub files: F,
     pub settings: P,
     pub log: L,
     pub env: C,
 }
 
-impl<U, E, S, F, P, L, C> EraseAccount<U, E, S, F, P, L, C>
+impl<U, E, F, P, L, C> EraseAccount<U, E, F, P, L, C>
 where
     U: UserRepo,
     E: AccountEraser,
-    S: SendEraser,
     F: ErasureFiles,
     P: PrivacySettings,
     L: PrivacyLog,
@@ -135,7 +132,7 @@ where
 {
     /// Erases `user`, or schedules it when `requested_by` is the account and the settings give
     /// deleted accounts a grace period. Refused while the account is the only owner of a space
-    /// that still has other members.
+    /// that still has other members, or the last admin who could sign in.
     pub async fn execute(
         &self,
         user: UserId,
@@ -144,6 +141,10 @@ where
         let account = self.users.by_id(user).await?.ok_or(AppError::NotFound)?;
         if !self.eraser.blocking_spaces(user).await?.is_empty() {
             return Err(AppError::Invalid(ONLY_OWNER));
+        }
+        // Before anything is scheduled: a scheduled account can't sign in to take it back.
+        if account.is_admin() && self.eraser.is_last_admin(user).await? {
+            return Err(AppError::Invalid(LAST_ADMIN_REFUSAL));
         }
         let grace = match requested_by {
             Requester::Account => self.settings.retention().await?.deleted_account_grace_days,
@@ -184,7 +185,6 @@ where
     }
 
     async fn erase_now(&self, account: User, requested_by: Requester) -> Result<Erasure, AppError> {
-        let sends = self.sends.erase_sends(account.id).await?;
         // The store checks the owners again in the erasure's own transaction: an owner may have
         // stepped down since `blocking_spaces` was read. It also refuses the last admin.
         let rows = match self.eraser.erase_user(&account).await {
@@ -192,7 +192,7 @@ where
                 return Err(AppError::Invalid(ONLY_OWNER));
             }
             Err(StoreError::Backend(why)) if why == super::LAST_ADMIN => {
-                return Err(AppError::Invalid("the last admin can't be deleted"));
+                return Err(AppError::Invalid(LAST_ADMIN_REFUSAL));
             }
             other => other?,
         };
@@ -218,7 +218,6 @@ where
         self.record("account.erased", actor, None).await;
         Ok(Erasure::Erased(ErasureReport {
             rows,
-            sends,
             files_deleted,
             files_failed,
         }))

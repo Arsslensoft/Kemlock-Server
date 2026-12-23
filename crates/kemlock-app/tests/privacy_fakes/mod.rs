@@ -6,7 +6,7 @@ use crate::fakes::FakeStore;
 use kemlock_app::ports::{DeviceRepo, Event, ItemStore, StoreError};
 use kemlock_app::privacy::{
     AccountData, AccountEraser, ErasedRows, ErasureFiles, NewSignIn, PrivacyLog, PrivacySettings,
-    ProcessingInputs, ProcessingSource, RetentionStore, SendEraser, TwoFactorInfo,
+    ProcessingInputs, ProcessingSource, RetentionStore, TwoFactorInfo,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, StoredEvent, truncate_ip};
 use kemlock_domain::spaces::Member;
@@ -193,6 +193,10 @@ impl AccountEraser for FakePrivacy {
         Ok(self.lock().blocking.clone())
     }
 
+    async fn is_last_admin(&self, _user: UserId) -> Result<bool, StoreError> {
+        Ok(self.lock().last_admin)
+    }
+
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
         let mut g = self.lock();
         if g.last_admin {
@@ -275,15 +279,5 @@ impl RetentionStore for FakePrivacy {
 impl ProcessingSource for FakePrivacy {
     async fn inputs(&self) -> Result<ProcessingInputs, StoreError> {
         Ok(self.lock().inputs.clone())
-    }
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct FakeSends(pub(crate) Arc<Mutex<Vec<UserId>>>);
-
-impl SendEraser for FakeSends {
-    async fn erase_sends(&self, user: UserId) -> Result<u64, StoreError> {
-        self.0.lock().expect("the sends lock").push(user);
-        Ok(2)
     }
 }

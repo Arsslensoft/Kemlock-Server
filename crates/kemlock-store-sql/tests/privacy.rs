@@ -12,11 +12,13 @@ use kemlock_app::ports::{
 use kemlock_app::privacy::{
     AccountData, AccountEraser, NewSignIn, PrivacyLog, PrivacySettings, RetentionStore,
 };
+use kemlock_app::sends::SendRepo;
 use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, ConfirmInput, ConfirmMember, CreateSpace,
     CreateSpaceInput, InviteInput, InviteMember, NewCollection, SealedCollectionKey, SpaceRepo,
 };
 use kemlock_domain::privacy::{Retention, SignInOutcome};
+use kemlock_domain::sends::{SendFile, SendFileFormat, SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, SEALED_KEY_LEN, SpaceRole,
 };
@@ -300,6 +302,40 @@ async fn the_retention_deletes_remove_only_what_is_older_than_the_cutoff() {
 // ---------------------------------------------------------------------------------------------
 // Files.
 
+fn note_send(owner: UserId) -> SendRecord {
+    SendRecord {
+        id: SendId::random(),
+        owner,
+        kind: SendKind::Text,
+        meta: vec![1; 40],
+        sealed_key: vec![2; 100],
+        payload: vec![3; 60],
+        file: None,
+        password: None,
+        max_access: None,
+        access_count: 0,
+        hide_email: false,
+        disabled: false,
+        expires_at: None,
+        deletion_at: MADE_AT + Duration::days(7),
+        created_at: MADE_AT,
+        revised_at: MADE_AT,
+    }
+}
+
+fn file_send(owner: UserId, blob: BlobId) -> SendRecord {
+    SendRecord {
+        kind: SendKind::File,
+        file: Some(SendFile {
+            blob,
+            size: 120,
+            format: SendFileFormat::Kma1,
+            ready: true,
+        }),
+        ..note_send(owner)
+    }
+}
+
 fn attachment(item: ItemId, owner: Owner, blob: BlobId) -> Attachment {
     Attachment {
         id: AttachmentId(Uuid::new_v4()),
@@ -521,6 +557,10 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     // Bob's item must survive.
     let bobs_item = ItemId::random();
     put(&store, draft(bobs_item, Owner::User(bob.user.id), None, 1)).await;
+    let ada_send_blob = BlobId::random();
+    let (adas_send, bobs_send) = (file_send(ada_id, ada_send_blob), note_send(bob.user.id));
+    SendRepo::add_send(&store, &adas_send).await.expect("a Send");
+    SendRepo::add_send(&store, &bobs_send).await.expect("a Send");
 
     PrivacyLog::record_event(
         &store,
@@ -592,7 +632,14 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert_eq!(rows.sign_ins, 1);
     assert_eq!(rows.spaces_removed, 1);
     assert_eq!(rows.space_memberships, 1);
-    assert_eq!(rows.blobs, vec![ada_blob]);
+    assert_eq!(rows.sends, 1);
+    assert_eq!(rows.blobs.len(), 2, "{rows:?}");
+    assert!(rows.blobs.contains(&ada_blob) && rows.blobs.contains(&ada_send_blob));
+    assert_eq!(SendRepo::send_by_id(&store, adas_send.id).await, Ok(None));
+    assert_eq!(
+        SendRepo::send_by_id(&store, bobs_send.id).await,
+        Ok(Some(bobs_send))
+    );
     assert!(rows.events_scrubbed >= 3, "{rows:?}");
 
     // Ada is gone, with her vault, devices, logs, schedule and spaces.
@@ -1059,6 +1106,24 @@ async fn the_last_admin_is_never_erased_and_one_of_two_admins_can_be() {
     AccountEraser::erase_user(&store, &plain)
         .await
         .expect("an ordinary account can be erased");
+    let send = note_send(second.id);
+    SendRepo::add_send(&store, &send).await.expect("a Send");
+    assert_eq!(
+        AccountEraser::is_last_admin(&store, first.id).await,
+        Ok(false)
+    );
+    // An admin already waiting to be erased doesn't count as one who stays.
+    AccountEraser::schedule_erasure(&store, second.id, MADE_AT, MADE_AT + Duration::days(7))
+        .await
+        .expect("scheduled");
+    assert_eq!(
+        AccountEraser::is_last_admin(&store, first.id).await,
+        Ok(true)
+    );
+    AccountEraser::cancel_erasure(&store, second.id)
+        .await
+        .expect("cancelled");
+
     // One of two admins goes...
     AccountEraser::erase_user(&store, &first)
         .await
@@ -1077,5 +1142,10 @@ async fn the_last_admin_is_never_erased_and_one_of_two_admins_can_be() {
             .expect("lookup")
             .is_some(),
         "the last admin is still there"
+    );
+    assert_eq!(
+        SendRepo::send_by_id(&store, send.id).await,
+        Ok(Some(send)),
+        "a refused erasure keeps the Sends"
     );
 }

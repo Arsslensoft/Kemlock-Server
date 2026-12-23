@@ -2,12 +2,10 @@
 //! deletion grace period ended is erased, and only one replica runs it at a time.
 
 use kemlock_app::ports::{Event, UserRepo};
-use kemlock_app::privacy::{AccountEraser, PrivacyLog, SendEraser};
-use kemlock_app::sends::SendRepo;
+use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_blob::ObjectBlobStore;
 use kemlock_crypto::opaque::OpaqueServer;
 use kemlock_crypto::seal::ServerSeal;
-use kemlock_domain::sends::{SendId, SendKind, SendRecord};
 use kemlock_domain::{Email, KdfParams, Role, User, UserId};
 use kemlock_server::adapters::ServerCrypto;
 use kemlock_server::privacy::{RETENTION_LEASE, ServerFiles, retention_once};
@@ -147,43 +145,6 @@ async fn only_the_replica_holding_the_lease_runs_the_job() {
             .await,
         Ok(true)
     );
-}
-
-#[tokio::test]
-async fn the_servers_sends_eraser_deletes_the_sends_of_the_account_it_is_given() {
-    let rig = rig().await;
-    let now = OffsetDateTime::now_utc();
-    let ada = account("ada@example.org");
-    let bob = account("bob@example.org");
-    UserRepo::insert(&rig.store, &ada).await.expect("account");
-    UserRepo::insert(&rig.store, &bob).await.expect("account");
-    let send = |owner: UserId| SendRecord {
-        id: SendId::random(),
-        owner,
-        kind: SendKind::Text,
-        meta: vec![1; 40],
-        sealed_key: vec![2; 100],
-        payload: vec![3; 60],
-        file: None,
-        password: None,
-        max_access: None,
-        access_count: 0,
-        hide_email: false,
-        disabled: false,
-        expires_at: None,
-        deletion_at: now + Duration::days(7),
-        created_at: now,
-        revised_at: now,
-    };
-    let (hers, his) = (send(ada.id), send(bob.id));
-    rig.store.add_send(&hers).await.expect("a Send");
-    rig.store.add_send(&his).await.expect("a Send");
-
-    let erased = rig.files.send_eraser(&rig.store).erase_sends(ada.id).await;
-
-    assert_eq!(erased, Ok(1));
-    assert_eq!(rig.store.send_by_id(hers.id).await, Ok(None));
-    assert_eq!(rig.store.send_by_id(his.id).await, Ok(Some(his)));
 }
 
 #[tokio::test]

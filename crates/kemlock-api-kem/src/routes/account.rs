@@ -31,7 +31,7 @@ use kemlock_app::AppError;
 use kemlock_app::ports::{TokenSigner, UserRepo};
 use kemlock_app::privacy::{
     AccountData, AccountEraser, EraseAccount, Erasure, ErasureFiles, ExportAccount, PrivacyLog,
-    PrivacySettings, Requester, SendEraser,
+    PrivacySettings, Requester,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -42,8 +42,8 @@ use utoipa::{OpenApi, ToSchema};
 /// Exports per account an hour: each reads the whole vault.
 const EXPORTS_PER_HOUR: u32 = 5;
 
-/// What the account routes need beyond the API's own store: the privacy tables, the Sends and the
-/// files. `SqlStore` is the first; the server supplies the others.
+/// What the account routes need beyond the API's own store: the privacy tables and the files.
+/// `SqlStore` is the first; the server supplies the other.
 pub trait AccountServices:
     AccountData + AccountEraser + PrivacyLog + PrivacySettings + Clone + 'static
 {
@@ -54,20 +54,18 @@ impl<T> AccountServices for T where
 {
 }
 
-struct Env<S, P, K, A, X, F> {
+struct Env<S, P, K, A, F> {
     api: Api<S, P, K>,
     privacy: A,
-    sends: X,
     files: F,
     exports: Arc<Limiter>,
 }
 
-impl<S, P, K, A: Clone, X: Clone, F: Clone> Clone for Env<S, P, K, A, X, F> {
+impl<S, P, K, A: Clone, F: Clone> Clone for Env<S, P, K, A, F> {
     fn clone(&self) -> Self {
         Env {
             api: self.api.clone(),
             privacy: self.privacy.clone(),
-            sends: self.sends.clone(),
             files: self.files.clone(),
             exports: self.exports.clone(),
         }
@@ -77,20 +75,19 @@ impl<S, P, K, A: Clone, X: Clone, F: Clone> Clone for Env<S, P, K, A, X, F> {
 /// An authenticated request: `Authed`, extracted from this router's state.
 struct Caller(Authed);
 
-impl<S, P, K, A, X, F> FromRequestParts<Env<S, P, K, A, X, F>> for Caller
+impl<S, P, K, A, F> FromRequestParts<Env<S, P, K, A, F>> for Caller
 where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     A: AccountServices,
-    X: SendEraser + Clone + 'static,
     F: ErasureFiles + Clone + 'static,
 {
     type Rejection = Problem;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        env: &Env<S, P, K, A, X, F>,
+        env: &Env<S, P, K, A, F>,
     ) -> Result<Self, Problem> {
         Authed::from_request_parts(parts, &env.api)
             .await
@@ -114,8 +111,8 @@ struct EraseRequest {
 }
 
 /// `GET /kem/v1/account/export`.
-async fn export_account<S, P, K, A, X, F>(
-    State(env): State<Env<S, P, K, A, X, F>>,
+async fn export_account<S, P, K, A, F>(
+    State(env): State<Env<S, P, K, A, F>>,
     caller: Caller,
 ) -> Result<Response, Problem>
 where
@@ -123,7 +120,6 @@ where
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     A: AccountServices,
-    X: SendEraser + Clone + 'static,
     F: ErasureFiles + Clone + 'static,
 {
     let user = caller.0.actor.user;
@@ -150,8 +146,8 @@ where
 
 /// `DELETE /kem/v1/account`: 204 when the account is erased; 202 with the due date when the admin
 /// gave deleted accounts a grace period.
-async fn erase_account<S, P, K, A, X, F>(
-    State(env): State<Env<S, P, K, A, X, F>>,
+async fn erase_account<S, P, K, A, F>(
+    State(env): State<Env<S, P, K, A, F>>,
     caller: Caller,
     body: Body,
 ) -> Result<Response, Problem>
@@ -160,7 +156,6 @@ where
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     A: AccountServices,
-    X: SendEraser + Clone + 'static,
     F: ErasureFiles + Clone + 'static,
 {
     let api = &env.api;
@@ -183,6 +178,15 @@ where
         )
         .into());
     }
+    if user.is_admin()
+        && env
+            .privacy
+            .is_last_admin(user.id)
+            .await
+            .map_err(AppError::from)?
+    {
+        return Err(AppError::Invalid("the last admin can't be deleted").into());
+    }
     // Something is always asked beside the session, so a stolen one alone erases nothing.
     super::reauth::owner_proof(
         api,
@@ -200,7 +204,6 @@ where
     let outcome = EraseAccount {
         users: api.store.clone(),
         eraser: env.privacy.clone(),
-        sends: env.sends.clone(),
         files: env.files.clone(),
         settings: env.privacy.clone(),
         log: env.privacy.clone(),
@@ -222,8 +225,8 @@ where
 }
 
 /// Every response carries the current DPoP nonce, as the main router's do.
-async fn nonce_header<S, P, K, A, X, F>(
-    State(env): State<Env<S, P, K, A, X, F>>,
+async fn nonce_header<S, P, K, A, F>(
+    State(env): State<Env<S, P, K, A, F>>,
     request: Request,
     next: Next,
 ) -> Response
@@ -232,7 +235,6 @@ where
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     A: AccountServices,
-    X: SendEraser + Clone + 'static,
     F: ErasureFiles + Clone + 'static,
 {
     let mut response = next.run(request).await;
@@ -249,34 +251,32 @@ where
 /// GET     /kem/v1/account/export   the server's record of the account, plus the vault as stored
 /// DELETE  /kem/v1/account          erase the account after re-authenticating
 /// ```
-pub fn router<S, P, K, A, X, F>(api: Api<S, P, K>, privacy: A, sends: X, files: F) -> Router
+pub fn router<S, P, K, A, F>(api: Api<S, P, K>, privacy: A, files: F) -> Router
 where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     A: AccountServices,
-    X: SendEraser + Clone + 'static,
     F: ErasureFiles + Clone + 'static,
 {
     let env = Env {
         api,
         privacy,
-        sends,
         files,
         exports: Arc::new(Limiter::new(EXPORTS_PER_HOUR, 3600)),
     };
     Router::new()
         .route(
             "/kem/v1/account/export",
-            get(export_account::<S, P, K, A, X, F>),
+            get(export_account::<S, P, K, A, F>),
         )
         .route(
             "/kem/v1/account",
-            axum::routing::delete(erase_account::<S, P, K, A, X, F>),
+            axum::routing::delete(erase_account::<S, P, K, A, F>),
         )
         .layer(middleware::from_fn_with_state(
             env.clone(),
-            nonce_header::<S, P, K, A, X, F>,
+            nonce_header::<S, P, K, A, F>,
         ))
         .with_state(env)
 }
@@ -302,7 +302,7 @@ fn doc_export() {}
     responses(
         (status = 204, description = "The account is erased"),
         (status = 202, description = "Scheduled: the admin gave deleted accounts a grace period; carries `status` and `dueAt`"),
-        (status = 400, description = "The login state was used before, or isn't well formed; the password or the fresh proof is missing, wrong or spent; `sign-in-again` for an account with no password and no passkey whose single sign-on isn't of the last 10 minutes; or the account is the only owner of a space with other members", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "The login state was used before, or isn't well formed; the password or the fresh proof is missing, wrong or spent; `sign-in-again` for an account with no password and no passkey whose single sign-on isn't of the last 10 minutes; or the account is the last admin or the only owner of a space with other members", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong password, or not signed in", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong passwords", body = ProblemDoc, content_type = "application/problem+json"),
     )

@@ -120,7 +120,8 @@ pub struct ErasedRows {
     pub space_memberships: u64,
     /// Spaces the account was alone in, removed with their items.
     pub spaces_removed: u64,
-    /// Attachment files to delete.
+    pub sends: u64,
+    /// The files of attachments and file Sends to delete.
     pub blobs: Vec<BlobId>,
 }
 
@@ -132,8 +133,12 @@ pub trait AccountEraser: Send + Sync {
         user: UserId,
     ) -> impl Future<Output = Result<Vec<SpaceId>, StoreError>> + Send;
 
-    /// In one transaction: removes the account's items, attachment rows, devices, refresh tokens,
-    /// two-step methods, key copies, approvals, space memberships and sign-in log, the emergency
+    /// Whether erasing the admin `user` would leave no admin who can sign in: every other one is
+    /// disabled or waiting to be erased. Asked before an erasure is made or scheduled.
+    fn is_last_admin(&self, user: UserId) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// In one transaction: removes the account's items, attachment rows, Sends, devices, refresh
+    /// tokens, two-step methods, key copies, approvals, space memberships and sign-in log, the emergency
     /// grants it gave or received, and the account row; and strips its name and email from the
     /// event log (and drops the addresses of its events). Spaces it was alone in go too.
     /// `NotFound` when the account doesn't exist.
@@ -166,26 +171,9 @@ pub trait AccountEraser: Send + Sync {
     ) -> impl Future<Output = Result<Vec<UserId>, StoreError>> + Send;
 }
 
-/// Removes an account's Sends. Sends are a feature of their own; whoever stores them implements
-/// this, and [`NoSends`] stands in until there are any.
-pub trait SendEraser: Send + Sync {
-    /// Deletes every Send the account made. Returns how many.
-    fn erase_sends(&self, user: UserId) -> impl Future<Output = Result<u64, StoreError>> + Send;
-}
-
-/// For a server with no Sends.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoSends;
-
-impl SendEraser for NoSends {
-    async fn erase_sends(&self, _user: UserId) -> Result<u64, StoreError> {
-        Ok(0)
-    }
-}
-
 /// Deletes the files rows no longer name. A file already gone is not an error.
 pub trait ErasureFiles: Send + Sync {
-    /// An attachment.
+    /// An attachment or a file Send.
     fn delete_blob(&self, blob: BlobId) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 

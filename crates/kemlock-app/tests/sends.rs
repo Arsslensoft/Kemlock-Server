@@ -11,11 +11,9 @@ use file_fakes::{VecBody, kma1_bytes};
 use futures_util::StreamExt;
 use kemlock_app::Actor;
 use kemlock_app::ports::Clock;
-use kemlock_app::privacy::SendEraser;
 use kemlock_app::quota::QuotaRefusal;
 use kemlock_app::sends::{
-    AccessSend, CreateSend, CreateSendInput, DeleteSend, EraseSends, GetSend, ListSends,
-    PurgeSends, SendRules, SendsConfig, SendsError, UpdateSend, UpdateSendInput, UploadSendFile,
+    AccessSend, CreateSend, CreateSendInput, DeleteSend, GetSend, ListSends, PurgeSends, SendRules, SendsConfig, SendsError, UpdateSend, UpdateSendInput, UploadSendFile,
     access_id, parse_access_id,
 };
 use kemlock_domain::sends::{
@@ -1031,70 +1029,6 @@ async fn a_blob_that_cannot_be_deleted_stops_the_job_and_keeps_the_row() {
         Err(SendsError::Blob(_))
     ));
     assert!(s.sends.get(send.id).is_some(), "left for the next run");
-}
-
-// ---- erasing an account's Sends ----
-
-#[tokio::test]
-async fn erasing_an_account_deletes_its_sends_and_their_files_and_no_one_elses() {
-    let s = Sends::new();
-    let sam = s.user("sam@example.org").await;
-    let kim = s.user("kim@example.org").await;
-    let note = s.make(&sam, s.note()).await;
-    let file = s
-        .uploaded_file(&sam, &kma1_bytes(120), SendFileFormat::Kma1)
-        .await;
-    let kims = s.make(&kim, s.note()).await;
-    assert_eq!(s.blobs.count(), 1);
-
-    let erased = EraseSends {
-        sends: s.sends.clone(),
-        blobs: s.blobs.clone(),
-    }
-    .erase_sends(sam.user)
-    .await;
-
-    assert_eq!(erased, Ok(2));
-    assert!(s.sends.get(note.id).is_none());
-    assert!(s.sends.get(file.id).is_none());
-    assert_eq!(s.blobs.count(), 0, "the file went with its Send");
-    assert!(
-        s.sends.get(kims.id).is_some(),
-        "another account's Send stays"
-    );
-}
-
-#[tokio::test]
-async fn a_file_that_cannot_be_deleted_stops_the_erasure_and_keeps_its_row() {
-    let s = Sends::new();
-    let sam = s.user("sam@example.org").await;
-    let file = s
-        .uploaded_file(&sam, &kma1_bytes(120), SendFileFormat::Kma1)
-        .await;
-    s.blobs.fail_deletes();
-
-    let erased = EraseSends {
-        sends: s.sends.clone(),
-        blobs: s.blobs.clone(),
-    }
-    .erase_sends(sam.user)
-    .await;
-
-    assert!(erased.is_err());
-    assert!(s.sends.get(file.id).is_some(), "left for the next attempt");
-}
-
-#[tokio::test]
-async fn an_account_with_no_sends_erases_none() {
-    let s = Sends::new();
-    let sam = s.user("sam@example.org").await;
-    let erased = EraseSends {
-        sends: s.sends.clone(),
-        blobs: s.blobs.clone(),
-    }
-    .erase_sends(sam.user)
-    .await;
-    assert_eq!(erased, Ok(0));
 }
 
 #[tokio::test]

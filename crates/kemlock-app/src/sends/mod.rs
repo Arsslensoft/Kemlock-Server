@@ -18,7 +18,6 @@
 
 pub mod access;
 pub mod create;
-pub mod erase;
 pub mod expire;
 pub mod manage;
 pub mod ports;
@@ -26,7 +25,6 @@ pub mod upload;
 
 pub use access::{AccessSend, Accessed, SendDownload};
 pub use create::{CreateSend, CreateSendInput, UpdateSend, UpdateSendInput};
-pub use erase::EraseSends;
 pub use expire::PurgeSends;
 pub use manage::{DeleteSend, GetSend, ListSends};
 pub use ports::{NoSendPolicies, SendPolicies, SendRepo, SendRules, file_send_bytes};

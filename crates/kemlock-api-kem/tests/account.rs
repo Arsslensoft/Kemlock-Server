@@ -17,13 +17,12 @@ use kemlock_api_kem::testing::DpopSigner;
 use kemlock_app::ports::{Clock, DeviceRepo};
 use kemlock_app::sso::SsoSession;
 use kemlock_domain::UserId;
-use privacy_fakes::{FakePrivacy, FakeSends};
+use privacy_fakes::FakePrivacy;
 use serde_json::{Value, json};
 
 struct Rig {
     app: App,
     privacy: FakePrivacy,
-    sends: FakeSends,
     router: Router,
 }
 
@@ -31,17 +30,14 @@ impl Rig {
     fn new() -> Rig {
         let app = App::new(true);
         let privacy = FakePrivacy::new(&app.store);
-        let sends = FakeSends::default();
         let router = app.router.clone().merge(account_router(
             app.api.clone(),
             privacy.clone(),
-            sends.clone(),
             privacy.clone(),
         ));
         Rig {
             app,
             privacy,
-            sends,
             router,
         }
     }
@@ -178,7 +174,6 @@ async fn erasing_after_re_authenticating_removes_the_account() {
 
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
     assert_eq!(rig.privacy.lock().erased, vec![sam.id]);
-    assert_eq!(rig.sends.0.lock().expect("lock").clone(), vec![sam.id]);
 
     // The same proof can't be used twice.
     let again = sam.call("DELETE", "/kem/v1/account", Some(body)).await;
