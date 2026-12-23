@@ -192,6 +192,9 @@ describe('itemName', () => {
     expect(itemName(item('otp', { issuer: 'GitHub', label: 'sam' }))).toBe('GitHub: sam');
     expect(itemName(item('backup-codes', { serviceName: 'Google' }))).toBe('Google');
     expect(itemName(item('card', {}))).toBe('card');
+    expect(itemName(item('passkey', { rpId: 'bank.example' }))).toBe('bank.example');
+    expect(itemName(item('passkey', { rpId: 'bank.example', rpName: 'My Bank' }))).toBe('My Bank');
+    expect(itemName(item('passkey', { rpId: 'bank.example', rpName: 'My Bank', label: 'Work key' }))).toBe('Work key');
   });
 });
 

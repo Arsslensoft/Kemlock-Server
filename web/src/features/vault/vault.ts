@@ -748,6 +748,10 @@ export function itemName(item: VaultItem): string {
   if (item.kind === 'note' && text('title') !== '') return text('title');
   const name = data?.name;
   if (typeof name === 'string' && name !== '') return name;
+  // A passkey an app made is named by its label, then its site, as core's `displayName` does.
+  if (item.kind === 'passkey') {
+    return text('label').trim() || text('rpName').trim() || text('rpId') || item.kind;
+  }
   // The app's one-time codes and backup codes have no `name`: an issuer and account, a service.
   const code = [text('issuer'), text('label')].filter((part) => part !== '').join(': ');
   return code || text('serviceName') || item.kind;
