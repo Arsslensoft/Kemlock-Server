@@ -6,7 +6,7 @@ import { renderWithIntl } from '@/test/render';
 import { FederationView } from './Federation';
 import { NOW, OVERVIEW, fakeLabels, peer } from './fixtures';
 
-function view(overview: FederationOverview = OVERVIEW) {
+function view(overview: FederationOverview = OVERVIEW, more: { onUnpair?: (peer: unknown) => void } = {}) {
   const handlers = {
     onNavigate: vi.fn(),
     onSetLogs: vi.fn(),
@@ -16,7 +16,7 @@ function view(overview: FederationOverview = OVERVIEW) {
     onAccept: vi.fn(),
     onDecline: vi.fn(),
   };
-  renderWithIntl(<FederationView overview={overview} labelsOf={fakeLabels} now={NOW} {...handlers} />);
+  renderWithIntl(<FederationView overview={overview} labelsOf={fakeLabels} now={NOW} {...handlers} {...more} />);
   return handlers;
 }
 
@@ -103,6 +103,18 @@ describe('FederationView', () => {
     expect(onAccept).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }));
     await user.click(screen.getByRole('button', { name: 'Decline the request to federate Side projects' }));
     expect(onDecline).toHaveBeenCalledWith(expect.objectContaining({ id: 'v2' }));
+  });
+
+  it('offers to unpair a revoked peer, saying it is not asked to delete anything', async () => {
+    const onUnpair = vi.fn();
+    view({ ...OVERVIEW, peers: [peer({ state: 'revoked', name: 'Old box' })] }, { onUnpair });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Unpair Old box to pair it again with a new code' }));
+    const dialog = screen.getByRole('dialog', { name: 'Unpair Old box?' });
+    expect(within(dialog).getByText(/isn't asked to delete anything/)).toBeInTheDocument();
+    expect(onUnpair).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
+    expect(onUnpair).toHaveBeenCalledWith(expect.objectContaining({ name: 'Old box' }));
   });
 
   it('shows a revoked peer as revoked', () => {

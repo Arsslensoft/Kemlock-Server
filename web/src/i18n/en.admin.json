@@ -532,6 +532,7 @@
   "admin.fed.state.catchingUp": "Catching up",
   "admin.fed.state.revoked": "Revoked",
   "admin.fed.state.contested": "Contested",
+  "admin.fed.unpair.revokedBody": "{peer} is revoked, so nothing syncs with it. Unpairing forgets it here. It isn't asked to delete anything: what it holds, it keeps. To sync with it again you pair it again with a new code.",
   "admin.fed.contested.title": "Contested servers",
   "admin.fed.contested.hint": "An old key of a server says its key was stolen. That can't be told from a thief who changed the key, so nothing syncs with it and nothing is deleted until you decide.",
   "admin.fed.contested.sub": "Not syncing until you decide",

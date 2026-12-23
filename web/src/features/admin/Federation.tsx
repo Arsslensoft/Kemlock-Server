@@ -294,6 +294,17 @@ export function FederationView({
                           {t('admin.fed.mismatch.open')}
                         </Button>
                       ) : null}
+                      {peer.state === 'revoked' && onUnpair ? (
+                        <Button
+                          size="small"
+                          variant="danger"
+                          isDisabled={busy}
+                          aria-label={t('admin.fed.contested.unpair.of', { peer: peer.name })}
+                          onPress={() => setUnpairing(peer)}
+                        >
+                          {t('admin.fed.contested.unpair')}
+                        </Button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>
@@ -700,7 +711,11 @@ export function FederationView({
           setUnpairing(null);
         }}
       >
-        <p>{t('admin.fed.contested.unpair.body', { peer: unpairing?.name ?? '' })}</p>
+        <p>
+          {t(unpairing?.state === 'revoked' ? 'admin.fed.unpair.revokedBody' : 'admin.fed.contested.unpair.body', {
+            peer: unpairing?.name ?? '',
+          })}
+        </p>
       </ConfirmDialog>
     </>
   );
