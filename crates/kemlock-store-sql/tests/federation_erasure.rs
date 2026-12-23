@@ -885,6 +885,8 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
             Ok(MemberApply::Refused)
         );
 
+        assert_eq!(store.became_home(account.id).await, Ok(false));
+
         let mut handed = VaultFederation::federated(vault, new_home, vec![me]);
         handed.epoch = 2;
         handed.home_history = vec![(1, me)];
@@ -911,5 +913,17 @@ async fn the_old_home_follows_the_new_home_for_an_account_that_began_on_it() {
             assert_eq!(after.wrapped_root_key, record.wrapped_root_key);
         }
         assert_eq!(store.is_replica_account(account.id).await, Ok(false));
+        // While the other server is the home, it gives the password, not this one.
+        assert_eq!(store.became_home(account.id).await, Ok(false));
+        let mut back = VaultFederation::federated(vault, me, vec![new_home]);
+        back.epoch = 3;
+        back.home_history = vec![(1, me), (2, new_home)];
+        store.put_vault(&back).await.expect("home again");
+        // The account signs in with its device key and is given a password again; an admin,
+        // who kept theirs, is not.
+        assert_eq!(
+            store.became_home(account.id).await,
+            Ok(role == Role::User)
+        );
     }
 }

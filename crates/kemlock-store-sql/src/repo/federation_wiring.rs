@@ -925,6 +925,25 @@ impl MemberStore for SqlStore {
             .is_some())
     }
 
+    async fn became_home(&self, user: UserId) -> Result<bool, StoreError> {
+        if self.is_replica_account(user).await? {
+            return Ok(self.account_standing(user).await? == AccountStanding::Local);
+        }
+        // An account that began here has no marker. While another server was its home, the
+        // password it was given there left the record here dropped (`follow_home`), so once
+        // this server is the home again it has to give one.
+        let me = ReplicaStore::server_id(self);
+        let Some(vault) = VaultRepo::get_vault(self, Owner::User(user)).await? else {
+            return Ok(false);
+        };
+        if vault.home != me || vault.home_history.iter().all(|(_, was)| *was == me) {
+            return Ok(false);
+        }
+        Ok(UserRepo::by_id(self, user)
+            .await?
+            .is_some_and(|account| account.opaque_record.is_none()))
+    }
+
     async fn account_standing(&self, user: UserId) -> Result<AccountStanding, StoreError> {
         let me = ReplicaStore::server_id(self);
         if let Some(home) = self.copy_home(user).await?

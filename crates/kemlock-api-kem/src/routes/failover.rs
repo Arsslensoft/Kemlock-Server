@@ -74,12 +74,17 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let device = sign_in
             .registered(DeviceId(request.device_id), &proof.jkt)
             .await?;
-        // An account that lives here signs in the ordinary ways; this route is for copies.
-        let copied = view
+        // An account that lives here signs in the ordinary ways; this route is for copies, and
+        // for an account this server took back without its password.
+        let keyed = view
             .is_replica_account(device.user)
             .await
-            .map_err(|e| Problem::from(AppError::from(e)))?;
-        if !copied {
+            .map_err(|e| Problem::from(AppError::from(e)))?
+            || view
+                .became_home(device.user)
+                .await
+                .map_err(|e| Problem::from(AppError::from(e)))?;
+        if !keyed {
             return Err(AppError::Unauthorized.into());
         }
         let challenge = sign_in.challenge(device.id, &proof.jkt).await?;

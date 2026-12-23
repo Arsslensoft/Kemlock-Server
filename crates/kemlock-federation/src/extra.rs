@@ -362,6 +362,16 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(false))
     }
 
+    /// Whether this server gives `user` a password though it holds no record of one: it took the
+    /// account over from another server, or the account began here, another server was its home
+    /// and gave it a password, and this server is its home again.
+    fn became_home(&self, user: UserId) -> impl Future<Output = R<bool>> + Send {
+        async move {
+            Ok(self.is_replica_account(user).await?
+                && self.account_standing(user).await? == AccountStanding::Local)
+        }
+    }
+
     /// What this server holds under the account id `user`: nothing, an account of its own, or a
     /// copy and the server it came from. A replica asks before it lets a space's home name `user`
     /// as a member, a group seat, a grantee or the owner of key copies: only an id this server has
