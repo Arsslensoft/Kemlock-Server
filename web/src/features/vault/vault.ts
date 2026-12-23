@@ -129,6 +129,11 @@ export class VaultStore {
       },
     }),
   };
+  /**
+   * What this page held when the server asked for everything to be read again (410). After a
+   * restore from a backup it is what the page can write back (restore.ts), once the person says so.
+   */
+  readonly beforeFullSync = new Map<string, VaultItem>();
   cursor: string | undefined;
   /** Bumped by `reset`: a sync that began before it keeps nothing more. */
   epoch = 0;
@@ -141,6 +146,7 @@ export class VaultStore {
     this.dirtyFloors.clear();
     this.held.clear();
     this.unopened.clear();
+    this.beforeFullSync.clear();
     this.cursor = undefined;
   }
 
@@ -684,6 +690,13 @@ async function dropLeftSpaces(deps: VaultDeps, store: VaultStore): Promise<void>
   for (const [id, { dto }] of store.held) if (left(dto.owner)) store.held.delete(id);
 }
 
+/** Of items with the same id, the one with the highest revision. */
+export function newestOf(items: readonly VaultItem[]): VaultItem[] {
+  const out = new Map<string, VaultItem>();
+  for (const item of items) if ((out.get(item.id)?.revision ?? 0) < item.revision) out.set(item.id, item);
+  return [...out.values()];
+}
+
 /** Pulls every change since the stored cursor (everything, the first time) into the store. */
 export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<VaultItem[]> {
   deps.writes?.beginSync();
@@ -704,7 +717,9 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       result = await deps.api.sync(since, 500);
     } catch (error) {
       if (isApiError(error, 'full-sync-required') && since !== undefined && store.epoch === epoch) {
+        const had = newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
         store.reset();
+        for (const item of had) store.beforeFullSync.set(item.id, item);
         epoch = store.epoch;
         deps.onReset?.();
         deferredSpace.length = 0;

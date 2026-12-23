@@ -35,6 +35,7 @@ import {
   deleteForGood,
   emptyTrash,
   isTrashed,
+  newestOf,
   restoreItem,
   saveItem,
   syncVault,
@@ -182,7 +183,10 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
  */
 export async function acceptRestored(owners: string[]): Promise<{ sent: number; failed: number }> {
   const account = session.getState().userId;
-  const held = [...vaultStore.items.values()].filter((item) => owners.includes(item.owner));
+  // A restored server answers 410 first: what was held before that counts too.
+  const held = newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]).filter((item) =>
+    owners.includes(item.owner),
+  );
   for (const owner of owners) {
     await manifestKeeper.acceptServed(owner);
     // What this browser saw signed is of the server before the restore.

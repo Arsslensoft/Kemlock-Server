@@ -44,6 +44,8 @@ export function describeAccountError(error: unknown): Described {
         return { id: 'profile.error.mailOff' };
       case 'mail-failed':
         return { id: 'profile.error.mailFailed' };
+      case 'collection-not-empty':
+        return { id: 'space.error.collectionNotEmpty' };
       case 'wrong-state':
         return { id: 'space.error.wrongState' };
       case 'no-account':
