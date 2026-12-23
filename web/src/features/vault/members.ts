@@ -33,3 +33,69 @@ export function pinMembers(kind: string, on: boolean): ItemData {
   const [own, other] = kind === 'file' ? ['favorite', 'pinned'] : ['pinned', 'favorite'];
   return { [own]: on ? true : undefined, [other]: undefined };
 }
+
+/** A password a login had before, and when it was replaced (epoch ms): core's `PreviousPassword`. */
+export interface PreviousPassword {
+  password: string;
+  until: number;
+  [key: string]: unknown;
+}
+
+/** The most a login keeps, newest first. */
+export const PREVIOUS_PASSWORDS_KEPT = 5;
+
+function records(value: unknown): Array<Record<string, unknown> & { password: string }> {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (entry): entry is Record<string, unknown> & { password: string } =>
+      typeof entry === 'object' && entry !== null && typeof (entry as { password?: unknown }).password === 'string',
+  );
+}
+
+/**
+ * A login's earlier passwords, newest first: `previousPasswords`, with those an import or a merge of
+ * an earlier web vault left in `passwordHistory` (dated as ISO text) converted.
+ */
+export function previousPasswordsOf(data: ItemData | null | undefined): PreviousPassword[] {
+  const held = records(data?.['previousPasswords']).map((entry) => ({
+    ...entry,
+    until: typeof entry['until'] === 'number' ? entry['until'] : 0,
+  }));
+  const older = records(data?.['passwordHistory']).map((entry) => {
+    const at = typeof entry['replacedAt'] === 'string' ? Date.parse(entry['replacedAt']) : Number.NaN;
+    return { password: entry.password, until: Number.isNaN(at) ? 0 : at };
+  });
+  const seen = new Set<string>();
+  return [...held, ...older]
+    .sort((a, b) => b.until - a.until)
+    .filter((entry) => {
+      if (entry.password === '' || seen.has(entry.password)) return false;
+      seen.add(entry.password);
+      return true;
+    });
+}
+
+/**
+ * The fields that keep a login's earlier passwords when its password goes from `old` to `next` at
+ * `at`, as core's `Login.withPassword` does: the one replaced joins them, the new one leaves them.
+ * `passwordHistory` is converted on the way. Nothing when there is nothing to change.
+ */
+export function previousPasswordFields(
+  data: ItemData | null | undefined,
+  old: string,
+  next: string,
+  at: number,
+): ItemData {
+  const legacy = data?.['passwordHistory'] !== undefined;
+  if (old === next && !legacy) return {};
+  let list = previousPasswordsOf(data);
+  if (old !== next) {
+    list = list.filter((entry) => entry.password !== next);
+    if (old !== '' && !list.some((entry) => entry.password === old)) list.unshift({ password: old, until: at });
+  }
+  if (list.length === 0 && !legacy && data?.['previousPasswords'] === undefined) return {};
+  return {
+    previousPasswords: list.length > 0 ? list.slice(0, PREVIOUS_PASSWORDS_KEPT) : undefined,
+    ...(legacy ? { passwordHistory: undefined } : {}),
+  };
+}

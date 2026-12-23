@@ -186,7 +186,29 @@ describe('loginFields', () => {
     expect('uris' in fields).toBe(false);
     expect(fields['websites']).toBeUndefined();
     expect(fields['notes']).toBeUndefined();
-    expect('passwordHistory' in fields).toBe(false);
+    // What an earlier web vault or an import kept as `passwordHistory` moves to the member the apps read.
+    expect(fields['previousPasswords']).toEqual([{ password: 'x', until: Date.parse('2026-01-01T00:00:00Z') }]);
+    expect('passwordHistory' in fields && fields['passwordHistory'] === undefined).toBe(true);
+  });
+
+  it('keeps the password it replaces, newest first and at most five', () => {
+    const previous = [1, 2, 3, 4, 5].map((n) => ({ password: `old${n}`, until: n }));
+    const existing = login({ name: 'A', password: 'now', previousPasswords: previous });
+    const before = Date.now();
+    const fields = loginFields({ ...loginDefaults(existing), password: 'next' }, existing);
+    const kept = fields['previousPasswords'] as Array<{ password: string; until: number }>;
+    expect(kept.map((entry) => entry.password)).toEqual(['now', 'old5', 'old4', 'old3', 'old2']);
+    expect(kept[0]?.until).toBeGreaterThanOrEqual(before);
+    // A password taken back leaves the list it is in.
+    const back = loginFields({ ...loginDefaults(existing), password: 'old3' }, existing);
+    expect((back['previousPasswords'] as Array<{ password: string }>).map((entry) => entry.password)).toEqual([
+      'now',
+      'old5',
+      'old4',
+      'old2',
+      'old1',
+    ]);
+    expect('previousPasswords' in loginFields(loginDefaults(existing), existing)).toBe(false);
   });
 
   it('reads the favourite mark from either member, writes pinned, and takes it off both', () => {
