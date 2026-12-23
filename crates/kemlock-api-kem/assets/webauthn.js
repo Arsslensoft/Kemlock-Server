@@ -337,10 +337,13 @@
     return 'unavailable';
   }
 
-  // Whether a payload holds an assertion (a sign-in answer) rather than a new credential.
+  // Whether a payload holds an assertion (a sign-in answer) rather than a new credential. Only an
+  // assertion is signed and only a new credential has an attestation object: both carry
+  // authenticatorData, as `toJSON()` writes a new credential. Anything that isn't plainly a new
+  // credential counts as an assertion.
   function carriesAssertion(payload) {
     var response = payload && payload.credential && payload.credential.response;
-    return !!response && (response.signature !== undefined || response.authenticatorData !== undefined);
+    return !!response && (response.signature !== undefined || response.attestationObject === undefined);
   }
 
   async function deliver(delivery, state, payload) {
@@ -371,12 +374,14 @@
         back.href = address;
         back.textContent = 'Return to Kemlock';
         document.body.appendChild(back);
-        say('Done. If Kemlock does not open by itself, tap the link below.');
+        // A refusal is sent back too, so the app can say so: it is not "Done".
+        var done = body.error ? 'That did not work.' : 'Done.';
+        say(done + ' If Kemlock does not open by itself, tap the link below.');
         // The result is in the link: it does not stay there once the page is left or a minute has passed
         var clearBack = function () {
           back.removeAttribute('href');
           if (back.parentNode) back.parentNode.removeChild(back);
-          say('Done. You can close this window.');
+          say(done + ' You can close this window.');
         };
         window.setTimeout(clearBack, 60000);
         window.addEventListener('pagehide', clearBack);
@@ -385,7 +390,7 @@
       return;
     }
     window.opener.postMessage({ type: 'kemlock-webauthn', body: body }, delivery.origin);
-    say('Done. You can close this tab.');
+    say(body.error ? 'That did not work. You can close this tab.' : 'Done. You can close this tab.');
     window.close();
   }
 
