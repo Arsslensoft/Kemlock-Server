@@ -194,24 +194,51 @@ fn read_server_key(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Compares the restored database's row counts with the manifest's.
-async fn compare_counts(store: &SqlStore, manifest: &Manifest) -> Result<(), String> {
-    let counts = store.row_counts().await.map_err(|e| e.to_string())?;
-    for table in &manifest.tables {
-        let found = counts
-            .iter()
-            .find(|(name, _)| *name == table.name)
-            .map(|(_, rows)| *rows);
-        if found != Some(table.rows) {
-            return Err(format!(
-                "table {} holds {} rows after the restore, the manifest says {}",
-                table.name,
-                found.map_or_else(|| "no".to_owned(), |n| n.to_string()),
-                table.rows
-            ));
+/// A file of the archive that is written beside its place (`<place>.restoring`) before the rows
+/// are touched, and renamed into it once they are back: what can fail (a full disk, a folder that
+/// can't be written) fails while nothing has changed.
+struct Staged {
+    beside: PathBuf,
+    place: PathBuf,
+}
+
+/// Moves `from`, a file of the unpacked archive, beside `place`; copies it where it can't be moved
+/// (another file system).
+fn stage(from: &Path, place: &Path) -> Result<Staged, String> {
+    if place.is_dir() {
+        return Err(format!(
+            "{} is a folder, where the archive has a file",
+            place.display()
+        ));
+    }
+    let beside = with_suffix(place, ".restoring");
+    if let Some(parent) = place.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("can't make {}: {e}", parent.display()))?;
+    }
+    if std::fs::rename(from, &beside).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("can't make {} private: {e}", beside.display()))?;
+        }
+    } else if let Err(e) = copy_file(from, &beside) {
+        let _ = std::fs::remove_file(&beside);
+        return Err(e);
+    }
+    Ok(Staged {
+        beside,
+        place: place.to_owned(),
+    })
+}
+
+fn discard(staged: &[Staged]) {
+    for file in staged {
+        if let Err(e) = std::fs::remove_file(&file.beside) {
+            tracing::warn!(file = %file.beside.display(), error = %e, "couldn't remove a staged file");
         }
     }
-    Ok(())
 }
 
 fn data_name(path: &str) -> Option<&str> {
@@ -329,9 +356,11 @@ pub async fn inspect_archive(
     })
 }
 
-/// Replaces this server's database and files with the archive's. Stop the server first. The
-/// database is migrated to this version, then every table is emptied and refilled in one
-/// transaction; the data folder's files and the attachments are copied over what is there.
+/// Replaces this server's database and files with the archive's. Stop the server first. The files
+/// are written beside their places; then the database is migrated to this version and every table
+/// is emptied and refilled in one transaction, which also marks the database as restored; then the
+/// files take their places. A restore that fails before that transaction ends leaves the rows and
+/// the files as they were.
 pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<RestoreReport, String> {
     crate::keys::create_data_folder(&config.data_folder)
         .map_err(|e| format!("can't make {}: {e}", config.data_folder.display()))?;
@@ -385,91 +414,60 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
     .await?;
     notes.extend(unauthenticated);
     notes.extend(archive_warnings(&options.archive, &manifest.created_at));
-    if let Some(wanted) = key_to_install {
-        write_server_key(&key_path, &wanted)?;
-        server_key_installed = true;
-    }
-
-    // The database.
-    let store = SqlStore::connect(&config.database_url)
-        .await
-        .map_err(|e| format!("can't open the database: {e}"))?;
-    let restored = store
-        .restore_from(&unpacked.join("db"), &snapshot_tables(&manifest))
-        .await;
-    let mut compared = match restored {
-        Ok(()) => compare_counts(&store, &manifest).await,
-        Err(e) => Err(format!("restoring the rows: {e}")),
-    };
-    // After the counts: it adds a row of its own.
-    if compared.is_ok() {
-        compared = store.mark_restored().await.map_err(|e| {
-            format!("the rows are back, but not marked as restored, so devices would miss changes (run the restore again): {e}")
-        });
-    }
-    if let Err(e) = store.close().await {
-        tracing::warn!(error = %e, "couldn't close the database cleanly");
-    }
-    compared?;
-
-    // The files.
     let blobs =
         kemlock_blob::BlobConfig::from_env(&config.data_folder).map_err(|e| e.to_string())?;
     let attachments_folder = match blobs.backend {
         kemlock_blob::Backend::Local { folder } => Some(folder),
         kemlock_blob::Backend::S3(_) => None,
     };
+
+    let mut staged = Vec::new();
+    let prepared = stage_files(
+        config,
+        &manifest,
+        &unpacked,
+        attachments_folder.as_deref(),
+        &mut staged,
+        &mut notes,
+    );
+    if let Err(e) = prepared {
+        discard(&staged);
+        return Err(format!("{e}. Nothing was changed"));
+    }
+    if let Some(wanted) = key_to_install {
+        if let Err(e) = write_server_key(&key_path, &wanted) {
+            discard(&staged);
+            return Err(format!("{e}. Nothing was changed"));
+        }
+        server_key_installed = true;
+    }
+
+    // The database.
+    if let Err(e) = restore_database(config, &unpacked, &manifest).await {
+        discard(&staged);
+        if server_key_installed {
+            let _ = std::fs::remove_file(&key_path);
+        }
+        return Err(format!("{e}. The rows and files are as they were"));
+    }
+
+    // The files take their places. Every one is tried, so that as few as possible are missing.
     let mut files = 0usize;
-    for entry in &manifest.files {
-        let from = unpacked.join(&entry.path);
-        if let Some(name) = data_name(&entry.path) {
-            if is_restorable_data_file(name) {
-                copy_file(&from, &config.data_folder.join(name))?;
-                files += 1;
-            } else {
-                notes.push(skipped_data_file_note(name));
-            }
-        } else if let Some(relative) = entry.path.strip_prefix("attachments/") {
-            match &attachments_folder {
-                Some(folder) => {
-                    copy_file(&from, &folder.join(relative))?;
-                    files += 1;
-                }
-                None => {
-                    if !notes.iter().any(|n| n.contains("bucket")) {
-                        notes.push(
-                            "the archive holds attachments but this server keeps them in a \
-                             bucket: they were not copied"
-                                .to_owned(),
-                        );
-                    }
-                }
-            }
-        } else if let Some(name) = entry.path.strip_prefix("config/") {
-            if !is_restorable_config_name(name) {
-                notes.push(format!(
-                    "config/{name} isn't a TOML configuration file name, so it was skipped"
-                ));
-                continue;
-            }
-            let target = config
-                .config_file
-                .clone()
-                .unwrap_or_else(|| config.data_folder.join(name));
-            if target.exists() {
-                let beside = with_suffix(&target, ".from-backup");
-                copy_file(&from, &beside)?;
-                notes.push(format!(
-                    "{} exists: the archive's copy is at {}",
-                    target.display(),
-                    beside.display()
-                ));
-            } else {
-                copy_file(&from, &target)?;
-            }
-            files += 1;
+    let mut failed = Vec::new();
+    for file in &staged {
+        match std::fs::rename(&file.beside, &file.place) {
+            Ok(()) => files += 1,
+            Err(e) => failed.push(format!("{}: {e}", file.place.display())),
         }
     }
+    if !failed.is_empty() {
+        return Err(format!(
+            "the database is restored, but these files couldn't be put in place: {}. Correct \
+             that and run the restore again before starting the server",
+            failed.join("; ")
+        ));
+    }
+    files += restore_config(config, &manifest, &unpacked, &mut notes);
     if manifest.attachments == Attachments::External {
         notes.push("the archive's attachments were in a bucket and are not part of it".to_owned());
     }
@@ -481,6 +479,107 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
         server_key_installed,
         notes,
     })
+}
+
+/// Stages the archive's data files and attachments; see [`Staged`].
+fn stage_files(
+    config: &Config,
+    manifest: &Manifest,
+    unpacked: &Path,
+    attachments_folder: Option<&Path>,
+    staged: &mut Vec<Staged>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    for entry in &manifest.files {
+        let from = unpacked.join(&entry.path);
+        if let Some(name) = data_name(&entry.path) {
+            if is_restorable_data_file(name) {
+                staged.push(stage(&from, &config.data_folder.join(name))?);
+            } else {
+                notes.push(skipped_data_file_note(name));
+            }
+        } else if let Some(relative) = entry.path.strip_prefix("attachments/") {
+            match attachments_folder {
+                Some(folder) => staged.push(stage(&from, &folder.join(relative))?),
+                None => {
+                    if !notes.iter().any(|n| n.contains("bucket")) {
+                        notes.push(
+                            "the archive holds attachments but this server keeps them in a \
+                             bucket: they were not copied"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Puts the archive's rows into the server's database and marks it restored, or changes no row.
+async fn restore_database(
+    config: &Config,
+    unpacked: &Path,
+    manifest: &Manifest,
+) -> Result<(), String> {
+    let store = SqlStore::connect(&config.database_url)
+        .await
+        .map_err(|e| format!("can't open the database: {e}"))?;
+    let restored = store
+        .restore_and_mark(&unpacked.join("db"), &snapshot_tables(manifest))
+        .await
+        .map_err(|e| format!("restoring the rows: {e}"));
+    if let Err(e) = store.close().await {
+        tracing::warn!(error = %e, "couldn't close the database cleanly");
+    }
+    restored
+}
+
+/// Puts the archive's configuration file where the server reads one, or beside the one that is
+/// there. The server runs without it, so what goes wrong is a note, not a failed restore.
+fn restore_config(
+    config: &Config,
+    manifest: &Manifest,
+    unpacked: &Path,
+    notes: &mut Vec<String>,
+) -> usize {
+    let mut files = 0;
+    for entry in &manifest.files {
+        let Some(name) = entry.path.strip_prefix("config/") else {
+            continue;
+        };
+        if !is_restorable_config_name(name) {
+            notes.push(format!(
+                "config/{name} isn't a TOML configuration file name, so it was skipped"
+            ));
+            continue;
+        }
+        let from = unpacked.join(&entry.path);
+        let target = config
+            .config_file
+            .clone()
+            .unwrap_or_else(|| config.data_folder.join(name));
+        let exists = target.exists();
+        let to = if exists {
+            with_suffix(&target, ".from-backup")
+        } else {
+            target.clone()
+        };
+        match copy_file(&from, &to) {
+            Ok(()) => {
+                files += 1;
+                if exists {
+                    notes.push(format!(
+                        "{} exists: the archive's copy is at {}",
+                        target.display(),
+                        to.display()
+                    ));
+                }
+            }
+            Err(e) => notes.push(format!("config/{name} was not restored: {e}")),
+        }
+    }
+    files
 }
 
 /// The first line's status code of an HTTP/1.x response.
@@ -582,13 +681,11 @@ pub async fn restore_check(
     let store = SqlStore::connect(&url)
         .await
         .map_err(|e| format!("can't make the scratch database: {e}"))?;
-    let restored = store
+    // It holds every table to the manifest's count before it commits.
+    let counted = store
         .restore_from(&unpacked.join("db"), &snapshot_tables(&manifest))
-        .await;
-    let counted = match restored {
-        Ok(()) => compare_counts(&store, &manifest).await,
-        Err(e) => Err(format!("restoring the rows: {e}")),
-    };
+        .await
+        .map_err(|e| format!("restoring the rows: {e}"));
     if let Err(e) = store.close().await {
         tracing::warn!(error = %e, "couldn't close the scratch database cleanly");
     }
@@ -777,6 +874,10 @@ pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<Pat
                 .sync_all()
         })
         .map_err(put_back)?;
+    // Marked while it is still beside its place: nothing can fail once the database has moved.
+    kemlock_store_sql::mark_restored_at(&url_of(&partial))
+        .await
+        .map_err(|e| format!("can't mark the copy as restored, nothing was changed: {e}"))?;
 
     let replaced = folder.join(format!(
         "replaced-{}.sqlite3",
@@ -790,14 +891,6 @@ pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<Pat
         }
     }
     std::fs::rename(&partial, &database).map_err(put_back)?;
-    kemlock_store_sql::mark_restored_at(&url_of(&database))
-        .await
-        .map_err(|e| {
-            format!(
-                "the copy is back, but it couldn't be marked as restored, so devices may keep \
-                 what was taken back until their next full sync: {e}"
-            )
-        })?;
     Ok(replaced)
 }
 
@@ -918,6 +1011,15 @@ mod tests {
 
         assert_eq!(database_at(&database).await, before);
         assert_eq!(database_at(&replaced).await, after);
+        // The one put back tells devices to read everything again.
+        let url = format!(
+            "sqlite://{}?mode=rw",
+            database.to_string_lossy().replace('\\', "/")
+        );
+        let store = SqlStore::connect(&url).await.expect("opens");
+        let mark = kemlock_app::ports::ItemStore::restore_mark(&store).await;
+        assert!(mark.expect("read").is_some());
+        store.close().await.expect("closes");
     }
 
     #[tokio::test]
