@@ -19,8 +19,7 @@ const PADDED_LEN: usize = 64;
 /// one-time key and salt of its own. Fails when `keys` holds no point of the curve.
 pub(super) fn message(nudge: Nudge, keys: &PushKeys) -> Result<Vec<u8>, Unspecified> {
     let sender = agreement::PrivateKey::generate(&agreement::ECDH_P256)?;
-    let mut salt = [0u8; 16];
-    rand::fill(&mut salt)?;
+    let salt: [u8; 16] = rand::generate(&rand::SystemRandom::new())?.expose();
     seal(&plaintext(nudge), PADDED_LEN, keys, &sender, &salt)
 }
 
