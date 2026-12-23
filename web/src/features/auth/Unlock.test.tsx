@@ -132,6 +132,9 @@ describe('Unlock', () => {
   async function toTheCode() {
     const { secretKeyVersion: _none, ...plain } = await mocks.api.preloginInfo();
     mocks.api.preloginInfo.mockResolvedValue(plain);
+    // An account without a Secret Key has its root key wrapped without one
+    const keys = await mocks.api.accountKeys();
+    mocks.api.accountKeys.mockResolvedValue({ ...keys, wrappedRootKey: encodeB64(new TextEncoder().encode('wrapped:user-1')) });
     mocks.api.opaqueFinish.mockResolvedValue({ status: 'two_factor_required', challenge: 'chal', methods: ['totp'] });
     const user = userEvent.setup({ delay: null });
     renderWithIntl(<Unlock />);
