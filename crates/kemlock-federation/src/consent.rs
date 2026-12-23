@@ -1510,10 +1510,7 @@ mod tests {
         // Nothing newer than it: it stands, though its signer is home no more.
         let later = at(former, 2, 2, members::SIGNED_OUT_KIND);
         let inherited = at(former, 2, 1, members::HEIR_KIND);
-        assert_eq!(
-            lists(&[inherited, later.clone()], current),
-            [later.index]
-        );
+        assert_eq!(lists(&[inherited, later.clone()], current), [later.index]);
     }
 
     /// The records of one space that can't be read don't hold back the other spaces'.

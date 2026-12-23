@@ -150,7 +150,10 @@ pub trait AccountEraser: Send + Sync {
     /// Notes that the erasure just made of `user` was an admin's here, not the person's own: a
     /// copy of another server's account can then be had back. A store that keeps no such mark
     /// does nothing.
-    fn erased_by_admin(&self, _user: UserId) -> impl Future<Output = Result<(), StoreError>> + Send {
+    fn erased_by_admin(
+        &self,
+        _user: UserId,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
         ready(Ok(()))
     }
 

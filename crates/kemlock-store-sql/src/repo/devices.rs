@@ -21,6 +21,7 @@ use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 impl DeviceUseRepo for SqlStore {
     /// `UPDATE devices SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?`, which is all an
