@@ -2099,7 +2099,10 @@ impl Vault {
     #[wasm_bindgen(js_name = rotationSignManifest)]
     pub fn rotation_sign_manifest(&self, manifest: &str) -> Result<String, JsError> {
         let manifest = b64::decode(manifest).map_err(fail)?;
-        let signature = self.session.rotation_sign_manifest(&manifest).map_err(fail)?;
+        let signature = self
+            .session
+            .rotation_sign_manifest(&manifest)
+            .map_err(fail)?;
         Ok(b64::encode(&signature))
     }
 

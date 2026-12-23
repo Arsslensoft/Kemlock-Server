@@ -548,6 +548,7 @@ where
     K: TokenSigner + Clone + 'static,
     B: BlobStore + Clone + 'static,
     A: AttachmentRepo + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
 {
     /// `GET /kem/v1/emergency/grants/{id}/files/{fileId}`: a file of the grantor's own vault, for
     /// the grant's contact while its key is released. It only reads.

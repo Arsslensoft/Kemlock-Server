@@ -3625,8 +3625,7 @@ fn a_rotation_signs_the_accounts_own_manifest_with_the_new_key() {
     let started = session.rotation_start().expect("start");
     let new_bundle = Bundle::from_bytes(&started.public_bundle).expect("bundle");
     let signature = session.rotation_sign_manifest(&own).expect("sign");
-    Manifest::open_signed(&new_bundle.sig_public, &own, &signature)
-        .expect("the new key signed it");
+    Manifest::open_signed(&new_bundle.sig_public, &own, &signature).expect("the new key signed it");
     assert!(Manifest::open_signed(&old_bundle.sig_public, &own, &signature).is_err());
     // Another account's vault is not signed for.
     assert_eq!(
@@ -4325,11 +4324,11 @@ fn a_removed_members_former_keys_count_until_the_space_key_is_replaced_once() {
     assert_eq!(verdict_json(&mut owner, &space, &chain)["ok"], true);
     open_own(&mut owner, &space, &me, &created);
     let join = |owner: &mut Session,
-                    chain: &mut Vec<chain::WireIn>,
-                    who: &str,
-                    bundle: &Bundle,
-                    signature: &[u8],
-                    permission: &str| {
+                chain: &mut Vec<chain::WireIn>,
+                who: &str,
+                bundle: &Bundle,
+                signature: &[u8],
+                permission: &str| {
         make(
             owner,
             &space,
@@ -4346,9 +4345,21 @@ fn a_removed_members_former_keys_count_until_the_space_key_is_replaced_once() {
                    "bundleSignature": b64::encode(signature),
                    "fingerprint": b64::encode(&bundle.fingerprint())}),
         );
-        make(owner, &space, chain, json!({"action": "remove", "member": who}));
+        make(
+            owner,
+            &space,
+            chain,
+            json!({"action": "remove", "member": who}),
+        );
     };
-    join(&mut owner, &mut chain, &theo_text, &theo_bundle, &theo_signature, "edit");
+    join(
+        &mut owner,
+        &mut chain,
+        &theo_text,
+        &theo_bundle,
+        &theo_signature,
+        "edit",
+    );
 
     let view = verdict_json(&mut owner, &space, &chain);
     let gone = find(&view["members"], "id", &theo_text).clone();
@@ -4370,13 +4381,26 @@ fn a_removed_members_former_keys_count_until_the_space_key_is_replaced_once() {
     .expect("json");
     append(&mut chain, &out);
     let view = verdict_json(&mut owner, &space, &chain);
-    assert_eq!(find(&view["members"], "id", &theo_text)["formerReplaced"], true);
+    assert_eq!(
+        find(&view["members"], "id", &theo_text)["formerReplaced"],
+        true
+    );
     open_own(&mut owner, &space, &me, &out);
 
     // Another removal marks the keys again: the first member's signature stays out.
-    join(&mut owner, &mut chain, &nia_text, &nia_bundle, &nia_signature, "view");
+    join(
+        &mut owner,
+        &mut chain,
+        &nia_text,
+        &nia_bundle,
+        &nia_signature,
+        "view",
+    );
     let view = verdict_json(&mut owner, &space, &chain);
-    assert_eq!(find(&view["members"], "id", &theo_text)["formerReplaced"], true);
+    assert_eq!(
+        find(&view["members"], "id", &theo_text)["formerReplaced"],
+        true
+    );
     let viewer = find(&view["members"], "id", &nia_text);
     assert_eq!(viewer["formerWriter"], false);
     assert_eq!(viewer["formerReplaced"], false);
