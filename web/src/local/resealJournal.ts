@@ -54,6 +54,39 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
     if (idb) await withStore(idb, 'readwrite', (s) => s.delete(account));
   }
 
+  /** One at a time across tabs, where the browser can. */
+  async function alone(account: string, run: () => Promise<void>): Promise<void> {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    if (locks) await locks.request(`kemlock-reseal/${account}`, run);
+    else await run();
+  }
+
+  async function finishNow(account: string, opens: (label: string, sealed: string) => Promise<unknown>): Promise<void> {
+    const entries = await load(account);
+    if (!entries) return;
+    const next = new Map(entries.map(([label, from, to]) => [`${label}\n${from}`, to]));
+    // The labels a store still has a value for.
+    const found = new Set<string>();
+    let shut = 0;
+    const failed = await resealLocalStores(account, async (label, sealed) => {
+      found.add(label);
+      const to = next.get(`${label}\n${sealed}`);
+      if (to === undefined) throw new Error('not among what was kept');
+      try {
+        await opens(label, to);
+      } catch (error) {
+        shut += 1;
+        throw error;
+      }
+      return to;
+    });
+    // Nothing may read a store whose values couldn't be written: the next access tries again.
+    if (failed.length > 0) throw new Error(`not sealed again: ${failed.join(', ')}`);
+    // A copy that doesn't open (locked meanwhile, or the keys never changed) is tried again, and
+    // one that matched nothing is kept: it may be the only one left.
+    if (shut === 0 && entries.every(([label]) => found.has(label))) await forget(account);
+  }
+
   return {
     forget,
 
@@ -73,27 +106,11 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
 
     /**
      * Writes each new copy where its old value still is, when it opens under the keys in use: a
-     * replacement the server never made leaves every value as it is.
+     * replacement the server never made leaves every value as it is. Rejects where a store couldn't
+     * be written.
      */
-    async finish(account: string, opens: (label: string, sealed: string) => Promise<unknown>): Promise<void> {
-      const entries = await load(account);
-      if (!entries) return;
-      const next = new Map(entries.map(([label, from, to]) => [`${label}\n${from}`, to]));
-      let shut = 0;
-      await resealLocalStores(account, async (label, sealed) => {
-        const to = next.get(`${label}\n${sealed}`);
-        if (to === undefined) throw new Error('not among what was kept');
-        try {
-          await opens(label, to);
-        } catch (error) {
-          shut += 1;
-          throw error;
-        }
-        return to;
-      });
-      // A copy that doesn't open (locked meanwhile, or the keys never changed) is tried again.
-      if (shut === 0) await forget(account);
-    },
+    finish: (account: string, opens: (label: string, sealed: string) => Promise<unknown>): Promise<void> =>
+      alone(account, () => finishNow(account, opens)),
   };
 }
 

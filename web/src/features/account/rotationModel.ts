@@ -37,6 +37,7 @@ import {
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { CredentialsError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
+import { localReady } from '@/local/gate';
 import { resealLocalStores } from '@/local/registry';
 import { resealJournal } from '@/local/resealJournal';
 import { parseBundle, uuidBytes } from '@/sharing/bundle';
@@ -558,6 +559,8 @@ export async function rotateKeys(
       };
       dropped = { emergency: boxes.dropEmergency.length, recovery: boxes.dropRecovery.length };
       // Once the server has the keys, a reload, a lock or a crash takes the old ones with it.
+      // One cut short before is finished first: this journal takes its place.
+      await localReady(deps.userId);
       await journal.prepare(deps.userId, reseal).catch(() => undefined);
       release = deps.session?.hold();
       try {

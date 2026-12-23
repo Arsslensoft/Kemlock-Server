@@ -14,6 +14,7 @@
 // that can write to IndexedDB can't make a value the worker opens. A value that doesn't open is an
 // error, never "none". Where IndexedDB isn't available the memory is the page's, and an unsigned box
 // is accepted once more next time: safe, only more asking.
+import { localReady } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 import type { LocalSeal } from './anchors';
 
@@ -119,12 +120,14 @@ export function indexedDbBoxStore(seal: LocalSeal, factory: IDBFactory = indexed
     }
   }
   async function read(key: string): Promise<string | undefined> {
+    await localReady(accountOf(key));
     const value: unknown = await withStore('readonly', (s) => s.get(key));
     if (value === undefined) return undefined;
     if (typeof value !== 'string') throw new Error('a kept value is damaged');
     return seal.openLocal(key, value);
   }
   async function write(key: string, text: string): Promise<void> {
+    await localReady(accountOf(key));
     const sealed = await seal.sealLocal(key, text);
     await withStore('readwrite', (s) => s.put(sealed, key));
   }

@@ -26,6 +26,7 @@
 // Where IndexedDB isn't available (private windows in some browsers) they last until the page
 // closes, and first contact and comparisons are asked again next time: safe, only more asking.
 import { type ChainAnchor, type ChainAnchorOwner, type ChainAnchorPromotion, CryptoError } from '@/crypto/types';
+import { localReady } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 
 /** What seals and opens a value for the unlocked account: the crypto worker. */
@@ -492,6 +493,7 @@ export function indexedDbStores(
   }
   /** The text kept under a key, opened; undefined when nothing is kept, or the keys changed. */
   async function read(store: string, key: string): Promise<string | undefined> {
+    await localReady(accountOf(key));
     const value: unknown = await withStore(store, 'readonly', (s) => s.get(key));
     if (value === undefined) return undefined;
     if (typeof value !== 'string') throw new Error('a kept value is damaged');
@@ -509,6 +511,7 @@ export function indexedDbStores(
   }
   async function write(store: string, key: string, text: string): Promise<void> {
     const account = accountOf(key);
+    await localReady(account);
     if (account !== undefined) await checkCanary(account);
     await put(store, key, text);
   }
@@ -533,6 +536,7 @@ export function indexedDbStores(
       await write(ANCHORS, seenKey(account, space), '1');
     },
     async drop(account, space) {
+      await localReady(account);
       await withStore(ANCHORS, 'readwrite', (s) => s.delete(anchorKey(account, space)));
     },
   };

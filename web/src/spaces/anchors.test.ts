@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { CryptoError } from '@/crypto/types';
+import { setResealFinisher } from '@/local/gate';
+import { registerLocalStore } from '@/local/registry';
+import { createResealJournal } from '@/local/resealJournal';
 import {
   defaultStores,
   indexedDbStores,
@@ -328,5 +331,34 @@ describe('what this browser keeps across a rotation of the root key', () => {
     // And once it has one, a rotation elsewhere is met again.
     worker.epoch = 2;
     expect(await anchors.load(A, SPACE)).toBeUndefined();
+  });
+});
+
+describe('a rotation cut short by a reload', () => {
+  it('is finished before anything reads what this browser keeps', async () => {
+    const { factory, stores } = fakeIndexedDb();
+    stores['journal'] = new Map();
+    const worker = keyed();
+    const { anchors, pins } = indexedDbStores(worker, factory);
+    await anchors.save(A, SPACE, at(3));
+    await pins.save(A, B, '12345 67890');
+
+    // The new copies are kept, the server takes the keys, and the page goes before the resealing.
+    const unregister = registerLocalStore({
+      name: 'anchors-under-test',
+      resealAll: (account, reseal) => resealIndexedDb(factory, account, reseal),
+    });
+    const journal = createResealJournal(() => factory);
+    await journal.prepare(A, async (label, sealed) => `2|${label}|${await worker.openLocal(label, sealed)}`);
+    worker.epoch = 2;
+    setResealFinisher((account) => journal.finish(account, (label, sealed) => worker.openLocal(label, sealed)));
+    try {
+      expect(await anchors.load(A, SPACE)).toEqual(at(3));
+      expect(await pins.load(A, B)).toBe('12345 67890');
+      expect(stores['journal'].size).toBe(0);
+    } finally {
+      setResealFinisher(undefined);
+      unregister();
+    }
   });
 });

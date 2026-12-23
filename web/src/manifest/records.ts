@@ -5,6 +5,7 @@
 // purpose: a rollback is a comparison with what was seen before. The in-memory fallback is cleared
 // on lock and sign-out (`onForget`).
 import { onForget } from '@/app/forget';
+import { localReady } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 import type { LocalSeal } from '@/spaces/anchors';
 import type { DeletedRecord } from './compare';
@@ -132,9 +133,11 @@ export function indexedDbRecordStore(factory: IDBFactory, seal: LocalSeal): Reco
 
   return {
     async remove(key) {
+      await localReady(accountOf(key));
       await withStore(factory, 'readwrite', (s) => s.delete(key));
     },
     async get(key) {
+      await localReady(accountOf(key));
       const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
       const record = await decodeRaw(key, raw);
       if (record && typeof raw !== 'string') {
@@ -144,6 +147,7 @@ export function indexedDbRecordStore(factory: IDBFactory, seal: LocalSeal): Reco
       return record;
     },
     async put(key, record) {
+      await localReady(accountOf(key));
       const sealed = await seal.sealLocal(labelOf(key), JSON.stringify(record));
       // Compare-and-swap loop: never hold an IndexedDB transaction open across worker crypto calls,
       // while ensuring a concurrent higher-counter write from another tab is never overwritten.
