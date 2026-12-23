@@ -34,23 +34,23 @@ fn parse_fields(cell: &str) -> Vec<CustomField> {
             blank += 1;
             continue;
         }
-        match (line.rfind(": "), fields.last_mut()) {
-            (Some(at), _) => fields.push(CustomField {
+        if let Some(at) = line.rfind(": ") {
+            fields.push(CustomField {
                 name: line[..at].to_string(),
                 value: line[at + 2..].to_string(),
                 kind: FieldKind::Text,
-            }),
-            (None, Some(field)) => {
-                for _ in 0..=blank {
-                    field.value.push('\n');
-                }
-                field.value.push_str(line);
+            });
+        } else if let Some(field) = fields.last_mut() {
+            for _ in 0..=blank {
+                field.value.push('\n');
             }
-            (None, None) => fields.push(CustomField {
+            field.value.push_str(line);
+        } else {
+            fields.push(CustomField {
                 name: String::new(),
                 value: line.to_string(),
                 kind: FieldKind::Text,
-            }),
+            });
         }
         blank = 0;
     }

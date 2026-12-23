@@ -1060,7 +1060,7 @@ fn der_value(bytes: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
         }
         length = rest[..count]
             .iter()
-            .fold(0, |n, &byte| n << 8 | usize::from(byte));
+            .fold(0usize, |n, &byte| n << 8 | usize::from(byte));
         rest = &rest[count..];
     }
     (found == tag && rest.len() >= length).then(|| rest.split_at(length))
