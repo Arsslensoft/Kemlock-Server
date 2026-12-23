@@ -89,4 +89,31 @@ describe('SecondStep', () => {
     show([]);
     expect(screen.getByLabelText('Recovery code')).toBeInTheDocument();
   });
+
+  it('says a code was wrong under the box it was typed in, and keeps what was typed', async () => {
+    renderWithIntl(
+      <SecondStep
+        methods={['totp']}
+        source="password"
+        error={{ id: 'error.codeWrong' }}
+        onCode={() => undefined}
+        onSendMail={async () => undefined}
+        onSecurityKey={() => undefined}
+        onOver={() => undefined}
+      />,
+    );
+    const user = userEvent.setup();
+    const app = screen.getByLabelText('Code from your authenticator app');
+    await user.type(app, '000000');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('That code is wrong');
+    expect(app).toHaveValue('000000');
+
+    // Another method's box says nothing of it until a code is typed there.
+    await user.click(screen.getByRole('button', { name: 'Use your recovery code' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Recovery code'), 'wrong-code');
+    await user.click(screen.getByRole('button', { name: 'Open the vault' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('That recovery code is wrong');
+  });
 });

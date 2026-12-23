@@ -62,6 +62,16 @@ describe('secondStepIsOver', () => {
     expect(secondStepIsOver(refused, describeSignInError(refused))).toBe(true);
   });
 
+  it('stays on the step for a wrong code', () => {
+    const wrong = new ApiError(401, {
+      type: 'urn:kemlock:problem:code-wrong',
+      title: 'The code is wrong or has expired',
+      status: 401,
+    });
+    expect(describeSignInError(wrong).id).toBe('error.codeWrong');
+    expect(secondStepIsOver(wrong, describeSignInError(wrong))).toBe(false);
+  });
+
   it('lets a dropped connection or a missing key be tried again', () => {
     const offline = new NetworkError(new Error('offline'));
     expect(secondStepIsOver(offline, describeSignInError(offline))).toBe(false);

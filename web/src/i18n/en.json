@@ -339,6 +339,7 @@
   "password.recoveryNote": "Your recovery code signs you in and turns two-step login off. Set it up again on Account security afterwards.",
   "password.recoveryLabel": "Recovery code",
   "password.recoveryShape": "Type your recovery code.",
+  "password.recoveryWrong": "That recovery code is wrong. Check it and type it again.",
   "password.stepExpired": "This sign-in took too long and has expired. Sign in again.",
   "password.keyRejected": "That security key wasn't accepted. Try again with the key you added to this account.",
   "password.secretKeyLabel": "Secret Key",
