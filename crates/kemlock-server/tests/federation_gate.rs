@@ -1743,9 +1743,7 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
         );
     }
     for node in [&b, &c, &d] {
-        Phone::new(node, &laptop_key)
-            .sign_in(laptop.id)
-            .await;
+        Phone::new(node, &laptop_key).sign_in(laptop.id).await;
     }
 }
 

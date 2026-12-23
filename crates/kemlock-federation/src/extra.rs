@@ -390,10 +390,7 @@ pub trait MemberStore: Send + Sync {
     }
 
     /// The ids of every device `user` has here.
-    fn member_device_ids(
-        &self,
-        _user: UserId,
-    ) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
+    fn member_device_ids(&self, _user: UserId) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
         ready(Ok(Vec::new()))
     }
 

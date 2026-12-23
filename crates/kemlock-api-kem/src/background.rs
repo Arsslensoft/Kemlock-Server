@@ -37,7 +37,10 @@ impl Background {
                 answer: Some(work.await),
             });
         });
-        answer.await.ok().and_then(|mut untaken| untaken.answer.take())
+        answer
+            .await
+            .ok()
+            .and_then(|mut untaken| untaken.answer.take())
     }
 
     /// Waits until everything spawned has finished. Dropping the wait (a time limit) stops what

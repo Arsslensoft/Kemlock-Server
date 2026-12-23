@@ -869,7 +869,12 @@ async fn an_inherited_account_makes_a_copy_that_its_own_server_can_take_back() {
     UserRepo::insert(&store, &local).await.expect("account");
     assert_eq!(
         store
-            .apply_inherited_account(space, new_home, old_home, &copy_of(local.id, "x@example.org"))
+            .apply_inherited_account(
+                space,
+                new_home,
+                old_home,
+                &copy_of(local.id, "x@example.org")
+            )
             .await,
         Ok(MemberApply::Unchanged)
     );
@@ -1593,7 +1598,11 @@ async fn a_single_sign_on_link_counts_only_while_the_provider_can_be_used() {
     assert_eq!(put(&provider).await, Ok(true), "switched off");
     provider.enabled = true;
     provider.require_verified_domain = true;
-    assert_eq!(put(&provider).await, Ok(true), "not offered for this domain");
+    assert_eq!(
+        put(&provider).await,
+        Ok(true),
+        "not offered for this domain"
+    );
     provider.require_verified_domain = false;
     provider.issuer = "https://other.example.org".to_owned();
     assert_eq!(put(&provider).await, Ok(true), "another provider");

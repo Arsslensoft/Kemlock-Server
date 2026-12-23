@@ -118,7 +118,9 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> AccountErasure for T
         Box::pin(async move {
             self.api
                 .background
-                .finish("account erasure", async move { erasure.erase(user, admin).await })
+                .finish("account erasure", async move {
+                    erasure.erase(user, admin).await
+                })
                 .await
                 .unwrap_or_else(|| {
                     Err(AdminError::App(AppError::Store(
@@ -474,10 +476,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
 
     /// `erasure`, run in the server's background tasks and only waited for: a request that is
     /// dropped (the console closed) doesn't stop it between its rows and its mail.
-    pub fn erasing_to_its_end(
-        &self,
-        erasure: Arc<dyn AccountErasure>,
-    ) -> Arc<dyn AccountErasure>
+    pub fn erasing_to_its_end(&self, erasure: Arc<dyn AccountErasure>) -> Arc<dyn AccountErasure>
     where
         S: Send + Sync,
         P: Send + Sync,

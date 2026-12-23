@@ -4,8 +4,8 @@
 //!
 //! Nullable: every copy made before this migration came from the server `home` names.
 
-use super::cols as c;
 use sea_orm_migration::prelude::*;
+use sea_orm_migration::schema as c;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
