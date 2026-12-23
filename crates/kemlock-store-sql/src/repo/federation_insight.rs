@@ -20,7 +20,8 @@ use kemlock_domain::{Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ColumnTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use std::collections::{HashMap, HashSet};
 use time::OffsetDateTime;
@@ -39,13 +40,21 @@ impl SqlStore {
     async fn vault_sizes(&self, only: Option<Owner>) -> Result<HashMap<OwnerKey, u64>, StoreError> {
         let db = self.reader();
         let mut sizes: HashMap<OwnerKey, u64> = HashMap::new();
+        // MySQL casts to SIGNED and rejects BIGINT; the others are the other way round.
+        let integer = if db.get_database_backend() == DbBackend::MySql {
+            "SIGNED"
+        } else {
+            "BIGINT"
+        };
 
         let mut items_query = items::Entity::find()
             .select_only()
             .column(items::Column::OwnerType)
             .column(items::Column::OwnerId)
             .expr_as(
-                Expr::cust("CAST(COALESCE(SUM(LENGTH(ciphertext)), 0) AS BIGINT)"),
+                Expr::cust(format!(
+                    "CAST(COALESCE(SUM(LENGTH(ciphertext)), 0) AS {integer})"
+                )),
                 "bytes",
             )
             .filter(items::Column::DeletedAt.is_null())
@@ -56,7 +65,7 @@ impl SqlStore {
             .column(attachments::Column::OwnerType)
             .column(attachments::Column::OwnerId)
             .expr_as(
-                Expr::cust("CAST(COALESCE(SUM(size), 0) AS BIGINT)"),
+                Expr::cust(format!("CAST(COALESCE(SUM(size), 0) AS {integer})")),
                 "bytes",
             )
             .filter(attachments::Column::Status.eq(READY))
