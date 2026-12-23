@@ -23,6 +23,7 @@ import { vaultFilterStore } from './vaultFilter';
 import { canWriteItem } from './writeAccess';
 import { type AdminFieldDef, type CustomFieldDefinitions, NO_DEFINITIONS, createCustomFieldsApi } from '@/api/customFields';
 import { createItemFilesApi } from '@/api/itemFiles';
+import { inBatches, writeBytes } from '@/import/batches';
 import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
@@ -445,7 +446,9 @@ export function useVaultActions() {
   // Several items in one batch, all or none (a dismissal on every member of a reuse group).
   const saveMany = useMutation({
     mutationFn: async (inputs: SaveInput[]) => {
-      await saveBatch(deps, vaultStore, inputs);
+      // All or none while they fit one request; a longer list goes in several.
+      const size = (input: SaveInput) => writeBytes({ ...input.existing?.data, ...input.fields });
+      for (const batch of inBatches(inputs.map((input) => [input]), size)) await saveBatch(deps, vaultStore, batch);
     },
     onSuccess: publish,
     onError: afterFailure,

@@ -3,6 +3,8 @@
 
 /** The most writes a batch holds: the server's count. */
 export const BATCH_SIZE = 500;
+/** The most the server reads of a request. */
+export const REQUEST_BYTES = 6 * 1024 * 1024;
 /** The most a batch is planned to send, leaving the server's 6 MiB room to spare. */
 export const BATCH_BYTES = 4 * 1024 * 1024;
 /** What a write sends besides its item's data: the signature (some 6.3 KiB), the item key, names. */

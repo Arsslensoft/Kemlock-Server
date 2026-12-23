@@ -29,6 +29,14 @@ export class SecretKeyInvalidError extends Error {
   }
 }
 
+/** More items than one all-or-none write can carry. */
+export class TooMuchAtOnceError extends Error {
+  constructor() {
+    super('Too much to write in one step');
+    this.name = 'TooMuchAtOnceError';
+  }
+}
+
 export interface Described {
   id: MessageId;
   values?: Values;
@@ -37,6 +45,7 @@ export interface Described {
 export function describeError(error: unknown): Described {
   if (error instanceof NetworkError) return { id: 'error.network' };
   if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
+  if (error instanceof TooMuchAtOnceError) return { id: 'error.tooMuchAtOnce' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
   if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
   if (error instanceof SecretKeyInvalidError) {

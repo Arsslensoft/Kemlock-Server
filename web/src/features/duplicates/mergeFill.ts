@@ -45,6 +45,8 @@ const SETTLED = new Set([
   'password',
   'passwordHistory',
   'previousPasswords',
+  // An item's earlier versions are its own.
+  'history',
   // A secure note's name, which goes with `name`.
   'title',
   'passkeys',
@@ -166,12 +168,22 @@ export function fieldConflicts(items: readonly VaultItem[]): FieldConflict[] {
   return out;
 }
 
-/** The item whose value of a conflicting field the kept item ends up with, as picked or by default. */
-export function chosenFrom(conflict: FieldConflict, valuesFrom: Readonly<Record<string, string>>, keepId: string): string {
+/**
+ * The item whose value of a conflicting field the kept item ends up with, as picked or by default.
+ * A default comes only from `mayGive`, when given: what else is taken, the person picks.
+ */
+export function chosenFrom(
+  conflict: FieldConflict,
+  valuesFrom: Readonly<Record<string, string>>,
+  keepId: string,
+  mayGive?: ReadonlySet<string>,
+): string {
   const picked = valuesFrom[conflict.key];
   if (picked !== undefined && conflict.options.some((option) => option.from.includes(picked))) return picked;
   const mine = conflict.options.find((option) => option.from.includes(keepId));
-  return mine ? keepId : (conflict.options[0]?.from[0] ?? keepId);
+  if (mine) return keepId;
+  const offered = conflict.options.flatMap((option) => option.from);
+  return offered.find((id) => mayGive?.has(id) ?? true) ?? keepId;
 }
 
 /** How the preview shows a value of a field: a secret as dots, long text cut, an address in one line. */
@@ -226,7 +238,11 @@ export function unionDocuments(kept: VaultItem, others: readonly VaultItem[]): u
  * added. `undefined` when the kept item's codes are right as they are. A code used is never offered
  * again as unused by a merge.
  */
-export function mergeCodes(kept: VaultItem, others: readonly VaultItem[]): unknown[] | undefined {
+export function mergeCodes(
+  kept: VaultItem,
+  others: readonly VaultItem[],
+  elsewhere: readonly VaultItem[] = [],
+): unknown[] | undefined {
   const list = kept.data?.['codes'];
   if (!Array.isArray(list)) return undefined;
   const usedElsewhere = new Set<string>();
@@ -236,13 +252,15 @@ export function mergeCodes(kept: VaultItem, others: readonly VaultItem[]): unkno
     if (code !== '') known.add(code);
   }
   const extra: Array<Record<string, unknown>> = [];
-  for (const donor of others) {
+  for (const donor of [...others, ...elsewhere]) {
+    // A copy from elsewhere says only which codes were used: it adds none.
+    const adds = !elsewhere.includes(donor);
     for (const entry of Array.isArray(donor.data?.['codes']) ? (donor.data?.['codes'] as unknown[]) : []) {
       const code = codeOf(entry);
       if (code === '') continue;
       const used = typeof entry === 'object' && entry !== null && (entry as { used?: unknown }).used === true;
       if (used) usedElsewhere.add(code);
-      if (!known.has(code)) {
+      if (adds && !known.has(code)) {
         known.add(code);
         extra.push(typeof entry === 'string' ? { code: entry, used: false } : { ...(entry as Record<string, unknown>) });
       }

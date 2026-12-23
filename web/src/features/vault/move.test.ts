@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { NetworkError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { decodeB64, fromUtf8 } from '@/lib/b64url';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
@@ -400,6 +401,40 @@ describe('moving an item that holds files', () => {
     expect(rows.get(NEW_ID)?.deleted).toBe(true);
     expect(store.items.has(NEW_ID)).toBe(false);
     expect(store.items.get(lease.id)).toBe(lease);
+  });
+
+  it.each(['stored', 'dropped'] as const)('looks before it cleans up when the answer to a batch that was %s is lost', async (how) => {
+    const { rows, store, deps, files } = setup();
+    const lease = await withFiles(files, '00000000-0000-4000-8000-0000000000d7', { name: 'Lease', file: { name: 'a', size: 4, key: 'k', kemlockFile: 'old-1' } }, 'file', store, deps);
+    const losing: VaultDeps = {
+      ...deps,
+      newId: () => NEW_ID,
+      api: {
+        ...deps.api,
+        putBatch: async (request) => {
+          if (how === 'stored') await deps.api.putBatch(request);
+          throw new NetworkError('offline');
+        },
+      },
+    };
+    // What a sync would find: the item as the server now holds it.
+    const refresh = async () => {
+      const dto = rows.get(NEW_ID);
+      const held = store.items.get(NEW_ID);
+      if (dto && held) store.items.set(NEW_ID, { ...held, revision: dto.revision, data: bodyOf(dto) });
+      return true;
+    };
+    const move = moveItem(losing, store, lease, { owner: SPACE_OWNER, collectionId: COLLECTION }, { files, refresh });
+    if (how === 'stored') {
+      await expect(move).resolves.toMatchObject({ id: NEW_ID, revision: 2 });
+      expect(files.held.get(NEW_ID)?.size).toBe(1);
+      expect(files.held.get(lease.id)?.has('old-1')).toBe(false);
+    } else {
+      await expect(move).rejects.toBeInstanceOf(NetworkError);
+      expect(files.held.get(NEW_ID)?.size ?? 0).toBe(0);
+      expect(files.held.get(lease.id)?.has('old-1')).toBe(true);
+      expect(rows.get(NEW_ID)?.deleted).toBe(true);
+    }
   });
 
   it('needs the files client to move files', async () => {

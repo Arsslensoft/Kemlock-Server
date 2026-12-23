@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { BatchRequest, ItemDto } from '@/api/types';
 import { importItems } from '@/import/importItems';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
+import { TooMuchAtOnceError } from '@/lib/errors';
 import { saveBatch } from './batch';
 import { type VaultDeps, VaultStore, openDto, saveItem } from './vault';
 
@@ -62,25 +63,17 @@ describe('saveBatch', () => {
     expect(store.items.get(b.id)?.data?.trashedAt).toBe(NOW.toISOString());
   });
 
-  it('splits what one request can not carry, and keeps what was stored when a later part fails', async () => {
+  it('refuses what one request can not carry, and writes nothing of it', async () => {
     const { deps, batches, store } = setup();
-    const send = deps.api.putBatch;
-    let calls = 0;
-    deps.api.putBatch = async (request) => {
-      calls += 1;
-      if (calls > 1) throw new Error('offline');
-      return send(request);
-    };
-    const big = 'x'.repeat(1_300_000);
-    await expect(
-      saveBatch(
-        deps,
-        store,
-        ['A', 'B', 'C'].map((name) => ({ kind: 'note', owner: OWNER, fields: { name, text: big } })),
-      ),
-    ).rejects.toThrow('offline');
-    expect(batches[0]?.writes).toHaveLength(2);
-    expect(store.snapshot().map((item) => item.data?.name)).toEqual(['A', 'B']);
+    const note = (name: string, text: string) => ({ kind: 'note', owner: OWNER, fields: { name, text } });
+    const many = Array.from({ length: 501 }, (_, at) => note(String(at), ''));
+    await expect(saveBatch(deps, store, many)).rejects.toBeInstanceOf(TooMuchAtOnceError);
+    const big = 'x'.repeat(1_600_000);
+    await expect(saveBatch(deps, store, ['A', 'B', 'C'].map((name) => note(name, big)))).rejects.toBeInstanceOf(
+      TooMuchAtOnceError,
+    );
+    expect(batches).toEqual([]);
+    expect(store.snapshot()).toEqual([]);
   });
 
   it('seals under the new revision, so each item opens as it was saved', async () => {
