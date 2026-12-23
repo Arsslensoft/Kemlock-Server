@@ -68,10 +68,7 @@ impl<S: FedStore> Replica<S> {
         };
         let required = self.store.owner_signed_only(vault).await?;
         let key = vault.to_bytes().to_vec();
-        let asked_before = publisher
-            .last(KIND, &key)
-            .and_then(|last| read(last).ok())
-            .is_some_and(|(_, was)| was);
+        let asked_before = publisher.last(KIND, &key).is_some();
         if !required && !asked_before {
             return Ok(false);
         }

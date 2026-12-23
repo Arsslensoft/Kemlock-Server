@@ -492,6 +492,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
             }
         }
         let me = self.me();
+        self.replica.keep_former_key(peer).await?;
         for vault in self.replica.store().list_vaults().await? {
             if vault.home == me && vault.replicas.contains(&peer) {
                 let mut next = vault.clone();
@@ -577,6 +578,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
 
     /// Removes a peer with its cursors and switches.
     pub async fn remove_peer(&self, peer: ServerId) -> Result<bool> {
+        self.replica.keep_former_key(peer).await?;
         let removed = self.replica.store().remove_peer(peer).await?;
         self.replica.store().forget_withheld(peer).await?;
         self.runner.forget(peer);

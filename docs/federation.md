@@ -497,6 +497,16 @@ quarantine and push out the others'. Neither bound stops a record from applying 
 paired: it is asked for again then. Two records by different servers at one index are not both kept: the first
 stays and the second is refused and logged.
 
+**After a change of home** the new home makes a record of everything again under its own epoch,
+"gone" records included: a replica only quarantines what an earlier home signed, so one added after
+the promotion would otherwise get no members, keys or policies. A record the receiver can't verify or
+place (its signer has left the vault's set, say) is left out and counted, and the records behind it
+still apply. So that the changes a former server made can still be checked, the vault's home also
+answers `OriginKeys` with the keys of its former homes and of the origins of the items it holds, the
+receiver takes those only from the home, and a server that unpairs a peer it still trusts keeps that
+peer's key for the vaults it served. A change from an origin that is neither paired, nor in the set,
+nor known to have left it is left out and counted.
+
 **Promotion record**, an envelope signed with `sig1("federation-promotion", body)` by the *new*
 home:
 
@@ -927,13 +937,15 @@ body)` by its identity key:
 
 The receiver trusts the attester as it trusts the pairings of the chain: it checks the signature
 under the key it pinned for the attester, that the attester is the peer that answered, that the
-record is for this vault and names a server in the vault's set, and that it isn't about itself. A key
+record is for this vault and names a server in the vault's set (or, from the vault's home, one that
+has left it), and that it isn't about itself. A key
 learned this way is kept and used only for servers the receiver isn't paired with, and it is not
 enough to act as a home: a home record signed with it is quarantined and a promotion to it is held
 ("Home epochs, promotion and the fence"). A key from
 pairing always wins, a different key from another attester than the first is refused, and a
 rotation or revocation of the server's key (above) updates or drops it. A change from an origin
-that is neither paired nor in the vault's set is refused whatever key signed it. The replication
+that is neither paired, nor in the vault's set, nor known to have left it is refused whatever key
+signed it. The replication
 job asks at each visit, before it pulls.
 
 **Duplicate tags.** Where server matching is on for an owner, the device uploads the duplicate tags of

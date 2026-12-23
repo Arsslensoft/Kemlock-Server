@@ -465,6 +465,13 @@ impl HomeRecord {
     }
 }
 
+/// The index a signed home record says it has, unchecked: only to page past one that can't be
+/// checked.
+pub(crate) fn claimed_index(envelope: &[u8]) -> Option<u64> {
+    let signed = Signed::decode(envelope).ok()?;
+    HomeRecord::from_body(&signed.body).ok().map(|r| r.index)
+}
+
 /// Parses a signed home record and checks its signer's signature.
 pub fn open_home_record(envelope: &[u8], keys: &dyn KeyDirectory) -> Result<HomeRecord> {
     let signed = Signed::decode(envelope)?;

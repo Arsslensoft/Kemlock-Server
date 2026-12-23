@@ -2,8 +2,10 @@
 //!
 //! A home record is one home-only write on its way to the replicas. The home keeps, for each
 //! (kind, entity) pair, the payload it last published, and makes a new record only when the
-//! payload changed; the entity is named by the byte string under key 1 of every payload (a user
-//! id, a collection id, ...). Each record's index is [`home_index`] of the vault's epoch and the
+//! payload changed or the last one was made under an earlier epoch: a home that took over says
+//! the whole state again under its own signature, since a replica only quarantines what an
+//! earlier home signed. The entity is named by the byte string under key 1 of every payload (a
+//! user id, a collection id, ...). Each record's index is [`home_index`] of the vault's epoch and the
 //! next count within that epoch, so a home that was replaced and the one that replaced it never
 //! make two records with one index.
 
@@ -96,8 +98,9 @@ pub(crate) fn plan_home_records(records: &[StoredHomeRecord]) -> HomePlan {
 pub(crate) struct Publisher {
     settings: VaultFederation,
     next_seq: u64,
-    /// The last applied payload of each (kind, entity).
-    latest: HashMap<(String, Vec<u8>), Vec<u8>>,
+    /// The last applied payload of each (kind, entity), and whether it was made under the
+    /// vault's current epoch.
+    latest: HashMap<(String, Vec<u8>), (Vec<u8>, bool)>,
     /// How many records this pass has made.
     pub(crate) made: usize,
 }
@@ -106,12 +109,30 @@ impl Publisher {
     /// The entities of `kind` that have a live (not gone) record.
     pub(crate) fn live_keys(&self, kind: &str) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
-        for ((k, key), payload) in &self.latest {
+        for ((k, key), (payload, _)) in &self.latest {
             if k == kind && !is_gone(payload) {
                 out.push(key.clone());
             }
         }
         out
+    }
+
+    /// Every entity of `kind` a record was made for, gone ones included.
+    pub(crate) fn known_keys(&self, kind: &str) -> Vec<Vec<u8>> {
+        self.latest
+            .keys()
+            .filter(|(k, _)| k == kind)
+            .map(|(_, key)| key.clone())
+            .collect()
+    }
+
+    /// The entities of `kind` whose last record is of the current epoch.
+    pub(crate) fn current_keys(&self, kind: &str) -> Vec<Vec<u8>> {
+        self.latest
+            .iter()
+            .filter(|((k, _), (_, current))| k == kind && *current)
+            .map(|((_, key), _)| key.clone())
+            .collect()
     }
 }
 
@@ -120,7 +141,7 @@ impl Publisher {
     pub(crate) fn last(&self, kind: &str, key: &[u8]) -> Option<&[u8]> {
         self.latest
             .get(&(kind.to_owned(), key.to_vec()))
-            .map(Vec::as_slice)
+            .map(|(payload, _)| payload.as_slice())
     }
 }
 
@@ -188,7 +209,10 @@ impl<S: FedStore> Replica<S> {
             {
                 latest.insert(
                     (stored.record.kind.clone(), key),
-                    stored.record.payload.clone(),
+                    (
+                        stored.record.payload.clone(),
+                        stored.record.epoch == settings.epoch,
+                    ),
                 );
             }
         }
@@ -211,7 +235,11 @@ impl<S: FedStore> Replica<S> {
         let Some(key) = entity_key(&payload) else {
             return Ok(false);
         };
-        if publisher.latest.get(&(kind.to_owned(), key.clone())) == Some(&payload) {
+        if publisher
+            .latest
+            .get(&(kind.to_owned(), key.clone()))
+            .is_some_and(|(last, current)| *current && *last == payload)
+        {
             return Ok(false);
         }
         if payload.len() > MAX_PAYLOAD {
@@ -236,7 +264,9 @@ impl<S: FedStore> Replica<S> {
             .await?;
         publisher.next_seq += 1;
         publisher.made += 1;
-        publisher.latest.insert((kind.to_owned(), key), payload);
+        publisher
+            .latest
+            .insert((kind.to_owned(), key), (payload, true));
         Ok(true)
     }
 

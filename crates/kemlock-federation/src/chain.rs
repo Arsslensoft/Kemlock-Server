@@ -200,8 +200,9 @@ impl<S: FedStore> Replica<S> {
         let Some(mut publisher) = self.publisher(vault).await? else {
             return Ok(0);
         };
+        // Records of an earlier epoch count as not published: a new home says the chain again.
         let published = publisher
-            .live_keys(KIND)
+            .current_keys(KIND)
             .iter()
             .filter_map(|key| <[u8; 8]>::try_from(key.as_slice()).ok())
             .map(u64::from_be_bytes)

@@ -844,10 +844,19 @@ impl<S: FedStore> Replica<S> {
             // A relayed change is accepted from an origin we are paired with or one in the vault's
             // set (whose key a peer vouched for), and from no other.
             let origin = record.change.origin;
-            if origin != me && !direct.contains_key(&origin) && !settings.holds(origin) {
-                return Err(FedError::Refused(
-                    "a change from an origin outside the vault's set",
-                ));
+            // One that has left the set keeps what it wrote: the home vouched for it, or it was
+            // the home, and a key is still held that the signature verified under.
+            let former = settings.home_history.iter().any(|(_, s)| *s == origin)
+                && keys.contains_key(&origin);
+            if origin != me
+                && !direct.contains_key(&origin)
+                && !settings.holds(origin)
+                && !former
+            {
+                tracing::warn!(%origin, "a change from an origin outside the vault's set was left out");
+                counts.refused += 1;
+                counts.retry += 1;
+                continue;
             }
             // A change is applied once: one already held costs nothing, so a peer that sends the
             // same records again (a comparison fetches whatever differs) can't use up the quota of
@@ -1082,7 +1091,19 @@ impl<S: FedStore> Replica<S> {
             let (keys, pinned) = self.directory_with_pinned(vault).await?;
             let page_start = after;
             for envelope in envelopes {
-                let record: HomeRecord = home::open_home_record(&envelope, &keys)?;
+                // One record that can't be checked or placed (a server that has left the vault
+                // since) is left out; the newer ones behind it still apply.
+                let record: HomeRecord = match home::open_home_record(&envelope, &keys) {
+                    Ok(record) => record,
+                    Err(e) => {
+                        tracing::warn!(%peer, error = %e, "a home record that can't be checked was left out");
+                        sync.refused += 1;
+                        if let Some(index) = home::claimed_index(&envelope) {
+                            after = after.max(index);
+                        }
+                        continue;
+                    }
+                };
                 if record.vault != vault {
                     return Err(FedError::Invalid("a home record for another vault"));
                 }
@@ -1100,7 +1121,14 @@ impl<S: FedStore> Replica<S> {
                     .get_vault(vault)
                     .await?
                     .ok_or(FedError::UnknownVault)?;
-                let verdict = home::judge(&current, &record)?;
+                let verdict = match home::judge(&current, &record) {
+                    Ok(verdict) => verdict,
+                    Err(e) => {
+                        tracing::warn!(%peer, signer = %record.signer, error = %e, "a home record was left out");
+                        sync.refused += 1;
+                        continue;
+                    }
+                };
                 // A record an applied one of the same entity has replaced was held, and dropped, or
                 // is about to be: it is not stored again.
                 let entity =
@@ -1907,6 +1935,34 @@ mod tests {
                 .expect("get")
                 .expect("vault");
         assert_eq!(at_a.home, t.a.server_id(), "still the home");
+    }
+
+    #[tokio::test]
+    async fn a_new_home_says_again_what_the_old_one_said() {
+        use crate::cbor::Value;
+        let entity = Value::map(vec![(0, Value::Uint(1)), (1, Value::bytes(&[1; 16]))]).encode();
+        let t = two().await;
+        let a_id = t.a.server_id();
+        t.a.publish_home_record(t.vault, "k", entity.clone())
+            .await
+            .expect("publish");
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        t.b.pull_home_records(&mut from_a, a_id, t.vault)
+            .await
+            .expect("sync");
+        t.b.promote(t.vault, NOW).await.expect("promote");
+        // The same payload is made once more, under the new epoch, and then no more.
+        for expected in [true, false] {
+            assert_eq!(
+                t.b.publish_home_record(t.vault, "k", entity.clone())
+                    .await
+                    .expect("publish"),
+                Some(expected)
+            );
+        }
     }
 
     #[tokio::test]
