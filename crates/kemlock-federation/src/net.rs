@@ -110,7 +110,7 @@ impl Http {
     /// peer that sends more is cut off, not buffered.
     async fn read(mut response: reqwest::Response) -> Result<Vec<u8>> {
         if !response.status().is_success() {
-            return Err(unreachable_peer("the peer answered with an error status"));
+            return Err(unreachable_peer(crate::job::ANSWERED_WITH_ERROR));
         }
         if response
             .content_length()
