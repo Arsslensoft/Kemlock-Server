@@ -117,6 +117,12 @@ describe('SpaceListView', () => {
 });
 
 describe('SpaceDetailView', () => {
+  it('counts nobody for someone who is only invited', () => {
+    const invited = member(ME, { state: 'invited' });
+    view({ detail: detail({ view: spaceView({ me: invited }), readable: false, name: null }) });
+    expect(screen.getByText(/^You are /)).not.toHaveTextContent('collection');
+  });
+
   it('shows the members with their states and the open names', () => {
     view();
     expect(screen.getByRole('heading', { name: 'Example Co', level: 1 })).toBeInTheDocument();

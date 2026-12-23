@@ -613,11 +613,14 @@ export function SpaceDetailView({
         <div>
           <h1 className="page-title">{title}</h1>
           <p className="lede">
-            {t('space.detail.meta', {
-              role: t(`space.role.${me.role}`),
-              members: members.length,
-              collections: view.collections.length,
-            })}
+            {/* Not confirmed: the server shows neither the members nor the collections to count. */}
+            {me.state === 'confirmed'
+              ? t('space.detail.meta', {
+                  role: t(`space.role.${me.role}`),
+                  members: members.length,
+                  collections: view.collections.length,
+                })
+              : t('space.detail.metaInvited', { role: t(`space.role.${me.role}`) })}
           </p>
         </div>
         <div className="actions">
