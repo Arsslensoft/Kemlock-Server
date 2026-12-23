@@ -1920,7 +1920,11 @@ async fn a_wrong_code_after_a_right_password_says_so_and_nothing_else_changes() 
     let thief = rig.device();
     for uri in [email, recovery] {
         let reply = rig
-            .call(&thief, uri, json!({"challenge": challenge, "code": "wrong!"}))
+            .call(
+                &thief,
+                uri,
+                json!({"challenge": challenge, "code": "wrong!"}),
+            )
             .await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");
         assert_eq!(reply.problem(), "unauthorized", "{uri}");

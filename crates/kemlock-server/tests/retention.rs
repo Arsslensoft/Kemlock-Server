@@ -2,7 +2,7 @@
 //! deletion grace period ended is erased, and only one replica runs it at a time.
 
 use kemlock_app::admin::AccountErasure;
-use kemlock_app::notices::{Notice, Notices};
+use kemlock_app::notices::{Notices};
 use kemlock_app::ports::{Event, UserRepo};
 use kemlock_app::privacy::{AccountEraser, EraseAccount, PrivacyLog};
 use kemlock_blob::ObjectBlobStore;
