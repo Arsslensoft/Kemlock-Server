@@ -65,6 +65,18 @@ pub trait EmergencyRepo: Send + Sync {
         &self,
     ) -> impl Future<Output = Result<Vec<EmergencyGrant>, StoreError>> + Send;
 
+    /// When the grantor was last mailed about the grant's request, if ever.
+    fn request_told_at(
+        &self,
+        id: GrantId,
+    ) -> impl Future<Output = Result<Option<OffsetDateTime>, StoreError>> + Send;
+
+    fn set_request_told_at(
+        &self,
+        id: GrantId,
+        at: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     fn remove_grant(&self, id: GrantId) -> impl Future<Output = Result<(), StoreError>> + Send;
 }
 
@@ -97,6 +109,15 @@ pub struct EmergencyNotice {
 
 pub trait EmergencyNotices: Send + Sync {
     fn notify(&self, notice: EmergencyNotice) -> impl Future<Output = ()> + Send;
+
+    /// [`notify`](EmergencyNotices::notify), and whether the mail went out, so the owner's notice
+    /// of a request can be tried again. The default can't tell, so it says yes.
+    fn notify_checked(&self, notice: EmergencyNotice) -> impl Future<Output = bool> + Send {
+        async move {
+            self.notify(notice).await;
+            true
+        }
+    }
 }
 
 impl EmergencyNotices for crate::devices::LogNotices {

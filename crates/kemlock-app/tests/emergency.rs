@@ -149,6 +149,39 @@ async fn each_step_tells_the_other_party() {
 }
 
 #[tokio::test]
+async fn a_request_whose_mail_failed_is_told_again_and_once_more_before_the_wait_ends() {
+    let s = scene().await;
+    let access = emergency_access(&s.world, &s.notices);
+    let grant = s.confirmed(EmergencyKind::View, 7).await;
+    let requests = || -> Vec<u32> {
+        s.notices
+            .emergency()
+            .into_iter()
+            .filter(|n| n.event == EmergencyEvent::RecoveryInitiated)
+            .map(|n| n.wait_days)
+            .collect()
+    };
+    let timer = approve_due(&s.world, &s.notices);
+
+    s.notices.set_mail_down(true);
+    access.initiate(&s.kim, grant.id).await.expect("asks");
+    timer.execute().await.expect("runs");
+    assert!(requests().is_empty(), "nothing went out");
+
+    s.world.env.clock.advance(Duration::days(1));
+    s.notices.set_mail_down(false);
+    timer.execute().await.expect("runs");
+    timer.execute().await.expect("runs");
+    assert_eq!(requests(), [6], "told once, with the days that are left");
+
+    // One reminder in the last day of the wait.
+    s.world.env.clock.advance(Duration::days(5));
+    timer.execute().await.expect("runs");
+    timer.execute().await.expect("runs");
+    assert_eq!(requests(), [6, 1]);
+}
+
+#[tokio::test]
 async fn the_timer_waits_for_the_wait_time() {
     let s = scene().await;
     let access = emergency_access(&s.world, &s.notices);

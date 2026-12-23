@@ -200,6 +200,11 @@ fn access_label(kind: EmergencyKind) -> &'static str {
 fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
     let access = access_label(notice.kind);
     let days = notice.wait_days;
+    let span = if days == 1 {
+        "1 day".to_owned()
+    } else {
+        format!("{days} days")
+    };
     let (subject, lead) = match notice.event {
         EmergencyEvent::Invited => (
             "You were named an emergency contact",
@@ -226,7 +231,7 @@ fn emergency(notice: &EmergencyNotice, brand: &Branding) -> Rendered {
             "Emergency access was requested",
             format!(
                 "Your emergency contact asked for {access} to your vault. It is granted in \
-                 {days} days unless you refuse. If this isn't right, open the app and reject \
+                 {span} unless you refuse. If this isn't right, open the app and reject \
                  the request now."
             ),
         ),

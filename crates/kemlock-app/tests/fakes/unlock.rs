@@ -20,6 +20,7 @@ use kemlock_domain::unlock::{
 };
 use kemlock_domain::{DeviceId, Email, UserId};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 
@@ -28,6 +29,7 @@ struct UnlockInner {
     requests: HashMap<ApprovalId, AuthRequest>,
     copies: HashMap<DeviceId, DeviceKeyCopy>,
     grants: HashMap<GrantId, EmergencyGrant>,
+    told: HashMap<GrantId, OffsetDateTime>,
 }
 
 /// The maps behind the three repositories.
@@ -304,6 +306,19 @@ impl EmergencyRepo for FakeStore {
             .collect())
     }
 
+    async fn request_told_at(&self, id: GrantId) -> Result<Option<OffsetDateTime>, StoreError> {
+        Ok(self.unlock.lock().told.get(&id).copied())
+    }
+
+    async fn set_request_told_at(
+        &self,
+        id: GrantId,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        self.unlock.lock().told.insert(id, at);
+        Ok(())
+    }
+
     async fn remove_grant(&self, id: GrantId) -> Result<(), StoreError> {
         self.unlock.lock().grants.remove(&id);
         Ok(())
@@ -315,9 +330,15 @@ impl EmergencyRepo for FakeStore {
 pub(crate) struct FakeNotices {
     devices: Arc<Mutex<Vec<NewDeviceNotice>>>,
     emergency: Arc<Mutex<Vec<EmergencyNotice>>>,
+    /// Emergency mails don't go out, as with a mail server that is down.
+    mail_down: Arc<AtomicBool>,
 }
 
 impl FakeNotices {
+    pub(crate) fn set_mail_down(&self, down: bool) {
+        self.mail_down.store(down, Ordering::SeqCst);
+    }
+
     pub(crate) fn new_devices(&self) -> Vec<NewDeviceNotice> {
         self.devices
             .lock()
@@ -348,6 +369,14 @@ impl EmergencyNotices for FakeNotices {
             .lock()
             .expect("the notices lock isn't poisoned")
             .push(notice);
+    }
+
+    async fn notify_checked(&self, notice: EmergencyNotice) -> bool {
+        if self.mail_down.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.notify(notice).await;
+        true
     }
 }
 

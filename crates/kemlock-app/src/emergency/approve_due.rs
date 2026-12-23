@@ -9,6 +9,7 @@ use crate::error::AppError;
 use crate::platform::Platform;
 use crate::ports::{Event, EventLog, UserRepo};
 use kemlock_domain::unlock::{EmergencyGrant, EmergencyState};
+use time::{Duration, OffsetDateTime};
 
 #[derive(Debug)]
 pub struct ApproveDue<U, R, N, E, V> {
@@ -29,6 +30,9 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         let mut approved = 0;
         for mut grant in self.grants.recovering_grants().await? {
             if !grant.is_due(now) {
+                if let Err(e) = self.remind(&grant, now).await {
+                    tracing::warn!(error = %e, "couldn't tell a grantor of a running request");
+                }
                 continue;
             }
             // As read: the timer writes only over this very version of the grant.
@@ -71,6 +75,44 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
             self.tell_both(&grant).await;
         }
         Ok(approved)
+    }
+
+    /// Tells the grantor of a running request again when the mail about it didn't go out, and once
+    /// more in the last day of the wait.
+    async fn remind(&self, grant: &EmergencyGrant, now: OffsetDateTime) -> Result<(), AppError> {
+        let (Some(since), Some(due)) = (grant.recovery_initiated_at, grant.due_at()) else {
+            return Ok(());
+        };
+        let told = self
+            .grants
+            .request_told_at(grant.id)
+            .await?
+            .filter(|at| *at >= since);
+        let last_day = due - Duration::days(1);
+        if told.is_some_and(|at| now < last_day || at >= last_day) {
+            return Ok(());
+        }
+        if self.users.account_disabled(grant.grantor).await?
+            || self.users.erasure_pending(grant.grantor).await?.is_some()
+        {
+            return Ok(());
+        }
+        let Some(grantor) = self.users.by_id(grant.grantor).await? else {
+            return Ok(());
+        };
+        // The days that are left, a started one counted whole.
+        let left = ((due - now).whole_seconds().max(0) + 86_399) / 86_400;
+        let notice = EmergencyNotice {
+            to: grantor.email,
+            grant: grant.id,
+            event: EmergencyEvent::RecoveryInitiated,
+            kind: grant.kind,
+            wait_days: u32::try_from(left).unwrap_or(grant.wait_days),
+        };
+        if self.notices.notify_checked(notice).await {
+            self.grants.set_request_told_at(grant.id, now).await?;
+        }
+        Ok(())
     }
 
     async fn tell_both(&self, grant: &EmergencyGrant) {

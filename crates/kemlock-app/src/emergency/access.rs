@@ -221,8 +221,25 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         self.save(&grant, from).await?;
         self.record("emergency.initiate", actor, id).await;
         if let Some(grantor) = self.users.by_id(grant.grantor).await? {
-            self.notify(grantor.email, &grant, EmergencyEvent::RecoveryInitiated)
+            let told = self
+                .notices
+                .notify_checked(EmergencyNotice {
+                    to: grantor.email,
+                    grant: grant.id,
+                    event: EmergencyEvent::RecoveryInitiated,
+                    kind: grant.kind,
+                    wait_days: grant.wait_days,
+                })
                 .await;
+            // A mail that didn't go out is tried again by the timer (`ApproveDue`).
+            if told
+                && let Err(e) = self
+                    .grants
+                    .set_request_told_at(grant.id, self.env.now())
+                    .await
+            {
+                tracing::warn!(error = %e, "couldn't note that a grantor was told");
+            }
         }
         Ok(grant)
     }

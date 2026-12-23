@@ -361,6 +361,25 @@ async fn emergency(store: &SqlStore) {
         1
     );
 
+    // When the owner was told of the request is kept beside the grant, and a write of the grant
+    // leaves it.
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(None)
+    );
+    EmergencyRepo::set_request_told_at(store, grant.id, started)
+        .await
+        .expect("noted");
+    assert!(
+        EmergencyRepo::save_grant(store, &grant, EmergencyState::RecoveryInitiated)
+            .await
+            .expect("save")
+    );
+    assert_eq!(
+        EmergencyRepo::request_told_at(store, grant.id).await,
+        Ok(Some(started))
+    );
+
     // The timer and the grantor race: whichever saves first from `RecoveryInitiated` wins.
     let mut approved = grant.clone();
     approved
