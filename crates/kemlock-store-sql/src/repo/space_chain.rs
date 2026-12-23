@@ -7,7 +7,7 @@
 //! `apply_in` every other space change goes through). Of two racing appends one wins; the other
 //! finds the head moved, or loses the unique key of `(space, seq)`, and is `Stale`.
 
-use super::items::{release_written, write_in};
+use super::items::{lock_meta, release_written, write_in};
 use super::spaces::{apply_in, ensure_items_of, finish, link_item};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
@@ -197,6 +197,13 @@ impl SpaceChainRepo for SqlStore {
         let expected = append.expected;
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            // Before any plain read, when items are written too: on MySQL a transaction reads,
+            // ever after, what was there at its first one, and `write_in` must see the next
+            // sequence number as it is once its lock is held. The order is also the one item
+            // writes take their locks in.
+            if !append.writes.is_empty() {
+                lock_meta(&txn).await?;
+            }
             let stored = head_in(&txn, space).await?;
             if stored != append.expected {
                 return Ok(AppendOutcome::Stale(stored));
