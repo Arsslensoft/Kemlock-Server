@@ -385,6 +385,52 @@ describe('files are sent after the item is saved', () => {
     });
   });
 
+  describe('a save whose answer was lost', () => {
+    /** The second save (the one naming the file) stores it, then loses the answer. */
+    function losing(w: ReturnType<typeof world>, stored: boolean) {
+      let calls = 0;
+      return async (input: SaveInput) => {
+        calls += 1;
+        if (calls === 2) {
+          if (stored) await w.save(input);
+          throw new Error('the connection dropped');
+        }
+        return w.save(input);
+      };
+    }
+
+    it('is a save when the server has it after all', async () => {
+      const w = world();
+      const deps = { ...w.deps, save: losing(w, true), refresh: async () => true };
+      const outcome = await saveWithExtras(deps, request({ result: note([chosen()], { rollbackOnFailure: true }) }));
+      expect(outcome.item.data?.['attachments']).toHaveLength(1);
+      expect(w.files.remove).not.toHaveBeenCalled();
+      expect(w.removeItem).not.toHaveBeenCalled();
+    });
+
+    it('takes nothing off the server when it can not be read back', async () => {
+      const w = world();
+      const deps = { ...w.deps, save: losing(w, true), refresh: async () => false };
+      await expect(
+        saveWithExtras(deps, request({ result: note([chosen()], { rollbackOnFailure: true }) })),
+      ).rejects.toBeInstanceOf(UploadError);
+      expect(w.files.remove).not.toHaveBeenCalled();
+      expect(w.removeItem).not.toHaveBeenCalled();
+    });
+
+    it('takes the files back when the server does not name them', async () => {
+      const w = world();
+      const deps = { ...w.deps, save: losing(w, false), refresh: async () => true };
+      const failure = (await saveWithExtras(
+        deps,
+        request({ result: note([chosen()], { rollbackOnFailure: true }) }),
+      ).catch((e: unknown) => e)) as UploadError;
+      expect(failure.uploaded).toEqual([]);
+      expect(w.files.remove).toHaveBeenCalledOnce();
+      expect(w.removeItem).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('a retry', () => {
     const named = (id: string, serverId: string) => ({
       id,

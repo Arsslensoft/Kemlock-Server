@@ -2,12 +2,13 @@
 // first copies the files the kept note lacks onto it (attachmentCopy.ts); the batch then names them,
 // so a merge that fails leaves no file behind and no item naming one the server lacks.
 import { useMutation } from '@tanstack/react-query';
+import { mayHaveLanded } from '@/api/errors';
 import { queryClient } from '@/app/services';
 import { saveBatch } from '@/features/vault/batch';
 import { removeFiles } from '@/features/vault/fileCopy';
 // The vault's own writes: signed, and listed in the signed manifest.
 import { deps, itemFiles, vaultKey } from '@/features/vault/hooks';
-import { type VaultItem, vaultStore } from '@/features/vault/vault';
+import { type VaultItem, syncVault, vaultStore } from '@/features/vault/vault';
 import { copyAttachments } from './attachmentCopy';
 import { type MergePlan, applyCopies, mergeWrites, undoWrites } from './merge';
 
@@ -24,6 +25,21 @@ export interface Merged {
   copiedFiles: string[];
 }
 
+/**
+ * Whether the copied files may come off the kept note after the merge failed: it may have been
+ * stored with its answer lost, and then the note names them. Kept when that can't be found out.
+ */
+async function notNamed(kept: VaultItem, error: unknown): Promise<boolean> {
+  if (!mayHaveLanded(error)) return true;
+  try {
+    await syncVault(deps, vaultStore);
+  } catch {
+    return false;
+  }
+  const now = vaultStore.items.get(kept.id);
+  return now !== undefined && now.data !== null && now.revision === kept.revision;
+}
+
 export function useMergeActions() {
   const merge = useMutation({
     mutationFn: async (plan: MergePlan): Promise<Merged> => {
@@ -33,7 +49,7 @@ export function useMergeActions() {
         const saved = await saveBatch(deps, vaultStore, mergeWrites(written, new Date()));
         return { plan: written, saved, copiedFiles: copied.files };
       } catch (error) {
-        await removeFiles(itemFiles, plan.kept.id, copied.files);
+        if (await notNamed(plan.kept, error)) await removeFiles(itemFiles, plan.kept.id, copied.files);
         throw error;
       }
     },

@@ -47,7 +47,7 @@ export default function NewItem() {
   const search = useSearch({ strict: false }) as { kind?: KnownKind; copyOf?: string };
   const { item, isLoading } = useVaultItem(itemId);
   const copying = useVaultItem(search.copyOf);
-  const { save, remove } = useVaultActions();
+  const { save, remove, readBack } = useVaultActions();
   // Where a new item goes: '' is the account's own vault, otherwise `<space id>/<collection id>`. Until
   // the person picks, a copy goes where its original is, when they may write there.
   const [picked, setWhere] = useState<string | undefined>(undefined);
@@ -194,6 +194,7 @@ export default function NewItem() {
           lookup: (id) => vaultStore.items.get(id),
           files: itemFiles,
           removeItem: (made) => remove.mutateAsync(made),
+          refresh: readBack,
         },
         {
           existing,

@@ -56,6 +56,14 @@ export class SessionRenewedError extends Error {
   }
 }
 
+/**
+ * Whether a write that failed like this may have been stored all the same: the answer was lost, or
+ * the server failed after it could have committed. Only a refusal (4xx) says nothing was written.
+ */
+export function mayHaveLanded(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408;
+}
+
 export function isApiError(error: unknown, slug?: string): error is ApiError {
   return error instanceof ApiError && (slug === undefined || error.slug === slug);
 }

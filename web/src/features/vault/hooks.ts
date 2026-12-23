@@ -273,6 +273,21 @@ async function afterFailure(): Promise<void> {
   await queryClient.invalidateQueries({ queryKey: vaultKey });
 }
 
+/**
+ * Reads the vault again, after a write whose answer was lost. Twice: the first may join a sync
+ * that began before the write. False when the server can't be read.
+ */
+async function readBack(): Promise<boolean> {
+  try {
+    await syncCoordinator.runSync();
+    await syncCoordinator.runSync();
+    publish();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function useVaultActions() {
   const save = useMutation({
     mutationFn: (input: SaveInput) => saveItem(deps, vaultStore, input),
@@ -326,7 +341,7 @@ export function useVaultActions() {
       writable: boolean;
       /** A passkey of a space whose key this person's grants hide: it can't leave the space. */
       keyHidden?: boolean;
-    }) => moveItem(deps, vaultStore, item, target, { linked, writable, keyHidden, files: itemFiles }),
+    }) => moveItem(deps, vaultStore, item, target, { linked, writable, keyHidden, files: itemFiles, refresh: readBack }),
     onSuccess: publish,
     onError: afterFailure,
   });
@@ -338,7 +353,7 @@ export function useVaultActions() {
     onSuccess: publish,
     onError: afterFailure,
   });
-  return { save, saveMany, trash, restore, remove, empty, link, move };
+  return { save, saveMany, trash, restore, remove, empty, link, move, readBack };
 }
 
 export const unlistedKey = ['vault-unlisted'] as const;

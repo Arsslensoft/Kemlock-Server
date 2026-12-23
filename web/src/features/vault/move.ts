@@ -19,6 +19,7 @@
 // (`keyHidden`) stays in its space: moving it out would hand over the key.
 //
 // No React in here: it is tested with fakes.
+import { mayHaveLanded } from '@/api/errors';
 import type { ItemFiles } from '@/api/itemFiles';
 import { saveBatch } from './batch';
 import { filesOf, fileOf } from './details/files';
@@ -129,6 +130,11 @@ export interface MoveOptions {
   writable?: boolean | undefined;
   /** Whether this person's grants hide the item's passwords (a passkey's private key): see `targetRefusal`. */
   keyHidden?: boolean | undefined;
+  /**
+   * Reads the vault again after a write whose answer was lost: false when that can't be done, and
+   * then nothing is taken off the server.
+   */
+  refresh?: (() => Promise<boolean>) | undefined;
 }
 
 /**
@@ -189,9 +195,11 @@ export async function moveItem(
     fields: withoutServerFiles(body),
   });
   let sent: string[] = [];
+  let batched = false;
   try {
     const copied = await copyFiles(files, item.id, stub.id, item.data as ItemData);
     sent = copied.uploaded;
+    batched = true;
     const [moved] = await saveBatch(
       moveDeps,
       store,
@@ -203,6 +211,17 @@ export async function moveItem(
     await removeFiles(files, item.id, oldFiles);
     return moved;
   } catch (error) {
+    // The batch that names the new files and deletes the old item may have been stored: the files
+    // come off only once the server is seen not to name them.
+    if (batched && options.refresh && mayHaveLanded(error)) {
+      if (!(await options.refresh())) throw error;
+      const now = store.items.get(stub.id);
+      if (!now || now.data === null) throw error;
+      if (now.revision > stub.revision) {
+        await removeFiles(files, item.id, oldFiles);
+        return now;
+      }
+    }
     await removeFiles(files, stub.id, sent);
     try {
       await deleteForGood(deps, store, stub);
