@@ -150,6 +150,56 @@ fn map_note(lines: &[&str], known: &[&str]) -> Mapped {
     out
 }
 
+/// The columns of a form-fill export that a card or an identity is made from.
+const FORM_COLUMNS: [&str; 18] = [
+    "profilename",
+    "profilelanguage",
+    "notes",
+    "title",
+    "firstname",
+    "middlename",
+    "lastname",
+    "address1",
+    "address2",
+    "address3",
+    "city",
+    "state",
+    "zip",
+    "country",
+    "phone",
+    "email",
+    "username",
+    "company",
+];
+
+/// Keeps what a form-fill row holds that nothing above takes: other columns, the card columns of a
+/// row that makes no card, and a card number or expiry that doesn't read as one.
+fn keep_unread(
+    record: &Record<'_>,
+    card: Option<&Card>,
+    identity: bool,
+    fields: &mut Vec<CustomField>,
+    notes: &mut Option<String>,
+) {
+    for (key, value) in record.pairs() {
+        let taken = match key {
+            "ssn" => identity,
+            "ccname" | "cccsc" => card.is_some(),
+            "ccnum" => card.is_some_and(|c| c.number.is_some()),
+            "ccexp" => card.is_some_and(|c| c.exp_month.is_some() && c.exp_year.is_some()),
+            _ => FORM_COLUMNS.contains(&key),
+        };
+        if !taken {
+            let kind = if matches!(key, "ssn" | "ccnum" | "cccsc") {
+                FieldKind::Hidden
+            } else {
+                FieldKind::Text
+            };
+            kvp(fields, notes, key, value, kind);
+        }
+    }
+}
+
 fn card_from_record(record: &Record<'_>) -> Card {
     let number = record.get("ccnum").and_then(card_number);
     let mut card = Card {
@@ -260,26 +310,41 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
             .iter()
             .any(|k| nonblank(record.get(k)).is_some());
             if is_identity {
-                if nonblank(record.get("ccnum")).is_some() {
-                    b.card(Card {
-                        name: name.clone(),
-                        meta: meta.clone(),
-                        ..card_from_record(&record)
-                    });
-                }
-                b.identity(Identity {
+                let has_card = nonblank(record.get("ccnum")).is_some();
+                let card = has_card.then(|| Card {
+                    name: name.clone(),
+                    meta: meta.clone(),
+                    ..card_from_record(&record)
+                });
+                let mut identity = Identity {
                     name,
                     notes,
                     meta,
                     ..identity_from_record(&record)
-                });
+                };
+                keep_unread(
+                    &record,
+                    card.as_ref(),
+                    true,
+                    &mut identity.fields,
+                    &mut identity.notes,
+                );
+                if let Some(card) = card {
+                    b.card(card);
+                }
+                b.identity(identity);
             } else {
-                b.card(Card {
+                let mut card = Card {
                     name,
                     notes,
                     meta,
                     ..card_from_record(&record)
-                });
+                };
+                let (mut fields, mut notes) = (Vec::new(), card.notes.take());
+                keep_unread(&record, Some(&card), false, &mut fields, &mut notes);
+                card.fields = fields;
+                card.notes = notes;
+                b.card(card);
             }
             continue;
         }

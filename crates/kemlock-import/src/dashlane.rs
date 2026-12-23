@@ -376,6 +376,7 @@ fn personal_identity(b: &mut Builder<'_>, table: &Table) {
     for rec in table.records() {
         let mut mapped: Vec<&str> = MAPPED.to_vec();
         match rec.get("type").unwrap_or("") {
+            // The identity has one place for each of these: a further row is kept as fields.
             "name" => {
                 let joined = format!(
                     "{} {} {}",
@@ -393,13 +394,47 @@ fn personal_identity(b: &mut Builder<'_>, table: &Table) {
             }
             "email" => {
                 if let Some(email) = nonblank(rec.get("email")) {
-                    identity.email = Some(email);
+                    if identity.email.is_none() {
+                        identity.email = Some(email);
+                    } else {
+                        kvp(
+                            &mut identity.fields,
+                            &mut notes,
+                            "email",
+                            &email,
+                            FieldKind::Text,
+                        );
+                    }
                 }
             }
             "number" => {
                 if let Some(phone) = nonblank(rec.get("phone_number")) {
-                    identity.phone = Some(phone);
+                    if identity.phone.is_none() {
+                        identity.phone = Some(phone);
+                    } else {
+                        kvp(
+                            &mut identity.fields,
+                            &mut notes,
+                            "phone_number",
+                            &phone,
+                            FieldKind::Text,
+                        );
+                    }
                 }
+            }
+            "address" if identity.address.is_some() => {
+                let parts: Vec<&str> = ["address", "city", "state", "zip", "country"]
+                    .iter()
+                    .filter_map(|&key| rec.get(key))
+                    .filter(|part| !is_blank(part))
+                    .collect();
+                kvp(
+                    &mut identity.fields,
+                    &mut notes,
+                    "address",
+                    &parts.join(", "),
+                    FieldKind::Text,
+                );
             }
             "address" => {
                 let address = identity.address.get_or_insert_with(Address::default);
@@ -587,6 +622,35 @@ mod tests {
         assert_eq!(address.country.as_deref(), Some("GB"));
         let names: Vec<&str> = id.fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["place_of_birth", "email_type"]);
+    }
+
+    #[test]
+    fn a_second_email_number_or_address_is_kept() {
+        let text = "type,first_name,email,phone_number,address,city\n\
+                    name,Ada,,,,\n\
+                    email,,a@example.com,,,\n\
+                    email,,b@example.com,,,\n\
+                    number,,,1,,\n\
+                    number,,,2,,\n\
+                    address,,,,1 Way,London\n\
+                    address,,,,2 Way,Leeds\n";
+        let batch = read(text.as_bytes()).expect("batch");
+        let id = &batch.identities[0];
+        assert_eq!(id.email.as_deref(), Some("a@example.com"));
+        assert_eq!(id.phone.as_deref(), Some("1"));
+        let fields: Vec<(&str, &str)> = id
+            .fields
+            .iter()
+            .map(|f| (f.name.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                ("email", "b@example.com"),
+                ("phone_number", "2"),
+                ("address", "2 Way, Leeds")
+            ]
+        );
     }
 
     #[test]
