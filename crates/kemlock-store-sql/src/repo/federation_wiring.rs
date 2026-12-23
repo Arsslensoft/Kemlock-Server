@@ -1002,9 +1002,7 @@ impl MemberStore for SqlStore {
             .one(self.writer())
             .await
             .store()?
-            .is_some_and(|row| {
-                row.user_id == user.0 && row.registered_jkt.as_deref() == Some(jkt)
-            });
+            .is_some_and(|row| row.user_id == user.0 && row.registered_jkt.as_deref() == Some(jkt));
         Ok(registered
             && identities::Entity::find()
                 .filter(identities::Column::UserId.eq(user.0))

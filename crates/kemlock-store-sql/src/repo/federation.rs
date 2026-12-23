@@ -1189,10 +1189,7 @@ impl PeerRepo for SqlStore {
         lock_meta(&txn).await?;
         // Our vaults lose it from their replica order, so a server paired again holds nothing an
         // admin didn't choose again. Its promotions go from every vault held here.
-        let held = vault_federation::Entity::find()
-            .all(&txn)
-            .await
-            .store()?;
+        let held = vault_federation::Entity::find().all(&txn).await.store()?;
         for row in held {
             let mut vault = row.into_domain()?;
             // Nothing a server that is no longer a peer signed waits to be accepted.

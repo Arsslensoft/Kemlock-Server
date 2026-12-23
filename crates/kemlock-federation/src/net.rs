@@ -516,7 +516,11 @@ mod tests {
             assert_eq!(error_of(status), crate::job::TURNED_DOWN, "{status}");
         }
         for status in [302, 401, 403, 404, 405, 408, 429, 500, 502, 503, 504] {
-            assert_eq!(error_of(status), crate::job::ANSWERED_WITH_ERROR, "{status}");
+            assert_eq!(
+                error_of(status),
+                crate::job::ANSWERED_WITH_ERROR,
+                "{status}"
+            );
         }
     }
 
