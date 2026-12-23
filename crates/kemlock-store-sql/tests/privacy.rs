@@ -331,13 +331,23 @@ async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
     for row in [&old, &live, &waiting] {
         TokenRepo::insert(&store, row).await.expect("insert");
     }
-    TokenRepo::revoke_family(&store, Uuid::new_v4())
+    let revoked = Uuid::new_v4();
+    TokenRepo::revoke_family(&store, revoked)
         .await
         .expect("revoked now");
+    let of_revoked = RefreshToken {
+        family: revoked,
+        ..token(4, cutoff + Duration::days(1))
+    };
 
     assert_eq!(
         RetentionStore::purge_refresh_tokens(&store, cutoff, cutoff).await,
         Ok(1)
+    );
+    // A revocation newer than the cutoff stays: its family takes no token.
+    assert_eq!(
+        TokenRepo::insert(&store, &of_revoked).await,
+        Err(StoreError::NotFound)
     );
     let left = TokenRepo::device_tokens(&store, phone.id)
         .await
@@ -352,6 +362,16 @@ async fn expired_refresh_tokens_and_old_revocations_are_deleted() {
             .and_then(|t| t.successor_salt),
         Some([9; 32])
     );
+
+    // An older one is deleted.
+    RetentionStore::purge_refresh_tokens(
+        &store,
+        cutoff,
+        OffsetDateTime::now_utc() + Duration::days(1),
+    )
+    .await
+    .expect("purged");
+    assert_eq!(TokenRepo::insert(&store, &of_revoked).await, Ok(()));
 }
 
 // ---------------------------------------------------------------------------------------------

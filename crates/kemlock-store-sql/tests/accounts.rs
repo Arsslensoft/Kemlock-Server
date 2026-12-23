@@ -358,6 +358,40 @@ async fn successors(store: &SqlStore, owner: &UserId, phone: &DeviceId) {
     );
 }
 
+/// A renewal retiring a successor races the successor's own use: on whichever backend, it is one
+/// or the other, never both and never neither.
+async fn a_successor_is_retired_or_used_never_both(store: &SqlStore) {
+    let owner = user(&unique_email("retire-or-use"));
+    UserRepo::insert(store, &owner).await.expect("insert user");
+    let phone = device(owner.id, "Phone", datetime!(2026-01-01 00:00:00 UTC));
+    DeviceRepo::upsert(store, &phone).await.expect("upsert");
+    let now = datetime!(2026-01-10 10:00:00 UTC);
+    for _ in 0..20 {
+        let token = refresh_token(&owner.id, &phone.id, 30);
+        TokenRepo::insert(store, &token).await.expect("insert");
+        TokenRepo::take(store, token.hash, now, [1; 32])
+            .await
+            .expect("take");
+        let successor = refresh_token(&owner.id, &phone.id, 31);
+        TokenRepo::insert(store, &successor).await.expect("insert");
+        let retired = RefreshToken {
+            used_at: Some(now),
+            ..successor.clone()
+        };
+
+        let (replaced, seen) = tokio::join!(
+            TokenRepo::replace_successor(store, token.hash, [1; 32], [2; 32], &retired, now),
+            TokenRepo::take(store, successor.hash, now, [3; 32]),
+        );
+        let seen = seen.expect("take").expect("the successor is stored");
+        assert_eq!(
+            replaced,
+            Ok(seen.used_at.is_some()),
+            "retired exactly when its own use found it used"
+        );
+    }
+}
+
 async fn tokens(store: &SqlStore) {
     let owner = user(&unique_email("tokens"));
     UserRepo::insert(store, &owner).await.expect("insert user");
@@ -1001,6 +1035,7 @@ async fn run_all(store: &SqlStore) {
     devices(store).await;
     clearing_a_key(store).await;
     tokens(store).await;
+    a_successor_is_retired_or_used_never_both(store).await;
     two_factor(store).await;
     two_factor_update_method_locks_the_account(store).await;
     second_step_attempts_are_reserved_atomically_and_kept(store).await;
