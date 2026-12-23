@@ -145,6 +145,16 @@ describe('the space list', () => {
 });
 
 describe('reading one space', () => {
+  it('shows an invited person their own row, without asking for what they may not read', async () => {
+    const { spaceDeps, api } = deps();
+    const view = spaceView();
+    api.get.mockResolvedValue({ ...view, me: { ...view.me, state: 'invited', sealedSpaceKey: null } });
+    api.members.mockRejectedValue(new ApiError(404, undefined));
+    const loaded = await loadSpaceDetail(spaceDeps, SPACE);
+    expect(loaded.members.map((member) => [member.user, member.state])).toEqual([[view.me.user, 'invited']]);
+    expect(loaded.readable).toBe(false);
+  });
+
   it('awaits confirmation for unsigned keys on a fresh browser, then opens them read-only', async () => {
     const { spaceDeps, crypto } = deps();
     const unconfirmed = await loadSpaceDetail(spaceDeps, SPACE);

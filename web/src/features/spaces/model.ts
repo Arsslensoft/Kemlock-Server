@@ -524,10 +524,34 @@ export async function acceptUnsignedSpace(deps: SpaceDeps, spaceId: string): Pro
   );
 }
 
+/** The person's own row, where the list of members isn't theirs to read. */
+function ownRow(member: MemberDto): MemberViewDto {
+  return {
+    ...member,
+    email: '',
+    name: null,
+    publicBundle: '',
+    bundleSignature: '',
+    userKeyVersion: 0,
+    needsReconfirmation: false,
+  };
+}
+
 export async function loadSpaceDetail(deps: SpaceDeps, spaceId: string): Promise<SpaceDetail> {
-  const [served, servedMembers] = await Promise.all([deps.api.get(spaceId), deps.api.members(spaceId)]);
+  // Asked at once, but the answer is only for confirmed members: an invited person is told the
+  // list doesn't exist (404).
+  const membersAsked = deps.api.members(spaceId);
+  membersAsked.catch(() => undefined);
+  const served = await deps.api.get(spaceId);
   const me = signedInAccount(deps, served.me.user);
   const trust = await checkSpaceChain(deps, spaceId, me);
+  // Invited, or waiting to be confirmed: their own row and nothing else, no name and no keys. The
+  // history is still checked, and first contact still comes before the invitation can be accepted.
+  if (served.me.state !== 'confirmed') {
+    const members = [ownRow(served.me)];
+    return { view: served, members, readable: false, trust, name: null, collections: [], groups: [] };
+  }
+  const servedMembers = await membersAsked;
   let view = served;
   let members = servedMembers;
   let readable = false;
