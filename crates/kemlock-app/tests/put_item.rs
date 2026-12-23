@@ -215,7 +215,11 @@ async fn an_id_taken_by_another_account_answers_the_same_whatever_revision_is_gu
             .put_item()
             .execute(&actor(alex), write(alex, id, expected, 4))
             .await;
-        assert_eq!(result, Err(AppError::Duplicate), "expected {expected:?}");
+        assert_eq!(
+            result,
+            Err(AppError::ItemTaken { item: id }),
+            "expected {expected:?}"
+        );
     }
     assert_eq!(world.store.item(id).map(|i| i.revision), Some(Revision(3)));
 }

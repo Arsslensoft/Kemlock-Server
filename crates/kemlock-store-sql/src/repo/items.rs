@@ -704,8 +704,9 @@ async fn write_over(
     if let Some(row) = &stored
         && (row.owner_type != owner_type || row.owner_id != owner_id)
     {
-        // The id is some other owner's item. Say it is taken, and nothing about that item.
-        return Err(StoreError::Duplicate);
+        // The id is some other owner's item. Say which of the writer's ids is taken, and nothing
+        // about that item.
+        return Err(StoreError::ItemTaken { item: draft.id });
     }
     let current = stored
         .as_ref()

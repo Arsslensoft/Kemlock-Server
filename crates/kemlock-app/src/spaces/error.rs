@@ -17,6 +17,9 @@ pub enum SpacesError {
     NotFound,
     #[error("already exists")]
     Duplicate,
+    /// A write of an item whose id another owner holds, naming the id the writer sent.
+    #[error("the id of item {item} is taken")]
+    ItemTaken { item: ItemId },
     /// A wrap of the account's root key was for a key version the account no longer has (not a
     /// collection's key version: that is `Rule(SpaceError::StaleKeyVersion)`).
     #[error("the account's key version is {current}")]
@@ -44,6 +47,7 @@ impl From<StoreError> for SpacesError {
         match e {
             StoreError::Conflict { item, current } => SpacesError::StaleItem { item, current },
             StoreError::Duplicate => SpacesError::Duplicate,
+            StoreError::ItemTaken { item } => SpacesError::ItemTaken { item },
             StoreError::NotFound => SpacesError::NotFound,
             StoreError::StaleKeyVersion { current } => SpacesError::StaleAccountKeys { current },
             StoreError::Space(rule) => SpacesError::Rule(rule),
@@ -72,10 +76,12 @@ impl From<StoreError> for SpacesError {
 }
 
 impl SpacesError {
-    /// An item rule failure; a stale write becomes `StaleItem` naming the item.
+    /// An item rule failure; a stale write becomes `StaleItem` naming the item, and an id under
+    /// another owner `ItemTaken`.
     pub fn from_item(item: ItemId, e: ItemError) -> Self {
         match e {
             ItemError::Stale { current, .. } => SpacesError::StaleItem { item, current },
+            ItemError::Taken => SpacesError::ItemTaken { item },
             other => SpacesError::Item(other),
         }
     }
@@ -103,6 +109,7 @@ impl From<SpacesError> for AppError {
                 AppError::Invalid("a space needs at least one confirmed owner")
             }
             SpacesError::Duplicate => AppError::Duplicate,
+            SpacesError::ItemTaken { item } => AppError::ItemTaken { item },
             SpacesError::StaleAccountKeys { current } => AppError::StaleKeyVersion { current },
             SpacesError::StaleItem { item, current } => AppError::Conflict { item, current },
             SpacesError::Item(e) => AppError::Item(e),

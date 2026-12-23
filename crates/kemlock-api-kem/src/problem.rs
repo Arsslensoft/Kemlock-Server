@@ -187,6 +187,12 @@ impl From<AppError> for Problem {
                 "already-exists",
                 "That already exists",
             ),
+            AppError::ItemTaken { item } => Problem::new(
+                StatusCode::CONFLICT,
+                "already-exists",
+                "That already exists",
+            )
+            .with("itemId", json!(item.to_string())),
             AppError::StaleKeyVersion { current } => Problem::new(
                 StatusCode::CONFLICT,
                 "key-version-stale",

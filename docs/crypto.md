@@ -888,6 +888,12 @@ Each item has its own random 32-byte item key. The revision is part of what is s
 The server stores what it is sent, checks `If-Match` against the stored revision and refuses any
 revision that isn't the stored one plus one.
 
+An item id belongs to one owner on a server. A write of an id another owner holds, a vault item
+written into a space under its old id included, is refused with `409` `already-exists`, and the
+problem carries `itemId`, the id the writer sent, so the client can give that item a new id (and, in
+a batch, which stores nothing then, knows which write it was). Nothing is said of the item that
+holds the id.
+
 ```
 aad        = "kemlock/v1/item" ‖ item id (16) ‖ u64be(revision) ‖ lp(kind) ‖ owner (17)
 ciphertext = AES-256-GCM(item key, nonce, item JSON (UTF-8), aad)

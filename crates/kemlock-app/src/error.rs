@@ -61,6 +61,10 @@ pub enum AppError {
     LastWayIn,
     #[error("already exists")]
     Duplicate,
+    /// A write of an item whose id another owner holds: `already-exists`, naming the id the
+    /// writer sent, so the client can give its item another one.
+    #[error("the id of item {item} is taken")]
+    ItemTaken { item: ItemId },
     /// The cursor is older than the tombstone horizon: start again without one.
     #[error("a full sync is required")]
     FullSyncRequired,
@@ -82,6 +86,7 @@ impl From<StoreError> for AppError {
         match e {
             StoreError::Conflict { item, current } => AppError::Conflict { item, current },
             StoreError::Duplicate => AppError::Duplicate,
+            StoreError::ItemTaken { item } => AppError::ItemTaken { item },
             StoreError::NotFound => AppError::NotFound,
             StoreError::StaleKeyVersion { current } => AppError::StaleKeyVersion { current },
             StoreError::EmailChangeStale => AppError::EmailChangeStale,
@@ -109,11 +114,11 @@ impl From<SetupError> for AppError {
 
 impl AppError {
     /// An item rule failure; a stale write becomes a `Conflict` naming the item, and an id under
-    /// another owner becomes `Duplicate`, as the store would answer it.
+    /// another owner becomes `ItemTaken`, as the store would answer it.
     pub fn from_item(item: ItemId, e: ItemError) -> Self {
         match e {
             ItemError::Stale { current, .. } => AppError::Conflict { item, current },
-            ItemError::Taken => AppError::Duplicate,
+            ItemError::Taken => AppError::ItemTaken { item },
             other => AppError::Item(other),
         }
     }

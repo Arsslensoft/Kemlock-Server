@@ -107,11 +107,11 @@ async fn conflicts(store: &SqlStore) {
     // An id that is another owner's item is taken, and its revision is not revealed.
     assert_eq!(
         put_err(store, draft(id, user_owner(), None, 1)).await,
-        StoreError::Duplicate
+        StoreError::ItemTaken { item: id }
     );
     assert_eq!(
         put_err(store, draft(id, user_owner(), Some(2), 3)).await,
-        StoreError::Duplicate
+        StoreError::ItemTaken { item: id }
     );
 
     // None of that changed anything, and none of it used a sequence number.

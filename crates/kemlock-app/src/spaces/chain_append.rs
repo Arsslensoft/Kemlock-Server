@@ -510,6 +510,9 @@ where
                 StoreError::Duplicate => AppendError::Invalid(
                     "a collection or group id is already used by another space",
                 ),
+                StoreError::ItemTaken { .. } => {
+                    AppendError::Invalid("a replacement re-writes existing items only")
+                }
                 StoreError::Backend(m) if m == COLLECTION_HOLDS_ITEMS => {
                     AppendError::CollectionNotEmpty
                 }

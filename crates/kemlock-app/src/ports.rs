@@ -25,9 +25,13 @@ pub enum StoreError {
         item: ItemId,
         current: Option<Revision>,
     },
-    /// A unique key is taken (an email, an item id under another owner).
+    /// A unique key is taken (an email, say).
     #[error("already exists")]
     Duplicate,
+    /// A write of an item whose id another owner holds. `item` is the id the writer sent; nothing
+    /// is said of the item that holds it.
+    #[error("the id of item {item} is taken")]
+    ItemTaken { item: ItemId },
     #[error("not found")]
     NotFound,
     /// A wrap of the root key was written for a key version that is no longer the account's: the
