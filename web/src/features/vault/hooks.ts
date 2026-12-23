@@ -10,7 +10,8 @@ import { isOpenedUnsigned, openedReadOnlyReason } from '@/features/spaces/boxes'
 import { createSpaceKeyLoader, loadWritableCollections } from '@/features/spaces/keys';
 import { duplicatesViewStore } from '@/features/duplicates/viewState';
 import { requestsAfterSave, requestsAfterSync } from '@/features/reports/requestsAfterSave';
-import { manifestKeeper, writeChecker } from '@/manifest/instance';
+import { manifestKeeper, spaceHeld, writeChecker } from '@/manifest/instance';
+import { checkSpaceChain } from '@/features/spaces/chain';
 import { onForget } from '@/app/forget';
 import { repairImportedItems, vaultAsSigned, withoutRepairs } from '@/import/repairImported';
 import { createOwnerSigningApi } from '@/api/ownerSigning';
@@ -37,8 +38,21 @@ import {
   keepOldCopy,
   keepUnlisted,
 } from './repair';
-import { type RestoreEnv, type RestoreResult, discardKept, restore, saveAsCopies, sendKept } from './restore';
+import {
+  type RestoreEnv,
+  type RestoreResult,
+  deleteAgain,
+  discardKept,
+  dropConfirmed,
+  keepBroughtBack,
+  putBy,
+  restore,
+  saveAsCopies,
+  sendKept,
+  unsentOf,
+} from './restore';
 import { createOutboxStore } from './restoreOutbox';
+import { createRestoreEnv } from './restoreWiring';
 import {
   type ItemData,
   type SaveInput,
@@ -47,6 +61,7 @@ import {
   deleteForGood,
   emptyTrash,
   isTrashed,
+  newestOf,
   restoreItem,
   saveItem,
   syncVault,
@@ -80,6 +95,12 @@ export const deps: VaultDeps = {
     return reason === 'untrusted' || reason === 'former' ? reason : undefined;
   },
   writes: writeChecker,
+  spaceHeld,
+  // Before the page lets go of what it holds (410), it is sealed into this browser.
+  putBy: (items) => {
+    manifestKeeper.forgetResults();
+    return putByHere(items);
+  },
   // What may be taken in unsigned, what a member taken out of a space could still sign, and what
   // opens under a marked key, is held to the last manifest this browser accepted.
   acceptedManifest: (owner) => manifestKeeper.acceptedManifest(owner),
@@ -166,7 +187,7 @@ const syncCoordinator = createVaultSyncCoordinator({
     requestsAfterSync();
     // The ledger now holds all the server serves: check it against the manifests, without waiting.
     manifestKeeper.markComplete();
-    void manifestKeeper.verify();
+    void manifestKeeper.verify().then(settleKept).catch(() => undefined);
     // Items an earlier import wrote under names nothing reads are written again, once.
     const account = session.getState().userId;
     if (account) {
@@ -175,7 +196,9 @@ const syncCoordinator = createVaultSyncCoordinator({
       outbox
         .load(account)
         .then((kept) =>
-          kept ? false : repairImportedItems(deps, vaultStore, owner, () => vaultAsSigned(manifestKeeper, owner)),
+          kept?.items.some((entry) => entry.owner === owner)
+            ? false
+            : repairImportedItems(deps, vaultStore, owner, () => vaultAsSigned(manifestKeeper, owner)),
         )
         .then(
           (changed) => {
@@ -213,25 +236,52 @@ vaultHooks.chainedSpaces = createVaultChainedSpaceStore({
 function restoreEnv(): RestoreEnv {
   const account = session.getState().userId;
   if (!account) throw new Error('the vault is locked');
-  return {
+  return createRestoreEnv({
     account,
     deps,
     store: vaultStore,
     outbox,
-    accept: (owner) => manifestKeeper.acceptServed(owner),
-    async readAgain(owners) {
-      syncCoordinator.reset();
-      vaultStore.reset();
-      for (const owner of owners) vaultStore.restoring.add(owner);
-      spaceKeys.forget();
-      manifestKeeper.reset();
-      try {
-        await syncCoordinator.runSync();
-      } finally {
-        vaultStore.restoring.clear();
-      }
-    },
-  };
+    keeper: manifestKeeper,
+    sync: syncCoordinator,
+    forgetKeys: () => spaceKeys.forget(),
+    chain: (space, me) => checkSpaceChain(spaceDeps, space, me),
+  });
+}
+
+async function putByHere(items: VaultItem[]): Promise<boolean> {
+  const account = session.getState().userId;
+  return account ? putBy({ account, outbox }, items) : true;
+}
+
+/**
+ * Seals into this browser what the page holds, before a step a restore can't take back. False when
+ * only this page holds it then.
+ */
+export function putHeldBy(): Promise<boolean> {
+  return putByHere(newestOf([...vaultStore.beforeFullSync.values(), ...vaultStore.items.values()]));
+}
+
+/** The store epoch whose full read the lists were last checked against for what is put by. */
+let checkedEpoch = -1;
+
+/** Lets go of what was put by and the server is seen to have, of owners no restore was said of. */
+async function settleKept(): Promise<void> {
+  const account = session.getState().userId;
+  if (!account || vaultStore.restoring.size > 0) return;
+  const kept = await outbox.load(account);
+  if (!kept?.items.some((entry) => !(entry.owner in kept.accepted))) return;
+  if (checkedEpoch !== vaultStore.epoch) {
+    checkedEpoch = vaultStore.epoch;
+    await manifestKeeper.verify(true);
+  }
+  const { ready } = restoreEnv();
+  await dropConfirmed({
+    account,
+    outbox,
+    store: vaultStore,
+    clean: async (owner) => manifestKeeper.clean(owner) && (await ready(owner).catch(() => false)),
+    deletions: (owner) => manifestKeeper.deletionsSeen(owner),
+  });
 }
 
 /** Sends what was put by, then has the signed lists made anew. */
@@ -240,7 +290,10 @@ async function thenRepublish(owners: string[], send: () => Promise<RestoreResult
     const result = await send();
     publish();
     await manifestKeeper.settled();
-    for (const owner of owners) await manifestKeeper.republish(owner);
+    // A space left alone keeps its list as it is.
+    for (const owner of owners) {
+      if (!result.waiting?.includes(owner)) await manifestKeeper.republish(owner);
+    }
     void manifestKeeper.verify(true);
     return result;
   } finally {
@@ -253,9 +306,9 @@ async function thenRepublish(owners: string[], send: () => Promise<RestoreResult
  * as the base, everything is read again, what this page held that is newer is written back, and the
  * signed lists are made anew (restore.ts).
  */
-export function acceptRestored(owners: string[]): Promise<RestoreResult> {
+export function acceptRestored(owners: string[], options: { unstored?: boolean } = {}): Promise<RestoreResult> {
   // Nothing rewrites the served copies before what this page holds that is newer has gone back.
-  return withoutRepairs(() => thenRepublish(owners, () => restore(restoreEnv(), owners)));
+  return withoutRepairs(() => thenRepublish(owners, () => restore(restoreEnv(), owners, options)));
 }
 
 /** What a restore has still to send from this browser, read now. */
@@ -276,8 +329,16 @@ export function useKept() {
     enabled: vault.data !== undefined,
     retry: false,
   });
+  const owners = Object.keys(query.data?.accepted ?? {});
   const retry = useMutation({
-    mutationFn: () => withoutRepairs(() => thenRepublish(query.data?.owners ?? [], () => sendKept(restoreEnv()))),
+    mutationFn: () => withoutRepairs(() => thenRepublish(owners, () => sendKept(restoreEnv()))),
+  });
+  const remove = useMutation({
+    mutationFn: () => withoutRepairs(() => thenRepublish(owners, () => deleteAgain(restoreEnv()))),
+  });
+  const leave = useMutation({
+    mutationFn: () => keepBroughtBack(restoreEnv()),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
   });
   const copy = useMutation({
     mutationFn: () => saveAsCopies(restoreEnv()),
@@ -290,7 +351,8 @@ export function useKept() {
     mutationFn: () => discardKept(restoreEnv()),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
   });
-  return { items: query.data?.items ?? [], retry, copy, discard };
+  // `all`: what is put by of every owner, the undecided included.
+  return { items: unsentOf(query.data ?? null), all: query.data?.items ?? [], retry, copy, discard, remove, leave };
 }
 
 /** Forgets the opened items (on lock and sign-out). */

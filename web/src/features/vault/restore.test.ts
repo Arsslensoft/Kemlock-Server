@@ -4,14 +4,34 @@ import type { PutResult } from '@/api/client';
 import { ApiError, NetworkError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { utf8 } from '@/lib/b64url';
-import { SpaceWritesHeldError } from '@/lib/errors';
+import { NotStored, SpaceWritesHeldError } from '@/lib/errors';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
-import { type RestoreEnv, discardKept, restore, saveAsCopies, sendKept, sendUnsent } from './restore';
+import {
+  MANY_DELETIONS,
+  type RestoreEnv,
+  deleteAgain,
+  discardKept,
+  dropConfirmed,
+  keepBroughtBack,
+  putBy,
+  restore,
+  saveAsCopies,
+  sendKept,
+  sendUnsent,
+  unsentOf,
+} from './restore';
 import { type Unsent, createOutboxStore } from './restoreOutbox';
 import { type VaultDeps, type VaultItem, VaultStore } from './vault';
 
 const ACCOUNT = '99999999-9999-4999-8999-999999999999';
 const OWNER = `user:${ACCOUNT}`;
+const SPACE = 'space:44444444-4444-4444-8444-444444444444';
+const COLLECTION = '55555555-5555-4555-8555-555555555555';
+const spaceItem = (id: string, revision: number): VaultItem => ({
+  ...item(id, revision),
+  owner: SPACE,
+  collectionId: COLLECTION,
+});
 const item = (id: string, revision: number, name = id): VaultItem => ({
   id,
   owner: OWNER,
@@ -41,8 +61,43 @@ beforeEach(async () => {
   await crypto.unlock(ACCOUNT, utf8(`wrapped:${ACCOUNT}`), new Uint8Array(), new Uint8Array());
 });
 
+/** Just enough of IndexedDB for what is put by; `full` refuses every write. */
+function storage(data = new Map<string, string>(), full = false): IDBFactory {
+  const later = (run: () => void) => queueMicrotask(run);
+  const request = (result: unknown) => ({ result });
+  const db = {
+    close: () => undefined,
+    transaction: (_name: string, mode: string) => {
+      const tx: { oncomplete?: () => void; onabort?: () => void; error?: Error; objectStore?: () => unknown } = {};
+      tx.objectStore = () => ({
+        get: (key: string) => request(data.get(key)),
+        put: (value: string, key: string) => {
+          if (!full) data.set(key, value);
+          return request(undefined);
+        },
+        delete: (key: string) => {
+          if (!full) data.delete(key);
+          return request(undefined);
+        },
+      });
+      later(() => (full && mode === 'readwrite' ? tx.onabort?.() : tx.oncomplete?.()));
+      return tx;
+    },
+  };
+  return {
+    open: () => {
+      const opening: { onsuccess?: () => void; result?: unknown } = {};
+      later(() => {
+        opening.result = db;
+        opening.onsuccess?.();
+      });
+      return opening;
+    },
+  } as unknown as IDBFactory;
+}
+
 /** A server that fails a write with `fail[id]`, and holds `served` after everything is read again. */
-function setup(served: VaultItem[] = [], fail: Record<string, unknown> = {}) {
+function setup(served: VaultItem[] = [], fail: Record<string, unknown> = {}, factory: IDBFactory = storage()) {
   const puts: Array<[string, number, unknown, boolean]> = [];
   const api: VaultDeps['api'] = {
     async putItem(dto: ItemDto, condition): Promise<PutResult> {
@@ -61,20 +116,24 @@ function setup(served: VaultItem[] = [], fail: Record<string, unknown> = {}) {
   const store = new VaultStore();
   const read: string[][] = [];
   const gone: Record<string, number> = {};
-  const outbox = createOutboxStore(undefined, seal);
+  const forgotten: Array<[string, string[]]> = [];
+  const notReady = new Set<string>();
+  const outbox = createOutboxStore(factory, seal);
   const env: RestoreEnv = {
     account: ACCOUNT,
     deps: { api, crypto },
     store,
     outbox,
     accept: async () => gone,
+    ready: async (owner) => !notReady.has(owner),
+    forget: async (owner, ids) => void forgotten.push([owner, ids]),
     async readAgain(owners) {
       read.push(owners);
       store.reset();
       for (const one of served) store.items.set(one.id, one);
     },
   };
-  return { env, store, puts, fail, gone, read, outbox };
+  return { env, store, puts, fail, gone, read, outbox, forgotten, notReady };
 }
 
 describe('sending again what a restored server lacks', () => {
@@ -154,8 +213,10 @@ describe('sending again what a restored server lacks', () => {
     const run = setup([item('back', 2, 'Old router'), item('remade', 9)]);
     Object.assign(run.gone, { back: 4, remade: 4, absent: 4 });
     const result = await restore(run.env, [OWNER]);
-    expect(result).toEqual({ sent: 0, left: [], deletedAgain: ['Old router'] });
+    expect(result).toEqual({ sent: 0, left: [], deletedAgain: ['Old router'], waiting: [] });
     expect(run.puts).toEqual([['back', 3, { ifMatch: 2 }, true]]);
+    // What the server holds again is now this list's to delete.
+    expect(run.forgotten).toEqual([[OWNER, ['back', 'remade']]]);
     expect(run.store.items.has('back')).toBe(false);
     expect(run.store.items.has('remade')).toBe(true);
   });
@@ -173,8 +234,119 @@ describe('sending again what a restored server lacks', () => {
     expect(run.store.items.get('a')?.data).toEqual({ name: 'theirs' });
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
 
-    await run.outbox.save(ACCOUNT, { owners: [OWNER], items: [unsent('b', 1)] });
+    await run.outbox.update(ACCOUNT, () => ({ items: [unsent('b', 1)], accepted: { [OWNER]: {} } }));
     await discardKept(run.env);
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});
+
+describe('what is put by for more than one owner', () => {
+  it('keeps another owner’s newer copy until its own server is said to be restored', async () => {
+    const run = setup();
+    run.store.items.set('mine', item('mine', 3));
+    run.store.items.set('shared', spaceItem('shared', 3));
+    await restore(run.env, [OWNER]);
+    expect(run.puts.map(([id]) => id)).toEqual(['mine']);
+    const kept = await run.outbox.load(ACCOUNT);
+    expect(kept?.items.map((entry) => entry.id)).toEqual(['shared']);
+    expect(unsentOf(kept)).toEqual([]);
+
+    run.store.reset();
+    await restore(run.env, [SPACE]);
+    expect(run.puts.map(([id]) => id)).toEqual(['mine', 'shared']);
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+
+  it('leaves a space that is not ready as it is, and its copies put by', async () => {
+    const run = setup();
+    run.notReady.add(SPACE);
+    run.store.items.set('mine', item('mine', 3));
+    run.store.items.set('shared', spaceItem('shared', 3));
+    const result = await restore(run.env, [OWNER, SPACE]);
+    expect(result.waiting).toEqual([SPACE]);
+    expect(run.read).toEqual([[OWNER]]);
+    expect((await run.outbox.load(ACCOUNT))?.items.map((entry) => entry.id)).toEqual(['shared']);
+  });
+
+  it('is there for another tab, which adds to it and writes over nothing', async () => {
+    const data = new Map<string, string>();
+    const one = createOutboxStore(storage(data), seal);
+    const two = createOutboxStore(storage(data), seal);
+    await putBy({ account: ACCOUNT, outbox: one }, [item('a', 2)]);
+    await putBy({ account: ACCOUNT, outbox: two }, [spaceItem('s', 2)]);
+    expect((await one.load(ACCOUNT))?.items.map((entry) => entry.id)).toEqual(['a', 's']);
+    // A second rollback: the newer copy stays, the higher revision of the same one stands.
+    await putBy({ account: ACCOUNT, outbox: two }, [item('a', 1), { ...item('a', 1), data: { name: 'earlier' } }]);
+    expect((await one.load(ACCOUNT))?.items.map((entry) => [entry.id, entry.revision, entry.data['name']])).toEqual([
+      ['a', 2, 'a'],
+      ['s', 2, 's'],
+      ['a', 1, 'earlier'],
+    ]);
+  });
+
+  it('says so before anything is let go of when the storage is full', async () => {
+    const run = setup([], {}, storage(new Map(), true));
+    run.store.items.set('a', item('a', 3));
+    await expect(restore(run.env, [OWNER])).rejects.toBeInstanceOf(NotStored);
+    expect(run.read).toEqual([]);
+    expect(run.store.items.has('a')).toBe(true);
+    expect(await putBy(run.env, [item('a', 3)])).toBe(false);
+    await restore(run.env, [OWNER], { unstored: true });
+    expect(run.puts.map(([id]) => id)).toEqual(['a']);
+  });
+});
+
+describe('what was put by of an owner nothing was said of', () => {
+  const drop = (run: ReturnType<typeof setup>, clean: boolean, seen: Record<string, number> = {}) =>
+    dropConfirmed({
+      account: ACCOUNT,
+      outbox: run.outbox,
+      store: run.store,
+      clean: async () => clean,
+      deletions: async () =>
+        Object.fromEntries(Object.entries(seen).map(([id, revision]) => [id, { revision, seenAt: 0 }])),
+    });
+
+  it('goes once the server has it, and not on a server that lists otherwise', async () => {
+    const run = setup();
+    await putBy(run.env, [item('same', 2), item('newer', 2), item('gone', 2), item('lost', 2)]);
+    run.store.cursor = 'c';
+    run.store.items.set('same', item('same', 2));
+    run.store.items.set('newer', item('newer', 3));
+    run.store.deletedServed.set(`${OWNER}|gone`, 3);
+    const left = async () => (await run.outbox.load(ACCOUNT))?.items.map((entry) => entry.id);
+    await drop(run, false);
+    expect(await left()).toEqual(['newer', 'gone', 'lost']);
+    await drop(run, true);
+    expect(await left()).toEqual(['lost']);
+    await drop(run, true, { lost: 3 });
+    expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});
+
+describe('more deletions than a few', () => {
+  const ids = Array.from({ length: MANY_DELETIONS + 1 }, (_, index) => `gone-${index}`);
+  const brought = () => {
+    const run = setup(ids.map((id) => item(id, 2)));
+    for (const id of ids) run.gone[id] = 3;
+    return run;
+  };
+
+  it('are asked about first, and made when the person says to', async () => {
+    const run = brought();
+    const result = await restore(run.env, [OWNER]);
+    expect(run.puts).toEqual([]);
+    expect(result.left.map((entry) => entry.ask)).toEqual(ids.map(() => true));
+    const again = await deleteAgain(run.env);
+    expect(again.deletedAgain).toHaveLength(ids.length);
+    expect(run.puts.every(([, , , deleted]) => deleted)).toBe(true);
+  });
+
+  it('are left alone when the person keeps the items', async () => {
+    const run = brought();
+    await restore(run.env, [OWNER]);
+    await keepBroughtBack(run.env);
+    expect(run.puts).toEqual([]);
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });
 });

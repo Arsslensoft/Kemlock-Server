@@ -41,7 +41,7 @@ export function SpaceFiles({ spaceId }: { spaceId: string }) {
   const left = unnamedFiles(
     spaceId,
     query.data ?? [],
-    { ...copy(!vault.isLoading && !vault.error, kept.items), warning },
+    { ...copy(!vault.isLoading && !vault.error, kept.all), warning },
     Date.now(),
   );
   if (left.length === 0 && !refused && !asking) return null;

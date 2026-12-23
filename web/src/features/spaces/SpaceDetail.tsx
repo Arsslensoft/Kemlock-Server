@@ -17,7 +17,9 @@ import { signedInAccount } from './boxes';
 import { resealKeys } from './reseal';
 import { spaceDeps } from './deps';
 import { acceptFirstContact } from './chain';
-import { acceptRestored } from '@/features/vault/hooks';
+import { acceptRestored, putHeldBy } from '@/features/vault/hooks';
+import { NotStored } from '@/lib/errors';
+import { createRestoreSteps } from './restoreSteps';
 import { RestoreRefused, type RestorePreview, acceptRestoredChain, keepReturned, restorePreview } from './restore';
 import { refreshSpaces } from './refresh';
 import {
@@ -63,6 +65,7 @@ function describeSpaceError(error: unknown): Described {
     };
   }
   if (error instanceof RestoreRefused) return { id: `space.restore.refused.${error.reason}` };
+  if (error instanceof NotStored) return { id: 'manifest.restore.notStored' };
   if (error instanceof SpaceNotChecked) {
     return { id: error.kind === 'verified' ? 'space.error.chained' : 'space.error.unchecked' };
   }
@@ -110,6 +113,7 @@ export default function SpaceDetail() {
   const key = ['spaces', spaceId] as const;
   const query = useQuery({ queryKey: key, queryFn: () => loadSpaceDetail(spaceDeps, spaceId) });
   const { run, pending, error } = useRun(describeSpaceError);
+  const [restoreSteps] = useState(() => createRestoreSteps({ putHeldBy, acceptRestored }));
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
   const [replacing, setReplacing] = useState<ReplaceProgress | null>(null);
   // The items a replacement would hold, and what takes the person's answer back to it.
@@ -175,6 +179,11 @@ export default function SpaceDetail() {
       .then((sealed) => (sealed ? refreshSpaces(queryClient) : undefined))
       .catch(() => undefined);
   }, [detail, spaceId, queryClient]);
+
+  // A restore waits for the members it brought back: once none is left, what was put by is sent.
+  useEffect(() => {
+    if (restoreSteps.settled(spaceId, detail?.trust)) void restoreSteps.send(spaceId).catch(() => undefined);
+  }, [detail, spaceId, restoreSteps]);
 
   /**
    * Runs a change, then reads the space again. A member the browser wouldn't seal to is asked to
@@ -278,13 +287,17 @@ export default function SpaceDetail() {
         acceptFirstContact: () => {
           if (!detail) return;
           const restored = detail.trust?.kind === 'first-contact' && detail.trust.restored === true;
-          void change(() => acceptFirstContact(spaceDeps, spaceId, meIn(detail))).then((trust) => {
+          void change(async () => {
+            if (restored) await restoreSteps.putBy();
+            return acceptFirstContact(spaceDeps, spaceId, meIn(detail));
+          }).then((trust) => {
             // Its items open now that the space is trusted: the next sync tries them again.
             void queryClient.invalidateQueries({ queryKey: ['vault'] });
             // What this page holds that is newer goes back to the restored server, and the signed
             // list it serves is taken as the base.
             if (restored && trust?.kind === 'verified') {
-              void acceptRestored([`space:${spaceId}`]).catch(() => undefined);
+              // Refused where it can't be stored and that wasn't said: the vault page offers it again.
+              void run(() => restoreSteps.send(spaceId));
             }
           });
         },
@@ -295,6 +308,7 @@ export default function SpaceDetail() {
         acceptRestore: () => {
           if (!detail || !review) return;
           void change(async () => {
+            await restoreSteps.putBy();
             await acceptRestoredChain(spaceDeps, spaceId, meIn(detail), review);
             return true;
           }).then(() => setReview(null));

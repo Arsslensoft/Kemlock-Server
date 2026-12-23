@@ -5,13 +5,14 @@
 import { useMutation } from '@tanstack/react-query';
 import { useState, useSyncExternalStore } from 'react';
 import { type MessageId, useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
+import { NotStored, describeError } from '@/lib/errors';
 import { manifestKeeper } from '@/manifest/instance';
 import type { ManifestProblem, ManifestWarning } from '@/manifest/keeper';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
-import { acceptRestored, useKept } from './hooks';
+import { acceptRestored, useKept, useVault } from './hooks';
+import { restoreStorage } from './restore';
 import type { Unsent } from './restoreOutbox';
 import { itemName, vaultStore } from './vault';
 
@@ -126,6 +127,8 @@ export function KeptNoticeView({
   onRetry,
   onCopy,
   onDiscard,
+  onDeleteAgain,
+  onLeave,
 }: {
   items: Unsent[];
   busy?: boolean;
@@ -133,21 +136,42 @@ export function KeptNoticeView({
   onRetry(): void;
   onCopy(): void;
   onDiscard(): void;
+  /** Deletes again what would be many deletions at once, or leaves those items as they are. */
+  onDeleteAgain(): void;
+  onLeave(): void;
 }) {
   const t = useT();
   if (items.length === 0) return null;
   const state = (item: Unsent) =>
     item.differs ? 'differs' : item.refused ? 'refused' : item.deleted ? 'toDelete' : 'waiting';
+  const name = (item: Unsent) =>
+    itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } });
+  const asked = items.filter((item) => item.ask);
+  const rest = items.filter((item) => !item.ask);
   return (
     <Notice tone="warn" live>
-      <p>{t('manifest.restore.kept', { count: items.length })}</p>
+      {asked.length > 0 ? (
+        <>
+          <p>{t('manifest.restore.ask', { count: asked.length })}</p>
+          <ul>
+            {asked.slice(0, SHOWN).map((item) => (
+              <li key={`${item.owner}|${item.id}`}>{name(item)}</li>
+            ))}
+          </ul>
+          <div className="actions">
+            <Button size="small" isDisabled={busy} onPress={onDeleteAgain}>
+              {t('manifest.restore.deleteAgain')}
+            </Button>
+            <Button size="small" isDisabled={busy} onPress={onLeave}>
+              {t('manifest.restore.leave')}
+            </Button>
+          </div>
+        </>
+      ) : null}
+      {rest.length > 0 ? <p>{t('manifest.restore.kept', { count: rest.length })}</p> : null}
       <ul>
-        {items.slice(0, SHOWN).map((item) => (
-          <li key={`${item.owner}|${item.id}`}>
-            {t(KEPT[state(item)], {
-              name: itemName({ ...item, format: 'kem1', keyVersion: 1, opened: true, sizes: { ciphertext: 0, itemKey: 0 } }),
-            })}
-          </li>
+        {rest.slice(0, SHOWN).map((item, index) => (
+          <li key={`${item.owner}|${item.id}|${index}`}>{t(KEPT[state(item)], { name: name(item) })}</li>
         ))}
       </ul>
       {error ? <p>{error}</p> : null}
@@ -184,18 +208,26 @@ export function ManifestNotice() {
   const [discarding, setDiscarding] = useState(false);
   const [deletedAgain, setDeletedAgain] = useState<string[]>([]);
   const kept = useKept();
+  // Spaces the last try left alone, and spaces nothing is read of for now.
+  const [chainFirst, setChainFirst] = useState(0);
+  useVault();
+  const waiting = new Set([...vaultStore.waiting.values()].map((dto) => dto.owner)).size;
+  const notStored = useSyncExternalStore(restoreStorage.subscribe, restoreStorage.failed, restoreStorage.failed);
   const accept = useMutation({
-    mutationFn: () =>
+    mutationFn: (unstored: boolean) =>
       acceptRestored(
         warning.manifests.filter((entry) => entry.problem !== 'former-signer').map((entry) => entry.owner),
+        { unstored },
       ),
     onSuccess: (result) => {
       setDeletedAgain(result.deletedAgain);
+      setChainFirst(result.waiting?.length ?? 0);
       setAsking(false);
     },
   });
+  const unstored = accept.error instanceof NotStored;
   const described = accept.error ? describeError(accept.error) : undefined;
-  const failure = kept.retry.error ?? kept.copy.error ?? kept.discard.error;
+  const failure = kept.retry.error ?? kept.copy.error ?? kept.discard.error ?? kept.remove.error ?? kept.leave.error;
   const keptError = failure ? describeError(failure) : undefined;
   return (
     <>
@@ -208,13 +240,30 @@ export function ManifestNotice() {
         onLeaveOut={(owner) => void manifestKeeper.agreeLeftOut(owner)}
         nameOf={(id) => shownName(id, t('manifest.leftOut.unknown', { id: id.slice(0, 8) }))}
       />
+      {notStored ? (
+        <Notice tone="warn" live>
+          <p>{t('manifest.restore.notStored')}</p>
+        </Notice>
+      ) : null}
+      {chainFirst > 0 ? (
+        <Notice tone="warn" live>
+          <p>{t('manifest.restore.chainFirst', { count: chainFirst })}</p>
+        </Notice>
+      ) : null}
+      {waiting > 0 ? (
+        <Notice tone="warn" live>
+          <p>{t('manifest.restore.spacesWaiting', { count: waiting })}</p>
+        </Notice>
+      ) : null}
       <KeptNoticeView
         items={kept.items}
-        busy={accept.isPending || kept.retry.isPending || kept.copy.isPending}
+        busy={accept.isPending || kept.retry.isPending || kept.copy.isPending || kept.remove.isPending}
         error={keptError ? t(keptError.id, keptError.values) : undefined}
         onRetry={() => kept.retry.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
         onCopy={() => kept.copy.mutate()}
         onDiscard={() => setDiscarding(true)}
+        onDeleteAgain={() => kept.remove.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
+        onLeave={() => kept.leave.mutate()}
       />
       {deletedAgain.length > 0 ? (
         <Notice tone="warn" live>
@@ -230,10 +279,10 @@ export function ManifestNotice() {
         isOpen={asking}
         onOpenChange={setAsking}
         title={t('manifest.restore.title')}
-        confirmLabel={t('manifest.restore.confirm')}
+        confirmLabel={t(unstored ? 'manifest.restore.anyway' : 'manifest.restore.confirm')}
         pending={accept.isPending}
         error={described ? t(described.id, described.values) : undefined}
-        onConfirm={() => accept.mutate()}
+        onConfirm={() => accept.mutate(unstored)}
       >
         <p>{t('manifest.restore.body')}</p>
       </ConfirmDialog>

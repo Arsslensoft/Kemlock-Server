@@ -45,6 +45,14 @@ export class SpaceWritesHeldError extends Error {
   }
 }
 
+/** The browser's storage didn't take what a restore must put by: only this page holds it. */
+export class NotStored extends Error {
+  constructor() {
+    super('this browser could not store what it holds');
+    this.name = 'NotStored';
+  }
+}
+
 export interface Described {
   id: MessageId;
   values?: Values;
@@ -55,6 +63,7 @@ export function describeError(error: unknown): Described {
   if (error instanceof SessionRenewedError) return { id: 'error.sessionRenewed' };
   if (error instanceof TooMuchAtOnceError) return { id: 'error.tooMuchAtOnce' };
   if (error instanceof SpaceWritesHeldError) return { id: 'error.spaceWritesHeld' };
+  if (error instanceof NotStored) return { id: 'manifest.restore.notStored' };
   if (error instanceof CredentialsError) return { id: 'error.credentials' };
   if (error instanceof SecretKeyRequiredError) return { id: 'password.secretKeyRequired' };
   if (error instanceof SecretKeyInvalidError) {

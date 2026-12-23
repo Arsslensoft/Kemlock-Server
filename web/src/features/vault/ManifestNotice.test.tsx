@@ -119,16 +119,39 @@ describe('KeptNoticeView', () => {
     const item = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' } };
     const nothing = () => undefined;
     const { unmount } = renderWithIntl(
-      <KeptNoticeView items={[item]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} />,
+      <KeptNoticeView items={[item]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} onDeleteAgain={nothing} onLeave={nothing} />,
     );
     expect(screen.getByText('Router: not sent yet')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Keep my versions as copies' })).not.toBeInTheDocument();
     unmount();
     renderWithIntl(
-      <KeptNoticeView items={[{ ...item, differs: true }]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} />,
+      <KeptNoticeView items={[{ ...item, differs: true }]} onRetry={nothing} onCopy={nothing} onDiscard={nothing} onDeleteAgain={nothing} onLeave={nothing} />,
     );
     expect(screen.getByText('Router: the server has another version')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep my versions as copies' })).toBeInTheDocument();
+  });
+
+  it('asks before many deletions are made again, naming them', async () => {
+    const asked = { id: ID, owner: OWN, kind: '', revision: 3, data: { name: 'Router' }, deleted: true, ask: true };
+    const nothing = () => undefined;
+    const again = vi.fn();
+    const leave = vi.fn();
+    renderWithIntl(
+      <KeptNoticeView
+        items={[asked]}
+        onRetry={nothing}
+        onCopy={nothing}
+        onDiscard={nothing}
+        onDeleteAgain={again}
+        onLeave={leave}
+      />,
+    );
+    expect(screen.getByText('Router')).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete them again' }));
+    await user.click(screen.getByRole('button', { name: 'Keep them' }));
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(leave).toHaveBeenCalledTimes(1);
   });
 });
