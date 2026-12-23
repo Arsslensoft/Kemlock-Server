@@ -93,10 +93,16 @@ async fn old_events_go_and_an_account_past_its_grace_period_is_erased() {
     .await
     .expect("scheduled");
 
-    let report = retention_once(&rig.store, &rig.crypto, &rig.files, "me", &kemlock_app::notices::Notices::logging())
-        .await
-        .expect("the job runs")
-        .expect("the lease was free");
+    let report = retention_once(
+        &rig.store,
+        &rig.crypto,
+        &rig.files,
+        "me",
+        &kemlock_app::notices::Notices::logging(),
+    )
+    .await
+    .expect("the job runs")
+    .expect("the lease was free");
 
     assert_eq!(report.events, 1, "{report:?}");
     assert_eq!(UserRepo::by_id(&rig.store, ada.id).await, Ok(None));
@@ -123,9 +129,15 @@ async fn only_the_replica_holding_the_lease_runs_the_job() {
         Ok(true)
     );
 
-    let skipped = retention_once(&rig.store, &rig.crypto, &rig.files, "me", &kemlock_app::notices::Notices::logging())
-        .await
-        .expect("no error");
+    let skipped = retention_once(
+        &rig.store,
+        &rig.crypto,
+        &rig.files,
+        "me",
+        &kemlock_app::notices::Notices::logging(),
+    )
+    .await
+    .expect("no error");
     assert!(skipped.is_none());
 
     rig.store
@@ -133,10 +145,16 @@ async fn only_the_replica_holding_the_lease_runs_the_job() {
         .await
         .expect("released");
     assert!(
-        retention_once(&rig.store, &rig.crypto, &rig.files, "me", &kemlock_app::notices::Notices::logging())
-            .await
-            .expect("no error")
-            .is_some()
+        retention_once(
+            &rig.store,
+            &rig.crypto,
+            &rig.files,
+            "me",
+            &kemlock_app::notices::Notices::logging()
+        )
+        .await
+        .expect("no error")
+        .is_some()
     );
     // And it gave the lease back.
     assert_eq!(
@@ -181,10 +199,16 @@ async fn the_job_keeps_events_for_as_long_as_the_console_says_and_follows_a_chan
     .expect("the settings are read");
     watch.overlay_retention(&rig.store);
 
-    let report = retention_once(&rig.store, &rig.crypto, &rig.files, "me", &kemlock_app::notices::Notices::logging())
-        .await
-        .expect("the job runs")
-        .expect("the lease was free");
+    let report = retention_once(
+        &rig.store,
+        &rig.crypto,
+        &rig.files,
+        "me",
+        &kemlock_app::notices::Notices::logging(),
+    )
+    .await
+    .expect("the job runs")
+    .expect("the lease was free");
     assert_eq!(
         report.events, 2,
         "the 100 and 400 day old events: {report:?}"
@@ -197,9 +221,15 @@ async fn the_job_keeps_events_for_as_long_as_the_console_says_and_follows_a_chan
     // A longer period saved later applies to the next run, which finds nothing more to delete.
     console.apply(&change("2555")).await.expect("saved");
     assert!(watch.refresh().await.expect("reads"));
-    let report = retention_once(&rig.store, &rig.crypto, &rig.files, "me", &kemlock_app::notices::Notices::logging())
-        .await
-        .expect("the job runs")
-        .expect("the lease was free");
+    let report = retention_once(
+        &rig.store,
+        &rig.crypto,
+        &rig.files,
+        "me",
+        &kemlock_app::notices::Notices::logging(),
+    )
+    .await
+    .expect("the job runs")
+    .expect("the lease was free");
     assert_eq!(report.events, 0, "{report:?}");
 }

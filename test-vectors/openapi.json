@@ -2178,9 +2178,23 @@
             "$ref": "#/components/schemas/KdfDto",
             "description": "The settings and salt of the master key: the defaults and a new 16-byte salt."
           },
+          "keyProof": {
+            "description": "For an account with nothing to prove who it is with, instead of `proof`: the signature of\nthis request by the account's signing key, base64url (docs/crypto.md, \"Proof for a first\npassword\").",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "proof": {
-            "$ref": "#/components/schemas/FreshProof",
-            "description": "A fresh answer of a passkey or security key."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FreshProof",
+                "description": "A fresh answer of a passkey or security key. Left out with `keyProof`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "secretKeyVersion": {
             "format": "int32",
@@ -2207,8 +2221,7 @@
           "upload",
           "kdf",
           "wrappedRootKey",
-          "ticket",
-          "proof"
+          "ticket"
         ],
         "type": "object"
       },
@@ -4937,7 +4950,7 @@
             ]
           },
           "itemId": {
-            "description": "`stale-revision` (409): the item whose write was stale; in a batch, the write that failed.",
+            "description": "`stale-revision` (409): the item whose write was stale; in a batch, the write that failed.\n`already-exists` (409) of an item write: the id sent that another owner holds.",
             "format": "uuid",
             "type": [
               "string",
@@ -9027,7 +9040,7 @@
                 }
               }
             },
-            "description": "The proof is not a passkey's or security key's answer, or is wrong or spent; the ticket or the records are not valid"
+            "description": "Neither or both of `proof` and `keyProof`; the proof is not a passkey's or security key's answer, or is wrong or spent; `keyProof` does not verify, or the account has a passkey, security key or second step to use instead; the ticket or the records are not valid"
           },
           "401": {
             "content": {
@@ -9061,7 +9074,7 @@
                 }
               }
             },
-            "description": "`no-password`: not an account this server became the home of"
+            "description": "`no-password`: not an account this server became the home of, or, with `keyProof`, a device that may not sign in by its key"
           },
           "409": {
             "content": {
@@ -10448,7 +10461,7 @@
                 }
               }
             },
-            "description": "No proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
+            "description": "`code-wrong`: wrong address or code. Or no proof came, or the proof is wrong or has run out; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey)"
           },
           "401": {
             "content": {
@@ -10458,7 +10471,7 @@
                 }
               }
             },
-            "description": "Wrong address or code"
+            "description": "No session"
           },
           "409": {
             "content": {
@@ -10963,7 +10976,7 @@
                 }
               }
             },
-            "description": "The proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
+            "description": "`code-wrong`: wrong code. Or the proof is missing or wrong; or `add-passkey-first`: the account has nothing to prove it with yet (no password, no second step, no passkey), so a second step can only follow its first passkey"
           },
           "401": {
             "content": {
@@ -10973,7 +10986,7 @@
                 }
               }
             },
-            "description": "Wrong code"
+            "description": "No session"
           },
           "429": {
             "content": {
@@ -16393,7 +16406,7 @@
                 }
               }
             },
-            "description": "Stale write: the current revision is in `currentRevision`; or a space item sealed under a replaced collection key"
+            "description": "Stale write: the current revision is in `currentRevision`; or `already-exists`: another owner holds the id, which is in `itemId`, so give the item a new one; or a space item sealed under a replaced collection key"
           },
           "422": {
             "content": {
@@ -17441,7 +17454,7 @@
                 }
               }
             },
-            "description": "A write was stale; nothing was stored. `itemId` names it"
+            "description": "A write was stale, or `already-exists`: another owner holds its id, so give the item a new one; nothing was stored. `itemId` names the write"
           },
           "422": {
             "content": {
