@@ -73,14 +73,19 @@ function claim(account: string): Promise<void> {
   return made;
 }
 
-/** Resolves once nothing is left to finish for `account`; rejects where that couldn't be done. */
+/**
+ * Resolves once nothing is left to finish for `account`; rejects where that couldn't be done.
+ * Finishing holds the keys alone, as a replacement does: beside a tab that writes, the kept copy of
+ * a value would go over what was written since. What finishes must not ask for `withKeys`.
+ */
 export async function localReady(account: string | undefined): Promise<void> {
   if (!account) return;
   await claim(account);
   if (!finish) return;
   let run = runs.get(account);
   if (!run) {
-    run = finish(account);
+    const finishing = finish;
+    run = underKeys(account, 'exclusive', () => finishing(account));
     runs.set(account, run);
     run.catch(() => runs.delete(account));
   }
