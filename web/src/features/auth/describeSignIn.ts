@@ -32,9 +32,11 @@ export function describeSignInError(error: unknown): Described {
 /**
  * Like `describeSignInError`, for signing in with a passkey. A 401 there is not a wrong password:
  * the browser offered a credential that is not a sign-in passkey of any account, typically a
- * security key added as a second step.
+ * security key added as a second step. There is no password step to go back to when the attempt
+ * expired: the passkey is started again.
  */
 export function describePasskeySignInError(error: unknown): Described {
+  if (isApiError(error, 'challenge-expired')) return { id: 'signIn.passkeyExpired' };
   if (isApiError(error) && error.status === 401) return { id: 'signIn.passkeyRejected' };
   return describeSignInError(error);
 }
