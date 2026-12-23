@@ -8,6 +8,8 @@ const seen = vi.hoisted(() => ({
   steps: [] as string[],
   batches: [] as unknown[],
   readable: true,
+  /** The server goes away after the first batch. */
+  broken: false,
   findings: [] as Array<{ owner: string; id: string; verdict: string; revision?: number }>,
 }));
 
@@ -23,6 +25,7 @@ vi.mock('@/features/vault/hooks', async () => {
           throw new Error('an import writes in batches');
         },
         putBatch: async (request: BatchRequest) => {
+          if (seen.broken && seen.batches.length > 0) throw new Error('down');
           seen.steps.push('write');
           seen.batches.push(request);
           return request.writes.map((write) => write.item);
@@ -59,6 +62,7 @@ beforeEach(async () => {
   seen.batches.length = 0;
   seen.readable = true;
   seen.findings = [];
+  seen.broken = false;
   vaultStore.reset();
   resetFakeCrypto();
   await crypto.unlock('u', new TextEncoder().encode('wrapped:u'), new Uint8Array(), new Uint8Array());
@@ -73,6 +77,28 @@ describe('an import into the vault', () => {
     });
     expect(seen.batches).toHaveLength(1);
     expect(seen.steps).toEqual(['read', 'write', 'settled', 'listed']);
+  });
+
+  it('continues an import that stopped after its first batch, and adds nothing twice', async () => {
+    const conversion = () => ({
+      items: Array.from({ length: 600 }, (_, i) => ({
+        id: globalThis.crypto.randomUUID(),
+        kind: 'note',
+        data: { title: `n${i}` },
+      })),
+      warnings: [],
+      source: 'one file|chrome-csv',
+    });
+    seen.broken = true;
+    await expect(importIntoVault(conversion(), OWNER, () => undefined)).rejects.toThrow('down');
+    expect(vaultStore.items.size).toBe(500);
+
+    seen.broken = false;
+    await expect(importIntoVault(conversion(), OWNER, () => undefined)).resolves.toEqual({
+      imported: 100,
+      present: 500,
+    });
+    expect(vaultStore.items.size).toBe(600);
   });
 
   it('writes nothing when the vault cannot be read first', async () => {
