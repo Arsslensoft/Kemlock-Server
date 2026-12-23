@@ -173,6 +173,28 @@ impl SpaceChainRepo for SqlStore {
             .collect()
     }
 
+    async fn chain_records_up_to(
+        &self,
+        space: SpaceId,
+        from: u64,
+        limit: u32,
+    ) -> Result<Vec<StoredRecord>, StoreError> {
+        let Ok(from) = i64::try_from(from) else {
+            return Ok(Vec::new());
+        };
+        records::Entity::find()
+            .filter(records::Column::SpaceId.eq(space.0))
+            .filter(records::Column::Seq.gte(from))
+            .order_by_asc(records::Column::Seq)
+            .limit(u64::from(limit))
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .map(record_of)
+            .collect()
+    }
+
     async fn chain_seals(&self, space: SpaceId, seq: u64) -> Result<Vec<StoredSeal>, StoreError> {
         let Ok(seq) = i64::try_from(seq) else {
             return Ok(Vec::new());

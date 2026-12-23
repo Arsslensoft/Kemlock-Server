@@ -66,7 +66,10 @@ pub use chain::{
     pending_from_changes, replay_state,
 };
 pub use chain_append::{AppendChain, AppendError, AppendRequest, NameIn, SealIn, invitees};
-pub use chain_read::{ChainReadError, GetChain, GetChainSeals, PendingChanges};
+pub use chain_read::{
+    ChainPage, ChainReadError, GetChain, GetChainSeals, MAX_CHAIN_PAGE_BYTES,
+    MAX_CHAIN_PAGE_RECORDS, PendingChanges,
+};
 pub use change_password::{
     ChangePasswordError, ChangePasswordRepo, ChangePasswordRequest, ChangePasswordRequests,
     MAX_OPEN_REQUESTS, Requested,

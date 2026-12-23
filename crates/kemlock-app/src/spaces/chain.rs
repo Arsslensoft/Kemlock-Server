@@ -270,6 +270,21 @@ pub trait SpaceChainRepo: Send + Sync {
         from: u64,
     ) -> impl Future<Output = Result<Vec<StoredRecord>, StoreError>> + Send;
 
+    /// At most `limit` of the records with `seq >= from`, in ascending `seq`. A store that can
+    /// reads no more than that; the provided method reads them all and cuts.
+    fn chain_records_up_to(
+        &self,
+        space: SpaceId,
+        from: u64,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<StoredRecord>, StoreError>> + Send {
+        async move {
+            let mut records = self.chain_records(space, from).await?;
+            records.truncate(limit as usize);
+            Ok(records)
+        }
+    }
+
     /// The sealed keys record `seq` committed.
     fn chain_seals(
         &self,

@@ -2489,7 +2489,11 @@ made as a chain wherever the client can build one.
   objects in ascending `seq` from `0` to the head, with exactly their members and unpadded
   base64url.
 - G2. `?from=<seq>` answers the records with `seq ≥ from`: an empty array past the head, and `400` for
-  a value that isn't an integer from `0`.
+  a value that isn't an integer from `0`. With `?limit=<n>` (an integer from `1`) beside it, the
+  answer is one page, `{"records": [...], "more": bool}`: at most `n` records (the server may answer
+  fewer, and keeps a page to about 4 MiB, but always at least one when there is one), and `more`
+  says whether records follow the last one. A client reads on from the last `seq` plus one. An
+  answer without `more` is from a server without pages, and is the whole chain.
 - G3. Only an invited or confirmed member gets the chain. Any other account, a removed member
   included, gets `404`, as for every other space route. This holds for a `POST` too: it answers `404`, not
   a `409` with the head, to anyone but a member of a space that exists or has a chain.

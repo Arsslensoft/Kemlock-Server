@@ -31,6 +31,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::middleware;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::post;
 use axum::{Extension, Json, Router};
@@ -775,10 +776,19 @@ where
     result
 }
 
-/// `?from=<seq>`: an integer from 0.
+/// `?from=<seq>`: an integer from 0. `?limit=<n>`: an integer from 1, for one page.
 #[derive(Debug, Deserialize)]
 struct FromQuery {
     from: Option<String>,
+    limit: Option<String>,
+}
+
+/// The answer to a `GET` with `limit`: one page of the chain.
+#[derive(Debug, Serialize)]
+struct ChainPageDto {
+    records: Vec<WireRecordDto>,
+    /// Whether records follow the last one here.
+    more: bool,
 }
 
 async fn get_chain<S, P, K, R>(
@@ -786,7 +796,7 @@ async fn get_chain<S, P, K, R>(
     caller: Caller,
     Path(id): Path<String>,
     Query(query): Query<FromQuery>,
-) -> Result<Json<Vec<WireRecordDto>>, Problem>
+) -> Result<Response, Problem>
 where
     S: Store,
     P: Crypto,
@@ -800,12 +810,29 @@ where
             .parse::<u64>()
             .map_err(|_| bad("from is an integer from 0"))?,
     };
-    let records = GetChain {
+    let limit = match query.limit {
+        None => None,
+        Some(text) => Some(
+            text.parse::<u32>()
+                .ok()
+                .filter(|limit| *limit > 0)
+                .ok_or_else(|| bad("limit is an integer from 1"))?,
+        ),
+    };
+    let chain = GetChain {
         spaces: env.spaces.clone(),
-    }
-    .execute(&caller.actor(), space, from)
-    .await?;
-    Ok(Json(records.iter().map(WireRecordDto::of).collect()))
+    };
+    let Some(limit) = limit else {
+        let records = chain.execute(&caller.actor(), space, from).await?;
+        let records: Vec<WireRecordDto> = records.iter().map(WireRecordDto::of).collect();
+        return Ok(Json(records).into_response());
+    };
+    let page = chain.page(&caller.actor(), space, from, limit).await?;
+    Ok(Json(ChainPageDto {
+        records: page.records.iter().map(WireRecordDto::of).collect(),
+        more: page.more,
+    })
+    .into_response())
 }
 
 async fn get_seals<S, P, K, R>(
@@ -937,10 +964,11 @@ where
     params(
         ("id" = String, Path, description = "The space's UUID"),
         ("from" = Option<u64>, Query, description = "The first seq to return; default 0"),
+        ("limit" = Option<u32>, Query, description = "Ask for one page of at most this many records (and about 4 MiB)"),
     ),
     responses(
-        (status = 200, description = "The records with seq >= from, in ascending seq, as signed wire forms", body = Vec<WireRecordDto>),
-        (status = 400, description = "from isn't an integer from 0"),
+        (status = 200, description = "The records with seq >= from, in ascending seq, as signed wire forms. With limit, {records, more}: one page of them, and whether more follow", body = Vec<WireRecordDto>),
+        (status = 400, description = "from isn't an integer from 0, or limit one from 1"),
         (status = 404, description = "No such space, or the caller isn't an invited or confirmed member"),
     )
 )]
