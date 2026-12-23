@@ -53,7 +53,7 @@ function addresses(uris: string[]): string {
   return uris.length === 1 && only !== undefined && !/[",]/.test(only) ? only : uris.map(cell).join(',');
 }
 
-/** The custom fields as `name: value` lines, which the import reads back. */
+/** The custom fields as `name: value` lines, which the import reads back: split at the first `: `. */
 function fieldLines(item: VaultItem): string {
   const fields: unknown = item.data?.['fields'];
   if (!Array.isArray(fields)) return '';
@@ -62,7 +62,8 @@ function fieldLines(item: VaultItem): string {
       if (typeof field !== 'object' || field === null) return [];
       const { name, value } = field as { name?: unknown; value?: unknown };
       if (value === undefined || value === null || value === '') return [];
-      return [`${typeof name === 'string' ? name : ''}: ${String(value)}`];
+      // A `: ` of the name's own would be read as the end of it.
+      return [`${typeof name === 'string' ? name.replaceAll(': ', ':') : ''}: ${String(value)}`];
     })
     .join('\n');
 }
