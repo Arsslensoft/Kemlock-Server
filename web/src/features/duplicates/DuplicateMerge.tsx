@@ -16,6 +16,7 @@ import { type Vaults, useVaults } from '@/features/vault/vaults';
 import { type VaultItem, itemName, loginOf } from '@/features/vault/vault';
 import { readWebsites, ruleLabel } from '@/features/vault/websites';
 import { canWriteItem } from '@/features/vault/writeAccess';
+import { itemNote } from '@/features/vault/members';
 import { type DuplicateGroup, WHY_LABEL, findDuplicates } from './detect';
 import { dismissedGroups } from './dismissed';
 import { ownerName } from './Duplicates';
@@ -24,7 +25,6 @@ import {
   type MergePicks,
   defaultPicks,
   hasUnionMembers,
-  notesOf,
   passkeyId,
   passkeysOf,
   planMerge,
@@ -34,6 +34,10 @@ import {
 import { FIELD_LABELS, chosenFrom, fieldConflicts, showValue } from './mergeFill';
 import { sameLabel } from './sameLabel';
 import { type Merged, useMergeActions } from './useMerge';
+
+function note(item: VaultItem): string {
+  return itemNote(item.kind, item.data);
+}
 
 function folder(item: VaultItem): string {
   const value = item.data?.['folder'];
@@ -370,7 +374,7 @@ export function MergeView({
                   <th scope="row">{t('merge.notes')}</th>
                   {items.map((item) => (
                     <td key={item.id}>
-                      {radioCell('notesFrom', item, notesOf(item) || <span className="sub">{t('merge.none')}</span>)}
+                      {radioCell('notesFrom', item, note(item) || <span className="sub">{t('merge.none')}</span>)}
                     </td>
                   ))}
                 </tr>

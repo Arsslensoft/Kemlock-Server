@@ -127,7 +127,9 @@ describe('planMerge', () => {
     const plan = planMerge([a, b], picks, NOW);
     expect(plan?.kept.id).toBe(b.id);
     expect(plan?.trashed.map((i) => i.id)).toEqual([a.id]);
+    // Written to the member the apps read, the older spelling removed.
     expect(plan?.fields['note']).toBe('Old account');
+    expect(plan?.fields['notes']).toBeUndefined();
     expect(plan?.fields['folder']).toBeUndefined();
   });
 
@@ -139,6 +141,13 @@ describe('planMerge', () => {
     // Read from the old member once, and written under the one every client reads.
     expect(plan?.fields['previousPasswords']).toEqual([{ password: 'old-pass', until: 0 }]);
     expect(plan?.fields['passwordHistory']).toBeUndefined();
+  });
+
+  it('names a merged note in the member the apps read', () => {
+    const a = vaultItem('note', { title: 'Alarm', text: 'x' });
+    const b = vaultItem('note', { name: 'Alarm code', text: 'x' });
+    const plan = planMerge([a, b], { ...defaultPicks([a, b]), nameFrom: b.id }, NOW);
+    expect(plan?.fields).toMatchObject({ name: 'Alarm code', title: 'Alarm code' });
   });
 
   it('needs a kept item among at least two', () => {

@@ -10,11 +10,18 @@
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
+import { isFavorite } from '@/features/vault/favorite';
+import {
+  PREVIOUS_PASSWORDS_KEPT,
+  itemNote,
+  noteMembers,
+  pinMembers,
+  previousPasswordsOf,
+} from '@/features/vault/members';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
 import { type AttachmentCopy, attachmentCopies } from './attachmentCopy';
 import {
   GOES_WITH,
-  anyFlag,
   chosenFrom,
   fieldConflicts,
   fillMissing,
@@ -109,38 +116,6 @@ export function keepInVault(items: VaultItem[], picks: MergePicks, vault: string
   return keep ? { ...picks, keepId: keep.id } : picks;
 }
 
-/** An item's notes: `note`, else `notes`, which is the member a file keeps and older items have. */
-export function notesOf(item: VaultItem | undefined): string {
-  const data = item?.data ?? null;
-  return (item?.kind === 'file' ? '' : str(data, 'note')) || str(data, 'notes');
-}
-
-/** How many replaced passwords an item keeps. */
-const MAX_PREVIOUS = 5;
-
-type Previous = Record<string, unknown> & { password: string; until: number };
-
-/** The passwords an item replaced: `previousPasswords`, and what `passwordHistory` held before it. */
-export function previousPasswords(data: ItemData | null | undefined): Previous[] {
-  const entries = (member: string): Array<Record<string, unknown>> => {
-    const list = data?.[member];
-    return Array.isArray(list)
-      ? list.filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object')
-      : [];
-  };
-  const out: Previous[] = [];
-  const add = (entry: Record<string, unknown>, until: unknown) => {
-    const password = typeof entry['password'] === 'string' ? entry['password'] : '';
-    if (password === '' || out.some((held) => held.password === password)) return;
-    out.push({ ...entry, password, until: typeof until === 'number' ? until : 0 });
-  };
-  for (const entry of entries('previousPasswords')) add(entry, entry['until']);
-  for (const { replacedAt, ...entry } of entries('passwordHistory')) {
-    add(entry, typeof replacedAt === 'string' ? Date.parse(replacedAt) || 0 : 0);
-  }
-  return out;
-}
-
 /**
  * The first pick of every field: the most recently changed item (the group is sorted that way), or
  * for a password, folder or note the first that has one, so the default never drops what only a
@@ -157,7 +132,7 @@ export function defaultPicks(items: VaultItem[]): MergePicks {
     nameFrom: id,
     passwordFrom: firstWith('password'),
     folderFrom: firstWith('folder'),
-    notesFrom: items.find((item) => notesOf(item) !== '')?.id ?? id,
+    notesFrom: items.find((item) => itemNote(item.kind, item.data) !== '')?.id ?? id,
     websites: allWebsites(items).map(websiteKey),
     passkeys: [...new Set(passkeys)],
     valuesFrom: {},
@@ -231,6 +206,7 @@ function unionOf(
 /** The name a picked item gives the merged one: its own, else the one its issuer and label make. */
 function nameOf(picked: VaultItem | undefined, kept: VaultItem): string {
   if (!picked) return '';
+  // A note is named by `title`, which the apps write; `name` alone is an older web note.
   const own = (picked.kind === 'note' ? str(picked.data, 'title') : '') || str(picked.data, 'name');
   if (own !== '') return own;
   // An item of the app with no `name` is known by its issuer and account: picking it names the
@@ -269,13 +245,8 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   const folder = pick(items, picks.folderFrom)?.data?.['folder'];
   fields['folder'] = typeof folder === 'string' && folder !== '' ? folder : undefined;
 
-  const notes = notesOf(pick(items, picks.notesFrom)) || undefined;
-  if (kept.kind === 'file') {
-    fields['notes'] = notes;
-  } else {
-    fields['note'] = notes;
-    fields['notes'] = undefined;
-  }
+  const notesSource = pick(items, picks.notesFrom);
+  Object.assign(fields, noteMembers(kept.kind, itemNote(kept.kind, notesSource?.data)));
 
   let retired = 0;
   if (kept.kind === 'login') {
@@ -287,7 +258,8 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
       if (chosenPassword !== '') fields['passwordChangedAt'] = now.getTime();
       Object.assign(fields, clearPasswordIgnoreFields(kept.data));
     }
-    const history = previousPasswords(kept.data);
+    // The password the login ends up with is not one of its earlier ones.
+    const history = previousPasswordsOf(kept.data).filter((entry) => entry.password !== chosenPassword);
     const known = new Set(history.map((entry) => entry.password));
     known.add(chosenPassword);
     for (const item of items) {
@@ -299,14 +271,14 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
     }
     // Earlier passwords the other logins kept come along too.
     for (const item of trashed) {
-      for (const entry of previousPasswords(item.data)) {
+      for (const entry of previousPasswordsOf(item.data)) {
         if (known.has(entry.password)) continue;
         known.add(entry.password);
         history.push(entry);
       }
     }
     history.sort((a, b) => b.until - a.until);
-    fields['previousPasswords'] = history.length > 0 ? history.slice(0, MAX_PREVIOUS) : undefined;
+    fields['previousPasswords'] = history.length > 0 ? history.slice(0, PREVIOUS_PASSWORDS_KEPT) : undefined;
     fields['passwordHistory'] = undefined;
 
     const websites = allWebsites(items).filter((rule) => picks.websites.includes(websiteKey(rule)));
@@ -334,12 +306,7 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
     const codes = mergeCodes(kept, trashed);
     if (codes) fields['codes'] = codes;
   }
-  // A file keeps `favorite`, every other kind `pinned`.
-  if (anyFlag(items, 'favorite') || anyFlag(items, 'pinned')) {
-    const [flag, other] = kept.kind === 'file' ? (['favorite', 'pinned'] as const) : (['pinned', 'favorite'] as const);
-    if (kept.data?.[flag] !== true) fields[flag] = true;
-    if (kept.data?.[other] !== undefined) fields[other] = undefined;
-  }
+  if (items.some(isFavorite) && !isFavorite(kept)) Object.assign(fields, pinMembers(kept.kind, true));
 
   const members = new Set(items.map((item) => item.id.toLowerCase()));
   const naming = itemsNaming(members, ctx);

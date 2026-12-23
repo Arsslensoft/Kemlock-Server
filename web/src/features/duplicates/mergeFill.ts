@@ -31,9 +31,8 @@ export function lacks(value: unknown): boolean {
 const SETTLED = new Set([
   'id',
   'name',
-  'notes',
   'note',
-  'title',
+  'notes',
   'folder',
   'trashedAt',
   'updatedAt',
@@ -46,6 +45,8 @@ const SETTLED = new Set([
   'password',
   'passwordHistory',
   'previousPasswords',
+  // A secure note's name, which goes with `name`.
+  'title',
   'passkeys',
   'passwordChangedAt',
   'healthIgnore',
@@ -266,9 +267,4 @@ function codeOf(entry: unknown): string {
   if (typeof entry === 'string') return entry.trim();
   const code = entry && typeof entry === 'object' ? (entry as { code?: unknown }).code : undefined;
   return typeof code === 'string' ? code.trim() : '';
-}
-
-/** `true` when any of the items holds `member` as true (a favourite, a pinned entry). */
-export function anyFlag(items: readonly VaultItem[], member: 'favorite' | 'pinned'): boolean {
-  return items.some((item) => item.data?.[member] === true);
 }

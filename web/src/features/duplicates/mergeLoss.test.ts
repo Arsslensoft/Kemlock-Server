@@ -171,9 +171,7 @@ describe('the favourite mark', () => {
 
   it('is not written again to an item that has it', () => {
     const [kept, starred] = two('note', { name: 'a', text: 'x', favorite: true }, { name: 'b', text: 'x', favorite: true });
-    // Written under the one name from here on: `favorite` on anything but a file is read, then dropped.
-    const fields = planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields ?? {};
-    expect([fields['pinned'], fields['favorite']]).toEqual([true, undefined]);
+    expect('favorite' in (planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields ?? {})).toBe(false);
   });
 });
 
