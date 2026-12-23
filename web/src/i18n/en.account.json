@@ -458,6 +458,8 @@
   "emergency.view.openNamed": "Open {name}",
   "emergency.view.back": "All items",
   "emergency.view.close": "Close",
+  "emergency.view.inTrash": "In the Trash",
+  "emergency.view.trashedItem": "They had moved this item to the Trash.",
   "security.rotate.title": "Rotate account keys",
   "security.rotate.hint": "Makes a new root key for your account, so an old Recovery Kit, device copy or emergency contact's key opens nothing new",
   "security.rotate.start": "Rotate keys",
