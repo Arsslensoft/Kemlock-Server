@@ -41,6 +41,13 @@ where
     // remembered.
     api.sign_in()
         .check_login_state_for(&login_state, user.email.as_str())?;
+    // A login state finishes once, whether the password was right or not, and is spent before
+    // the request takes a place in the account's line: a replayed one costs nobody anything.
+    match api.spend_state(&login_state, api.now()) {
+        Ok(true) => {}
+        Ok(false) => return Err(Problem::bad_request("the login state was already used")),
+        Err(Full) => return Err(Problem::overloaded()),
+    }
     // A wrong password counts against the account like a wrong sign-in does, from this address,
     // and is reserved before the password is looked at.
     let attempt = attempts::begin_password_attempt(
@@ -50,18 +57,6 @@ where
         authed.ip,
     )
     .await?;
-    // A login state finishes once, whether the password was right or not.
-    match api.spend_state(&login_state, api.now()) {
-        Ok(true) => {}
-        Ok(false) => {
-            attempts::abandon_password_attempt(api, &attempt);
-            return Err(Problem::bad_request("the login state was already used"));
-        }
-        Err(Full) => {
-            attempts::abandon_password_attempt(api, &attempt);
-            return Err(Problem::overloaded());
-        }
-    }
     let checked = Reauthenticate {
         users: api.store.clone(),
         auth: api.crypto.clone(),

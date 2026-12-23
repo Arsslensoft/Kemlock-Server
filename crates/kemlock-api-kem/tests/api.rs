@@ -703,6 +703,35 @@ async fn one_password_finish_at_a_time_per_account_a_second_apart_and_none_refus
 }
 
 #[tokio::test]
+async fn a_replayed_login_state_takes_no_turn_in_the_account_s_line() {
+    let app = App::new(true);
+    let client = app.client();
+    register(&client, "sam@example.org", None).await;
+    let body = finish_body(&client, "sam@example.org", &PASSWORD).await;
+    let first = client
+        .post("/kem/v1/auth/opaque/finish", body.clone())
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+
+    // With a gap that no request could sit out unnoticed: a replay that entered the line would
+    // wait it out, and start another for the owner.
+    app.api
+        .limits
+        .finish_gate
+        .set_interval(std::time::Duration::from_secs(20));
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        let again = client.post("/kem/v1/auth/opaque/finish", body.clone()).await;
+        assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.json());
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "refused at once: {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn made_up_login_states_spend_no_one_s_attempts() {
     let app = App::new(true);
     let client = app.client();

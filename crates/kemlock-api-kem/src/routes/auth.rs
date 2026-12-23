@@ -273,6 +273,13 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         // attempts and take no room.
         api.sign_in()
             .check_login_state_v1_for(&login_state, &request.email)?;
+        // A login state finishes once, whether the password was right or not, and is spent before
+        // the request takes a place in the account's line: a replayed one costs nobody anything.
+        match api.spend_open_state(proof.ip, &login_state, api.now()) {
+            Ok(true) => {}
+            Ok(false) => return Err(Problem::bad_request("the login state was already used")),
+            Err(Full) => return Err(Problem::overloaded()),
+        }
         // Wrong passwords count per account and source address, reserved before the password is
         // looked at: the name comes from the request, so a count on the name alone would let
         // anyone lock the owner out.
@@ -283,18 +290,6 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             proof.ip,
         )
         .await?;
-        // A login state finishes once, whether the password was right or not.
-        match api.spend_open_state(proof.ip, &login_state, api.now()) {
-            Ok(true) => {}
-            Ok(false) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::bad_request("the login state was already used"));
-            }
-            Err(Full) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::overloaded());
-            }
-        }
         let finished = api
             .sign_in()
             .finish(OpaqueFinishInput {
@@ -502,6 +497,11 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let address = Email::parse(&request.email).ok();
         api.sign_in()
             .check_login_state_v2_for(&login_state, &request.email)?;
+        match api.spend_open_state(proof.ip, &login_state, api.now()) {
+            Ok(true) => {}
+            Ok(false) => return Err(Problem::bad_request("the login state was already used")),
+            Err(Full) => return Err(Problem::overloaded()),
+        }
         let attempt = attempts::begin_password_attempt(
             &api,
             "acct",
@@ -509,17 +509,6 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             proof.ip,
         )
         .await?;
-        match api.spend_open_state(proof.ip, &login_state, api.now()) {
-            Ok(true) => {}
-            Ok(false) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::bad_request("the login state was already used"));
-            }
-            Err(Full) => {
-                attempts::abandon_password_attempt(&api, &attempt);
-                return Err(Problem::overloaded());
-            }
-        }
         let finished = api
             .sign_in()
             .finish_v2(OpaqueFinishInput {

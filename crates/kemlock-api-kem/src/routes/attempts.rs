@@ -8,7 +8,7 @@
 
 use crate::finish_gate::GateGuard;
 use crate::problem::{Problem, rate_limited};
-use crate::ratelimit::ip_key_64;
+use crate::ratelimit::{ip_key, ip_key_64};
 use crate::state::{Api, Crypto, Store};
 use kemlock_app::AppError;
 use kemlock_app::ports::TokenSigner;
@@ -162,13 +162,15 @@ impl PasswordAttempt {
 ///
 /// However many addresses the guesses come from, one account has at most one password check in
 /// flight and a second between two of them ([`PasswordGate`](crate::finish_gate::PasswordGate)): the others wait their turn, in
-/// order, and a right password is only later. Past [`MAX_WAITING`](crate::finish_gate::MAX_WAITING) waiting, a request is
+/// order, and a right password is only later. Past [`MAX_WAITING`](crate::finish_gate::MAX_WAITING) waiting, or past one
+/// source's share of the line ([`MAX_PER_SOURCE`](crate::finish_gate::MAX_PER_SOURCE)), a request is
 /// answered 429 with a `Retry-After` of a few seconds, without running, so the number of password
 /// checks for one account stays bounded however many requests arrive, and the owner is never
 /// queued behind an unbounded line. It asks again and takes its turn once the line has shortened.
 ///
-/// Whoever calls this must end the attempt with [`end_password_attempt`], or give it back with
-/// [`abandon_password_attempt`] when the password is never looked at.
+/// Whoever calls this must spend the request's login state first, so that a replayed one is
+/// refused before it takes a place in the line, and end the attempt with
+/// [`end_password_attempt`].
 pub(crate) async fn begin_password_attempt<S, P, K>(
     api: &Api<S, P, K>,
     scope: &str,
@@ -202,7 +204,12 @@ where
         tokio::time::sleep(std::time::Duration::from_secs(hold)).await;
     }
     // Then the account's turn: one at a time, a second apart.
-    let Some(turn) = api.limits.finish_gate.enter(&account).await else {
+    let Some(turn) = api
+        .limits
+        .finish_gate
+        .enter(&account, &ip_key(ip))
+        .await
+    else {
         // The line is full: the request is refused, not run beside the others, so the number of
         // password checks for one account stays bounded. It guessed nothing, so what it reserved
         // goes back.
@@ -218,23 +225,6 @@ where
         counted,
         turn: std::sync::Mutex::new(Some(turn)),
     })
-}
-
-/// Gives back everything [`begin_password_attempt`] counted, for a request that ended before the
-/// password was looked at (a body that doesn't parse, a login state already used): it guessed
-/// nothing, so it must not take the account's tries.
-pub(crate) fn abandon_password_attempt<S, P, K>(api: &Api<S, P, K>, attempt: &PasswordAttempt)
-where
-    S: Store,
-    P: Crypto,
-    K: TokenSigner + Clone + 'static,
-{
-    let now = api.now();
-    api.limits.account.refund(&attempt.source, now);
-    if attempt.counted {
-        api.limits.account_cap.refund(&attempt.account, now);
-    }
-    attempt.release();
 }
 
 /// Ends a password attempt: a right password clears the source's count and the account's
