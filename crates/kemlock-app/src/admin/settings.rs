@@ -934,13 +934,11 @@ impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
         if verifies {
             self.check_mail_is_set_up(changes).await?;
         }
-        for (key, value) in writes {
-            let stored_key = format!("{KEY_PREFIX}{key}");
-            match value {
-                Some(v) => self.repo.put_setting(&stored_key, &v).await?,
-                None => self.repo.delete_setting(&stored_key).await?,
-            }
-        }
+        let writes: Vec<(String, Option<String>)> = writes
+            .into_iter()
+            .map(|(key, value)| (format!("{KEY_PREFIX}{key}"), value))
+            .collect();
+        self.repo.write_settings(&writes).await?;
         Ok(())
     }
 }

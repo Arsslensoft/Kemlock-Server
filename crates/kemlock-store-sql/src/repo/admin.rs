@@ -900,6 +900,29 @@ impl AdminEventRepo for SqlStore {
 // ---------------------------------------------------------------------------------------------
 // Settings
 
+async fn upsert_setting<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    key: &str,
+    value: &str,
+) -> Result<(), StoreError> {
+    let conflict = OnConflict::column(settings::Column::Key)
+        .update_column(settings::Column::Value)
+        .to_owned();
+    let inserted = settings::Entity::insert(settings::ActiveModel {
+        key: Set(key.to_owned()),
+        value: Set(value.to_owned()),
+    })
+    .on_conflict(conflict)
+    .exec(db)
+    .await;
+    match inserted {
+        Ok(_) => Ok(()),
+        // MySQL counts a replaced row with identical values as zero rows affected.
+        Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+        Err(err) => Err(map_db(err)),
+    }
+}
+
 impl SettingsRepo for SqlStore {
     async fn settings_with_prefix(
         &self,
@@ -917,22 +940,27 @@ impl SettingsRepo for SqlStore {
     }
 
     async fn put_setting(&self, key: &str, value: &str) -> Result<(), StoreError> {
-        let conflict = OnConflict::column(settings::Column::Key)
-            .update_column(settings::Column::Value)
-            .to_owned();
-        let inserted = settings::Entity::insert(settings::ActiveModel {
-            key: Set(key.to_owned()),
-            value: Set(value.to_owned()),
-        })
-        .on_conflict(conflict)
-        .exec(self.writer())
-        .await;
-        match inserted {
-            Ok(_) => Ok(()),
-            // MySQL counts a replaced row with identical values as zero rows affected.
-            Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
-            Err(err) => Err(map_db(err)),
+        upsert_setting(self.writer(), key, value).await
+    }
+
+    async fn write_settings(
+        &self,
+        writes: &[(String, Option<String>)],
+    ) -> Result<(), StoreError> {
+        // Dropping the transaction on an error rolls it back.
+        let txn = self.writer().begin().await.store()?;
+        for (key, value) in writes {
+            match value {
+                Some(value) => upsert_setting(&txn, key, value).await?,
+                None => {
+                    settings::Entity::delete_by_id(key.clone())
+                        .exec(&txn)
+                        .await
+                        .store()?;
+                }
+            }
         }
+        txn.commit().await.store()
     }
 
     async fn delete_setting(&self, key: &str) -> Result<(), StoreError> {
@@ -1020,5 +1048,39 @@ impl ComplianceRepo for SqlStore {
             .await
             .store()?;
         Ok(ComplianceCounts { open, overdue })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::ConnectionTrait;
+
+    #[tokio::test]
+    async fn settings_are_written_all_or_none() {
+        let store = SqlStore::connect("sqlite::memory:")
+            .await
+            .expect("an in-memory database");
+        store.put_setting("setting.a", "old").await.expect("saved");
+        // The database refuses the second of the two.
+        store
+            .writer()
+            .execute_unprepared(
+                "CREATE TRIGGER refuse_b BEFORE INSERT ON settings WHEN NEW.key = 'setting.b' \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+            .await
+            .expect("the trigger");
+
+        let writes = [
+            ("setting.a".to_owned(), Some("new".to_owned())),
+            ("setting.b".to_owned(), Some("new".to_owned())),
+        ];
+        assert!(store.write_settings(&writes).await.is_err());
+
+        assert_eq!(
+            store.setting("setting.a").await,
+            Ok(Some("old".to_owned()))
+        );
     }
 }
