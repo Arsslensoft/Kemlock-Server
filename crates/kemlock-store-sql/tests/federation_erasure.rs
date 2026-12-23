@@ -1370,3 +1370,64 @@ async fn a_promoted_copy_keeps_the_devices_its_home_had_listed() {
         1
     );
 }
+
+/// What the console warns about before a vault is made home here: an account nobody could then
+/// sign in to.
+#[tokio::test]
+async fn an_account_with_no_way_in_here_is_told_apart() {
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let former = ServerId::random();
+    assert_eq!(store.no_way_in(UserId::random()).await, Ok(true), "not here");
+
+    // It began here: the password lets it in.
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let kept = DeviceId::random();
+    signed_in(&store, &account, kept, "kept-jkt").await;
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+
+    // Handed over, the password changed there: the device that registered here still lets it in.
+    let vault = Owner::User(account.id);
+    let (handed, _) = handed_and_back(&account, me, former);
+    store.put_vault(&handed).await.expect("handed over");
+    let mut record = copy_of(account.id, account.email.as_str());
+    record.updated_at = account.updated_at.unix_timestamp() + 10;
+    record.wrapped_root_key = vec![0x77; 100];
+    record.devices = vec![registration(kept, "kept")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+
+    // That device replaced by one that registered there only.
+    record.updated_at += 10;
+    record.devices = vec![registration(DeviceId::random(), "new")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &record).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(account.id).await, Ok(true));
+
+    // A copy has no password here, and the devices its home lists let it in once it is promoted.
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    store
+        .put_vault(&VaultFederation::federated(vault, former, vec![me]))
+        .await
+        .expect("settings");
+    let mut copy = copy_of(id, &unique_email("kim"));
+    assert_eq!(
+        store.apply_member_account(vault, former, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(id).await, Ok(true));
+    copy.updated_at += 10;
+    copy.devices = vec![registration(DeviceId::random(), "listed")];
+    assert_eq!(
+        store.apply_member_account(vault, former, &copy).await,
+        Ok(MemberApply::Applied)
+    );
+    assert_eq!(store.no_way_in(id).await, Ok(false));
+}

@@ -81,6 +81,13 @@ impl PromotionMode {
 }
 
 pub trait FedAdminRepo: Send + Sync {
+    /// Whether nobody could sign in to `user`'s account here were this server the home of its
+    /// vault: no password record, no device that may sign in by its key, no passkey and no single
+    /// sign-on link. The console warns before such a vault is made home here.
+    fn no_way_in(&self, _user: UserId) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
+    }
+
     /// What to do with a promotion another server signed for itself: see [`PromotionMode`].
     fn promotion_mode(&self) -> impl Future<Output = R<PromotionMode>> + Send {
         ready(Ok(PromotionMode::Hold))

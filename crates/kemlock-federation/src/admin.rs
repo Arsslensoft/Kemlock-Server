@@ -126,6 +126,9 @@ pub struct VaultView {
     pub info: Option<VaultInfo>,
     /// What is waiting to reach the vault's other servers: the most of any one of them.
     pub waiting: Waiting,
+    /// For an account's vault this server holds and may become the home of: nobody could sign in
+    /// to the account here ([`FedAdminRepo::no_way_in`](crate::extra::FedAdminRepo::no_way_in)).
+    pub no_way_in: bool,
 }
 
 /// What unpairing a peer did.
@@ -610,11 +613,22 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         for settings in self.replica.store().list_vaults().await? {
             let info = self.replica.store().vault_info(settings.owner).await?;
             let waiting = self.waiting_of(&settings).await?;
+            let no_way_in = match settings.owner {
+                Owner::User(user)
+                    if settings.policy == Policy::Federated
+                        && settings.home != me
+                        && settings.holds(me) =>
+                {
+                    self.replica.store().no_way_in(user).await?
+                }
+                _ => false,
+            };
             out.push(VaultView {
                 is_home: settings.home == me,
                 settings,
                 info,
                 waiting,
+                no_way_in,
             });
         }
         Ok(out)

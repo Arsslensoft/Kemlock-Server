@@ -537,6 +537,10 @@ struct VaultDto {
     held_demotion: Option<HeldDemotionDto>,
     /// All the promotions that wait, one for each server that would become the home.
     held_promotions: Vec<HeldDemotionDto>,
+    /// For an account's vault this server may become the home of: nobody could sign in to the
+    /// account here (no password record, no device that may sign in by its key, no passkey, no
+    /// single sign-on link). The console warns before promoting.
+    no_way_in: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -820,6 +824,7 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
         waiting_note: None,
         held_demotion: held.first().cloned(),
         held_promotions: held,
+        no_way_in: false,
     }
 }
 
@@ -832,6 +837,7 @@ fn vault_dto(view: &VaultView) -> VaultDto {
     }
     dto.waiting_changes = view.waiting.changes;
     dto.waiting_note = waiting_note(&view.waiting);
+    dto.no_way_in = view.no_way_in;
     dto
 }
 

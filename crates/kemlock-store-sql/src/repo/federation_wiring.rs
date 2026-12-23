@@ -19,6 +19,7 @@ use crate::tables::federation_wiring::{
     vault_offers,
 };
 use crate::tables::items::{self, owner_from, owner_parts};
+use crate::tables::passkeys;
 use crate::tables::settings;
 use crate::tables::sso::identities;
 use kemlock_app::manifests::{ManifestRepo, space_manifest_writer};
@@ -263,6 +264,43 @@ async fn write_offer(db: &impl ConnectionTrait, offer: &StoredOffer) -> Result<(
 }
 
 impl FedAdminRepo for SqlStore {
+    async fn no_way_in(&self, user: UserId) -> Result<bool, StoreError> {
+        // An account that isn't here at all has no way in either.
+        let Some(account) = UserRepo::by_id(self, user).await? else {
+            return Ok(true);
+        };
+        if account.opaque_record.is_some() {
+            return Ok(false);
+        }
+        // A copy's devices sign in by their keys once it is promoted; an account that began here
+        // admits only the ones that registered here (`may_sign_in_by_key`).
+        let copy = MemberStore::is_replica_account(self, user).await?;
+        let device = devices::Entity::find()
+            .filter(devices::Column::UserId.eq(user.0))
+            .all(self.reader())
+            .await
+            .store()?
+            .into_iter()
+            .any(|row| row.dpop_jkt.is_some() && (copy || row.registered_jkt == row.dpop_jkt));
+        if device {
+            return Ok(false);
+        }
+        let passkey = passkeys::Entity::find()
+            .filter(passkeys::Column::UserId.eq(user.0))
+            .one(self.reader())
+            .await
+            .store()?;
+        if passkey.is_some() {
+            return Ok(false);
+        }
+        Ok(identities::Entity::find()
+            .filter(identities::Column::UserId.eq(user.0))
+            .one(self.reader())
+            .await
+            .store()?
+            .is_none())
+    }
+
     async fn trusted_addresses(&self, peer: ServerId) -> Result<Vec<String>, StoreError> {
         Ok(peer_trusted_addresses::Entity::find()
             .filter(peer_trusted_addresses::Column::Peer.eq(peer.0))
