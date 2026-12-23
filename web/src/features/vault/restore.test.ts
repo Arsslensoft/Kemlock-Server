@@ -503,3 +503,42 @@ describe('keeping several versions as copies', () => {
     expect((await run.outbox.load(ACCOUNT))?.items.map((entry) => entry.id)).toEqual(['a']);
   });
 });
+
+describe('two copies of one item', () => {
+  const checks = { listed: async () => true, clean: async () => false, deletions: async () => ({}) };
+
+  it('sends the newer and never writes the older over it, in this run or a later one', async () => {
+    const run = setup();
+    run.store.items.set('a', item('a', 3));
+    const first = await sendUnsent(run.env.deps, run.store, [unsent('a', 7, 'newer'), unsent('a', 5, 'older')]);
+    expect(run.puts.map(([id, revision]) => [id, revision])).toEqual([['a', 4]]);
+    expect(first.left).toMatchObject([{ revision: 5, differs: true, otherSent: true }]);
+    await sendUnsent(run.env.deps, run.store, first.left);
+    expect(run.puts).toHaveLength(1);
+  });
+
+  it('marks the older one where the run stops before reaching it', async () => {
+    const run = setup([], { b: new NetworkError() });
+    const result = await sendUnsent(run.env.deps, run.store, [
+      unsent('a', 7, 'newer'),
+      unsent('b', 2),
+      unsent('a', 5, 'older'),
+    ]);
+    expect(result.left.map((one) => [one.id, Boolean(one.otherSent)])).toEqual([
+      ['b', false],
+      ['a', true],
+    ]);
+  });
+
+  it('keeps the older one beside, where the server is found to have the newer', async () => {
+    const run = setup();
+    await putBy(run.env, [item('a', 7, 'newer'), item('a', 5, 'older')]);
+    run.store.cursor = 'c';
+    run.store.items.set('a', item('a', 4, 'newer'));
+    restoreOffered.set([]);
+    await dropConfirmed({ ...run.env, ...checks });
+    expect(restoreOffered.get()).toMatchObject([{ revision: 5, differs: true, otherSent: true }]);
+    expect((await run.outbox.load(ACCOUNT))?.items).toMatchObject([{ revision: 5, otherSent: true }]);
+    restoreOffered.set([]);
+  });
+});

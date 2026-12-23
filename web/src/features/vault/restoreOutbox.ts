@@ -19,6 +19,8 @@ export interface Unsent {
   deleted?: boolean;
   /** The server has something else at this revision or a higher one. */
   differs?: boolean;
+  /** The server has a newer copy put by of this item: this one is never written over it. */
+  otherSent?: boolean;
   /** Deleted on the server since: never sent as it is. */
   gone?: boolean;
   /** The server turned it down. */
