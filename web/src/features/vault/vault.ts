@@ -16,6 +16,7 @@ import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { ItemHeldError, SpaceWritesHeldError } from '@/lib/errors';
 import { spaceWritesHeld } from '@/spaces/holds';
+import { keepingChange } from './history';
 import { isHiddenKind } from './kinds';
 
 export type ItemData = {
@@ -78,7 +79,8 @@ export const TRASH_DAYS = 30;
 /**
  * The plaintext of a saved item: the entry's own `id` is the item's id (kemlock-core reads an item
  * only when `kmItemId(json.id)` is the item's id, and a UUID maps to itself), then what the item
- * held, then the form's fields, stamped with `updatedAt` in epoch ms.
+ * held, then the form's fields, stamped with `updatedAt` in epoch ms. What a change replaced is kept among
+ * the item's versions (history.ts).
  */
 export function sealedData(existing: VaultItem | undefined, id: string, fields: ItemData, now: Date): ItemData {
   const data: ItemData = {
@@ -90,7 +92,7 @@ export function sealedData(existing: VaultItem | undefined, id: string, fields: 
   if (typeof data['id'] !== 'string' || data['id'] === '') data['id'] = id;
   // A cleared optional field is removed, not kept as an empty string.
   for (const key of Object.keys(data)) if (data[key] === undefined) delete data[key];
-  return data;
+  return existing?.data ? keepingChange(existing.kind, data, existing.data, now.getTime()) : data;
 }
 
 /**
