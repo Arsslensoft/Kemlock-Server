@@ -25,6 +25,7 @@ import { createItemFilesApi } from '@/api/itemFiles';
 import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
+import { findUnlisted, keepUnlisted } from './repair';
 import {
   type ItemData,
   type SaveInput,
@@ -163,6 +164,7 @@ export function clearVault(): void {
   vaultFilterStore.reset();
   duplicatesViewStore.reset();
   queryClient.removeQueries({ queryKey: writableCollectionsKey });
+  queryClient.removeQueries({ queryKey: unlistedKey });
   queryClient.removeQueries({ queryKey: vaultKey });
 }
 onForget(clearVault);
@@ -310,6 +312,33 @@ export function useVaultActions() {
     onError: afterFailure,
   });
   return { save, saveMany, trash, restore, remove, empty, link, move };
+}
+
+export const unlistedKey = ['vault-unlisted'] as const;
+
+/**
+ * The items the apps can't see because nothing signed names them, and the write that keeps them
+ * (repair.ts). Looked for again after each sync.
+ */
+export function useUnlisted() {
+  const vault = useQuery(vaultQuery);
+  const query = useQuery({
+    queryKey: [...unlistedKey, vault.dataUpdatedAt],
+    queryFn: () =>
+      findUnlisted(
+        { ...deps, repairable: (owner, items) => manifestKeeper.repairable(owner, items) },
+        vaultStore,
+      ),
+    enabled: vault.data !== undefined,
+    placeholderData: (previous: VaultItem[] | undefined) => previous,
+    retry: false,
+  });
+  const keep = useMutation({
+    mutationFn: (items: VaultItem[]) => keepUnlisted(deps, vaultStore, items),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items: query.data ?? [], keep };
 }
 
 /** Stable text fields for a form: only strings the form owns. */

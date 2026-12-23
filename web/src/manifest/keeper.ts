@@ -586,6 +586,34 @@ export function createManifestKeeper(deps: KeeperDeps) {
       return checked.accepted;
     },
 
+    /**
+     * Which of `items`, unsigned revisions this browser opened, no signed list names and none says
+     * are older or gone: what the person may be asked to keep (features/vault/repair.ts). Null while
+     * the owner's signed list is refused, which is settled first.
+     */
+    async repairable(
+      owner: string,
+      items: Array<{ id: string; revision: number }>,
+    ): Promise<ReadonlySet<string> | null> {
+      const account = deps.accountId();
+      if (!account) return null;
+      const checked = await check(owner, account);
+      if (checked.problem) return null;
+      const listed = new Map((checked.accepted?.entries ?? []).map((entry) => [entry.id, entry]));
+      const deleted = checked.record?.deleted ?? {};
+      return new Set(
+        items
+          .filter(({ id, revision }) => {
+            const flagged = anomalies.get(`${owner}|${id}`)?.verdict;
+            if (flagged === 'rolled-back' || flagged === 'resurrected' || flagged === 'conflict') return false;
+            const entry = listed.get(id);
+            if (entry?.deleted || deleted[id] !== undefined) return false;
+            return !entry || entry.revision < revision;
+          })
+          .map((item) => item.id),
+      );
+    },
+
     /** Resolves once every item told to `served` and `wrote` so far is in the ledger. */
     settled: (): Promise<void> => ledgerTail,
 

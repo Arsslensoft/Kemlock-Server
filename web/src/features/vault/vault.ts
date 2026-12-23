@@ -54,6 +54,8 @@ export interface VaultItem {
    * for writing.
    */
   readOnlyKey?: 'untrusted' | 'former';
+  /** Served with no write signature: what `repair.ts` offers to sign when no list names it. */
+  unsigned?: boolean;
   /** Sizes of what the server holds, for the "What the server holds" card. */
   sizes: { ciphertext: number; itemKey: number };
 }
@@ -570,6 +572,7 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   const readOnlyKey =
     space !== null && item?.opened ? deps.readOnlyKey?.(space, dto.collectionId ?? undefined) : undefined;
   if (item && readOnlyKey) item.readOnlyKey = readOnlyKey;
+  if (item && verdict === 'unsigned') item.unsigned = true;
   deps.served?.(dto, item?.opened === true, verdict);
   if (item) store.items.set(item.id, item);
   deps.taken?.(dto);

@@ -2,16 +2,14 @@
 // first copies the files the kept note lacks onto it (attachmentCopy.ts); the batch then names them,
 // so a merge that fails leaves no file behind and no item naming one the server lacks.
 import { useMutation } from '@tanstack/react-query';
-import { api, queryClient } from '@/app/services';
-import { vaultCrypto } from '@/crypto-port';
+import { queryClient } from '@/app/services';
 import { saveBatch } from '@/features/vault/batch';
 import { removeFiles } from '@/features/vault/fileCopy';
-import { itemFiles, vaultKey } from '@/features/vault/hooks';
-import { type VaultDeps, type VaultItem, vaultStore } from '@/features/vault/vault';
+// The vault's own writes: signed, and listed in the signed manifest.
+import { deps, itemFiles, vaultKey } from '@/features/vault/hooks';
+import { type VaultItem, vaultStore } from '@/features/vault/vault';
 import { copyAttachments } from './attachmentCopy';
 import { type MergePlan, applyCopies, mergeWrites, undoWrites } from './merge';
-
-const deps: VaultDeps = { api, crypto: vaultCrypto };
 
 function publish(): void {
   queryClient.setQueryData(vaultKey, vaultStore.snapshot());
