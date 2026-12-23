@@ -199,7 +199,8 @@ function unionOf(
 /** The name a picked item gives the merged one: its own, else the one its issuer and label make. */
 function nameOf(picked: VaultItem | undefined, kept: VaultItem): string {
   if (!picked) return '';
-  const own = str(picked.data, 'name');
+  // A note is named by `title`, which the apps write; `name` alone is an older web note.
+  const own = (picked.kind === 'note' ? str(picked.data, 'title') : '') || str(picked.data, 'name');
   if (own !== '') return own;
   // An item of the app with no `name` is known by its issuer and account: picking it names the
   // merged item that, rather than leaving the name it had.
@@ -229,7 +230,10 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   }
 
   const name = nameOf(pick(items, picks.nameFrom), kept);
-  if (name !== '') fields['name'] = name;
+  if (name !== '') {
+    fields['name'] = name;
+    if (kept.kind === 'note') fields['title'] = name;
+  }
 
   const folder = pick(items, picks.folderFrom)?.data?.['folder'];
   fields['folder'] = typeof folder === 'string' && folder !== '' ? folder : undefined;

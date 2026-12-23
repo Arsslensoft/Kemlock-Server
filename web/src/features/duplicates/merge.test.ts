@@ -143,6 +143,13 @@ describe('planMerge', () => {
     expect((plan?.fields['passwordHistory'] as unknown[]).length).toBe(1);
   });
 
+  it('names a merged note in the member the apps read', () => {
+    const a = vaultItem('note', { title: 'Alarm', text: 'x' });
+    const b = vaultItem('note', { name: 'Alarm code', text: 'x' });
+    const plan = planMerge([a, b], { ...defaultPicks([a, b]), nameFrom: b.id }, NOW);
+    expect(plan?.fields).toMatchObject({ name: 'Alarm code', title: 'Alarm code' });
+  });
+
   it('needs a kept item among at least two', () => {
     const [a] = pair();
     expect(planMerge([a], defaultPicks([a]), NOW)).toBeNull();

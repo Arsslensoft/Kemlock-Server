@@ -68,7 +68,7 @@ export function toCsv(items: VaultItem[], options: { protectFormulas?: boolean }
       guard(text(item, 'folder')),
       item.data['favorite'] === true ? '1' : '',
       isLogin ? 'login' : 'note',
-      guard(text(item, 'name')),
+      guard(isLogin ? text(item, 'name') : text(item, 'title') || text(item, 'name')),
       guard(isLogin ? text(item, 'notes') : text(item, 'text')),
       '',
       '0',

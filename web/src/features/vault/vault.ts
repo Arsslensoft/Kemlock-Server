@@ -743,10 +743,12 @@ export async function emptyTrash(
 /** What to show for an item that has no readable name. */
 export function itemName(item: VaultItem): string {
   const data = item.data;
+  const text = (key: string) => (typeof data?.[key] === 'string' ? (data[key] as string) : '');
+  // A note's name is `title` in the apps; `name` is what the web vault wrote alone before.
+  if (item.kind === 'note' && text('title') !== '') return text('title');
   const name = data?.name;
   if (typeof name === 'string' && name !== '') return name;
   // The app's one-time codes and backup codes have no `name`: an issuer and account, a service.
-  const text = (key: string) => (typeof data?.[key] === 'string' ? (data[key] as string) : '');
   const code = [text('issuer'), text('label')].filter((part) => part !== '').join(': ');
   return code || text('serviceName') || item.kind;
 }

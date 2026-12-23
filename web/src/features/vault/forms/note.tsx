@@ -13,11 +13,11 @@ import {
   noteAttachmentFields,
   readAttachments,
 } from '../attachments';
-import { type ItemData, type VaultItem, itemName, noteOf } from '../vault';
+import { type ItemData, type VaultItem, noteOf } from '../vault';
 import { AttachmentsEditor } from './AttachmentsEditor';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
-import { Actions, type FormProps } from './parts';
+import { Actions, type FormProps, str } from './parts';
 import { noteSchema } from '@/lib/schemas';
 
 export const noteFormSchema = noteSchema.extend({
@@ -33,7 +33,8 @@ export type NoteFormValues = z.infer<typeof noteFormSchema>;
 export function noteDefaults(item?: VaultItem, copying = false): NoteFormValues {
   const attachments = readAttachments(item?.data);
   return {
-    name: item ? itemName(item) : '',
+    // Not `itemName`: a note with no name of its own opens with an empty box, not with its kind.
+    name: str(item?.data, 'title') || str(item?.data, 'name'),
     text: item ? noteOf(item) : '',
     favorite: item?.data?.favorite === true,
     attachments: copying && item ? copiedEntries(attachments, item.id) : attachments,
@@ -47,6 +48,8 @@ export function noteDefaults(item?: VaultItem, copying = false): NoteFormValues 
  */
 export function noteFields(values: NoteFormValues, existing?: VaultItem): ItemData {
   return {
+    // Both members: the apps read `title`, earlier web vaults `name`.
+    title: values.name,
     name: values.name,
     text: values.text,
     favorite: values.favorite ? true : undefined,
