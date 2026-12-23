@@ -16,11 +16,13 @@ use crate::tables::federation::{
     vault_federation,
 };
 use crate::tables::federation_insight::{peer_mismatches, peer_security};
+use crate::tables::federation_logs::peer_events;
 use crate::tables::federation_keys::{
     peer_held_rotations, peer_key_history, peer_pending_addresses, peer_trusted_addresses,
 };
 use crate::tables::federation_wiring::{
-    federation_erasures, peer_acknowledgements, peer_blob_cursors, replicated_accounts,
+    federation_erasures, federation_withheld as withheld, peer_acknowledgements,
+    peer_blob_cursors, replicated_accounts, vault_offers,
     vault_rank_pins,
 };
 use crate::tables::items::{self, owner_parts};
@@ -1175,51 +1177,100 @@ impl PeerRepo for SqlStore {
     }
 
     async fn remove_peer(&self, id: ServerId) -> Result<bool, StoreError> {
+        let me = ReplicaStore::server_id(self);
+        // All of it or none: what stays behind would be there again for a new pairing.
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        // Our vaults lose it from their replica order, so a server paired again holds nothing an
+        // admin didn't choose again.
+        let homed = vault_federation::Entity::find()
+            .filter(vault_federation::Column::Home.eq(me.0))
+            .all(&txn)
+            .await
+            .store()?;
+        for row in homed {
+            let mut vault = row.into_domain()?;
+            if !vault.replicas.contains(&id) {
+                continue;
+            }
+            vault.replicas.retain(|r| *r != id);
+            if vault.replicas.is_empty() {
+                vault.policy = Policy::Local;
+            }
+            write_vault(&txn, &vault).await?;
+        }
+        vault_offers::Entity::delete_many()
+            .filter(vault_offers::Column::Home.eq(id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        peer_events::Entity::delete_many()
+            .filter(peer_events::Column::Peer.eq(id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        withheld::Entity::delete_many()
+            .filter(withheld::Column::Peer.eq(id.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        peer_acknowledgements::Entity::delete_by_id(id.0)
+            .exec(&txn)
+            .await
+            .store()?;
         // What the peer was still to be told has no one to tell it.
         federation_erasures::Entity::delete_many()
             .filter(federation_erasures::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_cursors::Entity::delete_many()
             .filter(peer_cursors::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
-        self.insight_forget(id).await?;
+        peer_security::Entity::delete_by_id(id.0)
+            .exec(&txn)
+            .await
+            .store()?;
+        peer_mismatches::Entity::delete_by_id(id.0)
+            .exec(&txn)
+            .await
+            .store()?;
         peer_key_history::Entity::delete_many()
             .filter(peer_key_history::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_pending_addresses::Entity::delete_many()
             .filter(peer_pending_addresses::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_trusted_addresses::Entity::delete_many()
             .filter(peer_trusted_addresses::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_held_rotations::Entity::delete_many()
             .filter(peer_held_rotations::Column::Server.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_blob_cursors::Entity::delete_many()
             .filter(peer_blob_cursors::Column::Peer.eq(id.0))
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         peer_log_switches::Entity::delete_by_id(id.0)
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
         let done = peers::Entity::delete_by_id(id.0)
-            .exec(self.writer())
+            .exec(&txn)
             .await
             .store()?;
+        txn.commit().await.store()?;
         Ok(done.rows_affected > 0)
     }
 

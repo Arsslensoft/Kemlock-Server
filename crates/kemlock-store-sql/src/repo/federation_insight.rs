@@ -319,17 +319,4 @@ impl SqlStore {
             .map(peer_mismatches::Model::into_domain)
             .transpose()
     }
-
-    /// Forgets what is kept of a peer's descriptor and mismatch: called when the peer is removed.
-    pub(super) async fn insight_forget(&self, peer: ServerId) -> Result<(), StoreError> {
-        peer_security::Entity::delete_by_id(peer.0)
-            .exec(self.writer())
-            .await
-            .store()?;
-        peer_mismatches::Entity::delete_by_id(peer.0)
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
-    }
 }

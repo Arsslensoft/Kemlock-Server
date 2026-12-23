@@ -497,8 +497,20 @@ impl PeerRepo for MemoryStore {
             extras.pending_addresses.retain(|p| p.peer != id);
             extras.held_rotations.retain(|h| h.server != id);
             extras.trusted_addresses.remove(&id);
+            extras.offers.retain(|_, offer| offer.home != id);
+            extras.peer_events.retain(|e| e.from != id);
+            extras.withheld.retain(|(peer, _), _| *peer != id);
         }
         let mut st = self.lock();
+        let me = st.server;
+        for vault in st.vaults.values_mut() {
+            if vault.home == me && vault.replicas.contains(&id) {
+                vault.replicas.retain(|r| *r != id);
+                if vault.replicas.is_empty() {
+                    vault.policy = Policy::Local;
+                }
+            }
+        }
         st.switches.remove(&id);
         st.cursors.retain(|(peer, _), _| *peer != id);
         Ok(st.peers.remove(&id).is_some())

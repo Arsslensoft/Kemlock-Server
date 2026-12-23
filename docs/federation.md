@@ -885,7 +885,8 @@ entries it sent. A vault or an account that lives on the receiver is never touch
 vaults (a vault left with no replica is Local again), forgets it, and the answer of the route says
 whether the peer was asked and what it said it deleted. **The peer can't be forced to:** a peer that
 is down, that refuses or that is run by someone else keeps what it has, and the answer's `notice`,
-which the console shows before and after, says so.
+which the console shows before and after, says so. Removing a peer without asking
+it (`DELETE /admin/v1/federation/peers/{id}`) forgets it the same way, in one transaction.
 
 **Identity key rotation and revocation.** A new identity key is accepted only through a rotation
 signed by the old key (or by pairing again), and a stolen key is revoked with a record that goes to

@@ -1105,3 +1105,45 @@ async fn waiting_versions_are_counted_by_what_the_vector_leaves_out() {
         Ok((0, None))
     );
 }
+
+#[tokio::test]
+async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it() {
+    use kemlock_app::ports::ServerInfo;
+    use kemlock_federation::extra::{FedAdminRepo, StoredOffer};
+    use kemlock_federation::message::OfferState;
+    use kemlock_federation::ports::VaultRepo;
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let (gone, stays) = (peer(1), peer(2));
+    store.insert_peer(&gone).await.expect("insert");
+    store.insert_peer(&stays).await.expect("insert");
+    let (shared, only) = (user_owner(), user_owner());
+    store
+        .put_vault(&VaultFederation::federated(shared, me, vec![gone.id, stays.id]))
+        .await
+        .expect("settings");
+    store
+        .put_vault(&VaultFederation::federated(only, me, vec![gone.id]))
+        .await
+        .expect("settings");
+    let theirs = user_owner();
+    store
+        .put_offer(&StoredOffer {
+            vault: theirs,
+            home: gone.id,
+            epoch: 1,
+            replicas: vec![me],
+            state: OfferState::Pending,
+            received_at: 5,
+        })
+        .await
+        .expect("offered");
+
+    assert!(store.remove_peer(gone.id).await.expect("remove"));
+    let shared = store.get_vault(shared).await.expect("read").expect("kept");
+    assert_eq!(shared.replicas, vec![stays.id]);
+    let only = store.get_vault(only).await.expect("read").expect("kept");
+    assert!(only.replicas.is_empty());
+    assert_eq!(only.policy, kemlock_federation::home::Policy::Local);
+    assert_eq!(store.offer(theirs).await.expect("read"), None);
+}

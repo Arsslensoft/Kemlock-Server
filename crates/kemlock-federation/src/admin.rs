@@ -517,20 +517,7 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 Err(e) => report.detail = Some(e.to_string()),
             }
         }
-        let me = self.me();
-        self.replica.keep_former_key(peer).await?;
-        for vault in self.replica.store().list_vaults().await? {
-            if vault.home == me && vault.replicas.contains(&peer) {
-                let mut next = vault.clone();
-                next.replicas.retain(|r| *r != peer);
-                if next.replicas.is_empty() {
-                    next.policy = Policy::Local;
-                }
-                self.replica.store().put_vault(&next).await?;
-            }
-        }
-        self.replica.store().remove_peer(peer).await?;
-        self.runner.forget(peer);
+        self.remove_peer(peer).await?;
         Ok(report)
     }
 
@@ -606,11 +593,10 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         Ok(told)
     }
 
-    /// Removes a peer with its cursors and switches.
+    /// Forgets a peer and what was kept of it; our vaults lose it from their replica order.
     pub async fn remove_peer(&self, peer: ServerId) -> Result<bool> {
         self.replica.keep_former_key(peer).await?;
         let removed = self.replica.store().remove_peer(peer).await?;
-        self.replica.store().forget_withheld(peer).await?;
         self.runner.forget(peer);
         Ok(removed)
     }
