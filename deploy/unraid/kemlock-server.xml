@@ -25,7 +25,7 @@ Put it behind a reverse proxy with TLS (Nginx Proxy Manager, SWAG, Caddy or Trae
   <Icon>https://raw.githubusercontent.com/arsslensoft/kemlock-server/main/deploy/unraid/kemlock-server.png</Icon>
   <!-- The image runs as a non-root user on a read-only root filesystem. Unraid's appdata belongs
        to nobody:users (99:100), so the container runs as that user to write /data. -->
-  <ExtraParams>--read-only --user 99:100 --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp</ExtraParams>
+  <ExtraParams>--read-only --user 99:100 --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp --stop-timeout=70</ExtraParams>
   <PostArgs/>
   <CPUset/>
   <DateInstalled/>

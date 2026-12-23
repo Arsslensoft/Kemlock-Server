@@ -19,6 +19,7 @@ services:
   kemlock:
     image: ghcr.io/arsslensoft/kemlock-server:0.4
     restart: unless-stopped
+    stop_grace_period: 70s # the server finishes requests and mail before it stops
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
