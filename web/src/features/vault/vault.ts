@@ -955,6 +955,8 @@ export function restoreItem(
 }
 
 export function tombstone(item: VaultItem): ItemDto {
+  // A deletion is a write too: none goes out while the space's writes are held.
+  if (deletionHeld(item)) throw new SpaceWritesHeldError();
   return {
     id: item.id,
     owner: item.owner,
@@ -965,6 +967,11 @@ export function tombstone(item: VaultItem): ItemDto {
     deleted: true,
     ...(item.collectionId ? { collectionId: item.collectionId } : {}),
   };
+}
+
+function deletionHeld(item: VaultItem): boolean {
+  const space = spaceOf(item.owner);
+  return space !== null && spaceWritesHeld(space);
 }
 
 /** Deletes one item for good: a tombstone whose revision moves on, so every app sees it. */
@@ -983,13 +990,16 @@ export async function emptyTrash(
   store: VaultStore,
   items: VaultItem[],
 ): Promise<void> {
-  for (let i = 0; i < items.length; i += 500) {
-    const batch = items.slice(i, i + 500);
+  // What a held space keeps stays in the Trash, and doesn't keep the rest of it there.
+  const free = items.filter((item) => !deletionHeld(item));
+  for (let i = 0; i < free.length; i += 500) {
+    const batch = free.slice(i, i + 500);
     await deps.api.putBatch({
       writes: batch.map((item) => ({ expectedRevision: item.revision, item: tombstone(item) })),
     });
     for (const item of batch) store.items.delete(item.id);
   }
+  if (free.length < items.length) throw new SpaceWritesHeldError();
 }
 
 /** What to show for an item that has no readable name. */

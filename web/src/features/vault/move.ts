@@ -21,6 +21,8 @@
 // No React in here: it is tested with fakes.
 import { mayHaveLanded } from '@/api/errors';
 import type { ItemFiles } from '@/api/itemFiles';
+import { SpaceWritesHeldError } from '@/lib/errors';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { saveBatch } from './batch';
 import { filesOf, fileOf } from './details/files';
 import { copyFiles, removeFiles, serverFileIds, withoutServerFiles } from './fileCopy';
@@ -150,6 +152,9 @@ export async function moveItem(
 ): Promise<VaultItem> {
   const refusal = moveRefusal(item, options.writable ?? true) ?? targetRefusal(item, target, options.keyHidden ?? false);
   if (refusal) throw new MoveError(refusal);
+  // A move out deletes what is here: nothing is copied first while that can't be done.
+  const from = spaceOf(item.owner);
+  if (from !== null && spaceWritesHeld(from)) throw new SpaceWritesHeldError();
 
   if (item.owner === target.owner) {
     return saveItem(deps, store, {

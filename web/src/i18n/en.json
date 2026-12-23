@@ -34,7 +34,7 @@
   "error.insecureContext": "Setup needs HTTPS, or a browser on the server itself. Open this page at your reverse proxy's HTTPS address.",
   "error.network": "Can't reach the server. Check your connection and try again.",
   "error.tooMuchAtOnce": "This writes more items than can be stored in one step, so nothing was changed. Do fewer at a time.",
-  "error.spaceWritesHeld": "Nothing is written to this space for now: a restored server brought back someone who had been removed. Open the space to remove them or keep them.",
+  "error.spaceWritesHeld": "Nothing is added, changed or deleted in this space for now: a restored server brought back someone who had been removed. Open the space to remove them or keep them.",
   "error.passwordMismatch": "The two passwords don't match.",
   "error.passwordShort": "Use at least 12 characters. A few words in a row work well.",
   "error.port": "A port is a number from 1 to 65535.",

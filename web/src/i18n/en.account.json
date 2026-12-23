@@ -68,7 +68,7 @@
   "space.restore.refused.away": "This can only be done at the space's home server.",
   "space.restore.own.body": "You made this space, so there is nobody to compare with. Check the list of members below, then open it.",
   "space.restore.own.accept": "Open the space",
-  "space.restore.returned.body": "The restored server brought back people who had been removed: {names}. Nothing is written to this space until they are removed again, or you keep them.",
+  "space.restore.returned.body": "The restored server brought back people who had been removed: {names}. Nothing is added, changed or deleted in this space until they are removed again, or you keep them.",
   "space.restore.returned.keep": "Keep them",
   "space.chain.contact.title": "Check this space before trusting it",
   "space.chain.contact.compare": "Ask {name} to read out the numbers their app shows for their account (Settings, Account security), and check they match these:",
