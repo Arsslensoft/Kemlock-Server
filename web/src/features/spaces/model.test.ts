@@ -47,6 +47,7 @@ import {
   itemsToReseal,
   keysAwaitReplacement,
   loadSpaceDetail,
+  LIST_RECHECK_MS,
   loadSpaceList,
   offboardMember,
   pinMember,
@@ -110,6 +111,28 @@ describe('the space list', () => {
       { id: SPACE, name: 'Example Co', role: 'owner', state: 'confirmed', keysPending: false },
     ]);
     expect(crypto.calls).toContain(`openSpace:${SPACE}:unsigned`);
+  });
+
+  it('checks a space again only when the server says something new of it, or minutes later', async () => {
+    const { spaceDeps, api } = deps();
+    let now = 1_000_000;
+    const timed = { ...spaceDeps, now: () => now };
+    await acceptUnsignedSpace(timed, SPACE);
+    const summary = (await api.list())[0];
+    if (!summary) throw new Error('fixture');
+    const opens = () => api.chain.mock.calls.length;
+    await loadSpaceList(timed);
+    const once = opens();
+    now += 60_000;
+    expect((await loadSpaceList(timed))[0]?.name).toBe('Example Co');
+    expect(opens()).toBe(once);
+    api.list.mockResolvedValueOnce([{ ...summary, space: { ...summary.space, keysPendingSince: 1 } }]);
+    await loadSpaceList(timed);
+    expect(opens()).toBeGreaterThan(once);
+    const twice = opens();
+    now += LIST_RECHECK_MS;
+    await loadSpaceList(timed);
+    expect(opens()).toBeGreaterThan(twice);
   });
 
   it('leaves the name closed when no key was sealed to me', async () => {

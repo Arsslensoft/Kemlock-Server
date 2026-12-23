@@ -20,6 +20,7 @@ import type {
   SpacesApi,
 } from '@/api/spaces';
 import { isApiError } from '@/api/errors';
+import { onForget } from '@/app/forget';
 import type { SpaceReportsApi } from '@/api/spaceReports';
 import type { ItemDto } from '@/api/types';
 import type { ChainBuilt, ChainChange, ChainReplacement, ChainView } from '@/crypto/types';
@@ -294,6 +295,36 @@ export interface SpaceRow {
   unsignedPending?: boolean;
 }
 
+/** How long the list takes a space's check for good while the server says nothing new of it. */
+export const LIST_RECHECK_MS = 5 * 60_000;
+
+type Opened = Awaited<ReturnType<typeof openSpaceName>>;
+
+/** The spaces the list has checked, with their decrypted names: dropped on lock and sign-out. */
+let listed = new WeakMap<SpaceDeps, Map<string, { said: string; at: number; opened: Opened }>>();
+onForget(() => {
+  listed = new WeakMap();
+});
+
+/**
+ * `openSpaceName` for the list, which is read again every minute: a space that checked out is not
+ * checked again for a few minutes unless the server says something else of it. Only the name and
+ * the badge come from this; a space's own page checks its chain every time.
+ */
+async function listedName(deps: SpaceDeps, summary: SpaceSummaryDto): Promise<Opened> {
+  const now = deps.now?.() ?? Date.now();
+  const said = JSON.stringify(summary);
+  let known = listed.get(deps);
+  if (!known) listed.set(deps, (known = new Map()));
+  const held = known.get(summary.space.id);
+  if (held && held.said === said && now - held.at < LIST_RECHECK_MS) return held.opened;
+  const opened = await openSpaceName(deps, summary);
+  const good = opened.name !== null && (opened.trust.kind === 'verified' || opened.trust.kind === 'unchained');
+  if (good) known.set(summary.space.id, { said, at: now, opened });
+  else known.delete(summary.space.id);
+  return opened;
+}
+
 async function openSpaceName(
   deps: SpaceDeps,
   summary: SpaceSummaryDto,
@@ -348,7 +379,7 @@ export async function loadSpaceList(deps: SpaceDeps): Promise<SpaceRow[]> {
   const summaries = await deps.api.list();
   return Promise.all(
     summaries.map(async (summary) => {
-      const { name, trust, unsignedPending } = await openSpaceName(deps, summary);
+      const { name, trust, unsignedPending } = await listedName(deps, summary);
       return {
         id: summary.space.id,
         name,
