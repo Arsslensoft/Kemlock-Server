@@ -1,6 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '@/i18n';
+import { itemName, vaultStore } from '@/features/vault/vault';
+import { ConfirmDialog } from '@/ui/ConfirmDialog';
 // The manifest keeper plugs into the space deps here: what a key replacement writes is listed in
 // the space's signed manifest.
 import '@/manifest/instance';
@@ -20,6 +23,7 @@ import {
   ChainConflict,
   ChainRefused,
   ReplaceBlocked,
+  ReplaceCancelled,
   SpaceNotChecked,
   acceptUnsignedSpace,
   changeRole,
@@ -72,7 +76,11 @@ function describeSpaceError(error: unknown): Described {
   return describeAccountError(error);
 }
 
+/** The most names the "these would be held" dialog lists. */
+const HELD_SHOWN = 100;
+
 export default function SpaceDetail() {
+  const t = useT();
   const { spaceId = '' } = useParams({ strict: false }) as { spaceId?: string };
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -81,6 +89,18 @@ export default function SpaceDetail() {
   const { run, pending, error } = useRun(describeSpaceError);
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
   const [replacing, setReplacing] = useState<ReplaceProgress | null>(null);
+  // The items a replacement would hold, and what takes the person's answer back to it.
+  const [holding, setHolding] = useState<{ ids: string[]; answer: (go: boolean) => void } | null>(null);
+  const confirmHeld = (ids: string[]) =>
+    new Promise<boolean>((resolve) => {
+      setHolding({
+        ids,
+        answer: (go) => {
+          setHolding(null);
+          resolve(go);
+        },
+      });
+    });
   const [replaced, setReplaced] = useState<Replaced | null>(null);
   const [toReseal, setToReseal] = useState(0);
   const [resealed, setResealed] = useState<Resealed | null>(null);
@@ -171,6 +191,27 @@ export default function SpaceDetail() {
   }
 
   return (
+    <>
+      <ConfirmDialog
+        isOpen={holding !== null}
+        onOpenChange={(open) => {
+          if (!open) holding?.answer(false);
+        }}
+        title={t('space.keys.hold.title')}
+        confirmLabel={t('space.keys.hold.confirm')}
+        onConfirm={() => holding?.answer(true)}
+      >
+        <p>{t('space.keys.hold.body', { count: holding?.ids.length ?? 0 })}</p>
+        <ul>
+          {(holding?.ids ?? []).slice(0, HELD_SHOWN).map((id) => {
+            const item = vaultStore.items.get(id);
+            return <li key={id}>{item && item.data ? itemName(item) : t('space.keys.hold.unnamed')}</li>;
+          })}
+        </ul>
+        {(holding?.ids.length ?? 0) > HELD_SHOWN ? (
+          <p>{t('repair.more', { count: (holding?.ids.length ?? 0) - HELD_SHOWN })}</p>
+        ) : null}
+      </ConfirmDialog>
     <SpaceDetailView
       detail={detail}
       loading={query.isPending}
@@ -202,7 +243,13 @@ export default function SpaceDetail() {
           if (!detail) return;
           setReplaced(null);
           setReplacing({ phase: 'reading', done: 0, total: 0 });
-          void change(() => replaceKeys(spaceDeps, detail, setReplacing))
+          void change(() =>
+            replaceKeys(spaceDeps, detail, setReplacing, confirmHeld).catch((caught: unknown) => {
+              // The person said no: nothing was sent, and there is nothing to report.
+              if (caught instanceof ReplaceCancelled) return undefined;
+              throw caught;
+            }),
+          )
             .then((result) => {
               if (result) setReplaced(result);
             })
@@ -282,5 +329,6 @@ export default function SpaceDetail() {
         },
       }}
     />
+    </>
   );
 }

@@ -418,15 +418,20 @@ export function createManifestKeeper(deps: KeeperDeps) {
     cancelTimer = schedule(() => void flush(), PUBLISH_AFTER_MS);
   }
 
-  /** Signs and stores the next manifest of every owner written to, now. */
-  function flush(): Promise<void> {
+  /**
+   * Signs and stores the next manifest of every owner written to, now. False when one of them
+   * couldn't be stored.
+   */
+  function flush(): Promise<boolean> {
     cancelTimer?.();
     cancelTimer = undefined;
     const owners = [...pending].filter((owner) => !refused.has(owner));
     pending.clear();
     const account = deps.accountId();
-    if (!account || owners.length === 0) return Promise.resolve();
+    // Nothing new: whatever is being stored now is still waited for.
+    if (!account || owners.length === 0) return queue.then(() => failed.size === 0);
     const mine = epoch;
+    let stored = true;
     return serially(async () => {
       for (const owner of owners) {
         try {
@@ -436,11 +441,15 @@ export function createManifestKeeper(deps: KeeperDeps) {
           // Not allowed to write a space's manifest is no failure. Anything else (too big, a
           // counter it would not go above, no network) is shown, and the next write tries again.
           if (!(isApiError(error) && (error.status === 403 || error.status === 404))) failed.add(owner);
+          stored = false;
         }
-        if (mine !== epoch) return;
+        if (mine !== epoch) {
+          stored = false;
+          return;
+        }
       }
       publishWarning();
-    });
+    }).then(() => stored);
   }
 
   return {
