@@ -18,6 +18,7 @@ pub(crate) mod devices;
 pub(crate) mod duplicate_dismissals;
 pub(crate) mod email_changes;
 pub(crate) mod email_confirmations;
+pub(crate) mod erased_owners;
 pub(crate) mod emergency_access;
 pub(crate) mod events;
 pub(crate) mod federation;

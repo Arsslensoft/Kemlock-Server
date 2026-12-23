@@ -7,12 +7,14 @@
 
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
+use super::items::lock_meta;
 use crate::store::SqlStore;
 use crate::tables::attachments;
 use crate::tables::blob_deletions;
 use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
+use crate::tables::erased_owners;
 use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
@@ -316,6 +318,33 @@ async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), 
     Ok(())
 }
 
+/// Notes that `owner` is gone, so a write that waited for this transaction is refused.
+async fn mark_erased(
+    txn: &DatabaseTransaction,
+    owner_type: i16,
+    owner_id: Uuid,
+) -> Result<(), StoreError> {
+    let marked = erased_owners::Entity::insert(erased_owners::ActiveModel {
+        owner_type: Set(owner_type),
+        owner_id: Set(owner_id),
+        erased_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+    })
+    .on_conflict(
+        OnConflict::columns([
+            erased_owners::Column::OwnerType,
+            erased_owners::Column::OwnerId,
+        ])
+        .do_nothing()
+        .to_owned(),
+    )
+    .exec(txn)
+    .await;
+    match marked {
+        Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => Ok(()),
+        Err(err) => Err(map_db(err)),
+    }
+}
+
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
@@ -326,6 +355,7 @@ async fn delete_owner_data(
     me: ServerId,
     out: &mut ErasedRows,
 ) -> Result<(), StoreError> {
+    mark_erased(txn, owner_type, owner_id).await?;
     let files = attachments::Entity::find()
         .filter(attachments::Column::OwnerType.eq(owner_type))
         .filter(attachments::Column::OwnerId.eq(owner_id))
@@ -467,6 +497,7 @@ pub(super) async fn delete_space(
     me: ServerId,
     out: &mut ErasedRows,
 ) -> Result<(), StoreError> {
+    lock_meta(txn).await?;
     let group_ids: Vec<Uuid> = groups::Entity::find()
         .filter(groups::Column::SpaceId.eq(space))
         .all(txn)
@@ -595,6 +626,9 @@ async fn erase_in(
     user: &User,
     me: ServerId,
 ) -> Result<ErasedRows, StoreError> {
+    // The writer's lock before any read, as item and space writes take it first: none lands
+    // between the reads here and the deletes.
+    lock_meta(txn).await?;
     let uid = user.id.0;
     if users::Entity::find_by_id(uid)
         .one(txn)
@@ -887,6 +921,7 @@ pub(crate) async fn erase_replica_vault(
     me: ServerId,
     vault: Owner,
 ) -> Result<VaultErased, StoreError> {
+    lock_meta(txn).await?;
     let (owner_type, owner_id) = owner_parts(vault);
     let copied = match vault {
         Owner::User(user) => replicated_accounts::Entity::find_by_id(user.0)
@@ -1003,6 +1038,8 @@ impl SqlStore {
         due_at: Option<OffsetDateTime>,
     ) -> Result<Option<ErasedRows>, StoreError> {
         let txn = self.writer().begin().await.store()?;
+        // Before the space rows `blocking` locks: writes take the two in this order.
+        lock_meta(&txn).await?;
         if let Some(now) = due_at {
             let taken = pending_erasures::Entity::delete_many()
                 .filter(pending_erasures::Column::UserId.eq(user.id.0))

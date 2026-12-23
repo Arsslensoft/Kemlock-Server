@@ -755,6 +755,16 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert!(state.members.iter().all(|m| m.user != ada_id));
     assert!(state.members.iter().any(|m| m.user == bob.user.id));
 
+    // A save that waited behind the erasure is refused, so nothing of hers comes back.
+    for late in [
+        draft(ItemId::random(), ada_owner, None, 1),
+        draft(ItemId::random(), Owner::Space(alone), None, 1),
+    ] {
+        let id = late.id;
+        assert_eq!(ItemStore::put(&store, late).await, Err(StoreError::NotFound));
+        assert_eq!(ItemStore::get(&store, id).await, Ok(None));
+    }
+
     // Erasing twice finds nothing.
     assert_eq!(
         AccountEraser::erase_user(&store, &ada.user).await,

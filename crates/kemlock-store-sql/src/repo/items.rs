@@ -13,8 +13,10 @@ use crate::error::StoreResult;
 use crate::owner_lock::{check_key_version, lock_account};
 use crate::store::SqlStore;
 use crate::tables::space_chain::held;
-use crate::tables::space_tables::{collections, item_collections};
-use crate::tables::{changes, items, server_meta, signed_writes, sync_horizon};
+use crate::tables::space_tables::{collections, item_collections, spaces};
+use crate::tables::{
+    changes, erased_owners, items, server_meta, signed_writes, sync_horizon, users,
+};
 use kemlock_app::ports::{ChangePage, EachPage, HeldPage, ItemStore, StoreError};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
@@ -26,7 +28,7 @@ use sea_orm::{
     ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionTrait,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -436,6 +438,7 @@ pub(super) async fn write_in(
     drafts: Vec<ItemDraft>,
 ) -> Result<Vec<Item>, StoreError> {
     lock_meta(txn).await?;
+    refuse_erased_owners(txn, &drafts).await?;
     check_key_versions(txn, &drafts).await?;
     let meta = server_meta::Entity::find_by_id(server_meta::ROW_ID)
         .one(txn)
@@ -465,6 +468,46 @@ pub(super) async fn write_in(
     let written: Vec<Uuid> = stored.iter().map(|item| item.id.0).collect();
     super::dedup::clear_in(txn, &written).await?;
     Ok(stored)
+}
+
+/// Refuses a write for an account or a space that was erased while the write waited: an item names
+/// its owner with no foreign key, so it would stay behind, where no erasure or purge looks again.
+/// An owner whose row is there again (a vault copied back from a peer) takes writes.
+async fn refuse_erased_owners(
+    txn: &DatabaseTransaction,
+    drafts: &[ItemDraft],
+) -> Result<(), StoreError> {
+    let mut seen = BTreeSet::new();
+    for draft in drafts {
+        let (owner_type, owner_id) = items::owner_parts(draft.owner);
+        if !seen.insert((owner_type, owner_id)) {
+            continue;
+        }
+        let erased = erased_owners::Entity::find_by_id((owner_type, owner_id))
+            .one(txn)
+            .await
+            .store()?
+            .is_some();
+        if !erased {
+            continue;
+        }
+        let there = match draft.owner {
+            Owner::User(user) => users::Entity::find_by_id(user.0)
+                .one(txn)
+                .await
+                .store()?
+                .is_some(),
+            Owner::Space(space) => spaces::Entity::find_by_id(space.0)
+                .one(txn)
+                .await
+                .store()?
+                .is_some(),
+        };
+        if !there {
+            return Err(StoreError::NotFound);
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a `kem1` item of a personal vault sealed under another key version than the account's.

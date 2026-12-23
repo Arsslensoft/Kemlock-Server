@@ -91,6 +91,7 @@ mod m20261219_010001_learned_keys_per_vault;
 mod m20261222_000001_email_change_credentials;
 mod m20261222_000002_auth_request_approver_auth_time;
 mod m20261222_s2_000001_blob_deletions;
+mod m20261222_s2_000002_erased_owners;
 
 use sea_orm_migration::prelude::*;
 
@@ -187,6 +188,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_000001_email_change_credentials::Migration),
             Box::new(m20261222_000002_auth_request_approver_auth_time::Migration),
             Box::new(m20261222_s2_000001_blob_deletions::Migration),
+            Box::new(m20261222_s2_000002_erased_owners::Migration),
         ]
     }
 }
