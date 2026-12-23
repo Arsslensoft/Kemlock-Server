@@ -423,8 +423,11 @@ async fn a_due_erasure_is_held_while_a_space_would_be_left_with_no_owner() {
     ));
 }
 
+/// Whether the store erases a cancelled schedule is the store's rule, tested there
+/// (`a_scheduled_erasure_is_carried_out_only_while_it_is_still_due`). Here: the use case takes the
+/// store's "no" as nothing done.
 #[tokio::test]
-async fn an_erasure_cancelled_after_the_job_named_it_is_not_carried_out() {
+async fn the_job_records_nothing_when_the_store_says_the_erasure_was_cancelled() {
     let world = World::new();
     let user = account("ada@example.org");
     world.store.put_user(user.clone());
@@ -445,6 +448,7 @@ async fn an_erasure_cancelled_after_the_job_named_it_is_not_carried_out() {
 
     assert_eq!(eraser.erase_due(user.id).await, Ok(None));
     assert!(privacy.lock().erased.is_empty());
+    assert!(privacy.events().iter().all(|e| e.action != "account.erased"));
 }
 
 #[tokio::test]

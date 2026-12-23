@@ -155,10 +155,13 @@ pub(crate) struct OverviewResponse {
     pub(crate) trusted_contacts: Vec<GrantViewDto>,
     /// Grants that name the signed-in account as the contact.
     pub(crate) grantors: Vec<GrantViewDto>,
+    /// Whether this server can send email. When it can't, only the account's signed-in devices
+    /// learn that a contact asked for access, so say so where a contact is set up.
+    pub(crate) mail_configured: bool,
 }
 
 impl OverviewResponse {
-    fn from_overview(o: &EmergencyOverview) -> Self {
+    fn from_overview(o: &EmergencyOverview, mail_configured: bool) -> Self {
         OverviewResponse {
             trusted_contacts: o
                 .trusted_contacts
@@ -166,6 +169,7 @@ impl OverviewResponse {
                 .map(GrantViewDto::from_view)
                 .collect(),
             grantors: o.grantors.iter().map(GrantViewDto::from_view).collect(),
+            mail_configured,
         }
     }
 }
@@ -269,7 +273,10 @@ impl<S: Store + EmergencyRepo, P: Crypto, K: TokenSigner + Clone + 'static> Api<
         authed: Authed,
     ) -> Result<Json<OverviewResponse>, Problem> {
         let overview = api.emergency_access().list(&authed.actor).await?;
-        Ok(Json(OverviewResponse::from_overview(&overview)))
+        Ok(Json(OverviewResponse::from_overview(
+            &overview,
+            api.hub.notices().mails(),
+        )))
     }
 
     /// `POST /kem/v1/emergency/grants`: names a contact.

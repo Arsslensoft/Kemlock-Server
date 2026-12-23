@@ -544,20 +544,44 @@ pub struct RefreshToken {
     pub created_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub used_at: Option<OffsetDateTime>,
+    /// Stored as the token is used: with the token, it makes the successor (see `Refresh`).
+    /// `None` while unused, and on a used token that has no successor to be answered with again.
+    pub successor_salt: Option<[u8; 32]>,
 }
 
 pub trait TokenRepo: Send + Sync {
     /// Stores a token. `NotFound` when its family was revoked, so a rotation that was racing the
-    /// revocation can't leave a live token behind (and when its device is gone).
+    /// revocation can't leave a live token behind (and when its device is gone). `Duplicate` when
+    /// a token of this hash is stored, which is left as it is.
     fn insert(&self, token: &RefreshToken) -> impl Future<Output = Result<(), StoreError>> + Send;
     /// Marks the token used and returns it as it was before, so the caller sees whether it had
-    /// been used already. `None` for an unknown hash. A token of a revoked family is returned as
-    /// used.
+    /// been used already. `salt` is stored as its successor's in the same step, only on a first
+    /// use. `None` for an unknown hash. A token of a revoked family is returned as used, with no
+    /// salt.
     fn take(
         &self,
         hash: [u8; 32],
         now: OffsetDateTime,
+        salt: [u8; 32],
     ) -> impl Future<Output = Result<Option<RefreshToken>, StoreError>> + Send;
+    /// Reads the token without using it. `None` for an unknown hash.
+    fn find(
+        &self,
+        hash: [u8; 32],
+    ) -> impl Future<Output = Result<Option<RefreshToken>, StoreError>> + Send;
+    /// Puts another successor in the place of the used token `hash`'s, all of it or nothing: the
+    /// successor in place, `retired`, is marked used with no salt (and stored like that when it
+    /// hasn't reached the store yet), and the token gets `salt`, with `now` as its time of use.
+    /// `false`, and nothing written: the successor has been used, or the token's salt is no
+    /// longer `was`.
+    fn replace_successor(
+        &self,
+        hash: [u8; 32],
+        was: [u8; 32],
+        salt: [u8; 32],
+        retired: &RefreshToken,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
     /// Ends a family for good: its tokens are deleted and the family is recorded as revoked, so
     /// tokens that reach the store later (`insert`) or that survive some other way (`take`) are
     /// dead too.

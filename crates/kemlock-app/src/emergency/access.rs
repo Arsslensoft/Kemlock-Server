@@ -218,6 +218,7 @@ impl<U: UserRepo, R: EmergencyRepo, N: EmergencyNotices, E: Platform, V: EventLo
         grant.initiate(self.env.now()).map_err(grant_error)?;
         self.save(&grant, from).await?;
         self.record("emergency.initiate", actor, id).await;
+        self.notices.nudge(grant.grantor);
         if let Some(grantor) = self.users.by_id(grant.grantor).await? {
             let told = self
                 .notices

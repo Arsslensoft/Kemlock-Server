@@ -130,8 +130,15 @@ async fn a_refresh_is_logged_and_so_is_a_refused_one() {
         )
         .await;
     assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
-    // The first token is spent: using it again, past the time a retry is given, is a reuse, which
-    // ends the session.
+    // The first token is spent and so is its successor: using the first again, past the time a
+    // retry is given, is a reuse, which ends the session.
+    let next = client
+        .post(
+            "/kem/v1/auth/token",
+            json!({"grantType": "refresh_token", "refreshToken": ok.json()["refreshToken"]}),
+        )
+        .await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.json());
     app.clock.advance(time::Duration::seconds(61));
     let again = client
         .post(
@@ -143,10 +150,11 @@ async fn a_refresh_is_logged_and_so_is_a_refused_one() {
 
     let rows = app.store.sign_ins();
     let refreshes: Vec<_> = rows[before..].iter().collect();
-    assert_eq!(refreshes.len(), 2, "{rows:?}");
+    assert_eq!(refreshes.len(), 3, "{rows:?}");
     assert!(refreshes.iter().all(|r| r.method == "refresh"));
     assert_eq!(refreshes[0].outcome, SignInOutcome::Success);
-    assert_eq!(refreshes[1].outcome, SignInOutcome::Failure);
+    assert_eq!(refreshes[1].outcome, SignInOutcome::Success);
+    assert_eq!(refreshes[2].outcome, SignInOutcome::Failure);
 }
 
 #[tokio::test]
