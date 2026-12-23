@@ -303,6 +303,29 @@ async fn racing_openers_cannot_exceed_the_limit(store: &SqlStore) {
     assert_eq!(stored.access_count, 3);
 }
 
+async fn openers_of_an_unlimited_send_at_once_are_all_counted(store: &SqlStore) {
+    let owner = owner(store).await;
+    let send = note(owner);
+    SendRepo::add_send(store, &send).await.expect("stored");
+
+    let mut tasks = Vec::new();
+    for _ in 0..40 {
+        let store = store.clone();
+        let id = send.id;
+        tasks.push(tokio::spawn(async move {
+            SendRepo::count_send_view(&store, id, MADE).await
+        }));
+    }
+    for task in tasks {
+        assert!(task.await.expect("the task ran").expect("no store error"));
+    }
+    let stored = SendRepo::send_by_id(store, send.id)
+        .await
+        .expect("read")
+        .expect("there");
+    assert_eq!(stored.access_count, 40);
+}
+
 async fn the_job_finds_what_is_due(store: &SqlStore) {
     let owner = owner(store).await;
     // A time before every other scenario's Sends, so only the rows made here are due.
@@ -424,6 +447,7 @@ async fn run_all(store: &SqlStore) {
     a_file_becomes_ready_once(store).await;
     views_stop_at_the_limit(store).await;
     racing_openers_cannot_exceed_the_limit(store).await;
+    openers_of_an_unlimited_send_at_once_are_all_counted(store).await;
     the_job_finds_what_is_due(store).await;
     racing_file_sends_cannot_exceed_the_quota(store).await;
 }

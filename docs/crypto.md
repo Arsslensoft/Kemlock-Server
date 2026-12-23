@@ -1205,6 +1205,13 @@ the attachment `id`) again. It deletes from the server the files a person remove
 body names them. Files count against the person's attachment
 quota, and the server refuses a file over its size limit.
 
+A space's item takes files too, which count against the space's attachment quota. Starting,
+sending, finishing and deleting a file take a confirmed member with edit on the item's
+collection; reading one takes a confirmed member with access to it. While the space or the
+collection waits for new keys, all of them are refused (`423` `space-keys-pending`), as item
+writes are. Someone outside the space, or without access to the collection, is told `404`; a
+member who may only view is told `403` for a write.
+
 The server keeps a file under one item's id, so a client that makes a new item from an old one (a
 copy of a note, a move to another owner, a merge of notes) sends each file again under the new item.
 It reads the sealed bytes (`GET /kem/v1/items/{id}/files/{fileId}`) and sends them as they are: the
@@ -1745,7 +1752,7 @@ Verification turns a chain into a **state**. The state before the first record i
 | --- | --- |
 | head, epoch | `(seq, link)` of the last record, and its epoch. |
 | home | The server id and promotion hash of the last `fence`, or none. |
-| members | By account id: role, custom permissions (a set), status (`invited`, `confirmed` or `removed`), who invited them, and once confirmed their bundle, its self-signature, and either their confirmation (statement, signature, confirmer, `seq`) or the `seq` of their last `rekey`. |
+| members | By account id: role, custom permissions (a set), status (`invited`, `confirmed` or `removed`), who invited them, and once confirmed their bundle, its self-signature, and either their confirmation (statement, signature, confirmer, `seq`) or the `seq` of their last `rekey`. A removed member keeps only their last bundle and its self-signature. |
 | space | The space key version and whether it is **marked**; the space name's hash and name version. |
 | collections | By id: parent or none, name hash and name version, key version, marked or not. |
 | groups | By id: name hash and name version, and the set of member ids. |
@@ -1966,7 +1973,9 @@ is by grant only.
 - `member` is in the space (invalid).
 - `replace` is exactly the key refs `k` with a non-empty Lost(`k`) across this record (invalid).
 
-State: the member's status is `removed`, and the record keeps nothing else of them. Every grant
+State: the member's status is `removed`. The state keeps their last bundle and its
+self-signature, only to verify what they signed before the removal (a manifest, say): a removed
+member signs no record, and no key is sealed to them. Nothing else of them is kept. Every grant
 `user:<member>` is deleted, and the member leaves every group. Every key in `replace` is marked. So a
 confirmed member's removal always marks the space key, and every collection key they held. See
 "Removal and replacement".
@@ -2033,7 +2042,9 @@ State: the collection's parent is `parent`, or none.
 ```
 
 - `collection` exists, and no collection has it as parent (invalid). The server also refuses it
-  while the collection holds a live item.
+  while the collection holds a live item (`422` `collection-not-empty`), checked in the
+  transaction that appends the record, so no item write lands between the check and the delete.
+  A replica applying its home's records doesn't check.
 
 State: the collection, its grants, its seals, key checks and commitments are gone, and its id is
 retired. Nobody holds a key of it any more, so nothing is marked; a client refuses every item that
@@ -2486,7 +2497,11 @@ made as a chain wherever the client can build one.
   objects in ascending `seq` from `0` to the head, with exactly their members and unpadded
   base64url.
 - G2. `?from=<seq>` answers the records with `seq ≥ from`: an empty array past the head, and `400` for
-  a value that isn't an integer from `0`.
+  a value that isn't an integer from `0`. With `?limit=<n>` (an integer from `1`) beside it, the
+  answer is one page, `{"records": [...], "more": bool}`: at most `n` records (the server may answer
+  fewer, and keeps a page to about 4 MiB, but always at least one when there is one), and `more`
+  says whether records follow the last one. A client reads on from the last `seq` plus one. An
+  answer without `more` is from a server without pages, and is the whole chain.
 - G3. Only an invited or confirmed member gets the chain. Any other account, a removed member
   included, gets `404`, as for every other space route. This holds for a `POST` too: it answers `404`, not
   a `409` with the head, to anyone but a member of a space that exists or has a chain.
@@ -2669,6 +2684,10 @@ Only a member's client makes a record.
 A queued change is one of: add a member (`invite`), remove or revoke one (`remove`), change a role
 (`role`), set a grant (`grant`), take a grant away (`ungrant`). Only a confirmed Owner or Admin
 sees or answers them; anyone else gets `404` or `403`.
+
+An SSO group rule is applied at every sign-in, so what it asked once for an account in a space is
+not queued again while that entry is waiting, dropped or answered. Changing the group rules forgets
+the dropped and answered entries.
 
 ```
 GET    /kem/v1/spaces/{id}/chain/pending         the pending changes, oldest first
@@ -3231,7 +3250,7 @@ v2 = u8(2) ‖ u16be(n) ‖ n × (owner (17) ‖ u16be(k) ‖ k × (server id (1
 
 Owners are ascending in the `u8(type) ‖ uuid` form above (type `0x01` or `0x02`, any other is
 refused, except `0x03` below), origins ascending, no sequence of 0, no owner with `k` of 0
-(an owner with nothing seen is left out), at most 1,024 owners and 256 origins each, and no trailing
+(an owner with nothing seen is left out), at most 16,384 entries and 256 origins each, and no trailing
 bytes. A cursor the server can't read is a full-sync-required answer. The server writes version 2 on every page it
 returns. A version 1 cursor is read as every owner at that vector, which is what it meant, and the
 page that answers it carries a version 2 cursor. An answer of "nothing changed" (304) has no page
@@ -3243,7 +3262,8 @@ cursor and the 304 answer follow them too. The cursor lists such an entry exactl
 that hold items in the spaces the account syncs when the page is issued, whatever access the
 account has on them, so a member who joins a space later finds its entries absent and is sent its
 held items from the start, as with the rest of that space, and a space the account leaves drops its
-entries. Entries count toward the 1,024. A version 1 cursor
+entries. Entries count toward the 16,384, and the server leaves held entries past it out, so it
+never issues a cursor it won't read. A version 1 cursor
 has none. The cursor lists exactly the owners the account syncs when a page is issued, so a space
 the account is removed from drops out of it and is sent again from the start if the account joins
 it again. A space the device joined while it held a version 1 cursor stays missing its earlier

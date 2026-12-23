@@ -46,6 +46,7 @@ impl From<StoreError> for SpacesError {
             StoreError::Duplicate => SpacesError::Duplicate,
             StoreError::NotFound => SpacesError::NotFound,
             StoreError::StaleKeyVersion { current } => SpacesError::StaleAccountKeys { current },
+            StoreError::Space(rule) => SpacesError::Rule(rule),
             StoreError::EmailChangeStale
             | StoreError::LastWayIn
             | StoreError::PasswordlessNotReady => SpacesError::Store(e.to_string()),
@@ -56,6 +57,14 @@ impl From<StoreError> for SpacesError {
                 SpacesError::Rule(SpaceError::State(
                     "the member changed while this was being done: try again",
                 ))
+            }
+            StoreError::Backend(message) if message == super::ports::SPACE_CHANGED => {
+                SpacesError::Rule(SpaceError::State(
+                    "the space changed while this was being done: try again",
+                ))
+            }
+            StoreError::Backend(message) if message == super::ports::COLLECTION_HOLDS_ITEMS => {
+                SpacesError::Rule(SpaceError::Invalid(super::ports::COLLECTION_HOLDS_ITEMS))
             }
             StoreError::Backend(message) => SpacesError::Store(message),
         }

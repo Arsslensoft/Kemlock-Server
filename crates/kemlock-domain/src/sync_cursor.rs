@@ -74,9 +74,10 @@ pub struct SyncCursor {
 impl SyncCursor {
     /// The version this server writes.
     pub const CURSOR_VERSION: u8 = 2;
-    /// The most owners a cursor lists: more than any account is a member of, so a client can't
-    /// make the server parse much.
-    pub const MAX_OWNERS: usize = 1024;
+    /// The most entries a cursor lists, owners and held collections together: more than the
+    /// spaces and collections of any account, and few enough that a client can't make the server
+    /// parse much. The writer keeps within it too, so every cursor it issues is read again.
+    pub const MAX_OWNERS: usize = 16_384;
     /// The type byte of a held-items entry, in the place of an owner's.
     pub const TYPE_HELD: u8 = 0x03;
 
@@ -142,13 +143,16 @@ impl SyncCursor {
             return self.fallback.to_cursor_bytes();
         }
         let mut out = vec![Self::CURSOR_VERSION];
-        // MAX_OWNERS and MAX_ORIGINS keep both counts well inside u16.
-        out.extend_from_slice(&((self.owners.len() + self.held.len()) as u16).to_be_bytes());
-        for (owner, vector) in &self.owners {
+        // Held entries past the limit are left out: those items are sent again, which costs less
+        // than a cursor that is refused. MAX_OWNERS and MAX_ORIGINS keep both counts inside u16.
+        let owners = self.owners.len().min(Self::MAX_OWNERS);
+        let held = self.held.len().min(Self::MAX_OWNERS - owners);
+        out.extend_from_slice(&((owners + held) as u16).to_be_bytes());
+        for (owner, vector) in self.owners.iter().take(owners) {
             out.extend_from_slice(&owner.to_bytes());
             write_vector(&mut out, vector);
         }
-        for (collection, vector) in &self.held {
+        for (collection, vector) in self.held.iter().take(held) {
             out.push(Self::TYPE_HELD);
             out.extend_from_slice(collection.as_bytes());
             write_vector(&mut out, vector);
@@ -420,5 +424,15 @@ mod held_tests {
         for bad in [&swapped, &repeated] {
             assert_eq!(SyncCursor::from_cursor_bytes(bad), Err(BadCursor));
         }
+    }
+
+    #[test]
+    fn a_cursor_of_more_entries_than_the_limit_is_still_one_it_reads() {
+        let seen = vector(&[(ServerId::random(), 1)]);
+        let held = (0..=SyncCursor::MAX_OWNERS as u128)
+            .map(|n| (CollectionId(uuid::Uuid::from_u128(n)), seen.clone()));
+        let cursor = SyncCursor::from_parts([], held);
+        let read = SyncCursor::from_cursor_bytes(&cursor.to_cursor_bytes()).expect("reads back");
+        assert_eq!(read.held.len(), SyncCursor::MAX_OWNERS);
     }
 }

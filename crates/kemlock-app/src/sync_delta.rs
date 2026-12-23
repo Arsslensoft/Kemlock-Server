@@ -41,7 +41,7 @@
 //! never learn of the deletion.
 
 use crate::error::AppError;
-use crate::ports::ItemStore;
+use crate::ports::{ItemStore, MAX_PAGE_BYTES};
 use crate::spaces::SpaceRepo;
 use crate::spaces::sync_owners::owners_of;
 use kemlock_domain::spaces::CollectionId;
@@ -236,8 +236,20 @@ fn merge(
         .collect();
     items.sort_by_key(|(item, _)| (item.change.origin, item.change.seq));
     let mut more = live_more || held_more;
-    if items.len() > limit {
-        items.truncate(limit);
+    // The live and the held page are each within the byte budget; together they may not be.
+    let mut bytes = 0u64;
+    let fitting = items
+        .iter()
+        .take(limit)
+        .take_while(|(item, _)| {
+            let size = item.ciphertext.as_ref().map_or(0, Vec::len);
+            bytes = bytes.saturating_add(size as u64);
+            bytes <= MAX_PAGE_BYTES
+        })
+        .count()
+        .max(1);
+    if items.len() > fitting {
+        items.truncate(fitting);
         more = true;
     }
     Merged { items, more }

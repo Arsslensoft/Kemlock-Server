@@ -16,10 +16,11 @@ use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::ports::{Clock, Event, EventLog, ItemStore, Notifier, UserRepo};
 use crate::put_batch::MAX_BATCH;
-use crate::put_item::check_key_version;
+use crate::put_item::{check_key_version, names_account_key};
+use crate::signed_writes::refuses_unsigned_once;
 use kemlock_domain::spaces::{CollectionId, SpaceError, SpaceState, apply_space_write};
 use kemlock_domain::{ChangeId, Item, ItemError, ItemId, ItemWrite, Owner, SpaceId};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug)]
 pub struct PutSpaceBatch<R, I, V, N, C> {
@@ -75,9 +76,27 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
         let now = self.clock.now();
         let mut states: BTreeMap<SpaceId, SpaceState> = BTreeMap::new();
         let mut drafts = Vec::with_capacity(writes.len());
+        // The stored items and their collections are read once for the whole batch; the account's
+        // key version and each owner's signature rule are asked once.
+        let ids: Vec<ItemId> = writes.iter().map(|(w, _)| w.id).collect();
+        let current: HashMap<ItemId, Item> = self
+            .items
+            .get_many(&ids)
+            .await?
+            .into_iter()
+            .map(|item| (item.id, item))
+            .collect();
+        let held_in: HashMap<ItemId, CollectionId> = self
+            .spaces
+            .item_collections(&ids)
+            .await?
+            .into_iter()
+            .collect();
+        let mut accepted: HashSet<u32> = HashSet::new();
+        let mut signed_only = BTreeMap::new();
         for (write, collection) in writes {
             let id = write.id;
-            let stored = self.items.get(id).await?;
+            let stored = current.get(&id);
             let draft = match write.owner {
                 Owner::User(_) => {
                     if collection.is_some() {
@@ -87,11 +106,16 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                     }
                     // As `PutBatch` does: a vault item sealed under another key version than the
                     // account's current one is refused, whatever else the batch holds.
-                    check_key_version(&self.events, actor.user, &write)
-                        .await
-                        .map_err(key_version_error)?;
+                    if names_account_key(actor.user, &write)
+                        && !accepted.contains(&write.key_version)
+                    {
+                        check_key_version(&self.events, actor.user, &write)
+                            .await
+                            .map_err(key_version_error)?;
+                        accepted.insert(write.key_version);
+                    }
                     write
-                        .apply(stored.as_ref(), actor.user, self.config.item_limits, now)
+                        .apply(stored, actor.user, self.config.item_limits, now)
                         .map_err(|e| item_error(id, e))?
                 }
                 Owner::Space(space) => {
@@ -104,13 +128,9 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                     let key_version = write.sealed.as_ref().map(|_| write.key_version);
                     SpaceAccess::authorize_write(state, actor.user, collection, key_version)?;
                     if stored.is_some() {
-                        let previous = self
-                            .spaces
-                            .item_collections(&[id])
-                            .await?
-                            .into_iter()
-                            .next()
-                            .map(|(_, c)| c)
+                        let previous = held_in
+                            .get(&id)
+                            .copied()
                             .ok_or(SpaceError::Invalid("the item has no collection"))?;
                         if previous != collection {
                             // Moving out of a collection takes edit there too.
@@ -119,7 +139,7 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                     }
                     apply_space_write(
                         write,
-                        stored.as_ref(),
+                        stored,
                         actor.user,
                         self.config.item_limits,
                         now,
@@ -127,7 +147,7 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                     .map_err(|e| item_error(id, e))?
                 }
             };
-            if crate::signed_writes::refuses_unsigned(&self.items, &draft).await? {
+            if refuses_unsigned_once(&self.items, &draft, &mut signed_only).await? {
                 return Err(item_error(id, ItemError::SignatureRequired));
             }
             let collection = matches!(draft.owner, Owner::Space(_))
@@ -135,7 +155,7 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                 .flatten();
             drafts.push((draft, collection));
         }
-        let stored = self.spaces.put_items(drafts).await?;
+        let stored = self.spaces.put_items(actor.user, drafts).await?;
 
         let event = Event {
             actor: Some(actor.user),

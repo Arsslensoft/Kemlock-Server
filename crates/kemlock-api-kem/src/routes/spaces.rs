@@ -27,7 +27,8 @@ use axum::{Json, Router};
 use kemlock_app::notices::{InvitationNotice, Notice};
 use kemlock_app::ports::{TokenSigner, UserRepo};
 use kemlock_app::spaces::{
-    AcceptInvitation, BundleFingerprints, ChangeRole, CollectionRekey, ConfirmInput, ConfirmMember,
+    AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangeRole, CollectionRekey,
+    ConfirmInput, ConfirmMember,
     ConfirmationFacts, CreateCollection, CreateCollectionInput, CreateGroup, CreateGroupInput,
     CreateSpace, CreateSpaceInput, DeleteCollection, DeleteGroup, EditCollection,
     EditCollectionInput, EditGroup, EditGroupInput, GetSpace, GrantAccess, InviteInput,
@@ -199,6 +200,13 @@ impl From<SpacesError> for Problem {
             }
             SpacesError::Rule(SpaceError::Forbidden(why)) => {
                 Problem::new(StatusCode::FORBIDDEN, "forbidden", "This isn't allowed").detail(why)
+            }
+            SpacesError::Rule(SpaceError::Invalid(why)) if why == COLLECTION_HOLDS_ITEMS => {
+                Problem::new(
+                    StatusCode::BAD_REQUEST,
+                    "collection-not-empty",
+                    "The collection still holds items",
+                )
             }
             SpacesError::Rule(SpaceError::Invalid(why)) => Problem::bad_request(why),
             SpacesError::Rule(SpaceError::State(why)) => Problem::new(

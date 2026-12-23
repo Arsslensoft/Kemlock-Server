@@ -86,6 +86,9 @@ export function describeError(error: unknown): Described {
       // "Verify the email of a new account" is on and the link in the mail hasn't been opened.
       case 'email-not-confirmed':
         return { id: 'error.emailNotConfirmed' };
+      // Deleting a collection (crates/kemlock-api-kem/src/routes/spaces.rs, space_chain.rs).
+      case 'collection-not-empty':
+        return { id: 'space.collections.notEmpty' };
       // The attachment quota (crates/kemlock-api-kem/src/routes/files.rs).
       case 'storage-disabled':
         return { id: 'error.storageDisabled' };

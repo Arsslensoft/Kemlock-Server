@@ -8,6 +8,12 @@ use crate::error::AppError;
 use crate::ports::{Clock, Event, EventLog, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_domain::{Item, ItemError, ItemFormat, ItemWrite, Owner, UserId};
 
+/// Whether [`check_key_version`] has something to check: a sealed `kem1` write to the actor's own
+/// vault. Writes of a batch that name the same key version need only one check.
+pub(crate) fn names_account_key(actor: UserId, write: &ItemWrite) -> bool {
+    write.sealed.is_some() && write.format == ItemFormat::Kem1 && write.owner == Owner::User(actor)
+}
+
 /// A sealed write to the account's own vault must name the account's current key version.
 ///
 /// The item key is wrapped under the account's `item-wrap` key at that version, so a write that
@@ -20,10 +26,7 @@ pub(crate) async fn check_key_version<U: UserRepo>(
     actor: UserId,
     write: &ItemWrite,
 ) -> Result<(), AppError> {
-    if write.sealed.is_none()
-        || write.format != ItemFormat::Kem1
-        || write.owner != Owner::User(actor)
-    {
+    if !names_account_key(actor, write) {
         return Ok(());
     }
     let account = users.by_id(actor).await?.ok_or(AppError::Unauthorized)?;

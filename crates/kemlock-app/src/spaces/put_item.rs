@@ -84,7 +84,10 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog, N: Notifier, C: Clock> PutSpaceIte
             return Err(SpacesError::from_item(id, ItemError::SignatureRequired));
         }
         let deleted = draft.deleted_at.is_some();
-        let item = self.spaces.put_item(draft, collection).await?;
+        let item = self
+            .spaces
+            .put_item(actor.user, draft, collection)
+            .await?;
 
         let event = Event {
             actor: Some(actor.user),

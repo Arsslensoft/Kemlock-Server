@@ -82,6 +82,7 @@ impl<R: SpaceRepo, U: UserRepo, V: EventLog, C: Clock> InviteMember<R, U, V, C> 
         authority::check(&state, &after, actor.user, None)?;
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 members: vec![member.clone()],
                 grants,
                 ..SpaceChanges::new(space)
@@ -127,6 +128,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> AcceptInvitation<R, V, C> {
         member.accepted_at = Some(now);
         self.spaces
             .apply(SpaceChanges {
+                base: Some(Box::new(state.clone())),
                 members: vec![member.clone()],
                 // Still invited when this is written: an admin who removed the invitee meanwhile
                 // is not undone.

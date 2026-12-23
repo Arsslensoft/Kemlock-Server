@@ -687,6 +687,31 @@ async fn owner_cursors(store: &SqlStore) {
     assert_eq!(ids, want[..105]);
 }
 
+/// A page stops at its byte budget, always holds one item, and the next page goes on from there.
+async fn pages_are_cut_by_bytes(store: &SqlStore) {
+    let owner = user_owner();
+    let ids: Vec<ItemId> = (0..6).map(|_| ItemId::random()).collect();
+    for id in &ids {
+        let mut large = draft(*id, owner, None, 1);
+        large.ciphertext = Some(vec![7; 1024 * 1024 + 1]);
+        put(store, large).await;
+    }
+    let first = ItemStore::changes_since(store, &[owner], &VersionVector::new(), 500)
+        .await
+        .expect("changes_since");
+    assert_eq!(first.items.len(), 3);
+    assert!(first.more);
+    let rest = ItemStore::changes_since(store, &[owner], &first.next, 500)
+        .await
+        .expect("changes_since");
+    assert_eq!(rest.items.len(), 3);
+    assert!(!rest.more);
+    let each = ItemStore::changes_since_each(store, &[(owner, VersionVector::new())], 500)
+        .await
+        .expect("changes_since_each");
+    assert_eq!((each.items.len(), each.more), (3, true));
+}
+
 async fn run_all(store: &SqlStore) {
     put_and_get(store).await;
     get_many_reads_the_items_that_exist(store).await;
@@ -694,6 +719,7 @@ async fn run_all(store: &SqlStore) {
     batches(store).await;
     sequence_has_no_gaps(store).await;
     paging(store).await;
+    pages_are_cut_by_bytes(store).await;
     latest_per_origin(store).await;
     owner_cursors(store).await;
     tombstones(store).await;

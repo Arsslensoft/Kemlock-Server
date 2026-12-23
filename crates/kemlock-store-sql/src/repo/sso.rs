@@ -4,8 +4,10 @@ use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::repo::users::insert_account;
 use crate::store::SqlStore;
+use crate::tables::space_chain::pending;
 use crate::tables::sso::{domains, identities, sessions, settings};
 use kemlock_app::ports::{StoreError, UserRepo};
+use kemlock_app::spaces::{ExternalSource};
 use kemlock_app::sso::{
     SsoIdentity, SsoIdentityRepo, SsoSession, SsoSettings, SsoSettingsRepo, VerifiedDomain,
     VerifiedDomainRepo,
@@ -43,7 +45,26 @@ impl SsoSettingsRepo for SqlStore {
                 settings::Column::UpdatedAt,
             ])
             .to_owned();
-        let written = settings::Entity::insert(settings::active(value))
+        let row = settings::active(value);
+        let held = settings::Entity::find_by_id(settings::ROW_ID)
+            .one(self.reader())
+            .await
+            .store()?;
+        // New rules are new questions: what the old ones asked, and an admin dismissed or
+        // answered, may be asked again. Dropped first, so a failed save loses nothing that can't
+        // be queued again.
+        let changed = held.is_some_and(
+            |held| !matches!(&row.group_rules, Set(rules) if *rules == held.group_rules),
+        );
+        if changed {
+            pending::Entity::delete_many()
+                .filter(pending::Column::Source.eq(ExternalSource::Sso.as_str()))
+                .filter(pending::Column::Status.ne("pending"))
+                .exec(self.writer())
+                .await
+                .store()?;
+        }
+        let written = settings::Entity::insert(row)
             .on_conflict(conflict)
             .exec(self.writer())
             .await;

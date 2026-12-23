@@ -50,6 +50,9 @@ pub enum StoreError {
         "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
     )]
     PasswordlessNotReady,
+    /// A space's rules refused a write, checked in the transaction that would have stored it.
+    #[error(transparent)]
+    Space(kemlock_domain::spaces::SpaceError),
     /// The database or file storage failed; the message is for logs, never for clients.
     #[error("store failure: {0}")]
     Backend(String),
@@ -593,6 +596,11 @@ pub struct EachPage {
     /// Whether another page follows.
     pub more: bool,
 }
+
+/// The most ciphertext one page of items carries, so a page of large items neither fills the
+/// server's memory nor passes what a client reads in one answer. A page always holds at least one
+/// item.
+pub const MAX_PAGE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One page of held items, see [`ItemStore::held_since_each`]: each item comes with the collection it
 /// is held in, whose vector its change id advances.

@@ -29,6 +29,12 @@ use std::future::Future;
 pub struct SpaceChanges {
     /// The space these changes are to.
     pub space_id: SpaceId,
+    /// The state the change was made from. A store reads the space again in the transaction that
+    /// writes the change and refuses it (`SPACE_CHANGED`) when anything differs, so a change made
+    /// from a stale read can't undo one made meanwhile: a removal, a key replacement or a mark
+    /// that a key must be replaced. `None`: no check, as for a new space or a signed record,
+    /// which is checked against its head.
+    pub base: Option<Box<SpaceState>>,
     pub space: Option<Space>,
     pub members: Vec<Member>,
     /// The state each of these members had in the row the change was made from. A store checks it
@@ -59,6 +65,7 @@ impl SpaceChanges {
     pub fn new(space_id: SpaceId) -> SpaceChanges {
         SpaceChanges {
             space_id,
+            base: None,
             space: None,
             members: Vec::new(),
             members_expected: Vec::new(),
@@ -83,11 +90,20 @@ impl SpaceChanges {
 /// writes. [`SpacesError`](super::SpacesError) turns it into `SpaceError::LastOwner`.
 pub const OWNER_REQUIRED: &str = "a space needs at least one confirmed owner";
 
+/// Why a store refuses to delete a collection that still holds a live item, checked in the
+/// transaction that deletes it, so no write can land between the check and the delete.
+pub const COLLECTION_HOLDS_ITEMS: &str = "the collection still holds items";
+
 /// What a store says (as `StoreError::Backend`) when it refuses `SpaceRepo::apply` because a member
 /// named in `members_expected` is gone or in another state than the change was made from: the
 /// invitee accepting while an admin removes them, say. [`SpacesError`](super::SpacesError) turns it
 /// into a rule error that asks to try again.
 pub const MEMBER_CHANGED: &str = "a member changed while the change was being made";
+
+/// What a store says (as `StoreError::Backend`) when the space is no longer as
+/// [`SpaceChanges::base`] read it. [`SpacesError`](super::SpacesError) turns it into a rule error
+/// that asks to try again.
+pub const SPACE_CHANGED: &str = "the space changed while the change was being made";
 
 /// What the server knows about one item of a space without opening it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,20 +207,26 @@ pub trait SpaceRepo: Send + Sync {
     fn apply(&self, changes: SpaceChanges) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Stores one space item, as `ItemStore::put` does, and records its collection, in one
-    /// transaction. A conflict names the item. The caller has authorized the write (I1, I2), and a
-    /// store releases the item if it was held (I4), but keeps it held unless the write is a
-    /// tombstone or its `key_version` is the collection's current one.
+    /// transaction. A conflict names the item. The caller has authorized the write (I1, I2), and
+    /// the store authorizes it again as `actor` in that transaction, so a removal or a mark that
+    /// lands in between refuses it (`StoreError::Space`): a confirmed member with edit on the
+    /// collection (and on the one the item moves out of), no key awaiting replacement, and the
+    /// collection's current key version. A store releases the item if it was held (I4), but keeps
+    /// it held unless the write is a tombstone or its `key_version` is the collection's current one.
     fn put_item(
         &self,
+        actor: UserId,
         draft: ItemDraft,
         collection: CollectionId,
     ) -> impl Future<Output = Result<Item, StoreError>> + Send;
 
     /// Stores personal and space items together or not at all, as `ItemStore::put_batch` stores
     /// drafts, and records the collection of each item that has one. A conflict names the item.
-    /// Held items are released as `put_item` releases them.
+    /// Each space item is authorized again as `actor`, and held items are released, as `put_item`
+    /// does both.
     fn put_items(
         &self,
+        actor: UserId,
         writes: Vec<(ItemDraft, Option<CollectionId>)>,
     ) -> impl Future<Output = Result<Vec<Item>, StoreError>> + Send;
 

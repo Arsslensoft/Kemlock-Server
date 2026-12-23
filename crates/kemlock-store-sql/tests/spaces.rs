@@ -7,16 +7,18 @@ mod common;
 use common::{draft, memory, user};
 use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
-    AcceptInvitation, BundleFingerprints, ChangePasswordRepo, ChangePasswordRequest,
+    AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangePasswordRepo,
+    ChangePasswordRequest,
     CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
     GetSpace, InviteInput, InviteMember, KeyReplacement, MEMBER_CHANGED, NewCollection,
+    SPACE_CHANGED,
     OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey,
     SealedSpaceKey, SpaceChanges, SpaceRepo, SyncOwners,
 };
 use kemlock_app::{Actor, AuthConfig};
 use kemlock_domain::spaces::{
     CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee, Group,
-    GroupId, MemberState, SEALED_KEY_LEN, SpaceRole,
+    GroupId, MemberState, SEALED_KEY_LEN, SpaceError, SpaceRole,
 };
 use kemlock_domain::{
     ChangeId, DeviceId, ItemFormat, ItemId, ItemKind, ItemWrite, Owner, Revision, Sealed, SpaceId,
@@ -763,6 +765,12 @@ async fn deleting_a_collection_clears_its_grants_keys_and_item_links() {
         .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
         .await
         .expect("Sam writes");
+    let mut delete = write(space, id, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes the item");
     let collection = SpaceRepo::load(&store, space)
         .await
         .expect("loads")
@@ -879,6 +887,13 @@ async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
         .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
         .await
         .expect("Sam writes");
+    let mut delete = write(space, id, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes the item");
+    // A request left over for the deleted item: the collection's delete takes it too.
     ask(&store, space, id, sam.id).await;
     // Another space's request for the same item id is not this space's to lose.
     let elsewhere = SpaceId::random();
@@ -901,6 +916,72 @@ async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
             .expect("read")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn a_write_authorized_before_a_removal_is_refused_by_the_store() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let ana = person(&store, 2, "ana@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    join(&store, space, everyone, &sam, &ana).await;
+    // Ana's write passed the use case's checks; then Sam removed them, and only then is it stored.
+    Offboard {
+        spaces: store.clone(),
+        events: store.clone(),
+        clock: FixedClock,
+    }
+    .remove(&actor(sam.id), space, ana.id)
+    .await
+    .expect("Ana is removed");
+    let late = draft(ItemId::random(), Owner::Space(space), None, 1);
+    let id = late.id;
+    assert_eq!(
+        SpaceRepo::put_item(&store, ana.id, late.clone(), everyone).await,
+        Err(StoreError::Space(SpaceError::NotAMember))
+    );
+    // Sam is still a member, but the collection waits for new keys.
+    assert_eq!(
+        SpaceRepo::put_items(&store, sam.id, vec![(late, Some(everyone))]).await,
+        Err(StoreError::Space(SpaceError::KeysPending))
+    );
+    assert_eq!(ItemStore::get(&store, id).await.expect("read"), None);
+}
+
+#[tokio::test]
+async fn a_collection_that_holds_a_live_item_is_not_deleted() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    let id = ItemId::random();
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
+        .await
+        .expect("Sam writes");
+    let delete_collection = || SpaceChanges {
+        collections_removed: vec![everyone],
+        ..SpaceChanges::new(space)
+    };
+    assert_eq!(
+        SpaceRepo::apply(&store, delete_collection()).await,
+        Err(StoreError::Backend(COLLECTION_HOLDS_ITEMS.to_owned()))
+    );
+    assert_eq!(
+        SpaceRepo::item_collections(&store, &[id])
+            .await
+            .expect("links"),
+        vec![(id, everyone)]
+    );
+
+    let mut delete = write(space, id, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes the item");
+    SpaceRepo::apply(&store, delete_collection())
+        .await
+        .expect("an empty collection is deleted");
 }
 
 fn put_space_batch(
@@ -1369,6 +1450,63 @@ async fn a_change_from_a_member_row_that_has_moved_on_is_refused() {
     )
     .await
     .expect("the row is as it was read");
+}
+
+#[tokio::test]
+async fn a_change_made_before_a_key_was_marked_cannot_clear_the_mark() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let (space, collection) = make_space(&store, sam.id).await;
+    let base = SpaceRepo::load(&store, space)
+        .await
+        .expect("loads")
+        .expect("exists");
+    let held = base
+        .collections
+        .iter()
+        .find(|c| c.id == collection)
+        .expect("the collection")
+        .clone();
+
+    // A key is marked for replacement while a rename made from the earlier read waits.
+    let mut marked = held.clone();
+    marked.stale_since = Some(marked.created_at);
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            collections: vec![marked.clone()],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("marked");
+    let refused = SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            base: Some(Box::new(base)),
+            collections: vec![held],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await;
+    assert_eq!(refused, Err(StoreError::Backend(SPACE_CHANGED.to_owned())));
+    let after = SpaceRepo::load(&store, space)
+        .await
+        .expect("loads")
+        .expect("exists");
+    assert!(after.collections[0].stale_since.is_some(), "the mark stays");
+
+    // Made from the space as it is now, the change applies.
+    SpaceRepo::apply(
+        &store,
+        SpaceChanges {
+            base: Some(Box::new(after)),
+            collections: vec![marked],
+            ..SpaceChanges::new(space)
+        },
+    )
+    .await
+    .expect("nothing moved");
 }
 
 #[tokio::test]

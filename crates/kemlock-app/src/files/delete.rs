@@ -2,34 +2,59 @@
 //! the attachment's id, which is what devices learn the removal from.
 
 use super::ports::{AttachmentRepo, BlobError, BlobStore};
-use super::{FileError, own_attachment};
+use super::{FileError, Use, own_attachment};
 use crate::authenticate::Actor;
-use crate::ports::{Clock, Event, EventLog};
+use crate::ports::{Clock, Event, EventLog, ItemStore};
+use crate::spaces::SpaceRepo;
 use kemlock_domain::{AttachmentId, ItemId};
 
 #[derive(Debug)]
-pub struct DeleteFile<A, B, V, C> {
+pub struct DeleteFile<I, R, A, B, V, C> {
+    pub items: I,
+    pub spaces: R,
     pub attachments: A,
     pub blobs: B,
     pub events: V,
     pub clock: C,
 }
 
-impl<A: AttachmentRepo, B: BlobStore, V: EventLog, C: Clock> DeleteFile<A, B, V, C> {
+impl<I, R, A, B, V, C> DeleteFile<I, R, A, B, V, C>
+where
+    I: ItemStore,
+    R: SpaceRepo,
+    A: AttachmentRepo,
+    B: BlobStore,
+    V: EventLog,
+    C: Clock,
+{
     /// Deletes the bytes, then the row, so a failure in between leaves a row that a second
-    /// delete finishes, never bytes nothing points to.
+    /// delete finishes, never bytes nothing points to. The bytes are deleted once more after the
+    /// row, for an upload that finished in between.
     pub async fn execute(
         &self,
         actor: &Actor,
         item: ItemId,
         file: AttachmentId,
     ) -> Result<(), FileError> {
-        let attachment = own_attachment(&self.attachments, actor, item, file).await?;
+        let attachment = own_attachment(
+            &self.items,
+            &self.spaces,
+            &self.attachments,
+            actor,
+            item,
+            file,
+            Use::Write,
+        )
+        .await?;
         match self.blobs.delete(attachment.blob).await {
             Ok(()) | Err(BlobError::NotFound) => {}
             Err(e) => return Err(e.into()),
         }
         self.attachments.remove(file).await?;
+        match self.blobs.delete(attachment.blob).await {
+            Ok(()) | Err(BlobError::NotFound) => {}
+            Err(e) => tracing::warn!(error = %e, "couldn't delete the bytes of a deleted file"),
+        }
         let event = Event {
             actor: Some(actor.user),
             device: Some(actor.device),

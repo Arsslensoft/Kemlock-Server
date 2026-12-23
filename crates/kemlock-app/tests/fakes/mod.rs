@@ -136,6 +136,11 @@ impl FakeStore {
         self.lock().users.get(&id).cloned()
     }
 
+    /// Drops the account, as an erasure does.
+    pub(crate) fn remove_user(&self, id: UserId) {
+        self.lock().users.remove(&id);
+    }
+
     /// Disables or enables the account: `account_disabled` answers for it.
     pub(crate) fn set_recovery_code_fails(&self, fails: bool) {
         self.lock().recovery_code_fails = fails;
@@ -1637,7 +1642,12 @@ impl SpaceRepo for NoSpaceStore {
         Err(StoreError::NotFound)
     }
 
-    async fn put_item(&self, _: ItemDraft, _: CollectionId) -> Result<Item, StoreError> {
+    async fn put_item(
+        &self,
+        _: UserId,
+        _: ItemDraft,
+        _: CollectionId,
+    ) -> Result<Item, StoreError> {
         Err(StoreError::NotFound)
     }
 
@@ -1651,6 +1661,7 @@ impl SpaceRepo for NoSpaceStore {
 
     async fn put_items(
         &self,
+        _: UserId,
         _: Vec<(ItemDraft, Option<CollectionId>)>,
     ) -> Result<Vec<Item>, StoreError> {
         Err(StoreError::NotFound)

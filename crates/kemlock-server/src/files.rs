@@ -59,7 +59,7 @@ pub fn wire(
         ..FilesConfig::default()
     };
     let served = OnDemandBlobs::new(blobs.clone(), fetcher);
-    let router = files_router(api.clone(), served, store.clone(), config);
+    let router = files_router(api.clone(), store.clone(), served, store.clone(), config);
     let purge = PurgeOrphans {
         attachments: store.clone(),
         blobs: blobs.clone(),

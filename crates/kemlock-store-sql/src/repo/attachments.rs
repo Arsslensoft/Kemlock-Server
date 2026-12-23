@@ -3,19 +3,52 @@
 use crate::convert::utc;
 use crate::error::StoreResult;
 use crate::owner_lock::lock_owner;
+use crate::repo::items::lock_meta;
+use crate::repo::spaces::finish;
 use crate::store::SqlStore;
 use crate::tables::attachments::{self, PENDING, READY};
-use crate::tables::items;
+use crate::tables::space_tables::spaces;
+use crate::tables::{erased_owners, items, users};
 use kemlock_app::files::AttachmentRepo;
 use kemlock_app::ports::StoreError;
 use kemlock_app::quota::{QuotaRefusal, check};
 use kemlock_domain::{Attachment, AttachmentId, Owner};
 use sea_orm::sea_query::{Expr, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, TransactionTrait,
 };
 use time::OffsetDateTime;
+
+/// Refuses (`NotFound`) a file for an account or a space that was erased while the announcement
+/// waited, as item writes are refused: the row would stay behind, where no erasure looks again. An
+/// owner whose row is there again takes files. The caller holds the `server_meta` lock.
+async fn refuse_erased_owner(txn: &DatabaseTransaction, owner: Owner) -> Result<(), StoreError> {
+    let erased = erased_owners::Entity::find_by_id(items::owner_parts(owner))
+        .one(txn)
+        .await
+        .store()?;
+    if erased.is_none() {
+        return Ok(());
+    }
+    let there = match owner {
+        Owner::User(user) => users::Entity::find_by_id(user.0)
+            .one(txn)
+            .await
+            .store()?
+            .is_some(),
+        Owner::Space(space) => spaces::Entity::find_by_id(space.0)
+            .one(txn)
+            .await
+            .store()?
+            .is_some(),
+    };
+    if there {
+        Ok(())
+    } else {
+        Err(StoreError::NotFound)
+    }
+}
 
 /// `SELECT 1 FROM items WHERE items.id = attachments.item_id`, for an `EXISTS` over the item of
 /// the attachment row at hand.
@@ -55,11 +88,18 @@ async fn bytes_of<C: ConnectionTrait>(db: &C, owner: Owner) -> Result<u64, Store
 
 impl AttachmentRepo for SqlStore {
     async fn add(&self, attachment: &Attachment) -> Result<(), StoreError> {
-        attachments::Entity::insert(attachments::active(attachment)?)
-            .exec(self.writer())
-            .await
-            .store()?;
-        Ok(())
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            lock_meta(&txn).await?;
+            refuse_erased_owner(&txn, attachment.owner).await?;
+            attachments::Entity::insert(attachments::active(attachment)?)
+                .exec(&txn)
+                .await
+                .store()?;
+            Ok::<(), StoreError>(())
+        }
+        .await;
+        finish(txn, outcome, "a failed attachment add").await
     }
 
     /// The sum and the insert in one transaction, under the store's quota gate.
@@ -71,6 +111,9 @@ impl AttachmentRepo for SqlStore {
         let _gate = self.quota_gate().await;
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            // Erasures take this lock first too: none lands between the check and the row.
+            lock_meta(&txn).await?;
+            refuse_erased_owner(&txn, attachment.owner).await?;
             if limit.is_some() {
                 // The owner's row is the lock across replicas on PostgreSQL and MySQL (see
                 // `owner_lock`); the gate above covers this process.

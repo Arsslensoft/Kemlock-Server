@@ -46,6 +46,7 @@ async fn setup_with(config: FilesConfig, blobs: ObjectBlobStore) -> Setup {
     let attachments = FakeAttachments::new();
     let merged = app.router.clone().merge(files_router(
         app.api.clone(),
+        fakes::NoSpaceStore,
         blobs.clone(),
         attachments.clone(),
         config,

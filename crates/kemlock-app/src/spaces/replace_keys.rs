@@ -112,7 +112,10 @@ impl<R: SpaceRepo, I: ItemStore, T: TagStore, V: EventLog, N: Notifier, C: Clock
             .ok_or(SpaceError::State("no key is waiting to be replaced"))?;
         let now = self.clock.now();
 
-        let mut changes = SpaceChanges::new(space);
+        let mut changes = SpaceChanges {
+            base: Some(Box::new(state.clone())),
+            ..SpaceChanges::new(space)
+        };
         let mut space_row = state.space.clone();
         space_row.updated_at = now;
 

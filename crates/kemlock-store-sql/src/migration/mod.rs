@@ -95,6 +95,7 @@ mod m20261222_010002_s1_refresh_token_indexes;
 mod m20261222_s2_000001_blob_deletions;
 mod m20261222_s2_000002_erased_owners;
 mod m20261222_s2_000003_emergency_request_told;
+mod m20261222_000003_s3_attachment_owner_index;
 
 use sea_orm_migration::prelude::*;
 
@@ -195,6 +196,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_s2_000001_blob_deletions::Migration),
             Box::new(m20261222_s2_000002_erased_owners::Migration),
             Box::new(m20261222_s2_000003_emergency_request_told::Migration),
+            Box::new(m20261222_000003_s3_attachment_owner_index::Migration),
         ]
     }
 }

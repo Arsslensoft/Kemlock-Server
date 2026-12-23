@@ -11,12 +11,9 @@ use kemlock_app::sends::{SendRepo, file_send_bytes};
 use kemlock_domain::UserId;
 use kemlock_domain::sends::{SendId, SendRecord};
 use sea_orm::ActiveValue::Set;
+use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use time::OffsetDateTime;
-
-/// How many times a view count retries when another opener changed it between the read and the
-/// write. Each retry means someone else got a view in, so a few suffice.
-const VIEW_RETRIES: u32 = 8;
 
 impl SendRepo for SqlStore {
     async fn add_send(&self, send: &SendRecord) -> Result<(), StoreError> {
@@ -165,40 +162,19 @@ impl SendRepo for SqlStore {
         Ok(result.rows_affected > 0)
     }
 
-    /// A compare-and-swap on the count: read it, then write count + 1 only where the count is still
-    /// what was read. Two openers racing for the last view can't both win, because the second
-    /// one's write matches no row and it reads again, finding the limit reached.
+    /// One statement that counts only below the limit: two openers racing for the last view
+    /// can't both win, and any number of openers of an unlimited Send all do.
     async fn count_send_view(&self, id: SendId, at: OffsetDateTime) -> Result<bool, StoreError> {
-        for _ in 0..VIEW_RETRIES {
-            let Some(row) = sends::Entity::find_by_id(id.0)
-                .one(self.writer())
-                .await
-                .store()?
-            else {
-                return Ok(false);
-            };
-            if row.max_access.is_some_and(|max| row.access_count >= max) {
-                return Ok(false);
-            }
-            let next = sends::ActiveModel {
-                access_count: Set(row.access_count + 1),
-                revised_at: Set(utc(at)),
-                ..untouched()
-            };
-            let result = sends::Entity::update_many()
-                .set(next)
-                .filter(sends::Column::Id.eq(id.0))
-                .filter(sends::Column::AccessCount.eq(row.access_count))
-                .exec(self.writer())
-                .await
-                .store()?;
-            if result.rows_affected == 1 {
-                return Ok(true);
-            }
-        }
-        Err(StoreError::Backend(
-            "a Send's view count kept changing under a read".to_owned(),
-        ))
+        let (one_more, below_limit) = view_expressions();
+        let result = sends::Entity::update_many()
+            .col_expr(sends::Column::AccessCount, one_more)
+            .col_expr(sends::Column::RevisedAt, Expr::value(utc(at)))
+            .filter(sends::Column::Id.eq(id.0))
+            .filter(below_limit)
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(result.rows_affected == 1)
     }
 
     async fn remove_send(&self, id: SendId) -> Result<(), StoreError> {
@@ -234,4 +210,15 @@ impl SendRepo for SqlStore {
             .map(sends::Model::into_domain)
             .collect()
     }
+}
+
+/// `access_count + 1`, and the condition that the count is still below the limit, when there is
+/// one.
+fn view_expressions() -> (Expr, Condition) {
+    // Only here: with `ExprTrait` in scope, `Column::eq` would be ambiguous.
+    use sea_orm::sea_query::ExprTrait;
+    let below_limit = Condition::any()
+        .add(Expr::col(sends::Column::MaxAccess).is_null())
+        .add(Expr::col(sends::Column::AccessCount).lt(Expr::col(sends::Column::MaxAccess)));
+    (Expr::col(sends::Column::AccessCount).add(1), below_limit)
 }
