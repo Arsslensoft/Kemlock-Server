@@ -132,6 +132,18 @@ describe('a space whose server was restored', () => {
     expect(await stores.anchors.load(ME, SPACE)).toBeUndefined();
   });
 
+  it('lets go of a chain another tab still holds from before', async () => {
+    await acceptedBefore();
+    const other = page(ACCEPTED);
+    await checkSpaceChain(other.deps, SPACE, ME);
+    await accept();
+    other.crypto.chain = SERVED;
+    // The served head is gone from it: that page reads the whole chain again.
+    api.chain.mockResolvedValue([]);
+    expect(await checkSpaceChain(other.deps, SPACE, ME)).toMatchObject({ kind: 'first-contact', restored: true });
+    expect(other.crypto.calls).toContain(`forgetSpaceChain:${SPACE}`);
+  });
+
   it('writes nothing while a removed member is back, until the person keeps them', async () => {
     await acceptedBefore();
     await accept();

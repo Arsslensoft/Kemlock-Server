@@ -263,6 +263,11 @@ export async function checkSpaceChain(
       await store.drop(me, spaceId);
       anchor = undefined;
     }
+    // A chain this worker verified before the restore was accepted, in another tab say, would
+    // refuse the accepted one.
+    if (held && memory.restores.some((r) => !r.lifted && holdsRecord(r, held.links))) {
+      await deps.crypto.forgetSpaceChain(spaceId);
+    }
     // When the server serves an empty chain and this browser holds no anchor, check both local
     // `seen` marks and the account's synced chained-space set before verifying so the worker itself
     // refuses the stripped chain and closes the space to unchained key operations.
