@@ -28,7 +28,8 @@ where
     C: Clock,
 {
     /// Deletes the bytes, then the row, so a failure in between leaves a row that a second
-    /// delete finishes, never bytes nothing points to.
+    /// delete finishes, never bytes nothing points to. The bytes are deleted once more after the
+    /// row, for an upload that finished in between.
     pub async fn execute(
         &self,
         actor: &Actor,
@@ -50,6 +51,10 @@ where
             Err(e) => return Err(e.into()),
         }
         self.attachments.remove(file).await?;
+        match self.blobs.delete(attachment.blob).await {
+            Ok(()) | Err(BlobError::NotFound) => {}
+            Err(e) => tracing::warn!(error = %e, "couldn't delete the bytes of a deleted file"),
+        }
         let event = Event {
             actor: Some(actor.user),
             device: Some(actor.device),

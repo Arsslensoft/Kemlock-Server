@@ -8,9 +8,10 @@ use fakes::{FakeEnv, FakeStore, NoSpaceStore, World, actor, delete, write};
 use file_fakes::{FakeAttachments, FakeBlobs, VecBody, kma1_bytes};
 use futures_util::StreamExt;
 use kemlock_app::Actor;
+use bytes::Bytes;
 use kemlock_app::files::{
-    DeleteFile, Download, FileError, FilesConfig, FinishUpload, PurgeOrphans, StartUpload,
-    UploadBytes,
+    AttachmentRepo, BodyError, BodySource, DeleteFile, Download, FileError, FilesConfig,
+    FinishUpload, PurgeOrphans, StartUpload, UploadBytes,
 };
 use kemlock_app::ports::Clock;
 use kemlock_app::quota::QuotaRefusal;
@@ -888,4 +889,41 @@ async fn a_quota_lowered_after_the_announce_is_held_to_when_the_bytes_arrive() {
     assert_eq!(refused, Err(FileError::Quota(QuotaRefusal::Disabled)));
     files.config.user_quota = Some(5_000);
     files.stored_again(&me, item, &a, &bytes).await;
+}
+
+/// A body whose file is deleted as its last byte arrives.
+struct DeletedAtTheEnd {
+    body: VecBody,
+    attachments: FakeAttachments,
+    file: AttachmentId,
+}
+
+impl BodySource for DeletedAtTheEnd {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, BodyError> {
+        let chunk = self.body.next_chunk().await?;
+        if chunk.is_none() {
+            self.attachments.remove(self.file).await.expect("removes");
+        }
+        Ok(chunk)
+    }
+}
+
+#[tokio::test]
+async fn a_file_deleted_while_its_bytes_arrive_keeps_none_of_them() {
+    let files = Files::new();
+    let me = someone();
+    let item = files.item_of(&me).await;
+    let bytes = kma1_bytes(100);
+    let attachment = files.started(&me, item, bytes.len() as u64).await;
+    let mut body = DeletedAtTheEnd {
+        body: VecBody::new(&bytes, 10),
+        attachments: files.attachments.clone(),
+        file: attachment.id,
+    };
+    let refused = files
+        .upload()
+        .execute(&me, item, attachment.id, bytes.len() as u64, &mut body)
+        .await;
+    assert!(matches!(refused, Err(FileError::NotFound)), "{refused:?}");
+    assert_eq!(files.blobs.count(), 0);
 }

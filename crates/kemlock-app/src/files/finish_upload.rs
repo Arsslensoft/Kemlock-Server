@@ -74,6 +74,12 @@ where
             if let Err(e) = self.events.record(event).await {
                 tracing::warn!(error = %e, "couldn't record an attachment event");
             }
+        } else if self.attachments.by_id(file).await?.is_none() {
+            // Deleted while the bytes were being checked: no row names them, so they go.
+            if let Err(e) = self.blobs.delete(attachment.blob).await {
+                tracing::warn!(error = %e, "couldn't delete the bytes of a deleted file");
+            }
+            return Err(FileError::NotFound);
         }
         attachment.status = AttachmentStatus::Ready;
         Ok(attachment)

@@ -98,9 +98,29 @@ where
             upload.abort().await;
             return Err(FileError::LengthMismatch);
         }
+        // The body may have taken long: a ready file's bytes are not written over, and a deleted
+        // file gets none.
+        match self.attachments.by_id(file).await? {
+            Some(now) if !now.is_ready() => {}
+            Some(_) => {
+                upload.abort().await;
+                return Err(FileError::AlreadyUploaded);
+            }
+            None => {
+                upload.abort().await;
+                return Err(FileError::NotFound);
+            }
+        }
         upload.finish().await?;
 
         if !self.attachments.mark_ready(file).await? {
+            // Deleted while the bytes were being stored: no row names them, so they go.
+            if self.attachments.by_id(file).await?.is_none() {
+                if let Err(e) = self.blobs.delete(attachment.blob).await {
+                    tracing::warn!(error = %e, "couldn't delete the bytes of a deleted file");
+                }
+                return Err(FileError::NotFound);
+            }
             // Another upload of this file finished first; its bytes stand.
             return Err(FileError::AlreadyUploaded);
         }

@@ -44,7 +44,8 @@ pub struct DeleteSend<S, B, V, C> {
 
 impl<S: SendRepo, B: BlobStore, V: EventLog, C: Clock> DeleteSend<S, B, V, C> {
     /// Deletes the Send and, for a file Send, its bytes (bytes first, so a blob that can't be
-    /// deleted leaves the row for a retry).
+    /// deleted leaves the row for a retry). The bytes are deleted once more after the row, for an
+    /// upload that finished in between.
     pub async fn execute(&self, actor: &Actor, id: SendId) -> Result<(), SendsError> {
         let send = own_send(&self.sends, actor, id).await?;
         if let Some(file) = send.file {
@@ -54,6 +55,12 @@ impl<S: SendRepo, B: BlobStore, V: EventLog, C: Clock> DeleteSend<S, B, V, C> {
             }
         }
         self.sends.remove_send(id).await?;
+        if let Some(file) = send.file {
+            match self.blobs.delete(file.blob).await {
+                Ok(()) | Err(BlobError::NotFound) => {}
+                Err(e) => tracing::warn!(error = %e, "couldn't delete the file of a deleted Send"),
+            }
+        }
         record(&self.events, actor, "send.delete", id, self.clock.now()).await;
         Ok(())
     }
