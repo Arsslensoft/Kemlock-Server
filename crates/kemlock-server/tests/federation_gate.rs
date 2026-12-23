@@ -1978,7 +1978,11 @@ async fn an_old_account_record_is_not_put_back_over_a_newer_copy() {
         pair(one, other).await;
     }
     let owner = new_user("owner@example.org");
-    let member = new_user("member@example.org");
+    // With keys of its own: a replica keeps no past bundle that isn't the account's.
+    let member = account_with_keys(
+        "member@example.org",
+        &sig1::SigningKey::from_bytes(&[5; 64]),
+    );
     for user in [&owner, &member] {
         UserRepo::insert(a.store(), user).await.expect("an account");
     }
@@ -2032,6 +2036,8 @@ async fn an_old_account_record_is_not_put_back_over_a_newer_copy() {
         .await
         .expect("a read")
         .expect("the account");
+    let key = sig1::SigningKey::from_bytes(&[6; 64]);
+    (rotated.public_bundle, rotated.bundle_signature) = bundle_of(member.id, 2, &key);
     rotated.key_version = 2;
     rotated.wrapped_root_key = vec![2; 80];
     rotated.sealed_private_keys = vec![8; 120];
@@ -2062,26 +2068,33 @@ async fn an_old_account_record_is_not_put_back_over_a_newer_copy() {
         .await
         .expect("D's admin accepts");
 
-    async fn assert_current(node: &Node, member: UserId, gone: &[DeviceId]) {
+    async fn assert_current(node: &Node, member: UserId, gone: &[DeviceId], stage: &str) {
         let copy = UserRepo::by_id(node.store(), member)
             .await
             .expect("a read")
             .expect("the copy");
-        assert_eq!(copy.sealed_private_keys, vec![8; 120], "the new keys");
+        assert_eq!(
+            copy.sealed_private_keys,
+            vec![8; 120],
+            "the new keys, {stage}"
+        );
         let held = DeviceRepo::list(node.store(), member)
             .await
             .expect("devices");
-        assert!(held.iter().all(|d| !gone.contains(&d.id)), "signed out");
+        assert!(
+            held.iter().all(|d| !gone.contains(&d.id)),
+            "signed out, {stage}"
+        );
     }
     let gone = [phone.id, laptop.id];
     a.visit(&d).await;
     d.visit(&a).await;
-    assert_current(&d, member.id, &gone).await;
+    assert_current(&d, member.id, &gone, "from the old home").await;
 
     // B, now the space's home, publishes its records, and D applies them.
     b.visit(&d).await;
     d.visit(&b).await;
-    assert_current(&d, member.id, &gone).await;
+    assert_current(&d, member.id, &gone, "from the new home").await;
 
     // And once more as a server does after an update.
     d.built
@@ -2089,7 +2102,7 @@ async fn an_old_account_record_is_not_put_back_over_a_newer_copy() {
         .replay_member_records()
         .await
         .expect("applied");
-    assert_current(&d, member.id, &gone).await;
+    assert_current(&d, member.id, &gone, "after an update").await;
 }
 
 /// A former home can't make the next home publish an account it holds from somewhere else.
@@ -2660,19 +2673,24 @@ async fn duplicate_tags_follow_their_revision_where_matching_is_on() {
 
 // ---- signed item writes: a replica can't delete or roll back what an account signed ----
 
-/// An account whose bundle names its own id and the key `key`, as a registered account's does.
-fn account_with_keys(email: &str, key: &sig1::SigningKey) -> User {
+/// The public-key bundle of `user` at `key_version`, signed by its own `key`.
+fn bundle_of(user: UserId, key_version: u32, key: &sig1::SigningKey) -> (Vec<u8>, Vec<u8>) {
     use kemlock_crypto::bundle::Bundle;
     use kemlock_crypto::kx1;
-    let mut user = new_user(email);
     let bundle = Bundle {
-        account_id: *user.id.as_bytes(),
-        key_version: 1,
+        account_id: *user.as_bytes(),
+        key_version,
         kx1_public: kx1::PublicKey::from_bytes(&[1; 1600]).expect("a key"),
         sig_public: key.public_key().expect("a public key").into(),
     };
-    user.bundle_signature = bundle.sign(key).expect("a signature");
-    user.public_bundle = bundle.to_bytes();
+    let signature = bundle.sign(key).expect("a signature");
+    (bundle.to_bytes(), signature)
+}
+
+/// An account whose bundle names its own id and the key `key`, as a registered account's does.
+fn account_with_keys(email: &str, key: &sig1::SigningKey) -> User {
+    let mut user = new_user(email);
+    (user.public_bundle, user.bundle_signature) = bundle_of(user.id, 1, key);
     user
 }
 

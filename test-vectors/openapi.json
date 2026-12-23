@@ -773,6 +773,7 @@
             "type": "string"
           },
           "signupsAllowed": {
+            "description": "Whether someone without an invitation may register: sign-ups are on, or a domain\nwhitelist lists domains (which addresses those are isn't said here).",
             "type": "boolean"
           },
           "sourceUrl": {
@@ -13519,7 +13520,7 @@
                 }
               }
             },
-            "description": "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes"
+            "description": "`challenge-expired`: the sign-in took too long, or has less time left than a mailed code lives, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes"
           },
           "401": {
             "content": {

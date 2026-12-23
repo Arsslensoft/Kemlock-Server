@@ -1157,6 +1157,14 @@ mod tests {
         let space = Owner::Space(snapshot.state.space.id);
         let member = snapshot.state.members[0].clone();
         let acct = account(member.user);
+        r.store
+            .put_vault(&VaultFederation::federated(
+                space,
+                home,
+                vec![ServerId::random()],
+            ))
+            .await
+            .expect("a vault");
 
         // The home made the account record first (as homes did before this change), and the
         // replica refused it for want of the member record. It is stored as applied all the same.
