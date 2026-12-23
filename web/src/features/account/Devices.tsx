@@ -6,6 +6,7 @@ import { signOut } from '@/app/actions';
 import { api, configQuery, session } from '@/app/services';
 import { useSessionState } from '@/app/session';
 import { vaultCrypto } from '@/crypto-port';
+import { placementQuery } from '@/features/failover/queries';
 import { encodeB64 } from '@/lib/b64url';
 import { uuidBytes } from '@/sharing/bundle';
 import { sharingCrypto } from '@/sharing/crypto';
@@ -21,6 +22,8 @@ export default function Devices() {
   const navigate = useNavigate();
   const state = useSessionState(session);
   const config = useQuery(configQuery);
+  // Which of the account's vaults other servers keep too, for what a sign-out can't reach.
+  const placement = useQuery(placementQuery);
   const approvals = useQuery({
     queryKey: ['devices', 'approvals'],
     queryFn: () => loadApprovals(devicesApi),
@@ -69,6 +72,7 @@ export default function Devices() {
       cryptoAvailable={sharingCrypto.available}
       trustAvailable={sharingCrypto.available && sharingCrypto.canWrapForThisDevice !== false}
       busy={pending || leaving}
+      elsewhere={placement.data?.vaults.some((vault) => vault.servers.length > 1) ?? false}
       error={error}
       onApprove={(row) => {
         const account = state.userId;

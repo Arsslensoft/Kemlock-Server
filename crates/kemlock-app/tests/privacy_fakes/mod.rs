@@ -29,6 +29,8 @@ pub(crate) struct Inner {
     pub(crate) two_factor: Vec<TwoFactorInfo>,
     pub(crate) blocking: Vec<SpaceId>,
     pub(crate) erased: Vec<UserId>,
+    /// The erasures an admin was said to have made.
+    pub(crate) by_admin: Vec<UserId>,
     pub(crate) scheduled: HashMap<UserId, OffsetDateTime>,
     pub(crate) canned: ErasedRows,
     /// The store refuses the erasure because the account is the last admin.
@@ -209,6 +211,11 @@ impl AccountEraser for FakePrivacy {
         let blobs = g.canned.blobs.clone();
         g.queued_blobs.extend(blobs);
         Ok(g.canned.clone())
+    }
+
+    async fn erased_by_admin(&self, user: UserId) -> Result<(), StoreError> {
+        self.lock().by_admin.push(user);
+        Ok(())
     }
 
     async fn erase_due_user(

@@ -323,11 +323,18 @@ async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), 
 }
 
 /// Notes that the account `user` was erased here, so that no other server's record of it makes it
-/// again. Not for the copies of an unpaired server, which may come back.
+/// again. Not for the copies of an unpaired server, which may come back. `me` tells whether it was
+/// a copy, whose marker outlives the account's rows.
 pub(super) async fn mark_account_erased(
     txn: &DatabaseTransaction,
     user: Uuid,
-) -> Result<(), StoreError> {
+    me: Uuid,
+) -> Result<bool, StoreError> {
+    let was_copy = replicated_accounts::Entity::find_by_id(user)
+        .one(txn)
+        .await
+        .store()?
+        .is_some_and(|copy| copy.home != me);
     erased_accounts::Entity::delete_by_id(user)
         .exec(txn)
         .await
@@ -335,10 +342,29 @@ pub(super) async fn mark_account_erased(
     erased_accounts::Entity::insert(erased_accounts::ActiveModel {
         user_id: Set(user),
         erased_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+        was_copy: Set(was_copy),
+        returnable: Set(false),
+        reported: Set(false),
     })
     .exec(txn)
     .await
     .store()?;
+    Ok(was_copy)
+}
+
+/// Marks the erasure of a copied account as an admin's: accepting the person's own vault again
+/// clears it. Nothing for an account that began here.
+pub(super) async fn let_copy_return<C: ConnectionTrait>(
+    db: &C,
+    user: Uuid,
+) -> Result<(), StoreError> {
+    erased_accounts::Entity::update_many()
+        .col_expr(erased_accounts::Column::Returnable, Expr::value(true))
+        .filter(erased_accounts::Column::UserId.eq(user))
+        .filter(erased_accounts::Column::WasCopy.eq(true))
+        .exec(db)
+        .await
+        .store()?;
     Ok(())
 }
 
@@ -1040,13 +1066,13 @@ pub(crate) async fn erase_replica_vault(
             // The copy is an account like any other as far as its rows go: devices, tokens, the
             // vault and the row itself.
             rows = erase_in(txn, &model.into_domain()?, me).await?;
-            // Its home erased it: no record of a space brings it back.
-            mark_account_erased(txn, owner_id).await?;
             accounts = 1;
         }
         None => delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?,
     }
     if copied {
+        // Its home erased it, held here or not: no record of a space brings it back.
+        mark_account_erased(txn, owner_id, me.0).await?;
         replicated_accounts::Entity::delete_by_id(owner_id)
             .exec(txn)
             .await
@@ -1191,7 +1217,9 @@ impl SqlStore {
         let checked = match checked {
             // A person or an admin erased the account, not the removal of the peer it came from.
             Ok(rows) if !matches!(when, When::StillOf(_)) => {
-                mark_account_erased(&txn, user.id.0).await.map(|()| rows)
+                mark_account_erased(&txn, user.id.0, self.origin().0)
+                    .await
+                    .map(|_| rows)
             }
             other => other,
         };
@@ -1305,6 +1333,10 @@ impl AccountEraser for SqlStore {
     /// the use case read them before, and a scheduled erasure runs long after it was asked for.
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
         self.erase_account(user).await
+    }
+
+    async fn erased_by_admin(&self, user: UserId) -> Result<(), StoreError> {
+        let_copy_return(self.writer(), user.0).await
     }
 
     async fn erase_due_user(

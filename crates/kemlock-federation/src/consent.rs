@@ -109,6 +109,29 @@ fn carried_account(record: &HomeRecord) -> Option<MemberAccount> {
     }
 }
 
+/// Of a space's records about one user, in index order: the newest account record, and the
+/// signed-out lists that still say something. A list `home`, the space's home now, signed always
+/// does. One a former home signed is overtaken by an account record made after it, which names
+/// the devices the account had then.
+pub(crate) fn about_member<'a>(
+    records: impl Iterator<Item = &'a HomeRecord>,
+    home: ServerId,
+) -> (Option<&'a HomeRecord>, Vec<&'a HomeRecord>) {
+    let mut account: Option<&HomeRecord> = None;
+    let mut signed_out = Vec::new();
+    for record in records {
+        match record.kind.as_str() {
+            members::KIND | members::HEIR_KIND => account = Some(record),
+            members::SIGNED_OUT_KIND => signed_out.push(record),
+            _ => {}
+        }
+    }
+    if let Some(account) = account {
+        signed_out.retain(|list| list.signer == home || list.index > account.index);
+    }
+    (account, signed_out)
+}
+
 /// Whether `records`, a space's own, hold the word of `server` itself that `account` is its
 /// member's: a `member-account` record it signed with the same sealed keys. No other server can
 /// make that up, and whoever has the word was told those keys by it.
@@ -566,33 +589,42 @@ impl<S: FedStore> Replica<S> {
             if !matches!(settings.owner, Owner::Space(_)) || settings.policy != Policy::Federated {
                 continue;
             }
-            let records = whole_records(&self.held_home_records(settings.owner).await?);
-            // The newest account record of each user, and every record of what they signed out.
-            let mut accounts = HashMap::new();
-            let mut signed_out = Vec::new();
-            for record in &records {
-                let Some(key) = entity_key(&record.payload) else {
+            let records = match self.held_home_records(settings.owner).await {
+                Ok(records) => whole_records(&records),
+                // One space that can't be read doesn't hold back the others.
+                Err(e) => {
+                    tracing::warn!(error = %e, "the records of a space could not be read");
+                    complete = false;
                     continue;
-                };
-                match record.kind.as_str() {
-                    members::KIND | members::HEIR_KIND => {
-                        accounts.insert(key, record);
-                    }
-                    members::SIGNED_OUT_KIND if record.signer != me => signed_out.push(record),
-                    _ => {}
+                }
+            };
+            let mut by_user: HashMap<Vec<u8>, Vec<&HomeRecord>> = HashMap::new();
+            for record in &records {
+                if matches!(
+                    record.kind.as_str(),
+                    members::KIND | members::HEIR_KIND | members::SIGNED_OUT_KIND
+                ) && let Some(key) = entity_key(&record.payload)
+                {
+                    by_user.entry(key).or_default().push(record);
                 }
             }
-            // The sign-outs go on both sides of the accounts, as when a member's record arrives.
-            for record in &signed_out {
-                complete &= self.apply_signed_out_record(record).await;
-            }
-            for record in accounts.values() {
-                if record.kind == members::HEIR_KIND && record.signer != me {
+            for of_user in by_user.values() {
+                let (account, mut signed_out) =
+                    about_member(of_user.iter().copied(), settings.home);
+                signed_out.retain(|record| record.signer != me);
+                // The sign-outs go on both sides of the account, as when a member's record
+                // arrives.
+                for record in &signed_out {
+                    complete &= self.apply_signed_out_record(record).await;
+                }
+                if let Some(record) =
+                    account.filter(|r| r.kind == members::HEIR_KIND && r.signer != me)
+                {
                     complete &= self.apply_member_record(record).await;
                 }
-            }
-            for record in &signed_out {
-                complete &= self.apply_signed_out_record(record).await;
+                for record in &signed_out {
+                    complete &= self.apply_signed_out_record(record).await;
+                }
             }
         }
         // What the store failed to take is tried again at the next start.
@@ -715,7 +747,7 @@ impl<S: FedStore> Replica<S> {
                     .store
                     .signed_out_devices(user, members::MAX_SIGNED_OUT)
                     .await?;
-                devices.sort();
+                devices.sort_by_key(|device| device.id);
                 if !devices.is_empty() || publisher.last(members::SIGNED_OUT_KIND, key).is_some() {
                     let gone = SignedOut { user, devices };
                     self.publish(&mut publisher, members::SIGNED_OUT_KIND, gone.to_payload())
@@ -1448,5 +1480,81 @@ mod tests {
                 .expect("read")
                 .is_some()
         );
+    }
+    #[test]
+    fn a_former_homes_sign_outs_are_overtaken_by_a_later_account_record() {
+        let vault = Owner::Space(SpaceId::random());
+        let (former, current) = (ServerId::random(), ServerId::random());
+        let at = |signer, epoch, n, kind: &str| HomeRecord {
+            vault,
+            index: crate::home::home_index(epoch, n),
+            epoch,
+            kind: kind.to_owned(),
+            payload: Vec::new(),
+            signer,
+        };
+        let lists = |records: &[HomeRecord], home| -> Vec<u64> {
+            let (_, signed_out) = about_member(records.iter(), home);
+            signed_out.iter().map(|record| record.index).collect()
+        };
+        let old = at(former, 2, 1, members::SIGNED_OUT_KIND);
+        let own = at(current, 3, 1, members::SIGNED_OUT_KIND);
+        let account = at(current, 3, 2, members::KIND);
+
+        // Alone it stands; an account record made after it overtakes it, and the home's own
+        // list stands whichever came first.
+        let alone = [old.clone()];
+        assert_eq!(lists(&alone, current), [old.index]);
+        let all = [old.clone(), own.clone(), account.clone()];
+        assert_eq!(lists(&all, current), [own.index]);
+        // Nothing newer than it: it stands, though its signer is home no more.
+        let later = at(former, 2, 2, members::SIGNED_OUT_KIND);
+        let inherited = at(former, 2, 1, members::HEIR_KIND);
+        assert_eq!(
+            lists(&[inherited, later.clone()], current),
+            [later.index]
+        );
+    }
+
+    /// The records of one space that can't be read don't hold back the other spaces'.
+    #[tokio::test]
+    async fn one_unreadable_space_does_not_stop_the_replay_of_the_others() {
+        use crate::ports::HomeStatus;
+        let ia = identity(1, NOW, &Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &Suite::IMPLEMENTED);
+        let (home, me) = (ia.server, ib.server);
+        let replica = Replica::new(MemoryStore::new(me), Arc::new(ib));
+        let user = UserId::random();
+        let spaces = [(); 2].map(|()| Owner::Space(SpaceId::random()));
+        for vault in spaces {
+            replica
+                .store
+                .put_vault(&VaultFederation::federated(vault, home, vec![me]))
+                .await
+                .expect("a vault");
+            replica.store.set_members(vault, vec![user]);
+            let claim = Inherited {
+                origin: ServerId::random(),
+                account: account(user),
+            };
+            let held = StoredHomeRecord {
+                signed: Vec::new(),
+                record: HomeRecord {
+                    kind: members::HEIR_KIND.to_owned(),
+                    payload: claim.to_payload(),
+                    ..record(vault, home, &claim.account)
+                },
+                status: HomeStatus::Applied,
+            };
+            replica
+                .store
+                .put_home_record(&held)
+                .await
+                .expect("a record");
+        }
+        replica.store.set_unreadable(spaces[0]);
+
+        assert_eq!(replica.replay_member_records().await, Ok(()));
+        assert_eq!(replica.store.applied_accounts(), [(home, user)]);
     }
 }

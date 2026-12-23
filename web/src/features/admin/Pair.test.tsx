@@ -153,6 +153,13 @@ describe('PairView, with a connected server', () => {
     );
   });
 
+  it('says what a chosen space may not send to a server added after it changed homes', async () => {
+    await ready();
+    expect(screen.queryByText(/changed homes may not send/)).toBeNull();
+    await userEvent.setup().click(screen.getByRole('checkbox', { name: /Lab notes/ }));
+    expect(screen.getByText(/changed homes may not send/)).toBeInTheDocument();
+  });
+
   it('asks for no acknowledgements from a server of the same organisation', async () => {
     const own = { ...SESSION, peer: { ...SESSION.peer, operator: 'own' as const, operatorName: null } };
     view({ code: null, session: own });

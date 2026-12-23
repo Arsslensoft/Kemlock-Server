@@ -8,7 +8,7 @@
 
 use crate::home::VaultFederation;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::members::MemberAccount;
+use crate::members::{MemberAccount, SignedOutDevice};
 use crate::message::OfferState;
 use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
@@ -383,27 +383,28 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(None))
     }
 
-    /// The devices of `user` that were really removed here and are not registered again, the
-    /// latest first, at most `limit`.
+    /// The registrations of `user` that were really removed here, of devices not registered
+    /// again, the latest first, at most `limit`.
     fn signed_out_devices(
         &self,
         _user: UserId,
         _limit: usize,
-    ) -> impl Future<Output = R<Vec<DeviceId>>> + Send {
+    ) -> impl Future<Output = R<Vec<SignedOutDevice>>> + Send {
         ready(Ok(Vec::new()))
     }
 
-    /// Takes away, from the copy of `user` held here, devices that `signer`, the home of a space,
-    /// says were signed out, and records that they were. It only ever takes away, and only where
-    /// the copy follows `signer` or one of `vouched` (the servers the space has a record of this
-    /// account by): never from an account that began here, a copy this server speaks for, or one
-    /// whose personal vault is federated here. Returns how many devices went.
+    /// Takes away, from the copy of `user` held here, the registrations `signer`, the home of a
+    /// space, says were signed out, and records that they were. A device held here under a later
+    /// registration or another key has signed in again, and stays. It only ever takes away, and
+    /// only where the copy follows `signer` or one of `vouched` (the servers the space has a
+    /// record of this account by): never from an account that began here, a copy this server
+    /// speaks for, or one whose personal vault is federated here. Returns how many devices went.
     fn sign_out_copied_devices(
         &self,
         _signer: ServerId,
         _user: UserId,
         _vouched: &[ServerId],
-        _devices: &[DeviceId],
+        _devices: &[SignedOutDevice],
     ) -> impl Future<Output = R<u64>> + Send {
         ready(Ok(0))
     }

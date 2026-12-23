@@ -256,6 +256,7 @@
   "devices.signOutOthers.otherServers": "If your account is also kept on another server, sign a lost or stolen device out there too.",
   "devices.actionsFor": "Actions for {name}",
   "devices.signOut.thisBrowser": "Sign out of this browser",
+  "devices.signOut.title": "Sign out {name}?",
   "devices.thisBrowser": "This browser",
   "devices.thisBrowser.name": "this browser",
   "devices.thisBrowser.hint": "Web vault",

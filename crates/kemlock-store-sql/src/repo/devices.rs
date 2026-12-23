@@ -7,12 +7,13 @@ use crate::store::SqlStore;
 use crate::tables::federation::vault_federation;
 use crate::tables::federation_wiring::{replicated_accounts, signed_out_devices};
 use crate::tables::items::owner_parts;
+use crate::tables::space_tables::members;
 use crate::tables::sso::sessions as sso_sessions;
 use crate::tables::{auth_requests, devices, refresh_tokens};
 use kemlock_app::devices::{DeviceUseRepo, USE_GRANULARITY};
 use kemlock_app::ports::{DeviceRepo, StoreError};
 use kemlock_app::sso::SsoSession;
-use kemlock_domain::{Device, DeviceId, Owner, ServerId, UserId};
+use kemlock_domain::{Device, DeviceId, Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::home::Policy;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
@@ -340,6 +341,70 @@ impl DeviceRepo for SqlStore {
     }
 }
 
+/// Keeps the registration `id` has now as signed out, where that could ever have to be passed
+/// on. Read before the device goes, in the same transaction.
+async fn record_sign_out(txn: &DatabaseTransaction, id: DeviceId) -> Result<(), StoreError> {
+    let Some(device) = devices::Entity::find_by_id(id.0).one(txn).await.store()? else {
+        return Ok(());
+    };
+    if !passed_on(txn, device.user_id).await? {
+        return Ok(());
+    }
+    let device = device.into_domain()?;
+    // Out and in again: one row for each device, with its latest registration.
+    signed_out_devices::Entity::delete_by_id((device.user.0, id.0))
+        .exec(txn)
+        .await
+        .store()?;
+    let now = OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+    signed_out_devices::Entity::insert(signed_out_devices::ActiveModel {
+        user_id: Set(device.user.0),
+        device_id: Set(id.0),
+        removed_at: Set(i64::try_from(now).unwrap_or(i64::MAX)),
+        registered_at: Set(device.created_at.unix_timestamp()),
+        jkt: Set(device.dpop_jkt),
+    })
+    .exec(txn)
+    .await
+    .store()?;
+    Ok(())
+}
+
+/// Whether a sign-out of `user` could ever have to be told to another server: the account is a
+/// copy of one that began elsewhere, or its own vault or a space it is in is federated. A server
+/// that federates none of them keeps no sign-outs.
+async fn passed_on(txn: &DatabaseTransaction, user: Uuid) -> Result<bool, StoreError> {
+    if replicated_accounts::Entity::find_by_id(user)
+        .one(txn)
+        .await
+        .store()?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let spaces: Vec<Uuid> = members::Entity::find()
+        .filter(members::Column::UserId.eq(user))
+        .all(txn)
+        .await
+        .store()?
+        .into_iter()
+        .map(|member| member.space_id)
+        .collect();
+    let vaults = std::iter::once(Owner::User(UserId(user)))
+        .chain(spaces.into_iter().map(|id| Owner::Space(SpaceId(id))));
+    for vault in vaults {
+        let federated = vault_federation::Entity::find_by_id(owner_parts(vault))
+            .one(txn)
+            .await
+            .store()?
+            .is_some_and(|row| row.policy == Policy::Federated.as_str());
+        if federated {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl SqlStore {
     /// Deletes the device and what hangs on it. `signed_out` also records that it was, in the
     /// same transaction.
@@ -348,22 +413,11 @@ impl SqlStore {
         // where it was created without the cascade.
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
-            if signed_out
-                && let Some(device) = devices::Entity::find_by_id(id.0).one(&txn).await.store()?
-            {
-                // Out and in again: one row for each device, with the latest time.
-                signed_out_devices::Entity::delete_by_id((device.user_id, id.0))
-                    .exec(&txn)
-                    .await
-                    .store()?;
-                signed_out_devices::Entity::insert(signed_out_devices::ActiveModel {
-                    user_id: Set(device.user_id),
-                    device_id: Set(id.0),
-                    removed_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
-                })
-                .exec(&txn)
-                .await
-                .store()?;
+            if signed_out {
+                // Two sign-outs of one device at once wait for each other: the second finds no
+                // device and writes nothing.
+                lock_meta(&txn).await?;
+                record_sign_out(&txn, id).await?;
             }
             refresh_tokens::Entity::delete_many()
                 .filter(refresh_tokens::Column::DeviceId.eq(id.0))

@@ -44,6 +44,8 @@ export interface DevicesViewProps {
   onDeny: (id: string) => void;
   /** Signs another device out. */
   onSignOut: (device: DeviceEntryDto) => void;
+  /** A vault of the account is also kept on another server, where a sign-out here may not reach. */
+  elsewhere?: boolean | undefined;
   onSignOutOthers: () => void;
   /** Signs this browser out. */
   onSignOutThisBrowser: () => void;
@@ -196,6 +198,7 @@ export function DevicesView({
   onApprove,
   onDeny,
   onSignOut,
+  elsewhere,
   onSignOutOthers,
   onSignOutThisBrowser,
   onTrust,
@@ -402,7 +405,9 @@ export function DevicesView({
                     onAction: () => undefined,
                   };
                 case 'sign-out':
-                  return signOutItem(t('action.signOut'), () => onSignOut(device));
+                  return signOutItem(t('action.signOut'), () =>
+                    elsewhere ? setSigningOut(device) : onSignOut(device),
+                  );
               }
             });
             return (
@@ -443,6 +448,22 @@ export function DevicesView({
         }}
       >
         <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+        {elsewhere ? <p>{t('devices.signOutOthers.otherServers')}</p> : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={signingOut !== null}
+        onOpenChange={(open) => {
+          if (!open) setSigningOut(null);
+        }}
+        title={t('devices.signOut.title', { name: signingOut?.name ?? '' })}
+        confirmLabel={t('action.signOut')}
+        onConfirm={() => {
+          const device = signingOut;
+          setSigningOut(null);
+          if (device) onSignOut(device);
+        }}
+      >
         <p>{t('devices.signOutOthers.otherServers')}</p>
       </ConfirmDialog>
 

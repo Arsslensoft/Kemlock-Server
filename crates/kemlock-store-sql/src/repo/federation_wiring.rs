@@ -38,7 +38,7 @@ use kemlock_federation::extra::{
 };
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use kemlock_federation::members::{self, MemberAccount, MemberDevice};
+use kemlock_federation::members::{self, MemberAccount, MemberDevice, SignedOutDevice};
 use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
@@ -491,6 +491,15 @@ impl FedAdminRepo for SqlStore {
         }
         write_vault(&txn, vault).await?;
         write_offer(&txn, accepted).await?;
+        // The admin accepting a person's own vault lets a copy they erased come back.
+        if let Owner::User(user) = vault.owner {
+            erased_accounts::Entity::delete_many()
+                .filter(erased_accounts::Column::UserId.eq(user.0))
+                .filter(erased_accounts::Column::Returnable.eq(true))
+                .exec(&txn)
+                .await
+                .store()?;
+        }
         txn.commit().await.store()?;
         Ok(true)
     }
@@ -651,12 +660,39 @@ fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, Sto
 async fn account_erased<C: sea_orm::ConnectionTrait>(
     db: &C,
     user: UserId,
-) -> Result<bool, StoreError> {
-    Ok(erased_accounts::Entity::find_by_id(user.0)
+) -> Result<Option<erased_accounts::Model>, StoreError> {
+    erased_accounts::Entity::find_by_id(user.0)
         .one(db)
         .await
+        .store()
+}
+
+/// Logs the first record dropped for an erased account, and no other, with nothing that says
+/// whose it was.
+async fn report_dropped(
+    db: &sea_orm::DatabaseConnection,
+    mark: &erased_accounts::Model,
+) -> Result<(), StoreError> {
+    if mark.reported {
+        return Ok(());
+    }
+    let first = erased_accounts::Entity::update_many()
+        .col_expr(erased_accounts::Column::Reported, Expr::value(true))
+        .filter(erased_accounts::Column::UserId.eq(mark.user_id))
+        .filter(erased_accounts::Column::Reported.eq(false))
+        .exec(db)
+        .await
         .store()?
-        .is_some())
+        .rows_affected
+        == 1;
+    if first && mark.returnable {
+        tracing::warn!(
+            "a record of a copied account an admin erased here was dropped: accepting that person's own vault from their server again brings the copy back"
+        );
+    } else if first {
+        tracing::warn!("a record of an account erased here was dropped");
+    }
+    Ok(())
 }
 
 impl MemberStore for SqlStore {
@@ -861,22 +897,29 @@ impl MemberStore for SqlStore {
         &self,
         user: UserId,
         limit: usize,
-    ) -> Result<Vec<DeviceId>, StoreError> {
+    ) -> Result<Vec<SignedOutDevice>, StoreError> {
         let held: HashSet<DeviceId> = DeviceRepo::list(self, user)
             .await?
             .into_iter()
             .map(|d| d.id)
             .collect();
+        // The rows of devices registered again are left out, so that many more are read.
+        let read = u64::try_from(limit.saturating_add(held.len())).unwrap_or(u64::MAX);
         Ok(signed_out_devices::Entity::find()
             .filter(signed_out_devices::Column::UserId.eq(user.0))
             .order_by_desc(signed_out_devices::Column::RemovedAt)
             .order_by_desc(signed_out_devices::Column::DeviceId)
+            .limit(read)
             .all(self.reader())
             .await
             .store()?
             .into_iter()
-            .map(|row| DeviceId(row.device_id))
-            .filter(|id| !held.contains(id))
+            .map(|row| SignedOutDevice {
+                id: DeviceId(row.device_id),
+                registered_at: row.registered_at,
+                jkt: row.jkt,
+            })
+            .filter(|d| !held.contains(&d.id))
             .take(limit)
             .collect())
     }
@@ -886,7 +929,7 @@ impl MemberStore for SqlStore {
         signer: ServerId,
         user: UserId,
         vouched: &[ServerId],
-        devices: &[DeviceId],
+        devices: &[SignedOutDevice],
     ) -> Result<u64, StoreError> {
         let me = ReplicaStore::server_id(self);
         // Only a copy, and not one this server speaks for.
@@ -903,12 +946,14 @@ impl MemberStore for SqlStore {
             return Ok(0);
         }
         let mut gone = 0;
-        for id in devices {
-            if DeviceRepo::get(self, *id)
-                .await?
-                .is_some_and(|d| d.user == user)
-            {
-                DeviceRepo::remove_signed_out(self, *id).await?;
+        for signed_out in devices {
+            // Only the registration named: one made since, or with another key, signed in again.
+            if DeviceRepo::get(self, signed_out.id).await?.is_some_and(|d| {
+                d.user == user
+                    && d.created_at.unix_timestamp() == signed_out.registered_at
+                    && d.dpop_jkt == signed_out.jkt
+            }) {
+                DeviceRepo::remove_signed_out(self, signed_out.id).await?;
                 gone += 1;
             }
         }
@@ -1032,7 +1077,8 @@ impl SqlStore {
             MemberApply::Refused
         };
         // An account erased here is not made again, whoever sends it.
-        if account_erased(self.writer(), account.id).await? {
+        if let Some(mark) = account_erased(self.writer(), account.id).await? {
+            report_dropped(self.writer(), &mark).await?;
             return Ok(MemberApply::Unchanged);
         }
         let existing = UserRepo::by_id(self, account.id).await?;
@@ -1101,7 +1147,7 @@ impl SqlStore {
         let txn = self.writer().begin().await.store()?;
         // Asked again under the lock an erasure takes, so one can't land between the two.
         lock_meta(&txn).await?;
-        if account_erased(&txn, account.id).await? {
+        if account_erased(&txn, account.id).await?.is_some() {
             txn.rollback().await.store()?;
             return Ok(MemberApply::Unchanged);
         }

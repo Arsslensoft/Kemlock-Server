@@ -140,7 +140,11 @@ pub(crate) mod signed_out_devices {
         pub user_id: Uuid,
         #[sea_orm(primary_key, auto_increment = false)]
         pub device_id: Uuid,
+        /// Unix milliseconds.
         pub removed_at: i64,
+        /// When the removed registration was made, in Unix seconds.
+        pub registered_at: i64,
+        pub jkt: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -159,6 +163,12 @@ pub(crate) mod erased_accounts {
         #[sea_orm(primary_key, auto_increment = false)]
         pub user_id: Uuid,
         pub erased_at: i64,
+        /// The account was a copy of another server's.
+        pub was_copy: bool,
+        /// An admin here erased that copy: accepting its own vault again clears the mark.
+        pub returnable: bool,
+        /// A record dropped because of this mark has been logged.
+        pub reported: bool,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

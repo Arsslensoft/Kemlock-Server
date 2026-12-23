@@ -365,6 +365,9 @@ export function PairView({
                   />
                 ))
               )}
+              {session.shareable.some((vault) => vault.kind !== 'personal' && offer.includes(vault.id)) ? (
+                <p className="hint">{t('admin.pair.shareSpace')}</p>
+              ) : null}
               <fieldset className="stack">
                 <legend>{t('admin.pair.logs')}</legend>
                 <Toggle

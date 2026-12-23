@@ -80,6 +80,8 @@ describe('UsersView', () => {
     expect(onAction).not.toHaveBeenCalled();
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Erase Jordan Lee?' })).toBeInTheDocument();
+    // It says what happens to a copy of another server's account.
+    expect(within(dialog).getByText(/only the copy here is removed/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Erase' }));
     expect(onAction).toHaveBeenCalledWith('erase', USERS[1]);
   });

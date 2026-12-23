@@ -277,6 +277,8 @@ async fn erasing_an_account_removes_its_rows_and_files() {
     assert_eq!(report.files_failed, 0);
     assert_eq!(privacy.lock().erased, vec![user.id]);
     assert_eq!(privacy.lock().deleted_blobs, vec![blob]);
+    // A person's own erasure is not an admin's: a copy stays erased.
+    assert!(privacy.lock().by_admin.is_empty());
 
     // The event that says it happened names no one: not the account, not its email or name.
     let events = privacy.events();
@@ -309,6 +311,7 @@ async fn an_admins_erasure_names_the_admin_and_ignores_the_grace_period() {
         .find(|e| e.action == "account.erased")
         .expect("an event");
     assert_eq!(event.actor, Some(admin));
+    assert_eq!(privacy.lock().by_admin, vec![user.id]);
 }
 
 #[tokio::test]
