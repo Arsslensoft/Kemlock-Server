@@ -1,13 +1,12 @@
 //! `RecoveryCodeRepo` on `two_factor_recovery`.
 
-use crate::error::{StoreResult, map_db};
+use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::owner_lock::begin_locked;
 use crate::store::SqlStore;
 use crate::tables::{two_factor, two_factor_recovery};
 use kemlock_app::ports::StoreError;
 use kemlock_app::two_step::RecoveryCodeRepo;
 use kemlock_domain::UserId;
-use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use time::OffsetDateTime;
 
@@ -26,19 +25,16 @@ impl RecoveryCodeRepo for SqlStore {
         sealed: &[u8],
         at: OffsetDateTime,
     ) -> Result<bool, StoreError> {
+        // A plain insert, not a "do nothing" one: MySQL's form of that counts the row it found as
+        // affected, so it can't say whether anything was stored.
         let inserted =
             two_factor_recovery::Entity::insert(two_factor_recovery::active(user.0, sealed, at))
-                .on_conflict(
-                    OnConflict::column(two_factor_recovery::Column::UserId)
-                        .do_nothing()
-                        .to_owned(),
-                )
                 .exec(self.writer())
                 .await;
         match inserted {
             Ok(_) => Ok(true),
-            // The account has a code already: the conflict did nothing.
-            Err(sea_orm::DbErr::RecordNotInserted) => Ok(false),
+            // The account has a code already.
+            Err(err) if is_unique_violation(&err) => Ok(false),
             Err(err) => Err(map_db(err)),
         }
     }

@@ -193,7 +193,10 @@ pub(super) async fn trust_addresses_in(
                     peer_trusted_addresses::Column::Peer,
                     peer_trusted_addresses::Column::Address,
                 ])
-                .do_nothing()
+                .do_nothing_on([
+                    peer_trusted_addresses::Column::Peer,
+                    peer_trusted_addresses::Column::Address,
+                ])
                 .to_owned(),
             )
             .exec(db)
