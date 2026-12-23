@@ -69,8 +69,10 @@ export function previousPasswordsOf(data: ItemData | null | undefined): Previous
     ...entry,
     until: typeof entry['until'] === 'number' ? entry['until'] : 0,
   }));
+  // Dated as core reads them: `until`, else `replacedAt`, else `lastUsedDate`; ISO text or ms.
   const older = records(data?.['passwordHistory']).map((entry) => {
-    const at = typeof entry['replacedAt'] === 'string' ? Date.parse(entry['replacedAt']) : Number.NaN;
+    const time = entry['until'] ?? entry['replacedAt'] ?? entry['lastUsedDate'];
+    const at = typeof time === 'string' ? Date.parse(time) : typeof time === 'number' ? time : Number.NaN;
     return { password: entry.password, until: Number.isNaN(at) ? 0 : at };
   });
   const seen = new Set<string>();

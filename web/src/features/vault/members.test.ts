@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { loginDefaults, loginFields } from './forms/login';
-import { itemNote } from './members';
+import { itemNote, previousPasswordsOf } from './members';
 import type { VaultItem } from './vault';
 
 describe('itemNote', () => {
@@ -27,5 +27,20 @@ describe('itemNote', () => {
     const fields = loginFields(loginDefaults(item), item);
     expect(fields['note']).toBe('PIN 1234\n\nrecovery: abc');
     expect(fields).toHaveProperty('notes', undefined);
+  });
+});
+
+describe('previousPasswordsOf', () => {
+  it('dates an earlier password however its history entry spells the date', () => {
+    const list = previousPasswordsOf({
+      passwordHistory: [
+        { password: 'a', lastUsedDate: '2024-01-02T00:00:00.000Z' },
+        { password: 'b', until: 5000 },
+      ],
+    });
+    expect(list.map((entry) => [entry.password, entry.until])).toEqual([
+      ['a', Date.parse('2024-01-02T00:00:00.000Z')],
+      ['b', 5000],
+    ]);
   });
 });
