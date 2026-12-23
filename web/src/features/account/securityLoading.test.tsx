@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   useDeleteAccount: vi.fn(),
   useRecoveryKit: vi.fn(),
   secondStepsRetry: vi.fn(),
+  securityKeysList: vi.fn(),
+  /** What the card of the second steps holds: undefined in a browser with no WebAuthn. */
+  stepKeys: { current: [] as unknown[] | undefined },
 }));
 
 const KIT: RecoveryKitDto = {
@@ -42,6 +45,7 @@ vi.mock('@/api/profile', () => ({
 vi.mock('@/api/twoStep', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/twoStep')>()),
   createTwoStepApi: () => ({ list: mocks.twoStepList }),
+  createSecondStepsApi: () => ({ securityKeys: mocks.securityKeysList }),
 }));
 vi.mock('@/app/actions', () => ({ signOut: vi.fn(async () => undefined) }));
 vi.mock('@/app/services', () => ({
@@ -70,7 +74,7 @@ vi.mock('./useSecondSteps', () => ({
   useSecondSteps: () => ({
     props: {
       setup: { email: null, emailOffered: false },
-      securityKeys: [],
+      securityKeys: mocks.stepKeys.current,
       securityKeysAvailable: false,
       hasRecoveryCode: false,
       busy: false,
@@ -203,6 +207,8 @@ describe('Security loading and profile guards', () => {
     mocks.twoStepList.mockResolvedValue({ methods: [], recoveryCodes: false });
     mocks.passkeysList.mockResolvedValue([]);
     mocks.emergencyOverview.mockResolvedValue({ trustedContacts: [], grantors: [] });
+    mocks.securityKeysList.mockResolvedValue({ keys: [] });
+    mocks.stepKeys.current = [];
   });
 
   it('keeps actions disabled and shows no password proof while a passwordless profile is still loading', async () => {
@@ -253,6 +259,16 @@ describe('Security loading and profile guards', () => {
     mocks.profileGet.mockResolvedValue({ ...PASSWORDLESS_PROFILE, canSetFirstPassword: true });
     openSecurity();
     expect(await screen.findByRole('heading', { name: 'Master password' })).toBeInTheDocument();
+  });
+
+  it('still counts the security keys in a browser whose second-step card reads none', async () => {
+    mocks.stepKeys.current = undefined;
+    mocks.securityKeysList.mockResolvedValue({ keys: [{ slot: 0, name: 'YubiKey' }] });
+    mocks.profileGet.mockResolvedValue({ ...PASSWORDLESS_PROFILE, canSetFirstPassword: true });
+    openSecurity();
+    expect(await screen.findByRole('heading', { name: 'Master password' })).toBeInTheDocument();
+    // It has a way to prove itself, so it is not told to add one first.
+    expect(screen.queryByText(/Add a passkey or security key first/)).not.toBeInTheDocument();
   });
 
   it('shows the load error state and retries when the profile query fails', async () => {

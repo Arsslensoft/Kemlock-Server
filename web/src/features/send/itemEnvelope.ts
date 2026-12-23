@@ -10,6 +10,7 @@
 import type { MessageId } from '@/i18n';
 import type { SendableKind } from '@/features/vault/kinds';
 import { itemNote } from '@/features/vault/members';
+import { readWebsites } from '@/features/vault/websites';
 
 export const ENVELOPE_VERSION = 1;
 /** A larger envelope, or one with more fields, is shown as plain text. */
@@ -143,6 +144,8 @@ function read(kind: SendableKind, data: Record<string, unknown>, key: string): s
     return `${String(expMonth).padStart(2, '0')}/${expYear}`;
   }
   if (key === 'note' || key === 'notes') return itemNote(kind, data);
+  // An app's login has `websites` and no `urls`.
+  if (kind === 'login' && key === 'urls') return text(readWebsites(data).map((rule) => rule.uri));
   if (kind === 'identity') {
     const address = record(data['address']);
     if (key === 'address') return text(address['lines']);

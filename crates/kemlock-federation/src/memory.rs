@@ -155,6 +155,7 @@ pub struct MemoryStore {
 /// What the in-memory store keeps beside the items and the peers.
 #[derive(Debug, Default)]
 struct Extras {
+    shared_files: HashMap<String, Vec<u8>>,
     snapshots: HashMap<SpaceId, SpaceSnapshot>,
     space_applied: Vec<SpaceRecord>,
     vault_events: HashMap<Owner, Vec<LogEntry>>,
@@ -310,6 +311,11 @@ impl MemoryStore {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// The shared copy of a file, as [`ReplicaStore::share_file`] left it.
+    pub fn shared_file_of(&self, name: &str) -> Option<Vec<u8>> {
+        self.extras().shared_files.get(name).cloned()
     }
 
     fn extras(&self) -> MutexGuard<'_, Extras> {
@@ -675,6 +681,13 @@ impl VaultRepo for MemoryStore {
 impl ReplicaStore for MemoryStore {
     fn server_id(&self) -> ServerId {
         self.lock().server
+    }
+
+    async fn share_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.extras()
+            .shared_files
+            .insert(name.to_owned(), bytes.to_vec());
+        Ok(())
     }
 
     async fn export_since(

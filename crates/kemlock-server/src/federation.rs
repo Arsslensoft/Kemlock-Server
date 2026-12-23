@@ -169,6 +169,10 @@ async fn share(
     let (mut identity, mut suites) = (None, None);
     loop {
         every.tick().await;
+        // Not while an admin's change of the keys is under way: the next tick finds it.
+        let Ok(turn) = replica.try_identity_turn() else {
+            continue;
+        };
         let mut taken = false;
         for (name, last) in [(FILE_NAME, &mut identity), (SUITES_FILE_NAME, &mut suites)] {
             match shared_keys::settle(replica.store(), &folder, name, last).await {
@@ -176,6 +180,7 @@ async fn share(
                 Err(error) => tracing::warn!(%error, "couldn't share the federation identity"),
             }
         }
+        drop(turn);
         if !taken {
             continue;
         }

@@ -1,11 +1,28 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { NetworkError } from '@/api/errors';
+import { vaultStore } from '@/features/vault/vault';
 import { createImportClient } from '@/import/client';
+import { ImportWorkerError } from '@/import/contract';
+import { manifestKeeper } from '@/manifest/instance';
 import { ME, SPACE, login, vaultItem } from '@/test/tools-fixtures';
 import { createFakeImportWorker, FAKE_EXPORT_PASSWORD } from '@/test/fake-import-worker';
 import { renderWithIntl } from '@/test/render';
-import { ImportExportScreen, type ImportFlowDeps, type Scope, importThenPublish } from './ImportExport';
+import {
+  ImportExportScreen,
+  type ImportFlowDeps,
+  type Scope,
+  importThenPublish,
+  refreshForExport,
+  refusedItems,
+} from './ImportExport';
+
+const mocks = vi.hoisted(() => ({ readBack: vi.fn() }));
+vi.mock('@/features/vault/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/vault/hooks')>()),
+  readBack: mocks.readBack,
+}));
 
 const BITWARDEN = JSON.stringify({
   items: [
@@ -49,6 +66,48 @@ async function choose(content: string, name = 'export.json') {
   await user.upload(screen.getByLabelText(/Drop a file here/), new File([content], name));
   return user;
 }
+
+describe('what an export reads from the vault', () => {
+  it('counts what was served or listed and not taken in, in the places exported', () => {
+    vaultStore.items.set('caught-up', vaultItem('login', { name: 'x' }, { id: 'caught-up', revision: 4 }));
+    const warning = vi.spyOn(manifestKeeper, 'getWarning').mockReturnValue({
+      items: [
+        { id: 'a', owner: ME, verdict: 'forged', revision: 1 },
+        { id: 'b', owner: ME, verdict: 'unsigned', revision: 1 },
+        { id: 'c', owner: ME, verdict: 'after-removal', revision: 1 },
+        { id: 'd', owner: ME, verdict: 'missing', manifestRevision: 2 },
+        // Caught up with since, another place, and a verdict that leaves the newest copy in.
+        { id: 'caught-up', owner: ME, verdict: 'missing', manifestRevision: 4 },
+        { id: 'e', owner: SPACE, verdict: 'forged', revision: 1 },
+        { id: 'f', owner: ME, verdict: 'conflict', revision: 1 },
+      ],
+    } as never);
+    try {
+      expect(refusedItems(new Set([ME]))).toBe(4);
+    } finally {
+      warning.mockRestore();
+      vaultStore.items.delete('caught-up');
+    }
+  });
+
+  it('fails when the server could not be read, rather than export what is held', async () => {
+    mocks.readBack.mockResolvedValueOnce(false);
+    await expect(refreshForExport()).rejects.toThrow(NetworkError);
+  });
+
+  it('gives up when the vault was locked while it was read', async () => {
+    mocks.readBack.mockImplementationOnce(async () => {
+      vaultStore.reset();
+      return true;
+    });
+    await expect(refreshForExport()).rejects.toThrow(ImportWorkerError);
+  });
+
+  it('lets the export go on once the vault is read', async () => {
+    mocks.readBack.mockResolvedValueOnce(true);
+    await expect(refreshForExport()).resolves.toBeUndefined();
+  });
+});
 
 describe('Import', () => {
   it('detects the file, reads it, shows a preview and imports into the chosen place', async () => {

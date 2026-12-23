@@ -36,7 +36,7 @@ mod resilience;
 mod rotation;
 mod second_step_attempts;
 mod sends;
-mod shared_files;
+pub(crate) mod shared_files;
 mod space_chain;
 mod space_recovery;
 mod space_report_meta;

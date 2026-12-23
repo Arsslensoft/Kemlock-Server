@@ -58,6 +58,17 @@ fn expected_revision(headers: &HeaderMap) -> Result<Option<Revision>, Problem> {
     }
 }
 
+/// The longest cursor repeated as an ETag. A cursor grows with the spaces and servers it covers,
+/// and a header of many KiB is refused by proxies; the body has the cursor whatever its length.
+const MAX_ETAG_CURSOR: usize = 2048;
+
+/// The ETag of a sync answer: its cursor, when that is short enough for a header.
+fn cursor_tag(cursor: &str) -> Result<Option<HeaderValue>, Problem> {
+    (cursor.len() <= MAX_ETAG_CURSOR)
+        .then(|| etag(cursor))
+        .transpose()
+}
+
 /// The cursor in an `If-None-Match` value, when the client uses the ETag it was given.
 fn etag_cursor(headers: &HeaderMap) -> Option<String> {
     let text = headers.get(header::IF_NONE_MATCH)?.to_str().ok()?.trim();
@@ -428,13 +439,16 @@ where
         .await?;
     match outcome {
         SyncOutcome::Unchanged => {
-            let tag = etag(&b64url::encode(&since.to_cursor_bytes()))?;
-            Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response())
+            let mut response = StatusCode::NOT_MODIFIED.into_response();
+            if let Some(tag) = cursor_tag(&b64url::encode(&since.to_cursor_bytes()))? {
+                response.headers_mut().insert(header::ETAG, tag);
+            }
+            Ok(response)
         }
         SyncOutcome::Page(page) => {
             let cursor = b64url::encode(&page.next.to_cursor_bytes());
             let more = page.more;
-            let tag = etag(&cursor)?;
+            let tag = cursor_tag(&cursor)?;
             // The collection of each item of a space, which a reader needs to find its key.
             let space_items: Vec<ItemId> = page
                 .items
@@ -479,7 +493,7 @@ where
                 siblings,
             })
             .into_response();
-            if !more {
+            if !more && let Some(tag) = tag {
                 response.headers_mut().insert(header::ETAG, tag);
             }
             Ok(response)
@@ -683,6 +697,14 @@ mod tests {
             status(headers(&[("if-none-match", "\"3\"")])),
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[test]
+    fn a_long_cursor_is_not_sent_as_an_etag() {
+        let tag = cursor_tag("abc").expect("a value").expect("a tag");
+        assert_eq!(tag.to_str().ok(), Some("\"abc\""));
+        let long = "a".repeat(MAX_ETAG_CURSOR + 1);
+        assert_eq!(cursor_tag(&long).expect("no error"), None);
     }
 
     #[test]

@@ -312,6 +312,17 @@ passwords for one account are per replica. To keep a per-address limit as set, s
 address to one replica (a load balancer's source-address affinity) or divide the limit by the
 number of replicas in the console.
 
+Key files. `server.key` seals the other keys of the data folder (`*.sealed`, and
+`federation-suites.txt`), and the database keeps a copy of each of those, so that every replica and
+a replaced pod use the same ones. The copy and the file are kept the same: a file that is deleted
+or only behind is written again from the copy. To put a file of your own in its place, stop the
+server, replace the file and start it: a file that changed while the database did not is stored.
+To have the copy dropped, stop every server and run
+`kemlock-cli forget-key-copy <file> --yes`; the next start stores the file it finds, or makes a new
+key when there is none. A new token signing key signs everybody out and a new federation identity
+unpairs every peer. Never make `opaque-setup.sealed` or the `opaque2` files anew on a server with
+accounts: no password would work again. Get those back from a backup.
+
 ## Docker and Compose
 
 ```bash
@@ -375,9 +386,14 @@ image has no shell, so attach a debug container, which prints the key in hex):
 kubectl debug -it <pod> --image=busybox --target=kemlock -- \
   sh -c "od -An -v -tx1 /proc/1/root/data/server.key | tr -d ' \n'; echo"
 kubectl create secret generic kemlock-server-key --from-literal=server-key=<the 64 characters>
-helm upgrade kemlock deploy/helm/kemlock-server --reuse-values \
+helm upgrade kemlock deploy/helm/kemlock-server --reset-then-reuse-values \
   --set serverKey.existingSecret=kemlock-server-key
 ```
+
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps what you set and takes the new chart's other
+defaults, among them the longer startup probe an upgrade needs. Plain `--reuse-values` keeps the
+old probe, which can kill the pod in the middle of its migrations; with an older Helm, add
+`--set probes.startup.failureThreshold=1800`.
 
 Attachments kept in that pod's `/data/attachments` have to be copied to the bucket the same way
 before the upgrade. The other key files are stored in the database by the new release as it first

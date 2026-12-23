@@ -46,6 +46,8 @@ export interface EmergencyOverviewDto {
   trustedContacts: GrantViewDto[];
   /** Grants that name the signed-in account as the contact. */
   grantors: GrantViewDto[];
+  /** `false`: this server can't send mail. Absent on a server that doesn't say. */
+  mailConfigured?: boolean;
 }
 
 export interface KeyReleaseDto {

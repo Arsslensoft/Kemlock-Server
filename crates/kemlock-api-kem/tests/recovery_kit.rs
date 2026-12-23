@@ -665,7 +665,13 @@ async fn a_kit_that_alone_opens_the_vault_is_refused_before_the_proof() {
     rig.kit_is_the_only_way.store(true, Ordering::SeqCst);
     // A proof that would be refused is never looked at, so a good one is not spent either.
     let refused = rig
-        .authed(&device, "DELETE", KIT, token, Some(json!({"proof": "123456"})))
+        .authed(
+            &device,
+            "DELETE",
+            KIT,
+            token,
+            Some(json!({"proof": "123456"})),
+        )
         .await;
     assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
     assert_eq!(refused.problem(), "last-way-in");

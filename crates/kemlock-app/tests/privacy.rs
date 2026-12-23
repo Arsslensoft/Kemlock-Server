@@ -448,7 +448,12 @@ async fn the_job_records_nothing_when_the_store_says_the_erasure_was_cancelled()
 
     assert_eq!(eraser.erase_due(user.id).await, Ok(None));
     assert!(privacy.lock().erased.is_empty());
-    assert!(privacy.events().iter().all(|e| e.action != "account.erased"));
+    assert!(
+        privacy
+            .events()
+            .iter()
+            .all(|e| e.action != "account.erased")
+    );
 }
 
 #[tokio::test]

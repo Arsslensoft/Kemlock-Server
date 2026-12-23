@@ -187,7 +187,7 @@ describe('repairImportedItems', () => {
     const { deps, store } = setup();
     const person = await saveItem(deps, store, { kind: 'identity', owner: OWNER, fields: { firstName: 'Ada' } });
     store.signedOwners.add(OWNER);
-    const sent: Array<number | null> = [];
+    const sent: Array<number | null | undefined> = [];
     const refusing: VaultDeps = {
       ...deps,
       api: {

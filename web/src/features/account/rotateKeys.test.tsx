@@ -180,6 +180,29 @@ describe('RotateKeysCard', () => {
   });
 });
 
+describe('RotateKeysCard with a new Recovery Kit', () => {
+  it('asks for the second step on the kit\'s screen, not before it', async () => {
+    const confirmKit = vi.fn(() => true);
+    const start = vi.fn(async () => false);
+    const actions = { start, confirmKit, askProof: vi.fn(async () => true), readdPasskey: vi.fn(async () => true), dismiss: vi.fn() };
+    card({ twoStep: true, actions, confirming: { pieces: PIECES, askProof: true } });
+    await userEvent.click(screen.getByRole('button', { name: 'Rotate keys' }));
+    expect(actions.askProof).not.toHaveBeenCalled();
+    expect(screen.getByText(/asked to prove it is you/)).toBeTruthy();
+    const [, onKit] = screen.getAllByRole('button', { name: 'Rotate keys now' });
+    await userEvent.type(screen.getByLabelText('Type any one piece to show you kept it'), PIECES[0] as string);
+    expect(onKit?.hasAttribute('disabled')).toBe(true);
+    await userEvent.type(screen.getByLabelText('The code from the email'), '123456');
+    await userEvent.click(onKit as HTMLElement);
+    expect(confirmKit).toHaveBeenCalledWith(PIECES[0], '123456');
+  });
+
+  it('says to throw the new pieces away when the rotation ended without them', () => {
+    card({ kitUnused: true });
+    expect(screen.getByText(/open nothing: throw them away/)).toBeTruthy();
+  });
+});
+
 describe('RotateKeysCard for an account with no password', () => {
   const noPassword = { contacts: [], passkeys: 0, emergency: 0, asContact: 0, recovery: 0, hasKit: false, hasPassword: false };
 

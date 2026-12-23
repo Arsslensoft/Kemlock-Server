@@ -794,6 +794,10 @@ async fn resolve_in(
 }
 
 impl ReplicaStore for SqlStore {
+    async fn share_file(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        self.put_shared_file(name, bytes).await
+    }
+
     fn server_id(&self) -> ServerId {
         self.origin()
     }

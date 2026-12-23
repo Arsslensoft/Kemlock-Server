@@ -972,9 +972,62 @@ fn extra_fields(data: &Value, written: &[&str], fields: &mut Vec<FieldOut>) {
     }
 }
 
-/// The notes of an item: `note`, or the `notes` a File item and an older save have.
+/// What a code holds that its `totp` link writes.
+const CODE_MEMBERS: [&str; 8] = [
+    "secret",
+    "type",
+    "algorithm",
+    "digits",
+    "period",
+    "counter",
+    "issuer",
+    "label",
+];
+
+/// What a passkey holds that Bitwarden's `fido2Credentials` writes, and its signature counter,
+/// which is written as none.
+const PASSKEY_MEMBERS: [&str; 9] = [
+    "credentialId",
+    "rpId",
+    "rpName",
+    "userHandle",
+    "userName",
+    "userDisplayName",
+    "privateKey",
+    "algorithm",
+    "signCount",
+];
+
+/// What a code or passkey written inside its login holds that the login has no place for, as
+/// custom fields that say which of the two it was.
+fn inside_fields(inside: &ExportItem, login_name: &str, fields: &mut Vec<FieldOut>) {
+    let (of, written): (&str, &[&str]) = if inside.kind == "otp" {
+        ("Code", &CODE_MEMBERS)
+    } else {
+        ("Passkey", &PASSKEY_MEMBERS)
+    };
+    let mut held = Vec::new();
+    if let Some(note) = notes_of(&inside.data) {
+        held.push(field("note".to_string(), note, 0));
+    }
+    if let Some(name) = text(&inside.data, "name").filter(|name| name != login_name) {
+        held.push(field("name".to_string(), name, 0));
+    }
+    held.extend(fields_of(&inside.data));
+    extra_fields(&inside.data, written, &mut held);
+    for mut one in held {
+        one.name = format!("{of} {}", one.name);
+        fields.push(one);
+    }
+}
+
+/// The notes of an item: `note`, or the `notes` a File item and an older save have. An item with
+/// both, saying different things, keeps both, joined as core's `readNote` does.
 fn notes_of(data: &Value) -> Option<String> {
-    text(data, "note").or_else(|| text(data, "notes"))
+    match (text(data, "note"), text(data, "notes")) {
+        (Some(note), Some(notes)) if !note.contains(&notes) => Some(format!("{note}\n\n{notes}")),
+        (note, notes) => note.or(notes),
+    }
 }
 
 /// A kind Bitwarden has no item for, written as a secure note that keeps what it held: the notes
@@ -1223,16 +1276,8 @@ fn item_out(
                 ],
                 &mut fields,
             );
-            // What a folded code or passkey holds that the login has no place for.
             for inside in code.iter().copied().chain(passkeys.iter().copied()) {
-                if let Some(note) = notes_of(&inside.data) {
-                    let of = if inside.kind == "otp" {
-                        "Code"
-                    } else {
-                        "Passkey"
-                    };
-                    fields.push(field(format!("{of} note"), note, 0));
-                }
+                inside_fields(inside, &name, &mut fields);
             }
         }
         "otp" => {
@@ -1250,20 +1295,7 @@ fn item_out(
                 fido2_credentials: Vec::new(),
             });
             base.name = name;
-            extra_fields(
-                data,
-                &[
-                    "secret",
-                    "type",
-                    "algorithm",
-                    "digits",
-                    "period",
-                    "counter",
-                    "issuer",
-                    "label",
-                ],
-                &mut fields,
-            );
+            extra_fields(data, &CODE_MEMBERS, &mut fields);
         }
         "passkey" if passkey_out(data).is_some() => {
             // A passkey with no login in this export: a login that holds it.
@@ -1278,6 +1310,7 @@ fn item_out(
                 totp: None,
                 fido2_credentials: passkeys_of(data, &[item]),
             });
+            extra_fields(data, &PASSKEY_MEMBERS, &mut fields);
         }
         "note" => {
             secure_note(&mut base);
@@ -1861,6 +1894,68 @@ mod tests {
     }
 
     #[test]
+    fn what_a_folded_code_or_passkey_holds_is_listed_on_its_login() {
+        let root = exported(&[
+            item("l", "login", json!({"name": "Mail", "accountId": "c"})),
+            item(
+                "c",
+                "otp",
+                json!({"secret": "JBSWY3DP", "name": "Work code", "tags": ["work"],
+                       "websites": ["mail.example.com"],
+                       "fields": [{"name": "pin", "value": "1234", "kind": "hidden"}]}),
+            ),
+            item(
+                "p",
+                "passkey",
+                json!({"credentialId": encode_base64url(&[1u8; 16]), "rpId": "example.com",
+                       "userHandle": encode_base64url(b"u"), "userName": "ada",
+                       "privateKey": encode_base64url(&[7u8; 40]), "algorithm": -7,
+                       "label": "Laptop key", "links": [{"id": "l"}]}),
+            ),
+            item(
+                "k",
+                "card",
+                json!({"name": "Visa", "number": "4111111111111111", "validFromMonth": 4}),
+            ),
+            item(
+                "i",
+                "identity",
+                json!({"name": "Me", "address": {"lines": ["a", "b", "c", "d"]}}),
+            ),
+        ]);
+        let login = &root["items"][0];
+        assert_eq!(field_value(login, "Code name"), Some("Work code"));
+        assert_eq!(field_value(login, "Code Tags"), Some("work"));
+        assert_eq!(field_value(login, "Code pin"), Some("1234"));
+        assert_eq!(
+            field_value(login, "Code websites"),
+            Some(r#"["mail.example.com"]"#)
+        );
+        assert_eq!(field_value(login, "Passkey label"), Some("Laptop key"));
+        assert_eq!(field_value(login, "Passkey rpId"), None);
+        assert_eq!(field_value(&root["items"][1], "Valid from month"), Some("4"));
+        assert_eq!(field_value(&root["items"][2], "Address line 4"), Some("d"));
+    }
+
+    #[test]
+    fn an_item_holding_both_note_members_keeps_both_texts() {
+        let root = exported(&[
+            item(
+                "a",
+                "login",
+                json!({"name": "A", "note": "PIN 1234", "notes": "recovery: abc"}),
+            ),
+            item(
+                "b",
+                "login",
+                json!({"name": "B", "note": "kept, and more", "notes": "kept"}),
+            ),
+        ]);
+        assert_eq!(root["items"][0]["notes"], "PIN 1234\n\nrecovery: abc");
+        assert_eq!(root["items"][1]["notes"], "kept, and more");
+    }
+
+    #[test]
     fn a_code_keeps_its_settings_in_a_link() {
         let root = exported(&[
             item(
@@ -1947,7 +2042,11 @@ mod tests {
     #[test]
     fn half_a_date_and_a_fourth_address_line_are_fields() {
         let root = exported(&[
-            item("c", "card", json!({"name": "Card", "validFromYear": "2024"})),
+            item(
+                "c",
+                "card",
+                json!({"name": "Card", "validFromYear": "2024"}),
+            ),
             item(
                 "i",
                 "identity",

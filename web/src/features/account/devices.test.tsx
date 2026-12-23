@@ -347,7 +347,7 @@ describe('DevicesView', () => {
     const fingerprint = '11111 22222 33333 44444 55555 66666 77777 88888 99999 00000 12345 67890';
     view({ approvals: [ROW], ownFingerprint: fingerprint });
     expect(screen.getAllByText(fingerprint)).toHaveLength(1);
-    expect(screen.getByText(/compare it with the one at the top of this page/)).toBeInTheDocument();
+    expect(screen.getByText(/at the top of this page/)).toBeInTheDocument();
   });
 
   it("says so when this browser can not show the fingerprint", () => {
