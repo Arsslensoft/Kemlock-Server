@@ -18,7 +18,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, TwoFactorRepo, UserRepo};
+use kemlock_app::ports::{ItemStore, StoreError, TokenSigner, UserRepo};
 use kemlock_app::signed_writes::SetSignedWrites;
 use kemlock_app::spaces::sync_owners::owners_of;
 use kemlock_app::spaces::{SpaceRepo, SpacesError};
@@ -294,35 +294,20 @@ where
         .await
         .map_err(AppError::from)?
         .ok_or_else(|| Problem::from(AppError::Unauthorized))?;
-    let second_step = TwoFactorRepo::list(&api.store, user.id)
-        .await
-        .map_err(AppError::from)?
-        .iter()
-        .any(|row| row.enabled);
-    let proof = request.proof.as_ref().filter(|p| !p.is_blank());
-    if let Some(proof) = proof {
-        super::two_step::refuse_password_proof(proof)?;
-    }
-    if second_step && proof.is_none() {
-        return Err(AppError::Invalid(
-            "a fresh proof is needed beside the password to turn signed-only writes off",
-        )
-        .into());
-    }
-    // Who may is checked before the password is spent, so a refusal costs no attempt.
-    let setter = set_signed_writes(&env);
-    setter.check(&caller.actor(), owner).await?;
-    super::reauth::reauthenticate(
+    let gate = super::reauth::owner_proof(
         api,
         &caller.0,
         &user,
-        &request.login_state,
-        &request.finalization,
+        request.login_state.as_deref(),
+        request.finalization.as_deref(),
+        request.proof.as_ref(),
+        "a fresh proof is needed beside the password to turn signed-only writes off",
     )
     .await?;
-    if let (true, Some(proof)) = (second_step, proof) {
-        super::two_step::require_proof_via_api(api, &caller.0, user.id, proof, true).await?;
-    }
+    // Who may is checked before the password is spent, so a refusal costs no attempt.
+    let setter = set_signed_writes(&env);
+    setter.check(&caller.actor(), owner).await?;
+    gate.spend(api, &caller.0, &user).await?;
     setter.execute(&caller.actor(), owner, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }

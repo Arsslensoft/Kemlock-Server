@@ -177,6 +177,14 @@ impl DeviceRepo for SqlStore {
         self.put_sso_session(session).await
     }
 
+    async fn sso_session_of(&self, id: DeviceId) -> Result<Option<SsoSession>, StoreError> {
+        Ok(sso_sessions::Entity::find_by_id(id.0)
+            .one(self.reader())
+            .await
+            .store()?
+            .map(sso_sessions::Model::into_domain))
+    }
+
     async fn forget_sso_session(&self, id: DeviceId) -> Result<(), StoreError> {
         sso_sessions::Entity::delete_by_id(id.0)
             .exec(self.writer())

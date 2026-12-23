@@ -391,6 +391,15 @@ pub trait DeviceRepo: Send + Sync {
         async { Ok(()) }
     }
 
+    /// The single sign-on that started the device's session, if one did. The default knows none.
+    fn sso_session_of(
+        &self,
+        id: DeviceId,
+    ) -> impl Future<Output = Result<Option<crate::sso::SsoSession>, StoreError>> + Send {
+        let _ = id;
+        async { Ok(None) }
+    }
+
     /// Forgets which identity signed the device in: a sign-in by another way makes it no longer an
     /// SSO session, and a removed device has none.
     fn forget_sso_session(

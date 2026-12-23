@@ -599,6 +599,18 @@ impl DeviceRepo for FakeStore {
         Ok(())
     }
 
+    async fn sso_session_of(
+        &self,
+        id: DeviceId,
+    ) -> Result<Option<kemlock_app::sso::SsoSession>, StoreError> {
+        Ok(self
+            .lock()
+            .sso_sessions
+            .iter()
+            .find(|s| s.device == id)
+            .cloned())
+    }
+
     async fn forget_sso_session(&self, id: DeviceId) -> Result<(), StoreError> {
         self.lock().sso_sessions.retain(|s| s.device != id);
         Ok(())
