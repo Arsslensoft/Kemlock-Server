@@ -242,7 +242,7 @@ async fn an_unknown_email_gets_the_same_answer_and_shows_nowhere() {
     assert_eq!(listed["approvals"], json!([]));
 }
 
-/// An outbox whose mail server answers only once the test lets it.
+/// An outbox whose mail server takes an approval request only once the test lets it.
 struct SlowMail {
     open: Semaphore,
     sent: Mutex<Vec<&'static str>>,
@@ -251,7 +251,11 @@ struct SlowMail {
 impl Outbox for SlowMail {
     fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let _turn = self.open.acquire().await.expect("never closed");
+            // Only this one waits: the rest of the test's mail goes through.
+            let _turn = match notice {
+                Notice::ApprovalRequest(_) => Some(self.open.acquire().await.expect("open")),
+                _ => None,
+            };
             self.sent.lock().expect("the lock").push(notice.kind());
         })
     }

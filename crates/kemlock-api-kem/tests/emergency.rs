@@ -888,7 +888,7 @@ async fn a_request_nudges_the_owner_and_a_server_without_mail_says_so() {
         )
         .await;
     assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
-    let owner = s.sam_session.user_id.parse().expect("an account id");
+    let owner: uuid::Uuid = s.sam_session.user_id.parse().expect("an account id");
     assert_eq!(
         nudges.try_recv(),
         Ok(kemlock_domain::Owner::User(kemlock_domain::UserId(owner)))
