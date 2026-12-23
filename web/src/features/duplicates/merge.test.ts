@@ -49,9 +49,7 @@ describe('planMerge', () => {
     expect(plan?.trashed.map((i) => i.id)).toEqual([b.id]);
     expect(plan?.fields['name']).toBe('Proton Mail');
     expect(plan?.fields['password']).toBe('new-pass');
-    expect(plan?.fields['passwordHistory']).toEqual([
-      { password: 'old-pass', replacedAt: NOW.toISOString() },
-    ]);
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'old-pass', until: NOW.getTime() }]);
     expect(plan?.retired).toBe(1);
     expect(plan?.fields['websites']).toEqual(['proton.me', 'account.proton.me', 'mail.proton.me']);
     expect(plan?.fields['passkeys']).toEqual([{ credentialId: 'pk1', rpId: 'proton.me' }]);
@@ -67,9 +65,7 @@ describe('planMerge', () => {
     picks.passkeys = [];
     const plan = planMerge([a, b], picks, NOW);
     expect(plan?.fields['password']).toBe('old-pass');
-    expect(plan?.fields['passwordHistory']).toEqual([
-      { password: 'new-pass', replacedAt: NOW.toISOString() },
-    ]);
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'new-pass', until: NOW.getTime() }]);
     expect(plan?.fields['websites']).toEqual(['proton.me', 'account.proton.me']);
     expect(plan?.fields['passkeys']).toBeUndefined();
   });
@@ -131,7 +127,7 @@ describe('planMerge', () => {
     const plan = planMerge([a, b], picks, NOW);
     expect(plan?.kept.id).toBe(b.id);
     expect(plan?.trashed.map((i) => i.id)).toEqual([a.id]);
-    expect(plan?.fields['notes']).toBe('Old account');
+    expect(plan?.fields['note']).toBe('Old account');
     expect(plan?.fields['folder']).toBeUndefined();
   });
 
@@ -140,7 +136,9 @@ describe('planMerge', () => {
     const withHistory = { ...a, data: { ...a.data, passwordHistory: [{ password: 'old-pass', replacedAt: 'x' }] } };
     const plan = planMerge([withHistory, b], defaultPicks([withHistory, b]), NOW);
     expect(plan?.retired).toBe(0);
-    expect((plan?.fields['passwordHistory'] as unknown[]).length).toBe(1);
+    // Read from the old member once, and written under the one every client reads.
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'old-pass', until: 0 }]);
+    expect(plan?.fields['passwordHistory']).toBeUndefined();
   });
 
   it('needs a kept item among at least two', () => {

@@ -24,6 +24,7 @@ import {
   type MergePicks,
   defaultPicks,
   hasUnionMembers,
+  notesOf,
   passkeyId,
   passkeysOf,
   planMerge,
@@ -33,11 +34,6 @@ import {
 import { FIELD_LABELS, chosenFrom, fieldConflicts, showValue } from './mergeFill';
 import { sameLabel } from './sameLabel';
 import { type Merged, useMergeActions } from './useMerge';
-
-function note(item: VaultItem): string {
-  const value = item.data?.['notes'];
-  return typeof value === 'string' ? value : '';
-}
 
 function folder(item: VaultItem): string {
   const value = item.data?.['folder'];
@@ -374,7 +370,7 @@ export function MergeView({
                   <th scope="row">{t('merge.notes')}</th>
                   {items.map((item) => (
                     <td key={item.id}>
-                      {radioCell('notesFrom', item, note(item) || <span className="sub">{t('merge.none')}</span>)}
+                      {radioCell('notesFrom', item, notesOf(item) || <span className="sub">{t('merge.none')}</span>)}
                     </td>
                   ))}
                 </tr>

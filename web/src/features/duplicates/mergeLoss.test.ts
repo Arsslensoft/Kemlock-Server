@@ -129,7 +129,7 @@ describe('the default picks', () => {
     expect(picks.notesFrom).toBe(b.id);
     expect(picks.folderFrom).toBe(b.id);
     const plan = planMerge([a, b], picks, NOW);
-    expect(plan?.fields).toMatchObject({ notes: 'Kept in the safe', folder: 'Home' });
+    expect(plan?.fields).toMatchObject({ note: 'Kept in the safe', folder: 'Home' });
   });
 });
 
@@ -164,14 +164,16 @@ describe('identity documents', () => {
 describe('the favourite mark', () => {
   it('is kept when any copy has it', () => {
     const [kept, starred] = two('note', { name: 'a', text: 'x' }, { name: 'b', text: 'x', favorite: true });
-    expect(planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields['favorite']).toBe(true);
+    expect(planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields['pinned']).toBe(true);
     const [entry, pinned] = two('card', { name: 'a', number: '4111111111111111' }, { name: 'b', number: '4111111111111111', pinned: true });
     expect(planMerge([entry, pinned], defaultPicks([entry, pinned]), NOW)?.fields['pinned']).toBe(true);
   });
 
   it('is not written again to an item that has it', () => {
     const [kept, starred] = two('note', { name: 'a', text: 'x', favorite: true }, { name: 'b', text: 'x', favorite: true });
-    expect('favorite' in (planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields ?? {})).toBe(false);
+    // Written under the one name from here on: `favorite` on anything but a file is read, then dropped.
+    const fields = planMerge([kept, starred], defaultPicks([kept, starred]), NOW)?.fields ?? {};
+    expect([fields['pinned'], fields['favorite']]).toEqual([true, undefined]);
   });
 });
 
