@@ -2057,7 +2057,11 @@ mod tests {
                 "otp",
                 json!({"secret": "JBSWY3DP", "importedFrom": mark}),
             ),
-            item("n", "note", json!({"title": "Titled", "importedFrom": mark})),
+            item(
+                "n",
+                "note",
+                json!({"title": "Titled", "importedFrom": mark}),
+            ),
         ];
         let text = plain_json(ExportKind::Bitwarden, &items).expect("plain");
         assert!(!text.contains("importedFrom"));

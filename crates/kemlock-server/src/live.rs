@@ -952,7 +952,9 @@ mod tests {
         }
         let warnings = check_settings(&layered(&from_env, &[]));
         assert!(
-            warnings.iter().any(|w| w.contains("KEMLOCK_SIGNUPS_VERIFY") && w.contains("counts as true")),
+            warnings
+                .iter()
+                .any(|w| w.contains("KEMLOCK_SIGNUPS_VERIFY") && w.contains("counts as true")),
             "{warnings:?}"
         );
     }

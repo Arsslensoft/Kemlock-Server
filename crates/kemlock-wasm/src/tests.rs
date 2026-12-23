@@ -4457,7 +4457,10 @@ fn a_writer_left_without_edit_keeps_their_former_keys_through_a_removal() {
     let view = verdict_json(&mut owner, &space, &chain);
     let demoted = find(&view["members"], "id", &theo_text).clone();
     assert_eq!(demoted["status"], "confirmed");
-    assert_eq!(demoted["formerBundle"], b64::encode(&theo_bundle.to_bytes()));
+    assert_eq!(
+        demoted["formerBundle"],
+        b64::encode(&theo_bundle.to_bytes())
+    );
     assert_eq!(demoted["formerWriter"], true);
     assert_eq!(demoted["formerReplaced"], false);
 
