@@ -97,6 +97,23 @@ describe('FederationView', () => {
     expect(onPromote).toHaveBeenCalledWith(expect.objectContaining({ id: 'v1' }), true);
   });
 
+  it('says what a space’s new home can’t carry on to servers added later', async () => {
+    const held = OVERVIEW.vaults[0]!;
+    view({ ...OVERVIEW, vaults: [{ ...held, kind: 'space', epoch: 2 }] });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    const region = screen.getByRole('region', { name: 'Make VPS the home of Family?' });
+    expect(within(region).getByText(/may not hear of a sign-out/)).toBeInTheDocument();
+    expect(within(region).getByText(/changed homes before/)).toBeInTheDocument();
+  });
+
+  it('says nothing of them for a personal vault', async () => {
+    const held = OVERVIEW.vaults[0]!;
+    view({ ...OVERVIEW, vaults: [{ ...held, kind: 'personal', epoch: 2 }] });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Promote to home: this server for Family' }));
+    expect(screen.queryByText(/may not hear of a sign-out/)).toBeNull();
+    expect(screen.queryByText(/changed homes before/)).toBeNull();
+  });
+
   it('warns before a promotion after which nobody could sign in', async () => {
     const held = OVERVIEW.vaults[0]!;
     view({ ...OVERVIEW, vaults: [{ ...held, noWayIn: true }] });

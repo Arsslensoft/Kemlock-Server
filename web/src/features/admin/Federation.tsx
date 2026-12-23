@@ -570,6 +570,9 @@ export function FederationView({
             </p>
             <p>{t('admin.fed.promote.apps')}</p>
             <p>{t('admin.fed.promote.signedOut', { old: nameOf(promoted.homeId) })}</p>
+            {/* What a space's new home can't carry on to a server added after it. */}
+            {promoted.kind === 'space' ? <p>{t('admin.fed.promote.lateSignOut')}</p> : null}
+            {promoted.kind === 'space' && promoted.epoch > 1 ? <p>{t('admin.fed.promote.chain')}</p> : null}
             <p>{t('admin.fed.promote.brokenInto', { old: nameOf(promoted.homeId) })}</p>
             {promoted.noWayIn ? (
               <div className="adm-banner bad" role="alert">
