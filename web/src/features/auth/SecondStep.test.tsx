@@ -51,6 +51,8 @@ describe('SecondStep', () => {
     expect(screen.queryByLabelText('Code from your authenticator app')).toBeNull();
     expect(onSendMail).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('button', { name: /Send another code in/ })).toBeDisabled();
+    // Only what is known: the server took the request, and a newer code ends the older one.
+    expect(screen.getByText(/asked to mail a code.*only the newest code works/)).toBeInTheDocument();
     const user = userEvent.setup({ delay: null });
     await user.type(screen.getByLabelText('Code from the mail'), '123456');
     await user.click(screen.getByRole('button', { name: 'Open the vault' }));
