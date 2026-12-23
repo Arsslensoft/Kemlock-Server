@@ -1137,10 +1137,15 @@ async fn a_new_database_is_not_copied_but_an_older_one_is_before_it_migrates() {
     assert!(copy.exists(), "{} should exist", copy.display());
     assert!(copy.starts_with(&backups));
 
-    // The copy is a database of its own, with the account in it.
-    let copied = SqlStore::connect(&file_url(&copy))
-        .await
-        .expect("the copy opens");
+    // The copy is a database of its own, with the account in it. It opens at once: the lock of the
+    // migration it was made for isn't in it.
+    let copied = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        SqlStore::connect(&file_url(&copy)),
+    )
+    .await
+    .expect("no wait for a lock")
+    .expect("the copy opens");
     assert!(
         UserRepo::by_id(&copied, account.id)
             .await

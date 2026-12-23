@@ -448,6 +448,13 @@ async fn pre_migration_copy(db: &DatabaseConnection) -> Result<(), StoreError> {
     db.execute_unprepared(&format!("VACUUM INTO '{literal}'"))
         .await
         .store()?;
+    // The leases in it are this process's and its replicas', the one for this migration among them:
+    // whoever opens the copy (a rollback) would wait for them to lapse.
+    db.execute_unprepared(&format!(
+        "ATTACH DATABASE '{literal}' AS copied; DELETE FROM copied.job_leases; DETACH DATABASE copied;"
+    ))
+    .await
+    .store()?;
     // A copy of the whole database: private like the database itself.
     if let Err(e) = crate::connect::restrict_to_owner(&partial) {
         tracing::warn!(copy = %partial.display(), error = %e, "couldn't make the copy readable by its owner only");
