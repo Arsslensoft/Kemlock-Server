@@ -173,6 +173,17 @@ describe('sending again what a restored server lacks', () => {
     ]);
   });
 
+  it('writes and deletes nothing over an item the server holds back', async () => {
+    const { env, store, puts } = setup();
+    const aside = { id: 'held', owner: SPACE, kind: 'login', format: 'kem1' as const, revision: 3, keyVersion: 1, deleted: false };
+    store.held.set('held', { dto: aside, verdict: 'held' });
+    store.items.set('held', { ...spaceItem('held', 2), held: true });
+    const entry = { ...unsent('held', 5), owner: SPACE, collectionId: COLLECTION };
+    const result = await sendUnsent(env.deps, store, [entry]);
+    expect(result).toEqual({ sent: 0, left: [entry], deletedAgain: [] });
+    expect(puts).toEqual([]);
+  });
+
   it('leaves to the person a new item the server refuses for what it does not show', async () => {
     const stale = new ApiError(409, {
       type: 'urn:kemlock:problem:stale-revision',

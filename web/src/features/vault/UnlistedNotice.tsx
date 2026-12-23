@@ -7,7 +7,7 @@ import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
 import { HeldContent, hasHidden } from './HeldContent';
-import { useCanWrite, useOldCopies, useUnlisted, useUnsignedDeletions } from './hooks';
+import { useCanWrite, useHeldItems, useOldCopies, useUnlisted, useUnsignedDeletions } from './hooks';
 import type { UnsignedDeletion } from './repair';
 import { type VaultItem, itemName, vaultStore } from './vault';
 
@@ -83,9 +83,67 @@ export function DeletionsNoticeView({
   );
 }
 
+/**
+ * The items held back (vault.ts): keep writes the copy accepted before under the current key, delete
+ * removes the item for everyone. Nothing held is opened here.
+ */
+function HeldItems() {
+  const t = useT();
+  const canWrite = useCanWrite();
+  const { items, keep, remove } = useHeldItems();
+  const [deleting, setDeleting] = useState<UnsignedDeletion | null>(null);
+  if (items.length === 0) return null;
+  const failure = keep.error ?? remove.error;
+  const described = failure ? describeError(failure) : undefined;
+  const busy = keep.isPending || remove.isPending;
+  return (
+    <Notice tone="warn">
+      <p>{t('repair.held.notice', { count: items.length })}</p>
+      <p className="hint">{t('repair.held.hint')}</p>
+      <ul>
+        {items.slice(0, SHOWN).map((held) => {
+          // By its collection: the accepted copy itself is read-only while this one is held.
+          const writable =
+            !held.item?.readOnlyKey &&
+            canWrite({ owner: held.dto.owner, collectionId: held.item?.collectionId ?? held.dto.collectionId } as VaultItem);
+          return (
+            <li key={held.dto.id}>
+              {held.item ? itemName(held.item) : t('repair.held.unknown')}{' '}
+              {held.item && writable ? (
+                <Button size="small" isDisabled={busy} onPress={() => keep.mutate(held)}>
+                  {t('repair.deleted.keep')}
+                </Button>
+              ) : null}{' '}
+              {writable ? (
+                <Button size="small" isDisabled={busy} onPress={() => setDeleting(held)}>
+                  {t('repair.deleted.delete')}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {described ? <p>{t(described.id, described.values)}</p> : null}
+      <ConfirmDialog
+        isOpen={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        title={deleting?.item ? itemName(deleting.item) : t('repair.held.unknown')}
+        confirmLabel={t('repair.deleted.delete')}
+        pending={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting, { onSuccess: () => setDeleting(null) })}
+      >
+        <p>{t('repair.held.deleteConfirm')}</p>
+      </ConfirmDialog>
+    </Notice>
+  );
+}
+
 function Deletions() {
   return (
     <>
+      <HeldItems />
       <Settle oldCopies={false} {...useUnsignedDeletions()} />
       <Settle oldCopies {...useOldCopies()} />
     </>

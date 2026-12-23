@@ -388,6 +388,12 @@ export async function sendUnsent(
       if (!entry.deleted && !isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
       continue;
     }
+    // What the server holds back is the person's to keep or delete, not a copy put by's.
+    const aside = store.held.get(entry.id);
+    if (aside?.verdict === 'held' && aside.dto.owner === entry.owner) {
+      left.push(entry);
+      continue;
+    }
     // Sent, this one would be written over a newer copy, which may be nowhere else.
     if (older(entry)) {
       if (!isHiddenKind(entry.kind) && !(served && same(served.data, entry.data))) left.push(beside(entry));

@@ -33,9 +33,11 @@ import {
   confirmDeletion,
   findOldCopies,
   findDeletions,
+  findHeld,
   findUnlisted,
   keepDeleted,
   keepOldCopy,
+  keepHeld,
   keepUnlisted,
 } from './repair';
 import {
@@ -98,6 +100,13 @@ export const deps: VaultDeps = {
   readOnlyKey: (spaceId, collectionId) => {
     const reason = openedReadOnlyReason(spaceId, collectionId);
     return reason === 'untrusted' || reason === 'former' ? reason : undefined;
+  },
+  chainCollection: async (spaceId, collectionId) => {
+    // The state the worker verified, which checking a write's signer has just brought up to date.
+    const view = await spaceDeps.crypto.spaceChainView(spaceId);
+    if (!view?.chained) return undefined;
+    const found = view.collections.find((collection) => collection.id === collectionId);
+    return found && { keyVersion: found.keyVersion, marked: found.marked || view.space.marked };
   },
   writes: writeChecker,
   spaceHeld,
@@ -637,6 +646,23 @@ export function useUnsignedDeletions() {
   });
   const remove = useMutation({
     mutationFn: (deletion: UnsignedDeletion) => confirmDeletion(deps, vaultStore, deletion),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items, keep, remove };
+}
+
+/** The items held back by a space's server or keys, and the person's say over each. */
+export function useHeldItems() {
+  const vault = useQuery(vaultQuery);
+  const items = useMemo(() => (vault.data === undefined ? [] : findHeld(vaultStore)), [vault.data, vault.dataUpdatedAt]);
+  const keep = useMutation({
+    mutationFn: (held: UnsignedDeletion) => keepHeld(deps, vaultStore, held),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  const remove = useMutation({
+    mutationFn: (held: UnsignedDeletion) => confirmDeletion(deps, vaultStore, held),
     onSuccess: publish,
     onError: afterFailure,
   });

@@ -170,7 +170,7 @@ export async function moveItem(
   const moveDeps: VaultDeps = { ...deps, newId: () => newId };
   const relinks: SaveInput[] = [];
   for (const other of options.linked ?? []) {
-    if (other.id === item.id || other.data === null) continue;
+    if (other.id === item.id || other.data === null || other.held) continue;
     const fields = renamedLinkFields(other, item.id, newId);
     if (fields) relinks.push({ existing: other, kind: other.kind, owner: other.owner, fields });
   }

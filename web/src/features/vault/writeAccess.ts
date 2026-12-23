@@ -10,9 +10,11 @@ import { type VaultItem, spaceOf } from './vault';
  * isn't allowed, and the person is not stopped for a list that hasn't come yet.
  */
 export function canWriteItem(
-  item: Pick<VaultItem, 'owner' | 'collectionId'>,
+  item: Pick<VaultItem, 'owner' | 'collectionId' | 'held'>,
   writable: readonly WritableCollection[] | undefined,
 ): boolean {
+  // Held: read as the copy accepted before, until the held revision is settled.
+  if (item.held) return false;
   const space = spaceOf(item.owner);
   if (space === null || writable === undefined) return true;
   return writable.some((collection) => collection.spaceId === space && collection.collectionId === item.collectionId);

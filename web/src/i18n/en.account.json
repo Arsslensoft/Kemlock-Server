@@ -29,7 +29,7 @@
   "space.reseal.stuck": "{stuck, plural, one {# item} other {# items}} can't be sealed again here: this browser no longer holds the old key, can't edit it, or the signed list of items doesn't have it as it is. A Kemlock app or the device that replaced the keys can.",
   "space.keys.progress": "Items sent",
   "space.keys.done": "The keys are replaced: {rewritten, plural, one {# item} other {# items}} sealed again.",
-  "space.keys.held": "{held, plural, one {# item stays} other {# items stay}} held and not sealed again: not in the signed list of items and signed by no current editor, so it may be a removed member's write. Only a Kemlock app that has an earlier copy can keep it.",
+  "space.keys.held": "{held, plural, one {# item stays} other {# items stay}} held and not sealed again: not in the signed list of items and signed by no current editor, so it may be a removed member's write. It can be kept or deleted in the list of held items above the vault, where an earlier copy was accepted.",
   "space.keys.unlisted": "The signed list of items isn't saved yet, so the apps may not show the new copies. Keep this page open: it is tried again.",
   "space.keys.setAside": "{count, plural, one {# item that couldn't be opened is set aside. It can only be deleted.} other {# items that couldn't be opened are set aside. They can only be deleted.}}",
   "space.keys.unreadable.title": "Some items can't be opened here",

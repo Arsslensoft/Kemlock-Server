@@ -6,13 +6,21 @@ import { renderWithIntl } from '@/test/render';
 import { UnlistedNotice } from './UnlistedNotice';
 import type { VaultItem } from './vault';
 
-const mocks = vi.hoisted(() => ({ items: [] as unknown[], canWrite: true, keep: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  items: [] as unknown[],
+  held: [] as unknown[],
+  canWrite: true,
+  keep: vi.fn(),
+  keepHeld: vi.fn(),
+  removeHeld: vi.fn(),
+}));
 vi.mock('./hooks', () => {
   const none = { items: [], keep: { mutate: vi.fn() }, remove: { mutate: vi.fn() } };
   return {
     useUnlisted: () => ({ items: mocks.items, keep: { mutate: mocks.keep, reset: vi.fn(), isPending: false } }),
     useUnsignedDeletions: () => none,
     useOldCopies: () => none,
+    useHeldItems: () => ({ items: mocks.held, keep: { mutate: mocks.keepHeld }, remove: { mutate: mocks.removeHeld } }),
     useCanWrite: () => () => mocks.canWrite,
   };
 });
@@ -49,5 +57,33 @@ describe('what is set aside', () => {
     renderWithIntl(<UnlistedNotice />);
     expect(screen.getAllByText('Router').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+  });
+});
+
+describe('what is held', () => {
+  const dto = { id: item.id, owner: item.owner, collectionId: 'c', revision: 2 };
+
+  it('is kept from the copy accepted before, or deleted after a question', async () => {
+    mocks.items = [];
+    mocks.held = [{ dto, item: { ...item, held: true } }];
+    mocks.canWrite = true;
+    renderWithIntl(<UnlistedNotice />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Keep' }));
+    expect(mocks.keepHeld).toHaveBeenCalledWith(mocks.held[0]);
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(mocks.removeHeld).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    expect(mocks.removeHeld).toHaveBeenCalledWith(mocks.held[0], expect.anything());
+  });
+
+  it('can only be deleted where no copy was accepted', () => {
+    mocks.items = [];
+    mocks.held = [{ dto, item: null }];
+    mocks.canWrite = true;
+    renderWithIntl(<UnlistedNotice />);
+    expect(screen.getByText('An item this browser never accepted')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
 });

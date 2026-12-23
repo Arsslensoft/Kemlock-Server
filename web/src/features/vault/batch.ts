@@ -4,7 +4,7 @@
 import type { ItemDto } from '@/api/types';
 import { BATCH_SIZE, REQUEST_BYTES, writeBytes } from '@/import/batches';
 import { encodeB64 } from '@/lib/b64url';
-import { TooMuchAtOnceError } from '@/lib/errors';
+import { ItemHeldError, TooMuchAtOnceError } from '@/lib/errors';
 import {
   sealedData,
   type SaveInput,
@@ -37,6 +37,7 @@ export async function saveBatch(
   const writes: Array<{ expectedRevision: number | null; item: ItemDto }> = [];
   for (const input of inputs) {
     const { existing } = input;
+    if (existing?.held) throw new ItemHeldError();
     const id = existing?.id ?? input.id ?? newId();
     const revision = existing ? existing.revision + 1 : 1;
     const owner = existing?.owner ?? input.owner;

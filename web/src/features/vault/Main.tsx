@@ -197,6 +197,12 @@ export function ItemListView({
                               <span className="tag warn">{t('item.unsignedKey.tag')}</span>
                             </>
                           ) : null}
+                          {item.held ? (
+                            <>
+                              {' '}
+                              <span className="tag warn">{t('item.held.tag')}</span>
+                            </>
+                          ) : null}
                           {item.readOnlyKey ? (
                             <>
                               {' '}
