@@ -33,9 +33,9 @@ function Stranded() {
   if (!useSyncExternalStore(subscribeStranded, isStranded, () => false)) return null;
   return (
     <Notice tone="error" live>
-      <strong>{t('state.error.title')}</strong>
-      <span>{t('state.error.body')}</span>
-      <Button onPress={() => window.location.reload()}>{t('action.retry')}</Button>
+      <strong>{t('state.stranded.title')}</strong>
+      <span>{t('state.stranded.body')}</span>
+      <Button onPress={() => window.location.reload()}>{t('state.stranded.reload')}</Button>
     </Notice>
   );
 }

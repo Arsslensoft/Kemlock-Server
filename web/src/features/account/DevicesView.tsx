@@ -208,6 +208,8 @@ export function DevicesView({
   const t = useT();
   const [connectOpen, setConnectOpen] = useState(false);
   const [signingOutOthers, setSigningOutOthers] = useState(false);
+  /** The device about to be signed out, where other servers have to be told apart. */
+  const [signingOut, setSigningOut] = useState<DeviceEntryDto | null>(null);
   const [untrusting, setUntrusting] = useState<DeviceEntryDto | null>(null);
   const ago = (seconds: number) => timeAgo(new Date(now.getTime() - seconds * 1000).toISOString(), now);
 

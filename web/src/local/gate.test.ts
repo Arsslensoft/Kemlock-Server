@@ -101,6 +101,44 @@ describe('a browser that can write nothing', () => {
   });
 });
 
+describe('a browser that cannot write what the server bore out', () => {
+  /** A browser that says `said` and takes nothing new. */
+  async function full(held: KeyMark, said: { now: KeyMark }, served: KeyMark) {
+    vi.resetModules();
+    const gate = await import('./gate');
+    const behind = vi.fn();
+    const ask = vi.fn(async () => served);
+    gate.setKeyWatch({
+      held: async () => held.version,
+      identify: async () => held.id!,
+      served: ask,
+      marked: async () => said.now,
+      mark: async () => Promise.reject(new Error('no room')),
+      behind,
+    });
+    return { gate, behind, ask };
+  }
+
+  it('keeps reading with the lower keys of a restored server, and asks once', async () => {
+    const mine = { version: 1, id: 'one' };
+    const { gate, behind, ask } = await full(mine, { now: { version: 2, id: 'two' } }, mine);
+    expect(await gate.withKeys(A, async () => 'read')).toBe('read');
+    expect(await gate.withKeys(A, async () => 'again')).toBe('again');
+    expect(ask).toHaveBeenCalledOnce();
+    expect(behind).not.toHaveBeenCalled();
+  });
+
+  it('but not once another tab has said other keys', async () => {
+    const mine = { version: 1, id: 'one' };
+    const said = { now: { version: 2, id: 'two' } };
+    const { gate, behind } = await full(mine, said, mine);
+    await gate.withKeys(A, async () => 'read');
+    said.now = { version: 3, id: 'three' };
+    await expect(gate.withKeys(A, async () => 'read')).rejects.toBeInstanceOf(gate.StaleKeysError);
+    expect(behind).toHaveBeenCalledOnce();
+  });
+});
+
 describe('a tab that opens with keys other than those said', () => {
   const old = { version: 1, id: 'first' };
   const replaced = { version: 2, id: 'second' };

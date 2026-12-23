@@ -23,7 +23,7 @@ describe('Root', () => {
   it('offers a reload where a part of the app is gone from the server', () => {
     code.gone = true;
     renderWithIntl(<Root router={router} restored={new Promise(() => undefined)} />);
-    expect(screen.getByRole('alert')).toHaveTextContent("This page didn't load");
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent("Kemlock was updated");
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
   });
 });

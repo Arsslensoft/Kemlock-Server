@@ -74,6 +74,7 @@ inputs.
 | `"kemlock/v1/item-wrap"` | Wraps item keys of the owner, and the link keys of their Sends; the meta keys of their Sends derive from it |
 | `"kemlock/v1/private-keys"` | Seals the account's exchange and signing private keys |
 | `"kemlock/v1/manifest"` | Reserved for the signed manifest's MAC-less parts |
+| `"kemlock/v1/copy-id"` | Keys the HMAC-SHA-256 that gives a second id to a copy kept apart, where a server refused the entry's own id. The account's apps alone make it, and nothing sends it |
 
 ### Master key
 

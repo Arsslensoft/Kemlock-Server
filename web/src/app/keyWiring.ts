@@ -51,8 +51,11 @@ export function wireKeys(deps: KeyWiringDeps): () => void {
   // A key replacement that a reload or a lock cut short is finished as the vault opens again,
   // before anything reads what this browser keeps sealed.
   setResealFinisher(async (account) => {
-    // Nothing cut short is nothing to download.
-    if (!(await journal.pending(account))) return undefined;
+    // Nothing cut short is nothing to download, and nothing to say if another tab has finished it.
+    if (!(await journal.pending(account))) {
+      setStranded(false);
+      return undefined;
+    }
     const finisher = await loadFinisher().catch((error: unknown) => {
       setStranded(true);
       throw error;

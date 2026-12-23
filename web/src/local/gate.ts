@@ -70,10 +70,16 @@ export const ASK_SERVER_MS = 5000;
 
 let watch: KeyWatch | undefined;
 const claims = new Map<string, Promise<void>>();
+/**
+ * What the server bore out for this unlock: `held` are its keys though `seen` was said. It stands in
+ * for the mark where storage refused that, and no longer once anything else is said.
+ */
+const borneOut = new Map<string, { held: KeyMark; seen: KeyMark }>();
 
 export function setKeyWatch(next: KeyWatch | undefined): void {
   watch = next;
   claims.clear();
+  borneOut.clear();
 }
 
 export function setResealFinisher(run: Finisher | undefined): void {
@@ -85,6 +91,7 @@ export function setResealFinisher(run: Finisher | undefined): void {
 export function resealAgain(): void {
   runs.clear();
   claims.clear();
+  borneOut.clear();
 }
 
 /** Writers share this lock; saying which keys the browser is on, and moving to them, hold it alone. */
@@ -160,6 +167,7 @@ async function settle(watching: KeyWatch, account: string): Promise<'done' | 're
       if (marked && differ(held, marked) && watching.served) {
         if (!answer || !sameMark(answer.seen, marked)) return marked;
         if (differ(held, answer.served)) return 'replaced';
+        borneOut.set(account, { held, seen: answer.seen });
       }
       await say(watching, account, held);
       return 'done';
@@ -213,10 +221,14 @@ export async function withKeys<T>(account: string | undefined, run: () => Promis
     watching.behind();
     return new StaleKeysError();
   };
+  const known = (held: KeyMark | undefined, marked: KeyMark | undefined): boolean => {
+    const borne = borneOut.get(account);
+    return Boolean(borne && held && marked && !differ(held, borne.held) && sameMark(marked, borne.seen));
+  };
   const [newer, last] = await keys();
   // Keys newer than any said: of a sign-in not yet counted as an unlock, or of a tab left open
   // since before a server restore, which must not speak over the tab that has the right ones.
-  if (newer && last && newer.version > last.version && (await settle(watching, account)) === 'replaced') {
+  if (newer && last && newer.version > last.version && !known(newer, last) && (await settle(watching, account)) === 'replaced') {
     throw replaced();
   }
   return underKeys(account, 'shared', async () => {
@@ -224,7 +236,7 @@ export async function withKeys<T>(account: string | undefined, run: () => Promis
     // Higher than what is said passes only where saying it failed: not where another tab has
     // said something since this one looked.
     const spoken = held && marked && last && held.version > marked.version && !sameMark(marked, last);
-    if (held && marked && (notThose(held, marked) || spoken)) throw replaced();
+    if (held && marked && !known(held, marked) && (notThose(held, marked) || spoken)) throw replaced();
     return run();
   });
 }
