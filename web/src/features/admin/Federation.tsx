@@ -27,6 +27,11 @@ function held(vault: FedVault) {
   return vault.heldDemotion ? [vault.heldDemotion] : [];
 }
 
+/** The held promotions that can be accepted: one for the vault's own epoch is a second home. */
+function acceptable(vault: FedVault) {
+  return held(vault).filter((promotion) => promotion.epoch !== vault.epoch);
+}
+
 /** An offer that waits: who asks, and for a vault held here, which servers it adds and removes. */
 function Offer({
   vault,
@@ -424,20 +429,27 @@ export function FederationView({
                     </td>
                     <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
                     <td>
-                      {held(vault).map((promotion) => (
-                        <div key={promotion.newHomeId}>
-                          <div>{t('admin.fed.demotion.asks', { peer: nameOf(promotion.newHomeId) })}</div>
-                          <div className="adm-cell-sub">
-                            {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
+                      {held(vault).map((promotion) =>
+                        promotion.epoch === vault.epoch ? (
+                          <div key={promotion.newHomeId}>
+                            <span className="tag warn">{t('admin.fed.split.tag')}</span>
+                            <div className="adm-cell-sub">{t('admin.fed.split', { peer: nameOf(promotion.newHomeId) })}</div>
                           </div>
-                        </div>
-                      ))}
+                        ) : (
+                          <div key={promotion.newHomeId}>
+                            <div>{t('admin.fed.demotion.asks', { peer: nameOf(promotion.newHomeId) })}</div>
+                            <div className="adm-cell-sub">
+                              {t('admin.fed.demotion.sub')} · {relative(promotion.at, now)}
+                            </div>
+                          </div>
+                        ),
+                      )}
                       {vault.request ? <Offer vault={vault} changes={changesOf(vault)} nameOf={nameOf} now={now} /> : null}
                       {held(vault).length === 0 && !vault.request ? t('admin.fed.none') : null}
                     </td>
                     <td>
                       <div className="adm-row-actions">
-                        {held(vault).map((promotion) => (
+                        {acceptable(vault).map((promotion) => (
                           <Fragment key={promotion.newHomeId}>
                             {onAcceptDemotion ? (
                               <Button

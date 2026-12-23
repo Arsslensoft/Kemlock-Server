@@ -34,7 +34,7 @@ use kemlock_federation::change::{ChangeRecord, MAX_LINEAGE};
 use kemlock_federation::conflict::{self, Rank, Version};
 use kemlock_federation::hashtree::{Leaf, leaf_digest};
 use kemlock_federation::home::{
-    Policy, VaultFederation, home_index, keep_earlier, pack_held, unpack_held,
+    Policy, VaultFederation, home_index, keep_earlier, pack_held, peek_promotion, unpack_held,
 };
 use kemlock_federation::ports::{
     ApplyOutcome, ExportPage, Exported, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
@@ -1192,11 +1192,17 @@ impl PeerRepo for SqlStore {
             .store()?;
         for row in homed {
             let mut vault = row.into_domain()?;
-            if !vault.replicas.contains(&id) {
+            // Nothing a server that is no longer a peer signed waits to be accepted.
+            let waiting = vault.held_demotion.len();
+            vault
+                .held_demotion
+                .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
+            let listed = vault.replicas.contains(&id);
+            if !listed && vault.held_demotion.len() == waiting {
                 continue;
             }
             vault.replicas.retain(|r| *r != id);
-            if vault.replicas.is_empty() {
+            if listed && vault.replicas.is_empty() {
                 vault.policy = Policy::Local;
             }
             write_vault(&txn, &vault).await?;

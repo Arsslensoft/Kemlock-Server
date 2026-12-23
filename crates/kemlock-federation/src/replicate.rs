@@ -686,6 +686,23 @@ impl<S: FedStore> Replica<S> {
                 if !current.holds(peer) {
                     return Err(FedError::Refused("the peer is not in the vault's set"));
                 }
+                // Kept for the admin of this server too, and answered as any passed epoch is, which
+                // older and newer servers read alike.
+                if home::rivals(&current, &promotion) {
+                    let mut held = current.held_demotion.clone();
+                    held.retain(|r| {
+                        home::peek_promotion(r).is_ok_and(|p| p.new_home != promotion.new_home)
+                    });
+                    held.push(record.clone());
+                    if held != current.held_demotion {
+                        let held = VaultFederation {
+                            held_demotion: held,
+                            ..current.clone()
+                        };
+                        self.write_over(&current, &held).await?;
+                    }
+                    return Err(FedError::Refused(home::ALREADY_PASSED));
+                }
                 let mut next = home::apply_promotion(&current, &promotion)?;
                 // A promotion that takes the home away from this server waits for this server's
                 // admin. Applied at once, any replica (or anyone holding its key) could make
@@ -711,7 +728,8 @@ impl<S: FedStore> Replica<S> {
                     held.retain(|r| {
                         home::peek_promotion(r).is_ok_and(|p| {
                             p.new_home != promotion.new_home
-                                && home::apply_promotion(&current, &p).is_ok()
+                                && (home::apply_promotion(&current, &p).is_ok()
+                                    || home::rivals(&current, &p))
                         })
                     });
                     held.push(record.clone());
@@ -2970,6 +2988,48 @@ mod tests {
             .expect("accepted");
         assert_eq!((next.home, next.epoch), (ic.server, 2));
         assert!(next.held_demotion.is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_homes_at_one_epoch_are_kept_for_the_admin_of_each() {
+        let ia = identity(1, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ib = identity(2, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let ic = identity(3, NOW, &crate::suite::Suite::IMPLEMENTED);
+        let b = Replica::new(MemoryStore::new(ib.server), Arc::new(ib.clone()));
+        let c = Replica::new(MemoryStore::new(ic.server), Arc::new(ic.clone()));
+        b.pin_peer(&ic.descriptor, NOW).await.expect("pin");
+        c.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let vault = Owner::User(UserId::random());
+        let settings = VaultFederation::federated(vault, ia.server, vec![ib.server, ic.server]);
+        for replica in [&b, &c] {
+            replica.store.put_vault(&settings).await.expect("put");
+        }
+        // Each admin promotes before the two servers have seen each other.
+        let by_b = b.promote(vault, NOW).await.expect("promote");
+        let by_c = c.promote(vault, NOW).await.expect("promote");
+        let mut to_c = Direct {
+            remote: &c,
+            caller: ib.server,
+        };
+        let mut to_b = Direct {
+            remote: &b,
+            caller: ic.server,
+        };
+        // Said once, as for any peer that is at this epoch: the other side keeps it.
+        assert!(b.announce_up_to(&mut to_c, vault, &by_b).await.expect("said"));
+        assert!(c.announce_up_to(&mut to_b, vault, &by_c).await.expect("said"));
+        let at_b = b.store.get_vault(vault).await.expect("get").expect("vault");
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert_eq!((at_b.home, at_b.epoch), (ib.server, 2));
+        assert_eq!((at_c.home, at_c.epoch), (ic.server, 2));
+        assert_eq!(at_b.held_demotion, vec![by_c]);
+        assert_eq!(at_c.held_demotion, vec![by_b]);
+        assert!(c.accept_demotion(vault).await.is_err());
+
+        // Unpairing the other home is one way out, and it takes its claim along.
+        c.store.remove_peer(ib.server).await.expect("unpaired");
+        let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
+        assert!(at_c.held_demotion.is_empty());
     }
 
     #[tokio::test]
