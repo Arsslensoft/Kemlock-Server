@@ -9,6 +9,7 @@
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::members::MemberAccount;
 use crate::message::OfferState;
+use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::{Attachment, AttachmentId, BlobId, ItemId, Owner, ServerId, UserId};
 use std::future::{Future, ready};
@@ -109,6 +110,17 @@ pub trait FedAdminRepo: Send + Sync {
     ) -> impl Future<Output = R<()>> + Send {
         ready(Ok(()))
     }
+
+    /// Pins a peer whose pairing the admin confirmed, in one step: the row is added, or written
+    /// over the one its id has, and what was held of an earlier pairing (past and waiting keys, a
+    /// mismatch, how far it was read, its log switches and acknowledgement) goes with it.
+    /// `trusted` is the address the admin typed, added to the ones the admin chose.
+    fn pin_pairing(
+        &self,
+        peer: &Peer,
+        trusted: Option<&str>,
+        acknowledgement: Option<&Acknowledgement>,
+    ) -> impl Future<Output = R<()>> + Send;
 
     /// Records (or replaces) the admin's acknowledgements for a peer.
     fn put_acknowledgement(

@@ -858,3 +858,47 @@ async fn a_learned_key_is_kept_for_each_vault_and_replaced_only_in_its_own() {
         .expect("removed");
     assert!(store.learned_keys().await.expect("keys").is_empty());
 }
+
+#[tokio::test]
+async fn pairing_again_writes_over_a_revoked_peer_and_forgets_its_old_key() {
+    use kemlock_federation::extra::FedAdminRepo;
+    use kemlock_federation::keyrecs::{KeyStore, PendingAddresses};
+    let store = memory().await;
+    let old = peer(1);
+    store.insert_peer(&old).await.expect("insert");
+    store
+        .set_peer_state(old.id, PeerState::Revoked)
+        .await
+        .expect("revoked");
+    store
+        .trust_addresses(old.id, &["http://192.168.1.5".to_owned()])
+        .await
+        .expect("trusted");
+    store
+        .put_pending_addresses(&PendingAddresses {
+            peer: old.id,
+            operator: old.operator.clone(),
+            addresses: vec!["https://moved.example.org".to_owned()],
+            suites: old.suites.clone(),
+            received_at: 5,
+        })
+        .await
+        .expect("waiting");
+
+    let mut again = peer(2);
+    again.id = old.id;
+    store
+        .pin_pairing(&again, Some("http://192.168.1.5"), None)
+        .await
+        .expect("paired again");
+
+    assert_eq!(
+        store.get_peer(old.id).await.expect("get"),
+        Some(again.clone())
+    );
+    assert_eq!(store.pending_addresses(old.id).await.expect("read"), None);
+    assert_eq!(
+        store.trusted_addresses(old.id).await.expect("trusted"),
+        vec!["http://192.168.1.5".to_owned()]
+    );
+}

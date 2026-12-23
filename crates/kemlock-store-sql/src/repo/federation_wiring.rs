@@ -3,6 +3,7 @@
 //! record), attachments as federation moves them, the erasures a home owes its replicas and a
 //! replica's deletion of its copy, and the lease a replication job runs under.
 
+use super::federation::replace_peer_in;
 use super::privacy::erase_replica_vault;
 use super::users::{insert_in, update_in};
 use crate::convert::corrupt;
@@ -32,7 +33,7 @@ use kemlock_federation::extra::{
 use kemlock_federation::home::Policy;
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use kemlock_federation::members::{MemberAccount, MemberDevice};
-use kemlock_federation::ports::{ReplicaStore, VaultRepo};
+use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
@@ -178,6 +179,58 @@ impl FedAdminRepo for SqlStore {
             .into_iter()
             .map(|row| row.address)
             .collect())
+    }
+
+    async fn pin_pairing(
+        &self,
+        peer: &Peer,
+        trusted: Option<&str>,
+        acknowledgement: Option<&Acknowledgement>,
+    ) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let outcome = async {
+            replace_peer_in(&txn, peer).await?;
+            // The column is a key, so it has a length; a longer address is never trusted.
+            if let Some(address) = trusted
+                .map(str::trim)
+                .filter(|a| !a.is_empty() && a.len() <= 512)
+            {
+                let held = peer_trusted_addresses::Entity::find()
+                    .filter(peer_trusted_addresses::Column::Peer.eq(peer.id.0))
+                    .filter(peer_trusted_addresses::Column::Address.eq(address))
+                    .one(&txn)
+                    .await
+                    .store()?;
+                if held.is_none() {
+                    peer_trusted_addresses::Entity::insert(peer_trusted_addresses::ActiveModel {
+                        peer: Set(peer.id.0),
+                        address: Set(address.to_owned()),
+                    })
+                    .exec(&txn)
+                    .await
+                    .store()?;
+                }
+            }
+            if let Some(ack) = acknowledgement {
+                peer_acknowledgements::Entity::insert(peer_acknowledgements::active(
+                    peer.id.0, ack,
+                )?)
+                .exec(&txn)
+                .await
+                .store()?;
+            }
+            Ok::<(), StoreError>(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => txn.commit().await.store(),
+            Err(err) => {
+                if let Err(rollback) = txn.rollback().await {
+                    tracing::warn!(%rollback, "rollback after a failed pairing write failed");
+                }
+                Err(err)
+            }
+        }
     }
 
     async fn trust_addresses(

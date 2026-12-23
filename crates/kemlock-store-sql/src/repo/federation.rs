@@ -15,11 +15,13 @@ use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, peer_log_switches, peers,
     vault_federation,
 };
+use crate::tables::federation_insight::{peer_mismatches, peer_security};
 use crate::tables::federation_keys::{
     peer_held_rotations, peer_key_history, peer_pending_addresses, peer_trusted_addresses,
 };
 use crate::tables::federation_wiring::{
-    federation_erasures, peer_blob_cursors, replicated_accounts, vault_rank_pins,
+    federation_erasures, peer_acknowledgements, peer_blob_cursors, replicated_accounts,
+    vault_rank_pins,
 };
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
@@ -73,6 +75,63 @@ async fn finish<T>(
             Err(err)
         }
     }
+}
+
+/// Writes `peer` over whatever row its id has: what was known of an earlier pairing (past and
+/// waiting keys, a mismatch, how far it was read, its log switches and acknowledgement) goes, so
+/// the new pairing starts from nothing. The addresses the admin chose stay.
+pub(super) async fn replace_peer_in(
+    txn: &DatabaseTransaction,
+    peer: &Peer,
+) -> Result<(), StoreError> {
+    let id = peer.id.0;
+    peer_key_history::Entity::delete_many()
+        .filter(peer_key_history::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_pending_addresses::Entity::delete_many()
+        .filter(peer_pending_addresses::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_held_rotations::Entity::delete_many()
+        .filter(peer_held_rotations::Column::Server.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_mismatches::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peer_security::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peer_cursors::Entity::delete_many()
+        .filter(peer_cursors::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_blob_cursors::Entity::delete_many()
+        .filter(peer_blob_cursors::Column::Peer.eq(id))
+        .exec(txn)
+        .await
+        .store()?;
+    peer_log_switches::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peer_acknowledgements::Entity::delete_by_id(id)
+        .exec(txn)
+        .await
+        .store()?;
+    peers::Entity::delete_by_id(id).exec(txn).await.store()?;
+    peers::Entity::insert(peers::active(peer)?)
+        .exec(txn)
+        .await
+        .store()?;
+    Ok(())
 }
 
 /// Takes the `server_meta` row's lock by rewriting a column with its own value, as item writes do.

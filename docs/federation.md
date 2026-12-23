@@ -598,6 +598,14 @@ words       = the first 12 bytes as six big-endian u16, each as a proquint, join
 `id₁` and its identity key are those of the server with the lower id, so both sides get the same
 words. That is 96 bits.
 
+**Pairing again.** Confirming a pairing with a server this one already holds writes over it in one
+step: the key, the descriptor and the state are the new ones, and the earlier pairing's key history,
+waiting rotations and address changes, key mismatch, cursors, log switches and acknowledgement go.
+The addresses the admin chose stay. A peer that is still `paired` is written over only with the same
+identity key (the case where the other server revoked or removed this one). Under another key the
+confirmation is refused until the admin revokes the peer, so that pairing with one server can never
+give it what another holds here.
+
 ## Replay, time and what stops each attack
 
 - **Handshake.** Fresh ephemeral keys, nonces and timestamps: a hello or reply more than 300

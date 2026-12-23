@@ -346,6 +346,13 @@ impl<S: FedStore> Replica<S> {
 
     /// Pins a peer after pairing: stores its identity key and what its descriptor says.
     pub async fn pin_peer(&self, descriptor: &SignedDescriptor, now: u64) -> Result<Peer> {
+        let peer = self.peer_of(descriptor, now)?;
+        self.store.insert_peer(&peer).await?;
+        Ok(peer)
+    }
+
+    /// The peer a verified descriptor describes, as it is pinned.
+    pub(crate) fn peer_of(&self, descriptor: &SignedDescriptor, now: u64) -> Result<Peer> {
         let d = &descriptor.descriptor;
         if d.server == self.server_id() {
             return Err(FedError::Refused("a server can't pair with itself"));
@@ -360,7 +367,6 @@ impl<S: FedStore> Replica<S> {
             paired_at: now,
             last_seen: None,
         };
-        self.store.insert_peer(&peer).await?;
         Ok(peer)
     }
 

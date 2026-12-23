@@ -965,6 +965,34 @@ impl crate::extra::FedAdminRepo for MemoryStore {
         Ok(())
     }
 
+    async fn pin_pairing(
+        &self,
+        peer: &Peer,
+        trusted: Option<&str>,
+        _acknowledgement: Option<&crate::extra::Acknowledgement>,
+    ) -> Result<(), StoreError> {
+        {
+            let mut extras = self.extras();
+            extras.past_keys.remove(&peer.id);
+            extras.pending_addresses.retain(|p| p.peer != peer.id);
+            extras.held_rotations.retain(|h| h.server != peer.id);
+            extras.mismatches.remove(&peer.id);
+            extras.peer_security.remove(&peer.id);
+            extras.blob_cursors.retain(|(id, _), _| *id != peer.id);
+            if let Some(address) = trusted {
+                let held = extras.trusted_addresses.entry(peer.id).or_default();
+                if !held.iter().any(|a| a == address) {
+                    held.push(address.to_owned());
+                }
+            }
+        }
+        let mut st = self.lock();
+        st.switches.remove(&peer.id);
+        st.cursors.retain(|(id, _), _| *id != peer.id);
+        st.peers.insert(peer.id, peer.clone());
+        Ok(())
+    }
+
     async fn update_peer_descriptor(
         &self,
         peer: ServerId,
