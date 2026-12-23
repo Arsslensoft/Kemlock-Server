@@ -1,8 +1,9 @@
 //! `RecoveryCodeRepo` on `two_factor_recovery`.
 
 use crate::error::{StoreResult, map_db};
+use crate::owner_lock::begin_locked;
 use crate::store::SqlStore;
-use crate::tables::two_factor_recovery;
+use crate::tables::{two_factor, two_factor_recovery};
 use kemlock_app::ports::StoreError;
 use kemlock_app::two_step::RecoveryCodeRepo;
 use kemlock_domain::UserId;
@@ -51,12 +52,34 @@ impl RecoveryCodeRepo for SqlStore {
             .rows_affected;
         Ok(removed > 0)
     }
+
+    async fn spend_recovery_code(&self, user: UserId, sealed: &[u8]) -> Result<bool, StoreError> {
+        // Under the account's lock, so no method is turned on between the two deletes.
+        let txn = begin_locked(self, user).await?;
+        let spent = two_factor_recovery::Entity::delete_many()
+            .filter(two_factor_recovery::Column::UserId.eq(user.0))
+            .filter(two_factor_recovery::Column::SealedCode.eq(sealed.to_vec()))
+            .exec(&txn)
+            .await
+            .store()?
+            .rows_affected;
+        if spent == 0 {
+            return Ok(false);
+        }
+        two_factor::Entity::delete_many()
+            .filter(two_factor::Column::UserId.eq(user.0))
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kemlock_app::ports::UserRepo;
+    use kemlock_app::ports::{TwoFactor, TwoFactorMethod, TwoFactorRepo, UserRepo};
     use kemlock_domain::{Email, KdfParams, Role, User};
     use time::macros::datetime;
     use uuid::Uuid;
@@ -85,6 +108,43 @@ mod tests {
         };
         UserRepo::insert(&store, &user).await.expect("a user");
         (store, user.id)
+    }
+
+    #[tokio::test]
+    async fn spending_the_code_removes_it_and_every_method_or_nothing() {
+        let (store, user) = store_with_user().await;
+        TwoFactorRepo::put(
+            &store,
+            &TwoFactor {
+                user,
+                method: TwoFactorMethod::Totp,
+                sealed_secret: vec![7; 40],
+                enabled: true,
+                created_at: AT,
+            },
+        )
+        .await
+        .expect("a method");
+        store
+            .put_recovery_code_if_absent(user, &[1, 2, 3], AT)
+            .await
+            .expect("a code");
+
+        assert_eq!(store.spend_recovery_code(user, &[9]).await, Ok(false));
+        assert_eq!(
+            TwoFactorRepo::list(&store, user).await.expect("list").len(),
+            1,
+            "another code takes nothing"
+        );
+        assert_eq!(store.spend_recovery_code(user, &[1, 2, 3]).await, Ok(true));
+        assert_eq!(store.recovery_code(user).await, Ok(None));
+        assert!(
+            TwoFactorRepo::list(&store, user)
+                .await
+                .expect("list")
+                .is_empty()
+        );
+        assert_eq!(store.spend_recovery_code(user, &[1, 2, 3]).await, Ok(false));
     }
 
     #[tokio::test]

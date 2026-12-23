@@ -771,6 +771,16 @@ impl RecoveryCodeRepo for FakeStore {
         let mut g = self.lock();
         Ok(g.recovery.remove(&user).is_some())
     }
+
+    async fn spend_recovery_code(&self, user: UserId, sealed: &[u8]) -> Result<bool, StoreError> {
+        let mut g = self.lock();
+        if g.recovery.get(&user).map(Vec::as_slice) != Some(sealed) {
+            return Ok(false);
+        }
+        g.recovery.remove(&user);
+        g.two_factor.retain(|t| t.user != user);
+        Ok(true)
+    }
 }
 
 impl ItemStore for FakeStore {

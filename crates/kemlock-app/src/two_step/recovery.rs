@@ -42,6 +42,15 @@ pub trait RecoveryCodeRepo: Send + Sync {
         &self,
         user: UserId,
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
+
+    /// Spends the code: while the account's stored code is still `sealed`, removes it and every
+    /// two-step method of the account, all of it or nothing. `false`: the code is gone or is
+    /// another one, and nothing was written. Of two calls racing for a code, one gets `true`.
+    fn spend_recovery_code(
+        &self,
+        user: UserId,
+        sealed: &[u8],
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 }
 
 /// Making, showing and spending the recovery code.
@@ -102,7 +111,7 @@ where
     /// code with them (the next method turned on makes a new one). Wrong, or already spent, is
     /// `Unauthorized`.
     pub async fn recover(&self, user: UserId, code: &str) -> Result<(), AppError> {
-        spend_code(&self.recovery, &self.two_factor, &self.seal, user, code).await
+        spend_code(&self.recovery, &self.seal, user, code).await
     }
 }
 
@@ -115,36 +124,37 @@ async fn show_code<R: RecoveryCodeRepo, S: SecretSeal>(
     let Some(sealed) = recovery.recovery_code(user).await? else {
         return Ok(None);
     };
-    let plain = open_bound(seal, PURPOSE_RECOVERY, user, &sealed)
+    open_code(seal, user, &sealed).map(Some)
+}
+
+/// The code a stored, sealed one holds.
+fn open_code<S: SecretSeal>(seal: &S, user: UserId, sealed: &[u8]) -> Result<String, AppError> {
+    let plain = open_bound(seal, PURPOSE_RECOVERY, user, sealed)
         .map_err(|_| AppError::Store("a stored recovery code doesn't open".to_owned()))?
         .value;
     String::from_utf8(plain.as_slice().to_vec())
-        .map(Some)
         .map_err(|_| AppError::Store("a stored recovery code isn't text".to_owned()))
 }
 
 /// Spends the account's code: see [`RecoveryCodes::recover`].
-pub async fn spend_code<R: RecoveryCodeRepo, F: TwoFactorRepo, S: SecretSeal>(
+pub async fn spend_code<R: RecoveryCodeRepo, S: SecretSeal>(
     recovery: &R,
-    two_factor: &F,
     seal: &S,
     user: UserId,
     code: &str,
 ) -> Result<(), AppError> {
     // Spaces and case don't matter.
     let entered = code.replace(' ', "").trim().to_lowercase();
-    let Some(held) = show_code(recovery, seal, user).await? else {
+    let Some(sealed) = recovery.recovery_code(user).await? else {
         return Err(AppError::Unauthorized);
     };
-    if !same(&entered, &held.to_lowercase()) {
+    if !same(&entered, &open_code(seal, user, &sealed)?.to_lowercase()) {
         return Err(AppError::Unauthorized);
     }
-    // The removal is the claim: of two entries of the same code, one gets it.
-    if !recovery.remove_recovery_code(user).await? {
+    // The code and the methods go together: of two entries of the same code, one gets it, and a
+    // failure leaves both as they were.
+    if !recovery.spend_recovery_code(user, &sealed).await? {
         return Err(AppError::Unauthorized);
-    }
-    for factor in two_factor.list(user).await? {
-        two_factor.remove(user, factor.method).await?;
     }
     Ok(())
 }
