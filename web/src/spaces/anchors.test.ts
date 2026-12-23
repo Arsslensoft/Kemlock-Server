@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { CryptoError } from '@/crypto/types';
 import {
   defaultStores,
   indexedDbStores,
@@ -226,7 +227,7 @@ function keyed() {
     sealLocal: async (label: string, text: string) => `${worker.epoch}|${label}|${text}`,
     openLocal: async (label: string, sealed: string) => {
       const [epoch, kept, ...text] = sealed.split('|');
-      if (Number(epoch) !== worker.epoch || kept !== label) throw new Error('invalid');
+      if (Number(epoch) !== worker.epoch || kept !== label) throw new CryptoError('invalid');
       return text.join('|');
     },
   };
@@ -294,6 +295,25 @@ describe('what this browser keeps across a rotation of the root key', () => {
     await expect(anchors.load(A, SPACE)).rejects.toThrow();
     // Nothing was dropped: the canary opens.
     expect(stores.anchors.has(`canary/${A}`)).toBe(true);
+  });
+
+  it('drops nothing when the worker is locked or gone, which says nothing about the keys', async () => {
+    const { factory, stores } = fakeIndexedDb();
+    const worker = keyed();
+    const { anchors } = indexedDbStores(worker, factory);
+    await anchors.save(A, SPACE, at(3));
+    const kept = [...stores.anchors.keys()].sort();
+    const open = worker.openLocal;
+    for (const code of ['locked', 'unavailable'] as const) {
+      worker.openLocal = async () => {
+        throw new CryptoError(code);
+      };
+      await expect(anchors.load(A, SPACE)).rejects.toThrow();
+      await expect(anchors.save(A, SPACE, at(4))).rejects.toThrow();
+      expect([...stores.anchors.keys()].sort()).toEqual(kept);
+    }
+    worker.openLocal = open;
+    expect((await anchors.load(A, SPACE))?.seq).toBe(3);
   });
 
   it('makes the canary for a store from before canaries, the first time it reads one', async () => {

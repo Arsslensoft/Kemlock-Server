@@ -23,7 +23,7 @@
 //
 // Where IndexedDB isn't available (private windows in some browsers) they last until the page
 // closes, and first contact and comparisons are asked again next time: safe, only more asking.
-import type { ChainAnchor, ChainAnchorOwner, ChainAnchorPromotion } from '@/crypto/types';
+import { type ChainAnchor, type ChainAnchorOwner, type ChainAnchorPromotion, CryptoError } from '@/crypto/types';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 
 /** What seals and opens a value for the unlocked account: the crypto worker. */
@@ -381,7 +381,10 @@ export function indexedDbStores(
       try {
         await seal.openLocal(key, held);
         return 'ok';
-      } catch {
+      } catch (error) {
+        // Only a value that doesn't open says the keys changed. A locked or crashed worker says
+        // nothing, and a lock during a sync must not drop what this browser keeps.
+        if (!(error instanceof CryptoError && error.code === 'invalid')) throw error;
         await forget(account);
         await put(ANCHORS, key, '1');
         return 'stale';
