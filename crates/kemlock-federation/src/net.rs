@@ -324,6 +324,23 @@ impl<S: FedStore> WsConnector<S> {
     }
 }
 
+/// The addresses to keep for a peer whose descriptor lists `listed`: those this server dials now
+/// (`held`) that its admin typed or confirmed (`trusted`) stay, in front. The peer's own list need
+/// not have the address that works from here, such as one on a private network.
+fn admins_first(held: &[String], trusted: &[String], listed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = held
+        .iter()
+        .filter(|h| trusted.iter().any(|t| addr::same_address(t, h)))
+        .cloned()
+        .collect();
+    for address in listed {
+        if !out.iter().any(|kept| addr::same_address(kept, address)) {
+            out.push(address.clone());
+        }
+    }
+    out
+}
+
 impl<S: FedStore> Connector for WsConnector<S> {
     type Chan = SecureChannel<WsTransport>;
 
@@ -344,10 +361,17 @@ impl<S: FedStore> Connector for WsConnector<S> {
             // A key that isn't the pinned one is not "try the next address": it is the alert.
             descriptor.verify(now, Some(&pinned))?;
             let d = &descriptor.descriptor;
+            let trusted = self
+                .replica
+                .store()
+                .trusted_addresses(peer.id)
+                .await
+                .unwrap_or_default();
+            let addresses = admins_first(&peer.addresses, &trusted, &d.addresses);
             if let Err(e) = self
                 .replica
                 .store()
-                .update_peer_descriptor(peer.id, &d.operator, &d.addresses, &d.suites)
+                .update_peer_descriptor(peer.id, &d.operator, &addresses, &d.suites)
                 .await
             {
                 tracing::debug!(error = %e, "couldn't refresh what a peer's descriptor says");
@@ -416,6 +440,20 @@ impl<S: FedStore> Connector for WsConnector<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_the_admin_typed_outlasts_the_peers_own_list() {
+        let text = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let held = text(&["http://10.0.0.5:8080", "https://old.example.org"]);
+        let listed = text(&["https://a.example.org"]);
+        assert_eq!(
+            admins_first(&held, &text(&["http://10.0.0.5:8080"]), &listed),
+            text(&["http://10.0.0.5:8080", "https://a.example.org"])
+        );
+        assert_eq!(admins_first(&held, &[], &listed), listed);
+        // Listed by both: once.
+        assert_eq!(admins_first(&listed, &listed, &listed), listed);
+    }
 
     #[test]
     fn addresses_become_urls() {

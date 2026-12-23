@@ -116,7 +116,9 @@ console, key records, the session), so they are checked before each connection:
 
 - The addresses the admin chose, which are the one typed at pairing and any approved later
   (`peer_trusted_addresses`), may be `http` and may name a private network. The addresses a peer's
-  descriptor lists are the peer's say, even at pairing and on the side that only showed the code.
+  descriptor lists are the peer's say, even at pairing and on the side that only showed the code. One
+  of the admin's that this server dials stays first when a descriptor is read, whether the peer
+  lists it or not; approving other addresses replaces the list.
 - Any address of a peer that is refused by these rules puts the peer's addresses in the admin's list
   of address changes (the one a rotation's new addresses wait in), and approving it there trusts
   them. Peers paired before this rule start with none trusted, so a peer on a private network is
