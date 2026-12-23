@@ -83,7 +83,8 @@ export function describeError(error: unknown): Described {
   if (error instanceof CryptoError && error.code === 'locked') return { id: 'error.needsFullUnlock' };
   if (error instanceof ApiError) {
     switch (error.slug) {
-      // A code typed while setting up a second step (crates/kemlock-api-kem/src/problem.rs).
+      // A wrong code: typed while setting up a second step, or as the second step of a sign-in
+      // (401 there, from a server that says so; crates/kemlock-api-kem/src/problem.rs).
       case 'code-wrong':
         return { id: 'error.codeWrong' };
       case 'setup-code-wrong':

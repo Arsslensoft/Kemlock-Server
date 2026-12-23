@@ -86,6 +86,17 @@ export function SecondStep({
   const [wait, setWait] = useState(0);
   const [sendError, setSendError] = useState<Described>();
   const asked = useRef(false);
+  // Which box the last code was typed in: that it was wrong is said under that one only.
+  const [tried, setTried] = useState<StepCode>();
+  const codeError =
+    error?.id !== 'error.codeWrong'
+      ? error
+      : tried !== kind
+        ? undefined
+        : // The account has one recovery code: there is no new one to try.
+          kind === 'recovery'
+          ? { id: 'password.recoveryWrong' as const }
+          : error;
 
   async function send() {
     setSending(true);
@@ -147,8 +158,11 @@ export function SecondStep({
           label={t(FIELDS[kind].label)}
           submitLabel={t('password.codeSubmit')}
           pending={pending}
-          error={error}
-          onSubmit={(code) => onCode(code, kind)}
+          error={codeError}
+          onSubmit={(code) => {
+            setTried(kind);
+            onCode(code, kind);
+          }}
           {...(kind === 'email' ? { schema: mailedSchema } : {})}
           {...(kind === 'recovery' ? { schema: recoverySchema, text: true } : {})}
         />
