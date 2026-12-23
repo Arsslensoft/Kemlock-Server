@@ -24,8 +24,9 @@ fn first_nonempty<'a>(a: Option<&'a str>, b: Option<&'a str>) -> Option<&'a str>
     }
 }
 
-/// The `fields` cell: one `name: value` per line, split at the last `: `. A line with no `: `
-/// carries on the value above it, as a value over several lines is written.
+/// The `fields` cell: one `name: value` per line, split at the first `: `, as a value holds one far
+/// more often than a name does. A line with no `: ` carries on the value above it, as a value over
+/// several lines is written.
 fn parse_fields(cell: &str) -> Vec<CustomField> {
     let mut fields: Vec<CustomField> = Vec::new();
     let mut blank = 0usize;
@@ -34,7 +35,7 @@ fn parse_fields(cell: &str) -> Vec<CustomField> {
             blank += 1;
             continue;
         }
-        if let Some(at) = line.rfind(": ") {
+        if let Some(at) = line.find(": ") {
             fields.push(CustomField {
                 name: line[..at].to_string(),
                 value: line[at + 2..].to_string(),
@@ -174,8 +175,8 @@ mod tests {
         assert_eq!(mail.fields.len(), 2);
         assert_eq!(mail.fields[0].name, "pin");
         assert_eq!(mail.fields[0].value, "1234");
-        assert_eq!(mail.fields[1].name, "a: b");
-        assert_eq!(mail.fields[1].value, "c");
+        assert_eq!(mail.fields[1].name, "a");
+        assert_eq!(mail.fields[1].value, "b: c");
         assert_eq!(batch.logins[1].meta.folder, None);
         assert!(!batch.logins[1].meta.favorite);
         assert_eq!(batch.notes[0].text.as_deref(), Some("line one\nline two"));
@@ -193,11 +194,11 @@ mod tests {
     }
 
     #[test]
-    fn field_lines_split_at_the_last_separator() {
+    fn field_lines_split_at_the_first_separator() {
         let fields = parse_fields("a: b: c\nmore of it\n\nlone: ");
         assert_eq!(fields.len(), 2);
-        assert_eq!(fields[0].name, "a: b");
-        assert_eq!(fields[0].value, "c\nmore of it");
+        assert_eq!(fields[0].name, "a");
+        assert_eq!(fields[0].value, "b: c\nmore of it");
         assert_eq!(fields[1].name, "lone");
         assert_eq!(fields[1].value, "");
     }

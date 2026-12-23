@@ -270,6 +270,7 @@ where
         {
             return Err(AppError::LastWayIn);
         }
+        self.passkeys.check_vault_without_passkey(user, id).await?;
         Ok(())
     }
 

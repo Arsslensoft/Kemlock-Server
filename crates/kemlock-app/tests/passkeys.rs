@@ -1466,3 +1466,19 @@ async fn removing_a_security_key_racing_a_sign_in_does_not_resurrect_it() {
         }
     );
 }
+
+/// The store's rule is asked before a proof is spent, not only met by the delete.
+#[tokio::test]
+async fn a_passkey_that_alone_opens_the_vault_is_refused_at_the_check() {
+    let fx = Fx::new();
+    let user = fx.user(EMAIL).await;
+    let first = fx.register_passkey(user, "Laptop", b"cred-1").await;
+    let second = fx.register_passkey(user, "Phone", b"cred-2").await;
+    fx.passkeys.set_only_opener(first.id);
+
+    assert_eq!(
+        fx.manage().check_delete(user, first.id).await,
+        Err(AppError::LastWayIn)
+    );
+    assert_eq!(fx.manage().check_delete(user, second.id).await, Ok(()));
+}

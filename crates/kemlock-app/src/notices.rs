@@ -6,7 +6,7 @@
 
 use crate::devices::{DeviceNotices, NewDeviceNotice};
 use crate::emergency::{EmergencyNotice, EmergencyNotices};
-use kemlock_domain::{Email, SpaceId};
+use kemlock_domain::{Email, SpaceId, UserId};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -298,6 +298,7 @@ pub trait Outbox: Send + Sync {
 #[derive(Clone, Default)]
 pub struct Notices {
     outbox: Option<Arc<dyn Outbox>>,
+    nudger: Option<Arc<dyn Fn(UserId) + Send + Sync>>,
 }
 
 impl fmt::Debug for Notices {
@@ -311,14 +312,25 @@ impl fmt::Debug for Notices {
 impl Notices {
     /// A sender that only writes log lines, for a server with no mail configured.
     pub fn logging() -> Self {
-        Notices { outbox: None }
+        Notices {
+            outbox: None,
+            nudger: None,
+        }
     }
 
     /// A sender that hands every notice to `outbox`.
     pub fn with_outbox(outbox: Arc<dyn Outbox>) -> Self {
         Notices {
             outbox: Some(outbox),
+            nudger: None,
         }
+    }
+
+    /// Sets what tells an account's open devices to look.
+    #[must_use]
+    pub fn with_nudge(mut self, nudge: impl Fn(UserId) + Send + Sync + 'static) -> Self {
+        self.nudger = Some(Arc::new(nudge));
+        self
     }
 
     /// Whether notices are really mailed: an outbox is set and it sends (SMTP is configured, now,
@@ -362,6 +374,12 @@ impl DeviceNotices for Notices {
 }
 
 impl EmergencyNotices for Notices {
+    fn nudge(&self, grantor: UserId) {
+        if let Some(nudge) = &self.nudger {
+            nudge(grantor);
+        }
+    }
+
     async fn notify(&self, notice: EmergencyNotice) {
         self.send(Notice::Emergency(notice)).await;
     }

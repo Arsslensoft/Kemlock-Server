@@ -36,7 +36,7 @@ export async function saveBatch(
     const id = existing?.id ?? input.id ?? newId();
     const revision = existing ? existing.revision + 1 : 1;
     const owner = existing?.owner ?? input.owner;
-    const data = sealedData(existing, id, input.fields, now);
+    const data = sealedData(existing, id, input.fields, input.at === undefined ? now : new Date(input.at));
     const collectionId = input.recollect ?? existing?.collectionId ?? input.collectionId;
     const sealed = await sealFor(deps.crypto, {
       id,

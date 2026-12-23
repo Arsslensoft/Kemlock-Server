@@ -705,6 +705,9 @@ fn is_remote_plain_http(domain: &str) -> bool {
     }
 }
 
+/// How long a stopping server waits for the mail it still has to send.
+const MAIL_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Runs the server until it is asked to stop.
 pub async fn run(config: Config) -> Result<(), RunError> {
     if is_remote_plain_http(&config.domain) {
@@ -748,7 +751,6 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         replication,
         settings,
         mailer,
-        notices,
         admin_mail,
         push,
         ..
@@ -786,7 +788,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     // The background jobs (old tombstones, emergency-access timer, expired device approvals,
     // orphaned files) each run on one replica at a time, under a lease.
-    let background = jobs::spawn_all(&store, &api.crypto, files, &notices, &admin_mail);
+    let background = jobs::spawn_all(&store, &api.crypto, files, &api.hub.notices(), &admin_mail);
     // Retention, backups and accounts whose deletion grace period ended.
     let retention = crate::privacy::spawn_retention(
         store.clone(),
@@ -805,6 +807,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         shutdown_signal(),
     )
     .await;
+    // Mail still on its way goes out before the process ends.
+    if tokio::time::timeout(MAIL_DRAIN_TIMEOUT, api.background.drain())
+        .await
+        .is_err()
+    {
+        tracing::warn!("some mail was not sent before the server stopped");
+    }
     background.abort();
     retention.abort();
     settings_poll.abort();

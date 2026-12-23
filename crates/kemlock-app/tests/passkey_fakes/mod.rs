@@ -22,6 +22,7 @@ use time::OffsetDateTime;
 #[derive(Default)]
 struct Inner {
     passkeys: Vec<Passkey>,
+    only_opener: Option<PasskeyId>,
     challenges: HashMap<(UserId, ChallengeKind), (Vec<u8>, OffsetDateTime)>,
 }
 
@@ -52,6 +53,11 @@ impl FakePasskeys {
         self.lock().challenges.contains_key(&(user, kind))
     }
 
+    /// Makes the store say this passkey holds the only thing that opens its account's vault.
+    pub(crate) fn set_only_opener(&self, id: PasskeyId) {
+        self.lock().only_opener = Some(id);
+    }
+
     /// A passkey of `user` made directly, as if another device registered it.
     pub(crate) fn insert_for_test(&self, user: UserId, name: &str, credential_id: &[u8]) {
         self.lock().passkeys.push(Passkey {
@@ -68,6 +74,17 @@ impl FakePasskeys {
 }
 
 impl PasskeyRepo for FakePasskeys {
+    async fn check_vault_without_passkey(
+        &self,
+        _user: UserId,
+        id: PasskeyId,
+    ) -> Result<(), StoreError> {
+        if self.lock().only_opener == Some(id) {
+            return Err(StoreError::LastWayIn);
+        }
+        Ok(())
+    }
+
     async fn passkeys_of(&self, user: UserId) -> Result<Vec<Passkey>, StoreError> {
         Ok(self.of(user))
     }

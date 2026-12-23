@@ -235,9 +235,8 @@ where
 {
     guard(&api.limits.sign_in, &ip_key(authed.ip), api.now())?;
     let request: ProofRequest = body.json()?;
-    if kits(&api, &repos).show(authed.actor.user).await?.is_none() {
-        return Err(AppError::NotFound.into());
-    }
+    // No kit, or the only thing that opens the vault: said before the proof is spent.
+    kits(&api, &repos).check_remove(authed.actor.user).await?;
     require_proof(
         &api,
         &authed,

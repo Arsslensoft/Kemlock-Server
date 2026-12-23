@@ -24,6 +24,7 @@
 //! ES256. An entry with nothing to sign in with but notes is a note. Groups are folders, nested as
 //! in the file, the top group being no folder; the recycle bin's entries are skipped.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -322,6 +323,7 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
         b: Builder::new(Format::Kdbx, ctx.limits),
         trash: db.recycle_bin().map(|group| group.id()),
         sources,
+        referenced_left: Cell::new(MAX_REFERENCED_TOTAL),
     };
     walk.group(&db.root(), &mut Vec::new(), 0, false);
     walk.b.finish()
@@ -332,6 +334,8 @@ struct Walk<'a> {
     b: Builder<'a>,
     trash: Option<GroupId>,
     sources: Sources,
+    /// What the file's references may still add.
+    referenced_left: Cell<usize>,
 }
 
 /// The title, user name, password, address and notes of every entry, by its id in hex: what a
@@ -344,6 +348,9 @@ const REFERENCED: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
 /// make references that multiply.
 const MAX_REFERENCES: usize = 32;
 const MAX_REFERENCED: usize = 64 * 1024;
+/// The most text all the values made from references may hold, in one file: each is bounded, and a
+/// file can hold any number of them.
+const MAX_REFERENCED_TOTAL: usize = 8 * 1024 * 1024;
 
 fn collect_sources(group: &GroupRef<'_>, sources: &mut Sources, depth: usize) {
     for entry in group.entries() {
@@ -419,6 +426,30 @@ fn resolve(
     out
 }
 
+/// [`resolve`] for one value of a file that has `left` bytes of referenced text to give. Past that,
+/// a value keeps its references and sets `unresolved`.
+fn expand(sources: &Sources, value: &str, left: &Cell<usize>, unresolved: &mut bool) -> String {
+    if left.get() == 0 {
+        *unresolved |= value.to_ascii_uppercase().contains("{REF:");
+        return value.to_string();
+    }
+    let text = resolve(sources, value, 0, &mut MAX_REFERENCES.clone(), unresolved);
+    if text == value {
+        return text;
+    }
+    match left.get().checked_sub(text.len()) {
+        Some(rest) => {
+            left.set(rest);
+            text
+        }
+        None => {
+            left.set(0);
+            *unresolved = true;
+            value.to_string()
+        }
+    }
+}
+
 /// What a passkey in the entry's fields came to.
 enum Passkeys {
     None,
@@ -454,17 +485,9 @@ impl Walk<'_> {
     fn entry(&mut self, entry: &EntryRef<'_>, path: &[String], trashed: bool) {
         let e: &Entry = entry;
         // KeePass lets a value point at another entry's; the value it shows is the one kept.
-        let sources = &self.sources;
+        let (sources, left) = (&self.sources, &self.referenced_left);
         let mut unresolved = false;
-        let mut read = |value: &str| {
-            resolve(
-                sources,
-                value,
-                0,
-                &mut MAX_REFERENCES.clone(),
-                &mut unresolved,
-            )
-        };
+        let mut read = |value: &str| expand(sources, value, left, &mut unresolved);
         let title = read(e.get("Title").unwrap_or(""));
         let title = title.as_str();
         if trashed {
@@ -1169,6 +1192,25 @@ mod tests {
         let own = format!("{{REF:P@I:{}}}", "f".repeat(32));
         assert_eq!(read(&own), (own.clone(), true));
         assert_eq!(read("{REF:open"), ("{REF:open".to_string(), false));
+    }
+
+    #[test]
+    fn references_add_no_more_than_the_file_may() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let mut sources = Sources::new();
+        let long = "n".repeat(1000);
+        sources.insert(id.to_string(), ["", "", "", "", &long].map(str::to_string));
+        let value = format!("{{REF:N@I:{id}}}");
+        let left = Cell::new(1500);
+        let mut unresolved = false;
+        assert_eq!(expand(&sources, &value, &left, &mut unresolved), long);
+        assert!(!unresolved);
+        assert_eq!(expand(&sources, &value, &left, &mut unresolved), value);
+        assert!(unresolved);
+        // A value with no reference costs nothing and is never held back.
+        let mut plain = false;
+        assert_eq!(expand(&sources, "plain", &left, &mut plain), "plain");
+        assert!(!plain);
     }
 
     #[test]

@@ -322,6 +322,7 @@ fn doc_opaque_start() {}
     responses(
         (status = 200, description = "Signed in, or a second step is needed", body = SignInResponse),
         (status = 401, description = "Wrong credentials, or a DPoP error (use_dpop_nonce carries DPoP-Nonce)", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 429, description = "Too many tries for the account: wait Retry-After seconds, then begin again at `opaque/start`. The login state sent is used up", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -367,6 +368,7 @@ fn doc_opaque2_login_start() {}
     responses(
         (status = 200, description = "Signed in, or a second step is needed", body = SignInResponse),
         (status = 401, description = "Wrong credentials or MAC mismatch", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 429, description = "Too many tries for the account: wait Retry-After seconds, then begin again at `login/start`. The login state sent is used up", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

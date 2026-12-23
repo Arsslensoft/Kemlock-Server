@@ -189,7 +189,14 @@ where
             return Ok(Erasure::Scheduled { due });
         }
         let due = now + Duration::days(i64::from(grace));
-        self.eraser.schedule_erasure(user, now, due).await?;
+        // The store looks for another admin again as it writes: one may have scheduled their
+        // own deletion since the check above.
+        match self.eraser.schedule_erasure(user, now, due).await {
+            Err(StoreError::Backend(why)) if why == super::LAST_ADMIN => {
+                return Err(AppError::Invalid(LAST_ADMIN_REFUSAL));
+            }
+            other => other?,
+        }
         // The sessions end now: a new stamp makes every token of the account stale. Only the
         // stamp is written, so a rotation that finished meanwhile keeps its keys.
         self.users
