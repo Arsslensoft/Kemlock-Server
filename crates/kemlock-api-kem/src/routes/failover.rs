@@ -27,7 +27,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use kemlock_app::devices::DeviceKeySignIn;
 use kemlock_app::federation_view::SharedView;
-use kemlock_app::ports::TokenSigner;
+use kemlock_app::ports::{StoreError, TokenSigner};
 use kemlock_app::sso::RequireSso;
 use kemlock_app::{AppError, Sessions, b64url};
 use kemlock_domain::{DeviceId, UserId};
@@ -44,7 +44,7 @@ pub(crate) async fn may_use_device_key(
     device: DeviceId,
     jkt: &str,
 ) -> Result<bool, Problem> {
-    let store = |e| Problem::from(AppError::from(e));
+    let store = |e: StoreError| Problem::from(AppError::from(e));
     if view.is_replica_account(user).await.map_err(store)? {
         return Ok(true);
     }
