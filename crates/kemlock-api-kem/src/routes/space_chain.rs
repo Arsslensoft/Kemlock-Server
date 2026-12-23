@@ -502,6 +502,11 @@ impl From<AppendError> for Problem {
                 "A held item isn't in a collection the request rotates",
             )
             .detail(why),
+            AppendError::CollectionNotEmpty => Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "collection-not-empty",
+                "The collection still holds items",
+            ),
             AppendError::SignatureRequired => {
                 Problem::from(AppError::Item(ItemError::SignatureRequired))
             }

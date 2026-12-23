@@ -18,7 +18,7 @@ use super::chain_project::{
     Batch, custom_of, id_of, permission_of, policies_of, project, role_of, user_of,
 };
 use super::error::SpacesError;
-use super::ports::{SpaceItemInfo, SpaceRepo};
+use super::ports::{COLLECTION_HOLDS_ITEMS, SpaceItemInfo, SpaceRepo};
 use super::support::record;
 use crate::authenticate::Actor;
 use crate::dedup::TagStore;
@@ -95,6 +95,9 @@ pub enum AppendError {
     /// The request holds an item that isn't in a collection whose key one of its `keys` records
     /// replaces (`422`).
     HeldNotRotated(&'static str),
+    /// A record deletes a collection that still holds a live item (`422`
+    /// `collection-not-empty`; docs/crypto.md, "Server rules").
+    CollectionNotEmpty,
     /// The space takes signed writes only and a re-written `kem1` item carries no signature
     /// (`422` `signature-required`; docs/crypto.md, "Signed item writes").
     SignatureRequired,
@@ -493,6 +496,9 @@ where
                 StoreError::Duplicate => AppendError::Invalid(
                     "a collection or group id is already used by another space",
                 ),
+                StoreError::Backend(m) if m == COLLECTION_HOLDS_ITEMS => {
+                    AppendError::CollectionNotEmpty
+                }
                 other => other.into(),
             })?;
         match outcome {

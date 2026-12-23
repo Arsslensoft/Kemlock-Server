@@ -6,7 +6,7 @@
 
 use super::error::SpacesError;
 use super::key_boxes::KeyBoxVerifier;
-use super::ports::{SpaceChanges, SpaceRepo};
+use super::ports::{COLLECTION_HOLDS_ITEMS, SpaceChanges, SpaceRepo};
 use super::support::{SealedCollectionKey, key_changes, load_open, record};
 use crate::authenticate::Actor;
 use crate::ports::{Clock, EventLog};
@@ -237,7 +237,7 @@ impl<R: SpaceRepo, V: EventLog, C: Clock> DeleteCollection<R, V, C> {
             .iter()
             .any(|i| i.collection == Some(collection) && !i.deleted)
         {
-            return Err(SpaceError::Invalid("the collection still holds items").into());
+            return Err(SpaceError::Invalid(COLLECTION_HOLDS_ITEMS).into());
         }
         self.spaces
             .apply(SpaceChanges {

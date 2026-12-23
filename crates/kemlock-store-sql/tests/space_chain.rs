@@ -13,11 +13,12 @@ use chain_kit::{Chain, Person, Step};
 use common::{draft, memory, put, tombstone};
 use kemlock_app::SyncDelta;
 use kemlock_app::SyncOutcome;
-use kemlock_app::ports::ItemStore;
+use kemlock_app::ports::{ItemStore, StoreError};
 use kemlock_app::spaces::chain_project::{Batch, project};
 use kemlock_app::spaces::{
-    AppendOutcome, ChainAppend, ChainHead, ExternalChangeMode, ExternalSource, PendingChange,
-    PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo, StoredName, StoredRecord, StoredSeal,
+    AppendOutcome, COLLECTION_HOLDS_ITEMS, ChainAppend, ChainHead, ExternalChangeMode,
+    ExternalSource, PendingChange, PendingExternal, SpaceChainRepo, SpaceChanges, SpaceRepo,
+    StoredName, StoredRecord, StoredSeal,
 };
 use kemlock_crypto::space_chain::{self as sc, KeyRef, NameTarget};
 use kemlock_domain::spaces::{
@@ -1176,4 +1177,34 @@ async fn usage_mysql_when_configured() {
     if let Some(store) = common::external("KEMLOCK_TEST_MYSQL_URL").await {
         all(&store).await;
     }
+}
+
+#[tokio::test]
+async fn an_append_that_deletes_a_collection_with_a_live_item_stores_nothing() {
+    let store = memory().await;
+    let space = SpaceId(Uuid::new_v4());
+    let sam = UserId(Uuid::new_v4());
+    let id = CollectionId(Uuid::new_v4());
+    let sam_keys = Person::new(*sam.0.as_bytes(), 1);
+    let mut real = Real::new(space);
+    let create = real.chain.create(&sam_keys, *id.as_bytes());
+    real.store(&store, &[create]).await;
+    let owner = Owner::Space(space);
+    let item = write(&store, id, under(draft(ItemId::random(), owner, None, 1), 1)).await;
+
+    let before = real.head.expect("a head");
+    let mut delete = append(Some(before), vec![record(before.seq + 1, 9, sam)]);
+    delete.changes = SpaceChanges::new(space);
+    delete.changes.collections_removed = vec![id];
+    assert_eq!(
+        store.chain_append(space, delete).await,
+        Err(StoreError::Backend(COLLECTION_HOLDS_ITEMS.to_owned()))
+    );
+    assert_eq!(store.chain_head(space).await, Ok(Some(before)));
+    assert_eq!(
+        SpaceRepo::item_collections(&store, &[item.id])
+            .await
+            .expect("links"),
+        vec![(item.id, id)]
+    );
 }

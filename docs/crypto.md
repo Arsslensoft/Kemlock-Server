@@ -2025,7 +2025,9 @@ State: the collection's parent is `parent`, or none.
 ```
 
 - `collection` exists, and no collection has it as parent (invalid). The server also refuses it
-  while the collection holds a live item.
+  while the collection holds a live item (`422` `collection-not-empty`), checked in the
+  transaction that appends the record, so no item write lands between the check and the delete.
+  A replica applying its home's records doesn't check.
 
 State: the collection, its grants, its seals, key checks and commitments are gone, and its id is
 retired. Nobody holds a key of it any more, so nothing is marked; a client refuses every item that

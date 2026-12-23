@@ -7,7 +7,8 @@ mod common;
 use common::{draft, memory, user};
 use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
-    AcceptInvitation, BundleFingerprints, ChangePasswordRepo, ChangePasswordRequest,
+    AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangePasswordRepo,
+    ChangePasswordRequest,
     CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
     GetSpace, InviteInput, InviteMember, KeyReplacement, MEMBER_CHANGED, NewCollection,
     OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey,
@@ -763,6 +764,12 @@ async fn deleting_a_collection_clears_its_grants_keys_and_item_links() {
         .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
         .await
         .expect("Sam writes");
+    let mut delete = write(space, id, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes the item");
     let collection = SpaceRepo::load(&store, space)
         .await
         .expect("loads")
@@ -879,6 +886,13 @@ async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
         .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
         .await
         .expect("Sam writes");
+    let mut delete = write(space, id, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes the item");
+    // A request left over for the deleted item: the collection's delete takes it too.
     ask(&store, space, id, sam.id).await;
     // Another space's request for the same item id is not this space's to lose.
     let elsewhere = SpaceId::random();
@@ -901,6 +915,42 @@ async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
             .expect("read")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn a_collection_that_holds_a_live_item_is_not_deleted() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    let id = ItemId::random();
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, write(space, id, None, 1, 1))
+        .await
+        .expect("Sam writes");
+    let delete_collection = || SpaceChanges {
+        collections_removed: vec![everyone],
+        ..SpaceChanges::new(space)
+    };
+    assert_eq!(
+        SpaceRepo::apply(&store, delete_collection()).await,
+        Err(StoreError::Backend(COLLECTION_HOLDS_ITEMS.to_owned()))
+    );
+    assert_eq!(
+        SpaceRepo::item_collections(&store, &[id])
+            .await
+            .expect("links"),
+        vec![(id, everyone)]
+    );
+
+    let mut delete = write(space, id, Some(1), 2, 1);
+    delete.sealed = None;
+    put_space_item(&store)
+        .execute(&actor(sam.id), everyone, delete)
+        .await
+        .expect("Sam deletes the item");
+    SpaceRepo::apply(&store, delete_collection())
+        .await
+        .expect("an empty collection is deleted");
 }
 
 fn put_space_batch(

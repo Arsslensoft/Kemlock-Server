@@ -6,7 +6,7 @@
 //! (`write_in`), so its change id, sequence number and optimistic revision check are exactly an
 //! ordinary item's, and its collection is recorded in the same transaction.
 
-use super::items::{release_written, write_in};
+use super::items::{lock_meta, release_written, write_in};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::change_password_requests as cp_requests;
@@ -19,8 +19,8 @@ use crate::tables::space_tables::{
 };
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{
-    ExternalChangeMode, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED, PendingExternal,
-    SpaceChanges, SpaceItemInfo, SpaceRepo,
+    COLLECTION_HOLDS_ITEMS, ExternalChangeMode, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED,
+    PendingExternal, SpaceChanges, SpaceItemInfo, SpaceRepo,
 };
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member,
@@ -444,6 +444,9 @@ impl SqlStore {
         };
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            // Item writes take this lock too, so none lands between the check of a collection's
+            // items and its delete. Always first, before any space row.
+            lock_meta(&txn).await?;
             // The gate orders the changes of this process; several servers on one PostgreSQL or
             // MySQL order them on the space row, which each transaction locks before it counts the
             // owners. SQLite has the one writer connection and no row locks.
@@ -468,6 +471,7 @@ impl SqlStore {
                 }
             }
             let had_owner = touches_members && has_confirmed_owner(&txn, space).await?;
+            ensure_collections_empty(&txn, space, &changes.collections_removed).await?;
             apply_in(&txn, changes, false).await?;
             if had_owner
                 && !has_confirmed_owner(&txn, space).await?
@@ -489,6 +493,45 @@ impl SqlStore {
         let txn = self.writer().begin().await.store()?;
         let outcome = apply_in(&txn, changes, creating).await;
         finish(txn, outcome, "a failed space change").await
+    }
+}
+
+/// Refuses (`COLLECTION_HOLDS_ITEMS`) when one of `collections` of `space` still holds a live item:
+/// deleting it would leave the item in no collection, which nobody can read or move. The caller
+/// holds the `server_meta` lock. A replica applying its home's records doesn't ask: it takes the
+/// removal and the items in whichever order they arrive.
+pub(super) async fn ensure_collections_empty(
+    txn: &DatabaseTransaction,
+    space: Uuid,
+    collections: &[CollectionId],
+) -> Result<(), StoreError> {
+    if collections.is_empty() {
+        return Ok(());
+    }
+    let in_them = Query::select()
+        .expr(Expr::col((
+            item_collections::Entity,
+            item_collections::Column::ItemId,
+        )))
+        .from(item_collections::Entity)
+        .and_where(item_collections::Column::SpaceId.eq(space))
+        .and_where(
+            item_collections::Column::CollectionId
+                .is_in(collections.iter().map(|c| c.0).collect::<Vec<Uuid>>()),
+        )
+        .take();
+    let live: Option<Uuid> = item_rows::Entity::find()
+        .select_only()
+        .column(item_rows::Column::Id)
+        .filter(item_rows::Column::Id.in_subquery(in_them))
+        .filter(item_rows::Column::DeletedAt.is_null())
+        .into_tuple()
+        .one(txn)
+        .await
+        .store()?;
+    match live {
+        Some(_) => Err(StoreError::Backend(COLLECTION_HOLDS_ITEMS.to_owned())),
+        None => Ok(()),
     }
 }
 

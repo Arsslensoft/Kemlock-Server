@@ -83,6 +83,10 @@ impl SpaceChanges {
 /// writes. [`SpacesError`](super::SpacesError) turns it into `SpaceError::LastOwner`.
 pub const OWNER_REQUIRED: &str = "a space needs at least one confirmed owner";
 
+/// Why a store refuses to delete a collection that still holds a live item, checked in the
+/// transaction that deletes it, so no write can land between the check and the delete.
+pub const COLLECTION_HOLDS_ITEMS: &str = "the collection still holds items";
+
 /// What a store says (as `StoreError::Backend`) when it refuses `SpaceRepo::apply` because a member
 /// named in `members_expected` is gone or in another state than the change was made from: the
 /// invitee accepting while an admin removes them, say. [`SpacesError`](super::SpacesError) turns it

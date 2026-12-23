@@ -57,6 +57,9 @@ impl From<StoreError> for SpacesError {
                     "the member changed while this was being done: try again",
                 ))
             }
+            StoreError::Backend(message) if message == super::ports::COLLECTION_HOLDS_ITEMS => {
+                SpacesError::Rule(SpaceError::Invalid(super::ports::COLLECTION_HOLDS_ITEMS))
+            }
             StoreError::Backend(message) => SpacesError::Store(message),
         }
     }
