@@ -99,8 +99,11 @@ ingress:
 # /alive is liveness (the process serves requests); /health is readiness (it also checks the
 # database, migrations and file storage).
 probes:
+  # The server listens only once an upgrade's backup and migrations are done, which takes as long
+  # as the database and the attachments are large. A pod killed in the middle starts over, so give
+  # it an hour (1800 x 2 s) rather than loop.
   startup:
-    failureThreshold: 30
+    failureThreshold: 1800
     periodSeconds: 2
   liveness:
     periodSeconds: 20
