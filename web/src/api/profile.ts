@@ -101,7 +101,13 @@ export function createProfileApi(http: Http) {
     firstPassword: (first: NewCredential & { proof: WebauthnProof }) =>
       http.send({ method: 'POST', path: '/kem/v1/account/password/first', body: first }),
     changePassword: (change: PasswordChange) =>
-      http.request<PasswordChanged>({ method: 'PUT', path: '/kem/v1/account/password', body: change }),
+      http.request<PasswordChanged>({
+        method: 'PUT',
+        path: '/kem/v1/account/password',
+        body: change,
+        // The page holds its session meanwhile, which must not last as long as a dead connection.
+        timeoutMs: 30_000,
+      }),
     /** Mails a link to the new address; nothing changes until it is opened. */
     requestEmailChange: (change: EmailChange) =>
       http.request<EmailChangeRequested>({ method: 'POST', path: '/kem/v1/account/email', body: change }),

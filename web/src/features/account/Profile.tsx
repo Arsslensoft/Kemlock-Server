@@ -23,7 +23,19 @@ const profileKey = ['profile'] as const;
 const deps: ProfileDeps = {
   api: {
     credentialsStart: profileApi.credentialsStart,
-    changePassword: profileApi.changePassword,
+    // Signing the other devices out changes the account's security stamp, which ends this device's
+    // tokens with theirs before the answer with its new ones is here: another call refused
+    // meanwhile must not end the session.
+    async changePassword(change) {
+      const release = api.holdSession();
+      try {
+        const changed = await profileApi.changePassword(change);
+        if (changed.tokens) session.tokenStore.set(tokensFromResponse(changed.tokens, Date.now()));
+        return changed;
+      } finally {
+        release();
+      }
+    },
     requestEmailChange: profileApi.requestEmailChange,
     prelogin: api.prelogin,
     ...(api.preloginInfo ? { preloginInfo: api.preloginInfo } : {}),
@@ -129,10 +141,9 @@ export default function Profile() {
         async changePassword(input) {
           setPasswordNotice(undefined);
           const done = await password.run(async () => {
-            const changed = await changePassword(deps, { email: current.email, ...input });
-            // Signing the other devices out changed the account's security stamp, which ended this
-            // device's tokens with theirs: the answer holds the ones to go on with.
-            if (changed.tokens) session.tokenStore.set(tokensFromResponse(changed.tokens, Date.now()));
+            await changePassword(deps, { email: current.email, ...input });
+            // What was refused while the session changed is asked for again.
+            void queryClient.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' });
             // A change of address asked for before is dropped with the old password.
             await queryClient.invalidateQueries({ queryKey: profileKey });
             return true;

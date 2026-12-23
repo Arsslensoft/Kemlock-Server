@@ -185,10 +185,26 @@ test('Profile: the name, the address and the master password', async ({ page }) 
   // spent by the refusals, which never reached the server, but a failed try empties its box.
   await pw.getByLabel('Current master password').fill(ADMIN.password);
   await pw.getByLabel('Second-step code').fill(code);
+  // The server ends this tab's old session before its answer with the new one is here. The answer is
+  // kept back until another call was refused, and its renewal too: the tab must stay open.
+  let refusedMeanwhile = false;
+  await page.route(
+    '**/kem/v1/account/password',
+    async (route) => {
+      const response = await route.fetch();
+      const refused = page.waitForResponse((r) => r.url().endsWith('/kem/v1/auth/token') && r.status() === 401);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await refused;
+      refusedMeanwhile = true;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
   await pw.getByRole('button', { name: 'Change master password' }).click();
   await expect(page.getByText('Your master password is changed, and your other devices are signed out.')).toBeVisible({
     timeout: 60_000,
   });
+  expect(refusedMeanwhile).toBe(true);
   await expect(pw.getByLabel('Current master password')).toHaveValue('');
   await expect(pw.getByLabel('Second-step code')).toHaveValue('');
 

@@ -340,6 +340,7 @@ describe('the profile client', () => {
       method: 'PUT',
       path: '/kem/v1/account/password',
       body: { ...record, signOutOthers: true },
+      timeoutMs: 30_000,
     });
     await profile.requestEmailChange({ ...record, email: 'new@example.org' });
     expect(request).toHaveBeenLastCalledWith({

@@ -229,6 +229,19 @@ describe('tokens', () => {
     expect(t.headersOf(2)['Authorization']).toBe('DPoP access-2');
   });
 
+  it('gives up on a call with a time limit, as a network error', async () => {
+    const t = setup([], fresh);
+    t.fetch.mockImplementation(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error));
+        }),
+    );
+    await expect(
+      t.api.request({ method: 'PUT', path: '/kem/v1/account/password', body: {}, timeoutMs: 20 }),
+    ).rejects.toBeInstanceOf(NetworkError);
+  });
+
   it('does not refresh on a 401 unauthorized without WWW-Authenticate error="invalid_token"', async () => {
     const t = setup([problem(401, 'unauthorized')], fresh);
     await expect(t.api.sync()).rejects.toMatchObject({ status: 401, slug: 'unauthorized' });

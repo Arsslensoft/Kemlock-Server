@@ -94,6 +94,8 @@ export interface Call {
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   headers?: Record<string, string>;
+  /** Gives up after this long, as a network error. Without it the browser decides. */
+  timeoutMs?: number;
   /** A 304 is an answer, not an error (sync). */
   allowNotModified?: boolean;
 }
@@ -154,7 +156,7 @@ export function createApi(deps: ApiDeps) {
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let nonce: string | undefined;
   let refreshing: Promise<Tokens> | undefined;
-  /** Key replacements at work (`holdSession`): meanwhile a refused renewal ends nothing. */
+  /** Key replacements and password changes at work (`holdSession`): meanwhile a refused renewal ends nothing. */
   let held = 0;
 
   function end(): void {
@@ -197,6 +199,7 @@ export function createApi(deps: ApiDeps) {
         cache: 'no-store',
         credentials: 'same-origin',
         referrerPolicy: 'no-referrer',
+        ...(call.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(call.timeoutMs) }),
       });
     } catch (cause) {
       throw new NetworkError(cause);
@@ -319,7 +322,7 @@ export function createApi(deps: ApiDeps) {
      * back the Response (a file). Every one carries the DPoP proof and the refresh described above.
      */
     /**
-     * For a step that ends this session's tokens and hands out others, such as a key replacement:
+     * For a step that ends this session's tokens and hands out others (a key replacement, a new password):
      * until the returned function is called, a refused renewal does not end the session. Calls
      * still fail meanwhile. A session that really ended is found by the next call after.
      */
