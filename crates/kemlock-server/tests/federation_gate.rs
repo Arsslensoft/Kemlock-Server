@@ -1799,10 +1799,7 @@ async fn a_device_added_at_one_new_home_survives_the_next_promotion_elsewhere() 
     for user in [&owner, &member] {
         UserRepo::insert(a.store(), user).await.expect("an account");
     }
-    let (old_key, new_key) = (
-        Arc::new(DpopSigner::es256()),
-        Arc::new(DpopSigner::es256()),
-    );
+    let (old_key, new_key) = (Arc::new(DpopSigner::es256()), Arc::new(DpopSigner::es256()));
     let [old, new] = [&old_key, &new_key].map(|key| Device {
         id: DeviceId::random(),
         user: member.id,

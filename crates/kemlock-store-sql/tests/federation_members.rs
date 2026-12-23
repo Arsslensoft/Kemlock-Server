@@ -63,10 +63,7 @@ async fn held(store: &SqlStore, id: UserId) -> Vec<DeviceId> {
 }
 
 async fn signed_out(store: &SqlStore, id: UserId) -> Vec<DeviceId> {
-    store
-        .signed_out_devices(id, 1024)
-        .await
-        .expect("sign-outs")
+    store.signed_out_devices(id, 1024).await.expect("sign-outs")
 }
 
 async fn found(store: &SqlStore, id: UserId) -> Option<User> {

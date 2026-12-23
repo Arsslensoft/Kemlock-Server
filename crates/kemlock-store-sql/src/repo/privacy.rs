@@ -17,13 +17,13 @@ use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
 use crate::tables::erased_owners;
-use crate::tables::federation_wiring::{erased_accounts, signed_out_devices};
 use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
 };
 use crate::tables::federation_keys::learned_keys;
 use crate::tables::federation_logs::peer_events;
+use crate::tables::federation_wiring::{erased_accounts, signed_out_devices};
 use crate::tables::federation_wiring::{
     federation_erasures, peer_blob_cursors, replicated_accounts, vault_offers, vault_rank_pins,
 };
