@@ -20,6 +20,10 @@ use kemlock_domain::{User, UserId};
 use subtle::ConstantTimeEq;
 use time::{Duration, OffsetDateTime};
 
+/// How many files an erasure deletes before it answers. The rest stay queued for the file job,
+/// so a large vault doesn't run into the request timeout.
+const DELETED_AT_ONCE: usize = 200;
+
 /// What an erasure that would leave the server with no admin is refused with.
 const LAST_ADMIN_REFUSAL: &str = "the last admin can't be deleted";
 
@@ -91,14 +95,33 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, C: Clock> Reauthenticate<U, P,
     }
 }
 
+/// Deletes the files erasures queued and left behind, taking each off the queue once it is gone.
+/// The server's file job runs it, so a timeout, a restart or a storage error costs a delay and not
+/// the file. Returns how many went.
+pub async fn delete_queued_files<E: AccountEraser, F: ErasureFiles>(
+    eraser: &E,
+    files: &F,
+) -> Result<u64, StoreError> {
+    let mut deleted = 0;
+    for blob in eraser.queued_blobs().await? {
+        match files.delete_blob(blob).await {
+            Ok(()) => {
+                eraser.blob_deleted(blob).await?;
+                deleted += 1;
+            }
+            Err(e) => tracing::warn!(error = %e, "couldn't delete a queued file"),
+        }
+    }
+    Ok(deleted)
+}
+
 /// What an erasure did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ErasureReport {
     pub rows: ErasedRows,
-    /// Files deleted.
+    /// Files deleted before answering.
     pub files_deleted: u64,
-    /// Files that couldn't be deleted. Their rows are gone, so the file is left for the
-    /// attachment purge or an operator; it is a leak of space, not of the vault.
+    /// Files that couldn't be deleted. They stay queued, and the file job tries again.
     pub files_failed: u64,
 }
 
@@ -197,9 +220,17 @@ where
             other => other?,
         };
 
+        // The event holds no name or email, and names the admin who acted, never the erased
+        // account. It goes first: deleting the files can outlast the request.
+        let actor = match requested_by {
+            Requester::Admin(admin) => Some(admin),
+            Requester::Account | Requester::Retention => None,
+        };
+        self.record("account.erased", actor, None).await;
+
         let mut files_deleted = 0u64;
         let mut files_failed = 0u64;
-        for blob in &rows.blobs {
+        for blob in rows.blobs.iter().take(DELETED_AT_ONCE) {
             match self.files.delete_blob(*blob).await {
                 Ok(()) => files_deleted += 1,
                 Err(e) => {
@@ -209,13 +240,6 @@ where
             }
         }
 
-        // The event holds no name or email, and names the admin who acted, never the erased
-        // account.
-        let actor = match requested_by {
-            Requester::Admin(admin) => Some(admin),
-            Requester::Account | Requester::Retention => None,
-        };
-        self.record("account.erased", actor, None).await;
         Ok(Erasure::Erased(ErasureReport {
             rows,
             files_deleted,

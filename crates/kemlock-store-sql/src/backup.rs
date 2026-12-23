@@ -41,7 +41,8 @@ use crate::tables::space_report_meta;
 use crate::tables::space_tables;
 use crate::tables::sso;
 use crate::tables::{
-    account_bundles, admin, attachments, auth_requests, change_password_requests, changes,
+    account_bundles, admin, attachments, auth_requests, blob_deletions, change_password_requests,
+    changes,
     custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals, email_changes,
     email_confirmations, emergency_access, events, federation, federation_insight, federation_keys,
     federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
@@ -268,6 +269,7 @@ fn registry() -> Result<Vec<TableSpec>, StoreError> {
         space_recovery::Entity,
         change_password_requests::Entity,
         space_report_meta::Entity,
+        blob_deletions::Entity,
     )
     .into_iter()
     .collect()

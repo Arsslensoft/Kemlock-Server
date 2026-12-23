@@ -635,6 +635,17 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert_eq!(rows.sends, 1);
     assert_eq!(rows.blobs.len(), 2, "{rows:?}");
     assert!(rows.blobs.contains(&ada_blob) && rows.blobs.contains(&ada_send_blob));
+    // Both files are queued with the erasure, until each is deleted.
+    let queued = AccountEraser::queued_blobs(&store).await.expect("the queue");
+    assert_eq!(queued.len(), 2);
+    assert!(queued.contains(&ada_blob) && queued.contains(&ada_send_blob));
+    AccountEraser::blob_deleted(&store, ada_blob)
+        .await
+        .expect("dequeued");
+    assert_eq!(
+        AccountEraser::queued_blobs(&store).await,
+        Ok(vec![ada_send_blob])
+    );
     assert_eq!(SendRepo::send_by_id(&store, adas_send.id).await, Ok(None));
     assert_eq!(
         SendRepo::send_by_id(&store, bobs_send.id).await,

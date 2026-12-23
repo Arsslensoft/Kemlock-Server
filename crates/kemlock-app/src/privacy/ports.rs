@@ -147,6 +147,13 @@ pub trait AccountEraser: Send + Sync {
         user: &User,
     ) -> impl Future<Output = Result<ErasedRows, StoreError>> + Send;
 
+    /// Files an erasure removed the rows of that are not yet known to be deleted, oldest first.
+    /// The erasure queues them in its own transaction.
+    fn queued_blobs(&self) -> impl Future<Output = Result<Vec<BlobId>, StoreError>> + Send;
+
+    /// Takes a deleted file off the queue.
+    fn blob_deleted(&self, blob: BlobId) -> impl Future<Output = Result<(), StoreError>> + Send;
+
     /// Marks the account for erasure at `due`, for the grace period of a deleted account.
     fn schedule_erasure(
         &self,

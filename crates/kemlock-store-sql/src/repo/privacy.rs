@@ -9,6 +9,7 @@ use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
 use crate::store::SqlStore;
 use crate::tables::attachments;
+use crate::tables::blob_deletions;
 use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
@@ -75,6 +76,9 @@ const ERASED: &str = "[erased]";
 
 /// How many ids go into one `IN (...)` list.
 const CHUNK: usize = 500;
+
+/// How many queued files one pass of the file job takes.
+const QUEUE_PAGE: u64 = 1000;
 
 impl SqlStore {
     /// A small named value the server keeps for itself (`settings`), if there is one.
@@ -288,6 +292,30 @@ fn redact(text: &str, needles: &[String]) -> Option<String> {
     changed.then_some(out)
 }
 
+/// Writes down, in the erasing transaction, files that are about to lose their rows.
+async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), StoreError> {
+    let queued_at = OffsetDateTime::now_utc().unix_timestamp();
+    for chunk in blobs.chunks(CHUNK) {
+        let rows = chunk.iter().map(|blob| blob_deletions::ActiveModel {
+            blob_id: Set(blob.to_uuid()),
+            queued_at: Set(queued_at),
+        });
+        let queued = blob_deletions::Entity::insert_many(rows)
+            .on_conflict(
+                OnConflict::column(blob_deletions::Column::BlobId)
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .exec(txn)
+            .await;
+        match queued {
+            Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => {}
+            Err(err) => return Err(map_db(err)),
+        }
+    }
+    Ok(())
+}
+
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
@@ -304,8 +332,9 @@ async fn delete_owner_data(
         .all(txn)
         .await
         .store()?;
-    out.blobs
-        .extend(files.iter().map(|f| BlobId::from_uuid(f.blob_id)));
+    let blobs: Vec<BlobId> = files.iter().map(|f| BlobId::from_uuid(f.blob_id)).collect();
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
 
     attachments::Entity::delete_many()
         .filter(attachments::Column::OwnerType.eq(owner_type))
@@ -680,12 +709,13 @@ async fn erase_in(
         .all(txn)
         .await
         .store()?;
-    out.blobs.extend(
-        theirs
-            .iter()
-            .filter_map(|send| send.file_blob_id)
-            .map(BlobId::from_uuid),
-    );
+    let blobs: Vec<BlobId> = theirs
+        .iter()
+        .filter_map(|send| send.file_blob_id)
+        .map(BlobId::from_uuid)
+        .collect();
+    queue_blobs(txn, &blobs).await?;
+    out.blobs.extend(blobs);
     out.sends = sends::Entity::delete_many()
         .filter(sends::Column::OwnerId.eq(uid))
         .exec(txn)
@@ -1018,6 +1048,57 @@ impl AccountEraser for SqlStore {
                 .map(|row| row.user_id),
         );
         Ok(others.iter().all(|id| gone.contains(id)))
+    }
+
+    async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
+        let db = self.reader();
+        let queued: Vec<Uuid> = blob_deletions::Entity::find()
+            .order_by_asc(blob_deletions::Column::QueuedAt)
+            .limit(QUEUE_PAGE)
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(|row| row.blob_id)
+            .collect();
+        // A file a row names again (a vault copied back from a peer) stays, and leaves the queue.
+        let mut named: HashSet<Uuid> = HashSet::new();
+        for chunk in queued.chunks(CHUNK) {
+            named.extend(
+                attachments::Entity::find()
+                    .filter(attachments::Column::BlobId.is_in(chunk.to_vec()))
+                    .all(db)
+                    .await
+                    .store()?
+                    .into_iter()
+                    .map(|row| row.blob_id),
+            );
+            named.extend(
+                sends::Entity::find()
+                    .filter(sends::Column::FileBlobId.is_in(chunk.to_vec()))
+                    .all(db)
+                    .await
+                    .store()?
+                    .into_iter()
+                    .filter_map(|row| row.file_blob_id),
+            );
+        }
+        for blob in &named {
+            self.blob_deleted(BlobId::from_uuid(*blob)).await?;
+        }
+        Ok(queued
+            .into_iter()
+            .filter(|blob| !named.contains(blob))
+            .map(BlobId::from_uuid)
+            .collect())
+    }
+
+    async fn blob_deleted(&self, blob: BlobId) -> Result<(), StoreError> {
+        blob_deletions::Entity::delete_by_id(blob.to_uuid())
+            .exec(self.writer())
+            .await
+            .store()?;
+        Ok(())
     }
 
     /// The owners are checked again in the erasure's own transaction, under the spaces' row locks:

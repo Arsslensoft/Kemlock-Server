@@ -9,6 +9,7 @@ use kemlock_app::b64url;
 use kemlock_app::error::AppError;
 use kemlock_app::ports::{Clock, DeviceRepo, Event, UserRepo};
 use kemlock_app::privacy::{
+    delete_queued_files,
     AccountEraser, EraseAccount, ErasedRows, Erasure, ExportAccount, ExportIncident,
     ExportProcessingSummary, IncidentRequest, NewSignIn, PrivacyLog, PrivacySettings,
     ProcessingInputs, Reauthenticate, Requester, RunRetention, TwoFactorInfo,
@@ -308,6 +309,13 @@ async fn files_that_wont_delete_are_counted_not_fatal() {
     assert_eq!(report.files_deleted, 0);
     assert_eq!(report.files_failed, 1);
     assert_eq!(privacy.lock().erased, vec![user.id], "the rows went");
+
+    // The file stays queued until the file job can delete it.
+    assert_eq!(delete_queued_files(&privacy, &privacy).await, Ok(0));
+    assert_eq!(privacy.lock().queued_blobs.len(), 1);
+    privacy.lock().fail_files = false;
+    assert_eq!(delete_queued_files(&privacy, &privacy).await, Ok(1));
+    assert!(privacy.lock().queued_blobs.is_empty());
 }
 
 #[tokio::test]

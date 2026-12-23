@@ -34,6 +34,7 @@ pub(crate) struct Inner {
     /// The store refuses the erasure because the account is the last admin.
     pub(crate) last_admin: bool,
     pub(crate) deleted_blobs: Vec<BlobId>,
+    pub(crate) queued_blobs: Vec<BlobId>,
     pub(crate) fail_files: bool,
     /// Each retention call and the cutoff it was given.
     pub(crate) calls: Vec<(&'static str, OffsetDateTime)>,
@@ -205,7 +206,18 @@ impl AccountEraser for FakePrivacy {
             ));
         }
         g.erased.push(user.id);
+        let blobs = g.canned.blobs.clone();
+        g.queued_blobs.extend(blobs);
         Ok(g.canned.clone())
+    }
+
+    async fn queued_blobs(&self) -> Result<Vec<BlobId>, StoreError> {
+        Ok(self.lock().queued_blobs.clone())
+    }
+
+    async fn blob_deleted(&self, blob: BlobId) -> Result<(), StoreError> {
+        self.lock().queued_blobs.retain(|queued| *queued != blob);
+        Ok(())
     }
 
     async fn schedule_erasure(
