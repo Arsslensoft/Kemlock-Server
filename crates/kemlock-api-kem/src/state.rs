@@ -1,6 +1,7 @@
 //! The state every handler shares: the ports, the settings and the in-memory guards (DPoP replay
 //! cache, rate limits, setup state).
 
+use crate::background::Background;
 use crate::dpop::DpopVerifier;
 use crate::live::LiveHub;
 use crate::ratelimit::{Limiter, Proxy};
@@ -278,6 +279,8 @@ pub struct Inner<S, P, K> {
     pub crypto: P,
     pub signer: K,
     pub hub: LiveHub,
+    /// Mail and other work that outlives its request; the server drains it as it stops.
+    pub background: Background,
     pub config: ApiConfig,
     pub secrets: ApiSecrets,
     pub setup: Arc<SetupState>,
@@ -395,6 +398,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             crypto,
             signer,
             hub,
+            background: Background::default(),
             config,
             secrets,
             setup: SetupState::new(),

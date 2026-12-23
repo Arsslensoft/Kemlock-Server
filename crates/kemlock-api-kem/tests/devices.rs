@@ -5,8 +5,12 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
+use kemlock_app::notices::{BoxFuture, Notice, Outbox};
 use kemlock_domain::DeviceId;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 const EMAIL: &str = "sam@example.org";
 const PHRASE_WORDS: usize = 5;
@@ -236,6 +240,43 @@ async fn an_unknown_email_gets_the_same_answer_and_shows_nowhere() {
         .await
         .json();
     assert_eq!(listed["approvals"], json!([]));
+}
+
+/// An outbox whose mail server answers only once the test lets it.
+struct SlowMail {
+    open: Semaphore,
+    sent: Mutex<Vec<&'static str>>,
+}
+
+impl Outbox for SlowMail {
+    fn deliver(&self, notice: Notice) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let _turn = self.open.acquire().await.expect("never closed");
+            self.sent.lock().expect("the lock").push(notice.kind());
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_approval_request_is_answered_before_its_mail_goes() {
+    let mail = Arc::new(SlowMail {
+        open: Semaphore::new(0),
+        sent: Mutex::new(Vec::new()),
+    });
+    let app = App::mailing(true, mail.clone());
+    register_and_sign_in(&app.client(), EMAIL).await;
+
+    // The mail server says nothing: the answer comes all the same, as for a stranger's email.
+    let asked = tokio::time::timeout(Duration::from_secs(5), ask(&app.client(), EMAIL))
+        .await
+        .expect("answered without waiting for the mail");
+    assert_eq!(asked.status, StatusCode::CREATED, "{:?}", asked.json());
+    assert!(!mail.sent.lock().expect("the lock").contains(&"approval-request"));
+
+    // A server that stops waits for it.
+    mail.open.add_permits(10);
+    app.api.background.drain().await;
+    assert!(mail.sent.lock().expect("the lock").contains(&"approval-request"));
 }
 
 /// A new device that asks from its own address.

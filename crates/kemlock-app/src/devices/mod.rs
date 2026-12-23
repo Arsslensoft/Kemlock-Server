@@ -13,7 +13,7 @@ pub mod ports;
 
 pub use approvals::{
     Answer, AnswerApproval, ApprovalRequestInput, ListApprovals, NOTICES_PER_HOUR, PendingApproval,
-    Poll, PollApproval, PurgeApprovals, RequestApproval, Requested, phrase_for,
+    Poll, PollApproval, PurgeApprovals, PreparedRequest, RequestApproval, Requested, phrase_for,
 };
 pub use device_key_sign_in::{DeviceKeySignIn, PURPOSE_DEVICE_KEY_CHALLENGE};
 pub use device_sign_in::{DeviceSignIn, PURPOSE_DEVICE_CHALLENGE};
