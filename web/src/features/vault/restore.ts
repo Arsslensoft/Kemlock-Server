@@ -176,12 +176,19 @@ function notOlder(entries: Unsent[], kept: Unsent[]): Unsent[] {
   return entries.filter((entry) => entry.revision >= (newest.get(keyOf(entry)) ?? 0));
 }
 
-const notOlderItems = (items: VaultItem[], kept: Unsent[]): VaultItem[] => {
-  const newer = new Set(notOlder(items.map((item) => ({ ...item, data: {} })), kept).map(keyOf));
-  return items.filter((item) => newer.has(keyOf(item)));
-};
-
-const heldHere = (store: VaultStore): VaultItem[] => newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
+/**
+ * `kept` with what the page holds of the owners `of` names. What it held before it read everything
+ * again is the person's whatever its revision: after a second restore the newer copy can be the
+ * lower one. Of what it shows now, only what is not older than a copy kept.
+ */
+function withHeld(kept: Unsent[], store: VaultStore, of: (owner: string) => boolean = () => true): Unsent[] {
+  const entries = (items: Iterable<VaultItem>): Unsent[] =>
+    newestOf([...items].filter((item) => of(item.owner)))
+      .map(toUnsent)
+      .filter((entry): entry is Unsent => entry !== null);
+  const had = withEntries(kept, entries(store.beforeFullSync.values()));
+  return withEntries(had, notOlder(entries(store.items.values()), had));
+}
 
 /**
  * Puts `items` by, before the page lets go of them. False when only this page holds them then; it
@@ -208,13 +215,10 @@ export async function restore(env: RestoreEnv, owners: string[], options: { unst
   const ready: string[] = [];
   const waiting: string[] = [];
   for (const owner of owners) ((await env.ready(owner).catch(() => false)) ? ready : waiting).push(owner);
-  const entries = heldHere(env.store)
-    .map(toUnsent)
-    .filter((entry): entry is Unsent => entry !== null);
   // Throws when it can't be sealed: then nothing is let go of.
   const durable = await env.outbox.update(env.account, (state) => ({
     ...state,
-    items: withEntries(state.items, notOlder(entries, state.items)),
+    items: withHeld(state.items, env.store),
   }));
   restoreStorage.set(!durable);
   if (!durable && !options.unstored) throw new NotStored();
@@ -253,8 +257,13 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
   if (!state || owners.length === 0) return { sent: 0, left: [], deletedAgain: [] };
   // Reading again forgets what the page holds, of every owner. Of one whose restored server was
   // read, the page holds that server's copies: what was newer is put by already, at the 410 too.
-  const unrestored = heldHere(env.store).filter((item) => !state.accepted[item.owner]?.read);
-  const durable = await putBy(env, notOlderItems(unrestored, state.items));
+  const durable = await env.outbox
+    .update(env.account, (now) => ({
+      ...now,
+      items: withHeld(now.items, env.store, (owner) => !state.accepted[owner]?.read),
+    }))
+    .catch(() => false);
+  restoreStorage.set(!durable);
   // Only until the restored server has been read once: after that it is held to what it serves.
   const unread = owners.filter((owner) => !state.accepted[owner]?.read);
   await env.readAgain(unread);

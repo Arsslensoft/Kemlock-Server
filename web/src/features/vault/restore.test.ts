@@ -402,6 +402,22 @@ describe('trying again', () => {
   });
 });
 
+describe('a second restore', () => {
+  it('puts by what was held before the read even below a copy kept from the first', async () => {
+    const run = setup();
+    await run.outbox.update(ACCOUNT, () => ({ items: [unsent('a', 7, 'first')], accepted: {} }));
+    // Edited after the first restore, and the 410's own put-by did not take it.
+    run.store.beforeFullSync.set('a', item('a', 5, 'edited since'));
+    run.store.items.set('a', item('a', 3, 'the server’s'));
+    await restore(run.env, []);
+    const kept = (await run.outbox.load(ACCOUNT))?.items.map((entry) => [entry.revision, entry.data['name']]);
+    expect(kept).toEqual([
+      [7, 'first'],
+      [5, 'edited since'],
+    ]);
+  });
+});
+
 describe('a copy put by longer ago than a tombstone lasts', () => {
   it('is named and asked about, and sent only when the person says to', async () => {
     const run = setup();
