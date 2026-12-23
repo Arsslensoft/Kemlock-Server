@@ -100,6 +100,11 @@ impl SsoSettings {
         }
     }
 
+    /// Whether `issuer` names this provider; a trailing slash is no difference.
+    pub fn is_issuer(&self, issuer: &str) -> bool {
+        issuer.trim_end_matches('/') == self.issuer.trim_end_matches('/')
+    }
+
     /// What the sign-in button says: the display name, or the issuer's host when it is blank.
     pub fn provider_name(&self) -> String {
         let name = self.display_name.trim();

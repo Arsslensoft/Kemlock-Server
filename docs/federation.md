@@ -860,13 +860,15 @@ before this server began to record registrations, whether or not it was back by 
 like a device the other home listed, it cannot sign in by its key.
 
 **When nobody can sign in.** An account that comes back needs a password record kept here, a device
-that registered here, a passkey or a single sign-on link. It can have none: the person changed the
+that registered here, a passkey or a single sign-on link to the provider that is set up, switched on
+and offered for its address. A device of an account with a link never signs in by its key. It can
+have none: the person changed the
 password at the other home, so this server dropped its record, and signed in only there since, on a
 new phone for example, with nothing else set up here. This server then holds the whole vault and the
 person cannot sign in to it. That is what keeps a former home from planting a way in, and there is no
 other way in: a Recovery Kit opens the vault but signs nobody in. The console says so before the
 server is made the vault's home (`noWayIn`, below). The same holds for a copy promoted with no
-device, passkey or link.
+device, passkey or such a link.
 
 **An account that began on another server** keeps everything when it is promoted here: its home was
 its authority until then, so the devices its home had listed by the promotion sign in by their keys,
@@ -1138,7 +1140,8 @@ document at `/admin/v1/federation/openapi.json`.
 - **Vaults.** Each vault carries `ownerEmail` (an account's vault), `members`, `sizeBytes`,
   `waitingChanges` and `noWayIn`: an account's vault that this server holds and may become the home
   of, where nobody could then sign in to the account (no password record, no device that may sign in
-  by its key, no passkey, no single sign-on link). The console warns before promoting it. A vault's name is ciphertext under a key only its members hold, so the server
+  by its key, no passkey, no single sign-on link the provider set up and switched on here still
+  serves). The console warns before promoting it. A vault's name is ciphertext under a key only its members hold, so the server
   has none to give: a space has no email either, and the console shows its short id. `GET .../shareable` lists the
   vaults homed here that no peer holds yet (a vault whose policy went back to Local counts).
 - **Peers.** Each peer carries `lagChanges` (versions this server holds that its last pull from the

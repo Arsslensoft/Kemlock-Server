@@ -11,7 +11,7 @@ use kemlock_app::ports::{DeviceRepo, ItemStore, RefreshToken, ServerInfo, TokenR
 use kemlock_app::privacy::{AccountEraser, PrivacyLog};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_app::spaces::{SpaceChanges, SpaceRepo};
-use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo};
+use kemlock_app::sso::{SsoIdentity, SsoIdentityRepo, SsoSettings, SsoSettingsRepo};
 use kemlock_domain::spaces::{CustomPermissions, Member, MemberState, Space, SpaceRole};
 use kemlock_domain::unlock::{ApprovalId, ApprovalState, AuthRequest};
 use kemlock_domain::{
@@ -1434,6 +1434,55 @@ async fn an_account_with_no_way_in_here_is_told_apart() {
         Ok(MemberApply::Applied)
     );
     assert_eq!(store.no_way_in(id).await, Ok(false));
+}
+
+/// A link to single sign-on lets an account in only while its provider can: set up, switched on,
+/// the same issuer, and offered for the address.
+#[tokio::test]
+async fn a_single_sign_on_link_counts_only_while_the_provider_can_be_used() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    let mut without_password = account.clone();
+    without_password.opaque_record = None;
+    UserRepo::insert(&store, &without_password)
+        .await
+        .expect("account");
+    // A device that registered here: with a link its key signs nobody in.
+    signed_in(&store, &without_password, DeviceId::random(), "kept-jkt").await;
+    assert_eq!(store.no_way_in(account.id).await, Ok(false));
+    SsoIdentityRepo::insert_identity(
+        &store,
+        &SsoIdentity {
+            issuer: "https://idp.example.org".to_owned(),
+            subject: account.id.0.to_string(),
+            user: account.id,
+            email: account.email.as_str().to_owned(),
+            linked_at: MADE_AT,
+            last_login_at: MADE_AT,
+            confirmed: true,
+        },
+    )
+    .await
+    .expect("linked");
+    assert_eq!(store.no_way_in(account.id).await, Ok(true), "no provider");
+
+    let mut provider = SsoSettings::new("https://idp.example.org/", "kemlock", MADE_AT);
+    provider.require_verified_domain = false;
+    let put = async |provider: &SsoSettings| {
+        SsoSettingsRepo::put_sso_settings(&store, provider)
+            .await
+            .expect("saved");
+        store.no_way_in(account.id).await
+    };
+    assert_eq!(put(&provider).await, Ok(false));
+    provider.enabled = false;
+    assert_eq!(put(&provider).await, Ok(true), "switched off");
+    provider.enabled = true;
+    provider.require_verified_domain = true;
+    assert_eq!(put(&provider).await, Ok(true), "not offered for this domain");
+    provider.require_verified_domain = false;
+    provider.issuer = "https://other.example.org".to_owned();
+    assert_eq!(put(&provider).await, Ok(true), "another provider");
 }
 
 /// The rows that were there before registrations were recorded: a vault promoted away before its

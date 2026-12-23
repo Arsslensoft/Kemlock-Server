@@ -98,10 +98,6 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 
-fn same_issuer(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
-}
-
 impl<U, F, R, O, G, S, D, T, K, E, V, W> SsoFinish<U, F, R, O, G, S, D, T, K, E, V, W>
 where
     U: UserRepo,
@@ -159,7 +155,7 @@ where
                 },
             )
             .await?;
-        if !same_issuer(&claims.issuer, &settings.issuer) {
+        if !settings.is_issuer(&claims.issuer) {
             return Err(SsoError::Token(
                 "the ID token's issuer isn't the configured one".to_owned(),
             ));

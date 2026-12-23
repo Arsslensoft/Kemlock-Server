@@ -25,6 +25,7 @@ use crate::tables::sso::identities;
 use kemlock_app::manifests::{ManifestRepo, space_manifest_writer};
 use kemlock_app::ports::{DeviceRepo, Event, StoreError, UserRepo};
 use kemlock_app::spaces::SpaceRepo;
+use kemlock_app::sso::{SignInMethods, SsoSettingsRepo};
 use kemlock_domain::manifest::SignedManifest;
 use kemlock_domain::spaces::MemberState;
 use kemlock_domain::{
@@ -272,8 +273,14 @@ impl FedAdminRepo for SqlStore {
         if account.opaque_record.is_some() {
             return Ok(false);
         }
+        let linked = identities::Entity::find()
+            .filter(identities::Column::UserId.eq(user.0))
+            .all(self.reader())
+            .await
+            .store()?;
         // A copy's devices sign in by their keys once it is promoted; an account that began here
-        // admits only the ones that registered here (`may_sign_in_by_key`).
+        // admits only the ones that registered here, and none once single sign-on is linked
+        // (`may_sign_in_by_key`).
         let copy = MemberStore::is_replica_account(self, user).await?;
         let device = devices::Entity::find()
             .filter(devices::Column::UserId.eq(user.0))
@@ -281,7 +288,10 @@ impl FedAdminRepo for SqlStore {
             .await
             .store()?
             .into_iter()
-            .any(|row| row.dpop_jkt.is_some() && (copy || row.registered_jkt == row.dpop_jkt));
+            .any(|row| {
+                row.dpop_jkt.is_some()
+                    && (copy || (linked.is_empty() && row.registered_jkt == row.dpop_jkt))
+            });
         if device {
             return Ok(false);
         }
@@ -293,12 +303,21 @@ impl FedAdminRepo for SqlStore {
         if passkey.is_some() {
             return Ok(false);
         }
-        Ok(identities::Entity::find()
-            .filter(identities::Column::UserId.eq(user.0))
-            .one(self.reader())
-            .await
-            .store()?
-            .is_none())
+        // A link lets nobody in unless its provider is the one set up, and the sign-in page
+        // offers it for this address.
+        let Some(provider) = SsoSettingsRepo::sso_settings(self).await? else {
+            return Ok(true);
+        };
+        if !linked.iter().any(|link| provider.is_issuer(&link.issuer)) {
+            return Ok(true);
+        }
+        let offered = SignInMethods {
+            repos: self.clone(),
+        }
+        .offers_sso(account.email.as_str())
+        .await
+        .map_err(|e| StoreError::Backend(e.to_string()))?;
+        Ok(!offered)
     }
 
     async fn trusted_addresses(&self, peer: ServerId) -> Result<Vec<String>, StoreError> {
