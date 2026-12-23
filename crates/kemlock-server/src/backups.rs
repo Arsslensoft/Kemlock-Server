@@ -19,8 +19,8 @@ use kemlock_app::admin::EnvSettings;
 use kemlock_app::admin::settings::{DEFINITIONS, KEY_PREFIX};
 use kemlock_app::privacy::PrivacySettings;
 use kemlock_backup::{
-    BackupReport, BackupSettings, DataLayout, DestinationConfig, Kind, MacKey, S3Destination,
-    STATUS_KEY, Schedule, Source, create_backup, status_json,
+    BACKUP_PREFIX, BackupReport, BackupSettings, DataLayout, Destination, DestinationConfig, Kind,
+    MacKey, S3Destination, STATUS_KEY, Schedule, Source, archive_time, create_backup, status_json,
 };
 use kemlock_blob::{Backend, BlobConfig};
 use kemlock_crypto::{hash, rand};
@@ -338,6 +338,8 @@ const RECHECK: Duration = Duration::from_secs(30);
 /// How many times a scheduled backup is tried, and how long it waits in between.
 const ATTEMPTS: u32 = 3;
 const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How long after a start a missed backup is made.
+const SOON_AFTER_START: Duration = Duration::from_secs(2 * 60);
 
 /// Where a backup folder saved in the console is: `folder` inside the data folder, checked now
 /// rather than when it was saved. The data folder and the folder are resolved (symlinks included)
@@ -421,6 +423,88 @@ pub fn settings_from_snapshot(
     )
 }
 
+/// Whether a backup that `schedule` should have made by `now` is missing: the newest archive is
+/// older than the time between two, and an hour for one to be written.
+fn missed(schedule: Schedule, newest: Option<OffsetDateTime>, now: OffsetDateTime) -> bool {
+    let hours = match schedule {
+        Schedule::Off => return false,
+        Schedule::Nightly => 24,
+        Schedule::EverySixHours => 6,
+    };
+    newest.is_none_or(|newest| now - newest > time::Duration::hours(hours + 1))
+}
+
+/// When the newest scheduled archive in the destination was made; an error when it can't be read.
+async fn newest_archive(
+    settings: &BackupSettings,
+) -> Result<Option<OffsetDateTime>, kemlock_backup::BackupError> {
+    Ok(Destination::open(&settings.destination)?
+        .list()
+        .await?
+        .iter()
+        .filter(|archive| archive.name.starts_with(BACKUP_PREFIX))
+        .filter_map(|archive| archive_time(&archive.name))
+        .max())
+}
+
+/// One backup under the lease that keeps replicas from making it twice. With `if_missed`, only
+/// when the schedule says one is overdue.
+async fn leased_backup(
+    store: &SqlStore,
+    settings: &BackupSettings,
+    layout: &DataLayout,
+    holder: &str,
+    if_missed: bool,
+) {
+    match store.try_lease(BACKUP_LEASE, holder, LEASE_TTL).await {
+        Ok(true) => {}
+        Ok(false) => return tracing::debug!("another replica holds the backup lease"),
+        Err(e) => return tracing::warn!(error = %e, "couldn't take the backup lease"),
+    }
+    let due = !if_missed
+        || match newest_archive(settings).await {
+            Ok(newest) => {
+                let due = missed(settings.schedule, newest, OffsetDateTime::now_utc());
+                if due {
+                    tracing::warn!(
+                        newest = ?newest,
+                        "a scheduled backup was missed: making one now"
+                    );
+                }
+                due
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't look for the newest backup");
+                false
+            }
+        };
+    if due {
+        // A failure that passes (a busy database, a bucket out of reach) doesn't cost the slot.
+        for attempt in 1..=ATTEMPTS {
+            match run_backup(store, settings, layout).await {
+                Ok(report) => {
+                    tracing::info!(
+                        archive = %report.name,
+                        size = report.size,
+                        pruned = report.pruned.len(),
+                        "backup stored"
+                    );
+                    break;
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, attempt, "the backup failed");
+                    if attempt < ATTEMPTS {
+                        tokio::time::sleep(RETRY_AFTER).await;
+                    }
+                }
+            }
+        }
+    }
+    if let Err(e) = store.release_lease(BACKUP_LEASE, holder).await {
+        tracing::warn!(error = %e, "couldn't release the backup lease");
+    }
+}
+
 /// Starts the schedule. The task looks at the settings every [`RECHECK`] and again when a backup
 /// is due, so turning backups on or off, or changing the schedule, the count, the folder or the
 /// recipient, counts without a restart. It runs a backup at each time the schedule names, on one
@@ -458,11 +542,21 @@ pub fn spawn_backups(
                 .ok()
                 .filter(|s| s.schedule != Schedule::Off && !s.recipient.is_empty())
         };
+        let mut looked = false;
         loop {
             let Some(settings) = current(&mut told) else {
                 tokio::time::sleep(RECHECK).await;
                 continue;
             };
+            // A server that was off or restarting when a backup was due catches up, once.
+            if !looked {
+                looked = true;
+                tokio::time::sleep(SOON_AFTER_START).await;
+                if let Some(settings) = current(&mut told) {
+                    leased_backup(&store, &settings, &layout, &holder, true).await;
+                }
+                continue;
+            }
             let now = OffsetDateTime::now_utc();
             let Some(next) = settings.schedule.next_after(now) else {
                 tokio::time::sleep(RECHECK).await;
@@ -478,36 +572,7 @@ pub fn spawn_backups(
             let Some(settings) = current(&mut told) else {
                 continue;
             };
-            match store.try_lease(BACKUP_LEASE, &holder, LEASE_TTL).await {
-                Ok(true) => {
-                    // A failure that passes (a busy database, a bucket out of reach) doesn't cost
-                    // the slot.
-                    for attempt in 1..=ATTEMPTS {
-                        match run_backup(&store, &settings, &layout).await {
-                            Ok(report) => {
-                                tracing::info!(
-                                    archive = %report.name,
-                                    size = report.size,
-                                    pruned = report.pruned.len(),
-                                    "backup stored"
-                                );
-                                break;
-                            }
-                            Err(e) => {
-                                tracing::error!(error = %e, attempt, "the backup failed");
-                                if attempt < ATTEMPTS {
-                                    tokio::time::sleep(RETRY_AFTER).await;
-                                }
-                            }
-                        }
-                    }
-                    if let Err(e) = store.release_lease(BACKUP_LEASE, &holder).await {
-                        tracing::warn!(error = %e, "couldn't release the backup lease");
-                    }
-                }
-                Ok(false) => tracing::debug!("another replica holds the backup lease"),
-                Err(e) => tracing::warn!(error = %e, "couldn't take the backup lease"),
-            }
+            leased_backup(&store, &settings, &layout, &holder, false).await;
             // Never run twice for one slot: wait out the second the slot started in.
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -585,6 +650,18 @@ mod tests {
         );
         let s = settings_before_migration(&set, &saved, folder.path()).expect("valid");
         assert_eq!(s.recipient, "age1env");
+    }
+
+    #[test]
+    fn a_backup_is_missed_when_the_newest_is_older_than_the_schedule_allows() {
+        let now = time::macros::datetime!(2026-12-22 09:00 UTC);
+        let ago = |hours| Some(now - time::Duration::hours(hours));
+        assert!(missed(Schedule::Nightly, ago(30), now));
+        assert!(!missed(Schedule::Nightly, ago(6), now));
+        assert!(missed(Schedule::EverySixHours, ago(8), now));
+        assert!(!missed(Schedule::EverySixHours, ago(3), now));
+        assert!(missed(Schedule::Nightly, None, now));
+        assert!(!missed(Schedule::Off, None, now));
     }
 
     #[test]
