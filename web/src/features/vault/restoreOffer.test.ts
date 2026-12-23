@@ -306,6 +306,20 @@ describe('what Send writes below what this browser saw before', () => {
     expect(await run.left()).not.toContain(NEWER);
   });
 
+  it('is not written again over what was written since', async () => {
+    const run = await setup();
+    await run.check();
+    run.env.list = async () => [];
+    await sendOffered(run.env, restoreOffered.get());
+    run.store.items.set(NEWER, { ...item(NEWER, 2), data: { name: 'written since' } });
+
+    const kept = (await run.outbox.load(ACCOUNT))?.items.filter((one) => one.id === NEWER) ?? [];
+    await sendOffered(run.env, kept);
+
+    expect(run.puts).toEqual([NEWER]);
+    expect(restoreOffered.get()).toMatchObject([{ id: NEWER, differs: true }]);
+  });
+
   it('is taken as written when the answer was lost', async () => {
     const run = await setup();
     await run.check();

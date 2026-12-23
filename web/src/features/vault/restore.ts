@@ -506,10 +506,15 @@ export async function sendUnsent(
         deletedAgain.push(name);
         continue;
       }
-      // Sent already, and only the signed list still to name it.
-      if (entry.unlisted && served && covers(served.data, entry)) {
-        had.add(keyOf(entry));
-        written?.(entry);
+      // Sent already, and only the signed list still to name it: it is not written a second time, so
+      // what was written since stands. The settings merge below instead.
+      if (entry.unlisted && served && (entry.kind !== SETTINGS_KIND || covers(served.data, entry))) {
+        if (covers(served.data, entry)) {
+          had.add(keyOf(entry));
+          written?.(entry);
+        } else {
+          left.push({ ...entry, unlisted: false, differs: true });
+        }
         continue;
       }
       // A write whose answer was lost: the server holds this very body, kept aside here as older
