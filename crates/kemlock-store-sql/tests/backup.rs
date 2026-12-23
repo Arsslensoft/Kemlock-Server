@@ -335,8 +335,8 @@ async fn a_table_of_many_pages_is_written_whole_and_each_row_once() {
 
     for table in ["items", "changes"] {
         assert_eq!(rows_of(&snapshot, table), 230, "{table}");
-        let written = std::fs::read_to_string(dir.path().join(format!("{table}.jsonl")))
-            .expect("the file");
+        let written =
+            std::fs::read_to_string(dir.path().join(format!("{table}.jsonl"))).expect("the file");
         let rows: std::collections::BTreeSet<&str> = written.lines().skip(1).collect();
         assert_eq!(rows.len(), 230, "{table}");
     }

@@ -130,22 +130,21 @@ impl<I: ItemStore, R: SpaceRepo> SyncDelta<I, R> {
             .map(|collection| (*collection, since.held_since(*collection)))
             .collect();
 
-        let page = if since.is_empty()
-            || paging != 0
-            || !self.is_current(&owners, &held_in, since).await?
-        {
-            let live = self.items.changes_since_each(&held, limit).await?;
-            let held_page = self.items.held_since_each(&held_seen, limit).await?;
-            Some(merge(
-                live.items,
-                live.more,
-                held_page.items,
-                held_page.more,
-                limit,
-            ))
-        } else {
-            None
-        };
+        let page =
+            if since.is_empty() || paging != 0 || !self.is_current(&owners, &held_in, since).await?
+            {
+                let live = self.items.changes_since_each(&held, limit).await?;
+                let held_page = self.items.held_since_each(&held_seen, limit).await?;
+                Some(merge(
+                    live.items,
+                    live.more,
+                    held_page.items,
+                    held_page.more,
+                    limit,
+                ))
+            } else {
+                None
+            };
         // After the page; see the module comment. The horizon covers this account's vault and its
         // spaces: purged tombstones of anything else could not have been on this device. An owner
         // the device holds nothing of reads its full state, so its horizon doesn't matter.

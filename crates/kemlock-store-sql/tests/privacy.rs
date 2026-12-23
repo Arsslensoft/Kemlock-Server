@@ -598,8 +598,12 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     put(&store, draft(bobs_item, Owner::User(bob.user.id), None, 1)).await;
     let ada_send_blob = BlobId::random();
     let (adas_send, bobs_send) = (file_send(ada_id, ada_send_blob), note_send(bob.user.id));
-    SendRepo::add_send(&store, &adas_send).await.expect("a Send");
-    SendRepo::add_send(&store, &bobs_send).await.expect("a Send");
+    SendRepo::add_send(&store, &adas_send)
+        .await
+        .expect("a Send");
+    SendRepo::add_send(&store, &bobs_send)
+        .await
+        .expect("a Send");
 
     PrivacyLog::record_event(
         &store,
@@ -675,7 +679,9 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
     assert_eq!(rows.blobs.len(), 2, "{rows:?}");
     assert!(rows.blobs.contains(&ada_blob) && rows.blobs.contains(&ada_send_blob));
     // Both files are queued with the erasure, until each is deleted.
-    let queued = AccountEraser::queued_blobs(&store).await.expect("the queue");
+    let queued = AccountEraser::queued_blobs(&store)
+        .await
+        .expect("the queue");
     assert_eq!(queued.len(), 2);
     assert!(queued.contains(&ada_blob) && queued.contains(&ada_send_blob));
     AccountEraser::blob_deleted(&store, ada_blob)
@@ -800,7 +806,10 @@ async fn erasing_an_account_removes_what_is_its_and_leaves_everyone_else() {
         draft(ItemId::random(), Owner::Space(alone), None, 1),
     ] {
         let id = late.id;
-        assert_eq!(ItemStore::put(&store, late).await, Err(StoreError::NotFound));
+        assert_eq!(
+            ItemStore::put(&store, late).await,
+            Err(StoreError::NotFound)
+        );
         assert_eq!(ItemStore::get(&store, id).await, Ok(None));
     }
 

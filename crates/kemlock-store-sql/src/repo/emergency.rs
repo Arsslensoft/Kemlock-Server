@@ -107,11 +107,7 @@ impl EmergencyRepo for SqlStore {
             .and_then(|row| row.request_told_at))
     }
 
-    async fn set_request_told_at(
-        &self,
-        id: GrantId,
-        at: OffsetDateTime,
-    ) -> Result<(), StoreError> {
+    async fn set_request_told_at(&self, id: GrantId, at: OffsetDateTime) -> Result<(), StoreError> {
         let row = emergency_access::ActiveModel {
             request_told_at: Set(Some(utc(at))),
             ..Default::default()

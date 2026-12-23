@@ -14,8 +14,9 @@ use kemlock_app::files::BlobStore;
 use kemlock_app::ports::Clock;
 use kemlock_app::quota::QuotaRefusal;
 use kemlock_app::sends::{
-    AccessSend, CreateSend, CreateSendInput, DeleteSend, GetSend, ListSends, PurgeSends, SendRules, SendsConfig, SendsError, UpdateSend, UpdateSendInput, UploadSendFile,
-    access_id, parse_access_id,
+    AccessSend, CreateSend, CreateSendInput, DeleteSend, GetSend, ListSends, PurgeSends, SendRules,
+    SendsConfig, SendsError, UpdateSend, UpdateSendInput, UploadSendFile, access_id,
+    parse_access_id,
 };
 use kemlock_domain::sends::{
     NewSend, SendFileFormat, SendId, SendKind, SendLimits, SendOptions, SendRecord,
@@ -919,8 +920,16 @@ async fn a_file_that_cannot_be_opened_uses_up_no_view() {
         .execute(&sam, send.id, 500, &mut body)
         .await
         .expect("uploaded");
-    let blob = s.sends.get(send.id).expect("stored").file.expect("a file").blob;
-    BlobStore::delete(&s.blobs, blob).await.expect("the storage loses it");
+    let blob = s
+        .sends
+        .get(send.id)
+        .expect("stored")
+        .file
+        .expect("a file")
+        .blob;
+    BlobStore::delete(&s.blobs, blob)
+        .await
+        .expect("the storage loses it");
 
     let refused = s.access().download(&access_id(send.id), None).await;
     assert!(refused.is_err());

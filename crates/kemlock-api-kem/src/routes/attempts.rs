@@ -204,12 +204,7 @@ where
         tokio::time::sleep(std::time::Duration::from_secs(hold)).await;
     }
     // Then the account's turn: one at a time, a second apart.
-    let Some(turn) = api
-        .limits
-        .finish_gate
-        .enter(&account, &ip_key(ip))
-        .await
-    else {
+    let Some(turn) = api.limits.finish_gate.enter(&account, &ip_key(ip)).await else {
         // The line is full: the request is refused, not run beside the others, so the number of
         // password checks for one account stays bounded. It guessed nothing, so what it reserved
         // goes back.

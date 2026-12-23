@@ -13,10 +13,7 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
 
 /// Inserts or replaces the device's copy, keeping the first `created_at`.
-async fn upsert_copy<C: ConnectionTrait>(
-    conn: &C,
-    copy: &DeviceKeyCopy,
-) -> Result<(), StoreError> {
+async fn upsert_copy<C: ConnectionTrait>(conn: &C, copy: &DeviceKeyCopy) -> Result<(), StoreError> {
     let conflict = OnConflict::column(device_key_copies::Column::DeviceId)
         .update_columns([
             device_key_copies::Column::WrappedKey,

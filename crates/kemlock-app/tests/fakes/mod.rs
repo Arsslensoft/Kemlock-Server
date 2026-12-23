@@ -1654,12 +1654,7 @@ impl SpaceRepo for NoSpaceStore {
         Err(StoreError::NotFound)
     }
 
-    async fn put_item(
-        &self,
-        _: UserId,
-        _: ItemDraft,
-        _: CollectionId,
-    ) -> Result<Item, StoreError> {
+    async fn put_item(&self, _: UserId, _: ItemDraft, _: CollectionId) -> Result<Item, StoreError> {
         Err(StoreError::NotFound)
     }
 

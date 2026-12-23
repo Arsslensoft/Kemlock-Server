@@ -21,8 +21,7 @@ use crate::tables::space_tables::{
 use kemlock_app::ports::StoreError;
 use kemlock_app::spaces::{
     COLLECTION_HOLDS_ITEMS, ExternalChangeMode, KeyReplacement, MEMBER_CHANGED, OWNER_REQUIRED,
-    SPACE_CHANGED,
-    PendingExternal, SpaceChanges, SpaceItemInfo, SpaceRepo,
+    PendingExternal, SPACE_CHANGED, SpaceChanges, SpaceItemInfo, SpaceRepo,
 };
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, Grantee, Group, GroupId, KeyCopy, Member,

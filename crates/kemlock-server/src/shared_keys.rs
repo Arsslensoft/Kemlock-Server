@@ -182,7 +182,10 @@ mod tests {
         settle(&store, folder.path(), name, &mut last)
             .await
             .expect("settles");
-        assert_eq!(store.shared_file(name).await.expect("read"), Some(b"old".to_vec()));
+        assert_eq!(
+            store.shared_file(name).await.expect("read"),
+            Some(b"old".to_vec())
+        );
 
         // This server changed its file (a rotation): the database follows it.
         std::fs::write(folder.path().join(name), b"new").expect("written");
@@ -190,7 +193,10 @@ mod tests {
             settle(&store, folder.path(), name, &mut last).await,
             Ok(Settled::Same)
         );
-        assert_eq!(store.shared_file(name).await.expect("read"), Some(b"new".to_vec()));
+        assert_eq!(
+            store.shared_file(name).await.expect("read"),
+            Some(b"new".to_vec())
+        );
 
         // Another replica changed the database: the file follows it, and the old one is kept.
         assert!(

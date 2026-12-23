@@ -196,10 +196,7 @@ fn walk(folder: &Path) -> Result<Vec<PathBuf>, BackupError> {
                 Ok(kind) => kind,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => {
-                    return Err(BackupError::io(
-                        format!("can't read {}", path.display()),
-                        e,
-                    ));
+                    return Err(BackupError::io(format!("can't read {}", path.display()), e));
                 }
             };
             // `name#1` is an upload the local store has not finished yet.

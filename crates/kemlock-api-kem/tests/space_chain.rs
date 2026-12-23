@@ -556,10 +556,16 @@ async fn a_chain_is_read_in_pages_that_say_whether_more_follow() {
     let first = sam.get(&format!("{}?limit=1", uri(space))).await.json();
     assert_eq!(first["more"], true);
     assert_eq!(first["records"], json!([whole[0]]));
-    let second = sam.get(&format!("{}?from=1&limit=500", uri(space))).await.json();
+    let second = sam
+        .get(&format!("{}?from=1&limit=500", uri(space)))
+        .await
+        .json();
     assert_eq!(second["more"], false);
     assert_eq!(second["records"], json!([whole[1]]));
-    let past = sam.get(&format!("{}?from=2&limit=500", uri(space))).await.json();
+    let past = sam
+        .get(&format!("{}?from=2&limit=500", uri(space)))
+        .await
+        .json();
     assert_eq!(past, json!({"records": [], "more": false}));
     let none = sam.get(&format!("{}?limit=0", uri(space))).await;
     assert_eq!(none.status, StatusCode::BAD_REQUEST);

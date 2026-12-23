@@ -1334,8 +1334,11 @@ mod tests {
     fn a_config_key_nothing_reads_is_found() {
         let dir = tempfile::tempdir().expect("a folder");
         let path = dir.path().join("kemlock.toml");
-        std::fs::write(&path, "port = 8080\nrequire_2skd = true\nrequire_2ksd = true\n")
-            .expect("written");
+        std::fs::write(
+            &path,
+            "port = 8080\nrequire_2skd = true\nrequire_2ksd = true\n",
+        )
+        .expect("written");
         assert_eq!(
             unknown_file_keys(Some(&path)),
             vec!["require_2ksd".to_owned()]

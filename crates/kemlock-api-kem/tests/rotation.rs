@@ -29,8 +29,8 @@ use kemlock_app::rotation::{
     Holdings, Install, Installed, PreviousKeys, ResetGrant, RotationError, RotationStore,
     StagedItem, check_install,
 };
-use kemlock_domain::unlock::{EmergencyState, GrantId};
 use kemlock_domain::manifest::SignedManifest;
+use kemlock_domain::unlock::{EmergencyState, GrantId};
 use kemlock_domain::{ItemId, Owner, PasskeyId, Revision, UserId};
 use serde_json::{Value, json};
 use space_fakes::FakeSpaces;

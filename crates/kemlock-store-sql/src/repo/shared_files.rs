@@ -40,11 +40,10 @@ impl SqlStore {
         .await;
         match inserted {
             Ok(_) => Ok(bytes.to_vec()),
-            Err(err) if is_unique_violation(&err) => {
-                self.shared_file(name).await?.ok_or_else(|| {
-                    StoreError::Backend(format!("the stored copy of {name} went away"))
-                })
-            }
+            Err(err) if is_unique_violation(&err) => self
+                .shared_file(name)
+                .await?
+                .ok_or_else(|| StoreError::Backend(format!("the stored copy of {name} went away"))),
             Err(err) => Err(map_db(err)),
         }
     }

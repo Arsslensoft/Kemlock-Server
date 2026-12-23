@@ -29,8 +29,8 @@ use crate::context::Context;
 use crate::error::{ImportError, Result};
 use crate::model::{
     Address, COSE_ES256, Card, CustomField, DocumentKind, FieldKind, Format, IdDocument, Identity,
-    ImportBatch, KemlockItem, Login, Meta, Note, Passkey, PreviousPassword, SharedKind, SkipReason, SshKey,
-    UriMatch, UriRule,
+    ImportBatch, KemlockItem, Login, Meta, Note, Passkey, PreviousPassword, SharedKind, SkipReason,
+    SshKey, UriMatch, UriRule,
 };
 use crate::passkey::{cose_algorithm_of_pkcs8, decode_base64_any, encode_base64, encode_base64url};
 use crate::util::{

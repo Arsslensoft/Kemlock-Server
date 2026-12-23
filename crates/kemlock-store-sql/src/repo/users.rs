@@ -34,7 +34,10 @@ async fn keep_bundle<C: sea_orm::ConnectionTrait>(conn: &C, user: &User) -> Resu
 }
 
 /// The account's row and its first bundle, in the caller's transaction.
-pub(crate) async fn insert_account(txn: &DatabaseTransaction, user: &User) -> Result<(), StoreError> {
+pub(crate) async fn insert_account(
+    txn: &DatabaseTransaction,
+    user: &User,
+) -> Result<(), StoreError> {
     users::Entity::insert(users::active(user))
         .exec(txn)
         .await
@@ -81,7 +84,11 @@ pub(crate) async fn write_first_keys(
 }
 
 /// Writes the columns `row` sets, and no other, to the account `id`.
-async fn update_row(store: &SqlStore, id: UserId, row: users::ActiveModel) -> Result<(), StoreError> {
+async fn update_row(
+    store: &SqlStore,
+    id: UserId,
+    row: users::ActiveModel,
+) -> Result<(), StoreError> {
     let result = users::Entity::update_many()
         .set(row)
         .filter(users::Column::Id.eq(id.0))

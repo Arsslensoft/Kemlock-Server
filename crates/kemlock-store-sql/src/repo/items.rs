@@ -14,7 +14,9 @@ use crate::owner_lock::{check_key_version, lock_account};
 use crate::store::SqlStore;
 use crate::tables::space_chain::held;
 use crate::tables::space_tables::{collections, item_collections, spaces};
-use crate::tables::{changes, erased_owners, items, server_meta, signed_writes, sync_horizon, users};
+use crate::tables::{
+    changes, erased_owners, items, server_meta, signed_writes, sync_horizon, users,
+};
 use kemlock_app::ports::{ChangePage, EachPage, HeldPage, ItemStore, MAX_PAGE_BYTES, StoreError};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
@@ -23,7 +25,7 @@ use kemlock_domain::{
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, Query, SelectStatement};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
+    ColumnTrait, Condition, DatabaseTransaction, DbBackend, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, Select, TransactionTrait,
 };
 use std::collections::{BTreeMap, BTreeSet};

@@ -14,11 +14,11 @@
 //! asking device's new tokens. The routes need the rotation store, so they have a router of their
 //! own, as the profile does: see [`rotation_router`].
 
+use super::contract::ManifestRequest;
 use super::devices::token_response;
 use super::profile::{account_of, other_devices, proof_needed, record};
 use super::reauth::reauthenticate;
 use super::two_step::{nonce_header, require_proof_via_api};
-use super::contract::ManifestRequest;
 use super::view::MaybeView;
 use crate::dto::{FreshProof, TokenResponse, decode};
 use crate::extract::{Authed, BatchBody, Body};

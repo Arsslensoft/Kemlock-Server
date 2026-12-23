@@ -943,10 +943,7 @@ impl SettingsRepo for SqlStore {
         upsert_setting(self.writer(), key, value).await
     }
 
-    async fn write_settings(
-        &self,
-        writes: &[(String, Option<String>)],
-    ) -> Result<(), StoreError> {
+    async fn write_settings(&self, writes: &[(String, Option<String>)]) -> Result<(), StoreError> {
         // Dropping the transaction on an error rolls it back.
         let txn = self.writer().begin().await.store()?;
         for (key, value) in writes {
@@ -1078,9 +1075,6 @@ mod tests {
         ];
         assert!(store.write_settings(&writes).await.is_err());
 
-        assert_eq!(
-            store.setting("setting.a").await,
-            Ok(Some("old".to_owned()))
-        );
+        assert_eq!(store.setting("setting.a").await, Ok(Some("old".to_owned())));
     }
 }

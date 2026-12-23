@@ -139,11 +139,7 @@ fn map_note(lines: &[&str], known: &[&str]) -> Mapped {
     }
     let rest = (!lead.is_empty()).then(|| lead.join("\n"));
     let notes = notes.map(|text| text.trim_start_matches('\n').to_string());
-    for text in [rest, notes]
-        .into_iter()
-        .flatten()
-        .filter(|t| !is_blank(t))
-    {
+    for text in [rest, notes].into_iter().flatten().filter(|t| !is_blank(t)) {
         match out.notes.as_mut().filter(|n| !is_blank(n)) {
             Some(out) => {
                 out.push('\n');
@@ -524,19 +520,25 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                 &mut fields,
                 &m,
                 "Date of Birth",
-                m.get("Date of Birth").and_then(|d| parse_full_date(&d)).is_some(),
+                m.get("Date of Birth")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
             );
             keep_unparsed(
                 &mut fields,
                 &m,
                 "Issued Date",
-                m.get("Issued Date").and_then(|d| parse_full_date(&d)).is_some(),
+                m.get("Issued Date")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
             );
             keep_unparsed(
                 &mut fields,
                 &m,
                 "Expiration Date",
-                m.get("Expiration Date").and_then(|d| parse_full_date(&d)).is_some(),
+                m.get("Expiration Date")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
             );
             b.identity(Identity {
                 name,
@@ -587,13 +589,17 @@ fn read_note(b: &mut Builder<'_>, name: String, extra: &str, meta: Meta) {
                 &mut fields,
                 &m,
                 "Date of Birth",
-                m.get("Date of Birth").and_then(|d| parse_full_date(&d)).is_some(),
+                m.get("Date of Birth")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
             );
             keep_unparsed(
                 &mut fields,
                 &m,
                 "Expiration Date",
-                m.get("Expiration Date").and_then(|d| parse_full_date(&d)).is_some(),
+                m.get("Expiration Date")
+                    .and_then(|d| parse_full_date(&d))
+                    .is_some(),
             );
             b.identity(Identity {
                 name,
@@ -854,7 +860,10 @@ mod tests {
         assert_eq!(m.fields[0].name, "Other");
         // Every line of a value written over several is kept.
         let notes = m.notes.expect("notes");
-        assert!(notes.starts_with("Key: -----BEGIN\nabc\n\n-----END\n"), "{notes}");
+        assert!(
+            notes.starts_with("Key: -----BEGIN\nabc\n\n-----END\n"),
+            "{notes}"
+        );
         assert!(notes.ends_with("first\nNotes:later\ntail"), "{notes}");
     }
 

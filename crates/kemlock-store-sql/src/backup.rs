@@ -42,15 +42,14 @@ use crate::tables::space_tables;
 use crate::tables::sso;
 use crate::tables::{
     account_bundles, admin, attachments, auth_requests, blob_deletions, change_password_requests,
-    changes,
-    custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals, email_changes,
-    email_confirmations, emergency_access, erased_owners, events, federation, federation_insight, federation_keys,
-    federation_logs, federation_wiring, item_tags, items, opaque_epochs, passkeys,
-    pending_erasures, policies, push_tokens, recovery_kits, refresh_tokens, report_email_proofs,
-    report_quotas, revoked_families, rotation_previous_keys, rotation_staged_items,
-    second_step_attempts, sends, server_meta, settings, sign_in_log, signed_manifests,
-    signed_writes, step_up_attempts, sync_horizon, two_factor, two_factor_recovery, users,
-    webauthn_challenges,
+    changes, custom_fields, dedup_owners, device_key_copies, devices, duplicate_dismissals,
+    email_changes, email_confirmations, emergency_access, erased_owners, events, federation,
+    federation_insight, federation_keys, federation_logs, federation_wiring, item_tags, items,
+    opaque_epochs, passkeys, pending_erasures, policies, push_tokens, recovery_kits,
+    refresh_tokens, report_email_proofs, report_quotas, revoked_families, rotation_previous_keys,
+    rotation_staged_items, second_step_attempts, sends, server_meta, settings, sign_in_log,
+    signed_manifests, signed_writes, step_up_attempts, sync_horizon, two_factor,
+    two_factor_recovery, users, webauthn_challenges,
 };
 use kemlock_app::b64url;
 use kemlock_app::ports::StoreError;
@@ -636,7 +635,10 @@ async fn snapshot_in<C: ConnectionTrait>(
                     let column = columns.iter().find(|c| c.name == *key).ok_or_else(|| {
                         StoreError::Backend(format!("{} has no column {key}", table.name))
                     })?;
-                    Ok((column.name, cell_value(column.kind, read_cell(last, column)?)))
+                    Ok((
+                        column.name,
+                        cell_value(column.kind, read_cell(last, column)?),
+                    ))
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;
             after = Some(key);

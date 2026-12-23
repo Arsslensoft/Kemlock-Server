@@ -137,9 +137,7 @@ impl PasswordGate {
                 return None;
             }
             waiting.total += 1;
-            waiting
-                .by_source
-                .insert(source.to_owned(), from_source + 1);
+            waiting.by_source.insert(source.to_owned(), from_source + 1);
         }
         Some(Place {
             line,
@@ -198,7 +196,10 @@ mod tests {
         for n in 0..3u32 {
             let (gate, order) = (Arc::clone(&gate), Arc::clone(&order));
             tasks.push(tokio::spawn(async move {
-                let guard = gate.enter("acct:a", "ip:1").await.expect("waits, is not refused");
+                let guard = gate
+                    .enter("acct:a", "ip:1")
+                    .await
+                    .expect("waits, is not refused");
                 order.lock().expect("lock").push(n);
                 drop(guard);
             }));
@@ -223,12 +224,15 @@ mod tests {
         let mut waiting = Vec::new();
         for _ in 0..2 {
             let gate = Arc::clone(&gate);
-            waiting.push(tokio::spawn(
-                async move { gate.enter("acct:a", "ip:1").await.is_some() },
-            ));
+            waiting.push(tokio::spawn(async move {
+                gate.enter("acct:a", "ip:1").await.is_some()
+            }));
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(gate.enter("acct:a", "ip:1").await.is_none(), "the line is full");
+        assert!(
+            gate.enter("acct:a", "ip:1").await.is_none(),
+            "the line is full"
+        );
         drop(first);
         for task in waiting {
             assert!(
@@ -254,7 +258,10 @@ mod tests {
             }));
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(gate.enter("acct:a", "ip:1").await.is_none(), "its share is full");
+        assert!(
+            gate.enter("acct:a", "ip:1").await.is_none(),
+            "its share is full"
+        );
         let other = {
             let gate = Arc::clone(&gate);
             tokio::spawn(async move { gate.enter("acct:a", "ip:2").await.is_some() })
@@ -264,7 +271,10 @@ mod tests {
         for task in waiting {
             assert!(task.await.expect("the task ran"));
         }
-        assert!(other.await.expect("the task ran"), "another source got a place");
+        assert!(
+            other.await.expect("the task ran"),
+            "another source got a place"
+        );
     }
 
     #[tokio::test]

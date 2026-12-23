@@ -783,7 +783,9 @@ async fn first_keys(store: &SqlStore) {
 /// password stored after a caller read the row stays.
 async fn narrow_writes(store: &SqlStore) {
     let read_earlier = user(&unique_email("narrow"));
-    UserRepo::insert(store, &read_earlier).await.expect("insert");
+    UserRepo::insert(store, &read_earlier)
+        .await
+        .expect("insert");
     let mut rotated = read_earlier.clone();
     rotated.wrapped_root_key = vec![0xaa; 92];
     rotated.key_version = 2;

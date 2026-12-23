@@ -254,7 +254,9 @@ async fn racing_announces_cannot_exceed_the_quota(store: &SqlStore) {
 /// A file announced as its owner's account is erased leaves no row behind.
 async fn nothing_is_announced_for_an_erased_account(store: &SqlStore) {
     let account = user(&unique_email("erased"));
-    UserRepo::insert(store, &account).await.expect("the account");
+    UserRepo::insert(store, &account)
+        .await
+        .expect("the account");
     AccountEraser::erase_user(store, &account)
         .await
         .expect("erased");

@@ -339,7 +339,10 @@ pub async fn check_database(url: &str) -> Result<(), StoreError> {
             None => Ok(String::new()),
         });
     // An empty file is a sound database to SQLite, so it must also be this server's.
-    let ours = SchemaManager::new(&db).has_table("server_meta").await.store();
+    let ours = SchemaManager::new(&db)
+        .has_table("server_meta")
+        .await
+        .store();
     if let Err(e) = db.close().await {
         tracing::warn!(error = %e, "couldn't close the checked database");
     }

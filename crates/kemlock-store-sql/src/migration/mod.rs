@@ -90,12 +90,12 @@ mod m20261207_010001_policy_no_passkey_use;
 mod m20261219_010001_learned_keys_per_vault;
 mod m20261222_000001_email_change_credentials;
 mod m20261222_000002_auth_request_approver_auth_time;
+mod m20261222_000003_s3_attachment_owner_index;
 mod m20261222_010001_s1_auth_request_approver;
 mod m20261222_010002_s1_refresh_token_indexes;
 mod m20261222_s2_000001_blob_deletions;
 mod m20261222_s2_000002_erased_owners;
 mod m20261222_s2_000003_emergency_request_told;
-mod m20261222_000003_s3_attachment_owner_index;
 
 use sea_orm_migration::prelude::*;
 

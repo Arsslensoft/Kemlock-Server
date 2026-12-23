@@ -438,7 +438,9 @@ where
         // exist.
         let mut gone = BTreeSet::new();
         for row in &changes.members {
-            let known = existing.as_ref().is_some_and(|s| s.member(row.user).is_some());
+            let known = existing
+                .as_ref()
+                .is_some_and(|s| s.member(row.user).is_some());
             if !known && self.users.by_id(row.user).await?.is_none() {
                 gone.insert(row.user);
             }

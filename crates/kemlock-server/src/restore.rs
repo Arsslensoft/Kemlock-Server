@@ -764,12 +764,7 @@ pub async fn restore_pre_migration(config: &Config, version: &str) -> Result<Pat
     };
     kemlock_store_sql::check_database(&url_of(&copy))
         .await
-        .map_err(|e| {
-            format!(
-                "{} can't be used, nothing was changed: {e}",
-                copy.display()
-            )
-        })?;
+        .map_err(|e| format!("{} can't be used, nothing was changed: {e}", copy.display()))?;
 
     // The whole copy is written beside the database first: nothing moves if that fails.
     let partial = with_suffix(&database, ".partial");
@@ -943,7 +938,10 @@ mod tests {
             .expect_err("damaged");
 
         assert!(error.contains("nothing was changed"), "{error}");
-        assert_eq!(std::fs::read(&database).expect("db"), b"the database in use");
+        assert_eq!(
+            std::fs::read(&database).expect("db"),
+            b"the database in use"
+        );
     }
 
     #[tokio::test]

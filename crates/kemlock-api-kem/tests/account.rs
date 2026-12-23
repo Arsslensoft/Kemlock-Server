@@ -236,7 +236,12 @@ async fn an_account_with_no_password_is_erased_only_after_a_fresh_single_sign_on
                 .expect("recorded");
         }
         let refused = sam.call("DELETE", "/kem/v1/account", Some(json!({}))).await;
-        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{:?}", refused.json());
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{:?}",
+            refused.json()
+        );
         assert_eq!(refused.problem(), "sign-in-again");
     }
     assert!(rig.privacy.lock().erased.is_empty());

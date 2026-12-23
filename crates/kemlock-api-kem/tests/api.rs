@@ -732,7 +732,9 @@ async fn a_replayed_login_state_takes_no_turn_in_the_account_s_line() {
         .set_interval(std::time::Duration::from_secs(20));
     let started = std::time::Instant::now();
     for _ in 0..3 {
-        let again = client.post("/kem/v1/auth/opaque/finish", body.clone()).await;
+        let again = client
+            .post("/kem/v1/auth/opaque/finish", body.clone())
+            .await;
         assert_eq!(again.status, StatusCode::BAD_REQUEST, "{:?}", again.json());
     }
     assert!(

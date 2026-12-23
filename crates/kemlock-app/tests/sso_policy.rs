@@ -335,10 +335,7 @@ struct RemovedWhileAsked {
 
 impl TxtLookup for RemovedWhileAsked {
     async fn txt_records(&self, name: &str) -> Result<Vec<String>, SsoError> {
-        self.repos
-            .remove_domain_claim(name)
-            .await
-            .expect("removes");
+        self.repos.remove_domain_claim(name).await.expect("removes");
         Ok(vec![self.record.clone()])
     }
 }

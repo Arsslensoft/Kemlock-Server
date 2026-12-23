@@ -545,7 +545,10 @@ mod tests {
         let account = UserId::random();
         let permits = sender.account_permits(account);
         // Every clone and every call of the account shares them.
-        assert!(Arc::ptr_eq(&permits, &sender.clone().account_permits(account)));
+        assert!(Arc::ptr_eq(
+            &permits,
+            &sender.clone().account_permits(account)
+        ));
         assert_eq!(permits.available_permits(), MAX_IN_FLIGHT_PER_ACCOUNT);
         // With the account's permits taken, its sends wait and another account's go.
         let held = permits.clone().acquire_many_owned(2).await.expect("taken");

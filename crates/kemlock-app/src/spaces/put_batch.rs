@@ -137,14 +137,8 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                             SpaceAccess::authorize_write(state, actor.user, previous, None)?;
                         }
                     }
-                    apply_space_write(
-                        write,
-                        stored,
-                        actor.user,
-                        self.config.item_limits,
-                        now,
-                    )
-                    .map_err(|e| item_error(id, e))?
+                    apply_space_write(write, stored, actor.user, self.config.item_limits, now)
+                        .map_err(|e| item_error(id, e))?
                 }
             };
             if refuses_unsigned_once(&self.items, &draft, &mut signed_only).await? {

@@ -44,8 +44,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::bwcrypto::{Kdf, derive_export_key, encrypt_enc_string};
 use crate::error::{ImportError, Result};
-use crate::passkey::{decode_base64_any, encode_base64, encode_base64url};
 use crate::kdbx::percent_encode;
+use crate::passkey::{decode_base64_any, encode_base64, encode_base64url};
 use crate::util::{civil_from_days, is_blank, jarr, jbool, jint, jstr, scalar_text};
 
 /// The KDF a new export records unless the caller asks for another: Argon2id, 3 passes, 64 MiB,
@@ -1226,7 +1226,11 @@ fn item_out(
             // What a folded code or passkey holds that the login has no place for.
             for inside in code.iter().copied().chain(passkeys.iter().copied()) {
                 if let Some(note) = notes_of(&inside.data) {
-                    let of = if inside.kind == "otp" { "Code" } else { "Passkey" };
+                    let of = if inside.kind == "otp" {
+                        "Code"
+                    } else {
+                        "Passkey"
+                    };
                     fields.push(field(format!("{of} note"), note, 0));
                 }
             }
@@ -1249,7 +1253,14 @@ fn item_out(
             extra_fields(
                 data,
                 &[
-                    "secret", "type", "algorithm", "digits", "period", "counter", "issuer", "label",
+                    "secret",
+                    "type",
+                    "algorithm",
+                    "digits",
+                    "period",
+                    "counter",
+                    "issuer",
+                    "label",
                 ],
                 &mut fields,
             );
@@ -1284,7 +1295,11 @@ fn item_out(
                 scalar(data, "validFromYear"),
             ];
             if let [Some(month), Some(year)] = from {
-                fields.push(field("Valid from".to_string(), format!("{month}/{year}"), 0));
+                fields.push(field(
+                    "Valid from".to_string(),
+                    format!("{month}/{year}"),
+                    0,
+                ));
             }
             extra_fields(
                 data,
@@ -1659,7 +1674,13 @@ mod tests {
         assert_eq!(batch.kemlock.len(), items.len());
         assert_eq!(batch.kemlock[7].kind, "backup-codes");
         assert_eq!(
-            Value::Object(batch.kemlock[1].data.as_object().cloned().expect("an object")),
+            Value::Object(
+                batch.kemlock[1]
+                    .data
+                    .as_object()
+                    .cloned()
+                    .expect("an object")
+            ),
             root["kemlock"]["items"][1]["data"]
         );
     }
@@ -1839,7 +1860,11 @@ mod tests {
                 "otp",
                 json!({"secret": "JBSWY3DP", "type": "hotp", "counter": 7, "issuer": "Bank"}),
             ),
-            item("c", "otp", json!({"name": "Game", "secret": "JBSWY3DP", "type": "steam"})),
+            item(
+                "c",
+                "otp",
+                json!({"name": "Game", "secret": "JBSWY3DP", "type": "steam"}),
+            ),
         ]);
         assert_eq!(
             root["items"][0]["login"]["totp"],
@@ -1873,11 +1898,7 @@ mod tests {
                        "privateKey": encode_base64url(&[7u8; 40]), "algorithm": -7,
                        "links": [{"id": "l"}]}),
             ),
-            item(
-                "n",
-                "note",
-                json!({"title": "Titled", "text": "body"}),
-            ),
+            item("n", "note", json!({"title": "Titled", "text": "body"})),
             item(
                 "i",
                 "identity",
@@ -1902,14 +1923,19 @@ mod tests {
         assert_eq!(me["identity"]["firstName"], "Ada");
         assert_eq!(me["identity"]["lastName"], "Lovelace");
         assert_eq!(me["identity"]["licenseNumber"], "D1");
-        assert_eq!(field_value(me, "Driving licence expires on"), Some("2030-01-01"));
+        assert_eq!(
+            field_value(me, "Driving licence expires on"),
+            Some("2030-01-01")
+        );
         assert_eq!(field_value(me, "ID card number"), Some("I1"));
     }
 
     #[test]
     fn an_ssh_key_is_written_as_pem_and_an_openssh_public_line() {
         // The SPKI of an Ed25519 key whose 32 bytes are all 2.
-        let mut spki = vec![0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00];
+        let mut spki = vec![
+            0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00,
+        ];
         spki.extend_from_slice(&[2u8; 32]);
         let root = exported(&[item(
             "k",
@@ -1919,15 +1945,21 @@ mod tests {
         )]);
         let key = &root["items"][0]["sshKey"];
         assert_eq!(root["items"][0]["type"], 5);
-        assert!(key["privateKey"]
-            .as_str()
-            .is_some_and(|k| k.starts_with("-----BEGIN PRIVATE KEY-----\n")));
-        assert!(key["publicKey"]
-            .as_str()
-            .is_some_and(|k| k.starts_with("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI")));
-        assert!(key["keyFingerprint"]
-            .as_str()
-            .is_some_and(|k| k.starts_with("SHA256:") && !k.ends_with('=')));
+        assert!(
+            key["privateKey"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("-----BEGIN PRIVATE KEY-----\n"))
+        );
+        assert!(
+            key["publicKey"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"))
+        );
+        assert!(
+            key["keyFingerprint"]
+                .as_str()
+                .is_some_and(|k| k.starts_with("SHA256:") && !k.ends_with('='))
+        );
     }
 
     #[test]

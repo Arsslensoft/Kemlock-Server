@@ -5,7 +5,7 @@ use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::ports::{Clock, Event, EventLog, ItemStore, Notifier, UserRepo};
 use crate::put_item::{check_key_version, names_account_key, write_refused};
-use crate::signed_writes::{refuses_unsigned_once};
+use crate::signed_writes::refuses_unsigned_once;
 use kemlock_domain::{ChangeId, Item, ItemError, ItemId, ItemWrite, Owner};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -71,11 +71,7 @@ impl<I: ItemStore, V: EventLog, N: Notifier, C: Clock, U: UserRepo> PutBatch<I, 
             }
             drafts.push(draft);
         }
-        let stored = self
-            .items
-            .put_batch(drafts)
-            .await
-            .map_err(write_refused)?;
+        let stored = self.items.put_batch(drafts).await.map_err(write_refused)?;
 
         let event = Event {
             actor: Some(actor.user),

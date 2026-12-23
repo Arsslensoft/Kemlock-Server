@@ -822,7 +822,9 @@ async fn a_write_under_an_old_key_version_is_refused_and_leaves_the_item_held() 
     let store = memory().await;
     let (space, sam, collection, held, _after) = held_after_a_replacement(&store).await;
     let owner = Owner::Space(space);
-    let stale = Err(StoreError::Space(SpaceError::StaleKeyVersion { current: 2 }));
+    let stale = Err(StoreError::Space(SpaceError::StaleKeyVersion {
+        current: 2,
+    }));
 
     // The use cases refuse this write (I2), and so does the store when it is handed it anyway.
     let old = under(draft(held.id, owner, Some(1), 2), 1);
@@ -1232,7 +1234,12 @@ async fn an_append_that_deletes_a_collection_with_a_live_item_stores_nothing() {
     let create = real.chain.create(&sam_keys, *id.as_bytes());
     real.store(&store, &[create]).await;
     let owner = Owner::Space(space);
-    let item = write(&store, id, under(draft(ItemId::random(), owner, None, 1), 1)).await;
+    let item = write(
+        &store,
+        id,
+        under(draft(ItemId::random(), owner, None, 1), 1),
+    )
+    .await;
 
     let before = real.head.expect("a head");
     let mut delete = append(Some(before), vec![record(before.seq + 1, 9, sam)]);

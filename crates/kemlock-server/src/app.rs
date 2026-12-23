@@ -195,11 +195,13 @@ where
         source,
     })?;
     // A mistyped setting stops the start here, before anything is touched.
-    let file =
-        live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
+    let file = live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
     live::check_settings(&Layered::from_config(config, file)).map_err(RunError::Config)?;
     for key in live::unknown_file_keys(config.config_file.as_deref()) {
-        tracing::warn!(key, "the config file has a key nothing reads: is it mistyped?");
+        tracing::warn!(
+            key,
+            "the config file has a key nothing reads: is it mistyped?"
+        );
     }
     match keys::remove_old_token_key(&config.data_folder) {
         Ok(true) => tracing::info!("deleted the old token key (rsa_key.pem) from the data folder"),
@@ -474,11 +476,7 @@ where
         log: store.clone(),
         env: api.crypto.clone(),
     };
-    let account_routes = kemlock_api_kem::account_router(
-        api.clone(),
-        store.clone(),
-        erasure_files,
-    );
+    let account_routes = kemlock_api_kem::account_router(api.clone(), store.clone(), erasure_files);
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
     federation::share_identity(config, &server_key, &store).await?;
     let federated = federation::wire(

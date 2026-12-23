@@ -97,7 +97,10 @@ impl DeviceRepo for SqlStore {
     async fn clear_key(&self, id: DeviceId, jkt: &str) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
         let cleared = devices::Entity::update_many()
-            .col_expr(devices::Column::DpopJkt, Expr::value(Option::<String>::None))
+            .col_expr(
+                devices::Column::DpopJkt,
+                Expr::value(Option::<String>::None),
+            )
             .filter(devices::Column::Id.eq(id.0))
             .filter(devices::Column::DpopJkt.eq(jkt))
             .exec(&txn)

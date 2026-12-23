@@ -541,7 +541,7 @@ where
     }
 }
 
-impl<S, P, K, B, A> FilesApi<S, P, K, B, A>
+impl<S, P, K, B, A, R> FilesApi<S, P, K, B, A, R>
 where
     S: Store + EmergencyRepo,
     P: Crypto,
@@ -614,7 +614,7 @@ where
         )
         .route(
             "/kem/v1/emergency/grants/{id}/files/{file}",
-            get(FilesApi::<S, P, K, B, A>::handle_emergency_download),
+            get(FilesApi::<S, P, K, B, A, R>::handle_emergency_download),
         )
         .layer(middleware::from_fn_with_state(api, nonce_header::<S, P, K>))
         .with_state(files)

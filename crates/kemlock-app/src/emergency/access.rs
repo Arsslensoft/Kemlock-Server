@@ -24,9 +24,7 @@ use crate::ports::{Event, EventLog, ItemStore, UserRepo};
 use kemlock_domain::unlock::{
     EmergencyError, EmergencyGrant, EmergencyKind, EmergencyState, GrantId, MAX_GRANTS_PER_GRANTOR,
 };
-use kemlock_domain::{
-    Attachment, AttachmentId, Email, Item, Owner, User, UserId, VersionVector,
-};
+use kemlock_domain::{Attachment, AttachmentId, Email, Item, Owner, User, UserId, VersionVector};
 
 /// The items of one page of the grantor's vault when the contact asks for no number.
 pub const DEFAULT_ITEMS_PAGE: u32 = 100;

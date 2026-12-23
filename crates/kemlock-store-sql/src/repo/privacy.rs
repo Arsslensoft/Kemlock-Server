@@ -5,10 +5,11 @@
 //! handle is used inside it: on SQLite the writer pool holds one connection, so a call through
 //! `self.writer()` while the transaction is open would wait for itself.
 
+use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
-use super::items::lock_meta;
 use crate::store::SqlStore;
+use crate::tables::admin::user_state;
 use crate::tables::attachments;
 use crate::tables::blob_deletions;
 use crate::tables::change_password_requests;
@@ -39,7 +40,6 @@ use crate::tables::space_tables::{
 };
 use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
-use crate::tables::admin::user_state;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
 use crate::tables::{dedup_owners, duplicate_dismissals, item_tags, policies, space_chain};
 use crate::tables::{

@@ -14,10 +14,9 @@ use kemlock_app::spaces::{
     DeleteCollection, DeleteGroup, EditCollection, EditGroup, GetSpace, GrantAccess, InviteInput,
     InviteMember, KeyBoxFacts, KeyBoxVerifier, KeyReplacement, ListMembers, ListSpaces,
     NewCollection, Offboard, PendingExternal, PutSpaceBatch, PutSpaceItem, RecoveryBox,
-    ReplaceKeys, ResealKeys, RevokeGrant, SealedCollectionKey, SealedSpaceKey, SpaceChainRepo,
-    SpaceChanges, SpaceFacts, SpaceItemInfo, SpaceRecoveryRepo, SpaceRepo, SpacesError,
-    StoredRecord, StoredSeal, SyncOwners,
-    SPACE_CHANGED,
+    ReplaceKeys, ResealKeys, RevokeGrant, SPACE_CHANGED, SealedCollectionKey, SealedSpaceKey,
+    SpaceChainRepo, SpaceChanges, SpaceFacts, SpaceItemInfo, SpaceRecoveryRepo, SpaceRepo,
+    SpacesError, StoredRecord, StoredSeal, SyncOwners,
 };
 use kemlock_domain::spaces::{
     Collection, CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee,

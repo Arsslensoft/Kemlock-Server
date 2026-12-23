@@ -313,11 +313,7 @@ impl Challenge {
         let device_name = String::from_utf8(r.lp()?.to_vec()).ok()?;
         let device_kind = kind_from_code(r.u8()?)?;
         let jkt = String::from_utf8(r.lp()?.to_vec()).ok()?;
-        let stamp = if version == 3 {
-            r.uuid()?
-        } else {
-            Uuid::nil()
-        };
+        let stamp = if version == 3 { r.uuid()? } else { Uuid::nil() };
         let via_sso = if version >= 2 {
             match r.u8()? {
                 0 => false,

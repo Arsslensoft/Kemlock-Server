@@ -8,12 +8,11 @@ use common::{draft, memory, user};
 use kemlock_app::ports::{Clock, ItemStore, Notifier, StoreError, UserRepo};
 use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangePasswordRepo,
-    ChangePasswordRequest,
-    CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts, CreateSpace, CreateSpaceInput,
-    GetSpace, InviteInput, InviteMember, KeyReplacement, MEMBER_CHANGED, NewCollection,
-    SPACE_CHANGED,
-    OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys, ReplacementInput, SealedCollectionKey,
-    SealedSpaceKey, SpaceChanges, SpaceRepo, SyncOwners,
+    ChangePasswordRequest, CollectionRekey, ConfirmInput, ConfirmMember, ConfirmationFacts,
+    CreateSpace, CreateSpaceInput, GetSpace, InviteInput, InviteMember, KeyReplacement,
+    MEMBER_CHANGED, NewCollection, OWNER_REQUIRED, Offboard, PutSpaceItem, ReplaceKeys,
+    ReplacementInput, SPACE_CHANGED, SealedCollectionKey, SealedSpaceKey, SpaceChanges, SpaceRepo,
+    SyncOwners,
 };
 use kemlock_app::{Actor, AuthConfig};
 use kemlock_domain::spaces::{

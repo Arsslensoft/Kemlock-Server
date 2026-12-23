@@ -9,10 +9,9 @@ use kemlock_app::b64url;
 use kemlock_app::error::AppError;
 use kemlock_app::ports::{Clock, DeviceRepo, Event, UserRepo};
 use kemlock_app::privacy::{
-    delete_queued_files,
     AccountEraser, EraseAccount, ErasedRows, Erasure, ExportAccount, ExportIncident,
     ExportProcessingSummary, IncidentRequest, NewSignIn, PrivacyLog, PrivacySettings,
-    ProcessingInputs, Reauthenticate, Requester, RunRetention, TwoFactorInfo,
+    ProcessingInputs, Reauthenticate, Requester, RunRetention, TwoFactorInfo, delete_queued_files,
 };
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::{CustomPermissions, Member, SpaceRole};
@@ -70,8 +69,7 @@ fn export(world: &World, privacy: &FakePrivacy) -> Export {
     }
 }
 
-type Erase =
-    EraseAccount<FakeStore, FakePrivacy, FakePrivacy, FakePrivacy, FakePrivacy, FakeEnv>;
+type Erase = EraseAccount<FakeStore, FakePrivacy, FakePrivacy, FakePrivacy, FakePrivacy, FakeEnv>;
 
 fn erase(world: &World, privacy: &FakePrivacy) -> Erase {
     EraseAccount {

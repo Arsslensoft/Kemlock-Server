@@ -28,13 +28,13 @@ use kemlock_app::notices::{InvitationNotice, Notice};
 use kemlock_app::ports::{TokenSigner, UserRepo};
 use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, COLLECTION_HOLDS_ITEMS, ChangeRole, CollectionRekey,
-    ConfirmInput, ConfirmMember,
-    ConfirmationFacts, CreateCollection, CreateCollectionInput, CreateGroup, CreateGroupInput,
-    CreateSpace, CreateSpaceInput, DeleteCollection, DeleteGroup, EditCollection,
-    EditCollectionInput, EditGroup, EditGroupInput, GetSpace, GrantAccess, InviteInput,
-    InviteMember, KeyBoxFacts, KeyBoxKey, KeyBoxVerifier, ListMembers, ListSpaces, LookupAccount,
-    NewCollection, Offboard, ReplaceKeys, ReplacementInput, ResealKeys, ResealMember,
-    ResendInvitation, RevokeGrant, SealedCollectionKey, SealedSpaceKey, SpaceRepo, SpacesError,
+    ConfirmInput, ConfirmMember, ConfirmationFacts, CreateCollection, CreateCollectionInput,
+    CreateGroup, CreateGroupInput, CreateSpace, CreateSpaceInput, DeleteCollection, DeleteGroup,
+    EditCollection, EditCollectionInput, EditGroup, EditGroupInput, GetSpace, GrantAccess,
+    InviteInput, InviteMember, KeyBoxFacts, KeyBoxKey, KeyBoxVerifier, ListMembers, ListSpaces,
+    LookupAccount, NewCollection, Offboard, ReplaceKeys, ReplacementInput, ResealKeys,
+    ResealMember, ResendInvitation, RevokeGrant, SealedCollectionKey, SealedSpaceKey, SpaceRepo,
+    SpacesError,
 };
 use kemlock_app::{Actor, AppError, b64url};
 use kemlock_domain::spaces::{

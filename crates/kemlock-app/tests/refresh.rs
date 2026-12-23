@@ -522,7 +522,10 @@ async fn a_retry_within_the_grace_still_passes_every_other_check() {
     );
 
     let (world, _user, first) = signed_in().await;
-    world.env.clock.advance(Duration::days(30) - Duration::seconds(1));
+    world
+        .env
+        .clock
+        .advance(Duration::days(30) - Duration::seconds(1));
     world
         .refresh()
         .execute(&first.refresh_token, JKT)

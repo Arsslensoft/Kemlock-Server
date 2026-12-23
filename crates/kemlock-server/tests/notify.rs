@@ -168,7 +168,10 @@ async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
     assert_eq!(relay(&store).await, "https://own.example.org");
     // And from then on that one, whatever is saved.
     store
-        .put_setting("setting.kemlock_push_relay_url", "https://other.example.org")
+        .put_setting(
+            "setting.kemlock_push_relay_url",
+            "https://other.example.org",
+        )
         .await
         .expect("changed");
     assert_eq!(relay(&store).await, "https://own.example.org");

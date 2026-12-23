@@ -967,7 +967,10 @@ async fn a_second_step_started_before_the_stamp_changed_is_refused() {
     account.security_stamp = uuid::Uuid::from_u128(1);
     world.store.put_user(account);
     assert_eq!(
-        world.sign_in().check_second_step_allowed(&step.challenge).await,
+        world
+            .sign_in()
+            .check_second_step_allowed(&step.challenge)
+            .await,
         Err(AppError::Invalid("the challenge has expired"))
     );
     world.env.clock.advance(Duration::seconds(31));

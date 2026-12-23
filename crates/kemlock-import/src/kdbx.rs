@@ -553,12 +553,7 @@ impl Walk<'_> {
             .map(|h| {
                 h.get_entries()
                     .iter()
-                    .map(|version| {
-                        (
-                            modified_ms(version),
-                            version.get("Password").map(&mut read),
-                        )
-                    })
+                    .map(|version| (modified_ms(version), version.get("Password").map(&mut read)))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -570,10 +565,7 @@ impl Walk<'_> {
             username: nonblank(e.get("UserName").map(&mut read).as_deref()),
             password,
             totp: totp_of(e, title),
-            notes: join_notes(
-                nonblank(e.get("Notes").map(&mut read).as_deref()),
-                spill,
-            ),
+            notes: join_notes(nonblank(e.get("Notes").map(&mut read).as_deref()), spill),
             fields,
             previous_passwords,
             passkeys,
@@ -1156,9 +1148,7 @@ mod tests {
     fn a_reference_to_another_entry_is_followed() {
         let id = "0123456789abcdef0123456789abcdef";
         let mut sources = Sources::new();
-        let entry = |password: &str| {
-            ["Mail", "ada", password, "", ""].map(str::to_string)
-        };
+        let entry = |password: &str| ["Mail", "ada", password, "", ""].map(str::to_string);
         sources.insert(id.to_string(), entry("s3cret"));
         sources.insert(
             "f".repeat(32),

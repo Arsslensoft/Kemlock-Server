@@ -161,6 +161,13 @@ pub struct RotationManifest {
     pub signature: Vec<u8>,
 }
 
+/// Never the bytes: a manifest says how many items the vault holds.
+impl std::fmt::Debug for RotationManifest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RotationManifest").finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for InstallRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InstallRequest")
@@ -766,15 +773,19 @@ fn signed_manifest(
     let Some(sent) = &request.manifest else {
         return Ok(None);
     };
-    let bad = || RotationError::from(AppError::Invalid("the manifest or its signature is invalid"));
+    let bad = || {
+        RotationError::from(AppError::Invalid(
+            "the manifest or its signature is invalid",
+        ))
+    };
     if sent.bytes.is_empty()
         || sent.bytes.len() > SignedManifest::MAX_BYTES
         || !SignedManifest::is_signature_len(sent.signature.len())
     {
         return Err(bad());
     }
-    let bundle = kemlock_crypto::bundle::Bundle::from_bytes(&request.public_bundle)
-        .map_err(|_| bad())?;
+    let bundle =
+        kemlock_crypto::bundle::Bundle::from_bytes(&request.public_bundle).map_err(|_| bad())?;
     let opened = kemlock_crypto::manifest::Manifest::open_signed(
         &bundle.sig_public,
         &sent.bytes,

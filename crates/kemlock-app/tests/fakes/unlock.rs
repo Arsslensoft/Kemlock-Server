@@ -310,11 +310,7 @@ impl EmergencyRepo for FakeStore {
         Ok(self.unlock.lock().told.get(&id).copied())
     }
 
-    async fn set_request_told_at(
-        &self,
-        id: GrantId,
-        at: OffsetDateTime,
-    ) -> Result<(), StoreError> {
+    async fn set_request_told_at(&self, id: GrantId, at: OffsetDateTime) -> Result<(), StoreError> {
         self.unlock.lock().told.insert(id, at);
         Ok(())
     }
