@@ -1,3 +1,4 @@
+import { createPlacementApi } from '@/api/placement';
 import { api, session } from '@/app/services';
 import { createSpaceReportsApi } from '@/api/spaceReports';
 import { createSpacesApi } from '@/api/spaces';
@@ -6,7 +7,7 @@ import { defaultBoxStore } from '@/spaces/boxstore';
 import type { ChainedSpaceStore } from '@/spaces/chainedSync';
 import { spaceCrypto } from '@/spaces/crypto';
 import type { ItemDto } from '@/api/types';
-import type { Manifest } from '@/manifest/format';
+import type { AcceptedList } from '@/manifest/keeper';
 import type { WriteVerdict } from '@/manifest/writes';
 import type { SpaceDeps } from './model';
 
@@ -25,7 +26,7 @@ export const bundlePinStore = stores.bundles;
  */
 export const manifestHooks: {
   wrote?: (items: ItemDto[]) => Promise<void>;
-  accepted?: (spaceId: string) => Promise<Manifest | null>;
+  list?: (spaceId: string) => Promise<AcceptedList>;
   published?: () => Promise<boolean>;
   writeVerdicts?: (items: ItemDto[]) => Promise<Array<WriteVerdict | undefined>>;
   pastBundle?: (account: string, version: number) => Promise<Uint8Array | null>;
@@ -45,6 +46,13 @@ export const spaceDeps: SpaceDeps = {
   // A key replacement seals the space's critical sites again under the new key with these.
   reports: createSpaceReportsApi(api),
   anchors: stores.anchors,
+  restores: stores.restores,
+  // This server is the space's home unless the account's placement says another one is.
+  atHome: async (spaceId) => {
+    const placement = await createPlacementApi(api).placement();
+    const vault = placement?.vaults.find((candidate) => candidate.id === spaceId);
+    return !vault || vault.servers.some((server) => server.inUse && server.role === 'home');
+  },
   chainedSpaces: {
     load: (account) =>
       vaultHooks.chainedSpaces
@@ -61,7 +69,12 @@ export const spaceDeps: SpaceDeps = {
   // The account signed in here: what this browser keeps is keyed by it, not by what the server says.
   account: () => session.getState().userId,
   wrote: (items) => manifestHooks.wrote?.(items) ?? Promise.resolve(),
-  acceptedManifest: (spaceId) => manifestHooks.accepted?.(spaceId) ?? Promise.resolve(null),
+  acceptedList: (spaceId) =>
+    manifestHooks.list?.(spaceId) ?? Promise.resolve({ manifest: null, byFormer: false, vouched: [], deleted: {} }),
+  floorOf: async (spaceId) => {
+    const account = session.getState().userId;
+    return account ? floorStore.load(account, `space:${spaceId}`) : {};
+  },
   pastBundle: (account, version) => manifestHooks.pastBundle?.(account, version) ?? Promise.resolve(null),
   published: () => manifestHooks.published?.() ?? Promise.resolve(true),
   writeVerdicts: (items) => manifestHooks.writeVerdicts?.(items) ?? Promise.resolve(items.map(() => undefined)),

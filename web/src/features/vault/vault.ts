@@ -12,6 +12,8 @@ import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
 import { type Manifest, TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
+import { SpaceWritesHeldError } from '@/lib/errors';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { isHiddenKind } from './kinds';
 
 export type ItemData = {
@@ -89,7 +91,8 @@ export function sealedData(existing: VaultItem | undefined, id: string, fields: 
  */
 export interface HeldRevision {
   dto: ItemDto;
-  verdict: Exclude<WriteVerdict, 'signed' | 'invalid'>;
+  /** `older`: signed, and behind what this browser accepted before. */
+  verdict: Exclude<WriteVerdict, 'signed' | 'invalid'> | 'older';
 }
 
 export class VaultStore {
@@ -135,6 +138,11 @@ export class VaultStore {
    * restore from a backup it is what the page can write back (restore.ts), once the person says so.
    */
   readonly beforeFullSync = new Map<string, VaultItem>();
+  /**
+   * The owners whose server the person said was restored from a backup, while everything is read
+   * again: what it serves is the base, so a floor above it is let go.
+   */
+  readonly restoring = new Set<string>();
   cursor: string | undefined;
   /** Bumped by `reset`: a sync that began before it keeps nothing more. */
   epoch = 0;
@@ -148,6 +156,7 @@ export class VaultStore {
     this.held.clear();
     this.unopened.clear();
     this.beforeFullSync.clear();
+    this.restoring.clear();
     this.cursor = undefined;
   }
 
@@ -190,7 +199,7 @@ export interface VaultDeps {
    * whether its envelope opened. The manifest keeper (src/manifest) is what listens. It must
    * return at once: it is called for every item of a page.
    */
-  served?: (dto: ItemDto, opened: boolean, verdict?: WriteVerdict) => void;
+  served?: (dto: ItemDto, opened: boolean, verdict?: WriteVerdict | 'older') => void;
   /**
    * Checks the write signature of an item the server serves (src/manifest/writes.ts). Without it
    * nothing is checked and every revision is taken in as before.
@@ -200,7 +209,7 @@ export interface VaultDeps {
    * Told of a revision that was served and not taken in because of its signature: `invalid` (one
    * came and fails), or `unsigned` and `unknown` for an item of an owner whose writes are signed.
    */
-  rejected?: (dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'>) => void;
+  rejected?: (dto: ItemDto, verdict: Exclude<WriteVerdict, 'signed'> | 'older') => void;
   /** Told of a revision that was taken in: what was said of an earlier one no longer holds. */
   taken?: (dto: ItemDto) => void;
   /**
@@ -222,7 +231,7 @@ export interface VaultDeps {
    * floor, what an item had to be at before a member's removal for their writes to count, and
    * before a key was marked for an item under it to open.
    */
-  acceptedManifest?: (owner: string) => Promise<Manifest | null>;
+  acceptedManifest?: (owner: string) => Promise<(Manifest & { byFormer?: boolean }) | null>;
   /**
    * Called during `syncVault` immediately after `store.reset()` on `410 full-sync-required`, so
    * callers tracking personal-sync readiness clear their flag before the full re-sync finishes.
@@ -272,6 +281,7 @@ export async function sealFor(crypto: VaultCrypto, item: ItemToSeal): Promise<Se
   }
   if (!item.collectionId) throw new Error('an item of a space needs a collection');
   if (!crypto.sealSpaceItem) throw new Error('this build cannot seal an item of a space');
+  if (spaceWritesHeld(space)) throw new SpaceWritesHeldError();
   return crypto.sealSpaceItem({
     spaceId: space,
     collectionId: item.collectionId,
@@ -513,14 +523,25 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   // that did not open for want of the keys, and not a floor.
   const epoch = store.epoch;
   const stale = (): boolean => store.epoch !== epoch;
+  const found = store.items.get(dto.id);
+  // The same id under another owner is another thing: it never takes the place of what is held,
+  // and never deletes it. The account's own vault comes first.
+  if (found && found.owner !== dto.owner && (spaceOf(dto.owner) !== null || dto.deleted)) {
+    deps.served?.(dto, false);
+    return;
+  }
+  const current = found?.owner === dto.owner ? found : undefined;
   // What is served now stands in for an earlier revision kept aside.
   const aside = store.held.get(dto.id);
   if (aside && aside.dto.revision <= dto.revision) store.held.delete(dto.id);
-  const current = store.items.get(dto.id);
   let verdict = await deps.writes?.verdict(dto);
   if (stale()) return;
   const floor = await floorOf(deps, store, dto.owner);
   if (stale()) return;
+  if (store.restoring.has(dto.owner) && (floor.get(dto.id)?.revision ?? 0) > dto.revision) {
+    floor.delete(dto.id);
+    store.dirtyFloors.add(dto.owner);
+  }
   const before = floor.get(dto.id);
   // A write signed by a member taken out of the space counts only as the copy accepted before:
   // anything else may have been made after, by whoever holds their key.
@@ -569,6 +590,26 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
     deps.served?.(dto, false, verdict);
     return;
   }
+  // A signed revision behind what this browser accepted is an old copy served again, and a live one
+  // over a deletion it saw is a deleted item come back: only the accepted list can say otherwise
+  // (an id made again once the server had dropped its tombstone).
+  if (
+    verdict === 'signed' &&
+    !former &&
+    before &&
+    (dto.revision < before.revision || (before.deleted && !dto.deleted && dto.revision <= before.revision))
+  ) {
+    const listed = await listedExactly(deps, store, dto);
+    if (stale()) return;
+    if (!listed) {
+      await hold(deps, store, floor, dto, 'older');
+      return;
+    }
+    const hash = await dtoHash(dto);
+    if (stale()) return;
+    floor.set(dto.id, { revision: dto.revision, ...(hash !== undefined ? { hash } : {}), deleted: dto.deleted });
+    store.dirtyFloors.add(dto.owner);
+  }
   // A signature that fails is never taken in.
   if (verdict === 'invalid') {
     deps.served?.(dto, false, verdict);
@@ -581,7 +622,9 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   // make neither.
   if (
     (verdict === 'unsigned' || verdict === 'unknown') &&
-    (floored !== undefined || store.signedOwners.has(dto.owner))
+    (floored !== undefined ||
+      store.signedOwners.has(dto.owner) ||
+      (spaceOf(dto.owner) !== null && (await listOf(deps, store, dto.owner))?.byFormer === true))
   ) {
     let refused = floored !== undefined && dto.revision < floored.revision;
     if (!refused && verdict === 'unsigned') refused = await signedOnly(deps, store, dto.owner);
@@ -600,6 +643,8 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   if (dto.deleted) {
     store.items.delete(dto.id);
+    // Deleted since the server was restored or read again: not to be written back.
+    store.beforeFullSync.delete(dto.id);
     store.unopened.delete(dto.id);
     deps.served?.(dto, false, verdict);
     deps.taken?.(dto);
@@ -974,7 +1019,7 @@ export function noteOf(item: VaultItem): string {
 }
 
 /** The accepted manifests read during one sync, by owner: asked once per owner, however many items. */
-const manifests = new WeakMap<VaultStore, Map<string, Promise<Manifest | null>>>();
+const manifests = new WeakMap<VaultStore, Map<string, Promise<(Manifest & { byFormer?: boolean }) | null>>>();
 
 /** What `deps.signedOnly` answered during one sync, by owner. */
 const signedOnlyOwners = new WeakMap<VaultStore, Map<string, Promise<boolean>>>();
@@ -994,14 +1039,13 @@ function signedOnly(deps: VaultDeps, store: VaultStore, owner: string): Promise<
   return asked;
 }
 
-/** The accepted manifest's entry for an item, when there is one. */
-async function manifestEntry(
+/** The accepted manifest of an owner, asked once a sync. */
+async function listOf(
   deps: VaultDeps,
   store: VaultStore,
   owner: string,
-  id: string,
-): Promise<Manifest['entries'][number] | undefined> {
-  if (!deps.acceptedManifest) return undefined;
+): Promise<(Manifest & { byFormer?: boolean }) | null> {
+  if (!deps.acceptedManifest) return null;
   let byOwner = manifests.get(store);
   if (!byOwner) {
     byOwner = new Map();
@@ -1012,5 +1056,23 @@ async function manifestEntry(
     asked = deps.acceptedManifest(owner).catch(() => null);
     byOwner.set(owner, asked);
   }
-  return (await asked)?.entries.find((entry) => entry.id === id);
+  return asked;
+}
+
+/** The accepted manifest's entry for an item, when there is one. */
+async function manifestEntry(
+  deps: VaultDeps,
+  store: VaultStore,
+  owner: string,
+  id: string,
+): Promise<Manifest['entries'][number] | undefined> {
+  return (await listOf(deps, store, owner))?.entries.find((entry) => entry.id === id);
+}
+
+/** Drops what is remembered of an item that is about to be written anew. */
+export async function forgetFloor(deps: VaultDeps, store: VaultStore, owner: string, id: string): Promise<void> {
+  const floor = await floorOf(deps, store, owner);
+  if (!floor.delete(id)) return;
+  store.dirtyFloors.add(owner);
+  await keepFloors(deps, store);
 }

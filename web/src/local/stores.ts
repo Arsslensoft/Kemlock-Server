@@ -4,3 +4,4 @@
 import '@/manifest/records';
 import '@/spaces/anchors';
 import '@/spaces/boxstore';
+import '@/features/vault/restoreOutbox';

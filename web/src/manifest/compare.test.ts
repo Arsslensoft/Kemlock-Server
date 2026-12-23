@@ -96,10 +96,29 @@ describe('compareLedger', () => {
     );
     // By what this browser saw, with the manifest silent about it.
     const seen: DeletedRecord = { [A]: { revision: 5, seenAt: 1 } };
-    expect(compareLedger(manifest([]), seen, ledger({ [A]: live(7) }))[0]?.verdict).toBe('resurrected');
-    expect(compareLedger(manifest([entry(A, 4)]), seen, ledger({ [A]: live(4) }))[0]?.verdict).toBe(
+    expect(compareLedger(manifest([]), seen, ledger({ [A]: live(5) }), 2)[0]?.verdict).toBe('resurrected');
+    expect(compareLedger(manifest([entry(A, 4)]), seen, ledger({ [A]: live(4) }), 2)[0]?.verdict).toBe(
       'resurrected',
     );
+  });
+
+  it('takes a live item above the tombstone for one written since, listing it only for a signed or own write', () => {
+    const seen: DeletedRecord = { [A]: { revision: 5, seenAt: 1 } };
+    const base = [tomb(A, 5)];
+    expect(compareLedger(manifest(base), seen, ledger({ [A]: live(6) }), 2)).toEqual([]);
+    expect(mergeEntries(base, ledger({ [A]: live(6) }), seen, NONE, 2)).toEqual(base);
+    expect(mergeEntries(base, ledger({ [A]: live(6, H2, false, true, true) }), seen, NONE, 2)).toEqual([entry(A, 6, H2)]);
+    expect(mergeEntries(base, ledger({ [A]: live(6, H2, true) }), seen, NONE, 2)).toEqual([entry(A, 6, H2)]);
+  });
+
+  it('lets an id be made again once the server has dropped its tombstone, on the word of a list only', () => {
+    const seen: DeletedRecord = { [A]: { revision: 5, seenAt: 1 } };
+    const later = DELETED_RETENTION_MS + 5;
+    expect(compareLedger(manifest([entry(A, 1)]), seen, ledger({ [A]: live(1) }), later)).toEqual([]);
+    // A signature alone does not list an old copy again; this browser's own write does.
+    expect(mergeEntries([], ledger({ [A]: live(1, H2, false, true, true) }), seen, NONE, later)).toEqual([]);
+    expect(mergeEntries([], ledger({ [A]: live(1, H2, true) }), seen, NONE, later)).toEqual([entry(A, 1, H2)]);
+    expect(mergeEntries([tomb(A, 5)], ledger({ [A]: live(1, H2, true) }), seen, NONE, later)).toEqual([entry(A, 1, H2)]);
   });
 
   it('lets a signed undelete through: a live entry above the tombstone this browser saw', () => {
@@ -148,10 +167,16 @@ describe('recordDeleted', () => {
     });
   });
 
-  it('forgets an id after the time the server keeps tombstones', () => {
+  it('remembers an id long after the server has dropped its tombstone', () => {
     const before: DeletedRecord = { [A]: { revision: 3, seenAt: 0 }, [B]: { revision: 1, seenAt: 10 } };
     const after = recordDeleted(before, undefined, ledger({}), DELETED_RETENTION_MS + 5);
-    expect(Object.keys(after)).toEqual([B]);
+    expect(after).toEqual(before);
+  });
+
+  it('records no tombstone that is held: one refused, or an unsigned one for a listed item', () => {
+    const listed = manifest([entry(A, 2), entry(B, 2)]);
+    const served = ledger({ [A]: gone(3), [B]: gone(3, false, true), [C]: gone(3) });
+    expect(recordDeleted({}, listed, served, 1, new Set([C]))).toEqual({ [B]: { revision: 3, seenAt: 1 } });
   });
 
   it('drops an old tombstone from the next manifest instead of learning it anew', () => {
@@ -163,7 +188,10 @@ describe('recordDeleted', () => {
     expect(kept[A]).toEqual({ revision: 3, seenAt: 0 });
     const next = mergeEntries(listed.entries, ledger({}), kept, new Set(), later);
     expect(next).toEqual([entry(B, 1)]);
-    expect(recordDeleted(kept, manifest(next), ledger({}), later)).toEqual({});
+    expect(recordDeleted(kept, manifest(next), ledger({}), later)).toEqual(before);
+    // The server serves the old copy again, signature and all: it stays deleted.
+    const old = ledger({ [A]: live(2, H1, false, true, true) });
+    expect(mergeEntries(next, old, kept, new Set(), later)).toEqual(next);
   });
 });
 
@@ -214,9 +242,9 @@ describe('mergeEntries, for what must not be signed', () => {
     );
   });
 
-  it('skips what was flagged and what this device saw deleted, even when its own write is the newest', () => {
+  it('skips what was flagged and what is at or below a tombstone this device saw, even its own write', () => {
     const base = [entry(A, 2)];
-    const served = ledger({ [A]: live(3, H2, true), [B]: live(4, H2, true), [C]: live(1, H2, true) });
+    const served = ledger({ [A]: live(3, H2, true), [B]: live(3, H2, true), [C]: live(1, H2, true) });
     const merged = mergeEntries(base, served, { [B]: { revision: 3, seenAt: 1 } }, new Set([A]));
     expect(merged).toEqual([entry(A, 2), entry(C, 1, H2)]);
     // A signed undelete above the tombstone this device saw is the one way through.

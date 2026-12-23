@@ -249,6 +249,10 @@ export function fakeSpaceCrypto(): FakeSpaces {
       calls.push(`acceptFirstContact:${spaceId}`);
       if (held) held = { ...held, trusted: true };
     },
+    async forgetSpaceChain(spaceId) {
+      calls.push(`forgetSpaceChain:${spaceId}`);
+      held = null;
+    },
     async openChainKey({ key, servedVersion }) {
       calls.push(`openChainKey:${key}:${servedVersion}`);
     },

@@ -184,9 +184,28 @@ describe('the signer of a space with a chain', () => {
     // Replaced once, and after any later removal: only for a browser that holds none.
     expect(await ask(gone({ formerReplaced: true }), true)).toBeNull();
     expect(await ask(gone({ formerReplaced: true }), false)).toEqual(bundleOf(SIGNER));
-    // One who could not write when taken out, or is still here and may write no more, signed none.
+    // One who never could write signed none, taken out or still here.
     expect(await ask(gone({ formerWriter: false }), false)).toBeNull();
     expect(await ask(chained([confirmed(SIGNER)]), false)).toBeNull();
+  });
+
+  it('answers for a manifest of a member made view-only as for one taken out', async () => {
+    const viewing = { grants: [{ collection: 'c1', grantee: `user:${SIGNER}`, permission: 'view' }] };
+    const demoted = (over: Partial<ChainMember>) =>
+      chained([confirmed(SIGNER, { formerBundle: encodeB64(bundleOf(SIGNER)), formerWriter: true, ...over })], viewing);
+    const run = async (trust: SpaceTrust) => (await setup([], { trust })).signer;
+    const ask = async (trust: SpaceTrust, holdsOne: boolean) =>
+      (await run(trust))(SPACE, SIGNER, { former: true, manifest: { holdsOne } });
+    expect(await ask(demoted({}), true)).toEqual(bundleOf(SIGNER));
+    expect(await ask(demoted({ formerReplaced: true }), true)).toBeNull();
+    expect(await ask(demoted({ formerReplaced: true }), false)).toEqual(bundleOf(SIGNER));
+    // Not as a writer: that they are no more.
+    expect(await (await run(demoted({})))(SPACE, SIGNER)).toBeNull();
+
+    // With the keys replaced, it says from which key version on, per collection of the chain.
+    const signer = await run(demoted({ formerReplaced: true, replacedKeys: { c1: 3 } }));
+    await signer(SPACE, SIGNER, { former: true, manifest: { holdsOne: false } });
+    expect(signer.formerSince?.(SPACE, SIGNER)).toEqual({ c1: 3 });
   });
 
   it('is a member the chain shows removed only for a write signed before', async () => {

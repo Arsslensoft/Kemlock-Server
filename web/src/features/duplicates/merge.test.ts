@@ -4,6 +4,7 @@ import { login, vaultItem } from '@/test/tools-fixtures';
 import {
   allWebsites,
   defaultPicks,
+  keepInVault,
   mergeWrites,
   planMerge,
   undoWrites,
@@ -195,5 +196,64 @@ describe('mergeWrites and undoWrites', () => {
     expect('passkeys' in (undo[0]?.fields ?? {})).toBe(true);
     expect(undo[0]?.fields['passkeys']).toBeUndefined();
     expect(undo[1]?.fields).toEqual({ trashedAt: undefined });
+  });
+});
+
+describe('a merge into a space’s item', () => {
+  const SPACE = 'space:00000000-0000-4000-8000-0000000000bb';
+  const shared = () => login('Router', 'admin', 'team-pass', ['router.lan'], { updatedAt: 1 }, { owner: SPACE });
+  const own = () =>
+    login('Router', 'admin', 'my-pass', ['my.example'], {
+      updatedAt: 2,
+      notes: 'my PIN is 4321',
+      folder: 'Private',
+      tags: ['mine'],
+      history: [{ password: 'older' }],
+      previousPasswords: [{ password: 'oldest', until: 5 }],
+      passkeys: [{ credentialId: 'pk-mine', rpId: 'router.lan' }],
+      attachments: [{ id: 'att', serverId: 'file-1', name: 'scan.pdf' }],
+      fields: [{ name: 'Answer', value: 'blue', kind: 'hidden' }],
+      recovery: 'codes in the drawer',
+    });
+
+  it('takes nothing from a personal copy that the person did not pick, and says what was left out', () => {
+    const mine = own();
+    const team = shared();
+    const items = [mine, team];
+    const picks = { ...keepInVault(items, defaultPicks(items), '00000000-0000-4000-8000-0000000000bb'), passwordFrom: team.id };
+    const plan = planMerge(items, picks, NOW);
+    expect(plan?.kept.id).toBe(team.id);
+    const written = { ...team.data, ...plan?.fields };
+    const text = JSON.stringify(written);
+    for (const secret of ['my-pass', '4321', 'Private', 'mine', 'older', 'oldest', 'pk-mine', 'scan.pdf', 'blue', 'drawer', 'my.example']) {
+      expect(text).not.toContain(secret);
+    }
+    expect(plan?.copies).toEqual([]);
+    expect(plan?.leftOut).toEqual({
+      details: 3,
+      tags: 1,
+      websites: 1,
+      attachments: 1,
+      passwords: 2,
+      passkeys: 1,
+      customFields: 1,
+    });
+  });
+
+  it('takes what the person picks, the password and the note', () => {
+    const mine = own();
+    const team = shared();
+    const items = [mine, team];
+    const picks = { ...defaultPicks(items), keepId: team.id, passwordFrom: mine.id, notesFrom: mine.id };
+    const plan = planMerge(items, picks, NOW);
+    expect(plan?.fields['password']).toBe('my-pass');
+    expect(JSON.stringify(plan?.fields)).toContain('4321');
+    expect(plan?.fields['previousPasswords']).toEqual([{ password: 'team-pass', until: NOW.getTime() }]);
+  });
+
+  it('keeps an item’s earlier versions on it, inside one vault too', () => {
+    const a = vaultItem('note', { title: 'A', text: 'x' });
+    const b = vaultItem('note', { title: 'B', text: 'x', history: [{ text: 'was' }] });
+    expect(planMerge([a, b], defaultPicks([a, b]), NOW)?.fields['history']).toBeUndefined();
   });
 });

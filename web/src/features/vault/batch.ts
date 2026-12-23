@@ -2,7 +2,9 @@
 // and its trashed twin either both change or neither does. It follows saveItem (vault.ts) step for
 // step; only the write differs.
 import type { ItemDto } from '@/api/types';
+import { BATCH_SIZE, REQUEST_BYTES, writeBytes } from '@/import/batches';
 import { encodeB64 } from '@/lib/b64url';
+import { TooMuchAtOnceError } from '@/lib/errors';
 import {
   sealedData,
   type SaveInput,
@@ -15,7 +17,9 @@ import {
 } from './vault';
 
 /**
- * Up to 500 saves, written atomically. Every `existing` item must be at the revision it was read at.
+ * Saves written atomically, in one request: what one can't carry (500 writes, and the size the
+ * server reads) is refused before anything is written, so a merge or a move is never left half
+ * done. Every `existing` item must be at the revision it was read at.
  * `removed` items are deleted for good in the same batch (a tombstone each), so a move that makes an
  * item in its new place and removes it from the old one either does both or neither.
  */
@@ -74,9 +78,9 @@ export async function saveBatch(
     });
   }
   for (const item of removed) writes.push({ expectedRevision: item.revision, item: tombstone(item) });
-  for (let i = 0; i < writes.length; i += 500) {
-    await deps.api.putBatch({ writes: writes.slice(i, i + 500) });
-  }
+  const bytes = saved.reduce((sum, item) => sum + writeBytes(item.data), removed.length * writeBytes({}));
+  if (writes.length > BATCH_SIZE || (writes.length > 1 && bytes > REQUEST_BYTES)) throw new TooMuchAtOnceError();
+  await deps.api.putBatch({ writes });
   if (store.epoch === epoch) {
     for (const item of saved) store.items.set(item.id, item);
     for (const item of removed) store.items.delete(item.id);

@@ -280,12 +280,14 @@ export interface ChainMember {
   confirmedSeq?: number;
   rekeySeq?: number;
   /**
-   * Of a member taken out (kept if they join again): the bundle they had, whether they could edit
-   * a collection then, and whether the space key was replaced since.
+   * Of a member taken out or left without edit (kept if they join again): the bundle they had,
+   * whether they could edit a collection, and whether the space key was replaced since.
    */
   formerBundle?: string;
   formerWriter?: boolean;
   formerReplaced?: boolean;
+  /** With `formerReplaced`: per collection, the first key version made after they could write. */
+  replacedKeys?: Record<string, number>;
 }
 
 /** What the person compares on first contact. */
@@ -1027,6 +1029,11 @@ export interface CryptoApi {
   /** The person compared the fingerprint first contact asked for and it matched. */
   acceptFirstContact(spaceId: string): Promise<void>;
   /**
+   * Forgets the verified chain of a space and its keys, after the person accepted the shorter chain
+   * of a restored server: what is read next waits for first contact again.
+   */
+  forgetSpaceChain(spaceId: string): Promise<void>;
+  /**
    * Opens the space key ("space") or a collection key ("collection:<uuid>") of a chained space at
    * the chain's current version. servedVersion and sealed are what the server served; list is the
    * seal hash list of the record that committed the seal, when the chain says it is needed.
@@ -1336,6 +1343,7 @@ export interface Ops {
   openLocal: { args: [label: string, sealed: string]; result: string };
   spaceChainView: { args: [spaceId: string]; result: ChainView | null };
   acceptFirstContact: { args: [spaceId: string]; result: void };
+  forgetSpaceChain: { args: [spaceId: string]; result: void };
   openChainKey: {
     args: [
       input: {

@@ -24,11 +24,12 @@ function forgetCachedData(): void {
 export async function lockVault(): Promise<void> {
   // A write made a moment ago is listed while the keys are still here.
   const last = beforeLeaving();
-  if (last) await last;
-  // First, so that nothing syncs the vault while the keys go.
+  // First, so that nothing syncs the vault while the keys go, and nothing of it stays on screen
+  // while that write is waited for.
   session.locked();
   // A password or code copied from the vault does not stay on the clipboard of a locked one.
   void clearCopiedSecret();
+  if (last) await last;
   // Before the worker answers, so a lock that fails still leaves nothing decrypted in the page.
   forgetLoaded();
   forgetCachedData();
@@ -179,7 +180,11 @@ export async function signOut(options: { server?: boolean } = {}): Promise<void>
   void clearCopiedSecret();
   const shouldEndOnServer = options.server !== false && session.getState().status !== 'signed-out';
   const last = shouldEndOnServer ? beforeLeaving() : undefined;
-  if (last) await last;
+  if (last) {
+    // The vault is off the screen while what still has to be listed is waited for.
+    session.locked();
+    await last;
+  }
   const held = shouldEndOnServer ? session.tokenStore.get() : undefined;
   // Clear local UI/session state first so a failing worker lock cannot leave the session open.
   forgetLoaded();

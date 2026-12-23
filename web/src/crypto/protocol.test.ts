@@ -166,6 +166,7 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     sealLocal: vi.fn(() => 'c2VhbGVk'),
     openLocal: vi.fn(() => '{"seq":1}'),
     acceptFirstContact: vi.fn(),
+    forgetSpaceChain: vi.fn(),
     openChainKey: vi.fn(),
     rotationStart: vi.fn(() =>
       JSON.stringify({

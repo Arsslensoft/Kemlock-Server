@@ -481,6 +481,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async acceptFirstContact(spaceId) {
       (await current()).acceptFirstContact(spaceId);
     },
+    async forgetSpaceChain(spaceId) {
+      (await current()).forgetSpaceChain(spaceId);
+    },
     async openChainKey({ spaceId, key, servedVersion, sealed, list }) {
       (await current()).openChainKey(
         spaceId,

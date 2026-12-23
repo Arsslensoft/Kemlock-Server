@@ -8,6 +8,7 @@
 // only keeps the form from offering what is certain to be refused.
 import type { CollectionPermission, GroupDto, SpaceViewDto } from '@/api/spaces';
 import { decodeB64 } from '@/lib/b64url';
+import { spaceWritesHeld } from '@/spaces/holds';
 import { lazyContext, openUnchainedKeys, openedReadOnlyReason, signedInAccount } from './boxes';
 import { checkSpaceChain, openChainedKeys, overlayChain } from './chain';
 import type { SpaceDeps } from './model';
@@ -172,6 +173,8 @@ export async function loadWritableCollections(deps: SpaceDeps): Promise<Writable
     const spaceId = summary.space.id;
     try {
       const { view, readOnly } = await openSpaceKeysRead(deps, spaceId);
+      // Nothing is written while a restored server's brought-back member is in the space.
+      if (spaceWritesHeld(spaceId)) continue;
       // A read-only space key (unsigned, untrusted sealer, or former member) offers nothing for writing.
       if (readOnly.includes('space') || openedReadOnlyReason(spaceId) !== undefined) continue;
       const held = new Set(view.collectionKeys.map((copy) => copy.collection));

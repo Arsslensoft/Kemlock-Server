@@ -68,7 +68,7 @@ if (typeof document !== 'undefined') {
 
 // The items a key replacement writes into a space are listed in its manifest like any other write.
 manifestHooks.wrote = (items) => manifestKeeper.wrote(items);
-manifestHooks.accepted = (spaceId) => manifestKeeper.acceptedManifest(`space:${spaceId}`);
+manifestHooks.list = (spaceId) => manifestKeeper.acceptedList(`space:${spaceId}`);
 manifestHooks.published = async () => {
   await manifestKeeper.settled();
   return manifestKeeper.flush();

@@ -190,12 +190,13 @@ export async function moveItem(
 
   const files = options.files;
   if (!files) throw new Error('moving an item that holds files needs the files client');
-  // The stub: the item where it is going, naming no file yet, so the server takes its files.
+  // The stub: the item where it is going, naming no file yet, so the server takes its files. It
+  // waits in the Trash: a tab closed before the files are over leaves no copy that looks whole.
   const stub = await saveItem(moveDeps, store, {
     kind: item.kind,
     owner: target.owner,
     collectionId: target.collectionId,
-    fields: withoutServerFiles(body),
+    fields: { ...withoutServerFiles(body), trashedAt: (deps.now?.() ?? new Date()).toISOString() },
   });
   let sent: string[] = [];
   let batched = false;
@@ -206,7 +207,10 @@ export async function moveItem(
     const [moved] = await saveBatch(
       moveDeps,
       store,
-      [{ existing: stub, kind: stub.kind, owner: stub.owner, fields: { ...copied.data, id: undefined } }, ...relinks],
+      [
+        { existing: stub, kind: stub.kind, owner: stub.owner, fields: { ...copied.data, id: undefined, trashedAt: undefined } },
+        ...relinks,
+      ],
       [item],
     );
     if (!moved) throw new Error('the move wrote nothing');

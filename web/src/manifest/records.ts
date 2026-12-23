@@ -14,6 +14,10 @@ export interface ManifestRecord {
   manifest: string;
   counter: number;
   deleted: DeletedRecord;
+  /** The manifest was signed by a member who may no longer write: it vouches for nothing by itself. */
+  byFormer?: boolean;
+  /** With `byFormer`: the last manifest accepted before it that was not so signed, base64url. */
+  trusted?: string;
 }
 
 export interface RecordStore {
@@ -71,7 +75,13 @@ function isManifestRecord(value: unknown): value is ManifestRecord {
 export function parseManifestRecord(text: string): ManifestRecord {
   const value: unknown = JSON.parse(text);
   if (!isManifestRecord(value)) throw new Error('the kept manifest record is damaged');
-  return { manifest: value.manifest, counter: value.counter, deleted: value.deleted };
+  return {
+    manifest: value.manifest,
+    counter: value.counter,
+    deleted: value.deleted,
+    ...(value.byFormer === true ? { byFormer: true } : {}),
+    ...(typeof value.trusted === 'string' ? { trusted: value.trusted } : {}),
+  };
 }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {

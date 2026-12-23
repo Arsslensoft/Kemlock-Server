@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError } from '@/api/errors';
+import { ApiError, NetworkError } from '@/api/errors';
 import { writeFields } from '@/api/signedWrites';
 import type { MemberViewDto, ServedItemDto } from '@/api/spaces';
 import type { ChainView } from '@/crypto/types';
@@ -47,6 +47,7 @@ import {
   itemsToReseal,
   keysAwaitReplacement,
   loadSpaceDetail,
+  LIST_RECHECK_MS,
   loadSpaceList,
   offboardMember,
   pinMember,
@@ -110,6 +111,28 @@ describe('the space list', () => {
       { id: SPACE, name: 'Example Co', role: 'owner', state: 'confirmed', keysPending: false },
     ]);
     expect(crypto.calls).toContain(`openSpace:${SPACE}:unsigned`);
+  });
+
+  it('checks a space again only when the server says something new of it, or minutes later', async () => {
+    const { spaceDeps, api } = deps();
+    let now = 1_000_000;
+    const timed = { ...spaceDeps, now: () => now };
+    await acceptUnsignedSpace(timed, SPACE);
+    const summary = (await api.list())[0];
+    if (!summary) throw new Error('fixture');
+    const opens = () => api.chain.mock.calls.length;
+    await loadSpaceList(timed);
+    const once = opens();
+    now += 60_000;
+    expect((await loadSpaceList(timed))[0]?.name).toBe('Example Co');
+    expect(opens()).toBe(once);
+    api.list.mockResolvedValueOnce([{ ...summary, space: { ...summary.space, keysPendingSince: 1 } }]);
+    await loadSpaceList(timed);
+    expect(opens()).toBeGreaterThan(once);
+    const twice = opens();
+    now += LIST_RECHECK_MS;
+    await loadSpaceList(timed);
+    expect(opens()).toBeGreaterThan(twice);
   });
 
   it('leaves the name closed when no key was sealed to me', async () => {
@@ -775,6 +798,10 @@ function served(id: string, collection: string, over: Partial<ServedItemDto> = {
   };
 }
 
+/** The keeper's answer for a space whose list is a current writer's. */
+const listOf = (manifest: Manifest | null) => () =>
+  Promise.resolve({ manifest, byFormer: false, vouched: manifest?.entries ?? [], deleted: {} });
+
 describe('replacing the keys of a space that has a chain', () => {
   const MARKED = chained({
     space: { keyVersion: 1, marked: true, nameHash: 'h', nameVersion: 1 },
@@ -790,7 +817,7 @@ describe('replacing the keys of a space that has a chain', () => {
   async function waiting(listed: ServedItemDto[], others: ServedItemDto[] = [], chain: ChainView = MARKED) {
     const run = chainedDeps(chain);
     const manifest = await manifestOf(listed);
-    const spaceDeps: SpaceDeps = { ...run.spaceDeps, acceptedManifest: async () => manifest };
+    const spaceDeps: SpaceDeps = { ...run.spaceDeps, acceptedList: listOf(manifest) };
     run.api.sync.mockResolvedValue({ cursor: 'c', more: false, items: [...listed, ...others] });
     return { ...run, spaceDeps, loaded: detail({ trust: { kind: 'verified', view: chain } }) };
   }
@@ -935,6 +962,13 @@ describe('replacing the keys of a space that has a chain', () => {
       expect(await crypto.openSpaceReport({ spaceId: SPACE, keyVersion: 1, sealed: decodeB64(body?.sealed ?? '') })).toBe(TEXT);
     });
 
+    it('are sealed again when the answer to the replacement is lost', async () => {
+      const { spaceDeps, api, loaded, reports } = await withReports();
+      api.appendChain.mockRejectedValue(new NetworkError('offline'));
+      await expect(replaceKeys(spaceDeps, loaded)).rejects.toBeInstanceOf(NetworkError);
+      expect(reports.putReportMeta).toHaveBeenCalledTimes(1);
+    });
+
     it('never fail the replacement, when they can\'t be read or written', async () => {
       const read = await withReports(true);
       await expect(replaceKeys(read.spaceDeps, read.loaded)).resolves.toEqual({ rewritten: 1, held: 0 });
@@ -977,7 +1011,8 @@ describe('replacing the keys of a space that has a chain', () => {
   it('sends nothing when the space has no manifest to say which items to seal again', async () => {
     const { spaceDeps, api, crypto, loaded } = await waiting([]);
     api.sync.mockResolvedValue({ cursor: 'c', more: false, items: [served(ITEM, INFRA)] });
-    await expect(replaceKeys({ ...spaceDeps, acceptedManifest: async () => null }, loaded)).rejects.toMatchObject({
+    const refused = async () => ({ ...(await listOf(null)()), problem: 'invalid' as const });
+    await expect(replaceKeys({ ...spaceDeps, acceptedList: refused }, loaded)).rejects.toMatchObject({
       name: 'ReplaceBlocked',
       reason: 'no-manifest',
     });
@@ -1042,8 +1077,8 @@ describe('replacing the keys of a space that has a chain', () => {
     api.appendChain.mockRejectedValueOnce(
       new ApiError(409, { type: 'urn:kemlock:problem:space-chain-conflict', title: 'x', status: 409 }),
     );
-    const manifests = vi.fn(spaceDeps.acceptedManifest ?? (async () => null));
-    await replaceKeys({ ...spaceDeps, acceptedManifest: manifests }, loaded);
+    const manifests = vi.fn(spaceDeps.acceptedList ?? listOf(null));
+    await replaceKeys({ ...spaceDeps, acceptedList: manifests }, loaded);
     expect(crypto.replacements).toHaveLength(2);
     expect(api.sync.mock.calls.filter((c) => c[0] === undefined)).toHaveLength(2);
     expect(api.get).toHaveBeenCalledTimes(2);
@@ -1059,6 +1094,34 @@ describe('replacing the keys of a space that has a chain', () => {
     expect(listed).toEqual([[ITEM]]);
     const broken = { ...spaceDeps, wrote: () => Promise.reject(new Error('no')) };
     await expect(replaceKeys(broken, loaded)).resolves.toEqual({ rewritten: 1, held: 0 });
+  });
+
+  it('takes a former writer’s list on its own for nothing: what it only names is asked about', async () => {
+    const held = served(UNLISTED, INFRA, { revision: 3 });
+    const listed = served(ITEM, INFRA);
+    const { spaceDeps, crypto, loaded } = await waiting([listed, held]);
+    const manifest = await manifestOf([listed, held]);
+    const acceptedList = async () => ({ manifest, byFormer: true, vouched: manifest.entries.slice(0, 1), deleted: {} });
+    const confirmed = vi.fn(async (_ids: string[]) => false);
+    await expect(
+      replaceKeys({ ...spaceDeps, acceptedList }, loaded, () => undefined, confirmed),
+    ).rejects.toBeInstanceOf(ReplaceCancelled);
+    expect(crypto.replacements[0]?.items.map((i) => i.id)).toEqual([ITEM]);
+    expect(confirmed).toHaveBeenCalledWith([UNLISTED]);
+
+    // The copy this browser accepted before is carried, whoever signed the list since.
+    crypto.replacements.length = 0;
+    const hash = await ciphertextHash(decodeB64(held.ciphertext ?? ''));
+    const floorOf = async () => ({ [UNLISTED]: { revision: 3, hash, deleted: false } });
+    await replaceKeys({ ...spaceDeps, acceptedList, floorOf }, loaded);
+    expect(crypto.replacements[0]?.items.map((i) => i.id).sort()).toEqual([ITEM, UNLISTED].sort());
+  });
+
+  it('sends nothing when the space’s list is a former signer’s that can not be taken', async () => {
+    const { spaceDeps, api, loaded } = await waiting([served(ITEM, INFRA)]);
+    const acceptedList = async () => ({ ...(await listOf(null)()), problem: 'former-signer' as const });
+    await expect(replaceKeys({ ...spaceDeps, acceptedList }, loaded)).rejects.toMatchObject({ reason: 'former-signer' });
+    expect(api.appendChain).not.toHaveBeenCalled();
   });
 
   it('shows the reason when the chain’s rules refuse the replacement, and sends nothing', async () => {
@@ -1118,7 +1181,7 @@ describe('sealing again what a replacement left under an old key', () => {
   async function leftOver(all: ServedItemDto[], listed: ServedItemDto[]) {
     const run = chainedDeps(REPLACED);
     const manifest = await manifestOf(listed);
-    const spaceDeps: SpaceDeps = { ...run.spaceDeps, acceptedManifest: async () => manifest };
+    const spaceDeps: SpaceDeps = { ...run.spaceDeps, acceptedList: listOf(manifest) };
     run.api.sync.mockResolvedValueOnce({ cursor: 'c', more: false, items: all });
     return { ...run, spaceDeps, loaded: detail({ trust: { kind: 'verified', view: REPLACED } }) };
   }
@@ -1172,6 +1235,19 @@ describe('sealing again what a replacement left under an old key', () => {
     crypto.resealed = { ok: true, records: [], seals: [], names: [], held: [all[1]?.id ?? ''], writes: [] };
     expect(await resealItems(spaceDeps, loaded)).toEqual({ rewritten: 0, stuck: 1 });
     expect(api.putBatch).not.toHaveBeenCalled();
+  });
+
+  it('seals nothing when the list is refused, and nothing older than this browser has accepted', async () => {
+    const all = [item(1, INFRA, 1)];
+    const { spaceDeps, crypto, api, loaded } = await leftOver(all, all);
+    const acceptedList = async () => ({ ...(await listOf(null)()), problem: 'rolled-back' as const });
+    expect(await resealItems({ ...spaceDeps, acceptedList }, loaded)).toEqual({ rewritten: 0, stuck: 1 });
+    api.sync.mockResolvedValueOnce({ cursor: 'c', more: false, items: all });
+    // Signed by a current writer, and listed nowhere: but this browser accepted a later revision.
+    const floorOf = async () => ({ [all[0]?.id ?? '']: { revision: 5, hash: 'x', deleted: false } });
+    const signed = { writeVerdicts: async () => ['signed' as const], acceptedList: listOf(null), floorOf };
+    expect(await resealItems({ ...spaceDeps, ...signed }, loaded)).toEqual({ rewritten: 0, stuck: 1 });
+    expect(crypto.resealings).toEqual([]);
   });
 
   it('does nothing when no item is under an old key, there is no manifest, or the space has no chain', async () => {
