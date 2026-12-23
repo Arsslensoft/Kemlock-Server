@@ -381,6 +381,7 @@ impl<I: ItemStore> SpaceRepo for FakeSpaces<I> {
 
     async fn put_item(
         &self,
+        _actor: UserId,
         draft: ItemDraft,
         collection: CollectionId,
     ) -> Result<Item, StoreError> {
@@ -423,6 +424,7 @@ impl<I: ItemStore> SpaceRepo for FakeSpaces<I> {
 
     async fn put_items(
         &self,
+        _actor: UserId,
         writes: Vec<(ItemDraft, Option<CollectionId>)>,
     ) -> Result<Vec<Item>, StoreError> {
         let (drafts, collections): (Vec<ItemDraft>, Vec<Option<CollectionId>>) =

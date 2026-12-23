@@ -47,6 +47,7 @@ impl From<StoreError> for DedupError {
             StoreError::EmailChangeStale
             | StoreError::LastWayIn
             | StoreError::PasswordlessNotReady => DedupError::Store(e.to_string()),
+            StoreError::Space(rule) => rule.into(),
             StoreError::Backend(message) => DedupError::Store(message),
         }
     }

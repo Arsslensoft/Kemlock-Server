@@ -23,7 +23,7 @@ use kemlock_app::spaces::{
 use kemlock_crypto::space_chain::{self as sc, KeyRef, NameTarget};
 use kemlock_domain::spaces::{
     CollectionId, CollectionPermission, CustomPermissions, Grantee, Member, MemberState, Space,
-    SpaceRole,
+    SpaceError, SpaceRole,
 };
 use kemlock_domain::{ItemDraft, ItemId, Owner, SpaceId, SyncCursor, UserId, VersionVector};
 use kemlock_store_sql::SqlStore;
@@ -555,9 +555,26 @@ async fn write(
     collection: CollectionId,
     draft: ItemDraft,
 ) -> kemlock_domain::Item {
-    SpaceRepo::put_item(store, draft, collection)
+    let by = an_owner(store, &draft).await;
+    SpaceRepo::put_item(store, by, draft, collection)
         .await
         .expect("the write is stored")
+}
+
+/// An owner of the space `draft` belongs to, who writes it.
+async fn an_owner(store: &SqlStore, draft: &ItemDraft) -> UserId {
+    let Owner::Space(space) = draft.owner else {
+        panic!("a space item");
+    };
+    SpaceRepo::load(store, space)
+        .await
+        .expect("loads")
+        .expect("the space exists")
+        .members
+        .iter()
+        .find(|m| m.role == SpaceRole::Owner)
+        .map(|m| m.user)
+        .expect("an owner")
 }
 
 fn under(mut draft: ItemDraft, key_version: u32) -> ItemDraft {
@@ -775,31 +792,30 @@ async fn a_write_under_the_current_key_version_releases_a_held_item() {
 }
 
 #[tokio::test]
-async fn a_write_under_an_old_key_version_leaves_the_item_held() {
+async fn a_write_under_an_old_key_version_is_refused_and_leaves_the_item_held() {
     let store = memory().await;
-    let (space, _sam, collection, held, _after) = held_after_a_replacement(&store).await;
+    let (space, sam, collection, held, _after) = held_after_a_replacement(&store).await;
     let owner = Owner::Space(space);
+    let stale = Err(StoreError::Space(SpaceError::StaleKeyVersion { current: 2 }));
 
-    // The use cases refuse this write (I2); a store that is handed it anyway doesn't lift the hold.
-    write(
-        &store,
-        collection,
-        under(draft(held.id, owner, Some(1), 2), 1),
-    )
-    .await;
+    // The use cases refuse this write (I2), and so does the store when it is handed it anyway.
+    let old = under(draft(held.id, owner, Some(1), 2), 1);
+    assert_eq!(
+        SpaceRepo::put_item(&store, sam, old, collection).await,
+        stale
+    );
     assert_eq!(store.held_items(space).await.expect("list"), vec![held.id]);
     let page = ItemStore::changes_since_each(&store, &[(owner, VersionVector::new())], 10)
         .await
         .expect("changes");
     assert!(!ids(&page.items).contains(&held.id));
 
-    // Nor does one under a version the collection has not reached.
-    write(
-        &store,
-        collection,
-        under(draft(held.id, owner, Some(2), 3), 3),
-    )
-    .await;
+    // Nor is one under a version the collection has not reached.
+    let ahead = under(draft(held.id, owner, Some(1), 2), 3);
+    assert_eq!(
+        SpaceRepo::put_item(&store, sam, ahead, collection).await,
+        stale
+    );
     assert_eq!(store.held_items(space).await.expect("list"), vec![held.id]);
 }
 

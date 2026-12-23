@@ -17,7 +17,7 @@ use kemlock_app::spaces::{
 use kemlock_app::{Actor, AuthConfig};
 use kemlock_domain::spaces::{
     CollectionGrant, CollectionId, CollectionPermission, CustomPermissions, Grantee, Group,
-    GroupId, MemberState, SEALED_KEY_LEN, SpaceRole,
+    GroupId, MemberState, SEALED_KEY_LEN, SpaceError, SpaceRole,
 };
 use kemlock_domain::{
     ChangeId, DeviceId, ItemFormat, ItemId, ItemKind, ItemWrite, Owner, Revision, Sealed, SpaceId,
@@ -915,6 +915,36 @@ async fn deleting_a_collection_takes_the_requests_of_its_items_with_it() {
             .expect("read")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn a_write_authorized_before_a_removal_is_refused_by_the_store() {
+    let store = memory().await;
+    let sam = person(&store, 1, "sam@example.org").await;
+    let ana = person(&store, 2, "ana@example.org").await;
+    let (space, everyone) = make_space(&store, sam.id).await;
+    join(&store, space, everyone, &sam, &ana).await;
+    // Ana's write passed the use case's checks; then Sam removed them, and only then is it stored.
+    Offboard {
+        spaces: store.clone(),
+        events: store.clone(),
+        clock: FixedClock,
+    }
+    .remove(&actor(sam.id), space, ana.id)
+    .await
+    .expect("Ana is removed");
+    let late = draft(ItemId::random(), Owner::Space(space), None, 1);
+    let id = late.id;
+    assert_eq!(
+        SpaceRepo::put_item(&store, ana.id, late.clone(), everyone).await,
+        Err(StoreError::Space(SpaceError::NotAMember))
+    );
+    // Sam is still a member, but the collection waits for new keys.
+    assert_eq!(
+        SpaceRepo::put_items(&store, sam.id, vec![(late, Some(everyone))]).await,
+        Err(StoreError::Space(SpaceError::KeysPending))
+    );
+    assert_eq!(ItemStore::get(&store, id).await.expect("read"), None);
 }
 
 #[tokio::test]

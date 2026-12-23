@@ -38,82 +38,7 @@ use uuid::Uuid;
 
 impl SpaceRepo for SqlStore {
     async fn load(&self, id: SpaceId) -> Result<Option<SpaceState>, StoreError> {
-        let db = self.reader();
-        let Some(space) = spaces::Entity::find_by_id(id.0).one(db).await.store()? else {
-            return Ok(None);
-        };
-        let members = members::Entity::find()
-            .filter(members::Column::SpaceId.eq(id.0))
-            .order_by_asc(members::Column::InvitedAt)
-            .order_by_asc(members::Column::UserId)
-            .all(db)
-            .await
-            .store()?
-            .into_iter()
-            .map(members::Model::into_domain)
-            .collect::<Result<Vec<Member>, StoreError>>()?;
-
-        let group_rows = groups::Entity::find()
-            .filter(groups::Column::SpaceId.eq(id.0))
-            .order_by_asc(groups::Column::CreatedAt)
-            .order_by_asc(groups::Column::Id)
-            .all(db)
-            .await
-            .store()?;
-        let group_ids: Vec<Uuid> = group_rows.iter().map(|g| g.id).collect();
-        let mut by_group: BTreeMap<Uuid, BTreeSet<UserId>> = BTreeMap::new();
-        if !group_ids.is_empty() {
-            let rows = group_members::Entity::find()
-                .filter(group_members::Column::GroupId.is_in(group_ids))
-                .all(db)
-                .await
-                .store()?;
-            for row in rows {
-                by_group
-                    .entry(row.group_id)
-                    .or_default()
-                    .insert(UserId(row.user_id));
-            }
-        }
-        let groups: Vec<Group> = group_rows
-            .into_iter()
-            .map(|g| {
-                let members = by_group.remove(&g.id).unwrap_or_default();
-                g.into_domain(members)
-            })
-            .collect();
-
-        let collections = collections::Entity::find()
-            .filter(collections::Column::SpaceId.eq(id.0))
-            .order_by_asc(collections::Column::CreatedAt)
-            .order_by_asc(collections::Column::Id)
-            .all(db)
-            .await
-            .store()?
-            .into_iter()
-            .map(collections::Model::into_domain)
-            .collect::<Result<Vec<Collection>, StoreError>>()?;
-        let collection_ids: Vec<Uuid> = collections.iter().map(|c| c.id.0).collect();
-        let grants = if collection_ids.is_empty() {
-            Vec::new()
-        } else {
-            collection_grants::Entity::find()
-                .filter(collection_grants::Column::CollectionId.is_in(collection_ids))
-                .all(db)
-                .await
-                .store()?
-                .into_iter()
-                .map(collection_grants::Model::into_domain)
-                .collect::<Result<Vec<CollectionGrant>, StoreError>>()?
-        };
-
-        Ok(Some(SpaceState {
-            space: space.into_domain()?,
-            members,
-            groups,
-            collections,
-            grants,
-        }))
+        load_in(self.reader(), id).await
     }
 
     async fn spaces_binding_here(&self, ids: &[SpaceId]) -> Result<Vec<SpaceId>, StoreError> {
@@ -279,6 +204,7 @@ impl SpaceRepo for SqlStore {
 
     async fn put_item(
         &self,
+        actor: UserId,
         draft: ItemDraft,
         collection: CollectionId,
     ) -> Result<Item, StoreError> {
@@ -289,6 +215,9 @@ impl SpaceRepo for SqlStore {
         };
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            lock_meta(&txn).await?;
+            let mut states = BTreeMap::new();
+            authorize_space_write(&txn, &mut states, actor, space, &draft, collection).await?;
             let mut stored = write_in(&txn, self.origin(), vec![draft]).await?;
             let item = stored
                 .pop()
@@ -315,6 +244,7 @@ impl SpaceRepo for SqlStore {
 
     async fn put_items(
         &self,
+        actor: UserId,
         writes: Vec<(ItemDraft, Option<CollectionId>)>,
     ) -> Result<Vec<Item>, StoreError> {
         if writes.is_empty() {
@@ -324,6 +254,17 @@ impl SpaceRepo for SqlStore {
             writes.into_iter().unzip();
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            lock_meta(&txn).await?;
+            let mut states = BTreeMap::new();
+            for (draft, collection) in drafts.iter().zip(&collection_of) {
+                if let Owner::Space(space) = draft.owner {
+                    let collection = collection.ok_or_else(|| {
+                        StoreError::Backend("a space item needs a collection".to_owned())
+                    })?;
+                    authorize_space_write(&txn, &mut states, actor, space, draft, collection)
+                        .await?;
+                }
+            }
             let stored = write_in(&txn, self.origin(), drafts).await?;
             drop_requests_of_deleted(&txn, &stored).await?;
             for (item, collection) in stored.iter().zip(collection_of) {
@@ -408,6 +349,9 @@ impl SpaceRepo for SqlStore {
             writes.into_iter().unzip();
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
+            // Item writes authorize under this lock: none passes a check this replacement
+            // overturns and lands after it.
+            lock_meta(&txn).await?;
             apply_in(&txn, changes, false).await?;
             if drafts.is_empty() {
                 return Ok(Vec::new());
@@ -491,9 +435,130 @@ impl SqlStore {
         creating: bool,
     ) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        let outcome = apply_in(&txn, changes, creating).await;
+        let outcome = async {
+            lock_meta(&txn).await?;
+            apply_in(&txn, changes, creating).await
+        }
+        .await;
         finish(txn, outcome, "a failed space change").await
     }
+}
+
+/// The space's row, members, groups, collections and grants, as `db` reads them.
+pub(super) async fn load_in<C: ConnectionTrait>(
+    db: &C,
+    id: SpaceId,
+) -> Result<Option<SpaceState>, StoreError> {
+    let Some(space) = spaces::Entity::find_by_id(id.0).one(db).await.store()? else {
+        return Ok(None);
+    };
+    let members = members::Entity::find()
+        .filter(members::Column::SpaceId.eq(id.0))
+        .order_by_asc(members::Column::InvitedAt)
+        .order_by_asc(members::Column::UserId)
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(members::Model::into_domain)
+        .collect::<Result<Vec<Member>, StoreError>>()?;
+
+    let group_rows = groups::Entity::find()
+        .filter(groups::Column::SpaceId.eq(id.0))
+        .order_by_asc(groups::Column::CreatedAt)
+        .order_by_asc(groups::Column::Id)
+        .all(db)
+        .await
+        .store()?;
+    let group_ids: Vec<Uuid> = group_rows.iter().map(|g| g.id).collect();
+    let mut by_group: BTreeMap<Uuid, BTreeSet<UserId>> = BTreeMap::new();
+    if !group_ids.is_empty() {
+        let rows = group_members::Entity::find()
+            .filter(group_members::Column::GroupId.is_in(group_ids))
+            .all(db)
+            .await
+            .store()?;
+        for row in rows {
+            by_group
+                .entry(row.group_id)
+                .or_default()
+                .insert(UserId(row.user_id));
+        }
+    }
+    let groups: Vec<Group> = group_rows
+        .into_iter()
+        .map(|g| {
+            let members = by_group.remove(&g.id).unwrap_or_default();
+            g.into_domain(members)
+        })
+        .collect();
+
+    let collections = collections::Entity::find()
+        .filter(collections::Column::SpaceId.eq(id.0))
+        .order_by_asc(collections::Column::CreatedAt)
+        .order_by_asc(collections::Column::Id)
+        .all(db)
+        .await
+        .store()?
+        .into_iter()
+        .map(collections::Model::into_domain)
+        .collect::<Result<Vec<Collection>, StoreError>>()?;
+    let collection_ids: Vec<Uuid> = collections.iter().map(|c| c.id.0).collect();
+    let grants = if collection_ids.is_empty() {
+        Vec::new()
+    } else {
+        collection_grants::Entity::find()
+            .filter(collection_grants::Column::CollectionId.is_in(collection_ids))
+            .all(db)
+            .await
+            .store()?
+            .into_iter()
+            .map(collection_grants::Model::into_domain)
+            .collect::<Result<Vec<CollectionGrant>, StoreError>>()?
+    };
+
+    Ok(Some(SpaceState {
+        space: space.into_domain()?,
+        members,
+        groups,
+        collections,
+        grants,
+    }))
+}
+
+/// Refuses (`StoreError::Space`) unless `actor` may still write `draft`, a space item, into
+/// `collection`, and out of the one that holds it, as the space stands in this transaction. The
+/// caller holds the `server_meta` lock, so no removal or mark lands before the write. `states`
+/// keeps each space read once.
+async fn authorize_space_write(
+    txn: &DatabaseTransaction,
+    states: &mut BTreeMap<SpaceId, SpaceState>,
+    actor: UserId,
+    space: SpaceId,
+    draft: &ItemDraft,
+    collection: CollectionId,
+) -> Result<(), StoreError> {
+    if let std::collections::btree_map::Entry::Vacant(slot) = states.entry(space) {
+        slot.insert(load_in(txn, space).await?.ok_or(StoreError::NotFound)?);
+    }
+    let state = &states[&space];
+    let key_version = draft.ciphertext.as_ref().map(|_| draft.key_version);
+    state
+        .authorize_item_write(actor, collection, key_version)
+        .map_err(StoreError::Space)?;
+    let held_in = item_collections::Entity::find_by_id(draft.id.0)
+        .one(txn)
+        .await
+        .store()?;
+    if let Some(row) = held_in
+        && row.space_id == space.0
+        && row.collection_id != collection.0
+    {
+        state
+            .authorize_item_write(actor, CollectionId(row.collection_id), None)
+            .map_err(StoreError::Space)?;
+    }
+    Ok(())
 }
 
 /// Refuses (`COLLECTION_HOLDS_ITEMS`) when one of `collections` of `space` still holds a live item:

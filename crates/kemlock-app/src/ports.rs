@@ -50,6 +50,9 @@ pub enum StoreError {
         "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit"
     )]
     PasswordlessNotReady,
+    /// A space's rules refused a write, checked in the transaction that would have stored it.
+    #[error(transparent)]
+    Space(kemlock_domain::spaces::SpaceError),
     /// The database or file storage failed; the message is for logs, never for clients.
     #[error("store failure: {0}")]
     Backend(String),

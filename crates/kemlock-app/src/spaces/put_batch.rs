@@ -135,7 +135,7 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                 .flatten();
             drafts.push((draft, collection));
         }
-        let stored = self.spaces.put_items(drafts).await?;
+        let stored = self.spaces.put_items(actor.user, drafts).await?;
 
         let event = Event {
             actor: Some(actor.user),

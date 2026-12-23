@@ -1478,6 +1478,7 @@ async fn an_account_of_one_server_is_a_member_of_a_space_at_another_and_its_spac
     let item = ItemId::random();
     SpaceRepo::put_items(
         a.store(),
+        owner.id,
         vec![(
             draft(item, Owner::Space(space), None, 1, 1_000),
             Some(collection),

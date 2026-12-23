@@ -46,6 +46,7 @@ impl From<StoreError> for SpacesError {
             StoreError::Duplicate => SpacesError::Duplicate,
             StoreError::NotFound => SpacesError::NotFound,
             StoreError::StaleKeyVersion { current } => SpacesError::StaleAccountKeys { current },
+            StoreError::Space(rule) => SpacesError::Rule(rule),
             StoreError::EmailChangeStale
             | StoreError::LastWayIn
             | StoreError::PasswordlessNotReady => SpacesError::Store(e.to_string()),

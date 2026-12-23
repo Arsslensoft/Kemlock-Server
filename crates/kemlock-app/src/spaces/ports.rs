@@ -195,20 +195,26 @@ pub trait SpaceRepo: Send + Sync {
     fn apply(&self, changes: SpaceChanges) -> impl Future<Output = Result<(), StoreError>> + Send;
 
     /// Stores one space item, as `ItemStore::put` does, and records its collection, in one
-    /// transaction. A conflict names the item. The caller has authorized the write (I1, I2), and a
-    /// store releases the item if it was held (I4), but keeps it held unless the write is a
-    /// tombstone or its `key_version` is the collection's current one.
+    /// transaction. A conflict names the item. The caller has authorized the write (I1, I2), and
+    /// the store authorizes it again as `actor` in that transaction, so a removal or a mark that
+    /// lands in between refuses it (`StoreError::Space`): a confirmed member with edit on the
+    /// collection (and on the one the item moves out of), no key awaiting replacement, and the
+    /// collection's current key version. A store releases the item if it was held (I4), but keeps
+    /// it held unless the write is a tombstone or its `key_version` is the collection's current one.
     fn put_item(
         &self,
+        actor: UserId,
         draft: ItemDraft,
         collection: CollectionId,
     ) -> impl Future<Output = Result<Item, StoreError>> + Send;
 
     /// Stores personal and space items together or not at all, as `ItemStore::put_batch` stores
     /// drafts, and records the collection of each item that has one. A conflict names the item.
-    /// Held items are released as `put_item` releases them.
+    /// Each space item is authorized again as `actor`, and held items are released, as `put_item`
+    /// does both.
     fn put_items(
         &self,
+        actor: UserId,
         writes: Vec<(ItemDraft, Option<CollectionId>)>,
     ) -> impl Future<Output = Result<Vec<Item>, StoreError>> + Send;
 

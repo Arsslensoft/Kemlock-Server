@@ -89,6 +89,7 @@ impl From<StoreError> for AppError {
             StoreError::PasswordlessNotReady => AppError::Invalid(
                 "removing the master password requires at least 2 PRF passkeys and a current Recovery Kit",
             ),
+            StoreError::Space(rule) => AppError::from(crate::spaces::SpacesError::Rule(rule)),
             StoreError::Backend(message) => AppError::Store(message),
         }
     }
