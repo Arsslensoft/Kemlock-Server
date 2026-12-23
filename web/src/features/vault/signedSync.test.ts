@@ -209,6 +209,22 @@ describe('syncing with write signatures', () => {
     expect(second.store.items.get(A)?.revision).toBe(3);
   });
 
+  it('saves nothing over a floor it could not read, and keeps both once it can', async () => {
+    const floors = memoryFloorStore();
+    await setup(floors).sync(await signedItem(crypto, await sealed(A, 3)));
+
+    const second = setup(floors);
+    const load = vi.spyOn(floors, 'load').mockRejectedValue(new Error('storage'));
+    const save = vi.spyOn(floors, 'save');
+    await second.sync(await signedItem(crypto, await sealed(B, 1)));
+    expect(second.store.items.has(B)).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+
+    load.mockRestore();
+    await second.sync(await signedItem(crypto, await sealed(A, 3)));
+    expect(Object.keys(await floors.load(ACCOUNT, OWN)).sort()).toEqual([A, B].sort());
+  });
+
   it('takes a signed sibling at the same revision and moves the floor’s pin to it', async () => {
     const floors = memoryFloorStore();
     const run = setup(floors);

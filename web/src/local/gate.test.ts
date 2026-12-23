@@ -54,3 +54,31 @@ describe('finishing a key replacement', () => {
     expect(order).toEqual(['finishing', 'finished', 'write']);
   });
 });
+
+describe('a browser that can write nothing', () => {
+  const full = async () => {
+    throw new Error('quota');
+  };
+
+  it('still reads what it keeps', async () => {
+    const gate = await tab();
+    const mark = vi.fn(full);
+    gate.setKeyWatch({ held: async () => 2, marked: async () => 1, mark, behind: () => undefined });
+    await expect(gate.withKeys(A, async () => 'kept')).resolves.toBe('kept');
+    expect(mark).toHaveBeenCalled();
+  });
+
+  it('writes no version that is already said', async () => {
+    const gate = await tab();
+    const mark = vi.fn(full);
+    gate.setKeyWatch({ held: async () => 2, marked: async () => 2, mark, behind: () => undefined });
+    await gate.withKeys(A, async () => undefined);
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('still reads where the version said cannot be read either', async () => {
+    const gate = await tab();
+    gate.setKeyWatch({ held: async () => 2, marked: full, mark: full, behind: () => undefined });
+    await expect(gate.withKeys(A, async () => 'kept')).resolves.toBe('kept');
+  });
+});

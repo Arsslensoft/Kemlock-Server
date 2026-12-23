@@ -56,6 +56,16 @@ async function underKeys<T>(account: string, mode: 'shared' | 'exclusive', run: 
   return locks ? ((await locks.request(`kemlock-keys/${account}`, { mode }, run)) as T) : run();
 }
 
+/**
+ * The version said last, or undefined where it can't be told. A browser whose storage fails must
+ * still read what it keeps: not knowing locks no tab.
+ */
+const lastMark = (watching: KeyWatch, account: string) => watching.marked(account).catch(() => undefined);
+
+/** Says it where storage takes it: the next access that finds another version says it again. */
+const say = (watching: KeyWatch, account: string, version: number) =>
+  watching.mark(account, version).catch(() => undefined);
+
 /** Says, once for each unlock, that the browser is on the keys just opened. */
 function claim(account: string): Promise<void> {
   const watching = watch;
@@ -65,7 +75,8 @@ function claim(account: string): Promise<void> {
     made = underKeys(account, 'exclusive', async () => {
       const version = await watching.held().catch(() => undefined);
       if (version === undefined) claims.delete(account);
-      else await watching.mark(account, version);
+      // Written only where it differs: an unlock that changes nothing needs no room to write in.
+      else if ((await lastMark(watching, account)) !== version) await say(watching, account, version);
     });
     claims.set(account, made);
     made.catch(() => claims.delete(account));
@@ -99,11 +110,11 @@ export async function withKeys<T>(account: string | undefined, run: () => Promis
   if (!watching || !account) return run();
   // With no keys nothing seals or opens anyway: the store says so itself.
   const keys = () =>
-    Promise.all([watching.held().catch(() => undefined), watching.marked(account)] as const);
+    Promise.all([watching.held().catch(() => undefined), lastMark(watching, account)] as const);
   const [newer, last] = await keys();
   // Keys newer than any said, of a sign-in not yet counted as an unlock: the browser is on them.
   if (newer !== undefined && last !== undefined && newer > last) {
-    await underKeys(account, 'exclusive', () => watching.mark(account, newer));
+    await underKeys(account, 'exclusive', () => say(watching, account, newer));
   }
   return underKeys(account, 'shared', async () => {
     const [held, marked] = await keys();
@@ -124,7 +135,7 @@ export function replacingKeys<T>(account: string, version: number, run: () => Pr
   if (!watching) return run();
   return underKeys(account, 'exclusive', async () => {
     // The server has the new keys whether or not this is said.
-    await watching.mark(account, version).catch(() => undefined);
+    await say(watching, account, version);
     return run();
   });
 }

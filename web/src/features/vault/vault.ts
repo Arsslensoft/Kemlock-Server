@@ -130,6 +130,8 @@ export class VaultStore {
   readonly floors = new Map<string, Map<string, FloorEntry>>();
   /** Owners whose floor changed since it was last kept. */
   readonly dirtyFloors = new Set<string>();
+  /** Owners whose kept floor couldn't be read: asked again, and not saved over meanwhile. */
+  readonly unreadFloors = new Set<string>();
   /** By item id, the newest revision served that is held aside. */
   readonly held = new Map<string, HeldRevision>();
   /**
@@ -177,6 +179,7 @@ export class VaultStore {
     this.signedOwners.clear();
     this.floors.clear();
     this.dirtyFloors.clear();
+    this.unreadFloors.clear();
     this.held.clear();
     this.unopened.clear();
     this.deletedServed.clear();
@@ -440,23 +443,32 @@ export async function openDto(
   };
 }
 
-/** The signed floor of an owner: from this session, or from the sealed store. A store that can't be read is an empty floor, which only means less is refused. */
+/**
+ * The signed floor of an owner: from this session, or from the sealed store. A store that can't be
+ * read leaves what this session saw, which only means less is refused; it is read again at the next
+ * ask, and nothing is saved over it until it has been.
+ */
 async function floorOf(deps: VaultDeps, store: VaultStore, owner: string): Promise<Map<string, FloorEntry>> {
-  let floor = store.floors.get(owner);
-  if (!floor) {
-    const epoch = store.epoch;
-    let kept: SignedFloor = {};
-    try {
-      kept = (await deps.floors?.load(owner)) ?? {};
-    } catch {
-      kept = {};
-    }
-    floor = new Map(Object.entries(kept));
-    // A store that was reset meanwhile can't be read: that empty floor is not the next session's.
-    if (store.epoch !== epoch) return floor;
-    store.floors.set(owner, floor);
-    if (floor.size > 0) store.signedOwners.add(owner);
+  const known = store.floors.get(owner);
+  if (known && !store.unreadFloors.has(owner)) return known;
+  const epoch = store.epoch;
+  let kept: SignedFloor | undefined;
+  try {
+    kept = (await deps.floors?.load(owner)) ?? {};
+  } catch {
+    kept = undefined;
   }
+  // A store that was reset meanwhile can't be read: that floor is not the next session's.
+  if (store.epoch !== epoch) return new Map(Object.entries(kept ?? {}));
+  const floor = store.floors.get(owner) ?? new Map<string, FloorEntry>();
+  for (const [id, entry] of Object.entries(kept ?? {})) {
+    const seen = floor.get(id);
+    if (!seen || seen.revision < entry.revision) floor.set(id, entry);
+  }
+  store.floors.set(owner, floor);
+  if (kept) store.unreadFloors.delete(owner);
+  else store.unreadFloors.add(owner);
+  if (floor.size > 0) store.signedOwners.add(owner);
   return floor;
 }
 
@@ -466,6 +478,8 @@ async function keepFloors(deps: VaultDeps, store: VaultStore): Promise<void> {
   for (const owner of [...store.dirtyFloors]) {
     // After a reset the floors are gone: saving now would keep an empty one.
     if (store.epoch !== epoch) return;
+    // Not read yet: saving now would put this session's part over all that is kept.
+    if (store.unreadFloors.has(owner)) continue;
     store.dirtyFloors.delete(owner);
     try {
       await deps.floors?.save(owner, Object.fromEntries(store.floors.get(owner) ?? []));
