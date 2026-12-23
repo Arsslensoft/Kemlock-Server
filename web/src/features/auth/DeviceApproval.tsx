@@ -30,8 +30,10 @@ const ASKED = 4;
 function pickGroups(count: number): number[] {
   const left = Array.from({ length: count }, (_, group) => group);
   const picked: number[] = [];
-  for (const value of globalThis.crypto.getRandomValues(new Uint32Array(ASKED))) {
-    if (left.length > 0) picked.push(...left.splice(value % left.length, 1));
+  while (picked.length < ASKED && left.length > 0) {
+    const [value = 0] = globalThis.crypto.getRandomValues(new Uint32Array(1));
+    // Of a range that divides evenly, so that no group is likelier than another.
+    if (value < 2 ** 32 - (2 ** 32 % left.length)) picked.push(...left.splice(value % left.length, 1));
   }
   return picked.sort((x, y) => x - y);
 }
