@@ -12,10 +12,13 @@ use kemlock_app::admin::AdminUserRepo;
 use kemlock_app::ports::{DeviceRepo, ServerInfo, UserRepo};
 use kemlock_app::privacy::AccountEraser;
 use kemlock_domain::{Device, DeviceId, DeviceKind, Owner, ServerId, SpaceId, User, UserId};
-use kemlock_federation::extra::{AccountStanding, MemberApply, MemberStore};
+use kemlock_federation::extra::{
+    AccountStanding, FedAdminRepo, MemberApply, MemberStore, StoredOffer, VaultErasure,
+};
 use kemlock_federation::forget::Forgetting;
 use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::members::{MemberAccount, MemberDevice, SignedOutDevice};
+use kemlock_federation::message::OfferState;
 use kemlock_federation::ports::VaultRepo;
 use kemlock_store_sql::SqlStore;
 
@@ -496,6 +499,99 @@ async fn a_copy_that_moves_forgets_the_origin_said_for_it(store: &SqlStore) {
     }
 }
 
+/// The admin here accepts the offer of `vault` from `home`.
+async fn accept(store: &SqlStore, vault: Owner, home: ServerId) {
+    let me = ServerInfo::server_id(store);
+    let offer = StoredOffer {
+        vault,
+        home,
+        epoch: 1,
+        replicas: vec![me],
+        state: OfferState::Pending,
+        received_at: 1,
+    };
+    store.put_offer(&offer).await.expect("an offer");
+    let accepted = StoredOffer {
+        state: OfferState::Accepted,
+        ..offer.clone()
+    };
+    let settings = VaultFederation::federated(vault, home, vec![me]);
+    assert_eq!(
+        store
+            .accept_stored_offer(&offer, &accepted, &settings)
+            .await,
+        Ok(true)
+    );
+}
+
+async fn a_copy_an_admin_erased_comes_back_with_its_own_vault(store: &SqlStore) {
+    let home = ServerId::random();
+
+    // Whether the account was a copy, and whether an admin here erased it.
+    for (copied, by_admin) in [(true, true), (true, false), (false, true)] {
+        let id = UserId::random();
+        let account = copy_of(id, &unique_email("back"));
+        if copied {
+            store
+                .apply_member_account(a_space(), home, &account)
+                .await
+                .expect("the copy");
+        } else {
+            let mut local = user(&account.email);
+            local.id = id;
+            UserRepo::insert(store, &local).await.expect("account");
+        }
+        let here = found(store, id).await.expect("an account");
+        AccountEraser::erase_user(store, &here)
+            .await
+            .expect("erased");
+        if by_admin {
+            store.erased_by_admin(id).await.expect("noted");
+        }
+        assert_eq!(
+            store.apply_member_account(a_space(), home, &account).await,
+            Ok(MemberApply::Unchanged)
+        );
+
+        accept(store, Owner::User(id), home).await;
+        let applied = store
+            .apply_member_account(Owner::User(id), home, &account)
+            .await;
+        if copied && by_admin {
+            assert_eq!(applied, Ok(MemberApply::Applied));
+            assert!(found(store, id).await.is_some());
+        } else {
+            assert_eq!(applied, Ok(MemberApply::Unchanged));
+            assert!(found(store, id).await.is_none());
+        }
+    }
+
+    // Erased at its own server: it stays erased, whatever is accepted here afterwards.
+    let id = UserId::random();
+    let vault = Owner::User(id);
+    let account = copy_of(id, &unique_email("at-home"));
+    accept(store, vault, home).await;
+    store
+        .apply_member_account(vault, home, &account)
+        .await
+        .expect("the copy");
+    // An admin here erased the copy first, and the vault was accepted again: its home's erasure
+    // still ends it, with no account held here.
+    let here = found(store, id).await.expect("an account");
+    AccountEraser::erase_user(store, &here)
+        .await
+        .expect("erased");
+    store.erased_by_admin(id).await.expect("noted");
+    accept(store, vault, home).await;
+    store.erase_vault(vault).await.expect("its home erased it");
+    accept(store, vault, home).await;
+    assert_eq!(
+        store.apply_member_account(vault, home, &account).await,
+        Ok(MemberApply::Unchanged)
+    );
+    assert!(found(store, id).await.is_none());
+}
+
 async fn run_all(store: &SqlStore) {
     an_inherited_account_makes_a_copy_that_its_own_server_can_take_back(store).await;
     only_a_real_removal_is_recorded_as_a_sign_out(store).await;
@@ -507,6 +603,7 @@ async fn run_all(store: &SqlStore) {
     a_server_that_federates_nothing_of_an_account_keeps_no_sign_outs(store).await;
     the_latest_sign_outs_are_the_ones_passed_on(store).await;
     a_copy_that_moves_forgets_the_origin_said_for_it(store).await;
+    a_copy_an_admin_erased_comes_back_with_its_own_vault(store).await;
     the_mark_of_the_replayed_records_is_kept(store).await;
 }
 

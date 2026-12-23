@@ -252,6 +252,12 @@ where
         let Some(rows) = rows else {
             return Ok(None);
         };
+        // The account is gone either way; unmarked, a copy stays erased.
+        if matches!(requested_by, Requester::Admin(_))
+            && let Err(e) = self.eraser.erased_by_admin(account.id).await
+        {
+            tracing::warn!(error = %e, "couldn't note that an admin erased the account");
+        }
 
         // The event holds no name or email, and names the admin who acted, never the erased
         // account. It goes first: deleting the files can outlast the request.

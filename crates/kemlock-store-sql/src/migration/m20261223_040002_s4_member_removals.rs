@@ -5,7 +5,9 @@
 //!
 //! `erased_accounts`: the accounts erased here, so no record of another server makes one again.
 //! `erased_owners` can't say that: the copies of an unpaired server are marked there too, and those
-//! may come back.
+//! may come back. `was_copy` says the account was another server's, `returnable` that an admin
+//! here erased that copy (accepting the person's own vault again clears the mark), and `reported`
+//! that a dropped record of it was logged.
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema as c;
@@ -38,6 +40,9 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(c::uuid("user_id").primary_key().take())
                     .col(c::big_integer("erased_at"))
+                    .col(c::boolean("was_copy"))
+                    .col(c::boolean("returnable"))
+                    .col(c::boolean("reported"))
                     .to_owned(),
             )
             .await

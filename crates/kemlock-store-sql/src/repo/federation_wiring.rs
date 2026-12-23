@@ -491,6 +491,15 @@ impl FedAdminRepo for SqlStore {
         }
         write_vault(&txn, vault).await?;
         write_offer(&txn, accepted).await?;
+        // The admin accepting a person's own vault lets a copy they erased come back.
+        if let Owner::User(user) = vault.owner {
+            erased_accounts::Entity::delete_many()
+                .filter(erased_accounts::Column::UserId.eq(user.0))
+                .filter(erased_accounts::Column::Returnable.eq(true))
+                .exec(&txn)
+                .await
+                .store()?;
+        }
         txn.commit().await.store()?;
         Ok(true)
     }
@@ -651,12 +660,39 @@ fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, Sto
 async fn account_erased<C: sea_orm::ConnectionTrait>(
     db: &C,
     user: UserId,
-) -> Result<bool, StoreError> {
-    Ok(erased_accounts::Entity::find_by_id(user.0)
+) -> Result<Option<erased_accounts::Model>, StoreError> {
+    erased_accounts::Entity::find_by_id(user.0)
         .one(db)
         .await
+        .store()
+}
+
+/// Logs the first record dropped for an erased account, and no other, with nothing that says
+/// whose it was.
+async fn report_dropped(
+    db: &sea_orm::DatabaseConnection,
+    mark: &erased_accounts::Model,
+) -> Result<(), StoreError> {
+    if mark.reported {
+        return Ok(());
+    }
+    let first = erased_accounts::Entity::update_many()
+        .col_expr(erased_accounts::Column::Reported, Expr::value(true))
+        .filter(erased_accounts::Column::UserId.eq(mark.user_id))
+        .filter(erased_accounts::Column::Reported.eq(false))
+        .exec(db)
+        .await
         .store()?
-        .is_some())
+        .rows_affected
+        == 1;
+    if first && mark.returnable {
+        tracing::warn!(
+            "a record of a copied account an admin erased here was dropped: accepting that person's own vault from their server again brings the copy back"
+        );
+    } else if first {
+        tracing::warn!("a record of an account erased here was dropped");
+    }
+    Ok(())
 }
 
 impl MemberStore for SqlStore {
@@ -1041,7 +1077,8 @@ impl SqlStore {
             MemberApply::Refused
         };
         // An account erased here is not made again, whoever sends it.
-        if account_erased(self.writer(), account.id).await? {
+        if let Some(mark) = account_erased(self.writer(), account.id).await? {
+            report_dropped(self.writer(), &mark).await?;
             return Ok(MemberApply::Unchanged);
         }
         let existing = UserRepo::by_id(self, account.id).await?;
@@ -1110,7 +1147,7 @@ impl SqlStore {
         let txn = self.writer().begin().await.store()?;
         // Asked again under the lock an erasure takes, so one can't land between the two.
         lock_meta(&txn).await?;
-        if account_erased(&txn, account.id).await? {
+        if account_erased(&txn, account.id).await?.is_some() {
             txn.rollback().await.store()?;
             return Ok(MemberApply::Unchanged);
         }

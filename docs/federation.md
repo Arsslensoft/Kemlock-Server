@@ -860,9 +860,12 @@ A replica that was updated after it stored these two records applies them once, 
 on the new version.
 
 **An account erased here stays erased.** A server remembers the accounts that a person, an admin or
-their home erased on it, and no `member-account` or `member-heir` record makes one again. The copies
-that went because their server was unpaired are not remembered: they come back with a new pairing.
-Accounts erased before this version are not known.
+their home erased on it, and no `member-account` or `member-heir` record makes one again. One case
+can be undone: an admin who erased a **copy** of another server's account gets it back by accepting
+that person's own vault from their server again. An account erased by its owner, or at its own
+server, stays erased. The first record dropped for an erased account is logged once, without saying
+whose it was. The copies that went because their server was unpaired are not remembered: they come
+back with a new pairing. Accounts erased before this version are not known.
 
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's

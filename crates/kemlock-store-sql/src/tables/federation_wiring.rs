@@ -163,6 +163,12 @@ pub(crate) mod erased_accounts {
         #[sea_orm(primary_key, auto_increment = false)]
         pub user_id: Uuid,
         pub erased_at: i64,
+        /// The account was a copy of another server's.
+        pub was_copy: bool,
+        /// An admin here erased that copy: accepting its own vault again clears the mark.
+        pub returnable: bool,
+        /// A record dropped because of this mark has been logged.
+        pub reported: bool,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -6,7 +6,7 @@ use crate::ports::{Event, StoreError};
 use kemlock_domain::privacy::{Retention, SignInEntry, SignInOutcome, StoredEvent};
 use kemlock_domain::spaces::Member;
 use kemlock_domain::{BlobId, Device, DeviceId, Item, SpaceId, User, UserId};
-use std::future::Future;
+use std::future::{Future, ready};
 use std::net::IpAddr;
 use time::OffsetDateTime;
 
@@ -146,6 +146,13 @@ pub trait AccountEraser: Send + Sync {
         &self,
         user: &User,
     ) -> impl Future<Output = Result<ErasedRows, StoreError>> + Send;
+
+    /// Notes that the erasure just made of `user` was an admin's here, not the person's own: a
+    /// copy of another server's account can then be had back. A store that keeps no such mark
+    /// does nothing.
+    fn erased_by_admin(&self, _user: UserId) -> impl Future<Output = Result<(), StoreError>> + Send {
+        ready(Ok(()))
+    }
 
     /// Files an erasure removed the rows of that are not yet known to be deleted, oldest first.
     /// The erasure queues them in its own transaction.
