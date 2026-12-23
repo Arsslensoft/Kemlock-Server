@@ -34,7 +34,7 @@ use kemlock_federation::extra::{
 };
 use kemlock_federation::home::Policy;
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use kemlock_federation::members::{MemberAccount, MemberDevice};
+use kemlock_federation::members::{self, MemberAccount, MemberDevice};
 use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, OnConflict};
@@ -721,8 +721,12 @@ impl MemberStore for SqlStore {
         if self.is_foreign_copy(user).await? {
             return Ok(None);
         }
-        let devices = DeviceRepo::list(self, user)
-            .await?
+        // A copy carries only so many, and a server may allow an account more: the ones used
+        // last go.
+        let mut registered = DeviceRepo::list(self, user).await?;
+        registered.sort_by_key(|d| std::cmp::Reverse((d.last_seen_at, d.id)));
+        registered.truncate(members::MAX_DEVICES);
+        let devices = registered
             .into_iter()
             .map(|d| MemberDevice {
                 id: d.id,

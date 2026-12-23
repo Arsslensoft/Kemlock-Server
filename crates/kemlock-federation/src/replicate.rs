@@ -43,7 +43,7 @@ use kemlock_crypto::sig::SigPublicKey;
 #[cfg(test)]
 use kemlock_crypto::sig1;
 use kemlock_domain::{ItemId, Owner, ServerId, VersionVector};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -94,6 +94,8 @@ const PAGE_BYTES: usize = 1_500_000;
 const HOME_CHUNK: u32 = 64;
 /// How many items one fetch asks for.
 const FETCH_CHUNK: usize = 256;
+/// The refusal of a request for leaves that don't fit one answer, which the asker reads.
+const TOO_MANY_LEAVES: &str = "too many leaves: ask for fewer buckets";
 /// The most quarantined home records one vault keeps; a stale-epoch record past it is dropped.
 const MAX_QUARANTINED: usize = 256;
 /// The most of them one signer may hold when who was the home of the record's epoch isn't known
@@ -221,6 +223,29 @@ fn error_response(e: &FedError) -> Response {
 }
 
 /// What reading these versions cost.
+/// The differing buckets in batches to ask leaves for, sized by what this server holds in them: a
+/// peer that holds more says so, and the batch is halved.
+fn bucket_batches(local: &[hashtree::Leaf], differing: &[u8]) -> VecDeque<Vec<u8>> {
+    let mut held = [0usize; hashtree::BUCKETS];
+    for leaf in local {
+        held[usize::from(hashtree::bucket_of(leaf.item))] += 1;
+    }
+    let mut batches = VecDeque::new();
+    let mut batch = Vec::new();
+    let mut leaves = 0;
+    for &bucket in differing {
+        let more = held[usize::from(bucket)];
+        if !batch.is_empty() && leaves + more > MAX_LEAVES {
+            batches.push_back(std::mem::take(&mut batch));
+            leaves = 0;
+        }
+        batch.push(bucket);
+        leaves += more;
+    }
+    batches.push_back(batch);
+    batches
+}
+
 fn ciphertext_bytes(entries: &[Exported]) -> u64 {
     entries
         .iter()
@@ -543,7 +568,7 @@ impl<S: FedStore> Replica<S> {
                     .filter(|l| buckets.contains(&hashtree::bucket_of(l.item)))
                     .collect();
                 if leaves.len() > MAX_LEAVES {
-                    return Err(FedError::Refused("too many leaves: ask for fewer buckets"));
+                    return Err(FedError::Refused(TOO_MANY_LEAVES));
                 }
                 Ok(answer(Response::Leaves {
                     vault: *vault,
@@ -1053,48 +1078,60 @@ impl<S: FedStore> Replica<S> {
             });
         }
         let differing = hashtree::differing_buckets(&tree.buckets, &buckets);
-        let remote = match channel
-            .call(&Request::Leaves {
-                vault,
-                buckets: differing.clone(),
-            })
-            .await?
-        {
-            Response::Leaves { vault: v, leaves } if v == vault => leaves,
-            Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
-            _ => return Err(FedError::Malformed("an unexpected response to leaves")),
-        };
-        // Only the leaves of the buckets we asked about are comparable.
-        let local_in_buckets: Vec<_> = local
-            .into_iter()
-            .filter(|l| differing.contains(&hashtree::bucket_of(l.item)))
-            .collect();
-        let remote: Vec<_> = remote
-            .into_iter()
-            .filter(|l| differing.contains(&hashtree::bucket_of(l.item)))
-            .collect();
-        let diff = hashtree::diff(&local_in_buckets, &remote);
-
+        let mut wanted = bucket_batches(&local, &differing);
         let mut fetched = Counts::default();
-        for chunk in diff.fetch.chunks(FETCH_CHUNK) {
-            let response = channel
-                .call(&Request::Fetch {
+        let mut to_push = Vec::new();
+        while let Some(batch) = wanted.pop_front() {
+            let remote = match channel
+                .call(&Request::Leaves {
                     vault,
-                    items: chunk.to_vec(),
+                    buckets: batch.clone(),
                 })
-                .await?;
-            let (records, _, more) = expect_changes(response, vault)?;
-            fetched.add(&self.apply_envelopes(peer, vault, &records).await?);
-            if more {
-                // The peer cut the answer short: what it left out is asked for at the next
-                // comparison, which comes soon.
-                fetched.retry += 1;
+                .await?
+            {
+                Response::Leaves { vault: v, leaves } if v == vault => leaves,
+                // The peer holds more in these buckets than one answer carries: ask for half.
+                Response::Error { detail, .. } if detail == TOO_MANY_LEAVES && batch.len() > 1 => {
+                    let (first, second) = batch.split_at(batch.len() / 2);
+                    wanted.push_front(second.to_vec());
+                    wanted.push_front(first.to_vec());
+                    continue;
+                }
+                Response::Error { detail, .. } => return Err(FedError::Remote(detail)),
+                _ => return Err(FedError::Malformed("an unexpected response to leaves")),
+            };
+            // Only the leaves of the buckets we asked about are comparable.
+            let local_in_buckets: Vec<_> = local
+                .iter()
+                .filter(|l| batch.contains(&hashtree::bucket_of(l.item)))
+                .cloned()
+                .collect();
+            let remote: Vec<_> = remote
+                .into_iter()
+                .filter(|l| batch.contains(&hashtree::bucket_of(l.item)))
+                .collect();
+            let diff = hashtree::diff(&local_in_buckets, &remote);
+            for chunk in diff.fetch.chunks(FETCH_CHUNK) {
+                let response = channel
+                    .call(&Request::Fetch {
+                        vault,
+                        items: chunk.to_vec(),
+                    })
+                    .await?;
+                let (records, _, more) = expect_changes(response, vault)?;
+                fetched.add(&self.apply_envelopes(peer, vault, &records).await?);
+                if more {
+                    // The peer cut the answer short: what it left out is asked for at the next
+                    // comparison, which comes soon.
+                    fetched.retry += 1;
+                }
             }
+            to_push.extend(diff.push);
         }
         Ok(ReconcileReport {
             in_step: false,
             fetched,
-            to_push: diff.push,
+            to_push,
         })
     }
 
@@ -1802,6 +1839,41 @@ mod tests {
                 .put(draft(ItemId::random(), t.vault, None, 1, 2_000))
                 .expect("put");
         assert!(written.change.hlc.millis() < ahead);
+    }
+
+    /// Answers as a peer whose buckets each fill a whole answer.
+    struct Crowded<'a>(Direct<'a, MemoryStore>);
+
+    impl Channel for Crowded<'_> {
+        async fn call(&mut self, request: &Request) -> Result<Response> {
+            if let Request::Leaves { buckets, .. } = request
+                && buckets.len() > 1
+            {
+                return Ok(Response::error(code::REFUSED, TOO_MANY_LEAVES));
+            }
+            self.0.call(request).await
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_asks_for_fewer_buckets_when_an_answer_would_not_fit() {
+        let t = two().await;
+        let ids: Vec<ItemId> = (0..4).map(|_| ItemId::random()).collect();
+        for id in &ids {
+            t.a.store
+                .put(draft(*id, t.vault, None, 1, 1_000))
+                .expect("put");
+        }
+        let mut channel = Crowded(Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        });
+        let report =
+            t.b.reconcile(&mut channel, t.a.server_id(), t.vault)
+                .await
+                .expect("reconcile");
+        assert_eq!(report.fetched.applied, 4);
+        assert!(ids.iter().all(|id| t.b.store.get(*id).is_some()));
     }
 
     #[tokio::test]

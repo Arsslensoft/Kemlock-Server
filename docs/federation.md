@@ -301,7 +301,8 @@ root         = SHA-256("kemlock/v1/fed/root" ‖ bucket(0) ‖ … ‖ bucket(25
 
 The versions of a leaf are the item's head and its siblings, sorted by change key. Equal roots mean
 the vault is in step; otherwise the buckets that differ are asked for as Leaves, the items whose
-digests differ or are missing are fetched, and the merge below decides what to keep.
+digests differ or are missing are fetched, and the merge below decides what to keep. One Leaves answer
+carries at most 16,384 leaves; the buckets are asked for in several requests when they hold more.
 
 ## Change records and origin signatures
 
@@ -798,6 +799,9 @@ account: it replaces a copy that came in through a space, and a space's home may
 account whose personal vault the replica federates. The copy's public-key bundle must verify under its own `sig1` key (an account with no
 keys yet has an empty one), as it must where the account lives: a record whose bundle doesn't is
 refused. A stale-epoch record is quarantined like any home-only write.
+
+A copy carries at most 64 device registrations: where a server allows an account more, those used
+last go.
 
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's

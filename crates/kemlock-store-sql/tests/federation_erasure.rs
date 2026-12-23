@@ -767,6 +767,35 @@ async fn an_account_copy_that_fails_leaves_no_half_account() {
     );
 }
 
+#[tokio::test]
+async fn an_account_copy_carries_the_devices_used_last() {
+    let store = memory().await;
+    let account = user(&unique_email("ada"));
+    UserRepo::insert(&store, &account).await.expect("account");
+    let most = kemlock_federation::members::MAX_DEVICES;
+    let mut ids = Vec::new();
+    for n in 0..=most {
+        let device = kemlock_domain::Device {
+            id: DeviceId::random(),
+            user: account.id,
+            name: format!("device {n}"),
+            kind: DeviceKind::KemlockAndroid,
+            dpop_jkt: None,
+            created_at: MADE_AT,
+            last_seen_at: MADE_AT + time::Duration::minutes(n as i64),
+        };
+        DeviceRepo::upsert(&store, &device).await.expect("a device");
+        ids.push(device.id);
+    }
+    let copy = store
+        .member_account(account.id)
+        .await
+        .expect("read")
+        .expect("the account");
+    assert_eq!(copy.devices.len(), most);
+    assert!(copy.devices.iter().all(|d| d.id != ids[0]), "the oldest stays");
+}
+
 fn registration(id: DeviceId, name: &str) -> MemberDevice {
     MemberDevice {
         id,
