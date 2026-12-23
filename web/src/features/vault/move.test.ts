@@ -283,6 +283,8 @@ describe('moving an item that holds files', () => {
     expect(puts[0]?.precondition).toEqual({ ifNoneMatch: true });
     expect(bodyOf(puts[0]?.dto)['file']).not.toHaveProperty('kemlockFile');
     expect(bodyOf(puts[0]?.dto)['file']).toMatchObject({ name: 'lease.pdf', key: 'k' });
+    // It waits in the Trash until its files are over, so a closed tab leaves nothing that looks whole.
+    expect(bodyOf(puts[0]?.dto)['trashedAt']).toBe(NOW.toISOString());
 
     // The file, sealed as it was, under the new item.
     expect(files.calls.slice(0, 2)).toEqual([`start:${NEW_ID}`, `upload:${NEW_ID}/new-file-1`]);
@@ -296,6 +298,7 @@ describe('moving an item that holds files', () => {
     ]);
     expect(batches[0]?.[0]?.expectedRevision).toBe(1);
     expect(bodyOf(batches[0]?.[0]?.item)['file']).toMatchObject({ kemlockFile: 'new-file-1', name: 'lease.pdf' });
+    expect(bodyOf(batches[0]?.[0]?.item)).not.toHaveProperty('trashedAt');
     expect(moved).toMatchObject({ id: NEW_ID, owner: SPACE_OWNER, revision: 2 });
     expect(moved.data?.['id']).toBe(NEW_ID);
     expect(store.items.has(lease.id)).toBe(false);
