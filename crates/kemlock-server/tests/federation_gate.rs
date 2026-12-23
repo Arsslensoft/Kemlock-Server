@@ -928,6 +928,24 @@ async fn three_servers_pair_replicate_fail_over_promote_and_fence() {
         .expect("the vault");
     assert_eq!((at_a.home, at_a.epoch), (a.id, 1), "A waits for its admin");
     assert!(!at_a.held_demotion.is_empty(), "A holds the promotion");
+    // Saving the policy keeps the request: a new order of the same replicas leaves it, and a
+    // change that would lose it is refused.
+    let saved = a
+        .facade
+        .set_policy(owner, Policy::Federated, vec![c.id, b.id])
+        .await
+        .expect("a new order");
+    assert_eq!(saved.held_demotion, at_a.held_demotion);
+    assert!(
+        a.facade
+            .set_policy(owner, Policy::Local, Vec::new())
+            .await
+            .is_err()
+    );
+    a.facade
+        .set_policy(owner, Policy::Federated, vec![b.id, c.id])
+        .await
+        .expect("the order it had");
     // A's admin accepts it (the HTTP route asks for a fresh check).
     let at_a = a
         .facade

@@ -16,7 +16,7 @@ use crate::eventsync::PeerEvent;
 use crate::extra::{Acknowledgement, Leases, StoredOffer};
 use crate::forget::{CANT_FORCE, PeerReport};
 use crate::health::{HealthStatus, PeerHealth};
-use crate::home::{MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
+use crate::home::{self, MAX_REPLICAS, Policy, PromotionRecord, VaultFederation};
 use crate::hub::Pairings;
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use crate::job::{Connector, LEASE_SECS, PeerRunner, PeerStatus, RunOutcome, lease_name};
@@ -328,6 +328,31 @@ pub struct Federation<S, C> {
     rotator: Option<Arc<dyn IdentityRotator>>,
     profile: ServerProfile,
     descriptors: Arc<dyn DescriptorSource>,
+}
+
+/// The promotions that wait at `current` and would still be taken once its settings are `next`.
+/// `Refused` when `next` would drop one that could be accepted now: its admin answers it first.
+fn still_waiting(
+    current: Option<&VaultFederation>,
+    next: &VaultFederation,
+) -> Result<Vec<Vec<u8>>> {
+    let Some(current) = current else {
+        return Ok(Vec::new());
+    };
+    let mut kept = Vec::new();
+    for record in &current.held_demotion {
+        let Ok(promotion) = home::peek_promotion(record) else {
+            continue;
+        };
+        if home::apply_promotion(next, &promotion).is_ok() {
+            kept.push(record.clone());
+        } else if home::apply_promotion(current, &promotion).is_ok() {
+            return Err(FedError::Refused(
+                "another server's request to become this vault's home waits: accept or refuse it first",
+            ));
+        }
+    }
+    Ok(kept)
 }
 
 impl<S, C> std::fmt::Debug for Federation<S, C> {
@@ -741,7 +766,6 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 epoch,
                 replicas: Vec::new(),
                 promotion,
-                // A changed set no longer fits a held demotion's record, so it goes.
                 held_demotion: Vec::new(),
                 home_history,
             },
@@ -775,12 +799,13 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                     epoch,
                     replicas,
                     promotion,
-                    // A changed set no longer fits a held demotion's record, so it goes.
                     held_demotion: Vec::new(),
                     home_history,
                 }
             }
         };
+        let mut vault = vault;
+        vault.held_demotion = still_waiting(existing.as_ref(), &vault)?;
         self.replica.store().put_vault(&vault).await?;
         for peer in vault.replicas.iter() {
             self.runner.mark_dirty(*peer);
