@@ -10,6 +10,7 @@ import { CUSTOM_PERMISSIONS, COLLECTION_PERMISSIONS, ROLES } from '@/api/spaces'
 import { useT } from '@/i18n';
 import type { Fingerprint } from '@/sharing/bundle';
 import { Button } from '@/ui/Button';
+import type { SpaceTrust } from './chain';
 import type { RestorePreview } from './restore';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
@@ -50,8 +51,6 @@ export interface SpaceActions extends StructureActions {
   dismissRestore?: () => void;
   /** The person keeps the members a restored server brought back. */
   keepReturned?: (members: string[]) => void;
-  /** The member list was checked after a restore that couldn't be compared in full. */
-  confirmMembers?: () => void;
   /** The person chose to open an unchained space's unsigned keys as unverified and read-only. */
   acceptUnsigned?: () => void;
   /** Replaces the keys that wait for it, for a space with a verified chain. */
@@ -414,6 +413,7 @@ function RestoreNotice({
       {review.widened.length > 0 ? <p>{t('space.restore.widened', { names: names(review.widened) })}</p> : null}
       {review.missing.length > 0 ? <p>{t('space.restore.missing', { names: names(review.missing) })}</p> : null}
       {review.keysRolledBack ? <p>{t('space.restore.keys')}</p> : null}
+      {review.unchecked ? <p>{t('space.restore.unchecked.preview', { names: names(review.unchecked) })}</p> : null}
       {review.complete && unchanged ? <p>{t('space.restore.nothing')}</p> : null}
       {review.complete ? null : (
         <Notice tone="warn">
@@ -431,6 +431,35 @@ function RestoreNotice({
         </Button>
       </div>
     </section>
+  );
+}
+
+/** The members a restored server brought back, or may have, while nothing is written for them. */
+function ReturnedNotice({
+  detail,
+  trust,
+  busy,
+  actions,
+}: {
+  detail: SpaceDetail;
+  trust: Extract<SpaceTrust, { kind: 'verified' }>;
+  busy: boolean;
+  actions: SpaceActions;
+}) {
+  const t = useT();
+  const unchecked = trust.unchecked ?? [];
+  const removed = (trust.returned ?? []).filter((id) => !unchecked.includes(id));
+  const names = (ids: string[]) => ids.map((id) => memberLabel(detail.members, id)).join(', ');
+  return (
+    <Notice tone="warn">
+      {removed.length > 0 ? <p>{t('space.restore.returned.body', { names: names(removed) })}</p> : null}
+      {unchecked.length > 0 ? <p>{t('space.restore.unchecked.body', { names: names(unchecked) })}</p> : null}
+      <div className="actions">
+        <Button isDisabled={busy} onPress={() => actions.keepReturned?.(trust.returned ?? [])}>
+          {t('space.restore.returned.keep')}
+        </Button>
+      </div>
+    </Notice>
   );
 }
 
@@ -619,31 +648,7 @@ export function SpaceDetailView({
         <ChainNotice detail={detail} busy={busy} onAccept={actions.acceptFirstContact} />
       )}
       {detail.trust?.kind === 'verified' && detail.trust.returned ? (
-        <Notice tone="warn">
-          <p>
-            {t('space.restore.returned.body', {
-              names: detail.trust.returned.map((id) => memberLabel(detail.members, id)).join(', '),
-            })}
-          </p>
-          <div className="actions">
-            <Button
-              isDisabled={busy}
-              onPress={() => detail.trust?.kind === 'verified' && actions.keepReturned?.(detail.trust.returned ?? [])}
-            >
-              {t('space.restore.returned.keep')}
-            </Button>
-          </div>
-        </Notice>
-      ) : null}
-      {detail.trust?.kind === 'verified' && detail.trust.unreviewed ? (
-        <Notice tone="warn">
-          <p>{t('space.restore.unreviewed.body')}</p>
-          <div className="actions">
-            <Button isDisabled={busy} onPress={() => actions.confirmMembers?.()}>
-              {t('space.restore.unreviewed.confirm')}
-            </Button>
-          </div>
-        </Notice>
+        <ReturnedNotice detail={detail} trust={detail.trust} busy={busy} actions={actions} />
       ) : null}
       {detail.compare ? (
         <CompareNotice detail={detail} busy={busy} onCompare={actions.startPin} />

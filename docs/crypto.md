@@ -3410,8 +3410,10 @@ Before anything changes the person is shown what the shorter chain changes again
 state this device kept, when that state is further on than the served head: members removed there
 who would be back, members with a higher role or more on a collection, members who would be
 missing, keys that go back, and whether the lists are complete (the kept state is exactly the
-anchor's head). Accepting records `{seq, link, at, generation, returned}` for the first record
-given up and drops the anchor. The shorter chain is then held **uncompared**: what is served must
+anchor's head). Where they aren't complete, every other member of the shorter chain may be one
+removed since: accepting puts them in `returned` too, and lists them in `unchecked`. Accepting
+records `{seq, link, at, generation, returned, unchecked}` for the first record given up and drops
+the anchor. The shorter chain is then held **uncompared**: what is served must
 extend it, and no key is opened until the fingerprint is compared again, a chain of the account's
 own included. A record given up again is `generation + 1`; verifying a chain that holds it sets
 `lifted`. While a member who came back is in the space, nothing is written to it until they are

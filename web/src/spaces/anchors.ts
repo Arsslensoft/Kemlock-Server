@@ -66,10 +66,10 @@ export interface ChainRestore {
   /** Those of them removed since, or whom the person chose to keep. */
   cleared?: string[];
   /**
-   * What was lost couldn't all be told, so someone may be back unnamed: nothing is written until
-   * the person has checked the member list.
+   * Those of `returned` this browser couldn't compare, because what was lost couldn't all be told:
+   * they may never have been removed.
    */
-  unreviewed?: boolean;
+  unchecked?: string[];
 }
 
 /** Who was in a space by the last chain verified here: what a shorter chain is compared with. */
@@ -211,7 +211,8 @@ export function parseRestoreMemory(text: string): RestoreMemory {
     if (!Number.isSafeInteger(restore.seq) || !isText(restore.link) || !Number.isSafeInteger(restore.generation)) {
       throw damaged();
     }
-    if (![restore.returned ?? [], restore.cleared ?? []].every((ids) => Array.isArray(ids) && ids.every(isText))) {
+    const lists = [restore.returned ?? [], restore.cleared ?? [], restore.unchecked ?? []];
+    if (!lists.every((ids) => Array.isArray(ids) && ids.every(isText))) {
       throw damaged();
     }
   }

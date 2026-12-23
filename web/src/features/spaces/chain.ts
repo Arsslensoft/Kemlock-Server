@@ -57,8 +57,8 @@ export interface ChainDeps {
 export type SpaceTrust =
   | { kind: 'unchained' }
   // `returned`: members a restored server brought back, for whom nothing is written yet.
-  // `unreviewed`: a restore couldn't be compared in full, and the member list wasn't checked since.
-  | { kind: 'verified'; view: ChainView; returned?: string[]; unreviewed?: boolean }
+  // `unchecked`: those of them who only may have been removed, a restore not being comparable.
+  | { kind: 'verified'; view: ChainView; returned?: string[]; unchecked?: string[] }
   // `restored`: the fingerprint is compared again because a shorter chain was accepted.
   | { kind: 'first-contact'; view: ChainView; restored?: boolean }
   // `restorable`: the chain only ends earlier than the one accepted here, at the space's home.
@@ -130,13 +130,18 @@ async function holdReturned(
       }),
     }));
   }
-  holdSpaceWrites(spaceId, returned.size > 0 || unreviewed(memory));
+  holdSpaceWrites(spaceId, returned.size > 0);
   return [...returned];
 }
 
-/** Whether a restore that still stands waits for the member list to be checked. */
-const unreviewed = (memory: RestoreMemory): boolean =>
-  memory.restores.some((restore) => restore.unreviewed && !restore.lifted);
+/** Those of `held` that no restore which holds them knows to have been removed. */
+function uncheckedOf(memory: RestoreMemory, held: readonly string[]): string[] {
+  return held.filter((id) =>
+    memory.restores
+      .filter((restore) => !restore.lifted && restore.returned?.includes(id))
+      .every((restore) => restore.unchecked?.includes(id)),
+  );
+}
 
 /** How far a verified view is trusted, given what is kept of restores. */
 async function settle(
@@ -154,12 +159,9 @@ async function settle(
   }
   if (!view.trusted) return { kind: 'first-contact', view };
   const returned = await holdReturned(deps, me, spaceId, view, memory);
-  return {
-    kind: 'verified',
-    view,
-    ...(returned.length > 0 ? { returned } : {}),
-    ...(unreviewed(memory) ? { unreviewed: true } : {}),
-  };
+  if (returned.length === 0) return { kind: 'verified', view };
+  const unchecked = uncheckedOf(memory, returned);
+  return { kind: 'verified', view, returned, ...(unchecked.length > 0 ? { unchecked } : {}) };
 }
 
 /** Keeps who is in the space by this chain, unless a chain further along was noted. */

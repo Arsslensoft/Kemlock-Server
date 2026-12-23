@@ -1332,7 +1332,7 @@ export async function replaceKeys(
     const trust = await checkSpaceChain(deps, spaceId, detail.view.me.user);
     if (trust.kind !== 'verified') throw new SpaceNotChecked(trust.kind);
     // New keys would be sealed to whoever a restored server brought back, and items written.
-    if (trust.returned || trust.unreviewed) throw new SpaceWritesHeldError();
+    if (trust.returned) throw new SpaceWritesHeldError();
     const marked = new Set(trust.view.collections.filter((c) => c.marked).map((c) => c.id));
     const served = await deps.api.get(spaceId);
     const current = new Map<string, ServedItemDto>();
