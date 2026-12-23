@@ -8,7 +8,8 @@
 use crate::descriptor::SignedDescriptor;
 use crate::error::{FedError, Result};
 use crate::handshake::{self, Initiator, NonceCache, Session};
-use crate::message::{Request, Response};
+use crate::frame::MAX_PAYLOAD;
+use crate::message::{Request, Response, code};
 #[cfg(test)]
 use crate::ports::PeerRepo;
 use crate::ports::PeerState;
@@ -127,10 +128,14 @@ impl<S: FedStore> SessionServer<S> {
         let opened = self.session.reader.open(frame)?;
         let request = Request::decode(&opened.payload)?;
         let served = self.replica.serve(self.session.peer, &request, now).await;
-        let reply = self
-            .session
-            .writer
-            .seal(&served.response.encode(), opened.last, now)?;
+        let mut payload = served.response.encode();
+        if payload.len() > MAX_PAYLOAD {
+            // One answer too large to carry fails that request, not the session and every
+            // vault after it.
+            tracing::warn!(bytes = payload.len(), "an answer is too large for a frame");
+            payload = Response::error(code::INTERNAL, "the answer is too large").encode();
+        }
+        let reply = self.session.writer.seal(&payload, opened.last, now)?;
         Ok(Handled {
             reply,
             pull: served.pull,

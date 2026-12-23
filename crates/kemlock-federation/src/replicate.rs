@@ -90,6 +90,8 @@ impl<
 
 /// A pull page stops growing past this many bytes, so a frame stays far below its cap.
 const PAGE_BYTES: usize = 1_500_000;
+/// How many home records are read at once while a page of them is filled.
+const HOME_CHUNK: u32 = 64;
 /// How many items one fetch asks for.
 const FETCH_CHUNK: usize = 256;
 /// The most quarantined home records one vault keeps; a stale-epoch record past it is dropped.
@@ -548,19 +550,39 @@ impl<S: FedStore> Replica<S> {
                 limit,
             } => {
                 self.authorize(peer, *vault).await?;
-                let wanted = (*limit).min(MAX_PAGE);
-                let mut stored = self
-                    .store
-                    .home_records(*vault, *after, wanted.saturating_add(1))
-                    .await?;
-                let more = stored.len() > usize::try_from(wanted).unwrap_or(usize::MAX);
-                stored.truncate(usize::try_from(wanted).unwrap_or(usize::MAX));
-                // Quarantined records stay with the vault's admins; peers get the applied ones.
-                let records = stored
-                    .into_iter()
-                    .filter(|r| r.status == HomeStatus::Applied)
-                    .map(|r| r.signed)
-                    .collect();
+                let wanted = usize::try_from((*limit).min(MAX_PAGE)).unwrap_or(usize::MAX);
+                let mut records = Vec::new();
+                let mut bytes = 0;
+                let mut after = *after;
+                let mut more = false;
+                // Read a few at a time: a page is held to its bytes as well as its count, or it
+                // could pass what one frame carries.
+                'read: loop {
+                    let chunk = self
+                        .store
+                        .home_records(*vault, after, HOME_CHUNK)
+                        .await?;
+                    let last = chunk.len() < HOME_CHUNK as usize;
+                    for stored in chunk {
+                        after = stored.record.index;
+                        // Quarantined records stay with the vault's admins; peers get the
+                        // applied ones.
+                        if stored.status != HomeStatus::Applied {
+                            continue;
+                        }
+                        if records.len() >= wanted
+                            || (!records.is_empty() && bytes + stored.signed.len() > PAGE_BYTES)
+                        {
+                            more = true;
+                            break 'read;
+                        }
+                        bytes += stored.signed.len();
+                        records.push(stored.signed);
+                    }
+                    if last {
+                        break;
+                    }
+                }
                 Ok(answer(Response::HomeRecords {
                     vault: *vault,
                     records,
@@ -1057,13 +1079,19 @@ impl<S: FedStore> Replica<S> {
             refused: 0,
             behind: false,
         };
-        let epoch = self
+        let settings = self
             .store
             .get_vault(vault)
             .await?
-            .ok_or(FedError::UnknownVault)?
-            .epoch;
+            .ok_or(FedError::UnknownVault)?;
+        let epoch = settings.epoch;
+        let me = self.server_id();
         let mut after = self.store.last_home_index_of(vault, peer, epoch).await?;
+        // A server that was never the home holds nothing of its own to give the home: what it
+        // has up to the home's newest record came from here, and isn't read again every visit.
+        if settings.home == me && !settings.home_history.iter().any(|(_, s)| *s == peer) {
+            after = after.max(self.store.last_home_index_of(vault, me, epoch).await?);
+        }
         // What the vault holds, with the records a newer one of the same entity replaces dropped.
         let (_, mut plan) = self.survey_home_records(vault).await?;
         // A visit reads a bounded number of pages, and picks up where it stopped at the next.
@@ -1935,6 +1963,42 @@ mod tests {
                 .expect("get")
                 .expect("vault");
         assert_eq!(at_a.home, t.a.server_id(), "still the home");
+    }
+
+    #[tokio::test]
+    async fn a_page_of_home_records_is_held_to_its_bytes() {
+        use crate::cbor::Value;
+        let t = two().await;
+        for n in 0..10 {
+            let payload = Value::map(vec![
+                (0, Value::Uint(1)),
+                (1, Value::bytes(&[n; 16])),
+                (2, Value::bytes(&vec![n; 200 * 1024])),
+            ])
+            .encode();
+            t.a.publish_home_record(t.vault, "k", payload)
+                .await
+                .expect("publish");
+        }
+        let request = Request::HomeRecords {
+            vault: t.vault,
+            after: 0,
+            limit: 500,
+        };
+        let served = t.a.serve(t.b.server_id(), &request, NOW).await;
+        let Response::HomeRecords { records, more, .. } = served.response else {
+            panic!("home records");
+        };
+        assert!(more && records.len() < 10, "{}", records.len());
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        let sync =
+            t.b.pull_home_records(&mut from_a, t.a.server_id(), t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 10);
     }
 
     #[tokio::test]

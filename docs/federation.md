@@ -282,7 +282,8 @@ A peer's cursor is the opaque version-vector form of `kemlock-domain`, one per v
 own cursor holds one per owner, "Sync cursor" in docs/crypto.md; a vault is one such owner):
 `u8(1) ‖ u16be(n) ‖ n × (server id (16) ‖ u64be(seq))`, origins ascending. A pull page stops growing
 past about 1.5 MB. A peer pulls with its own cursor per vault and moves it only after a whole page
-verified and applied.
+verified and applied. A page of home records stops at about 1.5 MB too and says `more`. An answer that would not
+fit a frame is replaced by an error, so it fails that request and not the session.
 
 ### Hash-tree summaries
 
