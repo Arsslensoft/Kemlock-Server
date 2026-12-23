@@ -423,15 +423,19 @@ pub fn settings_from_snapshot(
     )
 }
 
-/// Whether a backup that `schedule` should have made by `now` is missing: the newest archive is
-/// older than the time between two, and an hour for one to be written.
+/// Whether a backup that `schedule` should have made by `now` is missing: none is as new as the
+/// last time it named. A server restarted across that time, however shortly, has missed it.
 fn missed(schedule: Schedule, newest: Option<OffsetDateTime>, now: OffsetDateTime) -> bool {
-    let hours = match schedule {
+    let between = match schedule {
         Schedule::Off => return false,
-        Schedule::Nightly => 24,
-        Schedule::EverySixHours => 6,
+        Schedule::Nightly => time::Duration::hours(24),
+        Schedule::EverySixHours => time::Duration::hours(6),
     };
-    newest.is_none_or(|newest| now - newest > time::Duration::hours(hours + 1))
+    // The first time after one interval ago is the last one up to now.
+    let Some(last) = schedule.next_after(now - between) else {
+        return false;
+    };
+    newest.is_none_or(|newest| newest < last)
 }
 
 /// When the newest scheduled archive in the destination was made; an error when it can't be read.
@@ -653,15 +657,27 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_is_missed_when_the_newest_is_older_than_the_schedule_allows() {
-        let now = time::macros::datetime!(2026-12-22 09:00 UTC);
-        let ago = |hours| Some(now - time::Duration::hours(hours));
-        assert!(missed(Schedule::Nightly, ago(30), now));
-        assert!(!missed(Schedule::Nightly, ago(6), now));
-        assert!(missed(Schedule::EverySixHours, ago(8), now));
-        assert!(!missed(Schedule::EverySixHours, ago(3), now));
-        assert!(missed(Schedule::Nightly, None, now));
-        assert!(!missed(Schedule::Off, None, now));
+    fn a_backup_is_missed_when_none_is_as_new_as_the_last_scheduled_time() {
+        use time::macros::datetime;
+        let yesterdays = Some(datetime!(2026-12-21 03:00 UTC));
+        // Restarted across the hour: the newest is only minutes older than a day.
+        let back = datetime!(2026-12-22 03:04 UTC);
+        assert!(missed(Schedule::Nightly, yesterdays, back));
+        // The hour hasn't come yet.
+        let early = datetime!(2026-12-22 02:59 UTC);
+        assert!(!missed(Schedule::Nightly, yesterdays, early));
+        let todays = Some(datetime!(2026-12-22 03:00 UTC));
+        assert!(!missed(Schedule::Nightly, todays, back));
+        // The same every six hours.
+        let morning = datetime!(2026-12-22 09:04 UTC);
+        assert!(missed(Schedule::EverySixHours, todays, morning));
+        assert!(!missed(
+            Schedule::EverySixHours,
+            todays,
+            datetime!(2026-12-22 08:59 UTC)
+        ));
+        assert!(missed(Schedule::Nightly, None, back));
+        assert!(!missed(Schedule::Off, None, back));
     }
 
     #[test]
