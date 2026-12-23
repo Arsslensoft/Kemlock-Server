@@ -386,9 +386,14 @@ image has no shell, so attach a debug container, which prints the key in hex):
 kubectl debug -it <pod> --image=busybox --target=kemlock -- \
   sh -c "od -An -v -tx1 /proc/1/root/data/server.key | tr -d ' \n'; echo"
 kubectl create secret generic kemlock-server-key --from-literal=server-key=<the 64 characters>
-helm upgrade kemlock deploy/helm/kemlock-server --reuse-values \
+helm upgrade kemlock deploy/helm/kemlock-server --reset-then-reuse-values \
   --set serverKey.existingSecret=kemlock-server-key
 ```
+
+`--reset-then-reuse-values` (Helm 3.14 or later) keeps what you set and takes the new chart's other
+defaults, among them the longer startup probe an upgrade needs. Plain `--reuse-values` keeps the
+old probe, which can kill the pod in the middle of its migrations; with an older Helm, add
+`--set probes.startup.failureThreshold=1800`.
 
 Attachments kept in that pod's `/data/attachments` have to be copied to the bucket the same way
 before the upgrade. The other key files are stored in the database by the new release as it first
