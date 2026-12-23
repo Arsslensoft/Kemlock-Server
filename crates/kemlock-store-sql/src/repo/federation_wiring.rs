@@ -52,6 +52,8 @@ use uuid::Uuid;
 
 /// The setting `federation_promotion` as the console saves it, and the variable that overrides it.
 const PROMOTION_SETTING: &str = "setting.federation_promotion";
+/// Set once the stored member records of the kinds added since have been applied.
+const RECORDS_REPLAYED_SETTING: &str = "federation_member_records_replayed";
 const PROMOTION_ENV: &str = "KEMLOCK_FEDERATION_PROMOTION";
 
 fn now_secs() -> i64 {
@@ -911,6 +913,14 @@ impl MemberStore for SqlStore {
             }
         }
         Ok(gone)
+    }
+
+    async fn member_records_replayed(&self) -> Result<bool, StoreError> {
+        Ok(self.setting(RECORDS_REPLAYED_SETTING).await?.is_some())
+    }
+
+    async fn mark_member_records_replayed(&self) -> Result<(), StoreError> {
+        self.put_setting(RECORDS_REPLAYED_SETTING, "1").await
     }
 
     async fn apply_member_account(

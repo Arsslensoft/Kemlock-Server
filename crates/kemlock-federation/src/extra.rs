@@ -408,6 +408,16 @@ pub trait MemberStore: Send + Sync {
         ready(Ok(0))
     }
 
+    /// Whether the stored member records were applied again since this version first ran.
+    fn member_records_replayed(&self) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
+    }
+
+    /// Notes that they were.
+    fn mark_member_records_replayed(&self) -> impl Future<Output = R<()>> + Send {
+        ready(Ok(()))
+    }
+
     /// [`apply_member_account`](Self::apply_member_account) for an account `home` publishes in
     /// the place of `origin`, which spoke for it before `home` took the space over. It makes a
     /// copy where there is none and updates one that follows `home`, and nothing else; the copy it

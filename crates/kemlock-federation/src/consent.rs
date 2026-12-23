@@ -17,6 +17,7 @@ use crate::ports::{PeerState, StoredHomeRecord};
 use crate::publish::{entity_key, whole_records};
 use crate::replicate::{Channel, FedStore, Replica};
 use kemlock_domain::{Owner, ServerId, UserId};
+use std::collections::HashMap;
 
 const OFFER_CHANGED: &str = "the offer changed since it was read: look again";
 
@@ -547,6 +548,50 @@ impl<S: FedStore> Replica<S> {
         {
             tracing::warn!(error = %e, "a member's devices could not be signed out");
         }
+    }
+
+    /// Applies, once, the member records of the kinds a server stored before it knew them: a
+    /// replica updated after they arrived keeps them as applied, and is not sent them again.
+    pub async fn replay_member_records(&self) -> Result<()> {
+        if self.store.member_records_replayed().await? {
+            return Ok(());
+        }
+        // What this server signed itself it has nothing to learn from.
+        let me = self.server_id();
+        for settings in self.store.list_vaults().await? {
+            if !matches!(settings.owner, Owner::Space(_)) || settings.policy != Policy::Federated {
+                continue;
+            }
+            let records = whole_records(&self.held_home_records(settings.owner).await?);
+            // The newest account record of each user, and every record of what they signed out.
+            let mut accounts = HashMap::new();
+            let mut signed_out = Vec::new();
+            for record in &records {
+                let Some(key) = entity_key(&record.payload) else {
+                    continue;
+                };
+                match record.kind.as_str() {
+                    members::KIND | members::HEIR_KIND => {
+                        accounts.insert(key, record);
+                    }
+                    members::SIGNED_OUT_KIND if record.signer != me => signed_out.push(record),
+                    _ => {}
+                }
+            }
+            // The sign-outs go on both sides of the accounts, as when a member's record arrives.
+            for record in &signed_out {
+                self.apply_signed_out_record(record).await;
+            }
+            for record in accounts.values() {
+                if record.kind == members::HEIR_KIND && record.signer != me {
+                    self.apply_member_record(record).await;
+                }
+            }
+            for record in &signed_out {
+                self.apply_signed_out_record(record).await;
+            }
+        }
+        Ok(self.store.mark_member_records_replayed().await?)
     }
 
     /// Applies a `member-account` or `member-heir` home record this server stored as applied.

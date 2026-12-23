@@ -322,12 +322,20 @@ async fn the_copy_of_an_unpaired_server_may_come_back(store: &SqlStore) {
     );
 }
 
+async fn the_mark_of_the_replayed_records_is_kept(store: &SqlStore) {
+    assert_eq!(store.member_records_replayed().await, Ok(false));
+    store.mark_member_records_replayed().await.expect("marked");
+    store.mark_member_records_replayed().await.expect("again");
+    assert_eq!(store.member_records_replayed().await, Ok(true));
+}
+
 async fn run_all(store: &SqlStore) {
     an_inherited_account_makes_a_copy_that_its_own_server_can_take_back(store).await;
     only_a_real_removal_is_recorded_as_a_sign_out(store).await;
     a_space_home_takes_devices_only_on_the_word_of_the_copys_server(store).await;
     an_account_erased_here_is_never_made_again(store).await;
     the_copy_of_an_unpaired_server_may_come_back(store).await;
+    the_mark_of_the_replayed_records_is_kept(store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

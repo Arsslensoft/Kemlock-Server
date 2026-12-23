@@ -1706,6 +1706,24 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
             .is_some(),
         "the new replica holds the member's account"
     );
+    // A replica that stored B's records before it knew them applies what they bring.
+    let mut stale = UserRepo::by_id(c.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the copy");
+    stale.name = Some("Not applied yet".to_owned());
+    UserRepo::update(c.store(), &stale).await.expect("updated");
+    c.built
+        .replica
+        .replay_member_records()
+        .await
+        .expect("applied");
+    let applied = UserRepo::by_id(c.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the copy");
+    assert_eq!(applied.name, member.name, "the stored account was applied");
+
     // B is lost too and C takes over: the member signs in there.
     fabric.set_down(b.id, true);
     // One phone for each server: a server takes a proof id only once.
@@ -1746,6 +1764,20 @@ async fn a_promoted_space_home_carries_its_members_on_and_signs_out_their_device
         Phone::new(node, &laptop_key).sign_in(laptop.id).await;
     }
 
+    // A server that was updated after it stored these records still holds what they take away:
+    // it applies them once when it starts.
+    DeviceRepo::upsert(d.store(), &phone)
+        .await
+        .expect("still listed");
+    d.built
+        .replica
+        .replay_member_records()
+        .await
+        .expect("applied");
+    assert!(
+        refuses_device(&at_d, phone.id).await,
+        "the stored sign-out was applied"
+    );
 }
 
 /// A device a member added at the first new home stays when a replica that never heard of it
