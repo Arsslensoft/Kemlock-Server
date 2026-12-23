@@ -5,19 +5,21 @@
 //
 // It asks only for what the account has (stepUpMethods.ts): the code field when the authenticator
 // app is on, a passkey or security key when there is one and the browser has WebAuthn (the server
-// takes both on the passkey route). With no app, the browser's prompt opens at once. The password
-// route (`step-up/password/*`, two OPAQUE messages) is in the client but not offered here.
+// takes both on the passkey route). With no app, the browser's prompt opens at once. The master
+// password (`step-up/password/*`, stepUpPassword.ts) is always a choice, and the field shown when
+// there is neither: a mailed code is not taken here.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AdminApi } from '@/api/admin';
 import { isApiError } from '@/api/errors';
 import { useT } from '@/i18n';
-import { type Described, describeError } from '@/lib/errors';
+import { CredentialsError, type Described, describeError, SecretKeyRequiredError } from '@/lib/errors';
 import { PasskeyError, assertWithPasskey, passkeysAvailable } from '@/lib/passkey';
 import { normaliseCode } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import type { StepUpMethods } from './stepUpMethods';
+import type { PasswordStepUpApi } from './stepUpPassword';
 import { TextBox } from './ui';
 
 let held: { grant: string; until: number } | undefined;
@@ -37,9 +39,9 @@ export function forgetGrant(): void {
 }
 
 /**
- * The dialog: a code from the authenticator app, a passkey, or both, as the account has them.
- * `code` false hides the code field (no authenticator app is on); `onPasskey` absent hides the
- * passkey. `loading` shows while the ways are looked up. No network of its own.
+ * The dialog: a code from the authenticator app, a passkey, or both, as the account has them, and
+ * the master password. `code` false hides the code field (no authenticator app is on); `onPasskey`
+ * absent hides the passkey. `loading` shows while the ways are looked up. No network of its own.
  */
 export function ReauthDialogView({
   isOpen,
@@ -50,6 +52,8 @@ export function ReauthDialogView({
   keyLabel = 'admin.reauth.passkey',
   onSubmit,
   onPasskey,
+  onPassword,
+  askSecretKey,
   onCancel,
 }: {
   isOpen: boolean;
@@ -63,18 +67,34 @@ export function ReauthDialogView({
   onSubmit: (code: string) => void;
   /** Present when a passkey can be asked for. */
   onPasskey?: (() => void) | undefined;
+  /** Present when the master password can be typed. */
+  onPassword?: ((password: string, secretKey?: string) => void) | undefined;
+  /** Whether the account's Secret Key is needed beside the password. */
+  askSecretKey?: boolean;
   onCancel: () => void;
 }) {
   const t = useT();
   const [code, setCode] = useState('');
-  // The view stays mounted while closed, so each opening starts empty rather than with the last code.
+  const [password, setPassword] = useState('');
+  const [secretKey, setSecretKey] = useState('');
+  const [chosePassword, setChosePassword] = useState(false);
+  // The view stays mounted while closed: nothing typed outlives the dialog.
   useEffect(() => {
-    if (isOpen) setCode('');
+    setCode('');
+    setPassword('');
+    setSecretKey('');
+    setChosePassword(false);
   }, [isOpen]);
-  const valid = /^\d{6}$/.test(normaliseCode(code));
+  const passwordShown = !loading && Boolean(onPassword) && (chosePassword || (!codeOffered && !onPasskey));
+  const codeShown = !loading && codeOffered && !passwordShown;
+  const valid = passwordShown
+    ? password !== '' && (!askSecretKey || secretKey.trim() !== '')
+    : codeShown && /^\d{6}$/.test(normaliseCode(code));
   const body = loading
     ? 'admin.reauth.loading'
-    : codeOffered && onPasskey
+    : passwordShown
+      ? 'admin.reauth.bodyPassword'
+      : codeOffered && onPasskey
       ? 'admin.reauth.body'
       : codeOffered
         ? 'admin.reauth.bodyCode'
@@ -97,7 +117,9 @@ export function ReauthDialogView({
             className="stack"
             onSubmit={(event) => {
               event.preventDefault();
-              if (codeOffered && valid) onSubmit(normaliseCode(code));
+              if (!valid || pending) return;
+              if (passwordShown) onPassword?.(password, askSecretKey ? secretKey : undefined);
+              else onSubmit(normaliseCode(code));
             }}
           >
             {body ? (
@@ -109,7 +131,28 @@ export function ReauthDialogView({
                 <p>{t('admin.reauth.none')}</p>
               </Notice>
             )}
-            {codeOffered && !loading ? (
+            {passwordShown ? (
+              <>
+                <TextBox
+                  label={t('admin.reauth.password')}
+                  type="password"
+                  value={password}
+                  onChange={setPassword}
+                  autoComplete="current-password"
+                />
+                {askSecretKey ? (
+                  <TextBox
+                    label={t('password.secretKeyLabel')}
+                    hint={t('password.secretKeyHint')}
+                    value={secretKey}
+                    onChange={setSecretKey}
+                    mono
+                    autoComplete="off"
+                  />
+                ) : null}
+              </>
+            ) : null}
+            {codeShown ? (
               <TextBox
                 label={t('admin.reauth.code')}
                 value={code}
@@ -125,12 +168,15 @@ export function ReauthDialogView({
             ) : null}
             <div className="actions">
               <Button onPress={onCancel}>{t('action.cancel')}</Button>
+              {onPassword && !loading && !passwordShown ? (
+                <Button onPress={() => setChosePassword(true)}>{t('admin.reauth.usePassword')}</Button>
+              ) : null}
               {onPasskey && !loading ? (
-                <Button isDisabled={pending} variant={codeOffered ? 'default' : 'primary'} onPress={onPasskey}>
+                <Button isDisabled={pending} variant={codeShown || passwordShown ? 'default' : 'primary'} onPress={onPasskey}>
                   {t(keyLabel)}
                 </Button>
               ) : null}
-              {codeOffered && !loading ? (
+              {codeShown || passwordShown ? (
                 <Button type="submit" variant="primary" isDisabled={!valid || pending}>
                   {t('admin.reauth.confirm')}
                 </Button>
@@ -171,14 +217,22 @@ interface Waiter {
 /** Looked up only when a check is needed, so the hook's tests can hand in their own. */
 const loadMethods = (): Promise<StepUpMethods> => import('./stepUpMethods').then((m) => m.loadStepUpMethods());
 
+/** Loaded when used, as above: it reaches for the app's services. */
+const provePassword = (api: PasswordStepUpApi, password: string, secretKey?: string) =>
+  import('./stepUpPassword').then((m) => m.stepUpWithPassword(api, password, secretKey));
+
 /** `guard(fn)` runs `fn(grant)`, asking first only if the server says it must. */
 export function useReauth(
-  api: Pick<AdminApi, 'stepUpTotp'> & Partial<Pick<AdminApi, 'stepUpPasskeyOptions' | 'stepUpPasskeyFinish'>>,
+  api: Pick<AdminApi, 'stepUpTotp'> &
+    Partial<
+      Pick<AdminApi, 'stepUpPasskeyOptions' | 'stepUpPasskeyFinish' | 'stepUpPasswordStart' | 'stepUpPasswordFinish'>
+    >,
   passkey: { available: () => boolean; assert: typeof assertWithPasskey } = {
     available: passkeysAvailable,
     assert: assertWithPasskey,
   },
   methods: () => Promise<StepUpMethods> = loadMethods,
+  prove: typeof provePassword = provePassword,
 ): {
   guard: <T>(action: (grant: string | undefined) => Promise<T>) => Promise<T>;
   dialog: ReactNode;
@@ -187,6 +241,7 @@ export function useReauth(
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Described>();
   const [ways, setWays] = useState<StepUpMethods>();
+  const [askSecretKey, setAskSecretKey] = useState(false);
   const waiters = useRef<Waiter[]>([]);
 
   const granted = useCallback((result: { token: string; expiresAt: number }) => {
@@ -222,6 +277,7 @@ export function useReauth(
         if (alreadyOpen) return;
         setError(undefined);
         setWays(undefined);
+        setAskSecretKey(false);
         setOpen(true);
         methods()
           // If the lookup fails, offer both rather than nothing; the server still decides.
@@ -250,6 +306,21 @@ export function useReauth(
   );
 
   const codeOffered = ways?.totp ?? false;
+  const { stepUpPasswordStart, stepUpPasswordFinish } = api;
+  const onPassword =
+    stepUpPasswordStart && stepUpPasswordFinish
+      ? (password: string, secretKey?: string) => {
+          setPending(true);
+          setError(undefined);
+          prove({ stepUpPasswordStart, stepUpPasswordFinish }, password, secretKey)
+            .then(granted)
+            .catch((caught: unknown) => {
+              if (caught instanceof SecretKeyRequiredError) setAskSecretKey(true);
+              setError(caught instanceof CredentialsError ? { id: 'admin.reauth.wrongPassword' } : describeError(caught));
+            })
+            .finally(() => setPending(false));
+        }
+      : undefined;
   const dialog = (
     <ReauthDialogView
       isOpen={open}
@@ -257,6 +328,8 @@ export function useReauth(
       loading={!ways}
       error={error}
       code={codeOffered}
+      onPassword={onPassword}
+      askSecretKey={askSecretKey}
       onCancel={() => {
         setOpen(false);
         const queued = waiters.current;
