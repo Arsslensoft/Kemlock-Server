@@ -456,6 +456,32 @@ describe('the header buttons', () => {
     expect(props.onSignOutOthers).toHaveBeenCalled();
   });
 
+  it('warns about other servers only where the vault is kept on one', async () => {
+    const warning = /kept on another server/;
+    const props = view({ others: [device({ name: 'Pixel 9' })] });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Sign out everyone else' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out every other device?' });
+    expect(within(dialog).queryByText(warning)).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    // One server: signing one device out asks nothing.
+    await openMenu(user, 'Pixel 9');
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(props.onSignOut).toHaveBeenCalled();
+  });
+
+  it('asks before signing out one device of a vault kept on another server', async () => {
+    const props = view({ others: [device({ name: 'Pixel 9' })], elsewhere: true });
+    const user = userEvent.setup();
+    await openMenu(user, 'Pixel 9');
+    await user.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+    expect(props.onSignOut).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out Pixel 9?' });
+    expect(within(dialog).getByText(/kept on another server/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    expect(props.onSignOut).toHaveBeenCalledWith(expect.objectContaining({ name: 'Pixel 9' }));
+  });
+
   it('keep Sign out everyone else off when this browser is alone', () => {
     view({ others: [] });
     expect(screen.getByRole('button', { name: 'Sign out everyone else' })).toBeDisabled();
