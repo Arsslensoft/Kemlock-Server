@@ -2,7 +2,7 @@ import { type Tokens, createApi } from '@/api/client';
 import { createDevicesApi } from '@/api/devices';
 import { ApiError } from '@/api/errors';
 import { clearCopiedSecret } from '@/lib/clipboard';
-import { forgetLoaded } from './forget';
+import { forgetLoaded, beforeLeaving } from './forget';
 import { vaultCrypto } from '@/crypto-port';
 import { forgetGrant } from '@/features/admin/reauth';
 import { queryClient, session } from './services';
@@ -22,6 +22,9 @@ function forgetCachedData(): void {
 
 /** Forgets the keys but keeps the tokens: the master password opens the vault again. */
 export async function lockVault(): Promise<void> {
+  // A write made a moment ago is listed while the keys are still here.
+  const last = beforeLeaving();
+  if (last) await last;
   // First, so that nothing syncs the vault while the keys go.
   session.locked();
   // A password or code copied from the vault does not stay on the clipboard of a locked one.
@@ -175,6 +178,8 @@ async function endOnServer(held: Tokens): Promise<void> {
 export async function signOut(options: { server?: boolean } = {}): Promise<void> {
   void clearCopiedSecret();
   const shouldEndOnServer = options.server !== false && session.getState().status !== 'signed-out';
+  const last = shouldEndOnServer ? beforeLeaving() : undefined;
+  if (last) await last;
   const held = shouldEndOnServer ? session.tokenStore.get() : undefined;
   // Clear local UI/session state first so a failing worker lock cannot leave the session open.
   forgetLoaded();

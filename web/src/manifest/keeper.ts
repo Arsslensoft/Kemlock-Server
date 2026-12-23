@@ -214,6 +214,9 @@ export function createManifestKeeper(deps: KeeperDeps) {
   let cancelTimer: (() => void) | undefined;
   /** Flushes in a row that left something unstored: the wait before the next try grows with it. */
   let misses = 0;
+  /** Writes told and not yet in the ledger, and flushes not yet done: what a lock waits for. */
+  let writing = 0;
+  let flushing = 0;
   let queue: Promise<void> = Promise.resolve();
   /** Ledger updates, in the order the server served them; hashing runs ahead of it, in parallel. */
   let ledgerTail: Promise<void> = Promise.resolve();
@@ -370,6 +373,19 @@ export function createManifestKeeper(deps: KeeperDeps) {
     }
     if (mine !== epoch) return;
     results.set(owner, { ...(checked.problem ? { problem: checked.problem } : {}), findings });
+    // What the account itself signed and no manifest lists (a tab closed before it could, a phone
+    // that stopped after its write) is listed now: the apps hold an unlisted item back.
+    if (checked.problem || refused.has(owner)) return;
+    const listed = new Map((checked.accepted?.entries ?? []).map((entry) => [entry.id, entry.revision]));
+    const flagged = new Set(findings.map((finding) => finding.id));
+    const behind = [...ledger].some(
+      ([id, item]) =>
+        item.mine === true && (item.opened || item.deleted) && !flagged.has(id) && (listed.get(id) ?? 0) < item.revision,
+    );
+    if (behind) {
+      pending.add(owner);
+      planPublish();
+    }
   }
 
   async function runVerify(): Promise<void> {
@@ -483,6 +499,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
     const mine = epoch;
     let stored = true;
     let again = false;
+    flushing += 1;
     return serially(async () => {
       for (const owner of owners) {
         try {
@@ -509,7 +526,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
       if (again) planPublish(retryDelay());
       else if (stored) misses = 0;
       publishWarning();
-    }).then(() => stored);
+    })
+      .finally(() => {
+        flushing -= 1;
+      })
+      .then(() => stored);
   }
 
   return {
@@ -541,9 +562,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
     served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict): void {
       const mine = epoch;
       const hashing = servedOf(dto, opened, false, verdict);
+      const bySelf = verdict === 'signed' && dto.writer === deps.accountId();
       ledgerTail = ledgerTail.then(async () => {
-        const served = await hashing;
-        if (!served || mine !== epoch) return;
+        const hashed = await hashing;
+        if (!hashed || mine !== epoch) return;
+        const served: Served = bySelf ? { ...hashed, mine: true } : hashed;
         const ledger = ledgerOf(dto.owner);
         const have = ledger.get(dto.id);
         if (have) {
@@ -616,8 +639,11 @@ export function createManifestKeeper(deps: KeeperDeps) {
     wrote(items: ItemDto[]): Promise<void> {
       const mine = epoch;
       const hashing = items.map((dto) => servedOf(dto, true, true));
+      writing += 1;
       ledgerTail = ledgerTail.then(async () => {
-        const all = await Promise.all(hashing);
+        const all = await Promise.all(hashing).finally(() => {
+          writing -= 1;
+        });
         items.forEach((dto, index) => {
           const served = all[index];
           if (!served || mine !== epoch) return;
@@ -755,6 +781,16 @@ export function createManifestKeeper(deps: KeeperDeps) {
     },
 
     flush,
+
+    /**
+     * Stores what is still to be listed, before the keys or the page go; undefined when there is
+     * nothing, so that a lock with nothing to do doesn't wait.
+     */
+    publishPending(): Promise<boolean> | undefined {
+      const waiting = [...pending].some((owner) => !refused.has(owner));
+      if (writing === 0 && flushing === 0 && !waiting) return undefined;
+      return ledgerTail.then(() => flush());
+    },
 
     /**
      * The person said the server was restored from a backup: what it serves for `owner` is the new

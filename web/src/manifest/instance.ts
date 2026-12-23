@@ -2,6 +2,7 @@
 import { createBundlesApi } from '@/api/bundles';
 import { createManifestsApi } from '@/api/manifests';
 import { createSpacesApi } from '@/api/spaces';
+import { onLeaving } from '@/app/forget';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { checkSpaceChain } from '@/features/spaces/chain';
@@ -53,6 +54,17 @@ export const writeChecker = createWriteChecker({
   spaceSigner,
   history: bundleHistory,
 });
+
+// A lock, a sign-out, a hidden or closed tab: what was written is listed first. A closing page may
+// not finish it; the next sync lists what the account signed and no manifest has.
+onLeaving(() => manifestKeeper.publishPending());
+if (typeof document !== 'undefined') {
+  const publish = () => void manifestKeeper.publishPending();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') publish();
+  });
+  window.addEventListener('pagehide', publish);
+}
 
 // The items a key replacement writes into a space are listed in its manifest like any other write.
 manifestHooks.wrote = (items) => manifestKeeper.wrote(items);

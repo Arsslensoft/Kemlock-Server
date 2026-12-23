@@ -43,6 +43,8 @@ export interface Served {
    * one the server or an app that can't sign made.
    */
   signed?: boolean;
+  /** Signed by this account, on whichever device: its own to list when no manifest does. */
+  mine?: boolean;
 }
 
 /**

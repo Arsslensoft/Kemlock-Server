@@ -839,6 +839,28 @@ describe('signing the next manifest after this browser writes', () => {
     expect(run.keeper.getWarning().publishFailed).toBe(true);
   });
 
+  it('has something to wait for only while a write is not listed', async () => {
+    const run = setup();
+    await run.sync([]);
+    expect(run.keeper.publishPending()).toBeUndefined();
+    void run.keeper.wrote([item(A, 1)]);
+    expect(await run.keeper.publishPending()).toBe(true);
+    expect(run.api.put).toHaveBeenCalledTimes(1);
+    expect(run.keeper.publishPending()).toBeUndefined();
+  });
+
+  it('lists at the next sync what the account signed and no manifest has', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
+    run.keeper.served(item(A, 1), true);
+    run.keeper.served({ ...item(B, 1), writer: ACCOUNT }, true, 'signed');
+    run.keeper.markComplete();
+    await run.keeper.verify(true);
+    expect(run.timers).toHaveLength(1);
+    await run.keeper.flush();
+    expect(putBody(run.api).manifest?.entries.map((entry) => entry.id)).toEqual([A, B]);
+  });
+
   it('drops what it planned when the vault locks', async () => {
     const run = setup();
     await run.sync([]);
