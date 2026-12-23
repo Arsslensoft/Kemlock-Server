@@ -27,7 +27,14 @@ import { inBatches, writeBytes } from '@/import/batches';
 import { saveBatch } from './batch';
 import { linkInputs, unlinkInputs } from './links';
 import { type MoveTarget, moveItem } from './move';
-import { findUnlisted, keepUnlisted } from './repair';
+import {
+  type UnsignedDeletion,
+  confirmDeletion,
+  findDeletions,
+  findUnlisted,
+  keepDeleted,
+  keepUnlisted,
+} from './repair';
 import { type RestoreEnv, type RestoreResult, discardKept, restore, saveAsCopies, sendKept } from './restore';
 import { createOutboxStore } from './restoreOutbox';
 import {
@@ -481,6 +488,23 @@ export function useUnlisted() {
     onError: afterFailure,
   });
   return { items: query.data ?? [], keep };
+}
+
+/** The deletions that came without a signature, and the person's say over each. */
+export function useUnsignedDeletions() {
+  const vault = useQuery(vaultQuery);
+  const items = useMemo(() => (vault.data === undefined ? [] : findDeletions(vaultStore)), [vault.data, vault.dataUpdatedAt]);
+  const keep = useMutation({
+    mutationFn: (deletion: UnsignedDeletion) => keepDeleted(deps, vaultStore, deletion),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  const remove = useMutation({
+    mutationFn: (deletion: UnsignedDeletion) => confirmDeletion(deps, vaultStore, deletion),
+    onSuccess: publish,
+    onError: afterFailure,
+  });
+  return { items, keep, remove };
 }
 
 /** Stable text fields for a form: only strings the form owns. */

@@ -7,7 +7,7 @@ import type { ItemDto } from '@/api/types';
 import { createWriteChecker } from '@/manifest/writes';
 import { decodeB64, encodeB64, utf8 } from '@/lib/b64url';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
-import { findUnlisted, keepUnlisted } from './repair';
+import { confirmDeletion, findDeletions, findUnlisted, keepDeleted, keepUnlisted } from './repair';
 import { type VaultDeps, VaultStore, syncVault } from './vault';
 
 const ACCOUNT = '99999999-9999-4999-8999-999999999999';
@@ -108,5 +108,40 @@ describe('items no signed list names', () => {
     ).toBe(JSON.stringify({ id: A, name: A }));
     expect(store.items.get(A)?.revision).toBe(4);
     expect(store.held.size).toBe(0);
+  });
+});
+
+describe('a deletion that came without a signature', () => {
+  async function held() {
+    const served = [await signedItem(crypto, await sealed(B, 1))];
+    const run = setup(served);
+    const puts: ItemDto[] = [];
+    const put = run.deps.api.putItem;
+    run.deps.api.putItem = async (item, condition) => {
+      puts.push(item);
+      return put(item, condition);
+    };
+    await syncVault(run.deps, run.store);
+    served.splice(0, served.length, { id: B, owner: OWN, kind: 'login', format: 'kem1', revision: 2, keyVersion: 1, deleted: true });
+    await syncVault(run.deps, run.store);
+    return { ...run, puts };
+  }
+
+  it('is offered, and keeping the item writes it signed above the deletion', async () => {
+    const { store, deps, puts } = await held();
+    const [deletion] = findDeletions(store);
+    expect(deletion?.item?.id).toBe(B);
+    await keepDeleted(deps, store, deletion!);
+    expect(puts[0]).toMatchObject({ id: B, revision: 3, deleted: false, writer: ACCOUNT });
+    expect(store.items.get(B)?.revision).toBe(3);
+    expect(findDeletions(store)).toEqual([]);
+  });
+
+  it('can be confirmed, signed', async () => {
+    const { store, deps, puts } = await held();
+    await confirmDeletion(deps, store, findDeletions(store)[0]!);
+    expect(puts[0]).toMatchObject({ id: B, revision: 3, deleted: true, writer: ACCOUNT });
+    expect(store.items.has(B)).toBe(false);
+    expect(findDeletions(store)).toEqual([]);
   });
 });
