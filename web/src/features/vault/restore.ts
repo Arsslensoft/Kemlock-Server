@@ -457,11 +457,14 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
 /**
  * Drops what was put by of owners not said to be restored once the server is seen to have it: the
  * same content at any revision always, a newer or deleted one only where the owner's signed list
- * and items agree (`clean`). What is left of such an owner is offered (`restoreOffered`).
+ * and items agree (`clean`). What the server lacks or has older is offered (`restoreOffered`) as
+ * soon as the list itself is good (`listed`): a finding about one item, which may stay for months,
+ * holds back no other, and each offer is named and asked about.
  */
 export async function dropConfirmed(
   env: Kept & {
     store: VaultStore;
+    listed(owner: string): Promise<boolean>;
     clean(owner: string): Promise<boolean>;
     deletions(owner: string): Promise<DeletedRecord>;
   },
@@ -473,27 +476,34 @@ export async function dropConfirmed(
   // Only against a whole read of the server.
   if (undecided.length === 0 || store.cursor === undefined) return;
   const epoch = store.epoch;
-  const clean = new Map<string, DeletedRecord | null>();
+  const owners = new Map<string, { listed: boolean; seen: DeletedRecord | null }>();
   for (const owner of new Set(undecided.map((entry) => entry.owner))) {
-    clean.set(owner, (await env.clean(owner)) ? await env.deletions(owner) : null);
+    const listed = await env.listed(owner);
+    const seen = listed && (await env.clean(owner)) ? await env.deletions(owner) : null;
+    owners.set(owner, { listed, seen });
   }
   if (store.epoch !== epoch || store.cursor === undefined) return;
-  const done = new Set(
-    undecided
-      .filter((entry) => {
-        const served = store.items.get(entry.id);
-        const here = served?.owner === entry.owner ? served : undefined;
-        if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
-          return true;
-        }
-        const seen = clean.get(entry.owner);
-        if (!seen) return false;
-        if (here) return here.revision > entry.revision;
-        return Math.max(store.deletedServed.get(keyOf(entry)) ?? 0, seen[entry.id]?.revision ?? 0) > entry.revision;
-      })
-      .map(signatureOf),
-  );
-  restoreOffered.set(undecided.filter((entry) => clean.get(entry.owner) && !done.has(signatureOf(entry))));
+  const done = new Set<string>();
+  const offer: Unsent[] = [];
+  for (const entry of undecided) {
+    const served = store.items.get(entry.id);
+    const here = served?.owner === entry.owner ? served : undefined;
+    if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
+      done.add(signatureOf(entry));
+      continue;
+    }
+    const { listed, seen } = owners.get(entry.owner) ?? { listed: false, seen: null };
+    // Whether the server has gone past this copy: a higher revision, or deleted above it.
+    const past = here
+      ? here.revision > entry.revision
+      : Math.max(store.deletedServed.get(keyOf(entry)) ?? 0, seen?.[entry.id]?.revision ?? 0) > entry.revision;
+    if (past) {
+      if (seen) done.add(signatureOf(entry));
+    } else if (listed) {
+      offer.push(entry);
+    }
+  }
+  restoreOffered.set(offer);
   if (done.size === 0) return;
   await env.outbox.update(env.account, (latest) => ({
     ...latest,

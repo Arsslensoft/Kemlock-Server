@@ -56,7 +56,7 @@ import {
   unsentOf,
 } from './restore';
 import { createOutboxStore } from './restoreOutbox';
-import { createRestoreEnv } from './restoreWiring';
+import { confirmedBy, createRestoreEnv } from './restoreWiring';
 import {
   type ItemData,
   type SaveInput,
@@ -282,13 +282,7 @@ async function settleKept(): Promise<void> {
     await manifestKeeper.verify(true);
   }
   const { ready } = restoreEnv();
-  await dropConfirmed({
-    account,
-    outbox,
-    store: vaultStore,
-    clean: async (owner) => manifestKeeper.clean(owner) && (await ready(owner).catch(() => false)),
-    deletions: (owner) => manifestKeeper.deletionsSeen(owner),
-  });
+  await dropConfirmed({ account, outbox, store: vaultStore, ...confirmedBy(manifestKeeper, ready) });
 }
 
 /** Sends what was put by, then has the signed lists made anew. */

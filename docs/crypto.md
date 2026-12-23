@@ -3442,7 +3442,8 @@ restore loses nothing; where the browser's storage takes nothing, the person is 
 on. An owner's entries are sent only once the person has said its server was restored, and each
 stays until the server has it. Entries of an owner nothing was said of are dropped only once the
 server is seen to have them: the very copy, or a newer or deleted one where the owner's signed list
-and items agree. A space is taken as the base only once its history is accepted and no member is
+and items agree. What the server lacks or has older is offered, by name, as soon as the owner's list
+itself verifies, whatever is still flagged of single items. A space is taken as the base only once its history is accepted and no member is
 back in it. An item the server has otherwise is kept for the person to decide, and an item deleted
 before the restore that the server brings back is deleted again. It offers this only where a restore
 can explain the refusal, not for a list whose signer may write no more.

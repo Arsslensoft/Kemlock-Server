@@ -310,6 +310,8 @@ describe('what was put by of an owner nothing was said of', () => {
       account: ACCOUNT,
       outbox: run.outbox,
       store: run.store,
+      // The list itself is good here; a real keeper's answers are in restoreOffer.test.ts.
+      listed: async () => true,
       clean: async () => clean,
       deletions: async () =>
         Object.fromEntries(Object.entries(seen).map(([id, revision]) => [id, { revision, seenAt: 0 }])),

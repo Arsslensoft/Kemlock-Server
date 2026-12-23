@@ -1248,6 +1248,12 @@ export function createManifestKeeper(deps: KeeperDeps) {
       });
     },
 
+    /** Whether the last check found nothing wrong with `owner`'s signed list itself. */
+    listed(owner: string): boolean {
+      const result = results.get(owner);
+      return result !== undefined && !result.problem;
+    },
+
     /** Whether the last check found `owner`'s signed list and what is served to agree. */
     clean(owner: string): boolean {
       const result = results.get(owner);
