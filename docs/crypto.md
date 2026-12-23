@@ -1119,6 +1119,13 @@ carries `linkedLoginId` (the login's item id); a client reads it as a link on bo
 shows the code), removes it when the person unlinks them from either side, and never copies it
 into `links`.
 
+### `importedFrom`: where an imported item came from
+
+An item the web vault imported holds `importedFrom`, 32 hexadecimal characters worked out from the
+bytes of the file, the format it was read as and the entry. An import skips an entry whose value an
+item of the same owner already has, in the Trash or not, so an import that stopped half-way can be
+run again. A client keeps it as it keeps every member it doesn't read.
+
 ### `fields`: custom fields
 
 Any kind but `passkey` and `file` may hold custom fields, as a list of
