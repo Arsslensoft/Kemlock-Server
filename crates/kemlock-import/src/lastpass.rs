@@ -89,41 +89,62 @@ impl Mapped {
 
 /// `parseSecureNoteMapping`: the `key:value` lines, keeping the values of `known` keys, putting the
 /// other keys into custom fields (or the note, as `kvp` does) and everything from a `Notes:` line
-/// on into the note.
+/// on into the note. A line with no `:` carries on the value above it: a private key is written
+/// over many lines.
 fn map_note(lines: &[&str], known: &[&str]) -> Mapped {
-    let mut out = Mapped::default();
-    let mut in_notes = false;
+    let mut pairs: Vec<(&str, String)> = Vec::new();
+    // What stands before any `key:value` line.
+    let mut lead: Vec<&str> = Vec::new();
+    let mut notes: Option<String> = None;
+    let mut blank = 0usize;
     for line in lines {
-        if in_notes {
-            let notes = out.notes.get_or_insert_with(String::new);
+        if let Some(notes) = notes.as_mut() {
             notes.push('\n');
             notes.push_str(line);
             continue;
         }
         if is_blank(line) {
+            blank += 1;
             continue;
         }
-        let (key, value) = match line.find(':') {
-            Some(at) => (&line[..at], &line[at + 1..]),
-            None => (*line, ""),
-        };
-        if is_blank(key) || is_blank(value) || key == "NoteType" {
-            continue;
-        }
-        if key == "Notes" {
-            if out.notes.as_deref().is_some_and(|n| !is_blank(n)) {
-                if let Some(notes) = out.notes.as_mut() {
-                    notes.push('\n');
-                    notes.push_str(value);
+        match line.split_once(':') {
+            Some(("NoteType", _)) => {}
+            Some(("Notes", value)) if !is_blank(value) => notes = Some(value.to_string()),
+            Some((key, value)) if !is_blank(key) => pairs.push((key, value.to_string())),
+            _ => match pairs.last_mut() {
+                Some((_, value)) => {
+                    for _ in 0..=blank {
+                        value.push('\n');
+                    }
+                    value.push_str(line);
                 }
-            } else {
-                out.notes = Some(value.to_string());
-            }
-            in_notes = true;
-        } else if known.contains(&key) {
+                None => lead.push(line),
+            },
+        }
+        blank = 0;
+    }
+
+    let mut out = Mapped::default();
+    for (key, value) in pairs {
+        // A value that starts on the line below its key.
+        let value = value.trim_start_matches('\n');
+        if is_blank(value) {
+            continue;
+        }
+        if known.contains(&key) {
             out.values.insert(key.to_string(), value.to_string());
         } else {
             kvp(&mut out.fields, &mut out.notes, key, value, FieldKind::Text);
+        }
+    }
+    let rest = (!lead.is_empty()).then(|| lead.join("\n"));
+    for text in [rest, notes].into_iter().flatten() {
+        match out.notes.as_mut().filter(|n| !is_blank(n)) {
+            Some(out) => {
+                out.push('\n');
+                out.push_str(&text);
+            }
+            None => out.notes = Some(text),
         }
     }
     out
@@ -670,8 +691,10 @@ mod tests {
                 "NoteType:X",
                 "Known:1",
                 "Other:2",
+                "Key:-----BEGIN",
+                "abc",
                 "",
-                "bad",
+                "-----END",
                 "Empty:",
                 "Notes:first",
                 "Notes:later",
@@ -682,7 +705,10 @@ mod tests {
         assert_eq!(m.get("Known").as_deref(), Some("1"));
         assert_eq!(m.fields.len(), 1);
         assert_eq!(m.fields[0].name, "Other");
-        assert_eq!(m.notes.as_deref(), Some("first\nNotes:later\ntail"));
+        // Every line of a value written over several is kept.
+        let notes = m.notes.expect("notes");
+        assert!(notes.starts_with("Key: -----BEGIN\nabc\n\n-----END\n"), "{notes}");
+        assert!(notes.ends_with("first\nNotes:later\ntail"), "{notes}");
     }
 
     #[test]
