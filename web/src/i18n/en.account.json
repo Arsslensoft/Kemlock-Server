@@ -461,5 +461,6 @@
   "security.rotate.needPasskey": "This account has no master password. Add a passkey or security key first: a session alone can't rotate its keys.",
   "security.rotate.failedAfter": "The keys were rotated on the server, but this browser could not finish. Your other devices and this one are signed out: sign in again. Keep the new Recovery Kit below.",
   "security.rotate.error.proof": "Your account changed while the keys were being rotated, so nothing was changed and the code you gave may be spent. Get a new one and try again.",
+  "security.rotate.error.lastWayIn": "Nothing was changed. Your account has no password, and after the change nothing would open your vault. Set up a Recovery Kit or a passkey that unlocks the vault, then try again.",
   "security.rotate.error.items": "An item of your vault can't be rotated here. Nothing was changed."
 }

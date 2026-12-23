@@ -48,6 +48,8 @@ function describeRotation(error: unknown): Described {
   if (isApiError(error, 'rotation-incomplete')) return { id: 'security.rotate.error.incomplete' };
   if (isApiError(error, 'rotation-federated')) return { id: 'security.rotate.blocked.federated' };
   if (isApiError(error, 'spaces-need-rekey')) return { id: 'security.rotate.blocked.spaces' };
+  // With no password, the new keys would leave nothing that opens the vault.
+  if (isApiError(error, 'last-way-in')) return { id: 'security.rotate.error.lastWayIn' };
   return describeProfileError(error);
 }
 
