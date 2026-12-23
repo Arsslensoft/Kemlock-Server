@@ -871,3 +871,26 @@ async fn the_contact_reads_the_grantors_vault_only_while_the_key_is_released() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn a_request_nudges_the_owner_and_a_server_without_mail_says_so() {
+    let s = scene().await;
+    let id = s.confirmed("view", 7).await;
+    let overview = s.sam("GET", "/kem/v1/emergency", None).await.json();
+    assert_eq!(overview["mailConfigured"], false);
+
+    let mut nudges = s.app.hub.subscribe();
+    let asked = s
+        .kim(
+            "POST",
+            &format!("/kem/v1/emergency/grants/{id}/initiate"),
+            None,
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
+    let owner = s.sam_session.user_id.parse().expect("an account id");
+    assert_eq!(
+        nudges.try_recv(),
+        Ok(kemlock_domain::Owner::User(kemlock_domain::UserId(owner)))
+    );
+}

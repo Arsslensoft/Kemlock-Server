@@ -108,6 +108,10 @@ pub struct EmergencyNotice {
 }
 
 pub trait EmergencyNotices: Send + Sync {
+    /// Tells the grantor's signed-in devices to look, beside any mail: a server may have no way
+    /// to send one. The nudge itself says nothing.
+    fn nudge(&self, _grantor: UserId) {}
+
     fn notify(&self, notice: EmergencyNotice) -> impl Future<Output = ()> + Send;
 
     /// [`notify`](EmergencyNotices::notify), and whether the mail went out, so the owner's notice

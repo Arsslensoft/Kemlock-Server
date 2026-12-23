@@ -749,7 +749,6 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         replication,
         settings,
         mailer,
-        notices,
         admin_mail,
         push,
         ..
@@ -787,7 +786,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     // The background jobs (old tombstones, emergency-access timer, expired device approvals,
     // orphaned files) each run on one replica at a time, under a lease.
-    let background = jobs::spawn_all(&store, &api.crypto, files, &notices, &admin_mail);
+    let background = jobs::spawn_all(&store, &api.crypto, files, &api.hub.notices(), &admin_mail);
     // Retention, backups and accounts whose deletion grace period ended.
     let retention = crate::privacy::spawn_retention(
         store.clone(),
