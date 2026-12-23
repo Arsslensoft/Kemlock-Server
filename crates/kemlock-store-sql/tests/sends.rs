@@ -308,8 +308,9 @@ async fn openers_of_an_unlimited_send_at_once_are_all_counted(store: &SqlStore) 
     let send = note(owner);
     SendRepo::add_send(store, &send).await.expect("stored");
 
+    // Many more at once than any number of tries a read-then-write could make up for.
     let mut tasks = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..300 {
         let store = store.clone();
         let id = send.id;
         tasks.push(tokio::spawn(async move {
@@ -323,7 +324,7 @@ async fn openers_of_an_unlimited_send_at_once_are_all_counted(store: &SqlStore) 
         .await
         .expect("read")
         .expect("there");
-    assert_eq!(stored.access_count, 40);
+    assert_eq!(stored.access_count, 300);
 }
 
 async fn the_job_finds_what_is_due(store: &SqlStore) {
