@@ -56,6 +56,8 @@ export interface RegisterStartRequest {
   email: string;
   request: string;
   setupGrant?: string | null;
+  /** The token of an invitation link; it must be for this email. */
+  inviteToken?: string;
 }
 export interface RegisterStartResponse {
   response: string;
@@ -76,10 +78,14 @@ export interface RegisterFinishRequest {
   setupGrant?: string | null;
   secretKeyVersion?: number;
   opaqueEpoch?: number;
+  /** The invitation token sent with the start; the server consumes it. */
+  inviteToken?: string;
 }
 export interface RegisterFinishResponse {
   userId: string;
   admin: boolean;
+  /** Present (true) when the address must be confirmed before the account can sign in. */
+  emailConfirmationRequired?: boolean;
 }
 
 export interface OpaqueStartRequest {

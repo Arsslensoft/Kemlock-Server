@@ -126,6 +126,16 @@ const confirmEmail = createRoute({
   component: lazyRouteComponent(() => import('@/features/account/ConfirmEmail')),
 });
 
+/**
+ * Where an invitation link lands: someone with no account yet, so no sign-in is asked. The token is
+ * not a search parameter here: it left the address before the app started (features/invite/token.ts).
+ */
+const invite = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite',
+  component: lazyRouteComponent(() => import('@/features/invite/Invite')),
+});
+
 // ---- First-run setup ----------------------------------------------------------------------
 
 /** Steps after the admin account exists need that admin signed in with the vault open. */
@@ -427,6 +437,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   about,
   confirmEmail,
+  invite,
   setupCode,
   setupAdmin,
   setupTwoStep,
