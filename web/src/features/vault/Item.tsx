@@ -25,6 +25,7 @@ import { AttachmentsCard } from './details/FileDetails';
 import { KindDetails } from './details/KindDetails';
 import type { AttachedFile } from './details/files';
 import { downloadFile } from './details/fileDownload';
+import { otpParamsOf } from './details/otp';
 import { itemFiles, useAdminFields, useCanWrite, useVault, useVaultActions, useVaultItem } from './hooks';
 import { siteInfoOf } from './itemLinks';
 import { itemNote } from './members';
@@ -69,9 +70,9 @@ export default function Item() {
   const { all } = useVault();
   const canWrite = useCanWrite();
   const adminFields = useAdminFields();
-  const { trash, restore, link } = useVaultActions();
+  const { trash, restore, link, save } = useVaultActions();
   const [dialog, setDialog] = useState<'server' | 'move' | null>(null);
-  const failure = trash.error ?? restore.error;
+  const failure = trash.error ?? restore.error ?? save?.error;
   // The change-password request on a login of a space: the editors see a banner while it stands, and a
   // manager (who may ask) can ask when there is none.
   const space = item ? spaceOf(item.owner) : null;
@@ -119,6 +120,15 @@ export default function Item() {
   const writable = canWrite(item);
   // Changing an item takes an item that can be read, is not in the Trash and that this person may write.
   const canChange = readable && writable && !trashed;
+  // A counter code stays the same until its counter moves, which is a change to the item.
+  const otp = item.kind === 'otp' && canChange ? otpParamsOf(item.data) : undefined;
+  const nextCode =
+    otp?.type === 'hotp'
+      ? {
+          pending: save.isPending,
+          run: () => save.mutate({ existing: item, kind: item.kind, owner: item.owner, fields: { counter: otp.counter + 1 } }),
+        }
+      : undefined;
 
   function onAction(action: ItemAction) {
     if (!item) return;
@@ -300,7 +310,7 @@ export default function Item() {
       ) : null}
 
       {item.kind !== 'login' && item.kind !== 'note' ? (
-        <KindDetails item={item} extra={customRows} download={download} sites={sites} />
+        <KindDetails item={item} extra={customRows} download={download} sites={sites} nextCode={nextCode} />
       ) : null}
 
       {item.kind === 'note' && (notes || custom.length > 0) ? (

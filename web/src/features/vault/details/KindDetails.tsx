@@ -3,7 +3,7 @@
 // after 30 seconds. Nothing here logs a secret.
 import { type ReactNode, useEffect, useState } from 'react';
 import { type MessageId, useT } from '@/i18n';
-import { IconButton } from '@/ui/Button';
+import { Button, IconButton } from '@/ui/Button';
 import { CopyButton } from '@/ui/CopyButton';
 import { Icon } from '@/ui/Icon';
 import type { SiteInfo } from '../itemLinks';
@@ -35,7 +35,13 @@ function strings(data: ItemData | null, key: string): string[] {
 
 // ---- one-time code ----
 
-function OtpDetail({ data, sites }: { data: ItemData | null; sites: SiteInfo | undefined }) {
+/** Moves a counter code on, for a person who may change the item. */
+export interface NextCode {
+  run: () => void;
+  pending: boolean;
+}
+
+function OtpDetail({ data, sites, next }: { data: ItemData | null; sites: SiteInfo | undefined; next: NextCode | undefined }) {
   const t = useT();
   const params: OtpParams | undefined = otpParamsOf(data);
   const [now, setNow] = useState(() => Date.now());
@@ -82,6 +88,11 @@ function OtpDetail({ data, sites }: { data: ItemData | null; sites: SiteInfo | u
               ? t('detail.otp.counter', { counter: params.counter })
               : t('detail.otp.secondsLeft', { seconds: secondsLeft(now, params.period) })}
           </div>
+          {params.type === 'hotp' && next ? (
+            <Button size="small" isDisabled={next.pending} onPress={next.run}>
+              {t('detail.otp.next')}
+            </Button>
+          ) : null}
         </Row>
       ) : (
         <Row label={t('detail.otp.code')}>
@@ -656,14 +667,16 @@ export function KindDetails({
   extra,
   download,
   sites,
+  nextCode,
 }: {
   item: VaultItem;
   extra?: ReactNode;
   download?: DownloadFile | undefined;
   sites?: SiteInfo | undefined;
+  nextCode?: NextCode | undefined;
 }) {
   const data = item.data;
-  return <ExtraRows.Provider value={extra ?? null}>{detailOf(item.kind, data, download, sites)}</ExtraRows.Provider>;
+  return <ExtraRows.Provider value={extra ?? null}>{detailOf(item.kind, data, download, sites, nextCode)}</ExtraRows.Provider>;
 }
 
 function detailOf(
@@ -671,12 +684,13 @@ function detailOf(
   data: ItemData | null,
   download: DownloadFile | undefined,
   sites: SiteInfo | undefined,
+  nextCode: NextCode | undefined,
 ): ReactNode {
   switch (kind) {
     case 'file':
       return <FileDetail data={data} download={download} />;
     case 'otp':
-      return <OtpDetail data={data} sites={sites} />;
+      return <OtpDetail data={data} sites={sites} next={nextCode} />;
     case 'backup-codes':
       return <BackupDetail data={data} sites={sites} />;
     case 'card':
