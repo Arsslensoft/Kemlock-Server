@@ -6,8 +6,8 @@ import { createSecondStepsApi } from '@/api/twoStep';
 import { api, session } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import { rememberAddress } from '@/lib/device';
-import { describeError } from '@/lib/errors';
 import { useT } from '@/i18n';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button } from '@/ui/Button';
 import { Notice } from '@/ui/Notice';
 import { type IdentityNotice, type PasswordNotice, ProfileView } from './ProfileView';
@@ -56,7 +56,9 @@ export default function Profile() {
   if (!profile) {
     return (
       <Notice tone="error" live>
-        <p>{t(describeError(query.error).id)}</p>
+        <p>
+          <ErrorText error={query.error} />
+        </p>
         <div>
           <Button size="small" onPress={() => void query.refetch()}>
             {t('action.retry')}

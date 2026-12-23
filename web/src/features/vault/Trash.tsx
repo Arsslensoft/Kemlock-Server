@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
@@ -147,7 +148,9 @@ export default function Trash() {
 
       {failure && confirm === null ? (
         <Notice tone="error" live>
-          <p>{t(describeError(failure).id)}</p>
+          <p>
+            <ErrorText error={failure} />
+          </p>
         </Notice>
       ) : null}
 

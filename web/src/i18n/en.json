@@ -25,6 +25,7 @@
   "error.ageRecipient": "That doesn't look like an age recipient. It starts with age1.",
   "error.code": "Type the 6 digits from your authenticator app.",
   "error.credentials": "The email or password is wrong, or the code has expired.",
+  "error.rateLimitedSoon": "Too many tries. Wait a moment and try again.",
   "error.codeWrong": "That code is wrong or has expired. Try again with a new one.",
   "error.email": "Type an email address, like name@example.co.",
   "error.emailNotConfirmed": "Confirm your email address first: open the link in the mail we sent you. If it is gone, signing in again after five minutes sends a new one.",

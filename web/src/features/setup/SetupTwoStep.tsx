@@ -12,6 +12,7 @@ import { wireProof } from '@/features/account/proofWire';
 import { useRich, useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { PasskeyError, passkeysAvailable } from '@/lib/webauthn';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button } from '@/ui/Button';
 import { AuthPage } from '@/ui/AuthPage';
 import { CodeForm } from '@/ui/CodeForm';
@@ -161,7 +162,9 @@ export default function SetupTwoStep() {
 
       {way === 'totp' && enrol.isError ? (
         <Notice tone="error" live>
-          <p>{t(describeError(enrol.error).id)}</p>
+          <p>
+            <ErrorText error={enrol.error} />
+          </p>
         </Notice>
       ) : null}
 

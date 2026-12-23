@@ -4,7 +4,7 @@
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useCallback, useMemo } from 'react';
 import { useT } from '@/i18n';
-import { describeError } from '@/lib/errors';
+import { ErrorText } from '@/ui/ErrorText';
 import { Button, buttonClass } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { LockBadge } from '@/ui/LockBadge';
@@ -122,7 +122,9 @@ export function ItemListView({
 
       {error ? (
         <Notice tone="error" live>
-          <p>{t(describeError(error).id)}</p>
+          <p>
+            <ErrorText error={error} />
+          </p>
           {onRetry ? (
             <div>
               <Button size="small" onPress={onRetry}>

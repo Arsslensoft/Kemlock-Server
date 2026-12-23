@@ -78,7 +78,10 @@ const ERROR_MESSAGES: Record<ImportErrorCode, MessageId> = {
 
 export function importErrorId(error: unknown): MessageId {
   if (error instanceof ImportWorkerError) return ERROR_MESSAGES[error.code];
-  return describeError(error).id;
+  const described = describeError(error);
+  // The card keeps only the id: a message that needs a number is said without one.
+  if (described.values) return 'error.rateLimitedSoon';
+  return described.id;
 }
 
 /** How many names the list of what is left out shows. */
