@@ -2,7 +2,7 @@ mod fakes;
 
 use fakes::*;
 use kemlock_app::ports::{Clock, DeviceRepo, RefreshToken, TokenRepo, TokenSigner};
-use kemlock_app::{AppError, SignedIn, TokenPair};
+use kemlock_app::{AppError, REUSE_GRACE, SignedIn, TokenPair};
 use kemlock_domain::UserId;
 use time::Duration;
 
@@ -60,7 +60,8 @@ async fn a_refresh_token_used_twice_revokes_the_whole_family_and_the_device() {
         .await
         .expect("the first use works");
 
-    // The copy of the first token is used again.
+    // The copy of the first token is used again, after the time a retry is given.
+    world.env.clock.advance(REUSE_GRACE + Duration::seconds(1));
     let reuse = world.refresh().execute(&first.refresh_token, JKT).await;
     assert_eq!(reuse, Err(AppError::SessionEnded("refresh-token-reuse")));
     assert!(world.store.refresh_tokens().is_empty());
@@ -183,7 +184,8 @@ async fn a_rotation_that_loses_the_race_with_a_revocation_leaves_no_live_token()
     .expect("the token exists");
     assert_eq!(winner.used_at, None, "the winner sees it unused");
 
-    // The second sees it used, and revokes the whole family.
+    // The second sees it used, too late to be a retry, and revokes the whole family.
+    world.env.clock.advance(REUSE_GRACE + Duration::seconds(1));
     assert_eq!(
         world.refresh().execute(&first.refresh_token, JKT).await,
         Err(AppError::SessionEnded("refresh-token-reuse"))
@@ -414,4 +416,121 @@ async fn a_refresh_racing_the_end_of_a_session_does_not_put_the_devices_key_back
         .expect("the device is kept");
     assert_eq!(device.dpop_jkt, None);
     assert!(world.store.refresh_tokens().is_empty());
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_retried_within_the_grace() {
+    let (world, user, first) = signed_in().await;
+    let lost = world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    world.env.clock.advance(REUSE_GRACE - Duration::seconds(1));
+
+    let retried = world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the retry works");
+    assert_ne!(retried.refresh_token, lost.refresh_token);
+    let rows = world.store.refresh_tokens();
+    assert!(rows.iter().all(|t| t.family == rows[0].family));
+    assert!(
+        !world
+            .store
+            .events()
+            .iter()
+            .any(|e| e.action == "auth.refresh_reuse" && e.actor == Some(user))
+    );
+    world
+        .refresh()
+        .execute(&retried.refresh_token, JKT)
+        .await
+        .expect("the retried session goes on");
+
+    // Once the grace is over, the first token is a copy again.
+    world.env.clock.advance(Duration::seconds(2));
+    assert_eq!(
+        world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("refresh-token-reuse"))
+    );
+}
+
+#[tokio::test]
+async fn a_used_token_from_another_key_is_reuse_within_the_grace() {
+    let (world, _user, first) = signed_in().await;
+    world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    assert_eq!(
+        world
+            .refresh()
+            .execute(&first.refresh_token, "jkt-thief")
+            .await,
+        Err(AppError::SessionEnded("refresh-token-reuse"))
+    );
+    assert!(world.store.refresh_tokens().is_empty());
+    let device = DeviceRepo::get(&world.store, first.device)
+        .await
+        .expect("get")
+        .expect("the device is kept");
+    assert_eq!(device.dpop_jkt, None);
+}
+
+#[tokio::test]
+async fn a_retry_within_the_grace_still_passes_every_other_check() {
+    // Each of these happens between the first use and the retry.
+    let (world, user, first) = signed_in().await;
+    world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    let mut account = world.store.user(user).expect("the user exists");
+    account.security_stamp = uuid::Uuid::from_u128(0xc0ffee);
+    world.store.put_user(account);
+    assert_eq!(
+        world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("security-stamp-changed"))
+    );
+
+    let (world, user, first) = signed_in().await;
+    world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    world.store.set_account_disabled(user, true);
+    assert_eq!(
+        world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("account-disabled"))
+    );
+
+    let (world, user, first) = signed_in().await;
+    world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    world.store.set_erasure_pending(user, true);
+    assert_eq!(
+        world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("account-being-deleted"))
+    );
+
+    let (world, _user, first) = signed_in().await;
+    world.env.clock.advance(Duration::days(30) - Duration::seconds(1));
+    world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    world.env.clock.advance(Duration::seconds(2));
+    assert_eq!(
+        world.refresh().execute(&first.refresh_token, JKT).await,
+        Err(AppError::SessionEnded("expired"))
+    );
 }

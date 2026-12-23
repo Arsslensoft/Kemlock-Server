@@ -130,7 +130,9 @@ async fn a_refresh_is_logged_and_so_is_a_refused_one() {
         )
         .await;
     assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
-    // The first token is spent: using it again is a reuse, which ends the session.
+    // The first token is spent: using it again, past the time a retry is given, is a reuse, which
+    // ends the session.
+    app.clock.advance(time::Duration::seconds(61));
     let again = client
         .post(
             "/kem/v1/auth/token",

@@ -1891,6 +1891,8 @@ async fn a_refresh_token_used_twice_ends_the_session() {
         .await;
     let second = Session::from_tokens(&rotated.json());
 
+    // Too late to be a retry of a lost answer.
+    app.clock.advance(Duration::seconds(61));
     let reuse = client
         .post("/kem/v1/auth/token", refresh_body(&first.refresh_token))
         .await;
@@ -2640,6 +2642,7 @@ async fn a_live_session_ends_with_a_stamp_change_a_removed_device_or_a_reuse() {
         .post("/kem/v1/auth/token", refresh_body(&session.refresh_token))
         .await;
     assert_eq!(refresh.status, StatusCode::OK);
+    app.clock.advance(Duration::seconds(61));
     let reuse = client
         .post("/kem/v1/auth/token", refresh_body(&session.refresh_token))
         .await;

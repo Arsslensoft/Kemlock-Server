@@ -1,14 +1,23 @@
 //! Refresh: rotation. Every refresh returns a new refresh token and the old one stops working. A
 //! refresh token used twice revokes its whole family and the device's tokens (design, "API and
-//! sync"), because only a copy of it could have been used the second time. A token also carries
-//! the security stamp of the account when it was issued; once the account's stamp changed, no
-//! refresh is allowed.
+//! sync"), because only a copy of it could have been used the second time. The one exception is a
+//! retry: the answer that carried the successor may never have arrived, so for [`REUSE_GRACE`]
+//! after its first use the token is taken again from the device and DPoP key it belongs to, and
+//! every other check below runs as for any refresh. A token also carries the security stamp of the
+//! account when it was issued; once the account's stamp changed, no refresh is allowed.
 
 use crate::b64url;
 use crate::error::AppError;
 use crate::platform::Platform;
-use crate::ports::{DeviceRepo, EventLog, TokenRepo, TokenSigner, TwoFactorRepo, UserRepo};
+use crate::ports::{
+    DeviceRepo, EventLog, RefreshToken, TokenRepo, TokenSigner, TwoFactorRepo, UserRepo,
+};
 use crate::session::{Continued, Sessions, TokenPair};
+use time::Duration;
+
+/// How long after its first use a refresh token is still accepted from the device and DPoP key it
+/// belongs to, so a lost answer doesn't end the session.
+pub const REUSE_GRACE: Duration = Duration::seconds(60);
 
 #[derive(Debug)]
 pub struct Refresh<U, D, T, K, E, V, F> {
@@ -40,18 +49,12 @@ impl<
             .await?
             .ok_or(AppError::Unauthorized)?;
 
-        if token.used_at.is_some() {
-            self.sessions.tokens.revoke_family(token.family).await?;
-            self.sessions.tokens.revoke_device(token.device).await?;
-            // The device's key no longer vouches for anything until the next sign-in: this is
-            // what open live sockets notice within a minute (they check it against their token).
-            if let Some(mut device) = self.sessions.devices.get(token.device).await? {
-                device.dpop_jkt = None;
-                self.sessions.devices.upsert(&device).await?;
-            }
-            self.sessions
-                .record("auth.refresh_reuse", token.user, Some(token.device))
-                .await;
+        // A used token is a retry only when it was used a moment ago and the key that signed this
+        // request is still the one its device holds; anything else is a copy being used.
+        if let Some(used_at) = token.used_at
+            && !(now - used_at < REUSE_GRACE && self.holds_key(&token, jkt).await?)
+        {
+            self.reused(&token).await?;
             return Err(AppError::SessionEnded("refresh-token-reuse"));
         }
         if token.expires_at <= now {
@@ -125,5 +128,33 @@ impl<
                 }),
             )
             .await
+    }
+
+    /// Whether `jkt` is the key of the device the token was issued to.
+    async fn holds_key(&self, token: &RefreshToken, jkt: &str) -> Result<bool, AppError> {
+        Ok(self
+            .sessions
+            .devices
+            .get(token.device)
+            .await?
+            .is_some_and(|device| {
+                device.user == token.user && device.dpop_jkt.as_deref() == Some(jkt)
+            }))
+    }
+
+    /// A refresh token used twice: its family and the device's tokens go.
+    async fn reused(&self, token: &RefreshToken) -> Result<(), AppError> {
+        self.sessions.tokens.revoke_family(token.family).await?;
+        self.sessions.tokens.revoke_device(token.device).await?;
+        // The device's key no longer vouches for anything until the next sign-in: this is
+        // what open live sockets notice within a minute (they check it against their token).
+        if let Some(mut device) = self.sessions.devices.get(token.device).await? {
+            device.dpop_jkt = None;
+            self.sessions.devices.upsert(&device).await?;
+        }
+        self.sessions
+            .record("auth.refresh_reuse", token.user, Some(token.device))
+            .await;
+        Ok(())
     }
 }
