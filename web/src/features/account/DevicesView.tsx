@@ -44,7 +44,7 @@ export interface DevicesViewProps {
   onDeny: (id: string) => void;
   /** Signs another device out. */
   onSignOut: (device: DeviceEntryDto) => void;
-  /** A vault of the account is also kept on another server, where a sign-out here may not reach. */
+  /** A vault of the account may be kept on another server too, where a sign-out here may not reach. */
   elsewhere?: boolean | undefined;
   onSignOutOthers: () => void;
   /** Signs this browser out. */
