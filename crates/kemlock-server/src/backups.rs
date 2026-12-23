@@ -335,6 +335,9 @@ fn until(now: OffsetDateTime, at: OffsetDateTime) -> Duration {
 
 /// How often the schedule looks at the settings again while it waits.
 const RECHECK: Duration = Duration::from_secs(30);
+/// How many times a scheduled backup is tried, and how long it waits in between.
+const ATTEMPTS: u32 = 3;
+const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// Where a backup folder saved in the console is: `folder` inside the data folder, checked now
 /// rather than when it was saved. The data folder and the folder are resolved (symlinks included)
@@ -477,14 +480,26 @@ pub fn spawn_backups(
             };
             match store.try_lease(BACKUP_LEASE, &holder, LEASE_TTL).await {
                 Ok(true) => {
-                    match run_backup(&store, &settings, &layout).await {
-                        Ok(report) => tracing::info!(
-                            archive = %report.name,
-                            size = report.size,
-                            pruned = report.pruned.len(),
-                            "backup stored"
-                        ),
-                        Err(e) => tracing::error!(error = %e, "the backup failed"),
+                    // A failure that passes (a busy database, a bucket out of reach) doesn't cost
+                    // the slot.
+                    for attempt in 1..=ATTEMPTS {
+                        match run_backup(&store, &settings, &layout).await {
+                            Ok(report) => {
+                                tracing::info!(
+                                    archive = %report.name,
+                                    size = report.size,
+                                    pruned = report.pruned.len(),
+                                    "backup stored"
+                                );
+                                break;
+                            }
+                            Err(e) => {
+                                tracing::error!(error = %e, attempt, "the backup failed");
+                                if attempt < ATTEMPTS {
+                                    tokio::time::sleep(RETRY_AFTER).await;
+                                }
+                            }
+                        }
                     }
                     if let Err(e) = store.release_lease(BACKUP_LEASE, &holder).await {
                         tracing::warn!(error = %e, "couldn't release the backup lease");

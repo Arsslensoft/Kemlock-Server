@@ -182,18 +182,30 @@ fn walk(folder: &Path) -> Result<Vec<PathBuf>, BackupError> {
     let mut out = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
     while let Some(dir) = pending.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|e| BackupError::io(format!("can't read {}", dir.display()), e))?;
+        // The server runs on while this is read: what goes meanwhile is not there to keep.
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(BackupError::io(format!("can't read {}", dir.display()), e)),
+        };
         for entry in entries {
             let entry =
                 entry.map_err(|e| BackupError::io(format!("can't read {}", dir.display()), e))?;
             let path = entry.path();
-            let kind = entry
-                .file_type()
-                .map_err(|e| BackupError::io(format!("can't read {}", path.display()), e))?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    return Err(BackupError::io(
+                        format!("can't read {}", path.display()),
+                        e,
+                    ));
+                }
+            };
+            // `name#1` is an upload the local store has not finished yet.
             if kind.is_dir() {
                 pending.push(path);
-            } else if kind.is_file() {
+            } else if kind.is_file() && !entry.file_name().to_string_lossy().contains('#') {
                 out.push(path);
             }
         }
@@ -252,6 +264,29 @@ fn append_file<W: Write>(
 ) -> Result<FileEntry, BackupError> {
     let file = File::open(path)
         .map_err(|e| BackupError::io(format!("can't read {}", path.display()), e))?;
+    append_open(tar, file, path, name)
+}
+
+/// [`append_file`] for a file the running server may delete at any time (an attachment, a Send):
+/// one that is gone by now is left out, and the backup goes on.
+fn append_if_there<W: Write>(
+    tar: &mut tar::Builder<W>,
+    path: &Path,
+    name: &str,
+) -> Result<Option<FileEntry>, BackupError> {
+    match File::open(path) {
+        Ok(file) => append_open(tar, file, path, name).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(BackupError::io(format!("can't read {}", path.display()), e)),
+    }
+}
+
+fn append_open<W: Write>(
+    tar: &mut tar::Builder<W>,
+    file: File,
+    path: &Path,
+    name: &str,
+) -> Result<FileEntry, BackupError> {
     let size = file
         .metadata()
         .map_err(|e| BackupError::io(format!("can't read {}", path.display()), e))?
@@ -260,7 +295,8 @@ fn append_file<W: Write>(
     header.set_size(size);
     header.set_mode(0o600);
     header.set_mtime(0);
-    let mut reader = HashingReader::new(file);
+    // Not a byte past the size in the header, which would break the archive for a file that grew.
+    let mut reader = HashingReader::new(std::io::Read::take(file, size));
     tar.append_data(&mut header, name, &mut reader)
         .map_err(|e| BackupError::io(format!("can't add {name} to the archive"), e))?;
     if reader.len() != size {
@@ -316,14 +352,14 @@ pub fn write_archive(spec: &ArchiveSpec<'_>, out: &Path) -> Result<Manifest, Bac
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        files.push(append_file(&mut tar, &path, &format!("data/{name}"))?);
+        files.extend(append_if_there(&mut tar, &path, &format!("data/{name}"))?);
     }
     if let Some(folder) = spec.attachments
         && folder.is_dir()
     {
         for path in walk(folder)? {
             let relative = path.strip_prefix(folder).unwrap_or(&path);
-            files.push(append_file(
+            files.extend(append_if_there(
                 &mut tar,
                 &path,
                 &archive_path("attachments", relative),
@@ -671,6 +707,23 @@ mod tests {
 
     fn skip_list(f: &Fixture) -> Vec<PathBuf> {
         vec![f.data.join("db.sqlite3"), f.data.join("db.sqlite3-wal")]
+    }
+
+    #[test]
+    fn an_unfinished_upload_is_left_out_and_so_is_a_file_that_went() {
+        let f = fixture();
+        std::fs::write(f.attachments.join("ab").join("abcdef#1"), b"half").expect("staging");
+        let identity = Identity::generate();
+        let recipient = identity.to_public();
+        let skip = skip_list(&f);
+        let out = f._root.path().join("out.tar.zst.age");
+
+        let manifest = write_archive(&spec(&f, &recipient, &skip), &out).expect("written");
+
+        assert!(manifest.files.iter().all(|e| !e.path.contains('#')));
+        let mut tar = tar::Builder::new(Vec::new());
+        let gone = append_if_there(&mut tar, &f.data.join("deleted"), "attachments/deleted");
+        assert!(matches!(gone, Ok(None)), "{gone:?}");
     }
 
     #[test]
