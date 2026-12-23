@@ -1,17 +1,20 @@
 // Offers to keep the items that carry no signature and that no signed list names (repair.ts). The
-// person sees their names first: keeping them is this account vouching for them.
+// person reads what is in them first: keeping them is this account vouching for them.
 import { useState } from 'react';
 import { useT } from '@/i18n';
 import { describeError } from '@/lib/errors';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
+import { HeldContent } from './HeldContent';
 import { useCanWrite, useOldCopies, useUnlisted, useUnsignedDeletions } from './hooks';
 import type { UnsignedDeletion } from './repair';
 import { type VaultItem, itemName } from './vault';
 
-/** The most names the dialog lists; the rest are counted. */
+/** The most names a notice lists. */
 const SHOWN = 200;
+/** The most items one review shows, and so the most that keeping them signs. */
+const REVIEWED = 20;
 
 /** The items deleted without a signature, each with keep and delete. */
 export function DeletionsNoticeView({
@@ -73,6 +76,8 @@ function Settle({
 }: { oldCopies: boolean } & ReturnType<typeof useUnsignedDeletions>) {
   const t = useT();
   const canWrite = useCanWrite();
+  // An older copy nothing here accepted is kept only after the person has read it.
+  const [reading, setReading] = useState<UnsignedDeletion | null>(null);
   const offered = items.filter((deletion) =>
     deletion.item
       ? !deletion.item.readOnlyKey && canWrite(deletion.item)
@@ -81,14 +86,29 @@ function Settle({
   const failure = keep.error ?? remove.error;
   const described = failure ? describeError(failure) : undefined;
   return (
-    <DeletionsNoticeView
-      oldCopies={oldCopies}
-      deletions={offered}
-      busy={keep.isPending || remove.isPending}
-      error={described ? t(described.id, described.values) : undefined}
-      onKeep={(deletion) => keep.mutate(deletion)}
-      onDelete={(deletion) => remove.mutate(deletion)}
-    />
+    <>
+      <DeletionsNoticeView
+        oldCopies={oldCopies}
+        deletions={offered}
+        busy={keep.isPending || remove.isPending}
+        error={described ? t(described.id, described.values) : undefined}
+        onKeep={(deletion) => (oldCopies ? setReading(deletion) : keep.mutate(deletion))}
+        onDelete={(deletion) => remove.mutate(deletion)}
+      />
+      <ConfirmDialog
+        isOpen={reading !== null}
+        onOpenChange={(open) => {
+          if (!open) setReading(null);
+        }}
+        title={reading?.item ? itemName(reading.item) : ''}
+        confirmLabel={t('repair.deleted.keep')}
+        pending={keep.isPending}
+        error={described ? t(described.id, described.values) : undefined}
+        onConfirm={() => reading && keep.mutate(reading, { onSuccess: () => setReading(null) })}
+      >
+        {reading?.item?.data ? <HeldContent data={reading.item.data} /> : null}
+      </ConfirmDialog>
+    </>
   );
 }
 
@@ -130,15 +150,18 @@ export function UnlistedNotice() {
         confirmLabel={t('repair.keep')}
         pending={keep.isPending}
         error={described ? t(described.id, described.values) : undefined}
-        onConfirm={() => keep.mutate(listed, { onSuccess: () => setReviewing(null) })}
+        onConfirm={() => keep.mutate(listed.slice(0, REVIEWED), { onSuccess: () => setReviewing(null) })}
       >
         <p>{t('repair.body')}</p>
         <ul>
-          {listed.slice(0, SHOWN).map((item) => (
-            <li key={item.id}>{itemName(item)}</li>
+          {listed.slice(0, REVIEWED).map((item) => (
+            <li key={item.id}>
+              <b>{itemName(item)}</b>
+              {item.data ? <HeldContent data={item.data} /> : null}
+            </li>
           ))}
         </ul>
-        {listed.length > SHOWN ? <p>{t('repair.more', { count: listed.length - SHOWN })}</p> : null}
+        {listed.length > REVIEWED ? <p>{t('repair.more', { count: listed.length - REVIEWED })}</p> : null}
       </ConfirmDialog>
     </>
   );
