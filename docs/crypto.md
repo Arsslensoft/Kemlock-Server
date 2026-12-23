@@ -1126,7 +1126,8 @@ into `links`.
 An item the web vault imported holds `importedFrom`, 32 hexadecimal characters worked out from the
 bytes of the file, the format it was read as and the entry. An import skips an entry whose value an
 item of the same owner already has, in the Trash or not, so an import that stopped half-way can be
-run again. A client keeps it as it keeps every member it doesn't read.
+run again. A client keeps it as it keeps every member it doesn't read. An export to
+another app's format leaves it out; a Kemlock export keeps it, as it keeps every member.
 
 ### `fields`: custom fields
 

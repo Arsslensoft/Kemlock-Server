@@ -199,7 +199,7 @@ export interface VaultDeps {
    * whether its envelope opened. The manifest keeper (src/manifest) is what listens. It must
    * return at once: it is called for every item of a page.
    */
-  served?: (dto: ItemDto, opened: boolean, verdict?: WriteVerdict) => void;
+  served?: (dto: ItemDto, opened: boolean, verdict?: WriteVerdict | 'older') => void;
   /**
    * Checks the write signature of an item the server serves (src/manifest/writes.ts). Without it
    * nothing is checked and every revision is taken in as before.

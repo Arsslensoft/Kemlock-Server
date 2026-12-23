@@ -154,7 +154,7 @@ async function servedOf(
   dto: ItemDto,
   opened: boolean,
   own: boolean,
-  verdict?: WriteVerdict,
+  verdict?: WriteVerdict | 'older',
 ): Promise<Served | null> {
   // This browser's own writes are signed by it; what the server served is signed when its write
   // signature verified (writes.ts).
@@ -565,6 +565,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
         pending.add(owner);
         throw new ManifestHeld();
       }
+      const accepted = checked.accepted;
       const ledger = ledgers.get(owner) ?? new Map<string, Served>();
       const restoring = restored.has(checked.key);
       // Signed over a list that can't be trusted, after a restore.
@@ -574,7 +575,6 @@ export function createManifestKeeper(deps: KeeperDeps) {
         if (accepted) restored.delete(checked.key);
         return;
       }
-      const accepted = checked.accepted;
       // What the check flags, and what this device saw deleted, is not signed in: a write of the
       // person's own must not make a rollback, a hidden item or a resurrection permanent.
       const deleted = recordDeleted(checked.record?.deleted ?? {}, accepted, ledger, now(), heldOf(owner));
@@ -735,7 +735,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
      * order the items were served. Anything served lower than before is flagged. A tombstone is
      * recorded as served, but never signed in for an item this browser did not delete.
      */
-    served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict): void {
+    served(dto: ItemDto, opened: boolean, verdict?: WriteVerdict | 'older'): void {
       const mine = epoch;
       const hashing = servedOf(dto, opened, false, verdict);
       const bySelf = verdict === 'signed' && dto.writer === deps.accountId();

@@ -704,7 +704,7 @@ describe('signing the next manifest after this browser writes', () => {
   it('says what it saw deleted, so a restore can delete it again', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));
-    await run.sync([item(A, 1), item(B, 4, { deleted: true })]);
+    await run.sync([item(A, 1), tombstone(B, 4)]);
     await run.keeper.verify();
     expect(await run.keeper.acceptServed(OWN)).toEqual({ [B]: 4 });
     // Asked once: the restore keeps it from there.

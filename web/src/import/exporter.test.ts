@@ -40,6 +40,15 @@ describe('toCsv', () => {
     expect(toCsv([a]).csv).toContain(',Re:code: say: aaa,');
   });
 
+  it('leaves out the mark an import keeps on an item', () => {
+    const mark = '0123456789abcdef0123456789abcdef';
+    const items = [
+      login('Mail', 'sam', 'pw', ['mail.example'], { importedFrom: mark }),
+      vaultItem('note', { title: 'Titled', text: 'body', importedFrom: mark }),
+    ];
+    expect(toCsv(items).csv).not.toContain(mark);
+  });
+
   it('names a note made in an app, which has a title and no name', () => {
     const { csv } = toCsv([vaultItem('note', { title: 'Alarm', text: 't' })]);
     expect(csv.split('\r\n')[1]).toBe(',,note,Alarm,t,,0,,,,');

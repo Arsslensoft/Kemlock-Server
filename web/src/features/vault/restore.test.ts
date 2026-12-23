@@ -48,7 +48,7 @@ function setup(served: VaultItem[] = [], fail: Record<string, unknown> = {}) {
     async putItem(dto: ItemDto, condition): Promise<PutResult> {
       const error = fail[dto.id];
       if (error) throw error;
-      puts.push([dto.id, dto.revision, condition, dto.deleted]);
+      puts.push([dto.id, dto.revision, condition, dto.deleted ?? false]);
       return { item: dto, etag: null };
     },
     async putBatch() {
