@@ -6,6 +6,7 @@ mod common;
 use common::{MADE_AT, device, draft, file, file_url, memory, put, tombstone, unique_email, user};
 use kemlock_app::Actor;
 use kemlock_app::files::AttachmentRepo;
+use kemlock_app::policies::PolicyRepo;
 use kemlock_app::ports::{
     Clock, DeviceRepo, Event, EventLog, ItemStore, RefreshToken, StoreError, TokenRepo, UserRepo,
 };
@@ -17,6 +18,7 @@ use kemlock_app::spaces::{
     AcceptInvitation, BundleFingerprints, ConfirmInput, ConfirmMember, CreateSpace,
     CreateSpaceInput, InviteInput, InviteMember, NewCollection, SealedCollectionKey, SpaceRepo,
 };
+use kemlock_domain::policies::SpacePolicies;
 use kemlock_domain::privacy::{Retention, SignInOutcome};
 use kemlock_domain::sends::{SendFile, SendFileFormat, SendId, SendKind, SendRecord};
 use kemlock_domain::spaces::{
@@ -868,6 +870,108 @@ async fn a_scheduled_erasure_is_carried_out_only_while_it_is_still_due() {
     let erased = AccountEraser::erase_due_user(&store, &ada, due).await;
     assert!(matches!(erased, Ok(Some(_))), "{erased:?}");
     assert_eq!(UserRepo::by_id(&store, ada.id).await, Ok(None));
+}
+
+async fn raw(url: &str, sql: String) -> i64 {
+    let db = sea_orm::Database::connect(url)
+        .await
+        .expect("a raw connection");
+    let row = sea_orm::ConnectionTrait::query_one_raw(
+        &db,
+        sea_orm::Statement::from_string(sea_orm::DbBackend::Sqlite, sql),
+    )
+    .await
+    .expect("the statement runs");
+    row.and_then(|row| row.try_get::<i64>("", "n").ok())
+        .unwrap_or_default()
+}
+
+/// Nothing else removes these: no foreign key reaches them.
+#[tokio::test]
+async fn erasing_an_account_takes_its_space_records_and_duplicate_tags() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = file_url(&dir.path().join("kemlock.db"));
+    let store = SqlStore::connect(&url).await.expect("a store");
+    let ada = person(&store, 1, &unique_email("ada"), "Ada Lovelace").await;
+    let (space, _) = make_space(&store, ada.user.id).await;
+    PolicyRepo::put_space_policies(
+        &store,
+        space,
+        &SpacePolicies::default(),
+        ada.user.id,
+        MADE_AT,
+    )
+    .await
+    .expect("policies");
+
+    let space_id = format!("X'{}'", space.0.simple());
+    let user_id = format!("X'{}'", ada.user.id.0.simple());
+    let (mine, spaces_own) = (
+        format!("{}, {user_id}", Owner::TYPE_USER),
+        format!("{}, {space_id}", Owner::TYPE_SPACE),
+    );
+    let mut inserts = vec![
+        format!(
+            "INSERT INTO space_chain_records (space_id, seq, link, epoch, signer, at, entry, \
+             signature) VALUES ({space_id}, 9000, X'01', 1, {user_id}, 1, X'01', X'01')"
+        ),
+        format!(
+            "INSERT INTO space_chain_seals (space_id, seq, key_ref, version, member, \
+             bundle_version, sealed) VALUES ({space_id}, 9000, 'space', 1, {user_id}, 1, X'01')"
+        ),
+        format!(
+            "INSERT INTO space_chain_names (space_id, seq, target, version, name_hash, sealed) \
+             VALUES ({space_id}, 9000, 'space', 1, X'01', X'01')"
+        ),
+        format!(
+            "INSERT INTO space_pending_changes (id, space_id, source, queued_at, via, account, \
+             kind, custom, grants, status) VALUES (X'{}', {space_id}, 'x', 1, 'x', {user_id}, \
+             'x', 0, '', 'x')",
+            Uuid::new_v4().simple()
+        ),
+        format!(
+            "INSERT INTO space_held_items (item_id, space_id) VALUES (X'{}', {space_id})",
+            Uuid::new_v4().simple()
+        ),
+    ];
+    for owner in [&mine, &spaces_own] {
+        inserts.push(format!(
+            "INSERT INTO item_tags (owner_type, owner_id, tag, item_id, item_revision, \
+             key_version) VALUES ({owner}, X'02', X'{}', 1, 1)",
+            Uuid::new_v4().simple()
+        ));
+        inserts.push(format!(
+            "INSERT INTO dedup_owners (owner_type, owner_id, dedup_version, server_matching) \
+             VALUES ({owner}, 1, 1)"
+        ));
+        inserts.push(format!(
+            "INSERT INTO duplicate_dismissals (id, owner_type, owner_id, item_ids, answered_by, \
+             answered_at) VALUES (X'{}', {owner}, X'03', {user_id}, '2026-01-01 00:00:00 +00:00')",
+            Uuid::new_v4().simple()
+        ));
+    }
+    for insert in inserts {
+        raw(&url, insert).await;
+    }
+
+    AccountEraser::erase_user(&store, &ada.user)
+        .await
+        .expect("the erasure works");
+
+    for table in [
+        "space_chain_records",
+        "space_chain_seals",
+        "space_chain_names",
+        "space_pending_changes",
+        "space_held_items",
+        "space_policy_settings",
+        "item_tags",
+        "dedup_owners",
+        "duplicate_dismissals",
+    ] {
+        let left = raw(&url, format!("SELECT COUNT(*) AS n FROM {table}")).await;
+        assert_eq!(left, 0, "{table}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

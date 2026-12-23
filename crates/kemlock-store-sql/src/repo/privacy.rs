@@ -40,7 +40,7 @@ use crate::tables::sso::identities;
 use crate::tables::sync_horizon;
 use crate::tables::admin::user_state;
 use crate::tables::{auth_requests, device_key_copies, devices, emergency_access};
-use crate::tables::{dedup_owners, item_tags};
+use crate::tables::{dedup_owners, duplicate_dismissals, item_tags, policies, space_chain};
 use crate::tables::{
     refresh_tokens, report_email_proofs, report_quotas, second_step_attempts, step_up_attempts,
     two_factor, two_factor_recovery, users,
@@ -487,6 +487,23 @@ async fn delete_owner_data(
         .exec(txn)
         .await
         .store()?;
+    // The duplicate cleaner's tags, its switch and the "not duplicates" answers.
+    item_tags::Entity::delete_many()
+        .filter(item_tags::Column::OwnerType.eq(owner_type))
+        .filter(item_tags::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    dedup_owners::Entity::delete_by_id((owner_type, owner_id))
+        .exec(txn)
+        .await
+        .store()?;
+    duplicate_dismissals::Entity::delete_many()
+        .filter(duplicate_dismissals::Column::OwnerType.eq(owner_type))
+        .filter(duplicate_dismissals::Column::OwnerId.eq(owner_id))
+        .exec(txn)
+        .await
+        .store()?;
     Ok(())
 }
 
@@ -565,6 +582,36 @@ pub(super) async fn delete_space(
         .store()?;
     members::Entity::delete_many()
         .filter(members::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::records::Entity::delete_many()
+        .filter(space_chain::records::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::seals::Entity::delete_many()
+        .filter(space_chain::seals::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::names::Entity::delete_many()
+        .filter(space_chain::names::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::pending::Entity::delete_many()
+        .filter(space_chain::pending::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    space_chain::held::Entity::delete_many()
+        .filter(space_chain::held::Column::SpaceId.eq(space))
+        .exec(txn)
+        .await
+        .store()?;
+    policies::Entity::delete_many()
+        .filter(policies::Column::SpaceId.eq(space))
         .exec(txn)
         .await
         .store()?;
@@ -960,21 +1007,10 @@ pub(crate) async fn erase_replica_vault(
             .await
             .store()?;
     }
-    // What federation keeps beside the vault's items: the event log copies the peers sent, the
-    // duplicate tags and the matching switch.
+    // What federation keeps beside the vault's items: the event log copies the peers sent.
     peer_events::Entity::delete_many()
         .filter(peer_events::Column::OwnerType.eq(owner_type))
         .filter(peer_events::Column::OwnerId.eq(owner_id))
-        .exec(txn)
-        .await
-        .store()?;
-    item_tags::Entity::delete_many()
-        .filter(item_tags::Column::OwnerType.eq(owner_type))
-        .filter(item_tags::Column::OwnerId.eq(owner_id))
-        .exec(txn)
-        .await
-        .store()?;
-    dedup_owners::Entity::delete_by_id((owner_type, owner_id))
         .exec(txn)
         .await
         .store()?;
