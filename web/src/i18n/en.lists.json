@@ -81,7 +81,7 @@
   "manifest.restore.anyway": "Go on anyway",
   "manifest.restore.notStored": "This browser couldn't store what it holds that may be newer than the server: its storage is blocked or full. Keep this tab open and unlocked until the restore is finished, or free some storage first.",
   "manifest.restore.chainFirst": "{count, plural, one {# shared space was left as it is. Open it first: accept its history and decide about any member who is back.} other {# shared spaces were left as they are. Open them first: accept their history and decide about any member who is back.}}",
-  "manifest.restore.spacesWaiting": "{count, plural, one {Nothing of # shared space is read while a removed member is back in it. Open the space to decide.} other {Nothing of # shared spaces is read while removed members are back in them. Open each space to decide.}}",
+  "manifest.restore.spacesWaiting": "{count, plural, one {Nothing of # shared space is read for now: a removed member is back in it, or its history couldn't be checked. Open the space to see.} other {Nothing of # shared spaces is read for now: a removed member is back in them, or their history couldn't be checked. Open each space to see.}}",
   "manifest.restore.retry": "Try again",
   "manifest.restore.copy": "Keep my versions as copies",
   "manifest.restore.discard": "Give them up",
