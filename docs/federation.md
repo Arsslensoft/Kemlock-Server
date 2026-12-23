@@ -855,8 +855,18 @@ cannot open: it has no password, passkey or provider link of this server, and a 
 cannot sign in by its key while the account is homed elsewhere. What is here is the account's own
 and stays. A **half-finished sign-in** began with one of those credentials, or with an approval,
 which is deleted. The **wrapped root key, KDF settings and keys** are the last ones the home sent
-while it spoke for the account; none of them signs anyone in. A device of an account that had already
-moved when this server began to record registrations has no record, and signs in the ordinary way.
+while it spoke for the account; none of them signs anyone in. A device of an account that had moved
+before this server began to record registrations, whether or not it was back by then, has no record:
+like a device the other home listed, it cannot sign in by its key.
+
+**When nobody can sign in.** An account that comes back needs a password record kept here, a device
+that registered here, a passkey or a single sign-on link. It can have none: the person changed the
+password at the other home, so this server dropped its record, and signed in only there since, on a
+new phone for example, with nothing else set up here. This server then holds the whole vault and the
+person cannot sign in to it. That is what keeps a former home from planting a way in, and there is no
+other way in: a Recovery Kit opens the vault but signs nobody in. The console says so before the
+server is made the vault's home (`noWayIn`, below). The same holds for a copy promoted with no
+device, passkey or link.
 
 **An account that began on another server** keeps everything when it is promoted here: its home was
 its authority until then, so the devices its home had listed by the promotion sign in by their keys,
@@ -1125,8 +1135,10 @@ document at `/admin/v1/federation/openapi.json`.
 
 - **Identity keys.** Each peer and each waiting pairing carries `identityKey` (hex): the key pinned
   for the peer, or the one its descriptor offers.
-- **Vaults.** Each vault carries `ownerEmail` (an account's vault), `members`, `sizeBytes` and
-  `waitingChanges`. A vault's name is ciphertext under a key only its members hold, so the server
+- **Vaults.** Each vault carries `ownerEmail` (an account's vault), `members`, `sizeBytes`,
+  `waitingChanges` and `noWayIn`: an account's vault that this server holds and may become the home
+  of, where nobody could then sign in to the account (no password record, no device that may sign in
+  by its key, no passkey, no single sign-on link). The console warns before promoting it. A vault's name is ciphertext under a key only its members hold, so the server
   has none to give: a space has no email either, and the console shows its short id. `GET .../shareable` lists the
   vaults homed here that no peer holds yet (a vault whose policy went back to Local counts).
 - **Peers.** Each peer carries `lagChanges` (versions this server holds that its last pull from the
