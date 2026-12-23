@@ -5,20 +5,32 @@
 //
 // Nor does a tab whose keys have been replaced, in this browser or elsewhere, read or write one:
 // what it can't open it would take for dropped and drop, and what it seals nothing else would open.
-// Each unlock and each replacement says which key version the browser is on now, in the clear; a
-// tab that holds an older one locks. An unlock says it even where it is lower, as after a server
-// restored from before a replacement.
+// Each unlock and each replacement says which keys the browser is on now, in the clear: their
+// version and public fingerprint. A tab that holds others of an older or the same version locks. An
+// unlock with lower ones says so only once the server has said they are the account's, as after a
+// server restored from before a replacement.
 type Finisher = (account: string) => Promise<void>;
 
 let finish: Finisher | undefined;
 const runs = new Map<string, Promise<void>>();
 
+/** Which keys: two sets can share a version number, after a server restore. */
+export interface KeyMark {
+  version: number;
+  /** Their public fingerprint, where it can be told. */
+  id?: string;
+}
+
 export interface KeyWatch {
   /** The key version of the keys this tab holds; rejects while it holds none. */
   held(): Promise<number>;
-  /** The version said last for `account` in this browser, by any tab. */
-  marked(account: string): Promise<number | undefined>;
-  mark(account: string, version: number): Promise<void>;
+  /** The fingerprint of those keys. */
+  identify?(): Promise<string>;
+  /** The account's keys as the server has them now; rejects where it can't be asked. */
+  served?(): Promise<KeyMark>;
+  /** The keys said last for `account` in this browser, by any tab. */
+  marked(account: string): Promise<KeyMark | undefined>;
+  mark(account: string, keys: KeyMark): Promise<void>;
   /** This tab's keys are not the browser's: it locks. */
   behind(): void;
 }
@@ -56,15 +68,29 @@ async function underKeys<T>(account: string, mode: 'shared' | 'exclusive', run: 
   return locks ? ((await locks.request(`kemlock-keys/${account}`, { mode }, run)) as T) : run();
 }
 
+const otherSet = (a: KeyMark, b: KeyMark) =>
+  a.version === b.version && a.id !== undefined && b.id !== undefined && a.id !== b.id;
+
+/** Whether `held` are not the keys `marked` says: older ones, or another set of that version. */
+const notThose = (held: KeyMark, marked: KeyMark) => held.version < marked.version || otherSet(held, marked);
+
+/** The keys this tab holds, or undefined while it holds none. */
+async function holding(watching: KeyWatch): Promise<KeyMark | undefined> {
+  const version = await watching.held().catch(() => undefined);
+  if (version === undefined) return undefined;
+  const id = await watching.identify?.().catch(() => undefined);
+  return id === undefined ? { version } : { version, id };
+}
+
 /**
- * The version said last, or undefined where it can't be told. A browser whose storage fails must
+ * The keys said last, or undefined where it can't be told. A browser whose storage fails must
  * still read what it keeps: not knowing locks no tab.
  */
 const lastMark = (watching: KeyWatch, account: string) => watching.marked(account).catch(() => undefined);
 
 /** Says it where storage takes it: the next access that finds another version says it again. */
-const say = (watching: KeyWatch, account: string, version: number) =>
-  watching.mark(account, version).catch(() => undefined);
+const say = (watching: KeyWatch, account: string, keys: KeyMark) =>
+  watching.mark(account, keys).catch(() => undefined);
 
 /** Says, once for each unlock, that the browser is on the keys just opened. */
 function claim(account: string): Promise<void> {
@@ -73,10 +99,19 @@ function claim(account: string): Promise<void> {
   let made = claims.get(account);
   if (!made) {
     made = underKeys(account, 'exclusive', async () => {
-      const version = await watching.held().catch(() => undefined);
-      if (version === undefined) claims.delete(account);
-      // Written only where it differs: an unlock that changes nothing needs no room to write in.
-      else if ((await lastMark(watching, account)) !== version) await say(watching, account, version);
+      const held = await holding(watching);
+      if (!held) return void claims.delete(account);
+      const marked = await lastMark(watching, account);
+      // Written only where it says something new: an unlock that changes nothing needs no room.
+      if (marked?.version === held.version && (held.id === undefined || marked.id === held.id)) return;
+      // Lower than what was said, or another set of that version: keys fetched just before another
+      // tab's replacement, or a server restored from before one. Only the server knows which; where
+      // it names others, nothing is said and this tab locks at its next look.
+      if (marked && notThose(held, marked) && watching.served) {
+        const served = await watching.served();
+        if (served.version !== held.version || otherSet(served, held)) return;
+      }
+      await say(watching, account, held);
     });
     claims.set(account, made);
     made.catch(() => claims.delete(account));
@@ -109,16 +144,15 @@ export async function withKeys<T>(account: string | undefined, run: () => Promis
   const watching = watch;
   if (!watching || !account) return run();
   // With no keys nothing seals or opens anyway: the store says so itself.
-  const keys = () =>
-    Promise.all([watching.held().catch(() => undefined), lastMark(watching, account)] as const);
+  const keys = () => Promise.all([holding(watching), lastMark(watching, account)] as const);
   const [newer, last] = await keys();
   // Keys newer than any said, of a sign-in not yet counted as an unlock: the browser is on them.
-  if (newer !== undefined && last !== undefined && newer > last) {
+  if (newer && last && newer.version > last.version) {
     await underKeys(account, 'exclusive', () => say(watching, account, newer));
   }
   return underKeys(account, 'shared', async () => {
     const [held, marked] = await keys();
-    if (held !== undefined && marked !== undefined && held < marked) {
+    if (held && marked && notThose(held, marked)) {
       watching.behind();
       throw new StaleKeysError();
     }
@@ -135,7 +169,12 @@ export function replacingKeys<T>(account: string, version: number, run: () => Pr
   if (!watching) return run();
   return underKeys(account, 'exclusive', async () => {
     // The server has the new keys whether or not this is said.
-    await say(watching, account, version);
-    return run();
+    await say(watching, account, { version });
+    const result = await run();
+    // The worker holds the new keys now: their fingerprint tells them from another set of the
+    // same version.
+    const held = await holding(watching);
+    if (held?.version === version) await say(watching, account, held);
+    return result;
   });
 }

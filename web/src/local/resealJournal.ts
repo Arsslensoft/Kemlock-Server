@@ -5,6 +5,7 @@
 // beside it, and written in its place at the next unlock if the normal resealing never got there.
 // Only sealed values are stored.
 import { CryptoError } from '@/crypto/types';
+import type { KeyMark } from './gate';
 import { type Reseal, resealLocalStores } from './registry';
 
 /** For one account: what each sealed value becomes, as `[label, old, new]`. */
@@ -117,17 +118,17 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
   return {
     forget,
 
-    /** The key version the browser is on (`./gate`), kept in the clear beside the journal. */
-    async version(account: string): Promise<number | undefined> {
+    /** The keys the browser is on (`./gate`), kept in the clear beside the journal. */
+    async marked(account: string): Promise<KeyMark | undefined> {
       const idb = factory();
       if (!idb) return undefined;
-      const raw: unknown = await withStore(idb, 'readonly', (s) => s.get(`keys/${account}`));
-      return typeof raw === 'number' ? raw : undefined;
+      const raw = (await withStore(idb, 'readonly', (s) => s.get(`keys/${account}`))) as KeyMark | undefined;
+      return typeof raw?.version === 'number' ? raw : undefined;
     },
 
-    async setVersion(account: string, version: number): Promise<void> {
+    async setMarked(account: string, keys: KeyMark): Promise<void> {
       const idb = factory();
-      if (idb) await withStore(idb, 'readwrite', (s) => s.put(version, `keys/${account}`));
+      if (idb) await withStore(idb, 'readwrite', (s) => s.put(keys, `keys/${account}`));
     },
 
     /** Keeps the new copy of everything the stores hold now, which `reseal` makes. */

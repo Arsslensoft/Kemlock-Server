@@ -53,8 +53,13 @@ setResealFinisher(async (account) => (await import('@/local/finishReseal')).fini
 // A tab left with the keys from before a replacement locks, and touches nothing kept (`local/gate.ts`).
 setKeyWatch({
   held: () => vaultCrypto.ownKeyVersion(),
-  marked: (account) => resealJournal.version(account),
-  mark: (account, version) => resealJournal.setVersion(account, version),
+  identify: () => vaultCrypto.ownFingerprint(),
+  served: async () => {
+    const keys = await api.accountKeys();
+    return { version: keys.keyVersion, id: await vaultCrypto.fingerprint(keys.publicBundle) };
+  },
+  marked: (account) => resealJournal.marked(account),
+  mark: (account, keys) => resealJournal.setMarked(account, keys),
   behind: () => {
     if (session.getState().status !== 'unlocked') return;
     const next = router.state.location.href;
