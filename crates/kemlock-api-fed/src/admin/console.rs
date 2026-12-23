@@ -450,15 +450,13 @@ where
         .gate
         .audit(&actor, "federation.admin.consistency", None)
         .await;
-    Ok(Json(
-        state
-            .federation
-            .consistency(unix_now())
-            .await?
-            .iter()
-            .map(consistency_dto)
-            .collect(),
-    ))
+    // Run on its own: a request cut off by a browser or a proxy would otherwise drop it while it
+    // holds a peer's lease, and replication with that peer would wait for the lease to run out.
+    let federation = state.federation.clone();
+    let compared = tokio::spawn(async move { federation.consistency(unix_now()).await })
+        .await
+        .map_err(|_| FedError::Invalid("the comparison did not finish"))??;
+    Ok(Json(compared.iter().map(consistency_dto).collect()))
 }
 
 async fn peer_security<S, C>(

@@ -36,6 +36,8 @@ use std::sync::Arc;
 
 /// Who holds the lease while the console compares hash trees by hand.
 const CONSOLE_HOLDER: &str = "admin-console";
+/// How long the console's comparison with one peer may take, under the lease's [`LEASE_SECS`].
+const COMPARE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
 /// The most events read of a vault to see whether a peer sends its logs.
 const EVENTS_LOOKED_AT: u32 = 200;
 
@@ -1025,59 +1027,79 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 continue;
             }
             let lease = lease_name(peer.id);
-            if !store
-                .acquire_lease(&lease, CONSOLE_HOLDER, LEASE_SECS)
-                .await?
-            {
+            // Each run holds under its own name, so one that overran can't give back another's.
+            let holder = format!(
+                "{CONSOLE_HOLDER}-{:032x}",
+                u128::from_be_bytes(crate::crypto::random())
+            );
+            if !store.acquire_lease(&lease, &holder, LEASE_SECS).await? {
                 entry.reach = Reach::Busy;
                 out.push(entry);
                 continue;
             }
-            let connector = self.runner.connector();
-            match connector.connect(&peer).await {
-                Ok(mut channel) => {
-                    let mut out_of_step = false;
-                    for owner in shared {
-                        match self.replica.reconcile(&mut channel, peer.id, owner).await {
-                            Ok(report) => {
-                                out_of_step |= !report.in_step;
-                                entry.vaults.push(VaultComparison {
-                                    vault: owner,
-                                    in_step: Some(report.in_step),
-                                    detail: None,
-                                });
-                            }
-                            Err(e) => entry.vaults.push(VaultComparison {
-                                vault: owner,
-                                in_step: None,
-                                detail: Some(reason(&e)),
-                            }),
-                        }
-                    }
-                    if let Err(e) = connector.close(channel).await {
-                        tracing::debug!(error = %e, "a session did not close cleanly after a comparison");
-                    }
-                    if out_of_step {
-                        self.runner.mark_dirty(peer.id);
-                    }
-                }
-                Err(FedError::KeyMismatch { offered }) => {
-                    entry.reach = Reach::KeyMismatch;
-                    if let Err(e) = self.note_mismatch(&peer, &offered, None, now).await {
-                        tracing::warn!(error = %e, "couldn't record a key mismatch");
-                    }
-                }
-                Err(e) => {
-                    entry.reach = Reach::Unreachable;
-                    entry.detail = Some(reason(&e));
-                }
+            // Ends before the lease does: the job waits for it, not behind a stuck comparison.
+            if tokio::time::timeout(COMPARE_DEADLINE, self.compare(&peer, shared, &mut entry, now))
+                .await
+                .is_err()
+            {
+                entry.reach = Reach::Unreachable;
+                entry.detail = Some("the comparison took too long".to_owned());
             }
-            if let Err(e) = store.drop_lease(&lease, CONSOLE_HOLDER).await {
+            if let Err(e) = store.drop_lease(&lease, &holder).await {
                 tracing::warn!(error = %e, "couldn't give back a peer lease");
             }
             out.push(entry);
         }
         Ok(out)
+    }
+
+    /// One peer's part of [`consistency`](Self::consistency), written into `entry`.
+    async fn compare(
+        &self,
+        peer: &Peer,
+        shared: Vec<Owner>,
+        entry: &mut PeerConsistency,
+        now: u64,
+    ) {
+        let connector = self.runner.connector();
+        match connector.connect(peer).await {
+            Ok(mut channel) => {
+                let mut out_of_step = false;
+                for owner in shared {
+                    match self.replica.reconcile(&mut channel, peer.id, owner).await {
+                        Ok(report) => {
+                            out_of_step |= !report.in_step;
+                            entry.vaults.push(VaultComparison {
+                                vault: owner,
+                                in_step: Some(report.in_step),
+                                detail: None,
+                            });
+                        }
+                        Err(e) => entry.vaults.push(VaultComparison {
+                            vault: owner,
+                            in_step: None,
+                            detail: Some(reason(&e)),
+                        }),
+                    }
+                }
+                if let Err(e) = connector.close(channel).await {
+                    tracing::debug!(error = %e, "a session did not close cleanly after a comparison");
+                }
+                if out_of_step {
+                    self.runner.mark_dirty(peer.id);
+                }
+            }
+            Err(FedError::KeyMismatch { offered }) => {
+                entry.reach = Reach::KeyMismatch;
+                if let Err(e) = self.note_mismatch(peer, &offered, None, now).await {
+                    tracing::warn!(error = %e, "couldn't record a key mismatch");
+                }
+            }
+            Err(e) => {
+                entry.reach = Reach::Unreachable;
+                entry.detail = Some(reason(&e));
+            }
+        }
     }
 
     // ---- a peer's keys and descriptor ----

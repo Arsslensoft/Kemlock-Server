@@ -1090,7 +1090,8 @@ document at `/admin/v1/federation/openapi.json`.
   this server's own, from its configuration; a descriptor carries neither, so a peer has none.
 - **Now.** `POST .../check` visits every paired peer as the job would and says how each went;
   `POST .../consistency` compares the hash trees of every shared vault now, whatever the hourly
-  schedule says, and visits an out-of-step peer soon after.
+  schedule says, and visits an out-of-step peer soon after. The comparison runs to its end even if
+  the request is cut off, and takes at most four minutes for each peer.
 - **A peer's keys.** `GET .../peers/{id}/security` reads the peer's descriptor afresh and shows its
   suites against ours, the suite a session would use, its KEM key fingerprint and when this server
   first saw that key (a KEM key's creation time is not in the descriptor, so that is the nearest it
