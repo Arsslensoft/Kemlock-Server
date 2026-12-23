@@ -76,6 +76,8 @@ export interface ApiDeps {
   dpop: (htm: string, htu: string, nonce?: string, accessToken?: string) => Promise<string>;
   fetch?: typeof fetch;
   now?: () => number;
+  /** Waits between the tries of a renewal. */
+  wait?: (ms: number) => Promise<void>;
   /** Called when the refresh token no longer works: the person has to sign in again. */
   onSessionEnded?: () => void;
 }
@@ -116,6 +118,9 @@ export function tokensFromResponse(response: TokenResponse, now: number): Tokens
   };
 }
 
+/** How long to wait before each further try of a renewal that got no answer or a server error. */
+const RENEW_AGAIN_MS = [500, 2_000];
+
 const ONE_SHOT_BODY_KEYS = new Set(['loginState', 'proof', 'code', 'credential']);
 
 function isInvalidTokenResponse(res: Response): boolean {
@@ -146,6 +151,7 @@ async function readProblem(res: Response): Promise<ApiError> {
 export function createApi(deps: ApiDeps) {
   const doFetch = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const now = deps.now ?? (() => Date.now());
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let nonce: string | undefined;
   let refreshing: Promise<Tokens> | undefined;
 
@@ -191,6 +197,31 @@ export function createApi(deps: ApiDeps) {
     return res;
   }
 
+  /**
+   * Asks for new tokens. A lost answer or a server error is tried again with the same token: the
+   * server answers a used token while its successor was never used, and the old one is kept here
+   * until the new one is saved.
+   */
+  async function renewal(current: Tokens): Promise<Response> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await run({
+          method: 'POST',
+          path: `${BASE}/auth/token`,
+          mode: 'proof',
+          body: { grantType: 'refresh_token', refreshToken: current.refresh },
+        });
+      } catch (error) {
+        const pause = RENEW_AGAIN_MS[attempt];
+        const lost = error instanceof NetworkError || (error instanceof ApiError && error.status >= 500);
+        if (!lost || pause === undefined) throw error;
+        await wait(pause);
+        // Signed out or signed in anew meanwhile.
+        if (deps.tokens.get() !== current) throw error;
+      }
+    }
+  }
+
   async function refresh(): Promise<Tokens> {
     refreshing ??= (async () => {
       const current = deps.tokens.get();
@@ -202,12 +233,7 @@ export function createApi(deps: ApiDeps) {
         throw new ApiError(401, undefined, 'The session has ended');
       }
       try {
-        const res = await run({
-          method: 'POST',
-          path: `${BASE}/auth/token`,
-          mode: 'proof',
-          body: { grantType: 'refresh_token', refreshToken: current.refresh },
-        });
+        const res = await renewal(current);
         const tokens = tokensFromResponse((await res.json()) as TokenResponse, now());
         // If another session replaced or cleared the tokens while this refresh was in flight,
         // never clobber the newer session with stale tokens.
