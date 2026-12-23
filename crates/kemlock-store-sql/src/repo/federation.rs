@@ -16,14 +16,13 @@ use crate::tables::federation::{
     vault_federation,
 };
 use crate::tables::federation_insight::{peer_mismatches, peer_security};
-use crate::tables::federation_logs::peer_events;
 use crate::tables::federation_keys::{
     peer_held_rotations, peer_key_history, peer_pending_addresses, peer_trusted_addresses,
 };
+use crate::tables::federation_logs::peer_events;
 use crate::tables::federation_wiring::{
-    federation_erasures, federation_withheld as withheld, peer_acknowledgements,
-    peer_blob_cursors, replicated_accounts, vault_offers,
-    vault_rank_pins,
+    federation_erasures, federation_withheld as withheld, peer_acknowledgements, peer_blob_cursors,
+    replicated_accounts, vault_offers, vault_rank_pins,
 };
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
@@ -45,9 +44,8 @@ use kemlock_federation::wire::{ChangeKey, pack_keys, unpack_keys};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
-    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
+    AccessMode, ColumnTrait, Condition, DatabaseTransaction, DbBackend, EntityTrait,
+    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -230,10 +228,7 @@ pub(super) async fn write_vault(
         && vault.policy == Policy::Federated
     {
         replicated_accounts::Entity::update_many()
-            .col_expr(
-                replicated_accounts::Column::Home,
-                Expr::value(vault.home.0),
-            )
+            .col_expr(replicated_accounts::Column::Home, Expr::value(vault.home.0))
             .filter(replicated_accounts::Column::UserId.eq(user.0))
             .exec(txn)
             .await
@@ -1266,10 +1261,7 @@ impl PeerRepo for SqlStore {
             .exec(&txn)
             .await
             .store()?;
-        let done = peers::Entity::delete_by_id(id.0)
-            .exec(&txn)
-            .await
-            .store()?;
+        let done = peers::Entity::delete_by_id(id.0).exec(&txn).await.store()?;
         txn.commit().await.store()?;
         Ok(done.rows_affected > 0)
     }

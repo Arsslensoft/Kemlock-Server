@@ -334,9 +334,9 @@ impl<S: FedStore> Replica<S> {
 
     /// The turn to change the identity, if nothing else is changing it.
     pub fn try_identity_turn(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
-        self.identity_changes.try_lock().map_err(|_| {
-            FedError::Refused("another change of this server's keys is under way")
-        })
+        self.identity_changes
+            .try_lock()
+            .map_err(|_| FedError::Refused("another change of this server's keys is under way"))
     }
 
     /// Swaps in a refreshed identity: a descriptor signed afresh, or a new KEM key. The server id
@@ -641,10 +641,7 @@ impl<S: FedStore> Replica<S> {
                 // Read a few at a time: a page is held to its bytes as well as its count, or it
                 // could pass what one frame carries.
                 'read: loop {
-                    let chunk = self
-                        .store
-                        .home_records(*vault, after, HOME_CHUNK)
-                        .await?;
+                    let chunk = self.store.home_records(*vault, after, HOME_CHUNK).await?;
                     let last = chunk.len() < HOME_CHUNK as usize;
                     for stored in chunk {
                         after = stored.record.index;
@@ -954,11 +951,7 @@ impl<S: FedStore> Replica<S> {
             // the home, and a key is still held that the signature verified under.
             let former = settings.home_history.iter().any(|(_, s)| *s == origin)
                 && keys.contains_key(&origin);
-            if origin != me
-                && !direct.contains_key(&origin)
-                && !settings.holds(origin)
-                && !former
-            {
+            if origin != me && !direct.contains_key(&origin) && !settings.holds(origin) && !former {
                 tracing::warn!(%origin, "a change from an origin outside the vault's set was left out");
                 counts.refused += 1;
                 counts.retry += 1;

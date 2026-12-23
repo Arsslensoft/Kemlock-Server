@@ -1315,10 +1315,7 @@ async fn the_openapi_document_names_the_profile_routes() {
 struct Adopted(bool);
 
 impl FederationView for Adopted {
-    fn vault_servers(
-        &self,
-        _vault: Owner,
-    ) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
+    fn vault_servers(&self, _vault: Owner) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
         Box::pin(async { Ok(None) })
     }
 
@@ -1326,7 +1323,11 @@ impl FederationView for Adopted {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn resolve_siblings(&self, _owner: Owner, _item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
+    fn resolve_siblings(
+        &self,
+        _owner: Owner,
+        _item: ItemId,
+    ) -> BoxFut<'_, Result<u64, StoreError>> {
         Box::pin(async { Ok(0) })
     }
 
@@ -1404,7 +1405,12 @@ async fn only_an_account_taken_over_without_a_password_takes_a_first_one() {
                 })),
             )
             .await;
-        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{:?}", refused.json());
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{:?}",
+            refused.json()
+        );
         assert!(
             rig.app
                 .store

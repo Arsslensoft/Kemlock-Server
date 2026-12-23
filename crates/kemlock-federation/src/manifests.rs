@@ -109,7 +109,11 @@ impl<S: FedStore> Replica<S> {
         if record.bytes.is_empty()
             || record.bytes.len() > SignedManifest::MAX_BYTES
             || !SignedManifest::is_signature_len(record.signature.len())
-            || !self.store().member_ids(vault).await?.contains(&record.signer)
+            || !self
+                .store()
+                .member_ids(vault)
+                .await?
+                .contains(&record.signer)
         {
             return Ok(None);
         }

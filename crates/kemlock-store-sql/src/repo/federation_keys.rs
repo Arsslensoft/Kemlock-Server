@@ -1,9 +1,9 @@
 //! `KeyStore` on `SqlStore`: the signed key records to pass on, and the identity key pinned for a
 //! peer.
 
-use crate::convert::{from_i64, to_i64};
 use super::federation::lock_meta;
 use super::federation_wiring::{trust_addresses_in, update_descriptor_in};
+use crate::convert::{from_i64, to_i64};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
 use crate::tables::federation::peers;

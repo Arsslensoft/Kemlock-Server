@@ -704,6 +704,7 @@ async fn scene_with_files() -> Scene {
     let app = App::new(true);
     let router = app.router.clone().merge(files_router(
         app.api.clone(),
+        fakes::NoSpaceStore,
         ObjectBlobStore::memory(),
         FakeAttachments::new(),
         FilesConfig::default(),

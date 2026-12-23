@@ -1047,9 +1047,12 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
                 continue;
             }
             // Ends before the lease does: the job waits for it, not behind a stuck comparison.
-            if tokio::time::timeout(COMPARE_DEADLINE, self.compare(&peer, shared, &mut entry, now))
-                .await
-                .is_err()
+            if tokio::time::timeout(
+                COMPARE_DEADLINE,
+                self.compare(&peer, shared, &mut entry, now),
+            )
+            .await
+            .is_err()
             {
                 entry.reach = Reach::Unreachable;
                 entry.detail = Some("the comparison took too long".to_owned());

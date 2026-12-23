@@ -25,6 +25,9 @@ use std::future::{Future, ready};
 
 type R<T> = std::result::Result<T, StoreError>;
 
+/// The most versions read to say how many a peer is waiting for.
+pub const WAITING_LIMIT: u32 = 100;
+
 /// The versions of a vault that are kept from one peer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Withheld {

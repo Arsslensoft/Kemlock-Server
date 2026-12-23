@@ -17,7 +17,7 @@ use crate::message::{MAX_BLOB_ENTRIES, MAX_CHUNK, Request, Response};
 use crate::replicate::{Channel, FedStore, Replica};
 use bytes::Bytes;
 use kemlock_app::federation_view::BoxFut;
-use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUrl, range_of};
+use kemlock_app::files::{BlobError, BlobRead, BlobStore, BlobUpload, PresignedUrl};
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, BlobId, Owner, ServerId};
 use std::sync::Arc;
 use std::time::Instant;
@@ -102,9 +102,7 @@ where
         offset: u64,
         len: u32,
     ) -> BoxFut<'_, std::result::Result<(u64, Vec<u8>), BlobError>> {
-        Box::pin(async move {
-            self.0.open_range(blob, offset, len).await
-        })
+        Box::pin(async move { self.0.open_range(blob, offset, len).await })
     }
 
     fn has(&self, blob: BlobId) -> BoxFut<'_, std::result::Result<bool, BlobError>> {
@@ -622,6 +620,7 @@ impl<S: FedStore> Replica<S> {
 mod tests {
     use super::*;
     use futures_core::Stream;
+    use kemlock_app::files::range_of;
     use std::pin::Pin;
 
     fn read_of(chunks: Vec<Vec<u8>>) -> BlobRead {

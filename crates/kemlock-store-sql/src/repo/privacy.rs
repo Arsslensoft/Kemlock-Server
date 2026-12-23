@@ -31,8 +31,8 @@ use crate::tables::pending_erasures;
 use crate::tables::revoked_families;
 use crate::tables::sends;
 use crate::tables::settings;
-use crate::tables::signed_manifests;
 use crate::tables::sign_in_log;
+use crate::tables::signed_manifests;
 use crate::tables::space_recovery;
 use crate::tables::space_report_meta;
 use crate::tables::space_tables::{

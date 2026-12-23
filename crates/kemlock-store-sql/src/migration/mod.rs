@@ -93,10 +93,10 @@ mod m20261222_000002_auth_request_approver_auth_time;
 mod m20261222_000003_s3_attachment_owner_index;
 mod m20261222_010001_s1_auth_request_approver;
 mod m20261222_010002_s1_refresh_token_indexes;
+mod m20261222_040001_s4_promotion_chain;
 mod m20261222_s2_000001_blob_deletions;
 mod m20261222_s2_000002_erased_owners;
 mod m20261222_s2_000003_emergency_request_told;
-mod m20261222_040001_s4_promotion_chain;
 
 use sea_orm_migration::prelude::*;
 

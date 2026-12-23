@@ -282,10 +282,7 @@ pub trait MemberStore: Send + Sync {
 
     /// Stores a manifest another server held, already checked, when its counter is above the
     /// stored one.
-    fn keep_manifest(
-        &self,
-        _manifest: &SignedManifest,
-    ) -> impl Future<Output = R<bool>> + Send {
+    fn keep_manifest(&self, _manifest: &SignedManifest) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
     }
 

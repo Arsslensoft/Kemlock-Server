@@ -12,9 +12,9 @@ use super::console::{
     PeerSecurityDto, SelfDto, ShareableDto, SuiteChoice, SuiteRowDto, SuiteSettingDto, SuitesBody,
 };
 use super::{
-    AckDto, AddressChangeDto, ApproveAddressesBody, AwaitingDto, HeldDemotionDto, HeldPromotionDto, KeyChangeDto,
-    OfferDto, OverviewDto, PeerDto, PromotionDto, PulledDto, ServerDto, StatusDto, SwitchesDto,
-    VaultDto, VaultStatusDto,
+    AckDto, AddressChangeDto, ApproveAddressesBody, AwaitingDto, HeldDemotionDto, HeldPromotionDto,
+    KeyChangeDto, OfferDto, OverviewDto, PeerDto, PromotionDto, PulledDto, ServerDto, StatusDto,
+    SwitchesDto, VaultDto, VaultStatusDto,
 };
 use serde::Serialize;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};

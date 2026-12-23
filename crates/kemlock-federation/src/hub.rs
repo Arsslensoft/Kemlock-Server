@@ -528,7 +528,12 @@ mod tests {
         }
 
         // A live peer under another key is not written over.
-        let mut held = a.store().get_peer(b_id).await.expect("read").expect("a row");
+        let mut held = a
+            .store()
+            .get_peer(b_id)
+            .await
+            .expect("read")
+            .expect("a row");
         held.state = PeerState::Paired;
         held.identity_key = vec![9; 16];
         a.store()
@@ -539,7 +544,12 @@ mod tests {
         typer.start(typed, &code, NOW).await.expect("exchanged");
         let refused = typer.confirm(b_id, confirmation(), NOW).await;
         assert!(matches!(refused, Err(FedError::Refused(_))), "{refused:?}");
-        let after = a.store().get_peer(b_id).await.expect("read").expect("a row");
+        let after = a
+            .store()
+            .get_peer(b_id)
+            .await
+            .expect("read")
+            .expect("a row");
         assert_eq!(after.identity_key, vec![9; 16]);
     }
 

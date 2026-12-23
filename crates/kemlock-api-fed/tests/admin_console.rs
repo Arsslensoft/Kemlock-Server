@@ -492,7 +492,10 @@ async fn a_comparison_whose_request_is_cut_off_still_gives_back_the_lease() {
         write(&e.app, Method::POST, &uri, None),
     )
     .await;
-    assert!(cut.is_err(), "the request is dropped while the peer is silent");
+    assert!(
+        cut.is_err(),
+        "the request is dropped while the peer is silent"
+    );
     *e.mode.lock().unwrap_or_else(PoisonError::into_inner) = Mode::Down;
     go.notify_one();
 

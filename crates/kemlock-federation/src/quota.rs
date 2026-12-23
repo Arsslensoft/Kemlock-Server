@@ -192,13 +192,7 @@ impl WorkMeter {
 
     /// Counts `bytes` of items read for the peer; false when it had already used its window. Asked
     /// with nothing before the read, and told what it read after.
-    pub fn allow_export(
-        &self,
-        limits: &WorkLimits,
-        peer: ServerId,
-        bytes: u64,
-        now: u64,
-    ) -> bool {
+    pub fn allow_export(&self, limits: &WorkLimits, peer: ServerId, bytes: u64, now: u64) -> bool {
         let mut exports = self.exports.lock().unwrap_or_else(PoisonError::into_inner);
         if exports.len() >= MAX_ORIGINS && !exports.contains_key(&peer) {
             exports.retain(|_, w| now < w.start.saturating_add(WINDOW_SECS));

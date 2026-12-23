@@ -20,8 +20,8 @@ use kemlock_domain::{Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ColumnTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use std::collections::{HashMap, HashSet};
 use time::OffsetDateTime;

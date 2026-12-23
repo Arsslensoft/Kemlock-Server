@@ -10,7 +10,6 @@ use fakes::{FakeEnv, FakeStore, World, actor, make_user};
 use file_fakes::{VecBody, kma1_bytes};
 use futures_util::StreamExt;
 use kemlock_app::Actor;
-use kemlock_app::files::BlobStore;
 use kemlock_app::ports::Clock;
 use kemlock_app::quota::QuotaRefusal;
 use kemlock_app::sends::{

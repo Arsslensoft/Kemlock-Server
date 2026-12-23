@@ -566,6 +566,7 @@ impl<S: FedStore> Replica<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extra::FedAdminRepo as _;
     use crate::memory::MemoryStore;
     use crate::ports::VaultRepo;
     use crate::suite::Suite;
@@ -719,7 +720,6 @@ mod tests {
         assert_eq!(answer, Ok(OfferState::Accepted));
         let held = replica.store.get_vault(vault).await.expect("read");
         assert_eq!(held.expect("held").replicas, accepted.replicas);
-        use crate::extra::FedAdminRepo as _;
         let waiting = replica.store.offer(vault).await.expect("read");
         assert_eq!(
             waiting.expect("kept for the admin").state,
@@ -770,7 +770,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_home_that_removes_one_server_and_adds_another_has_the_removal_at_once() {
-        use crate::extra::FedAdminRepo as _;
         use crate::ports::VaultRepo as _;
         let (x, y) = (ServerId::random(), ServerId::random());
         let (replica, home, me, vault, accepted) = holding(&[x]).await;
@@ -796,7 +795,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_offer_waiting_for_servers_the_home_has_since_taken_away_is_dropped_or_refreshed() {
-        use crate::extra::FedAdminRepo as _;
         use crate::ports::VaultRepo as _;
         let (x, y) = (ServerId::random(), ServerId::random());
         let (replica, home, me, vault, accepted) = holding(&[x]).await;
@@ -839,7 +837,6 @@ mod tests {
 
     #[tokio::test]
     async fn an_offer_gets_the_same_answer_whether_or_not_the_vault_lives_here() {
-        use crate::extra::FedAdminRepo as _;
         use crate::ports::VaultRepo as _;
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
         let ib = identity(2, NOW, &Suite::IMPLEMENTED);
@@ -1071,7 +1068,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_peer_cannot_fill_the_list_of_offers() {
-        use crate::extra::FedAdminRepo as _;
         let ia = identity(1, NOW, &Suite::IMPLEMENTED);
         let ib = identity(2, NOW, &Suite::IMPLEMENTED);
         let (home, me) = (ia.server, ib.server);
@@ -1181,7 +1177,10 @@ mod tests {
             replica.accept_offer(vault).await,
             Err(FedError::Refused(_))
         ));
-        assert_eq!(replica.store.get_vault(vault).await, Ok(Some(moved.clone())));
+        assert_eq!(
+            replica.store.get_vault(vault).await,
+            Ok(Some(moved.clone()))
+        );
         replica.retire_offer(&moved).await.expect("settled");
         let offer = replica.store.offer(vault).await.expect("read");
         assert_eq!(

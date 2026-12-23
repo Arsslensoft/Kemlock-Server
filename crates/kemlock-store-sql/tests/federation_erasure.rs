@@ -793,7 +793,10 @@ async fn an_account_copy_carries_the_devices_used_last() {
         .expect("read")
         .expect("the account");
     assert_eq!(copy.devices.len(), most);
-    assert!(copy.devices.iter().all(|d| d.id != ids[0]), "the oldest stays");
+    assert!(
+        copy.devices.iter().all(|d| d.id != ids[0]),
+        "the oldest stays"
+    );
 }
 
 fn registration(id: DeviceId, name: &str) -> MemberDevice {
@@ -830,10 +833,7 @@ async fn a_promoted_copy_is_an_account_of_the_new_home() {
     store.put_vault(&promoted).await.expect("the promotion");
 
     assert!(store.member_account(id).await.expect("read").is_some());
-    assert_eq!(
-        store.account_standing(id).await,
-        Ok(AccountStanding::Local)
-    );
+    assert_eq!(store.account_standing(id).await, Ok(AccountStanding::Local));
     // Its devices still sign in with their keys here: it has no password record.
     assert_eq!(store.is_replica_account(id).await, Ok(true));
     assert_eq!(

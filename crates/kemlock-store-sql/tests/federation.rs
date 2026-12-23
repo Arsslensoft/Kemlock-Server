@@ -1119,7 +1119,11 @@ async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it(
     store.insert_peer(&stays).await.expect("insert");
     let (shared, only) = (user_owner(), user_owner());
     store
-        .put_vault(&VaultFederation::federated(shared, me, vec![gone.id, stays.id]))
+        .put_vault(&VaultFederation::federated(
+            shared,
+            me,
+            vec![gone.id, stays.id],
+        ))
         .await
         .expect("settings");
     store

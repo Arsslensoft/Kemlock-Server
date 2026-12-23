@@ -32,7 +32,7 @@ use kemlock_federation::extra::{
     AccountStanding, Acknowledgement, BlobSync, ErasureOutbox, FedAdminRepo, Leases, MemberApply,
     MemberStore, PendingErasure, PromotionMode, StoredOffer, VaultErased, VaultErasure,
 };
-use kemlock_federation::home::Policy;
+use kemlock_federation::home::{Policy, VaultFederation};
 use kemlock_federation::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
 use kemlock_federation::members::{self, MemberAccount, MemberDevice};
 use kemlock_federation::ports::{Peer, ReplicaStore, VaultRepo};

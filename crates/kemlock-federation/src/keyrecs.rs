@@ -1289,11 +1289,7 @@ mod tests {
         );
         assert_eq!(peer_of(&p).await.addresses, before.addresses);
         assert!(p.b.refuse_address_change(p.old.server).await.is_err());
-        assert!(
-            p.b.approve_address_change(p.old.server, &[])
-                .await
-                .is_err()
-        );
+        assert!(p.b.approve_address_change(p.old.server, &[]).await.is_err());
     }
 
     #[tokio::test]

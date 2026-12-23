@@ -75,11 +75,7 @@ pub trait BlobUpload: Send {
 
 /// The size of the blob `read` opens and at most `len` bytes of it from `offset`, reading and
 /// dropping what comes before.
-pub async fn range_of(
-    read: BlobRead,
-    offset: u64,
-    len: u32,
-) -> Result<(u64, Vec<u8>), BlobError> {
+pub async fn range_of(read: BlobRead, offset: u64, len: u32) -> Result<(u64, Vec<u8>), BlobError> {
     let size = read.size;
     // Nothing is there past the end: say so without streaming the whole file to find out.
     if offset >= size {

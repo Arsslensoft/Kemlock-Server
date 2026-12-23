@@ -7,8 +7,8 @@
 
 use crate::descriptor::SignedDescriptor;
 use crate::error::{FedError, Result};
-use crate::handshake::{self, Initiator, NonceCache, Session};
 use crate::frame::MAX_PAYLOAD;
+use crate::handshake::{self, Initiator, NonceCache, Session};
 use crate::message::{Request, Response, code};
 #[cfg(test)]
 use crate::ports::PeerRepo;
