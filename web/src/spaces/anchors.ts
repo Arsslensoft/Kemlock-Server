@@ -26,7 +26,7 @@
 // Where IndexedDB isn't available (private windows in some browsers) they last until the page
 // closes, and first contact and comparisons are asked again next time: safe, only more asking.
 import { type ChainAnchor, type ChainAnchorOwner, type ChainAnchorPromotion, CryptoError } from '@/crypto/types';
-import { localReady } from '@/local/gate';
+import { withKeys } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 
 /** What seals and opens a value for the unlocked account: the crypto worker. */
@@ -492,8 +492,9 @@ export function indexedDbStores(
     return 'ok';
   }
   /** The text kept under a key, opened; undefined when nothing is kept, or the keys changed. */
-  async function read(store: string, key: string): Promise<string | undefined> {
-    await localReady(accountOf(key));
+  const read = (store: string, key: string): Promise<string | undefined> =>
+    withKeys(accountOf(key), () => readNow(store, key));
+  async function readNow(store: string, key: string): Promise<string | undefined> {
     const value: unknown = await withStore(store, 'readonly', (s) => s.get(key));
     if (value === undefined) return undefined;
     if (typeof value !== 'string') throw new Error('a kept value is damaged');
@@ -509,11 +510,12 @@ export function indexedDbStores(
     if (account !== undefined && (await checkCanary(account)) === 'stale') return undefined;
     return text;
   }
-  async function write(store: string, key: string, text: string): Promise<void> {
+  function write(store: string, key: string, text: string): Promise<void> {
     const account = accountOf(key);
-    await localReady(account);
-    if (account !== undefined) await checkCanary(account);
-    await put(store, key, text);
+    return withKeys(account, async () => {
+      if (account !== undefined) await checkCanary(account);
+      await put(store, key, text);
+    });
   }
   const anchors: AnchorStore = {
     async load(account, space) {
@@ -536,8 +538,7 @@ export function indexedDbStores(
       await write(ANCHORS, seenKey(account, space), '1');
     },
     async drop(account, space) {
-      await localReady(account);
-      await withStore(ANCHORS, 'readwrite', (s) => s.delete(anchorKey(account, space)));
+      await withKeys(account, () => withStore(ANCHORS, 'readwrite', (s) => s.delete(anchorKey(account, space))));
     },
   };
   const restores: RestoreStore = {

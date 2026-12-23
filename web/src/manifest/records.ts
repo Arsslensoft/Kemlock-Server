@@ -5,7 +5,7 @@
 // purpose: a rollback is a comparison with what was seen before. The in-memory fallback is cleared
 // on lock and sign-out (`onForget`).
 import { onForget } from '@/app/forget';
-import { localReady } from '@/local/gate';
+import { withKeys } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 import type { LocalSeal } from '@/spaces/anchors';
 import type { DeletedRecord } from './compare';
@@ -131,60 +131,65 @@ export function indexedDbRecordStore(factory: IDBFactory, seal: LocalSeal): Reco
     throw new Error('the kept manifest record is damaged');
   }
 
+  async function getNow(key: string): Promise<ManifestRecord | undefined> {
+    const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+    const record = await decodeRaw(key, raw);
+    if (record && typeof raw !== 'string') {
+      // Best-effort in-place migration from legacy plaintext to sealed storage. Not waited for:
+      // it takes the lock this read holds.
+      void put(key, record).catch(() => undefined);
+    }
+    return record;
+  }
+
+  async function putNow(key: string, record: ManifestRecord): Promise<void> {
+    const sealed = await seal.sealLocal(labelOf(key), JSON.stringify(record));
+    // Compare-and-swap loop: never hold an IndexedDB transaction open across worker crypto calls,
+    // while ensuring a concurrent higher-counter write from another tab is never overwritten.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const rawBefore: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
+      let held: ManifestRecord | undefined;
+      try {
+        held = await decodeRaw(key, rawBefore);
+      } catch {
+        // A record sealed under old keys after rotation on another device is replaced by the new one.
+        held = undefined;
+      }
+      if (held && held.counter > record.counter) return;
+
+      const db = await open(factory);
+      let written = false;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          const store = tx.objectStore(STORE);
+          const read = store.get(key);
+          read.onsuccess = () => {
+            if (read.result === rawBefore) {
+              store.put(sealed, key);
+              written = true;
+            }
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
+          tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
+        });
+      } finally {
+        db.close();
+      }
+      if (written) return;
+    }
+  }
+
+  const put = (key: string, record: ManifestRecord): Promise<void> =>
+    withKeys(accountOf(key), () => putNow(key, record));
+
   return {
     async remove(key) {
-      await localReady(accountOf(key));
-      await withStore(factory, 'readwrite', (s) => s.delete(key));
+      await withKeys(accountOf(key), () => withStore(factory, 'readwrite', (s) => s.delete(key)));
     },
-    async get(key) {
-      await localReady(accountOf(key));
-      const raw: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
-      const record = await decodeRaw(key, raw);
-      if (record && typeof raw !== 'string') {
-        // Best-effort in-place migration from legacy plaintext to sealed storage.
-        void this.put(key, record).catch(() => undefined);
-      }
-      return record;
-    },
-    async put(key, record) {
-      await localReady(accountOf(key));
-      const sealed = await seal.sealLocal(labelOf(key), JSON.stringify(record));
-      // Compare-and-swap loop: never hold an IndexedDB transaction open across worker crypto calls,
-      // while ensuring a concurrent higher-counter write from another tab is never overwritten.
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const rawBefore: unknown = await withStore(factory, 'readonly', (s) => s.get(key));
-        let held: ManifestRecord | undefined;
-        try {
-          held = await decodeRaw(key, rawBefore);
-        } catch {
-          // A record sealed under old keys after rotation on another device is replaced by the new one.
-          held = undefined;
-        }
-        if (held && held.counter > record.counter) return;
-
-        const db = await open(factory);
-        let written = false;
-        try {
-          await new Promise<void>((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const store = tx.objectStore(STORE);
-            const read = store.get(key);
-            read.onsuccess = () => {
-              if (read.result === rawBefore) {
-                store.put(sealed, key);
-                written = true;
-              }
-            };
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error ?? new Error('indexeddb'));
-            tx.onabort = () => reject(tx.error ?? new Error('indexeddb'));
-          });
-        } finally {
-          db.close();
-        }
-        if (written) return;
-      }
-    },
+    get: (key) => withKeys(accountOf(key), () => getNow(key)),
+    put,
   };
 }
 

@@ -90,6 +90,19 @@ export function createResealJournal(factory: () => IDBFactory | undefined) {
   return {
     forget,
 
+    /** The key version the browser is on (`./gate`), kept in the clear beside the journal. */
+    async version(account: string): Promise<number | undefined> {
+      const idb = factory();
+      if (!idb) return undefined;
+      const raw: unknown = await withStore(idb, 'readonly', (s) => s.get(`keys/${account}`));
+      return typeof raw === 'number' ? raw : undefined;
+    },
+
+    async setVersion(account: string, version: number): Promise<void> {
+      const idb = factory();
+      if (idb) await withStore(idb, 'readwrite', (s) => s.put(version, `keys/${account}`));
+    },
+
     /** Keeps the new copy of everything the stores hold now, which `reseal` makes. */
     async prepare(account: string, reseal: Reseal): Promise<void> {
       const idb = factory();

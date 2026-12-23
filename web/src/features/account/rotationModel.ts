@@ -37,7 +37,7 @@ import {
 import { decodeB64, encodeB64 } from '@/lib/b64url';
 import { CredentialsError } from '@/lib/errors';
 import { PasskeyError } from '@/lib/passkey';
-import { localReady } from '@/local/gate';
+import { localReady, replacingKeys } from '@/local/gate';
 import { resealLocalStores } from '@/local/registry';
 import { resealJournal } from '@/local/resealJournal';
 import { parseBundle, uuidBytes } from '@/sharing/bundle';
@@ -597,10 +597,12 @@ export async function rotateKeys(
     // What this browser keeps sealed under the old keys (space anchors and pins, and whatever else
     // registers in `local/`) moves to the new ones now, while the worker holds both. A store that
     // fails keeps values the old keys sealed, which it reads as "ask again".
-    await resealLocalStores(deps.userId, reseal);
-
-    // The server has the new keys: make them the account's here.
-    const committed = await deps.crypto.rotationCommit();
+    // No other tab is at the stores meanwhile, and one with the old keys locks at its next look.
+    const committed = await replacingKeys(deps.userId, toVersion, async () => {
+      await resealLocalStores(deps.userId, reseal);
+      // The server has the new keys: make them the account's here.
+      return deps.crypto.rotationCommit();
+    });
     await journal.forget(deps.userId).catch(() => undefined);
     // Only now: a sync with the new tokens before this would read items the old keys can't open.
     if (rotated.tokens) deps.session?.use(rotated.tokens);

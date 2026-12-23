@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CryptoError } from '@/crypto/types';
 import { setResealFinisher } from '@/local/gate';
 import { registerLocalStore } from '@/local/registry';
@@ -361,5 +361,72 @@ describe('a rotation cut short by a reload', () => {
       setResealFinisher(undefined);
       unregister();
     }
+  });
+});
+
+describe('a tab left with the keys from before a replacement', () => {
+  it('writes and drops nothing, and locks', async () => {
+    const { factory, stores } = fakeIndexedDb();
+    stores['journal'] = new Map<string, unknown>();
+    const browser = createResealJournal(() => factory);
+    // A tab: its own modules and worker, over the browser's one IndexedDB.
+    const tab = async (version: number) => {
+      vi.resetModules();
+      const gate = await import('@/local/gate');
+      const own = await import('./anchors');
+      const { CryptoError: Refused } = await import('@/crypto/types');
+      const worker = {
+        epoch: version,
+        sealLocal: async (label: string, text: string) => `${worker.epoch}|${label}|${text}`,
+        openLocal: async (label: string, sealed: string) => {
+          const [epoch, kept, ...text] = sealed.split('|');
+          if (Number(epoch) !== worker.epoch || kept !== label) throw new Refused('invalid');
+          return text.join('|');
+        },
+      };
+      const behind = vi.fn();
+      gate.setKeyWatch({
+        held: async () => worker.epoch,
+        marked: (account) => browser.version(account),
+        mark: (account, next) => browser.setVersion(account, next),
+        behind,
+      });
+      await gate.localReady(A);
+      return { gate, worker, behind, ...own.indexedDbStores(worker, factory) };
+    };
+    const kept = () => JSON.stringify([[...stores.anchors], [...stores.pins]]);
+
+    const left = await tab(1);
+    await left.anchors.save(A, SPACE, at(3));
+    await left.pins.save(A, B, '12345 67890');
+
+    const replacing = await tab(1);
+    await replacing.gate.replacingKeys(A, 2, async () => {
+      await resealIndexedDb(factory, A, async (label, sealed) => `2|${label}|${await replacing.worker.openLocal(label, sealed)}`);
+      replacing.worker.epoch = 2;
+    });
+    const moved = kept();
+
+    // Each of these would have found nothing that opens, dropped it all and sealed under the old key.
+    for (const access of [
+      () => left.anchors.load(A, SPACE),
+      () => left.anchors.save(A, SPACE, at(4)),
+      () => left.anchors.markSeen(A, SPACE),
+      () => left.anchors.drop(A, SPACE),
+      () => left.floors.save(A, `user:${A}`, {}),
+      () => left.pins.load(A, B),
+    ]) {
+      await expect(access()).rejects.toThrow('the account keys were replaced');
+    }
+    expect(left.behind).toHaveBeenCalled();
+    expect(kept()).toBe(moved);
+    expect(await replacing.anchors.load(A, SPACE)).toEqual(at(3));
+    expect(replacing.behind).not.toHaveBeenCalled();
+
+    // Replaced on another device: a tab that signs in since says so, and meets the old values again.
+    const since = await tab(3);
+    await expect(replacing.anchors.save(A, SPACE, at(5))).rejects.toThrow('the account keys were replaced');
+    expect(await since.anchors.load(A, SPACE)).toBeUndefined();
+    expect(since.behind).not.toHaveBeenCalled();
   });
 });

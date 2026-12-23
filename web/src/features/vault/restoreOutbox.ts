@@ -3,7 +3,7 @@
 // (src/manifest/records.ts). It is put by before the page lets go of anything, and it outlives the
 // tab and the lock on purpose: these may be the only copies there are. Nothing is ever stored
 // unsealed, and no key stays with it.
-import { localReady } from '@/local/gate';
+import { withKeys } from '@/local/gate';
 import { type Reseal, registerLocalStore } from '@/local/registry';
 import type { LocalSeal } from '@/spaces/anchors';
 import type { ItemData } from './vault';
@@ -172,19 +172,18 @@ export function createOutboxStore(factory: IDBFactory | undefined, seal: LocalSe
   }
 
   return {
-    async load(account) {
-      await localReady(account);
-      // Storage that can't be read holds nothing this page can send.
-      const sealed = await sealedOf(account).catch(() => null);
-      const state = sealed === null ? null : await parse(account, sealed);
-      if (!blind.has(account)) return state;
-      const under = await stored(account).catch(() => null);
-      return under === null ? state : joined(await parse(account, under), state ?? nothing());
-    },
+    load: (account) =>
+      withKeys(account, async () => {
+        // Storage that can't be read holds nothing this page can send.
+        const sealed = await sealedOf(account).catch(() => null);
+        const state = sealed === null ? null : await parse(account, sealed);
+        if (!blind.has(account)) return state;
+        const under = await stored(account).catch(() => null);
+        return under === null ? state : joined(await parse(account, under), state ?? nothing());
+      }),
     async update(account, change) {
-      // Before the lock: finishing takes it too.
-      await localReady(account);
-      return alone(account, async () => {
+      // The keys' lock outside the outbox's own, as a replacement takes them.
+      return withKeys(account, () => alone(account, async () => {
         let durable = factory !== undefined;
         const mine = pageOnly.get(account);
         let under: string | null = null;
@@ -223,23 +222,22 @@ export function createOutboxStore(factory: IDBFactory | undefined, seal: LocalSe
           durable = empty && !unread;
         }
         return durable;
-      });
+      }));
     },
-    async aside(account) {
-      await localReady(account);
-      const kept = await setAsideOf(account);
-      return kept.length + ((await shut(account, await sealedOf(account))) ? 1 : 0);
-    },
+    aside: (account) =>
+      withKeys(account, async () => {
+        const kept = await setAsideOf(account);
+        return kept.length + ((await shut(account, await sealedOf(account))) ? 1 : 0);
+      }),
     async dropAside(account) {
-      await localReady(account);
-      return alone(account, async () => {
+      return withKeys(account, () => alone(account, async () => {
         if (!factory) return;
         if (await shut(account, await sealedOf(account))) {
           pageOnly.delete(account);
           await withStore(factory, 'readwrite', (s) => s.delete(account));
         }
         await withStore(factory, 'readwrite', (s) => s.delete(asideKey(account)));
-      });
+      }));
     },
   };
 }
