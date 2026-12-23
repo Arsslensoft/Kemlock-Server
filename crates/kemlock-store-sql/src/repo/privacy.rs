@@ -1281,11 +1281,11 @@ impl AccountEraser for SqlStore {
                 kemlock_app::privacy::LAST_ADMIN.to_owned(),
             ));
         }
-        match pending_erasures::Entity::insert(row)
+        let inserted = pending_erasures::Entity::insert(row)
             .on_conflict(conflict)
             .exec(&txn)
-            .await
-        {
+            .await;
+        match inserted {
             Ok(_) | Err(sea_orm::DbErr::RecordNotInserted) => txn.commit().await.store(),
             Err(err) => Err(map_db(err)),
         }
