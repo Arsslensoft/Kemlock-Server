@@ -238,7 +238,10 @@ export default function SpaceDetail() {
         invite: (input) => worked(() => inviteMember(spaceDeps, spaceId, input, detail)),
         acceptFirstContact: () => {
           if (!detail) return;
-          void change(() => acceptFirstContact(spaceDeps, spaceId, signedInAccount(spaceDeps, detail.view.me.user)));
+          void change(() => acceptFirstContact(spaceDeps, spaceId, signedInAccount(spaceDeps, detail.view.me.user))).then(
+            // Its items open now that the space is trusted: the next sync tries them again.
+            () => void queryClient.invalidateQueries({ queryKey: ['vault'] }),
+          );
         },
         acceptUnsigned: () => {
           if (!detail) return;

@@ -163,6 +163,32 @@ describe('items of a space', () => {
     expect(items[0]).toMatchObject({ id: made.id, collectionId: COLLECTION, data: { name: 'VPN' } });
   });
 
+  it('tries an item that did not open again at the next sync, when the keys have come', async () => {
+    const { store, deps } = setup();
+    const made = await saveItem(deps, store, {
+      kind: 'login',
+      owner: SPACE_OWNER,
+      collectionId: COLLECTION,
+      fields: { name: 'VPN' },
+    });
+    let keysOpen = false;
+    const gated: VaultDeps['crypto'] = {
+      ...crypto,
+      openSpaceItem: async (input) => {
+        if (!keysOpen) throw new Error('no key');
+        return crypto.openSpaceItem(input);
+      },
+    };
+    const fresh = new VaultStore();
+    await syncVault({ ...deps, crypto: gated }, fresh);
+    expect(fresh.items.get(made.id)?.data).toBeNull();
+
+    keysOpen = true;
+    await syncVault({ ...deps, crypto: gated }, fresh);
+    expect(fresh.items.get(made.id)?.data).toMatchObject({ name: 'VPN' });
+    expect(fresh.unopened.size).toBe(0);
+  });
+
   it('keeps an item it cannot open as unreadable instead of failing the sync', async () => {
     const { rows, store, deps } = setup();
     const made = await saveItem(deps, store, {

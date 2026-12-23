@@ -112,6 +112,11 @@ export class VaultStore {
   /** By item id, the newest revision served that is held aside. */
   readonly held = new Map<string, HeldRevision>();
   /**
+   * By item id, the space items taken in that did not open, to be tried again: the server sends a
+   * revision once, and the key may come later.
+   */
+  readonly unopened = new Map<string, ItemDto>();
+  /**
    * The items of an owner taken in without a checked signature. A repair that runs unasked leaves
    * them alone (import/repairImported.ts): its write would sign what nobody vouched for. A write of
    * this browser's replaces the item, and the mark goes with it.
@@ -135,6 +140,7 @@ export class VaultStore {
     this.floors.clear();
     this.dirtyFloors.clear();
     this.held.clear();
+    this.unopened.clear();
     this.cursor = undefined;
   }
 
@@ -157,6 +163,12 @@ export interface VaultDeps {
    * an item of a space does not open for want of them; absent when keys are not available.
    */
   ensureSpaceKeys?: (spaceId: string) => Promise<void>;
+  /**
+   * Opens them again, for an item that still doesn't open: a key may have been replaced or
+   * granted since. `spaceKeysSync` says a sync begins, which is how often either asks the server.
+   */
+  reloadSpaceKeys?: (spaceId: string) => Promise<void>;
+  spaceKeysSync?: () => void;
   /**
    * Reports whether the space or collection key used to open an item came from an unsigned box, so
    * the item can be flagged in the UI as opened under an unverified key.
@@ -305,6 +317,7 @@ export async function openDto(
    * (docs/crypto.md, "Using the state", Items). Left out, the worker's default stands.
    */
   acceptedBefore?: () => Promise<boolean>,
+  reloadSpaceKeys?: (spaceId: string) => Promise<void>,
 ): Promise<VaultItem | null> {
   if (dto.deleted || !dto.ciphertext || !dto.itemKey) return null;
   const ciphertext = decodeB64(dto.ciphertext);
@@ -320,7 +333,13 @@ export async function openDto(
       const space = spaceOf(dto.owner);
       if (space === null || !ensureSpaceKeys) throw error;
       await ensureSpaceKeys(space);
-      return openJson(crypto, dto, ciphertext, itemKey, accepted);
+      try {
+        return await openJson(crypto, dto, ciphertext, itemKey, accepted);
+      } catch (stillShut) {
+        if (!reloadSpaceKeys) throw stillShut;
+        await reloadSpaceKeys(space);
+        return openJson(crypto, dto, ciphertext, itemKey, accepted);
+      }
     }
   };
   try {
@@ -530,11 +549,11 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   const floored = floor.get(dto.id);
   // At the revision held, only a current member's signed copy replaces it: a sibling the server
-  // now serves as the head.
+  // now serves as the head. A copy that never opened holds nothing, and is tried again.
   if (
     current &&
     (current.revision > dto.revision ||
-      (current.revision === dto.revision && (verdict !== 'signed' || former)))
+      (current.revision === dto.revision && current.opened !== false && (verdict !== 'signed' || former)))
   ) {
     // Not taken in, but the keeper still wants to know what the server served: an older copy is
     // exactly what it watches for.
@@ -572,12 +591,17 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   }
   if (dto.deleted) {
     store.items.delete(dto.id);
+    store.unopened.delete(dto.id);
     deps.served?.(dto, false, verdict);
     deps.taken?.(dto);
     return;
   }
-  const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys, () =>
-    acceptedBefore(deps, store, floor, before, dto),
+  const item = await openDto(
+    deps.crypto,
+    dto,
+    deps.ensureSpaceKeys,
+    () => acceptedBefore(deps, store, floor, before, dto),
+    deps.reloadSpaceKeys,
   );
   if (stale()) return;
   const space = spaceOf(dto.owner);
@@ -591,6 +615,12 @@ async function apply(deps: VaultDeps, store: VaultStore, dto: ItemDto): Promise<
   if (item && verdict === 'unknown') item.unverified = true;
   deps.served?.(dto, item?.opened === true, verdict);
   if (item) store.items.set(item.id, item);
+  // What a key replacement left held stays shut until it is written again, as a new revision.
+  if (item && space !== null && !item.opened && !(dto as ItemDto & { held?: boolean }).held) {
+    store.unopened.set(dto.id, dto);
+  } else {
+    store.unopened.delete(dto.id);
+  }
   deps.taken?.(dto);
 }
 
@@ -613,9 +643,26 @@ async function judgeHeld(deps: VaultDeps, store: VaultStore, judged: ReadonlySet
   }
 }
 
+/** Tries again the space items that did not open, those of this sync apart. */
+async function retryUnopened(deps: VaultDeps, store: VaultStore, judged: ReadonlySet<string>): Promise<void> {
+  const epoch = store.epoch;
+  for (const [id, dto] of [...store.unopened]) {
+    if (store.epoch !== epoch) return;
+    if (judged.has(id)) continue;
+    const current = store.items.get(id);
+    // Gone, opened or written past since.
+    if (!current || current.opened !== false || current.revision > dto.revision) {
+      store.unopened.delete(id);
+      continue;
+    }
+    await apply(deps, store, dto);
+  }
+}
+
 /** Pulls every change since the stored cursor (everything, the first time) into the store. */
 export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<VaultItem[]> {
   deps.writes?.beginSync();
+  deps.spaceKeysSync?.();
   manifests.delete(store);
   signedOnlyOwners.delete(store);
   /** The ids this sync served: what was held of others is judged again at the end. */
@@ -680,6 +727,8 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
   }
   if (store.epoch !== epoch) return store.snapshot();
   await judgeHeld(deps, store, judged);
+  if (store.epoch !== epoch) return store.snapshot();
+  await retryUnopened(deps, store, judged);
   if (store.epoch !== epoch) return store.snapshot();
   await keepFloors(deps, store);
   if (store.epoch !== epoch) return store.snapshot();

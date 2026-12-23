@@ -55,6 +55,8 @@ export const deps: VaultDeps = {
   api: trackedApi(signedApi(api, vaultCrypto), manifestKeeper),
   crypto: vaultCrypto,
   ensureSpaceKeys: spaceKeys.ensure,
+  reloadSpaceKeys: spaceKeys.reload,
+  spaceKeysSync: spaceKeys.newSync,
   isUnsignedKey: (spaceId, collectionId) =>
     spaceKeys.isUnsignedKey(spaceId, collectionId) || isOpenedUnsigned(spaceId, collectionId),
   readOnlyKey: (spaceId, collectionId) => {
@@ -123,7 +125,18 @@ function publish(): void {
 const syncCoordinator = createVaultSyncCoordinator({
   isUnlocked: () => session.getState().status === 'unlocked',
   sync: ({ onReset, onPersonalSynced }) =>
-    syncVault({ ...deps, onReset, onPersonalSynced }, vaultStore),
+    syncVault(
+      {
+        ...deps,
+        onReset,
+        onPersonalSynced: () => {
+          // The first time, the person's own items are shown without waiting for the spaces'.
+          if (queryClient.getQueryData(vaultKey) === undefined && vaultStore.items.size > 0) publish();
+          onPersonalSynced();
+        },
+      },
+      vaultStore,
+    ),
   onAfterSync: () => {
     publish();
     // The open change-password requests of the spaces are read again after every sync.
