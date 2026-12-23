@@ -182,7 +182,8 @@ export default function SpaceDetail() {
 
   // A restore waits for the members it brought back: once none is left, what was put by is sent.
   useEffect(() => {
-    if (restoreSteps.settled(spaceId, detail?.trust)) void restoreSteps.send(spaceId).catch(() => undefined);
+    if (restoreSteps.settled(spaceId, detail?.trust)) void run(() => restoreSteps.send(spaceId));
+    // `run` is new at every render and only reports what failed.
   }, [detail, spaceId, restoreSteps]);
 
   /**

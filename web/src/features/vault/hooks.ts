@@ -297,9 +297,11 @@ async function thenRepublish(owners: string[], send: () => Promise<RestoreResult
     const result = await send();
     publish();
     await manifestKeeper.settled();
-    // A space left alone keeps its list as it is.
+    // A space left alone keeps its list as it is, and so does an owner whose deletions still wait
+    // for an answer: signed now, its list would vouch for them as live.
+    const asked = new Set(result.left.filter((entry) => entry.deleted && entry.ask).map((entry) => entry.owner));
     for (const owner of owners) {
-      if (!result.waiting?.includes(owner)) await manifestKeeper.republish(owner);
+      if (!result.waiting?.includes(owner) && !asked.has(owner)) await manifestKeeper.republish(owner);
     }
     void manifestKeeper.verify(true);
     return result;
@@ -343,10 +345,13 @@ export function useKept() {
   const remove = useMutation({
     mutationFn: () => withoutRepairs(() => thenRepublish(owners, () => deleteAgain(restoreEnv()))),
   });
-  const leave = useMutation({
-    mutationFn: () => keepBroughtBack(restoreEnv()),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
-  });
+  // Once the deletions are answered without being made, the lists held back for them are signed.
+  const answered = (answer: () => Promise<void>) => () =>
+    thenRepublish(owners, async () => {
+      await answer();
+      return { sent: 0, left: [], deletedAgain: [] };
+    });
+  const leave = useMutation({ mutationFn: answered(() => keepBroughtBack(restoreEnv())) });
   const sendAsked = useMutation({
     mutationFn: () => withoutRepairs(() => thenRepublish(owners, () => sendOld(restoreEnv()))),
   });
@@ -361,10 +366,7 @@ export function useKept() {
       void queryClient.invalidateQueries({ queryKey: keptKey });
     },
   });
-  const discard = useMutation({
-    mutationFn: () => discardKept(restoreEnv()),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
-  });
+  const discard = useMutation({ mutationFn: answered(() => discardKept(restoreEnv())) });
   const held = useSyncExternalStore(restoreOffered.subscribe, restoreOffered.get, restoreOffered.get);
   const offered = held.filter((entry) => !(entry.owner in (query.data?.accepted ?? {})));
   const send = useMutation({
@@ -378,9 +380,40 @@ export function useKept() {
     mutationFn: () => discardOffered(restoreEnv(), offered),
     onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
   });
+  const aside = useQuery({
+    queryKey: [...keptKey, 'aside'],
+    queryFn: async () => {
+      const account = session.getState().userId;
+      return account ? await outbox.aside(account) : 0;
+    },
+    enabled: vault.data !== undefined,
+    retry: false,
+  });
+  const dropAside = useMutation({
+    mutationFn: async () => {
+      const account = session.getState().userId;
+      if (account) await outbox.dropAside(account);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keptKey }),
+  });
   // `all`: what is put by of every owner, the undecided included.
   const all = query.data?.items ?? [];
-  return { items: unsentOf(query.data ?? null), all, offered, retry, copy, discard, remove, leave, send, drop, sendAsked, dropAsked };
+  return {
+    items: unsentOf(query.data ?? null),
+    aside: aside.data ?? 0,
+    dropAside,
+    all,
+    offered,
+    retry,
+    copy,
+    discard,
+    remove,
+    leave,
+    send,
+    drop,
+    sendAsked,
+    dropAsked,
+  };
 }
 
 /** Forgets the opened items (on lock and sign-out). */

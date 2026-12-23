@@ -401,3 +401,75 @@ describe('a copy put by longer ago than a tombstone lasts', () => {
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
   });
 });
+
+describe('what was deleted on the restored server since', () => {
+  it('is not sent, then or once the tombstone is gone, and can be kept as a copy', async () => {
+    const run = setup();
+    run.store.deletedServed.set(`${OWNER}|a`, 4);
+    const first = await sendUnsent(run.env.deps, run.store, [unsent('a', 3)]);
+    expect(first.left).toMatchObject([{ id: 'a', differs: true, gone: true }]);
+    run.store.deletedServed.clear();
+    const again = await sendUnsent(run.env.deps, run.store, first.left);
+    expect(again.left).toMatchObject([{ id: 'a', gone: true }]);
+    expect(run.puts).toEqual([]);
+  });
+});
+
+describe('what is put by when storage or keys fail', () => {
+  it('writes over nothing it could not read, and joins the two once it can', async () => {
+    const data = new Map<string, string>();
+    await putBy({ account: ACCOUNT, outbox: createOutboxStore(storage(data), seal) }, [item('a', 2)]);
+    const factory = storage(data);
+    let broken = true;
+    const flaky = {
+      open: (...args: Parameters<IDBFactory['open']>) => {
+        if (broken) throw new Error('indexeddb');
+        return factory.open(...args);
+      },
+    } as unknown as IDBFactory;
+    const outbox = createOutboxStore(flaky, seal);
+    expect(await putBy({ account: ACCOUNT, outbox }, [item('b', 2)])).toBe(false);
+    broken = false;
+    await putBy({ account: ACCOUNT, outbox }, [item('c', 2)]);
+    expect((await outbox.load(ACCOUNT))?.items.map((entry) => entry.id).sort()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps every set no key opens, says how many, and deletes them when told', async () => {
+    const data = new Map<string, string>();
+    let key = 'one';
+    const keyed = {
+      sealLocal: async (label: string, text: string) => `${key}\n${label}\n${text}`,
+      openLocal: async (label: string, sealed: string) => {
+        if (!sealed.startsWith(`${key}\n`)) throw new Error('wrong key');
+        return sealed.slice(key.length + label.length + 2);
+      },
+    };
+    const outbox = createOutboxStore(storage(data), keyed);
+    await putBy({ account: ACCOUNT, outbox }, [item('a', 2)]);
+    key = 'two';
+    await putBy({ account: ACCOUNT, outbox }, [item('b', 2)]);
+    key = 'three';
+    await putBy({ account: ACCOUNT, outbox }, [item('c', 2)]);
+    expect(await outbox.aside(ACCOUNT)).toBe(2);
+    await outbox.dropAside(ACCOUNT);
+    expect(await outbox.aside(ACCOUNT)).toBe(0);
+    expect((await outbox.load(ACCOUNT))?.items.map((entry) => entry.id)).toEqual(['c']);
+  });
+});
+
+describe('keeping several versions as copies', () => {
+  it('goes on past one the server refuses, and says so', async () => {
+    const run = setup();
+    const differing = [unsent('a', 3), unsent('b', 3)].map((entry) => ({ ...entry, differs: true }));
+    await run.outbox.update(ACCOUNT, () => ({ items: differing, accepted: { [OWNER]: {} } }));
+    const put = run.env.deps.api.putItem;
+    let calls = 0;
+    run.env.deps.api.putItem = async (...args) => {
+      calls += 1;
+      if (calls === 1) throw new ApiError(400, undefined, 'refused');
+      return put(...args);
+    };
+    await expect(saveAsCopies(run.env)).rejects.toBeInstanceOf(ApiError);
+    expect((await run.outbox.load(ACCOUNT))?.items.map((entry) => entry.id)).toEqual(['a']);
+  });
+});

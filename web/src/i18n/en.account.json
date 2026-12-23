@@ -116,6 +116,7 @@
 
   "space.detail.locked": "Space (name locked)",
   "space.detail.meta": "You are {role} · {members, plural, one {# member} other {# members}} · {collections, plural, one {# collection} other {# collections}}",
+  "space.detail.metaInvited": "You are {role}",
   "space.detail.notConfirmed": "You haven't been confirmed in this space yet, so its names and keys stay closed to you. Ask an admin to confirm you.",
 
   "space.files.title": "Files no item uses",

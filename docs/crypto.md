@@ -1422,7 +1422,9 @@ keeps one of them from freezing it.
   deletions again, all of them; in the account's own vault it makes the ones younger than 180 days
   again and keeps the older to hold by. A deletion is forgotten only once the server is seen to hold
   the item again and the deletion is put by to be made anew. More than 20 at once are named to the
-  person first, who has them deleted or keeps the items.
+  person first, who has them deleted or keeps the items. In the web vault, a copy put by of an item
+  the restored server says is deleted is never sent under that id: the person keeps it as a new item
+  or gives it up.
 - **Leaving items out.** A list signed over one that can't be read carries the entries of the old one
   that still match what is served. Where it would still leave out an item the client has not seen
   deleted, the client names the items and signs only once the person has said so. So does a blank

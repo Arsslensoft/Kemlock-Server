@@ -18,6 +18,8 @@ function forgetCachedData(): void {
   queryClient.removeQueries({
     predicate: (query) => !KEPT_QUERIES.has(String(query.queryKey[0])),
   });
+  // A finished save or restore keeps what it was given and what it answered.
+  queryClient.getMutationCache().clear();
 }
 
 /** Forgets the keys but keeps the tokens: the master password opens the vault again. */

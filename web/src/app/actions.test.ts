@@ -28,6 +28,18 @@ describe('locking the vault', () => {
     session.end();
   });
 
+  it('drops what finished changes were given and answered', async () => {
+    session.signedIn({ email: 'sam@example.co', userId: 'u', deviceId: 'd', admin: false });
+    session.unlocked();
+    const change = queryClient.getMutationCache().build(queryClient, {
+      mutationFn: async () => ({ left: [{ data: { password: 'secret' } }] }),
+    });
+    await change.execute(undefined);
+    await lockVault();
+    expect(queryClient.getMutationCache().getAll()).toEqual([]);
+    session.end();
+  });
+
   it('forgets the cached data even when locking the worker fails', async () => {
     const lock = vi.spyOn(vaultCrypto, 'lock').mockRejectedValueOnce(new Error('worker crashed'));
     try {
