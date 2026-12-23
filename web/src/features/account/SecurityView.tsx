@@ -9,6 +9,7 @@ import { QrCode } from '@/ui/QrCode';
 import '@/styles/account.css';
 import { DeleteAccountCard, type DeleteAccountProps } from './DeleteAccountCard';
 import { EmergencyCard, type EmergencyCardProps } from './EmergencyCard';
+import { FirstPasswordCard, type FirstPasswordCardProps } from './FirstPasswordCard';
 import { groupSecret } from './emergencyModel';
 import { PasskeysCard, type PasskeysCardProps } from './PasskeysCard';
 import { SignedWritesCard, type SignedWritesProps } from './SignedWritesCard';
@@ -66,6 +67,8 @@ export interface SecurityViewProps {
   /** Rotating the root key: a new one, and everything it protects moved under it. */
   rotateKeys?: RotateKeysProps | undefined;
   /** Signed writes only for the account's own vault: turn on, turn off with the password. */
+  /** Set for an account with no master password: where it can set its first one. */
+  firstPassword?: FirstPasswordCardProps | undefined;
   signedWrites?: SignedWritesProps | undefined;
   /** The danger zone: delete the account. */
   deleteAccount?: DeleteAccountProps | undefined;
@@ -97,6 +100,7 @@ export function SecurityView({
   secondSteps,
   recoveryKit,
   rotateKeys,
+  firstPassword,
   signedWrites,
   deleteAccount,
 }: SecurityViewProps) {
@@ -352,6 +356,7 @@ export function SecurityView({
         </div>
 
         <div className="acct-col">
+          {firstPassword ? <FirstPasswordCard {...firstPassword} /> : null}
           <EmergencyCard {...emergency} />
 
           {signedWrites ? <SignedWritesCard {...signedWrites} /> : null}

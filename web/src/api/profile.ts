@@ -5,7 +5,7 @@
 // record, the new KDF settings and the root key wrapped for them.
 import type { Api } from './client';
 import type { PasswordProof } from './eraseAccount';
-import type { Proof } from './twoStep';
+import type { Proof, WebauthnProof } from './twoStep';
 import type { KdfDto, TokenResponse } from './types';
 
 export interface ProfileDto {
@@ -85,6 +85,19 @@ export function createProfileApi(http: Http) {
         path: '/kem/v1/account/credentials/start',
         body: email === undefined ? { request } : { request, email },
       }),
+    /**
+     * The same first answer for an account with no password record, which the server allows only
+     * where it took the account over from another server (403 `no-password` elsewhere).
+     */
+    firstPasswordStart: (request: string) =>
+      http.request<{ response: string; ticket: string }>({
+        method: 'POST',
+        path: '/kem/v1/account/password/first/start',
+        body: { request },
+      }),
+    /** Stores that first record. `proof` is a passkey's or security key's answer, nothing else. */
+    firstPassword: (first: NewCredential & { proof: WebauthnProof }) =>
+      http.send({ method: 'POST', path: '/kem/v1/account/password/first', body: first }),
     changePassword: (change: PasswordChange) =>
       http.request<PasswordChanged>({ method: 'PUT', path: '/kem/v1/account/password', body: change }),
     /** Mails a link to the new address; nothing changes until it is opened. */
