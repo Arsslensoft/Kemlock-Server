@@ -102,8 +102,8 @@ where
             })
     }
 
-    /// Checks the answer and signs the device in. A wrong, repeated or stale answer is
-    /// `Unauthorized`.
+    /// Checks the answer and signs the device in. A wrong, used or expired code is
+    /// `CodeWrong`; another device key, or a method the account hasn't, is `Unauthorized`.
     pub async fn verify(&self, input: TwoStepInput) -> Result<TokenPair, AppError> {
         if input.method != TwoFactorMethod::Email {
             return Err(AppError::Invalid(
@@ -134,7 +134,8 @@ where
             .ok_or(AppError::Unauthorized)?;
         self.two_step
             .verify_login(&user, factor.method, &input.code)
-            .await?;
+            .await
+            .map_err(AppError::of_step_code)?;
         let device = self
             .sessions
             .register_device(
@@ -214,7 +215,7 @@ where
     }
 
     /// Checks the code, removes every method and signs the device in. A wrong or spent code is
-    /// `Unauthorized`.
+    /// `CodeWrong`; another device key is `Unauthorized`.
     pub async fn recover(
         &self,
         challenge: &[u8],
@@ -234,7 +235,10 @@ where
             return Err(AppError::AccountDisabled);
         }
         ensure_not_pending(&self.users, user.id).await?;
-        self.recovery.recover(user.id, code).await?;
+        self.recovery
+            .recover(user.id, code)
+            .await
+            .map_err(AppError::of_step_code)?;
         let device = self
             .sessions
             .register_device(

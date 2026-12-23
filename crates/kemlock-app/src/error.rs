@@ -12,6 +12,10 @@ pub enum AppError {
     /// Wrong credentials, code or token. Deliberately says nothing more.
     #[error("unauthorized")]
     Unauthorized,
+    /// A wrong, used or expired code (authenticator app, mailed or recovery) at the second step of
+    /// a sign-in whose first step was right. Logged as a failed attempt, as `Unauthorized` is.
+    #[error("the code is wrong or has expired")]
+    CodeWrong,
     /// A genuine sign-in challenge that is too old, or whose account has ended its sessions since
     /// the first step: the sign-in starts again from there. A challenge this server did not seal is
     /// [`AppError::Invalid`].
@@ -118,6 +122,14 @@ impl From<SetupError> for AppError {
 }
 
 impl AppError {
+    /// The refusal of a second step's code check: the `Unauthorized` it answers is a wrong code.
+    pub(crate) fn of_step_code(self) -> Self {
+        match self {
+            AppError::Unauthorized => AppError::CodeWrong,
+            other => other,
+        }
+    }
+
     /// An item rule failure; a stale write becomes a `Conflict` naming the item, and an id under
     /// another owner becomes `ItemTaken`, as the store would answer it.
     pub fn from_item(item: ItemId, e: ItemError) -> Self {

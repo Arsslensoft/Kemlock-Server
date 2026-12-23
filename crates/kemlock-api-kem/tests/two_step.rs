@@ -1829,3 +1829,110 @@ async fn an_app_codes_challenge_expires_after_five_minutes_and_a_tampered_one_is
     // Tampering with an expired one says no more than tampering with a fresh one.
     every_route_says(&rig, &device, &json!(b64(&bytes)), "invalid-request").await;
 }
+
+#[tokio::test]
+async fn a_wrong_code_after_a_right_password_says_so_and_nothing_else_changes() {
+    let rig = rig();
+    let session = rig
+        .account_with(
+            TwoFactorMethod::Email,
+            PURPOSE_EMAIL,
+            r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+        )
+        .await;
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    rig.app
+        .store
+        .put(&TwoFactor {
+            user,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: rig
+                .app
+                .crypto
+                .seal(PURPOSE_TOTP, b"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+            enabled: true,
+            created_at: rig.app.clock.now(),
+        })
+        .await
+        .expect("the row is stored");
+
+    // A wrong password is answered as before.
+    let device = rig.device();
+    let (_, request) =
+        kemlock_crypto::opaque::client_login_start(&common::PASSWORD).expect("client login start");
+    let started = rig
+        .call(
+            &device,
+            "/kem/v1/auth/opaque/start",
+            json!({"email": EMAIL, "request": b64(&request)}),
+        )
+        .await;
+    let refused = rig
+        .call(
+            &device,
+            "/kem/v1/auth/opaque/finish",
+            json!({
+                "email": EMAIL,
+                "loginState": started.json()["loginState"],
+                "finalization": b64(&[7; 64]),
+                "device": test_device(),
+            }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.problem(), "unauthorized");
+
+    let first = sign_in_reply(&device, EMAIL, test_device()).await;
+    let challenge = first.json()["challenge"].clone();
+    // So is a challenge somebody changed.
+    let mut bytes = unb64(challenge.as_str().expect("a challenge"));
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let tampered = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": b64(&bytes), "code": "wrong!"}),
+        )
+        .await;
+    assert_eq!(tampered.status, StatusCode::BAD_REQUEST);
+    assert_eq!(tampered.problem(), "invalid-request");
+
+    // Every route that takes a code.
+    let email = "/kem/v1/auth/two-factor/email";
+    let recovery = "/kem/v1/auth/two-factor/recovery";
+    for (uri, body) in [
+        (
+            "/kem/v1/auth/two-factor",
+            json!({"challenge": challenge, "method": "totp", "code": "wrong!"}),
+        ),
+        (email, json!({"challenge": challenge, "code": "wrong!"})),
+        (
+            recovery,
+            json!({"challenge": challenge, "code": "A".repeat(32)}),
+        ),
+    ] {
+        let reply = rig.call(&device, uri, body).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(reply.problem(), "code-wrong", "{uri}");
+    }
+    // Another device key learns nothing of the code.
+    let thief = rig.device();
+    for uri in [email, recovery] {
+        let reply = rig
+            .call(&thief, uri, json!({"challenge": challenge, "code": "wrong!"}))
+            .await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}");
+        assert_eq!(reply.problem(), "unauthorized", "{uri}");
+    }
+    // Five tries are used up.
+    let waiting = rig
+        .call(
+            &device,
+            email,
+            json!({"challenge": challenge, "code": "wrong!"}),
+        )
+        .await;
+    assert_eq!(waiting.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(waiting.problem(), "rate-limited");
+}

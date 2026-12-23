@@ -63,7 +63,8 @@ impl Problem {
     }
 
     /// A code entered while setting a second step up that isn't the right one. Not a 401: the
-    /// session is good, and clients word a 401 as a wrong password.
+    /// session is good, and clients word a 401 as a wrong password. At sign-in, where there is no
+    /// session yet, the same slug is a 401 ([`AppError::CodeWrong`]).
     pub fn code_wrong() -> Self {
         Problem::new(
             StatusCode::BAD_REQUEST,
@@ -155,6 +156,11 @@ impl From<AppError> for Problem {
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
                 "The credentials are wrong or have expired",
+            ),
+            AppError::CodeWrong => Problem::new(
+                StatusCode::UNAUTHORIZED,
+                "code-wrong",
+                "The code is wrong or has expired",
             ),
             AppError::ChallengeExpired => Problem::new(
                 StatusCode::BAD_REQUEST,
