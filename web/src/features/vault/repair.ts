@@ -33,7 +33,9 @@ export async function findUnlisted(deps: FindDeps, store: VaultStore): Promise<V
   const found = new Map<string, VaultItem>();
   for (const item of store.items.values()) if (item.unsigned && item.data !== null) found.set(item.id, item);
   for (const { dto, verdict } of [...store.held.values()]) {
-    if (verdict !== 'unsigned' || dto.deleted) continue;
+    // What a writer who may write no more left is offered only where nothing was accepted of it.
+    const former = verdict === 'former' && !store.items.has(dto.id);
+    if ((verdict !== 'unsigned' && !former) || dto.deleted) continue;
     const item = await openDto(deps.crypto, dto, deps.ensureSpaceKeys);
     if (item?.data) found.set(item.id, item);
   }

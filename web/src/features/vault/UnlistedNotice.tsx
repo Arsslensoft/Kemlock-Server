@@ -6,15 +6,39 @@ import { describeError } from '@/lib/errors';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { Notice } from '@/ui/Notice';
-import { HeldContent } from './HeldContent';
+import { HeldContent, hasHidden } from './HeldContent';
 import { useCanWrite, useOldCopies, useUnlisted, useUnsignedDeletions } from './hooks';
 import type { UnsignedDeletion } from './repair';
-import { type VaultItem, itemName } from './vault';
+import { type VaultItem, itemName, vaultStore } from './vault';
 
 /** The most names a notice lists. */
 const SHOWN = 200;
 /** The most items one review shows, and so the most that keeping them signs. */
 const REVIEWED = 20;
+
+/**
+ * What is set aside and this account may not keep (it may only view, or holds the key read-only):
+ * it can read it. Nothing is signed.
+ */
+export function SetAsideView({ items }: { items: VaultItem[] }) {
+  const t = useT();
+  if (items.length === 0) return null;
+  return (
+    <Notice tone="warn">
+      <p>{t('repair.setAside', { count: items.length })}</p>
+      <ul>
+        {items.slice(0, SHOWN).map((item) => (
+          <li key={item.id}>
+            <details>
+              <summary>{itemName(item)}</summary>
+              {item.data ? <HeldContent data={item.data} /> : null}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </Notice>
+  );
+}
 
 /** The items deleted without a signature, each with keep and delete. */
 export function DeletionsNoticeView({
@@ -78,11 +102,15 @@ function Settle({
   const canWrite = useCanWrite();
   // An older copy nothing here accepted is kept only after the person has read it.
   const [reading, setReading] = useState<UnsignedDeletion | null>(null);
+  const [seen, setSeen] = useState(false);
   const offered = items.filter((deletion) =>
     deletion.item
       ? !deletion.item.readOnlyKey && canWrite(deletion.item)
       : canWrite({ owner: deletion.dto.owner, collectionId: deletion.dto.collectionId } as VaultItem),
   );
+  const unsettled = oldCopies
+    ? items.flatMap((deletion) => (deletion.item && !offered.includes(deletion) ? [deletion.item] : []))
+    : [];
   const failure = keep.error ?? remove.error;
   const described = failure ? describeError(failure) : undefined;
   return (
@@ -92,7 +120,11 @@ function Settle({
         deletions={offered}
         busy={keep.isPending || remove.isPending}
         error={described ? t(described.id, described.values) : undefined}
-        onKeep={(deletion) => (oldCopies ? setReading(deletion) : keep.mutate(deletion))}
+        onKeep={(deletion) => {
+          if (!oldCopies) return keep.mutate(deletion);
+          setSeen(false);
+          setReading(deletion);
+        }}
         onDelete={(deletion) => remove.mutate(deletion)}
       />
       <ConfirmDialog
@@ -103,11 +135,14 @@ function Settle({
         title={reading?.item ? itemName(reading.item) : ''}
         confirmLabel={t('repair.deleted.keep')}
         pending={keep.isPending}
+        blocked={Boolean(reading?.item?.data && hasHidden(reading.item.data) && !seen)}
         error={described ? t(described.id, described.values) : undefined}
         onConfirm={() => reading && keep.mutate(reading, { onSuccess: () => setReading(null) })}
       >
-        {reading?.item?.data ? <HeldContent data={reading.item.data} /> : null}
+        {reading?.item?.data && hasHidden(reading.item.data) && !seen ? <p>{t('repair.content.first')}</p> : null}
+        {reading?.item?.data ? <HeldContent data={reading.item.data} onShown={() => setSeen(true)} /> : null}
       </ConfirmDialog>
+      <SetAsideView items={unsettled} />
     </>
   );
 }
@@ -118,13 +153,28 @@ export function UnlistedNotice() {
   const canWrite = useCanWrite();
   // What the person was shown, so that exactly that is signed.
   const [reviewing, setReviewing] = useState<VaultItem[] | null>(null);
+  // The items whose hidden values were shown, of those being reviewed.
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const offered = items.filter((item) => !item.readOnlyKey && canWrite(item));
-  if (offered.length === 0 && reviewing === null) return <Deletions />;
+  // Held aside and not this account's to keep: in no list it sees, so shown here to read.
+  const unsettled = items.filter((item) => !offered.includes(item) && !vaultStore.items.has(item.id));
+  if (offered.length === 0 && reviewing === null) {
+    return (
+      <>
+        <Deletions />
+        <SetAsideView items={unsettled} />
+      </>
+    );
+  }
   const listed = reviewing ?? [];
+  const unseen = listed
+    .slice(0, REVIEWED)
+    .some((item) => item.data !== null && hasHidden(item.data) && !seen.has(item.id));
   const described = keep.error ? describeError(keep.error) : undefined;
   return (
     <>
       <Deletions />
+      <SetAsideView items={unsettled} />
       {offered.length > 0 ? (
         <Notice tone="warn">
           <p>{t('repair.notice', { count: offered.length })}</p>
@@ -133,6 +183,7 @@ export function UnlistedNotice() {
               size="small"
               onPress={() => {
                 keep.reset();
+                setSeen(new Set());
                 setReviewing(offered);
               }}
             >
@@ -149,15 +200,19 @@ export function UnlistedNotice() {
         title={t('repair.title')}
         confirmLabel={t('repair.keep')}
         pending={keep.isPending}
+        blocked={unseen}
         error={described ? t(described.id, described.values) : undefined}
         onConfirm={() => keep.mutate(listed.slice(0, REVIEWED), { onSuccess: () => setReviewing(null) })}
       >
         <p>{t('repair.body')}</p>
+        {unseen ? <p>{t('repair.content.first')}</p> : null}
         <ul>
           {listed.slice(0, REVIEWED).map((item) => (
             <li key={item.id}>
               <b>{itemName(item)}</b>
-              {item.data ? <HeldContent data={item.data} /> : null}
+              {item.data ? (
+                <HeldContent data={item.data} onShown={() => setSeen((before) => new Set(before).add(item.id))} />
+              ) : null}
             </li>
           ))}
         </ul>

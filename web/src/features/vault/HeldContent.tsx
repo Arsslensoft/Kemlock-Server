@@ -14,12 +14,16 @@ const SKIPPED = new Set(['id', 'updatedAt', 'addedAt']);
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
 
-export function HeldContent({ data }: { data: ItemData }) {
+const contentOf = (data: ItemData) =>
+  Object.entries(data).filter(([key, value]) => !SKIPPED.has(key) && value !== undefined && value !== null && value !== '');
+
+/** Whether some of it is hidden until asked for: that is to be shown before anything is signed. */
+export const hasHidden = (data: ItemData): boolean => contentOf(data).some(([key]) => !PLAIN.has(key));
+
+export function HeldContent({ data, onShown }: { data: ItemData; onShown?: (() => void) | undefined }) {
   const t = useT();
   const [shown, setShown] = useState(false);
-  const entries = Object.entries(data).filter(
-    ([key, value]) => !SKIPPED.has(key) && value !== undefined && value !== null && value !== '',
-  );
+  const entries = contentOf(data);
   return (
     <>
       <dl>
@@ -31,7 +35,13 @@ export function HeldContent({ data }: { data: ItemData }) {
         ))}
       </dl>
       {entries.some(([key]) => !PLAIN.has(key)) ? (
-        <Button size="small" onPress={() => setShown(!shown)}>
+        <Button
+          size="small"
+          onPress={() => {
+            setShown(!shown);
+            if (!shown) onShown?.();
+          }}
+        >
           {t(shown ? 'repair.content.hide' : 'repair.content.show')}
         </Button>
       ) : null}

@@ -13,6 +13,7 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   pending,
+  blocked,
   error,
 }: {
   isOpen: boolean;
@@ -22,6 +23,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   onConfirm: () => void;
   pending?: boolean;
+  /** Something is still to be done in the dialog before it can be confirmed. */
+  blocked?: boolean;
   /** Why the last try failed, already worded. Shown inside the dialog, which stays open. */
   error?: ReactNode;
 }) {
@@ -49,7 +52,7 @@ export function ConfirmDialog({
                 <Button isDisabled={pending} onPress={close}>
                   {t('action.cancel')}
                 </Button>
-                <Button variant="danger" isDisabled={pending} onPress={onConfirm}>
+                <Button variant="danger" isDisabled={pending || blocked} onPress={onConfirm}>
                   {confirmLabel}
                 </Button>
               </div>
