@@ -517,12 +517,10 @@ impl PeerRepo for MemoryStore {
         let mut st = self.lock();
         let me = st.server;
         for vault in st.vaults.values_mut() {
-            if vault.home == me {
-                // Nothing a server that is no longer a peer signed waits to be accepted.
-                vault
-                    .held_demotion
-                    .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
-            }
+            // Nothing a server that is no longer a peer signed waits to be accepted.
+            vault
+                .held_demotion
+                .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
             if vault.home == me && vault.replicas.contains(&id) {
                 vault.replicas.retain(|r| *r != id);
                 if vault.replicas.is_empty() {

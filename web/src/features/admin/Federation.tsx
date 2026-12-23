@@ -27,9 +27,14 @@ function held(vault: FedVault) {
   return vault.heldDemotion ? [vault.heldDemotion] : [];
 }
 
-/** The held promotions that can be accepted: one for the vault's own epoch is a second home. */
+/** Whether a held promotion is a second home. Older servers only name the one at the vault's epoch. */
+function isSplit(vault: FedVault, promotion: { epoch: number; split?: boolean }) {
+  return promotion.split ?? promotion.epoch === vault.epoch;
+}
+
+/** The held promotions that can be accepted: all but a second home. */
 function acceptable(vault: FedVault) {
-  return held(vault).filter((promotion) => promotion.epoch !== vault.epoch);
+  return held(vault).filter((promotion) => !isSplit(vault, promotion));
 }
 
 /** An offer that waits: who asks, and for a vault held here, which servers it adds and removes. */
@@ -430,7 +435,7 @@ export function FederationView({
                     <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
                     <td>
                       {held(vault).map((promotion) =>
-                        promotion.epoch === vault.epoch ? (
+                        isSplit(vault, promotion) ? (
                           <div key={promotion.newHomeId}>
                             <span className="tag warn">{t('admin.fed.split.tag')}</span>
                             <div className="adm-cell-sub">{t('admin.fed.split', { peer: nameOf(promotion.newHomeId) })}</div>

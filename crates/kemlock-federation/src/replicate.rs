@@ -3028,10 +3028,24 @@ mod tests {
         assert_eq!((at_b.home, at_b.epoch), (ib.server, 2));
         assert_eq!((at_c.home, at_c.epoch), (ic.server, 2));
         assert_eq!(at_b.held_demotion, vec![by_c]);
-        assert_eq!(at_c.held_demotion, vec![by_b]);
+        assert_eq!(at_c.held_demotion, vec![by_b.clone()]);
         assert!(c.accept_demotion(vault).await.is_err());
 
-        // Unpairing the other home is one way out, and it takes its claim along.
+        // Unpairing the other home is one way out, and it takes its claim along: on a third
+        // server too, which is home of neither.
+        let third = Replica::new(MemoryStore::new(ia.server), Arc::new(ia.clone()));
+        third.pin_peer(&ib.descriptor, NOW).await.expect("pin");
+        let mut kept = at_c.clone();
+        kept.held_demotion = vec![by_b.clone()];
+        third.store.put_vault(&kept).await.expect("put");
+        third.store.remove_peer(ib.server).await.expect("unpaired");
+        let at_third = third
+            .store
+            .get_vault(vault)
+            .await
+            .expect("get")
+            .expect("vault");
+        assert!(at_third.held_demotion.is_empty());
         c.store.remove_peer(ib.server).await.expect("unpaired");
         let at_c = c.store.get_vault(vault).await.expect("get").expect("vault");
         assert!(at_c.held_demotion.is_empty());

@@ -541,8 +541,10 @@ check, which is why an admin does it, with a step-up token.
 
 **Two homes.** When two admins promote before their servers hear of each other, both are home at
 the same epoch, and each refuses the other's home records. A server told of a second home for the
-epoch it has answers as it does for any passed epoch, keeps the record with the held promotions
-(its epoch is the vault's own), and the console says the vault has two homes. Nothing joins them:
+epoch it has answers as it does for any passed epoch, keeps the record with the held promotions,
+and the console says the vault has two homes. The same goes when one side was promoted again
+meanwhile: a promotion that starts the next epoch from a home the server never had, or names another
+home for an epoch it has passed, is kept and marked `split`. Nothing joins them:
 decide which server people use and unpair the other, which drops the record. Only a server that has
 this says so; an older one refuses the record and keeps quiet.
 

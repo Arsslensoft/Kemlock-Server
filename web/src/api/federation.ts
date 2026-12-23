@@ -152,9 +152,9 @@ export interface WireVault {
   waitingChanges: number;
   waitingNote: string | null;
   /** A promotion another server signed to become this vault's home, waiting for this server's admin. */
-  heldDemotion?: { newHome: string; epoch: number; issuedAt: number } | null;
+  heldDemotion?: { newHome: string; epoch: number; issuedAt: number; split?: boolean } | null;
   /** Every promotion that waits, one for each server that would become the home. */
-  heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number }>;
+  heldPromotions?: Array<{ newHome: string; epoch: number; issuedAt: number; split?: boolean }>;
 }
 
 export interface WireOffer {
@@ -386,9 +386,14 @@ function vaultOf(vault: WireVault): FedVault {
     waitingNote: vault.waitingNote,
     request: null,
     heldDemotion: vault.heldDemotion
-      ? { newHomeId: vault.heldDemotion.newHome, epoch: vault.heldDemotion.epoch, at: vault.heldDemotion.issuedAt }
+      ? {
+          newHomeId: vault.heldDemotion.newHome,
+          epoch: vault.heldDemotion.epoch,
+          at: vault.heldDemotion.issuedAt,
+          split: vault.heldDemotion.split,
+        }
       : null,
-    heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt })),
+    heldPromotions: (vault.heldPromotions ?? []).map((p) => ({ newHomeId: p.newHome, epoch: p.epoch, at: p.issuedAt, split: p.split })),
   };
 }
 

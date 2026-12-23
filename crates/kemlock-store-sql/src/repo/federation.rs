@@ -1188,26 +1188,27 @@ impl PeerRepo for SqlStore {
         let txn = self.writer().begin().await.store()?;
         lock_meta(&txn).await?;
         // Our vaults lose it from their replica order, so a server paired again holds nothing an
-        // admin didn't choose again.
-        let homed = vault_federation::Entity::find()
-            .filter(vault_federation::Column::Home.eq(me.0))
+        // admin didn't choose again. Its promotions go from every vault held here.
+        let held = vault_federation::Entity::find()
             .all(&txn)
             .await
             .store()?;
-        for row in homed {
+        for row in held {
             let mut vault = row.into_domain()?;
             // Nothing a server that is no longer a peer signed waits to be accepted.
             let waiting = vault.held_demotion.len();
             vault
                 .held_demotion
                 .retain(|r| !peek_promotion(r).is_ok_and(|p| p.new_home == id));
-            let listed = vault.replicas.contains(&id);
+            let listed = vault.home == me && vault.replicas.contains(&id);
             if !listed && vault.held_demotion.len() == waiting {
                 continue;
             }
-            vault.replicas.retain(|r| *r != id);
-            if listed && vault.replicas.is_empty() {
-                vault.policy = Policy::Local;
+            if listed {
+                vault.replicas.retain(|r| *r != id);
+                if vault.replicas.is_empty() {
+                    vault.policy = Policy::Local;
+                }
             }
             write_vault(&txn, &vault).await?;
         }

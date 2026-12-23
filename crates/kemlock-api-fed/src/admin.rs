@@ -549,6 +549,9 @@ pub(crate) struct HeldDemotionDto {
     epoch: u64,
     /// When it signed the promotion, in Unix seconds.
     issued_at: u64,
+    /// The vault has two homes: this promotion can't follow from the settings here, so it can't
+    /// be accepted.
+    split: bool,
 }
 
 /// A promotion held for this server's admin: the vault, the server that would become its home and
@@ -799,6 +802,7 @@ fn settings_dto(settings: &VaultFederation, is_home: bool) -> VaultDto {
             new_home: p.new_home,
             epoch: p.epoch,
             issued_at: p.issued_at,
+            split: kemlock_federation::home::rivals(settings, &p),
         })
         .collect();
     VaultDto {
