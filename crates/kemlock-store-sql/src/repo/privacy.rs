@@ -5,6 +5,7 @@
 //! handle is used inside it: on SQLite the writer pool holds one connection, so a call through
 //! `self.writer()` while the transaction is open would wait for itself.
 
+use super::federation_forget::other_home;
 use super::items::lock_meta;
 use crate::convert::{corrupt, utc};
 use crate::error::{StoreResult, is_unique_violation, map_db};
@@ -1064,30 +1065,45 @@ pub(crate) async fn erase_replica_vault(
     })
 }
 
+/// What must still hold as an account is erased.
+#[derive(Clone, Copy)]
+enum When {
+    Now,
+    /// Its erasure is still scheduled for this time or earlier.
+    Due(OffsetDateTime),
+    /// No server but this peer speaks for the copy.
+    StillOf(ServerId),
+}
+
 impl SqlStore {
-    /// Erases an account in one transaction. With `check_owners` it refuses (`OWNER_REQUIRED`) while
-    /// the account is the only owner of a space that has other members: the retention job and the
-    /// account's own erasure. Forgetting a peer's account copies (federation) passes `false`: the
-    /// peer's spaces go with the peer, and a copy that was the owner of a space with local members
-    /// is the peer's to lose.
-    pub(super) async fn erase_account(
-        &self,
-        user: &User,
-        check_owners: bool,
-    ) -> Result<ErasedRows, StoreError> {
-        self.erase_account_if_due(user, check_owners, None)
+    /// Erases an account in one transaction. It refuses (`OWNER_REQUIRED`) while the account is
+    /// the only owner of a space that has other members.
+    pub(super) async fn erase_account(&self, user: &User) -> Result<ErasedRows, StoreError> {
+        self.erase_account_when(user, true, When::Now)
             .await?
             .ok_or(StoreError::NotFound)
     }
 
-    /// [`erase_account`](SqlStore::erase_account); with `due_at`, only when the account's erasure
-    /// is still scheduled for then or earlier (`None` otherwise). The schedule goes first, in the
-    /// same transaction, so a cancellation is either seen here or waits and finds nothing.
-    async fn erase_account_if_due(
+    /// Erases the account copy `user` of the unpaired `peer`, without the owner check: the peer's
+    /// spaces go with the peer, and a copy that was the owner of a space with local members is
+    /// the peer's to lose. `None`, and nothing erased, when another server speaks for it by now.
+    pub(super) async fn erase_copy_of(
+        &self,
+        user: &User,
+        peer: ServerId,
+    ) -> Result<Option<ErasedRows>, StoreError> {
+        self.erase_account_when(user, false, When::StillOf(peer))
+            .await
+    }
+
+    /// Erases an account in one transaction, only while `when` still holds (`None` otherwise).
+    /// It is read in the erasing transaction, after its locks: a scheduled erasure
+    /// goes first, so a cancellation is either seen here or waits and finds nothing.
+    async fn erase_account_when(
         &self,
         user: &User,
         check_owners: bool,
-        due_at: Option<OffsetDateTime>,
+        when: When,
     ) -> Result<Option<ErasedRows>, StoreError> {
         // The spaces to lock, read outside the transaction: on MySQL a transaction reads, ever
         // after, what was there at its first plain read, which must come after the locks.
@@ -1115,7 +1131,15 @@ impl SqlStore {
                 .await
                 .store()?;
         }
-        if let Some(now) = due_at {
+        if let When::StillOf(peer) = when
+            && other_home(&txn, user.id, peer, self.origin())
+                .await?
+                .is_some()
+        {
+            txn.rollback().await.store()?;
+            return Ok(None);
+        }
+        if let When::Due(now) = when {
             let taken = pending_erasures::Entity::delete_many()
                 .filter(pending_erasures::Column::UserId.eq(user.id.0))
                 .filter(pending_erasures::Column::DueAt.lte(utc(now)))
@@ -1245,7 +1269,7 @@ impl AccountEraser for SqlStore {
     /// The owners are checked again in the erasure's own transaction, under the spaces' row locks:
     /// the use case read them before, and a scheduled erasure runs long after it was asked for.
     async fn erase_user(&self, user: &User) -> Result<ErasedRows, StoreError> {
-        self.erase_account(user, true).await
+        self.erase_account(user).await
     }
 
     async fn erase_due_user(
@@ -1253,7 +1277,7 @@ impl AccountEraser for SqlStore {
         user: &User,
         now: OffsetDateTime,
     ) -> Result<Option<ErasedRows>, StoreError> {
-        self.erase_account_if_due(user, true, Some(now)).await
+        self.erase_account_when(user, true, When::Due(now)).await
     }
 
     async fn schedule_erasure(

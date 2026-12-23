@@ -11,6 +11,7 @@ use super::federation::lock_meta;
 use super::privacy::{delete_owner_data, delete_space};
 use crate::error::StoreResult;
 use crate::store::SqlStore;
+use crate::tables::federation::vault_federation;
 use crate::tables::federation_wiring::{replicated_accounts, vault_offers};
 use crate::tables::items::owner_parts;
 use crate::tables::space_tables::members;
@@ -20,43 +21,59 @@ use kemlock_domain::{Owner, ServerId, SpaceId, UserId};
 use kemlock_federation::forget::{Forgetting, Forgotten};
 use kemlock_federation::ports::{ReplicaStore, VaultRepo};
 use sea_orm::sea_query::Expr;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+};
 use uuid::Uuid;
 
-impl SqlStore {
-    /// The server other than `peer` that now speaks for the account copy `user`, if any: the
-    /// home of its personal vault (a promotion moved it), or else the home of a space the account
-    /// is still a member of (this server, for one that is not federated). The spaces `peer` homes
-    /// are deleted before this is asked.
-    async fn other_home(
-        &self,
-        user: UserId,
-        peer: ServerId,
-    ) -> Result<Option<ServerId>, StoreError> {
-        if let Some(vault) = VaultRepo::get_vault(self, Owner::User(user)).await?
-            && vault.home != peer
-        {
-            return Ok(Some(vault.home));
-        }
-        let spaces: Vec<Uuid> = members::Entity::find()
-            .select_only()
-            .column(members::Column::SpaceId)
-            .filter(members::Column::UserId.eq(user.0))
-            .into_tuple()
-            .all(self.reader())
-            .await
-            .store()?;
-        for space in spaces {
-            let home = VaultRepo::get_vault(self, Owner::Space(SpaceId(space)))
-                .await?
-                .map_or(ReplicaStore::server_id(self), |v| v.home);
-            if home != peer {
-                return Ok(Some(home));
-            }
-        }
-        Ok(None)
+/// The server other than `peer` that now speaks for the account copy `user`, if any: the home of
+/// its personal vault (a promotion moved it), or else the home of a space the account is still a
+/// member of (`me`, for one that is not federated). The spaces `peer` homes are deleted before this
+/// is asked.
+///
+/// Read it on the transaction that deletes, after its locks: a promotion committed in between
+/// moves the account away from `peer`.
+pub(super) async fn other_home(
+    txn: &DatabaseTransaction,
+    user: UserId,
+    peer: ServerId,
+    me: ServerId,
+) -> Result<Option<ServerId>, StoreError> {
+    if let Some(home) = home_of(txn, Owner::User(user)).await?
+        && home != peer
+    {
+        return Ok(Some(home));
     }
+    let spaces: Vec<Uuid> = members::Entity::find()
+        .select_only()
+        .column(members::Column::SpaceId)
+        .filter(members::Column::UserId.eq(user.0))
+        .into_tuple()
+        .all(txn)
+        .await
+        .store()?;
+    for space in spaces {
+        let home = home_of(txn, Owner::Space(SpaceId(space)))
+            .await?
+            .unwrap_or(me);
+        if home != peer {
+            return Ok(Some(home));
+        }
+    }
+    Ok(None)
+}
 
+/// The home of `vault`, where it has a federation row.
+async fn home_of(txn: &DatabaseTransaction, vault: Owner) -> Result<Option<ServerId>, StoreError> {
+    let (owner_type, owner_id) = owner_parts(vault);
+    Ok(vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?
+        .map(|row| ServerId(row.home)))
+}
+
+impl SqlStore {
     /// Erases the account copy `user`, if it is a copy, and adds what went to `out`. A copy that
     /// another server speaks for by now is kept, and follows that server: only the personal vault
     /// `peer` still homes goes from it. Says whether anything went.
@@ -76,43 +93,41 @@ impl SqlStore {
         {
             return Ok(false);
         }
-        if let Some(home) = self.other_home(user, peer).await? {
-            let personal = VaultRepo::get_vault(self, Owner::User(user)).await?;
-            // The marker moves and the vault goes together, or neither: moved alone, a later run
-            // would not find the copy by the peer it came from. Under the lock item writes take,
-            // so none lands in a vault just emptied.
-            let txn = self.writer().begin().await.store()?;
-            lock_meta(&txn).await?;
+        let me = self.origin();
+        // The marker moves and the vault goes together, or neither: moved alone, a later run
+        // would not find the copy by the peer it came from. Under the lock item writes take, so
+        // none lands in a vault just emptied, and promotions too, so the home read is the home.
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        if let Some(home) = other_home(&txn, user, peer, me).await? {
+            let personal = home_of(&txn, Owner::User(user)).await?;
             replicated_accounts::Entity::update_many()
                 .col_expr(replicated_accounts::Column::Home, Expr::value(home.0))
                 .filter(replicated_accounts::Column::UserId.eq(user.0))
                 .exec(&txn)
                 .await
                 .store()?;
-            if personal.is_none_or(|v| v.home != peer) {
+            if personal != Some(peer) {
                 txn.commit().await.store()?;
                 return Ok(false);
             }
             // The vault `peer` homes goes; the account stays for the other server's sake.
             let (owner_type, owner_id) = owner_parts(Owner::User(user));
             let mut rows = ErasedRows::default();
-            delete_owner_data(
-                &txn,
-                owner_type,
-                owner_id,
-                ReplicaStore::server_id(self),
-                &mut rows,
-            )
-            .await?;
+            delete_owner_data(&txn, owner_type, owner_id, me, &mut rows).await?;
             txn.commit().await.store()?;
             out.items += rows.items;
             out.blobs.extend(rows.blobs);
             return Ok(true);
         }
+        // The erasure takes the locks in its own order, and asks again under them.
+        txn.commit().await.store()?;
         if let Some(account) = UserRepo::by_id(self, user).await? {
             // Not the account's own erasure: the owner check of that one would refuse a copy that
             // owns a space with local members, and the clean-up of an unpaired peer must finish.
-            let rows = self.erase_account(&account, false).await?;
+            let Some(rows) = self.erase_copy_of(&account, peer).await? else {
+                return Ok(false);
+            };
             out.items += rows.items;
             out.blobs.extend(rows.blobs);
             out.accounts += 1;
@@ -153,6 +168,12 @@ impl Forgetting for SqlStore {
                 }
                 Owner::Space(space) => {
                     let txn = self.writer().begin().await.store()?;
+                    lock_meta(&txn).await?;
+                    // Promoted since the list was read: it is no longer the peer's.
+                    if home_of(&txn, vault.owner).await? != Some(peer) {
+                        txn.commit().await.store()?;
+                        continue;
+                    }
                     let mut rows = ErasedRows::default();
                     match delete_space(&txn, space.0, me, &mut rows).await {
                         Ok(()) => txn.commit().await.store()?,

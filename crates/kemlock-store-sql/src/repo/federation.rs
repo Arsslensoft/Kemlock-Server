@@ -1349,6 +1349,8 @@ impl VaultRepo for SqlStore {
 
     async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
+        // As every write of a vault's home: a delete that reads the home holds this lock.
+        lock_meta(&txn).await?;
         write_vault(&txn, vault).await?;
         // A failure above drops the transaction, which rolls it back.
         txn.commit().await.store()
