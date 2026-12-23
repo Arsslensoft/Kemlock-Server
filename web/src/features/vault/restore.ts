@@ -368,7 +368,7 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
  */
 function readOnce(list: RestoreEnv['list']): RestoreEnv['list'] {
   if (!list) return undefined;
-  const reads = new Map<string, ReturnType<typeof list>>();
+  const reads = new Map<string, Promise<readonly ManifestEntry[] | null>>();
   return (owner) => {
     let read = reads.get(owner);
     if (!read) {
