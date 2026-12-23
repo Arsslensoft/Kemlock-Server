@@ -17,7 +17,7 @@ use crate::tables::change_password_requests;
 use crate::tables::changes;
 use crate::tables::email_confirmations;
 use crate::tables::erased_owners;
-use crate::tables::federation_wiring::signed_out_devices;
+use crate::tables::federation_wiring::{erased_accounts, signed_out_devices};
 use crate::tables::events;
 use crate::tables::federation::{
     change_meta, home_records, item_siblings, peer_cursors, vault_federation,
@@ -319,6 +319,26 @@ async fn queue_blobs(txn: &DatabaseTransaction, blobs: &[BlobId]) -> Result<(), 
             Err(err) => return Err(map_db(err)),
         }
     }
+    Ok(())
+}
+
+/// Notes that the account `user` was erased here, so that no other server's record of it makes it
+/// again. Not for the copies of an unpaired server, which may come back.
+pub(super) async fn mark_account_erased(
+    txn: &DatabaseTransaction,
+    user: Uuid,
+) -> Result<(), StoreError> {
+    erased_accounts::Entity::delete_by_id(user)
+        .exec(txn)
+        .await
+        .store()?;
+    erased_accounts::Entity::insert(erased_accounts::ActiveModel {
+        user_id: Set(user),
+        erased_at: Set(OffsetDateTime::now_utc().unix_timestamp()),
+    })
+    .exec(txn)
+    .await
+    .store()?;
     Ok(())
 }
 
@@ -1020,6 +1040,8 @@ pub(crate) async fn erase_replica_vault(
             // The copy is an account like any other as far as its rows go: devices, tokens, the
             // vault and the row itself.
             rows = erase_in(txn, &model.into_domain()?, me).await?;
+            // Its home erased it: no record of a space brings it back.
+            mark_account_erased(txn, owner_id).await?;
             accounts = 1;
         }
         None => delete_owner_data(txn, owner_type, owner_id, me, &mut rows).await?,
@@ -1165,6 +1187,13 @@ impl SqlStore {
             }
         } else {
             erase_in(&txn, user, self.origin()).await
+        };
+        let checked = match checked {
+            // A person or an admin erased the account, not the removal of the peer it came from.
+            Ok(rows) if !matches!(when, When::StillOf(_)) => {
+                mark_account_erased(&txn, user.id.0).await.map(|()| rows)
+            }
+            other => other,
         };
         match checked {
             Ok(rows) => {

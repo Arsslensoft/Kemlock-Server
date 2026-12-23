@@ -149,6 +149,24 @@ pub(crate) mod signed_out_devices {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+/// `erased_accounts`: accounts erased here, which no other server's record makes again.
+pub(crate) mod erased_accounts {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "erased_accounts")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub user_id: Uuid,
+        pub erased_at: i64,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 /// `replicated_accounts`: accounts here that are copies of a home's.
 pub(crate) mod replicated_accounts {
     use sea_orm::entity::prelude::*;

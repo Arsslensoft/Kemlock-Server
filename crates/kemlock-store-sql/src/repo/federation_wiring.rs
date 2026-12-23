@@ -15,7 +15,7 @@ use crate::tables::events;
 use crate::tables::federation::{item_siblings, peers, vault_federation};
 use crate::tables::federation_keys::peer_trusted_addresses;
 use crate::tables::federation_wiring::{
-    federation_erasures, peer_acknowledgements, peer_blob_cursors,
+    erased_accounts, federation_erasures, peer_acknowledgements, peer_blob_cursors,
     replicated_accounts, signed_out_devices, vault_offers,
 };
 use crate::tables::items::{self, owner_from, owner_parts};
@@ -646,6 +646,17 @@ fn user_of(account: &MemberAccount, existing: Option<&User>) -> Result<User, Sto
     })
 }
 
+async fn account_erased<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    user: UserId,
+) -> Result<bool, StoreError> {
+    Ok(erased_accounts::Entity::find_by_id(user.0)
+        .one(db)
+        .await
+        .store()?
+        .is_some())
+}
+
 impl MemberStore for SqlStore {
     async fn latest_manifest(&self, vault: Owner) -> Result<Option<SignedManifest>, StoreError> {
         ManifestRepo::manifest(self, vault).await
@@ -1010,6 +1021,10 @@ impl SqlStore {
         } else {
             MemberApply::Refused
         };
+        // An account erased here is not made again, whoever sends it.
+        if account_erased(self.writer(), account.id).await? {
+            return Ok(MemberApply::Unchanged);
+        }
         let existing = UserRepo::by_id(self, account.id).await?;
         let copy = replicated_accounts::Entity::find_by_id(account.id.0)
             .one(self.writer())
@@ -1074,6 +1089,12 @@ impl SqlStore {
         // The account and the marker that says it is a copy are written together: an account left
         // without its marker would be taken for one of this server's own, and never updated again.
         let txn = self.writer().begin().await.store()?;
+        // Asked again under the lock an erasure takes, so one can't land between the two.
+        lock_meta(&txn).await?;
+        if account_erased(&txn, account.id).await? {
+            txn.rollback().await.store()?;
+            return Ok(MemberApply::Unchanged);
+        }
         match &existing {
             None => {
                 insert_account(&txn, &user).await?;

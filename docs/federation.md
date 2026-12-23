@@ -848,6 +848,11 @@ A device signed out at a new home is **not** signed out at the account's own ser
 runs or comes back: its next record lists the device again, and the replicas that follow it take it
 back. Sign a lost or stolen device out there too. A server that never held the device can't name it.
 
+**An account erased here stays erased.** A server remembers the accounts that a person, an admin or
+their home erased on it, and no `member-account` or `member-heir` record makes one again. The copies
+that went because their server was unpaired are not remembered: they come back with a new pairing.
+Accounts erased before this version are not known.
+
 **Which server speaks for an account.** A copy follows the home of its personal vault, or else the
 server it came from. A promotion that makes this server that home makes the account this server's
 own: it takes no more records for it. No password record, security stamp, second step, passkey or

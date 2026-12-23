@@ -4,6 +4,7 @@
 //! Lists the console shows are read as a few small columns and put together here, so a page of
 //! accounts never loads a sealed private key and the code is the same on every backend.
 
+use super::privacy::mark_account_erased;
 use crate::convert::utc;
 use crate::error::{StoreResult, map_db};
 use crate::store::SqlStore;
@@ -301,7 +302,10 @@ impl AdminUserRepo for SqlStore {
 
     async fn erase_user(&self, user: UserId) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        let outcome = erase_in(&txn, user).await;
+        let outcome = match erase_in(&txn, user).await {
+            Ok(()) => mark_account_erased(&txn, user.0).await,
+            refused => refused,
+        };
         finish(txn, outcome, "erasing an account").await
     }
 
