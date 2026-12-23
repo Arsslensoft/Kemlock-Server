@@ -383,7 +383,9 @@ describe('a rotation cut short by a reload', () => {
     const journal = createResealJournal(() => factory);
     await journal.prepare(A, async (label, sealed) => `2|${label}|${await worker.openLocal(label, sealed)}`);
     worker.epoch = 2;
-    setResealFinisher((account) => journal.finish(account, (label, sealed) => worker.openLocal(label, sealed)));
+    setResealFinisher(async (account) => () =>
+      journal.finish(account, (label, sealed) => worker.openLocal(label, sealed)),
+    );
     try {
       expect(await anchors.load(A, SPACE)).toEqual(at(3));
       expect(await pins.load(A, B)).toBe('12345 67890');

@@ -6,6 +6,10 @@
 // stay in the address bar or the history.
 import { RouterProvider } from '@tanstack/react-router';
 import { Suspense, lazy, use, useSyncExternalStore } from 'react';
+import { useT } from '@/i18n';
+import { Button } from '@/ui/Button';
+import { Notice } from '@/ui/Notice';
+import { isStranded, subscribeStranded } from './keyWiring';
 import type { createAppRouter } from './router';
 import { absorbSendLinkFromAddress, heldSendLink, subscribeSendLink } from './sendLink';
 import { PendingScreen } from './states';
@@ -23,6 +27,19 @@ function Routed({ router, restored }: { router: AppRouter; restored: Promise<unk
 
 type AppRouter = ReturnType<typeof createAppRouter>;
 
+/** A part of the app is gone from the server since this page loaded: only a reload has it. */
+function Stranded() {
+  const t = useT();
+  if (!useSyncExternalStore(subscribeStranded, isStranded, () => false)) return null;
+  return (
+    <Notice tone="error" live>
+      <strong>{t('state.error.title')}</strong>
+      <span>{t('state.error.body')}</span>
+      <Button onPress={() => window.location.reload()}>{t('action.retry')}</Button>
+    </Notice>
+  );
+}
+
 /**
  * `restored` settles when the session of a reloaded tab is back (or has failed to come back, which
  * is a shut vault). A Send link does not wait for it: that page needs no account.
@@ -37,8 +54,11 @@ export function Root({ router, restored }: { router: AppRouter; restored: Promis
     );
   }
   return (
-    <Suspense fallback={<PendingScreen />}>
-      <Routed router={router} restored={restored} />
-    </Suspense>
+    <>
+      <Stranded />
+      <Suspense fallback={<PendingScreen />}>
+        <Routed router={router} restored={restored} />
+      </Suspense>
+    </>
   );
 }

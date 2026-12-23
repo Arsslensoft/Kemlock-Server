@@ -6,7 +6,7 @@ import { encodeB64 } from '@/lib/b64url';
 import { type KeyMark, OtherAccountError, withKeys } from '@/local/gate';
 // Not `@/crypto-port`, which is the fake under test: this one is the port the app runs.
 import { fromWorker } from '../crypto-port';
-import { wireKeys } from './keyWiring';
+import { isStranded, type KeyWiringDeps, wireKeys } from './keyWiring';
 import { createSession } from './session';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -37,9 +37,11 @@ afterEach(() => stop?.());
 interface Setup {
   said?: KeyMark;
   served?: { keyVersion: number; publicBundle: string };
+  pending?: boolean;
+  loadFinisher?: KeyWiringDeps['loadFinisher'];
 }
 
-function setup({ said, served = { keyVersion: 1, publicBundle: BUNDLE } }: Setup = {}) {
+function setup({ said, served = { keyVersion: 1, publicBundle: BUNDLE }, pending = false, loadFinisher }: Setup = {}) {
   const marks: KeyMark[] = said ? [said] : [];
   const session = createSession();
   const behind = vi.fn();
@@ -50,10 +52,11 @@ function setup({ said, served = { keyVersion: 1, publicBundle: BUNDLE } }: Setup
     crypto: fromWorker(worker),
     behind,
     journal: {
+      pending: async () => pending,
       marked: async () => marks.at(-1),
       setMarked: async (_account, keys) => void marks.push(keys),
     },
-    loadFinisher: async () => ({ finishReseal: async () => undefined }),
+    loadFinisher,
   });
   const signIn = (userId: string) =>
     session.signedIn({ email: 'sam@example.co', userId, deviceId: DEVICE, admin: false });
@@ -99,5 +102,34 @@ describe('what the gate is told of the keys', () => {
     });
     await expect(withKeys(A, async () => 'kept')).rejects.toBeInstanceOf(OtherAccountError);
     expect(marks).toEqual([before]);
+  });
+});
+
+describe('a key replacement cut short', () => {
+  const gone = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
+
+  it('needs no code where nothing was left', async () => {
+    const loadFinisher = vi.fn(gone);
+    setup({ loadFinisher });
+    await expect(withKeys(A, async () => 'kept')).resolves.toBe('kept');
+    expect(loadFinisher).not.toHaveBeenCalled();
+    expect(isStranded()).toBe(false);
+  });
+
+  it('says so where what finishes it is gone from the server', async () => {
+    setup({ pending: true, loadFinisher: gone });
+    const run = vi.fn(async () => 'kept');
+    await expect(withKeys(A, run)).rejects.toThrow('dynamically imported');
+    expect(run).not.toHaveBeenCalled();
+    expect(isStranded()).toBe(true);
+  });
+
+  it('is finished before anything is read', async () => {
+    const order: string[] = [];
+    const finishReseal = vi.fn(async (account: string) => void order.push(`finished ${account}`));
+    setup({ pending: true, loadFinisher: async () => ({ finishReseal }) });
+    await withKeys(A, async () => void order.push('read'));
+    expect(order).toEqual([`finished ${A}`, 'read']);
+    expect(isStranded()).toBe(false);
   });
 });

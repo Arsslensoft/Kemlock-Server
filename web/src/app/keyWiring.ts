@@ -12,9 +12,27 @@ export interface KeyWiringDeps extends PersistenceDeps {
   crypto: PersistenceDeps['crypto'] & Pick<CryptoPort, 'ownKeyVersion' | 'ownFingerprint' | 'fingerprint'>;
   /** This tab's keys are not the browser's: the vault locks and the unlock page shows. */
   behind(): void;
-  journal?: Pick<typeof resealJournal, 'marked' | 'setMarked'> | undefined;
-  /** The code that finishes a replacement, downloaded when it is first asked for. */
+  journal?: Pick<typeof resealJournal, 'pending' | 'marked' | 'setMarked'> | undefined;
+  /** The code that finishes a replacement, downloaded only when there is something to finish. */
   loadFinisher?: (() => Promise<{ finishReseal(account: string): Promise<void> }>) | undefined;
+}
+
+// A replacement is left to finish and its code can't be had, as after a server upgrade under an
+// open page: the sealed stores refuse until a reload, so the page says so (./Root.tsx).
+let stranded = false;
+const listeners = new Set<() => void>();
+
+function setStranded(next: boolean): void {
+  if (stranded === next) return;
+  stranded = next;
+  for (const listener of listeners) listener();
+}
+
+export const isStranded = (): boolean => stranded;
+
+export function subscribeStranded(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
 }
 
 /** Wires it all to `deps.session`; returns what takes the subscriptions off again. */
@@ -27,11 +45,21 @@ export function wireKeys(deps: KeyWiringDeps): () => void {
     journal = resealJournal,
     loadFinisher = () => import('@/local/finishReseal'),
   } = deps;
+  setStranded(false);
   const stopSealing = keepRootSealed(deps);
 
   // A key replacement that a reload or a lock cut short is finished as the vault opens again,
   // before anything reads what this browser keeps sealed.
-  setResealFinisher(async (account) => (await loadFinisher()).finishReseal(account));
+  setResealFinisher(async (account) => {
+    // Nothing cut short is nothing to download.
+    if (!(await journal.pending(account))) return undefined;
+    const finisher = await loadFinisher().catch((error: unknown) => {
+      setStranded(true);
+      throw error;
+    });
+    setStranded(false);
+    return () => finisher.finishReseal(account);
+  });
 
   // The gate asks about one account; the worker and the server answer for whoever is signed in now.
   const only = async <T>(account: string, ask: () => Promise<T>): Promise<T> => {

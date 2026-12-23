@@ -8,10 +8,16 @@
 // Each unlock and each replacement says which keys the browser is on now, in the clear: their
 // version and public fingerprint. A tab that holds others of an older or the same version locks. A
 // tab says keys other than those said, lower or higher, only once the server has said they are the
-// account's, as after a server restored from before a replacement. The server is asked with no
-// lock held: a slow one holds up no other tab.
+// account's, as after a server restored from before a replacement.
+//
+// The server and the code that finishes a replacement are both asked for with no lock held: a slow
+// one holds up no other tab.
 
-type Finisher = (account: string) => Promise<void>;
+/**
+ * What is left to finish for `account`, or undefined where nothing is. Asked with no lock held, as
+ * it may have code to download; what it answers runs with the keys held alone.
+ */
+type Finisher = (account: string) => Promise<(() => Promise<void>) | undefined>;
 
 let finish: Finisher | undefined;
 const runs = new Map<string, Promise<void>>();
@@ -189,8 +195,7 @@ export async function localReady(account: string | undefined): Promise<void> {
   if (!finish) return;
   let run = runs.get(account);
   if (!run) {
-    const finishing = finish;
-    run = underKeys(account, 'exclusive', () => finishing(account));
+    run = finish(account).then((work) => (work ? underKeys(account, 'exclusive', work) : undefined));
     runs.set(account, run);
     run.catch(() => runs.delete(account));
   }

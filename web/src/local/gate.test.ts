@@ -49,7 +49,7 @@ describe('finishing a key replacement', () => {
     const other = await tab();
     const order: string[] = [];
     let release!: () => void;
-    one.setResealFinisher(async () => {
+    one.setResealFinisher(async () => async () => {
       order.push('finishing');
       await new Promise<void>((resolve) => (release = resolve));
       order.push('finished');
@@ -221,5 +221,20 @@ describe('what is waited for before the stores', () => {
     expect(asked).toBe(2);
     expect(behind).toHaveBeenCalled();
     expect(marks.at(-1)).toEqual(third);
+  });
+
+  it('holds no lock while what finishes a replacement is fetched', async () => {
+    vi.stubGlobal('navigator', { locks: fakeLocks() });
+    const slow = await tab();
+    const other = await tab();
+    slow.setResealFinisher(() => new Promise(() => undefined));
+    other.setKeyWatch({
+      held: async () => 2,
+      marked: async () => undefined,
+      mark: async () => undefined,
+      behind: () => undefined,
+    });
+    void slow.localReady(A);
+    await expect(other.withKeys(A, async () => 'kept')).resolves.toBe('kept');
   });
 });
