@@ -555,7 +555,7 @@ async fn a_server_does_not_start_over_a_restore_that_was_cut_off() {
     let note = target.data_folder.join("restore.unfinished");
     std::fs::write(&note, b"").expect("the note of a restore that was cut off");
 
-    let refused = build(&target).await.err().expect("refused").to_string();
+    let refused = build(&target).await.expect_err("refused").to_string();
     assert!(refused.contains("a restore did not finish"), "{refused}");
     assert!(!refused.contains('\n'), "{refused}");
     assert!(!target.data_folder.join("opaque-setup.sealed").exists());

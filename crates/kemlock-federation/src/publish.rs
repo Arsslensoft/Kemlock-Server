@@ -18,6 +18,9 @@ use crate::replicate::{FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The parts held of a payload too large for one record, by their number, and whether all of them are of the current epoch.
+type CutPayload = (BTreeMap<u32, Vec<u8>>, bool);
+
 /// How many home records one read of a vault's records asks for.
 const SURVEY_PAGE: u32 = 500;
 
@@ -202,7 +205,7 @@ impl<S: FedStore> Replica<S> {
         let mut next_seq = 1;
         let mut latest = HashMap::new();
         // The parts seen of each payload that was too large for one record, by its digest.
-        let mut cut: HashMap<[u8; 32], (BTreeMap<u32, Vec<u8>>, bool)> = HashMap::new();
+        let mut cut: HashMap<[u8; 32], CutPayload> = HashMap::new();
         for stored in &existing {
             if stored.record.epoch == settings.epoch {
                 next_seq = next_seq.max(index_seq(stored.record.index) + 1);

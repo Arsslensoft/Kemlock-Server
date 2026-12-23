@@ -1274,7 +1274,12 @@ async fn a_spaces_files_are_listed_to_its_owner_and_admins_only() {
     let refused = bo
         .delete(&format!("/kem/v1/items/{item}/files/{file}"))
         .await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{:?}", refused.json());
+    assert_eq!(
+        refused.status,
+        StatusCode::FORBIDDEN,
+        "{:?}",
+        refused.json()
+    );
 }
 
 #[tokio::test]

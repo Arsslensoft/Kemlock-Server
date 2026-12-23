@@ -91,7 +91,7 @@ impl ChallengeRepo for Repos {
 }
 
 impl RecoveryKitRepo for Repos {
-    async fn check_vault_without_kit(&self, user: UserId) -> Result<(), StoreError> {
+    async fn check_vault_without_kit(&self, _user: UserId) -> Result<(), StoreError> {
         if self.kit_is_the_only_way.load(Ordering::SeqCst) {
             return Err(StoreError::LastWayIn);
         }

@@ -227,8 +227,7 @@ fn data_files(spec: &ArchiveSpec<'_>) -> Result<Vec<PathBuf>, BackupError> {
         let is_file = entry.file_type().is_ok_and(|t| t.is_file());
         let name = entry.file_name();
         let skipped = spec.skip.iter().any(|s| s == &path);
-        let temporary =
-            name.to_string_lossy().ends_with(".tmp") || name == UNFINISHED_RESTORE_FILE;
+        let temporary = name.to_string_lossy().ends_with(".tmp") || name == UNFINISHED_RESTORE_FILE;
         // A database file (SQLite beside a PostgreSQL server, a stray .db) is never restored, so it is
         // not written: the database goes in as rows.
         let database = is_never_restored(&name.to_string_lossy());
