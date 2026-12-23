@@ -584,7 +584,8 @@ async fn an_emailed_code_is_set_up_with_the_code_and_turned_off_only_with_a_proo
             Some(json!({"address": "mfa@example.org", "code": "nope"})),
         )
         .await;
-    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert_eq!(wrong.problem(), "code-wrong");
 
     let (_, code) = rig.mailbox.last();
     // Turning on the first step takes a fresh proof too: the master password, with none on yet.
