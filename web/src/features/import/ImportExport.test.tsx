@@ -212,6 +212,11 @@ describe('Export', () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   });
 
+  it('says that the Trash is not exported', () => {
+    setup();
+    expect(screen.getByText(/Items in the Trash are not exported/)).toBeInTheDocument();
+  });
+
   describe('protecting a CSV against formulas', () => {
     const hostile = () => [login('=cmd|x', '+user', '=pw', ['github.com'], { totp: '+JBSWY3DP' })];
 

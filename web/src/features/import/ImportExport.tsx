@@ -362,6 +362,7 @@ export function ImportExportView({
                   </label>
                 </div>
               ))}
+              <span className="hint">{t('ie.export.noTrash')}</span>
             </fieldset>
             {format !== 'csv' ? (
               <div className="field">
