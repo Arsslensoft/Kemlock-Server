@@ -21,7 +21,7 @@ use kemlock_app::admin::settings::KEY_PREFIX;
 use kemlock_app::admin::{PushRelayControl, SettingsRepo};
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::StoreError;
-use kemlock_app::push::PushRepo;
+use kemlock_app::push::{PushRepo, is_relay_url};
 use kemlock_domain::Owner;
 use kemlock_notify::Notify;
 use kemlock_notify::audience::{Audience, SpaceMembers};
@@ -154,9 +154,12 @@ pub async fn start(
     };
 
     // Kemlock's optional push relay. It does nothing until the server has registered with it.
-    let relay_url = relay_at_start(config, env, store).await?;
+    let (relay_url, register_again) = relay_at_start(config, env, store).await?;
     let client = RelayClient::new(&relay_url)
         .map_err(|e| RunError::Config(format!("KEMLOCK_PUSH_RELAY_URL: {e}")))?;
+    if register_again {
+        register_with_relay(store.clone(), crypto.clone(), client.clone());
+    }
     // Registering with the relay when `KEMLOCK_PUSH_RELAY` is on is the follower's job, so a
     // setting saved later counts as much as the environment.
     let push_relay: Arc<dyn PushRelayControl> = Arc::new(PushRelayAdmin::new(
@@ -191,15 +194,20 @@ pub async fn start(
     })
 }
 
-/// The relay to talk to from the start, before anything is sent. A server that is registered
-/// talks to the relay that issued its installation, whatever is set now: the key never goes to
-/// another. Otherwise, and for an installation whose relay was not recorded, the address that is
-/// set: the environment, the config file, then what the console saved.
+/// The relay to talk to from the start, before anything is sent, and whether to register with
+/// it anew. A server that is registered talks to the relay that issued its installation, whatever
+/// is set now: the key never goes to another. Otherwise the address that is set counts: the
+/// environment, the config file, then what the console saved.
+///
+/// An installation made by an earlier release has no relay recorded. Such a release started with
+/// the environment's address or Kemlock's, and took the file's or the console's only while it was
+/// not registered. So when one of those names another relay there is no telling which issued the
+/// key: it is dropped, and the server registers again with the relay that is set.
 async fn relay_at_start(
     config: &Config,
     env: &dyn Fn(&str) -> Option<String>,
     store: &SqlStore,
-) -> Result<String, RunError> {
+) -> Result<(String, bool), RunError> {
     let failed = |e: StoreError| RunError::Store(e.to_string());
     let file = live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
     let relay_setting = format!("{KEY_PREFIX}kemlock_push_relay_url");
@@ -210,31 +218,53 @@ async fn relay_at_start(
         .into_iter()
         .find(|(key, _)| *key == relay_setting)
         .map(|(_, value)| value);
-    let set = env("KEMLOCK_PUSH_RELAY_URL")
+    let tidy = |url: String| {
+        let url = url.trim().trim_end_matches('/').to_owned();
+        (!url.is_empty()).then_some(url)
+    };
+    let from_environment = env("KEMLOCK_PUSH_RELAY_URL").and_then(tidy);
+    // An address of the file or the console that is no relay's is passed over, as it was: only
+    // the variable stops a start.
+    let from_settings = file
+        .get("kemlock_push_relay_url")
+        .cloned()
         .into_iter()
-        .chain(file.get("kemlock_push_relay_url").cloned())
         .chain(saved)
-        .map(|url| url.trim().trim_end_matches('/').to_owned())
-        .find(|url| !url.is_empty())
-        .unwrap_or_else(|| DEFAULT_RELAY_URL.to_owned());
-    if store.installation().await.map_err(failed)?.is_none() {
-        return Ok(set);
-    }
-    match store.installation_relay().await.map_err(failed)? {
-        Some(issued_by) => {
-            if issued_by != set {
-                tracing::warn!(
-                    relay = %issued_by,
-                    "the server is registered with this push relay, so it stays; turn the relay off before changing its address"
-                );
+        .filter_map(tidy)
+        .find(|url| {
+            let usable = is_relay_url(url);
+            if !usable {
+                tracing::warn!(relay = %url, "this push relay address is unusable and is ignored");
             }
-            Ok(issued_by)
-        }
-        None => {
-            store.set_installation_relay(&set).await.map_err(failed)?;
-            Ok(set)
-        }
+            usable
+        });
+    let default = DEFAULT_RELAY_URL.trim_end_matches('/');
+    let set = from_environment
+        .clone()
+        .or(from_settings)
+        .unwrap_or_else(|| default.to_owned());
+    if store.installation().await.map_err(failed)?.is_none() {
+        return Ok((set, false));
     }
+    if let Some(issued_by) = store.installation_relay().await.map_err(failed)? {
+        if issued_by != set {
+            tracing::warn!(
+                relay = %issued_by,
+                "the server is registered with this push relay, so it stays; turn the relay off before changing its address"
+            );
+        }
+        return Ok((issued_by, false));
+    }
+    if from_environment.is_some() || set == default {
+        store.set_installation_relay(&set).await.map_err(failed)?;
+        return Ok((set, false));
+    }
+    tracing::warn!(
+        relay = %set,
+        "which relay issued this server's push key was not recorded: registering again with the one that is set"
+    );
+    store.clear_installation().await.map_err(failed)?;
+    Ok((set, true))
 }
 
 /// What the push relay last followed, so a snapshot that changed something else leaves it be.
