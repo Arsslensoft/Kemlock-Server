@@ -118,6 +118,19 @@ describe('when the repair waits', () => {
 });
 
 describe('repairImportedItems', () => {
+  it('writes the items one at a time when they turn out too large for one request', async () => {
+    const { deps, batches, store } = setup();
+    // The versions the save adds aren't in the estimate the batches are cut by.
+    const notes = 'x'.repeat(50_000);
+    for (let n = 0; n < 75; n++) {
+      await saveItem(deps, store, { kind: 'identity', owner: OWNER, fields: { firstName: `Ada ${n}`, notes } });
+    }
+    store.signedOwners.add(OWNER);
+    await expect(repairImportedItems(deps, store, OWNER, signed)).resolves.toBe(true);
+    expect([...store.items.values()].every((item) => item.data?.['givenName'] !== undefined)).toBe(true);
+    expect(batches.length).toBeGreaterThan(1);
+  });
+
   it('writes what an earlier import left under other names, once', async () => {
     const { deps, batches, store } = setup();
     const passkey = { credentialId: 'c', rpId: 'example.org', userHandle: 'h', userName: 'ada', privateKey: 'k', algorithm: -7 };

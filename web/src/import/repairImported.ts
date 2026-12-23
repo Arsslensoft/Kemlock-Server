@@ -24,6 +24,7 @@ import {
   isTrashed,
 } from '@/features/vault/vault';
 import type { ManifestKeeper } from '@/manifest/keeper';
+import { TooMuchAtOnceError } from '@/lib/errors';
 import { inBatches, writeBytes } from './batches';
 import { codeMembers, parseOtp } from './otpLink';
 import { readImportedSshKey } from './sshKey';
@@ -378,7 +379,8 @@ async function write(deps: VaultDeps, store: VaultStore, groups: SaveInput[][]):
     return true;
   } catch (error) {
     // No answer, a lock or a server error: tried again after the next sync.
-    if (!(error instanceof ApiError) || !REFUSALS.has(error.status)) return false;
+    const tooMuch = error instanceof TooMuchAtOnceError && groups.length > 1;
+    if (!tooMuch && (!(error instanceof ApiError) || !REFUSALS.has(error.status))) return false;
     if (groups.length > 1) {
       let any = false;
       for (const group of groups) any = (await write(deps, store, [group])) || any;
