@@ -23,7 +23,15 @@ export function createRestoreSteps(parts: RestoreStepParts) {
       throw new NotStored();
     },
     /** Sends what was put by to the restored server, and takes what it serves as the base. */
-    send: (space: string) => parts.acceptRestored([`space:${space}`], { unstored: warned }),
+    async send(space: string): Promise<unknown> {
+      try {
+        return await parts.acceptRestored([`space:${space}`], { unstored: warned });
+      } catch (error) {
+        // Still to be sent: the next time the space is read with nobody back, it goes again.
+        broughtBack.add(space);
+        throw error;
+      }
+    },
     /** True once, when the last member a restore brought back to `space` is settled. */
     settled(space: string, trust: SpaceTrust | undefined): boolean {
       if (trust?.kind !== 'verified') return false;

@@ -46,3 +46,22 @@ describe('the space page around a restore', () => {
     expect(steps.settled(TWO, verified([]))).toBe(true);
   });
 });
+
+describe('a send that fails once the last member is settled', () => {
+  it('is tried again at the next read of the space', async () => {
+    let fail = true;
+    const steps = createRestoreSteps({
+      putHeldBy: async () => true,
+      acceptRestored: async () => {
+        if (fail) throw new Error('offline');
+      },
+    });
+    steps.settled('s', verified(['carol']));
+    expect(steps.settled('s', verified())).toBe(true);
+    await expect(steps.send('s')).rejects.toThrow('offline');
+    fail = false;
+    expect(steps.settled('s', verified())).toBe(true);
+    await steps.send('s');
+    expect(steps.settled('s', verified())).toBe(false);
+  });
+});
