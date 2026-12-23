@@ -10,6 +10,7 @@
 
 use crate::convert::{from_i64, to_i64, unix_millis, utc};
 use crate::error::StoreResult;
+use crate::owner_lock::{check_key_version, lock_account};
 use crate::store::SqlStore;
 use crate::tables::space_chain::held;
 use crate::tables::space_tables::{collections, item_collections};
@@ -17,7 +18,7 @@ use crate::tables::{changes, items, server_meta, signed_writes, sync_horizon};
 use kemlock_app::ports::{ChangePage, EachPage, HeldPage, ItemStore, StoreError};
 use kemlock_domain::spaces::CollectionId;
 use kemlock_domain::{
-    ChangeId, Hlc, Item, ItemDraft, ItemId, Owner, Revision, ServerId, VersionVector,
+    ChangeId, Hlc, Item, ItemDraft, ItemFormat, ItemId, Owner, Revision, ServerId, VersionVector,
 };
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::{Expr, Query, SelectStatement};
@@ -435,6 +436,7 @@ pub(super) async fn write_in(
     drafts: Vec<ItemDraft>,
 ) -> Result<Vec<Item>, StoreError> {
     lock_meta(txn).await?;
+    check_key_versions(txn, &drafts).await?;
     let meta = server_meta::Entity::find_by_id(server_meta::ROW_ID)
         .one(txn)
         .await
@@ -463,6 +465,36 @@ pub(super) async fn write_in(
     let written: Vec<Uuid> = stored.iter().map(|item| item.id.0).collect();
     super::dedup::clear_in(txn, &written).await?;
     Ok(stored)
+}
+
+/// Refuses a `kem1` item of a personal vault sealed under another key version than the account's.
+/// The use cases read the version before this transaction, and a rotation may commit while the
+/// write waits for the `server_meta` lock: it is read again here, with the account's row locked.
+/// A new item has no revision a rotation could make it conflict with.
+async fn check_key_versions(
+    txn: &DatabaseTransaction,
+    drafts: &[ItemDraft],
+) -> Result<(), StoreError> {
+    let mut versions = BTreeMap::new();
+    for draft in drafts {
+        let Owner::User(user) = draft.owner else {
+            continue;
+        };
+        // A deletion carries nothing sealed.
+        if draft.format != ItemFormat::Kem1 || draft.ciphertext.is_none() {
+            continue;
+        }
+        let current = match versions.get(&user) {
+            Some(current) => *current,
+            None => {
+                let current = lock_account(txn, user).await?;
+                versions.insert(user, current);
+                current
+            }
+        };
+        check_key_version(current, draft.key_version)?;
+    }
+    Ok(())
 }
 
 /// Releases a held item that the write `item` has just replaced, when the write may release it
