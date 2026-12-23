@@ -586,7 +586,10 @@ where
                 api.crypto.clone(),
             ))
             // "Delete user" takes the whole erasure: Sends, files, the sign-in log, federated peers.
-            .with_account_erasure(Arc::new(admin_erasure))
+            .with_account_erasure(Arc::new(crate::privacy::ToItsEnd {
+                erasure: Arc::new(admin_erasure),
+                api: api.clone(),
+            }))
             .on_settings_saved({
                 let settings = settings.clone();
                 move || settings.nudge()
