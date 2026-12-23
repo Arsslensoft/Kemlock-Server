@@ -29,7 +29,8 @@ use crate::message::OfferState;
 use crate::ports::{Peer, PeerState};
 use crate::replicate::{Channel, Counts, FedStore, Replica};
 use crate::session::unix_now;
-use kemlock_domain::{Owner, ServerId, VersionVector};
+use kemlock_app::files::BlobError;
+use kemlock_domain::{BlobId, Owner, ServerId, VersionVector};
 use std::collections::{HashMap, HashSet};
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -1124,6 +1125,8 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
 /// Brings one file from the first peer that holds it, for [`crate::blobs::OnDemandBlobs`].
 pub struct PeerBlobFetcher<S, C> {
     runner: Arc<PeerRunner<S, C>>,
+    /// One turn per file being brought, so requests for the same one share a transfer.
+    fetching: Mutex<HashMap<BlobId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl<S, C> std::fmt::Debug for PeerBlobFetcher<S, C> {
@@ -1134,7 +1137,87 @@ impl<S, C> std::fmt::Debug for PeerBlobFetcher<S, C> {
 
 impl<S, C> PeerBlobFetcher<S, C> {
     pub fn new(runner: Arc<PeerRunner<S, C>>) -> PeerBlobFetcher<S, C> {
-        PeerBlobFetcher { runner }
+        PeerBlobFetcher {
+            runner,
+            fetching: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn turns(&self) -> MutexGuard<'_, HashMap<BlobId, Arc<tokio::sync::Mutex<()>>>> {
+        self.fetching.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<S, C> PeerBlobFetcher<S, C>
+where
+    S: FedStore + Leases + 'static,
+    C: Connector + 'static,
+{
+    /// Brings `blob` from a peer of its vault.
+    async fn bring(&self, blob: BlobId) -> std::result::Result<(), BlobError> {
+        let replica = &self.runner.replica;
+        let backend = |e: &dyn std::fmt::Display| BlobError::Backend(e.to_string());
+        // An attachment's file, or the file of a Send.
+        let (file_owner, file_size) = match replica
+            .store()
+            .attachment_of_blob(blob)
+            .await
+            .map_err(|e| backend(&e))?
+        {
+            Some(attachment) => (attachment.owner, attachment.size),
+            None => {
+                let send = replica
+                    .store()
+                    .send_of_blob(blob)
+                    .await
+                    .map_err(|e| backend(&e))?
+                    .ok_or(BlobError::NotFound)?;
+                let file = send.file.ok_or(BlobError::NotFound)?;
+                (Owner::User(send.owner), file.size)
+            }
+        };
+        let vault = replica
+            .store()
+            .get_vault(file_owner)
+            .await
+            .map_err(|e| backend(&e))?
+            .filter(|v| v.policy == Policy::Federated)
+            .ok_or(BlobError::NotFound)?;
+        // The home first, then the replicas in order.
+        for server in vault.order() {
+            if server == replica.server_id() {
+                continue;
+            }
+            let Some(peer) = replica
+                .store()
+                .get_peer(server)
+                .await
+                .map_err(|e| backend(&e))?
+                .filter(|p| p.state == PeerState::Paired)
+            else {
+                continue;
+            };
+            let mut channel = match self.runner.connector.connect(&peer).await {
+                Ok(channel) => channel,
+                Err(e) => {
+                    tracing::info!(peer = %server, error = %e, "can't reach a peer for a file");
+                    continue;
+                }
+            };
+            let fetched = replica
+                .fetch_file(&mut channel, file_owner, blob, file_size)
+                .await;
+            if let Err(e) = self.runner.connector.close(channel).await {
+                tracing::debug!(error = %e, "a peer session did not close cleanly");
+            }
+            match fetched {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    tracing::info!(peer = %server, error = %e, "a peer couldn't give a file")
+                }
+            }
+        }
+        Err(BlobError::NotFound)
     }
 }
 
@@ -1145,76 +1228,25 @@ where
 {
     fn fetch(
         &self,
-        blob: kemlock_domain::BlobId,
-    ) -> kemlock_app::federation_view::BoxFut<
-        '_,
-        std::result::Result<(), kemlock_app::files::BlobError>,
-    > {
+        blob: BlobId,
+    ) -> kemlock_app::federation_view::BoxFut<'_, std::result::Result<(), BlobError>> {
         Box::pin(async move {
-            use kemlock_app::files::BlobError;
-            let replica = &self.runner.replica;
-            let backend = |e: &dyn std::fmt::Display| BlobError::Backend(e.to_string());
-            // An attachment's file, or the file of a Send.
-            let (file_owner, file_size) = match replica
-                .store()
-                .attachment_of_blob(blob)
-                .await
-                .map_err(|e| backend(&e))?
-            {
-                Some(attachment) => (attachment.owner, attachment.size),
-                None => {
-                    let send = replica
-                        .store()
-                        .send_of_blob(blob)
-                        .await
-                        .map_err(|e| backend(&e))?
-                        .ok_or(BlobError::NotFound)?;
-                    let file = send.file.ok_or(BlobError::NotFound)?;
-                    (Owner::User(send.owner), file.size)
-                }
+            let turn = self.turns().entry(blob).or_default().clone();
+            let fetched = {
+                let _held = turn.lock().await;
+                // The request this one waited for may have brought it.
+                let here = match &self.runner.replica.files {
+                    Some(files) => files.has(blob).await?,
+                    None => false,
+                };
+                if here { Ok(()) } else { self.bring(blob).await }
             };
-            let vault = replica
-                .store()
-                .get_vault(file_owner)
-                .await
-                .map_err(|e| backend(&e))?
-                .filter(|v| v.policy == Policy::Federated)
-                .ok_or(BlobError::NotFound)?;
-            // The home first, then the replicas in order.
-            for server in vault.order() {
-                if server == replica.server_id() {
-                    continue;
-                }
-                let Some(peer) = replica
-                    .store()
-                    .get_peer(server)
-                    .await
-                    .map_err(|e| backend(&e))?
-                    .filter(|p| p.state == PeerState::Paired)
-                else {
-                    continue;
-                };
-                let mut channel = match self.runner.connector.connect(&peer).await {
-                    Ok(channel) => channel,
-                    Err(e) => {
-                        tracing::info!(peer = %server, error = %e, "can't reach a peer for a file");
-                        continue;
-                    }
-                };
-                let fetched = replica
-                    .fetch_file(&mut channel, file_owner, blob, file_size)
-                    .await;
-                if let Err(e) = self.runner.connector.close(channel).await {
-                    tracing::debug!(error = %e, "a peer session did not close cleanly");
-                }
-                match fetched {
-                    Ok(()) => return Ok(()),
-                    Err(e) => {
-                        tracing::info!(peer = %server, error = %e, "a peer couldn't give a file")
-                    }
-                }
+            let mut turns = self.turns();
+            // The map and this request: nobody else waits for this file.
+            if Arc::strong_count(&turn) == 2 {
+                turns.remove(&blob);
             }
-            Err(BlobError::NotFound)
+            fetched
         })
     }
 }

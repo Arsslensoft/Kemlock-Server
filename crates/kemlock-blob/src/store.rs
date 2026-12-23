@@ -500,6 +500,36 @@ impl BlobStore for ObjectBlobStore {
         Ok(BlobRead { size, body })
     }
 
+    async fn open_range(
+        &self,
+        blob: BlobId,
+        offset: u64,
+        len: u32,
+    ) -> Result<(u64, Vec<u8>), BlobError> {
+        let path = path_of(blob);
+        let size = self
+            .store
+            .get_opts(&path, GetOptions::new().with_head(true))
+            .await
+            .map_err(backend)?
+            .meta
+            .size;
+        // A range that starts at or past the end is an error to the object store.
+        if offset >= size || len == 0 {
+            return Ok((size, Vec::new()));
+        }
+        let end = offset.saturating_add(u64::from(len)).min(size);
+        let data = self
+            .store
+            .get_opts(&path, GetOptions::new().with_range(Some(offset..end)))
+            .await
+            .map_err(backend)?
+            .bytes()
+            .await
+            .map_err(backend)?;
+        Ok((size, data.to_vec()))
+    }
+
     async fn verify(&self, blob: BlobId, expected: u64) -> Result<(), BlobError> {
         // A pre-signed upload arrives under the staging name. Move it to the blob's own, checked
         // as it goes, before looking at the blob: from here on the signed URL can't reach it.

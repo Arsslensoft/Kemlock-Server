@@ -1176,10 +1176,11 @@ Nothing is open.
 
 A paired peer can ask for things that cost this server much more than they cost it. Each is bounded:
 
-- **Blob reads.** The store has no ranged read, so a chunk at offset N reads N plus the chunk from
-  the start of the file. A peer's `Blob` requests are counted at that cost over an hour (128 GiB by
-  default, which a 512 MiB file fetched whole uses half of), an offset of 512 MiB or more is refused,
-  and an offset past the end of the file is answered empty without reading it.
+- **Blob reads.** A chunk is read as a range of the stored file. What a peer's `Blob` requests ask
+  for is counted over an hour (32 GiB by default), an offset of 512 MiB or more is refused, and an
+  offset past the end of the file is answered empty without reading it. The receiver writes the
+  chunks to storage as they arrive, and requests for one file that isn't there yet share one
+  transfer.
 - **Scans.** `Summary` and `Leaves` read every item of a vault: one peer may ask for 30 of either, for
   one vault, in an hour (the hourly comparison needs two).
 - **Fetches.** An answer to `Fetch` stops at about 1.5 MB, like a pull page, and says `more`; the

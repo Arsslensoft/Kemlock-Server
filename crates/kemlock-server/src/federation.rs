@@ -274,7 +274,11 @@ fn database_kind(url: &str) -> Option<String> {
 }
 
 /// This server's file storage as the engine reads and writes it.
-pub fn files_of<B: kemlock_app::files::BlobStore + 'static>(blobs: B) -> Arc<dyn BlobFiles> {
+pub fn files_of<B>(blobs: B) -> Arc<dyn BlobFiles>
+where
+    B: kemlock_app::files::BlobStore + 'static,
+    B::Upload: 'static,
+{
     Arc::new(StoreFiles(blobs))
 }
 

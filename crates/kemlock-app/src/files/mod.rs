@@ -27,7 +27,7 @@ pub use download::{Download, Downloaded};
 pub use finish_upload::FinishUpload;
 pub use ports::{
     AttachmentRepo, BlobError, BlobRead, BlobStore, BlobUpload, BodyError, BodySource, ByteStream,
-    PresignedUrl,
+    PresignedUrl, range_of,
 };
 pub use purge::PurgeOrphans;
 pub use start_upload::{StartUpload, Started};

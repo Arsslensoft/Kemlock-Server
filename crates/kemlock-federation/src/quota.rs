@@ -119,9 +119,8 @@ impl Meter {
 /// use the disk and the database of this server for itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkLimits {
-    /// Bytes of blob storage one peer may make this server read in a window. A chunk at offset N
-    /// reads N plus its length from the store (storage has no ranged read), so a file fetched in
-    /// 2 MiB chunks costs about its size squared over 4 MiB.
+    /// Bytes of blob storage one peer may make this server read in a window: what its chunks ask
+    /// for.
     pub blob_bytes_per_window: u64,
     /// Scans of one vault (a summary or a list of leaves) one peer may ask for in a window.
     pub scans_per_window: u32,
@@ -131,12 +130,11 @@ pub struct WorkLimits {
 }
 
 impl Default for WorkLimits {
-    /// Room for the honest hourly comparison and a few large files, and not for a loop: 128 GiB of
-    /// reads (a 512 MiB file fetched whole costs about 64 GiB), 30 scans of one vault and 16 GiB
-    /// of items sent.
+    /// Room for the honest hourly comparison and a first copy of many files, and not for a loop:
+    /// 32 GiB of file reads, 30 scans of one vault and 16 GiB of items sent.
     fn default() -> WorkLimits {
         WorkLimits {
-            blob_bytes_per_window: 128 << 30,
+            blob_bytes_per_window: 32 << 30,
             scans_per_window: 30,
             export_bytes_per_window: 16 << 30,
         }
@@ -322,6 +320,7 @@ mod tests {
         let limits = WorkLimits {
             blob_bytes_per_window: 100,
             scans_per_window: 2,
+            export_bytes_per_window: 10,
         };
         let (a, b) = (ServerId::random(), ServerId::random());
         let vault = kemlock_domain::Owner::User(kemlock_domain::UserId::random());
@@ -337,6 +336,12 @@ mod tests {
         assert!(!meter.allow_scan(&limits, a, vault, 12));
         assert!(meter.allow_scan(&limits, b, vault, 12));
         assert!(meter.allow_scan(&limits, a, vault, 10 + WINDOW_SECS));
+
+        // What was read is told after it, and the next request is refused once over.
+        assert!(meter.allow_export(&limits, a, 0, 10));
+        assert!(meter.allow_export(&limits, a, 25, 10));
+        assert!(!meter.allow_export(&limits, a, 0, 11));
+        assert!(meter.allow_export(&limits, a, 0, 10 + WINDOW_SECS));
     }
 
     #[test]
