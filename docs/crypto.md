@@ -3468,7 +3468,11 @@ lets go of any of it: at the full-sync-required answer, and before every step of
 kept per owner and shared by the browser's tabs, so a lock, a reload, a closed tab or a second
 restore loses nothing; where the browser's storage takes nothing, the person is told before going
 on. An owner's entries are sent only once the person has said its server was restored, and each
-stays until the server has it. Entries of an owner nothing was said of are dropped only once the
+stays until the server has it and a stored signed list names it. A copy written back pins the
+item's floor to the very revision written. None is written below what the signed list names, or
+while that list is refused: the person keeps it as a new item. Of two copies of one item the one
+edited last is sent and the others stay listed (by revision where an edit time is missing), and the
+settings item is merged field by field with what is served. Entries of an owner nothing was said of are dropped only once the
 server is seen to have them: the very copy, or a newer or deleted one where the owner's signed list
 and items agree. What the server lacks or has older is offered, by name, as soon as the owner's list
 itself verifies, whatever is still flagged of single items. A space is taken as the base only once its history is accepted and no member is
