@@ -522,7 +522,7 @@ export async function sendUnsent(
       const mine = aside?.verdict === 'older' && !aside.oldCopy && aside.dto.owner === entry.owner ? aside.dto : undefined;
       if (mine && mine.revision > (served?.revision ?? 0)) {
         const landed = await openDto(deps.crypto, mine, deps.ensureSpaceKeys);
-        if (same(landed.data, entry.data) && !(await against(entry, mine.revision))) {
+        if (landed && same(landed.data, entry.data) && !(await against(entry, mine.revision))) {
           await pinFloor(deps, store, mine);
           if (store.epoch !== epoch) continue;
           store.held.delete(entry.id);
