@@ -35,6 +35,14 @@
 //! the device is. When a write releases the item it has a new change id and every device gets it
 //! as an ordinary change.
 //!
+//! Two entries of the cursor's own-vault vector are not changes of any server. After a restore
+//! from a backup the store has a **restore mark**, which every cursor given from then on carries;
+//! one without it was made before the restore, when the device may have seen changes that were
+//! taken back, so it starts over. And a cursor of a sync that has more pages carries the
+//! **paging** entry, whose number is the sum of the purge horizons it was made under: while no
+//! purge has moved them, the next page goes on, although its vectors don't yet reach the
+//! horizons (a first sync of more than one page would otherwise never finish).
+//!
 //! The horizon is read after the page, never before: a purge that runs in between then shows in
 //! the horizon (at worst a needless full sync), whereas reading it first could pair a page that
 //! lacks a freshly purged tombstone with a horizon that doesn't mention it, and the client would
@@ -45,11 +53,15 @@ use crate::ports::{ItemStore, MAX_PAGE_BYTES};
 use crate::spaces::SpaceRepo;
 use crate::spaces::sync_owners::owners_of;
 use kemlock_domain::spaces::CollectionId;
-use kemlock_domain::{Item, ItemId, Owner, SpaceId, SyncCursor, UserId, VersionVector};
+use kemlock_domain::{Item, ItemId, Owner, ServerId, SpaceId, SyncCursor, UserId, VersionVector};
 use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 
 /// The most items one page holds.
 pub const MAX_PAGE: u32 = 500;
+
+/// The paging entry's place in a vector: no server's id (see the module comment).
+const PAGING: ServerId = ServerId(Uuid::from_u128(0x6b65_6d6c_6f63_6b2d_7061_6769_6e67_0000));
 
 /// `spaces` says which spaces the account is confirmed in: a delta covers the account's own
 /// vault and each of those spaces (see `spaces::SyncOwners`).
@@ -92,10 +104,24 @@ impl<I: ItemStore, R: SpaceRepo> SyncDelta<I, R> {
     ) -> Result<SyncOutcome, AppError> {
         let owners = owners_of(&self.spaces, actor).await?;
         let limit = limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
+        let me = Owner::User(actor);
+        let restored = self.items.restore_mark().await?;
+        let own = since.since(me);
+        if !since.is_empty() && restored.is_some_and(|mark| own.get(mark) == 0) {
+            return Err(AppError::FullSyncRequired);
+        }
+        let paging = own.get(PAGING);
         // What the device holds of each owner it syncs now; owners it doesn't know are empty.
         let held: Vec<(Owner, VersionVector)> = owners
             .iter()
-            .map(|owner| (*owner, since.since(*owner).clone()))
+            .map(|owner| {
+                let changes = since
+                    .since(*owner)
+                    .iter()
+                    .filter(|(origin, _)| *origin != PAGING && Some(*origin) != restored)
+                    .collect();
+                (*owner, changes)
+            })
             .collect();
         // The collections whose held items this account is sent, each with what the device has.
         let held_in = self.held_collections(&owners).await?;
@@ -104,7 +130,10 @@ impl<I: ItemStore, R: SpaceRepo> SyncDelta<I, R> {
             .map(|collection| (*collection, since.held_since(*collection)))
             .collect();
 
-        let page = if since.is_empty() || !self.is_current(&owners, &held_in, since).await? {
+        let page = if since.is_empty()
+            || paging != 0
+            || !self.is_current(&owners, &held_in, since).await?
+        {
             let live = self.items.changes_since_each(&held, limit).await?;
             let held_page = self.items.held_since_each(&held_seen, limit).await?;
             Some(merge(
@@ -122,9 +151,18 @@ impl<I: ItemStore, R: SpaceRepo> SyncDelta<I, R> {
         // the device holds nothing of reads its full state, so its horizon doesn't matter.
         let purged: BTreeMap<Owner, VersionVector> =
             self.items.purged_each(&owners).await?.into_iter().collect();
+        // Horizons only move forward, so any purge changes their sum.
+        let horizons = purged
+            .values()
+            .flat_map(VersionVector::iter)
+            .fold(1u64, |sum, (_, seq)| sum.wrapping_add(seq))
+            .max(1);
         for (owner, seen) in &held {
             let horizon = purged.get(owner);
-            if !seen.is_empty() && horizon.is_some_and(|horizon| !seen.dominates(horizon)) {
+            if paging != horizons
+                && !seen.is_empty()
+                && horizon.is_some_and(|horizon| !seen.dominates(horizon))
+            {
                 return Err(AppError::FullSyncRequired);
             }
         }
@@ -160,6 +198,12 @@ impl<I: ItemStore, R: SpaceRepo> SyncDelta<I, R> {
                 }
             }
         }
+        let marks = restored
+            .map(|mark| (mark, 1))
+            .into_iter()
+            .chain(page.more.then_some((PAGING, horizons)))
+            .collect();
+        next.entry(me).or_default().merge(&marks);
         Ok(SyncOutcome::Page(SyncPage {
             items: page.items.into_iter().map(|(item, _)| item).collect(),
             held: held_ids,

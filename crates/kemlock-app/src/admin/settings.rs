@@ -899,6 +899,17 @@ impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
                 .unwrap_or_default()
                 .trim()
                 .to_ascii_lowercase();
+            // The sender takes the environment's password before the saved one, and a save can
+            // change neither that password nor bring a new one along.
+            let outside = definition("smtp_password").is_some_and(|d| self.env_value(d).is_some());
+            if new_host != old_host && outside && !new_host.is_empty() {
+                return Err(AdminError::Invalid(
+                    "smtp_host can't be changed here while the SMTP password is set in the \
+                     environment (KEMLOCK_SMTP_PASSWORD): it would go to the new host. Set \
+                     KEMLOCK_SMTP_HOST beside it instead"
+                        .to_owned(),
+                ));
+            }
             let kept = !changes.contains_key("smtp_password")
                 && self.saved().await?.contains_key("smtp_password");
             if new_host != old_host && kept {
@@ -916,13 +927,11 @@ impl<R: SettingsRepo, S: SecretSeal, E: EnvSettings> Settings<R, S, E> {
         if verifies {
             self.check_mail_is_set_up(changes).await?;
         }
-        for (key, value) in writes {
-            let stored_key = format!("{KEY_PREFIX}{key}");
-            match value {
-                Some(v) => self.repo.put_setting(&stored_key, &v).await?,
-                None => self.repo.delete_setting(&stored_key).await?,
-            }
-        }
+        let writes: Vec<(String, Option<String>)> = writes
+            .into_iter()
+            .map(|(key, value)| (format!("{KEY_PREFIX}{key}"), value))
+            .collect();
+        self.repo.write_settings(&writes).await?;
         Ok(())
     }
 }

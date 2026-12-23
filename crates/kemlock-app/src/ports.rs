@@ -717,6 +717,12 @@ pub trait ItemStore: Send + Sync {
         }
     }
 
+    /// The mark the last restore from a backup left, or `None` when there was none. Sync cursors
+    /// carry it, and one without it, made before the restore, is refused.
+    fn restore_mark(&self) -> impl Future<Output = Result<Option<ServerId>, StoreError>> + Send {
+        async { Ok(None) }
+    }
+
     /// [`latest`](Self::latest) for each owner on its own, in the order given.
     fn latest_each(
         &self,

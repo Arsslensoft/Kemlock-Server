@@ -625,15 +625,10 @@ pub(super) async fn delete_space(
     Ok(())
 }
 
-/// Spaces `user` owns alone while others (not revoked) are still in them. With `lock`, in a
-/// transaction, each space row is locked first (`FOR UPDATE`, on PostgreSQL and MySQL; SQLite has
-/// the one writer), as `write_changes_keeping_owner` does before it counts owners: an owner who
-/// steps down at the same moment waits for this transaction, or this one waits for theirs, so the two
-/// can't each see the other as the owner that stays.
+/// Spaces `user` owns alone while others (not revoked) are still in them.
 async fn blocking<C: sea_orm::ConnectionTrait>(
     db: &C,
     user: Uuid,
-    lock: bool,
 ) -> Result<Vec<SpaceId>, StoreError> {
     let owned = members::Entity::find()
         .filter(members::Column::UserId.eq(user))
@@ -644,13 +639,6 @@ async fn blocking<C: sea_orm::ConnectionTrait>(
         .store()?;
     let mut out = Vec::new();
     for mine in owned {
-        if lock && db.get_database_backend() != sea_orm::DbBackend::Sqlite {
-            spaces::Entity::find_by_id(mine.space_id)
-                .lock_exclusive()
-                .one(db)
-                .await
-                .store()?;
-        }
         let others = members::Entity::find()
             .filter(members::Column::SpaceId.eq(mine.space_id))
             .filter(members::Column::UserId.ne(user))
@@ -1087,9 +1075,32 @@ impl SqlStore {
         check_owners: bool,
         due_at: Option<OffsetDateTime>,
     ) -> Result<Option<ErasedRows>, StoreError> {
+        // The spaces to lock, read outside the transaction: on MySQL a transaction reads, ever
+        // after, what was there at its first plain read, which must come after the locks.
+        let places = if self.writer().get_database_backend() == sea_orm::DbBackend::Sqlite {
+            Vec::new()
+        } else {
+            members::Entity::find()
+                .filter(members::Column::UserId.eq(user.id.0))
+                .order_by_asc(members::Column::SpaceId)
+                .all(self.reader())
+                .await
+                .store()?
+        };
         let txn = self.writer().begin().await.store()?;
-        // Before the space rows `blocking` locks: writes take the two in this order.
+        // Always first, before any space row: every other write takes the two in this order.
         lock_meta(&txn).await?;
+        // Then each space row (`FOR UPDATE`), as `write_changes_keeping_owner` does before it
+        // counts owners: an owner who steps down at the same moment waits for this transaction,
+        // or this one waits for theirs, so the two can't each see the other as the owner that
+        // stays.
+        for place in &places {
+            spaces::Entity::find_by_id(place.space_id)
+                .lock_exclusive()
+                .one(&txn)
+                .await
+                .store()?;
+        }
         if let Some(now) = due_at {
             let taken = pending_erasures::Entity::delete_many()
                 .filter(pending_erasures::Column::UserId.eq(user.id.0))
@@ -1103,8 +1114,7 @@ impl SqlStore {
             }
         }
         let checked = if check_owners {
-            let lock = self.writer().get_database_backend() != sea_orm::DbBackend::Sqlite;
-            match blocking(&txn, user.id.0, lock).await {
+            match blocking(&txn, user.id.0).await {
                 Ok(blocked) if blocked.is_empty() => erase_in(&txn, user, self.origin()).await,
                 Ok(_) => Err(StoreError::Backend(OWNER_REQUIRED.to_owned())),
                 Err(err) => Err(err),
@@ -1129,7 +1139,7 @@ impl SqlStore {
 
 impl AccountEraser for SqlStore {
     async fn blocking_spaces(&self, user: UserId) -> Result<Vec<SpaceId>, StoreError> {
-        blocking(self.reader(), user.0, false).await
+        blocking(self.reader(), user.0).await
     }
 
     async fn is_last_admin(&self, user: UserId) -> Result<bool, StoreError> {

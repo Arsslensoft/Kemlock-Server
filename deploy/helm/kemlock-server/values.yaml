@@ -45,8 +45,9 @@ database:
   existingSecretKey: url
 
 # The server key unseals the server's secrets and must be the same on every replica. Empty on a
-# single replica: the server makes server.key in /data on first start (back it up apart from the
-# data). With several replicas, make a Secret holding the key (hex or base64url) and name it here.
+# single replica with a volume: the server makes server.key in /data on first start (back it up
+# apart from the data). With several replicas, or persistence off, make a Secret holding the key
+# (hex or base64url) and name it here. The other keys are shared through the database.
 serverKey:
   existingSecret: ""
   existingSecretKey: server-key
@@ -57,8 +58,9 @@ blob:
   type: local
 
 persistence:
-  # SQLite and local attachments need it. With PostgreSQL and S3 it can be turned off (an
-  # emptyDir then holds /data, for the server key and scratch files).
+  # SQLite and local attachments need it. It can be turned off only with PostgreSQL, S3 and
+  # serverKey.existingSecret: /data is then an emptyDir that goes with the pod, for scratch files.
+  # The chart refuses it otherwise. Backups then need KEMLOCK_BACKUP_DEST set to a bucket.
   enabled: true
   existingClaim: ""
   storageClass: ""
@@ -97,8 +99,11 @@ ingress:
 # /alive is liveness (the process serves requests); /health is readiness (it also checks the
 # database, migrations and file storage).
 probes:
+  # The server listens only once an upgrade's backup and migrations are done, which takes as long
+  # as the database and the attachments are large. A pod killed in the middle starts over, so give
+  # it an hour (1800 x 2 s) rather than loop.
   startup:
-    failureThreshold: 30
+    failureThreshold: 1800
     periodSeconds: 2
   liveness:
     periodSeconds: 20

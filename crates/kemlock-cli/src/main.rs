@@ -107,7 +107,7 @@ fn healthcheck(config: &Config) -> ExitCode {
 
 async fn migrate(config: &Config) -> ExitCode {
     println!("migrating {}", redact(&config.database_url));
-    match kemlock_store_sql::SqlStore::connect(&config.database_url).await {
+    match kemlock_server::backups::open_store(config).await {
         Ok(store) => {
             // `connect` migrates; `migrate` is idempotent and makes the intent explicit.
             let result = store.migrate().await;
@@ -172,7 +172,7 @@ async fn reset_admin(config: &Config, yes: bool, promote: Option<String>) -> u8 
         }
         None => None,
     };
-    let store = match kemlock_store_sql::SqlStore::connect(&config.database_url).await {
+    let store = match kemlock_server::backups::open_store(config).await {
         Ok(store) => store,
         Err(e) => {
             eprintln!("kemlock-cli: can't open the database: {e}");

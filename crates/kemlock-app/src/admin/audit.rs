@@ -30,7 +30,16 @@ impl<V: AdminEventRepo, U: AdminUserRepo, M: Mailer, C: Clock> Audit<V, U, M, C>
     ) {
         // Not fail-fast, so this never errors.
         let _ = self
-            .write_and_tell(actor, ip, action, target, summary, false)
+            .write_and_tell(Some(actor), ip, action, target, summary, false)
+            .await;
+    }
+
+    /// [`Audit::record`] for what the server did by itself: the event has no actor, and every
+    /// admin is told.
+    pub async fn record_by_server(&self, action: &str, target: Option<String>, summary: &str) {
+        // Not fail-fast, so this never errors.
+        let _ = self
+            .write_and_tell(None, None, action, target, summary, false)
             .await;
     }
 
@@ -45,13 +54,13 @@ impl<V: AdminEventRepo, U: AdminUserRepo, M: Mailer, C: Clock> Audit<V, U, M, C>
         target: Option<String>,
         summary: &str,
     ) -> Result<(), StoreError> {
-        self.write_and_tell(actor, ip, action, target, summary, true)
+        self.write_and_tell(Some(actor), ip, action, target, summary, true)
             .await
     }
 
     async fn write_and_tell(
         &self,
-        actor: &Actor,
+        actor: Option<&Actor>,
         ip: Option<IpAddr>,
         action: &str,
         target: Option<String>,
@@ -61,8 +70,8 @@ impl<V: AdminEventRepo, U: AdminUserRepo, M: Mailer, C: Clock> Audit<V, U, M, C>
         let at = self.clock.now();
         let ip = ip.map(truncate_ip);
         let event = AdminEvent {
-            actor: Some(actor.user),
-            device: Some(actor.device),
+            actor: actor.map(|a| a.user),
+            device: actor.map(|a| a.device),
             action: action.to_owned(),
             target: target.clone(),
             ip: ip.clone(),
@@ -84,12 +93,18 @@ impl<V: AdminEventRepo, U: AdminUserRepo, M: Mailer, C: Clock> Audit<V, U, M, C>
                 return Ok(());
             }
         };
-        let who = admins
-            .iter()
-            .find(|a| a.id == actor.user)
-            .map_or_else(|| "an admin".to_owned(), |a| a.email.as_str().to_owned());
+        let who = match actor {
+            Some(actor) => admins
+                .iter()
+                .find(|a| a.id == actor.user)
+                .map_or_else(|| "an admin".to_owned(), |a| a.email.as_str().to_owned()),
+            None => "The server itself".to_owned(),
+        };
         let when = at.format(&Rfc3339).unwrap_or_default();
-        for admin in admins.into_iter().filter(|a| a.id != actor.user) {
+        for admin in admins
+            .into_iter()
+            .filter(|a| actor.is_none_or(|actor| a.id != actor.user))
+        {
             let body = format!(
                 "{who} did this on your Kemlock Server:\n\n{summary}\n\n\
                  Action: {action}\nTarget: {}\nTime: {when}\nAddress: {}\n\n\

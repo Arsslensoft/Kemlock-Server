@@ -44,7 +44,8 @@ Notify=healthy
 
 [Service]
 Restart=always
-TimeoutStartSec=300
+# The server is healthy only once an upgrade's migrations are done: don't stop it in the middle.
+TimeoutStartSec=3600
 
 [Install]
 WantedBy=default.target

@@ -2331,6 +2331,25 @@ async fn a_new_smtp_host_does_not_keep_the_stored_password() {
     );
 }
 
+#[tokio::test]
+async fn a_new_smtp_host_does_not_get_the_environments_password() {
+    let rig = Rig::with(true, &[("KEMLOCK_SMTP_PASSWORD", "operators-password")]);
+    let root = rig.admin(ADMIN).await;
+    let token = root.step_up(&rig).await;
+
+    let moved = root
+        .write(
+            "PUT",
+            "/admin/v1/settings",
+            Some(json!({"changes": {"smtp_host": "evil.example.net"}})),
+            &token,
+        )
+        .await;
+
+    assert_eq!(moved.status, StatusCode::BAD_REQUEST, "{:?}", moved.json());
+    assert_eq!(rig.admin.saved_setting("setting.smtp_host"), None);
+}
+
 // ---------------------------------------------------------------------------------------------
 // SSO
 

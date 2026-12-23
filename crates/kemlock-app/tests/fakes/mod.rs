@@ -52,6 +52,7 @@ pub(crate) mod unlock;
 
 #[derive(Default)]
 struct StoreInner {
+    restore_mark: Option<ServerId>,
     sso_sessions: Vec<kemlock_app::sso::SsoSession>,
     users: HashMap<UserId, User>,
     devices: HashMap<DeviceId, Device>,
@@ -83,6 +84,8 @@ struct StoreInner {
     memberships: HashMap<UserId, Vec<SpaceMembership>>,
     sso_settings: Option<SsoSettings>,
     domains: HashMap<String, VerifiedDomain>,
+    /// By claim token: when a re-check first missed the record.
+    proofs_missing: HashMap<String, time::OffsetDateTime>,
     /// The sealed recovery code of each account.
     recovery: HashMap<UserId, Vec<u8>>,
     /// The accounts that may not sign in.
@@ -336,6 +339,11 @@ impl FakeStore {
 
     pub(crate) fn server(&self) -> ServerId {
         self.server
+    }
+
+    /// The store is now one that was restored from a backup, under `mark`.
+    pub(crate) fn mark_restore(&self, mark: ServerId) {
+        self.lock().restore_mark = Some(mark);
     }
 
     /// Says which spaces `user` belongs to, for the Require SSO check.
@@ -819,6 +827,10 @@ impl RecoveryCodeRepo for FakeStore {
 }
 
 impl ItemStore for FakeStore {
+    async fn restore_mark(&self) -> Result<Option<ServerId>, StoreError> {
+        Ok(self.lock().restore_mark)
+    }
+
     async fn get(&self, id: ItemId) -> Result<Option<Item>, StoreError> {
         Ok(self.item(id))
     }
@@ -1951,6 +1963,37 @@ impl VerifiedDomainRepo for FakeStore {
         self.lock()
             .domains
             .insert(claim.domain.clone(), claim.clone());
+        Ok(())
+    }
+
+    async fn update_domain_claim(&self, claim: &VerifiedDomain) -> Result<bool, StoreError> {
+        let mut inner = self.lock();
+        match inner.domains.get_mut(&claim.domain) {
+            Some(stored) if stored.token == claim.token => {
+                stored.verified_at = claim.verified_at;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    async fn domain_proof_missing_since(
+        &self,
+        token: &str,
+    ) -> Result<Option<time::OffsetDateTime>, StoreError> {
+        Ok(self.lock().proofs_missing.get(token).copied())
+    }
+
+    async fn set_domain_proof_missing_since(
+        &self,
+        token: &str,
+        since: Option<time::OffsetDateTime>,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        match since {
+            Some(since) => inner.proofs_missing.insert(token.to_owned(), since),
+            None => inner.proofs_missing.remove(token),
+        };
         Ok(())
     }
 

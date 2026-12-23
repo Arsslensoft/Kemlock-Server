@@ -183,8 +183,24 @@ pub trait PushRepo: Send + Sync {
         installation: &PushInstallation,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
-    /// Forgets the installation (the admin turned the relay off).
+    /// Forgets the installation and its relay's address (the admin turned the relay off).
     fn clear_installation(&self) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// The address of the relay that issued the installation, when it was recorded. Its key goes
+    /// to that relay only.
+    fn installation_relay(
+        &self,
+    ) -> impl Future<Output = Result<Option<String>, StoreError>> + Send {
+        async { Ok(None) }
+    }
+
+    fn set_installation_relay(
+        &self,
+        url: &str,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        let _ = url;
+        async { Ok(()) }
+    }
 }
 
 /// One entry of the nudge log: a change reached `owner`'s vault.

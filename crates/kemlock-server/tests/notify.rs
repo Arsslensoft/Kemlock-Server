@@ -132,6 +132,49 @@ async fn bad_smtp_settings_stop_the_start_and_name_the_setting() {
 }
 
 #[tokio::test]
+async fn a_registered_server_starts_with_the_relay_that_issued_its_key() {
+    use kemlock_app::admin::SettingsRepo;
+    use kemlock_app::push::{PushInstallation, PushRepo};
+    let dir = TempDir::new("relay-kept");
+    let store = memory_store().await;
+    store
+        .put_setting("setting.kemlock_push_relay_url", "https://own.example.org")
+        .await
+        .expect("saved in the console");
+    store
+        .set_installation(&PushInstallation {
+            id: "inst-1".to_owned(),
+            sealed_key: vec![1, 2, 3],
+        })
+        .await
+        .expect("registered");
+    let relay = |store: &SqlStore| {
+        let store = store.clone();
+        let data = dir.0.clone();
+        async move {
+            let started = notify::start(&config(&data), &env(&[]), &store, &crypto())
+                .await
+                .expect("starts");
+            started
+                .push_relay
+                .status()
+                .await
+                .expect("a status")
+                .relay_url
+        }
+    };
+
+    // Registered before the address was recorded: the one saved in the console, not the default.
+    assert_eq!(relay(&store).await, "https://own.example.org");
+    // And from then on that one, whatever is saved.
+    store
+        .put_setting("setting.kemlock_push_relay_url", "https://other.example.org")
+        .await
+        .expect("changed");
+    assert_eq!(relay(&store).await, "https://own.example.org");
+}
+
+#[tokio::test]
 async fn a_relay_url_that_would_leak_the_key_stops_the_start() {
     let dir = TempDir::new("bad-relay");
     let result = notify::start(

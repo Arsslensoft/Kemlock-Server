@@ -10,6 +10,11 @@ code in its log; its setup page asks for it before it makes the first admin acco
 SQLite: this is one replica on one volume. Back up the volume, and keep /data/server.key apart
 from the backups: a restore needs it to unseal the server's secrets.
 {{- end }}
+{{- if not .Values.persistence.enabled }}
+
+No volume: /data goes with the pod. Set KEMLOCK_BACKUP_DEST to an s3:// address before turning
+backups on (the default folder is in /data), and keep a copy of the server key.
+{{- end }}
 {{- if not .Values.ingress.enabled }}
 
 No ingress was made. Reach it from your machine with:

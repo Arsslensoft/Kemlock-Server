@@ -253,7 +253,8 @@ impl SpaceChainRepo for SqlStore {
         let txn = self.writer().begin().await.store()?;
         let outcome = async {
             // Item writes take this lock too: what an append checks about the space's items stays
-            // true until it commits. Taken before the first read.
+            // true until it commits. Taken before any plain read: on MySQL a transaction reads, ever
+            // after, what was there at its first one, and `write_in` must see the next sequence number.
             lock_meta(&txn).await?;
             let stored = head_in(&txn, space).await?;
             if stored != append.expected {

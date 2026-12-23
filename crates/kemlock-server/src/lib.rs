@@ -28,6 +28,7 @@ pub mod restore;
 pub mod security_headers;
 pub mod security_txt;
 pub mod sends;
+pub mod shared_keys;
 pub mod source;
 pub mod sso;
 pub mod two_step;

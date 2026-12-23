@@ -61,6 +61,7 @@ impl SecretSeal for TaggedSeal {
 pub(crate) struct MemoryPush {
     pub(crate) registrations: Arc<Mutex<HashMap<DeviceId, PushRegistration>>>,
     pub(crate) installation: Arc<Mutex<Option<PushInstallation>>>,
+    pub(crate) relay: Arc<Mutex<Option<String>>>,
 }
 
 impl MemoryPush {
@@ -141,6 +142,16 @@ impl PushRepo for MemoryPush {
 
     async fn clear_installation(&self) -> Result<(), StoreError> {
         *self.installation.lock().expect("lock") = None;
+        *self.relay.lock().expect("lock") = None;
+        Ok(())
+    }
+
+    async fn installation_relay(&self) -> Result<Option<String>, StoreError> {
+        Ok(self.relay.lock().expect("lock").clone())
+    }
+
+    async fn set_installation_relay(&self, url: &str) -> Result<(), StoreError> {
+        *self.relay.lock().expect("lock") = Some(url.to_owned());
         Ok(())
     }
 }

@@ -20,7 +20,7 @@ use crate::audience::Audience;
 use kemlock_app::ports::SecretSeal;
 use kemlock_app::push::{PushKind, PushRegistration, PushRepo};
 use kemlock_domain::{Owner, UserId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -160,21 +160,34 @@ impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
         // Firebase rows (`fcm`, from an older server) are left alone: nothing sends to them.
     }
 
-    /// UnifiedPush, in a task of its own. The endpoints are the phones' distributors, anyone's
-    /// servers, and a slow one must not hold up the iPhones, the relay or the next flush. The
-    /// sends have a deadline, and the sender bounds how many run at once.
+    /// UnifiedPush, in a task per account. The endpoints are the phones' distributors, anyone's
+    /// servers, and a slow one must not hold up the iPhones, the relay, the next flush or another
+    /// account. The sends have a deadline, and the sender bounds how many run at once, in all and
+    /// for one account.
     fn push_androids(&self, androids: Vec<PushRegistration>) {
-        let (repo, sender) = (self.repo.clone(), self.direct.unified_push.clone());
-        tokio::spawn(async move {
-            let endpoints: Vec<String> = androids.iter().map(|r| r.token.clone()).collect();
-            match tokio::time::timeout(UNIFIEDPUSH_DEADLINE, sender.send_sync(&endpoints)).await {
-                Ok(outcome) => {
-                    let sent: Vec<&PushRegistration> = androids.iter().collect();
-                    forget(&*repo, &sent, &outcome).await;
+        let mut by_account: HashMap<UserId, Vec<PushRegistration>> = HashMap::new();
+        for registration in androids {
+            by_account
+                .entry(registration.user)
+                .or_default()
+                .push(registration);
+        }
+        for (account, androids) in by_account {
+            let (repo, sender) = (self.repo.clone(), self.direct.unified_push.clone());
+            tokio::spawn(async move {
+                let endpoints: Vec<String> = androids.iter().map(|r| r.token.clone()).collect();
+                let sends = sender.send_sync_for(account, &endpoints);
+                match tokio::time::timeout(UNIFIEDPUSH_DEADLINE, sends).await {
+                    Ok(outcome) => {
+                        let sent: Vec<&PushRegistration> = androids.iter().collect();
+                        forget(&*repo, &sent, &outcome).await;
+                    }
+                    Err(_) => {
+                        tracing::warn!("UnifiedPush endpoints took too long; the push was cut");
+                    }
                 }
-                Err(_) => tracing::warn!("UnifiedPush endpoints took too long; the push was cut"),
-            }
-        });
+            });
+        }
     }
 
     /// Apple's push when the server has a key, else the relay if the operator turned it on.

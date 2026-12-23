@@ -182,18 +182,30 @@ fn walk(folder: &Path) -> Result<Vec<PathBuf>, BackupError> {
     let mut out = Vec::new();
     let mut pending = vec![folder.to_path_buf()];
     while let Some(dir) = pending.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|e| BackupError::io(format!("can't read {}", dir.display()), e))?;
+        // The server runs on while this is read: what goes meanwhile is not there to keep.
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(BackupError::io(format!("can't read {}", dir.display()), e)),
+        };
         for entry in entries {
             let entry =
                 entry.map_err(|e| BackupError::io(format!("can't read {}", dir.display()), e))?;
             let path = entry.path();
-            let kind = entry
-                .file_type()
-                .map_err(|e| BackupError::io(format!("can't read {}", path.display()), e))?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    return Err(BackupError::io(
+                        format!("can't read {}", path.display()),
+                        e,
+                    ));
+                }
+            };
+            // `name#1` is an upload the local store has not finished yet.
             if kind.is_dir() {
                 pending.push(path);
-            } else if kind.is_file() {
+            } else if kind.is_file() && !entry.file_name().to_string_lossy().contains('#') {
                 out.push(path);
             }
         }
@@ -252,6 +264,29 @@ fn append_file<W: Write>(
 ) -> Result<FileEntry, BackupError> {
     let file = File::open(path)
         .map_err(|e| BackupError::io(format!("can't read {}", path.display()), e))?;
+    append_open(tar, file, path, name)
+}
+
+/// [`append_file`] for a file the running server may delete at any time (an attachment, a Send):
+/// one that is gone by now is left out, and the backup goes on.
+fn append_if_there<W: Write>(
+    tar: &mut tar::Builder<W>,
+    path: &Path,
+    name: &str,
+) -> Result<Option<FileEntry>, BackupError> {
+    match File::open(path) {
+        Ok(file) => append_open(tar, file, path, name).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(BackupError::io(format!("can't read {}", path.display()), e)),
+    }
+}
+
+fn append_open<W: Write>(
+    tar: &mut tar::Builder<W>,
+    file: File,
+    path: &Path,
+    name: &str,
+) -> Result<FileEntry, BackupError> {
     let size = file
         .metadata()
         .map_err(|e| BackupError::io(format!("can't read {}", path.display()), e))?
@@ -260,7 +295,8 @@ fn append_file<W: Write>(
     header.set_size(size);
     header.set_mode(0o600);
     header.set_mtime(0);
-    let mut reader = HashingReader::new(file);
+    // Not a byte past the size in the header, which would break the archive for a file that grew.
+    let mut reader = HashingReader::new(std::io::Read::take(file, size));
     tar.append_data(&mut header, name, &mut reader)
         .map_err(|e| BackupError::io(format!("can't add {name} to the archive"), e))?;
     if reader.len() != size {
@@ -316,14 +352,14 @@ pub fn write_archive(spec: &ArchiveSpec<'_>, out: &Path) -> Result<Manifest, Bac
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        files.push(append_file(&mut tar, &path, &format!("data/{name}"))?);
+        files.extend(append_if_there(&mut tar, &path, &format!("data/{name}"))?);
     }
     if let Some(folder) = spec.attachments
         && folder.is_dir()
     {
         for path in walk(folder)? {
             let relative = path.strip_prefix(folder).unwrap_or(&path);
-            files.push(append_file(
+            files.extend(append_if_there(
                 &mut tar,
                 &path,
                 &archive_path("attachments", relative),
@@ -562,14 +598,10 @@ pub fn verify_unpacked(dir: &Path) -> Result<Manifest, BackupError> {
     }
     for table in &manifest.tables {
         let path = dir.join("db").join(format!("{}.jsonl", table.name));
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| BackupError::Verify(format!("db/{}.jsonl: {e}", table.name)))?;
         // The first line names the columns; every other line is a row.
-        let rows = text
-            .lines()
-            .filter(|l| !l.is_empty())
-            .count()
-            .saturating_sub(1) as u64;
+        let rows = count_lines(&path)
+            .map_err(|e| BackupError::Verify(format!("db/{}.jsonl: {e}", table.name)))?
+            .saturating_sub(1);
         if rows != table.rows {
             return Err(BackupError::Verify(format!(
                 "{} holds {rows} rows, the manifest says {}",
@@ -578,6 +610,31 @@ pub fn verify_unpacked(dir: &Path) -> Result<Manifest, BackupError> {
         }
     }
     Ok(manifest)
+}
+
+/// The lines of the file that aren't empty, counted without holding the file (a table can be
+/// larger than the memory of a small server).
+fn count_lines(path: &Path) -> std::io::Result<u64> {
+    let mut reader = std::io::BufReader::new(File::open(path)?);
+    let (mut lines, mut in_line) = (0u64, false);
+    loop {
+        let buffer = std::io::BufRead::fill_buf(&mut reader)?;
+        if buffer.is_empty() {
+            return Ok(lines + u64::from(in_line));
+        }
+        for byte in buffer {
+            match byte {
+                b'\n' => {
+                    lines += u64::from(in_line);
+                    in_line = false;
+                }
+                b'\r' => {}
+                _ => in_line = true,
+            }
+        }
+        let read = buffer.len();
+        std::io::BufRead::consume(&mut reader, read);
+    }
 }
 
 #[cfg(test)]
@@ -671,6 +728,23 @@ mod tests {
 
     fn skip_list(f: &Fixture) -> Vec<PathBuf> {
         vec![f.data.join("db.sqlite3"), f.data.join("db.sqlite3-wal")]
+    }
+
+    #[test]
+    fn an_unfinished_upload_is_left_out_and_so_is_a_file_that_went() {
+        let f = fixture();
+        std::fs::write(f.attachments.join("ab").join("abcdef#1"), b"half").expect("staging");
+        let identity = Identity::generate();
+        let recipient = identity.to_public();
+        let skip = skip_list(&f);
+        let out = f._root.path().join("out.tar.zst.age");
+
+        let manifest = write_archive(&spec(&f, &recipient, &skip), &out).expect("written");
+
+        assert!(manifest.files.iter().all(|e| !e.path.contains('#')));
+        let mut tar = tar::Builder::new(Vec::new());
+        let gone = append_if_there(&mut tar, &f.data.join("deleted"), "attachments/deleted");
+        assert!(matches!(gone, Ok(None)), "{gone:?}");
     }
 
     #[test]
@@ -903,6 +977,16 @@ mod tests {
             matches!(&err, BackupError::Verify(m) if m.contains("missing")),
             "{err}"
         );
+    }
+
+    #[test]
+    fn lines_are_counted_as_the_text_has_them() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("t.jsonl");
+        for (text, lines) in [("", 0), ("a\n", 1), ("a\r\n\nb", 2), ("\n\n", 0)] {
+            std::fs::write(&path, text).expect("written");
+            assert_eq!(count_lines(&path).expect("counted"), lines, "{text:?}");
+        }
     }
 
     #[test]

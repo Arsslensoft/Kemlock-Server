@@ -119,6 +119,26 @@ pub struct Config {
     pub settings_env: BTreeMap<String, String>,
 }
 
+/// The keys [`FileConfig`] reads from the file; the settings' names are read beside them.
+pub(crate) const FILE_KEYS: &[&str] = &[
+    "domain",
+    "database_url",
+    "data_folder",
+    "address",
+    "port",
+    "signups_allowed",
+    "log_level",
+    "log_format",
+    "trusted_proxies",
+    "ip_header",
+    "browser_extension_ids",
+    "source_url",
+    "federation_probe_seconds",
+    "max_connections",
+    "max_connections_per_ip",
+    "max_devices_per_account",
+];
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct FileConfig {

@@ -12,8 +12,10 @@
 
 use super::SendOutcome;
 use kemlock_app::push::check_unifiedpush_endpoint;
+use kemlock_domain::UserId;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -21,6 +23,10 @@ use url::{Host, Url};
 
 /// How many endpoints are pushed to at once, across every send in flight.
 const MAX_IN_FLIGHT: usize = 32;
+
+/// How many of them one account's sends may be: an account with endpoints that never answer
+/// holds these and waits for itself, and everyone else's pushes go on.
+const MAX_IN_FLIGHT_PER_ACCOUNT: usize = 2;
 
 /// How long a name lookup may take.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
@@ -171,6 +177,8 @@ pub struct UnifiedPushSender {
     allow_private: bool,
     /// Limits the sends in flight; clones share it.
     in_flight: Arc<Semaphore>,
+    /// The same for each account with a send under way; clones share it.
+    accounts: Arc<Mutex<HashMap<UserId, Weak<Semaphore>>>>,
 }
 
 impl Default for UnifiedPushSender {
@@ -185,6 +193,7 @@ impl UnifiedPushSender {
             allow_local: false,
             allow_private: false,
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            accounts: Arc::default(),
         }
     }
 
@@ -218,6 +227,7 @@ impl UnifiedPushSender {
             allow_local: true,
             allow_private: false,
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            accounts: Arc::default(),
         }
     }
 
@@ -229,11 +239,43 @@ impl UnifiedPushSender {
     /// Sends "sync now" to these endpoints. One the server won't send to, or that is gone (404 or
     /// 410), comes back in `rejected`. A failure is logged and not retried.
     pub async fn send_sync(&self, endpoints: &[String]) -> SendOutcome {
+        self.send_bounded(None, endpoints).await
+    }
+
+    /// [`send_sync`](Self::send_sync) to one account's endpoints, of which at most
+    /// `MAX_IN_FLIGHT_PER_ACCOUNT` are sent to at once, across every such call.
+    pub async fn send_sync_for(&self, account: UserId, endpoints: &[String]) -> SendOutcome {
+        self.send_bounded(Some(self.account_permits(account)), endpoints)
+            .await
+    }
+
+    fn account_permits(&self, account: UserId) -> Arc<Semaphore> {
+        let mut accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(permits) = accounts.get(&account).and_then(Weak::upgrade) {
+            return permits;
+        }
+        accounts.retain(|_, permits| permits.strong_count() > 0);
+        let permits = Arc::new(Semaphore::new(MAX_IN_FLIGHT_PER_ACCOUNT));
+        accounts.insert(account, Arc::downgrade(&permits));
+        permits
+    }
+
+    async fn send_bounded(
+        &self,
+        account: Option<Arc<Semaphore>>,
+        endpoints: &[String],
+    ) -> SendOutcome {
         let mut outcome = SendOutcome::default();
         let mut sends = JoinSet::new();
         for endpoint in endpoints {
             let (sender, endpoint) = (self.clone(), endpoint.clone());
+            let account = account.clone();
             sends.spawn(async move {
+                // The account's permit first: a send waiting for it holds none of the others.
+                let _own = match &account {
+                    Some(permits) => permits.acquire().await.ok(),
+                    None => None,
+                };
                 // At most `MAX_IN_FLIGHT` sends run at once across every clone of this sender.
                 let _permit = sender.in_flight.acquire().await.ok();
                 let delivery = sender.send_one(&endpoint).await;
@@ -495,6 +537,31 @@ mod tests {
         let app = Router::new().fallback(distributor).with_state(seen.clone());
         let address = serve(app).await;
         (seen, format!("http://{address}"))
+    }
+
+    #[tokio::test]
+    async fn one_account_holds_only_a_few_sends_at_once() {
+        let sender = UnifiedPushSender::allowing_local();
+        let account = UserId::random();
+        let permits = sender.account_permits(account);
+        // Every clone and every call of the account shares them.
+        assert!(Arc::ptr_eq(&permits, &sender.clone().account_permits(account)));
+        assert_eq!(permits.available_permits(), MAX_IN_FLIGHT_PER_ACCOUNT);
+        // With the account's permits taken, its sends wait and another account's go.
+        let held = permits.clone().acquire_many_owned(2).await.expect("taken");
+        let (seen, base) = fake().await;
+        let waiting = tokio::time::timeout(
+            Duration::from_millis(200),
+            sender.send_sync_for(account, &[format!("{base}/mine")]),
+        )
+        .await;
+        assert!(waiting.is_err());
+        let other = sender
+            .send_sync_for(UserId::random(), &[format!("{base}/theirs")])
+            .await;
+        assert_eq!(other.accepted, 1);
+        assert_eq!(seen.requests.lock().expect("lock").len(), 1);
+        drop(held);
     }
 
     #[tokio::test]

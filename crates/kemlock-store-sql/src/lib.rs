@@ -27,6 +27,7 @@ mod migration;
 mod owner_lock;
 mod repo;
 mod request_ip;
+mod restore_mark;
 mod store;
 mod tables;
 
@@ -34,8 +35,11 @@ pub use backup::{Snapshot, SnapshotTable, snapshot_database};
 pub use bind_secrets::BindReport;
 pub use connect::{SqliteSync, StoreOptions};
 pub use fanout::{Dialect, NUDGE_CHANNEL, NudgeListener};
-pub use migrate::{pending_migrations, pre_migration_path};
+pub use migrate::{
+    check_database, pending_migrations, pre_migration_path, settings_without_migrating,
+};
 #[doc(hidden)]
 pub use owner_lock::AccountHold;
 pub use request_ip::{request_ip, with_request_ip};
+pub use restore_mark::mark_restored_at;
 pub use store::SqlStore;

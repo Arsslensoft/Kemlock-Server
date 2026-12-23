@@ -10,10 +10,12 @@
 use crate::app::RunError;
 use crate::config::Config;
 use crate::jobs::holder_name;
+use crate::shared_keys::{self, Settled};
 use axum::Router;
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{Request, StatusCode, header};
+use kemlock_api_fed::identity::{FILE_NAME, SUITES_FILE_NAME};
 use kemlock_api_fed::{
     AdminActor, AdminGate, AdminState, FedEvent, FedState, FileRotator, GateRefusal, HomeGate,
     IdentityParams, admin_router, default_suites, load_or_create, pair_router, refresh_due,
@@ -51,6 +53,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 const DEFAULT_OPERATOR: &str = "Kemlock Server";
 /// How often the running server checks whether its descriptor is due for a refresh.
 const REFRESH_CHECK: Duration = Duration::from_secs(60 * 60);
+/// How often the identity files and their database copies are compared: short, so a key the
+/// console just rotated is stored before the server can be stopped.
+const SHARE_CHECK: Duration = Duration::from_secs(2);
 /// How recently an admin must have signed in (not merely refreshed) to count as fresh: a recent
 /// sign-in stands in for a step-up check where one is not asked for outright.
 const FRESH_SECS: i64 = 300;
@@ -105,6 +110,12 @@ impl<C: Connector + 'static> Replication for Running<C> {
                 }
             }));
         }
+        handles.push(tokio::spawn(share(
+            self.replica.clone(),
+            self.folder.clone(),
+            self.key.clone(),
+            self.params.clone(),
+        )));
         let replica = self.replica.clone();
         let folder = self.folder.clone();
         let key = *self.key;
@@ -117,6 +128,75 @@ impl<C: Connector + 'static> Replication for Running<C> {
             }
         }));
         handles
+    }
+}
+
+/// Before [`wire`]: the federation identity as every replica has it, made by the first one that
+/// starts, so peers see one identity key.
+pub(crate) async fn share_identity(
+    config: &Config,
+    server_key: &[u8; 32],
+    store: &SqlStore,
+) -> Result<(), RunError> {
+    let params = IdentityParams {
+        address: config.domain.clone(),
+        operator: DEFAULT_OPERATOR.to_owned(),
+        suites: default_suites(),
+    };
+    shared_keys::shared(store, &config.data_folder, FILE_NAME, || {
+        load_or_create(
+            &config.data_folder,
+            &ServerSeal::new(server_key),
+            ServerInfo::server_id(store),
+            &params,
+            unix_now(),
+        )
+        .map(drop)
+        .map_err(|e| RunError::Config(format!("the federation identity: {e}")))
+    })
+    .await
+}
+
+/// Keeps the identity files and their copies in the database the same while the server runs: a key
+/// rotated here is stored, and what another replica stored is taken up.
+async fn share(
+    replica: Arc<Replica<SqlStore>>,
+    folder: PathBuf,
+    key: Zeroizing<[u8; 32]>,
+    params: IdentityParams,
+) {
+    let mut every = tokio::time::interval(SHARE_CHECK);
+    let (mut identity, mut suites) = (None, None);
+    loop {
+        every.tick().await;
+        let mut taken = false;
+        for (name, last) in [(FILE_NAME, &mut identity), (SUITES_FILE_NAME, &mut suites)] {
+            match shared_keys::settle(replica.store(), &folder, name, last).await {
+                Ok(settled) => taken |= settled == Settled::Taken,
+                Err(error) => tracing::warn!(%error, "couldn't share the federation identity"),
+            }
+        }
+        if !taken {
+            continue;
+        }
+        let current = replica.identity();
+        match load_or_create(
+            &folder,
+            &ServerSeal::new(&key),
+            current.server,
+            &params,
+            unix_now(),
+        ) {
+            Ok(identity) => {
+                if let Err(error) = replica.replace_identity(Arc::new(identity)) {
+                    tracing::error!(
+                        %error,
+                        "another replica changed the federation identity key: restart this server"
+                    );
+                }
+            }
+            Err(error) => tracing::warn!(%error, "couldn't load the shared federation identity"),
+        }
     }
 }
 

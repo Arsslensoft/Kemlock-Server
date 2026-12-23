@@ -14,6 +14,7 @@ use crate::notify;
 use crate::passkeys;
 use crate::security_headers;
 use crate::sends::{self, SendJobs};
+use crate::shared_keys;
 use crate::source;
 use crate::sso;
 use crate::two_step;
@@ -138,6 +139,8 @@ pub struct Built {
     pub mailer: SwitchMailer,
     /// Outgoing email notices used by background jobs (such as `ApproveDue`).
     pub notices: kemlock_app::notices::Notices,
+    /// Mail to the admins about what the server did.
+    pub admin_mail: kemlock_notify::mail::AdminMail,
     /// Makes the push relays follow the saved settings.
     pub push: crate::notify::PushFollower,
 }
@@ -191,6 +194,13 @@ where
         path: config.data_folder.display().to_string(),
         source,
     })?;
+    // A mistyped setting stops the start here, before anything is touched.
+    let file =
+        live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
+    live::check_settings(&Layered::from_config(config, file)).map_err(RunError::Config)?;
+    for key in live::unknown_file_keys(config.config_file.as_deref()) {
+        tracing::warn!(key, "the config file has a key nothing reads: is it mistyped?");
+    }
     match keys::remove_old_token_key(&config.data_folder) {
         Ok(true) => tracing::info!("deleted the old token key (rsa_key.pem) from the data folder"),
         Ok(false) => {}
@@ -204,11 +214,9 @@ where
         config.server_key.as_deref(),
     )?);
     let seal = ServerSeal::new(&server_key);
-    let opaque = keys::load_opaque_server(&config.data_folder, &seal)?;
-    let opaque2 = keys::load_opaque2_server(&config.data_folder, &seal)?;
-    let opaque2_signing = keys::load_opaque2_signing_key(&config.data_folder, &seal)?;
-    let signing_key = keys::load_signing_key(&config.data_folder, &seal)?;
 
+    // A backup, restore or drill that was killed leaves the database in plain behind.
+    kemlock_backup::remove_abandoned_work(&config.data_folder, std::time::SystemTime::now());
     // On PostgreSQL and MySQL a backup archive goes first when backups are set up; SQLite is
     // copied by the store itself.
     crate::backups::before_migration(config)
@@ -217,6 +225,25 @@ where
     let store = SqlStore::connect(&config.database_url)
         .await
         .map_err(|e| RunError::Store(e.to_string()))?;
+    // Each key file has a copy in the database, which every replica takes (see `shared_keys`).
+    let folder = &config.data_folder;
+    let opaque = shared_keys::shared(&store, folder, keys::OPAQUE_SETUP_FILE, || {
+        Ok(keys::load_opaque_server(folder, &seal)?)
+    })
+    .await?;
+    let opaque2 = shared_keys::shared(&store, folder, keys::OPAQUE2_SETUP_FILE, || {
+        Ok(keys::load_opaque2_server(folder, &seal)?)
+    })
+    .await?;
+    let opaque2_signing =
+        shared_keys::shared(&store, folder, keys::OPAQUE2_SIGNING_KEY_FILE, || {
+            Ok(keys::load_opaque2_signing_key(folder, &seal)?)
+        })
+        .await?;
+    let signing_key = shared_keys::shared(&store, folder, keys::SIGNING_KEY_FILE, || {
+        Ok(keys::load_signing_key(folder, &seal)?)
+    })
+    .await?;
     let crypto = {
         use kemlock_app::ports::OpaqueEpochRepo;
         use kemlock_domain::{OpaqueEpoch, OpaqueEpochStatus};
@@ -453,6 +480,7 @@ where
         erasure_files,
     );
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
+    federation::share_identity(config, &server_key, &store).await?;
     let federated = federation::wire(
         config,
         &server_key,
@@ -597,6 +625,7 @@ where
         settings,
         mailer: notifications.mailer,
         notices: notifications.notices,
+        admin_mail: notifications.admin_mail,
         push: notifications.push_follower,
     })
 }
@@ -719,6 +748,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         settings,
         mailer,
         notices,
+        admin_mail,
         push,
         ..
     } = build(&config).await?;
@@ -755,7 +785,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
 
     // The background jobs (old tombstones, emergency-access timer, expired device approvals,
     // orphaned files) each run on one replica at a time, under a lease.
-    let background = jobs::spawn_all(&store, &api.crypto, files, &notices);
+    let background = jobs::spawn_all(&store, &api.crypto, files, &notices, &admin_mail);
     // Retention, backups and accounts whose deletion grace period ended.
     let retention = crate::privacy::spawn_retention(
         store.clone(),

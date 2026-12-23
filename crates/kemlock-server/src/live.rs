@@ -19,7 +19,7 @@
 use crate::adapters::ServerCrypto;
 use crate::config::Config;
 use kemlock_api_kem::Limits;
-use kemlock_app::admin::settings::{DEFINITIONS, Kind, SettingView, Source};
+use kemlock_app::admin::settings::{DEFINITIONS, Kind, SettingView, Source, validate};
 use kemlock_app::admin::{AdminError, EnvSettings, Live, Settings, SettingsRepo};
 use kemlock_app::notices::BoxFuture;
 use kemlock_app::ports::SecretSeal;
@@ -138,6 +138,51 @@ pub fn read_file_settings(path: Option<&Path>) -> Result<BTreeMap<String, String
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("can't read the config file {}: {e}", path.display()))?;
     file_settings(&text).map_err(|e| format!("the config file {} isn't valid: {e}", path.display()))
+}
+
+/// Refuses a setting from the environment or the config file that is no value of its kind: a
+/// mistyped `require_2skd=enabled` would otherwise be a silent "off". Text, mail addresses and
+/// secrets are left to what reads them, which takes more than the console does (a backup folder
+/// anywhere, a sender with a name).
+pub fn check_settings(set: &Layered) -> Result<(), String> {
+    let bad: Vec<String> = DEFINITIONS
+        .iter()
+        .filter(|d| !matches!(d.kind, Kind::Text { .. } | Kind::Email | Kind::Secret))
+        .filter_map(|d| {
+            let value = set.get(d.env)?;
+            let why = validate(d, &value).err()?;
+            Some(format!(
+                "{} (or {} in kemlock.toml) is {value:?}: {why}",
+                d.env, d.key
+            ))
+        })
+        .collect();
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "correct or remove these settings, which the server can't read: {}",
+            bad.join("; ")
+        ))
+    }
+}
+
+/// The keys of the config file at `path` that nothing reads: most likely mistyped.
+pub fn unknown_file_keys(path: Option<&Path>) -> Vec<String> {
+    let Some(table) = path
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+    else {
+        return Vec::new();
+    };
+    table
+        .keys()
+        .filter(|key| {
+            !crate::config::FILE_KEYS.contains(&key.as_str())
+                && !DEFINITIONS.iter().any(|d| d.key == key.as_str())
+        })
+        .cloned()
+        .collect()
 }
 
 /// The retention periods a setting other than the default sets. A period that is none is left to
@@ -1258,5 +1303,42 @@ mod tests {
         assert!(watch.refresh().await.expect("reads"));
         let read = PrivacySettings::retention(&store).await.expect("read");
         assert_eq!((read.email_log_days, read.event_log_days), (50, 120));
+    }
+
+    #[test]
+    fn a_mistyped_setting_is_refused_and_named() {
+        let set = |name: &'static str, value: &'static str| {
+            Layered::new(
+                move |asked| (asked == name).then(|| value.to_owned()),
+                BTreeMap::new(),
+            )
+        };
+        for (name, value) in [
+            ("KEMLOCK_REQUIRE_2SKD", "enabled"),
+            ("KEMLOCK_SIGNUPS_VERIFY", "y"),
+            ("KEMLOCK_RATE_REGISTER_PER_HOUR", "many"),
+        ] {
+            let error = check_settings(&set(name, value)).expect_err("refused");
+            assert!(error.contains(name), "{error}");
+        }
+        for (name, value) in [
+            ("KEMLOCK_REQUIRE_2SKD", " On "),
+            ("KEMLOCK_ALLOW_WEB_VAULT", "0"),
+            ("KEMLOCK_BACKUP_DEST", "/mnt/nas"),
+        ] {
+            assert_eq!(check_settings(&set(name, value)), Ok(()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_config_key_nothing_reads_is_found() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("kemlock.toml");
+        std::fs::write(&path, "port = 8080\nrequire_2skd = true\nrequire_2ksd = true\n")
+            .expect("written");
+        assert_eq!(
+            unknown_file_keys(Some(&path)),
+            vec!["require_2ksd".to_owned()]
+        );
     }
 }
