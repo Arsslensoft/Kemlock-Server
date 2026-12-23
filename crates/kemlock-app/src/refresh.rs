@@ -148,9 +148,10 @@ impl<
         self.sessions.tokens.revoke_device(token.device).await?;
         // The device's key no longer vouches for anything until the next sign-in: this is
         // what open live sockets notice within a minute (they check it against their token).
-        if let Some(mut device) = self.sessions.devices.get(token.device).await? {
-            device.dpop_jkt = None;
-            self.sessions.devices.upsert(&device).await?;
+        if let Some(device) = self.sessions.devices.get(token.device).await?
+            && let Some(key) = device.dpop_jkt.as_deref()
+        {
+            self.sessions.devices.clear_key(token.device, key).await?;
         }
         self.sessions
             .record("auth.refresh_reuse", token.user, Some(token.device))

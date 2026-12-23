@@ -94,6 +94,25 @@ impl DeviceRepo for SqlStore {
         Err(StoreError::Duplicate)
     }
 
+    async fn clear_key(&self, id: DeviceId, jkt: &str) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        let cleared = devices::Entity::update_many()
+            .col_expr(devices::Column::DpopJkt, Expr::value(Option::<String>::None))
+            .filter(devices::Column::Id.eq(id.0))
+            .filter(devices::Column::DpopJkt.eq(jkt))
+            .exec(&txn)
+            .await
+            .store()?;
+        if cleared.rows_affected > 0 {
+            auth_requests::Entity::delete_many()
+                .filter(auth_requests::Column::ApproverDevice.eq(id.0))
+                .exec(&txn)
+                .await
+                .store()?;
+        }
+        txn.commit().await.store()
+    }
+
     async fn touch_seen(
         &self,
         id: DeviceId,

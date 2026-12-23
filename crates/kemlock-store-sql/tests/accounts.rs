@@ -818,6 +818,38 @@ async fn narrow_writes(store: &SqlStore) {
         .expect("the role");
 }
 
+/// Ending a session clears the key it was ended for, and nothing else: not a key a new sign-in
+/// bound, and never a removed device back into the list.
+async fn clearing_a_key(store: &SqlStore) {
+    let owner = user(&unique_email("clear-key"));
+    UserRepo::insert(store, &owner).await.expect("insert user");
+    let mut phone = device(owner.id, "Phone", datetime!(2026-01-01 00:00:00 UTC));
+    phone.dpop_jkt = Some("new-key".to_owned());
+    DeviceRepo::upsert(store, &phone).await.expect("upsert");
+
+    DeviceRepo::clear_key(store, phone.id, "old-key")
+        .await
+        .expect("another key");
+    assert_eq!(
+        DeviceRepo::get(store, phone.id).await.expect("get"),
+        Some(phone.clone())
+    );
+    DeviceRepo::clear_key(store, phone.id, "new-key")
+        .await
+        .expect("its key");
+    let cleared = DeviceRepo::get(store, phone.id)
+        .await
+        .expect("get")
+        .expect("kept");
+    assert_eq!(cleared.dpop_jkt, None);
+
+    DeviceRepo::remove(store, phone.id).await.expect("remove");
+    DeviceRepo::clear_key(store, phone.id, "new-key")
+        .await
+        .expect("nothing to clear");
+    assert_eq!(DeviceRepo::get(store, phone.id).await.expect("get"), None);
+}
+
 async fn run_all(store: &SqlStore) {
     server_info(store).await;
     users(store).await;
@@ -825,6 +857,7 @@ async fn run_all(store: &SqlStore) {
     first_admin(store).await;
     first_keys(store).await;
     devices(store).await;
+    clearing_a_key(store).await;
     tokens(store).await;
     two_factor(store).await;
     two_factor_update_method_locks_the_account(store).await;

@@ -194,15 +194,15 @@ impl<D: DeviceRepo, T: TokenRepo, E: Clock, V: EventLog> EndSession<D, T, E, V> 
     pub async fn execute(&self, actor: &Actor) -> Result<(), AppError> {
         // Tokens first, so the device can't refresh while the key is cleared.
         self.tokens.revoke_device(actor.device).await?;
-        if let Some(mut device) = self
+        if let Some(device) = self
             .devices
             .get(actor.device)
             .await?
             .filter(|d| d.user == actor.user)
+            && let Some(key) = device.dpop_jkt.as_deref()
         {
             // The next sign-in on this device binds its key again.
-            device.dpop_jkt = None;
-            self.devices.upsert(&device).await?;
+            self.devices.clear_key(device.id, key).await?;
         }
         let event = Event {
             actor: Some(actor.user),

@@ -136,10 +136,10 @@ where
         self.store
             .set_security_stamp(user.id, random_uuid(&self.env), self.env.now())
             .await?;
-        for mut device in DeviceRepo::list(&self.store, user.id).await? {
+        for device in DeviceRepo::list(&self.store, user.id).await? {
             TokenRepo::revoke_device(&self.store, device.id).await?;
-            if device.dpop_jkt.take().is_some() {
-                DeviceRepo::upsert(&self.store, &device).await?;
+            if let Some(key) = device.dpop_jkt.as_deref() {
+                DeviceRepo::clear_key(&self.store, device.id, key).await?;
             }
         }
         Ok(())

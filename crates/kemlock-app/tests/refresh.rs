@@ -534,3 +534,70 @@ async fn a_retry_within_the_grace_still_passes_every_other_check() {
         Err(AppError::SessionEnded("expired"))
     );
 }
+
+/// A device store where the person removes the device just after it is first read.
+#[derive(Clone)]
+struct RemovesTheDevice(FakeStore);
+
+impl DeviceRepo for RemovesTheDevice {
+    async fn get(
+        &self,
+        id: kemlock_domain::DeviceId,
+    ) -> Result<Option<kemlock_domain::Device>, kemlock_app::ports::StoreError> {
+        let read = self.0.get(id).await?;
+        if read.is_some() {
+            DeviceRepo::remove(&self.0, id).await?;
+        }
+        Ok(read)
+    }
+
+    async fn upsert(
+        &self,
+        device: &kemlock_domain::Device,
+    ) -> Result<(), kemlock_app::ports::StoreError> {
+        self.0.upsert(device).await
+    }
+
+    async fn list(
+        &self,
+        user: UserId,
+    ) -> Result<Vec<kemlock_domain::Device>, kemlock_app::ports::StoreError> {
+        self.0.list(user).await
+    }
+
+    async fn remove(
+        &self,
+        id: kemlock_domain::DeviceId,
+    ) -> Result<(), kemlock_app::ports::StoreError> {
+        self.0.remove(id).await
+    }
+}
+
+#[tokio::test]
+async fn ending_a_session_does_not_bring_back_a_device_removed_meanwhile() {
+    let (world, user, first) = signed_in().await;
+    world
+        .refresh()
+        .execute(&first.refresh_token, JKT)
+        .await
+        .expect("the first use works");
+    world.env.clock.advance(REUSE_GRACE);
+    let racing = kemlock_app::Refresh {
+        users: world.store.clone(),
+        sessions: kemlock_app::Sessions {
+            devices: RemovesTheDevice(world.store.clone()),
+            tokens: world.store.clone(),
+            signer: world.signer.clone(),
+            env: world.env.clone(),
+            events: world.store.clone(),
+            two_factor: world.store.clone(),
+            config: world.config,
+        },
+    };
+    let result = racing.execute(&first.refresh_token, JKT).await;
+    assert_eq!(
+        result.map(|_| ()),
+        Err(AppError::SessionEnded("refresh-token-reuse"))
+    );
+    assert!(world.store.devices_of(user).is_empty());
+}

@@ -433,6 +433,26 @@ pub trait DeviceRepo: Send + Sync {
         async { Ok(()) }
     }
 
+    /// Clears the device's DPoP key, only while it is still `jkt`, and writes nothing else: a
+    /// device removed meanwhile stays removed, and a key a new sign-in bound stays. Ends what the
+    /// session had approved too. The default reads and writes in two steps; a store that serves
+    /// requests concurrently overrides it with one conditional update.
+    fn clear_key(
+        &self,
+        id: DeviceId,
+        jkt: &str,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        async move {
+            if let Some(mut device) = self.get(id).await?
+                && device.dpop_jkt.as_deref() == Some(jkt)
+            {
+                device.dpop_jkt = None;
+                self.upsert(&device).await?;
+            }
+            Ok(())
+        }
+    }
+
     /// Records that the device was seen at `at`, only while it is still registered with the DPoP
     /// key `jkt`, and says whether it was. A device whose key was cleared meanwhile (a refresh
     /// token used twice, sessions ended everywhere) stays as it is: writing back the whole row a
