@@ -13,8 +13,8 @@ use crate::ports::{
 };
 use crate::privacy::ensure_not_pending;
 use crate::sealed::{
-    Challenge, LoginState, PURPOSE_CHALLENGE, PURPOSE_LOGIN, PURPOSE_LOGIN_V2, PURPOSE_TOTP,
-    open_bound, seal_bound,
+    Challenge, LoginState, NO_ACCOUNT_MARK, PURPOSE_CHALLENGE, PURPOSE_LOGIN, PURPOSE_LOGIN_V2,
+    PURPOSE_TOTP, account_mark, open_bound, seal_bound,
 };
 use crate::session::{DeviceInfo, Sessions, TokenPair};
 use crate::sso::{MembershipFacts, RequireSso, SignInMethod};
@@ -136,6 +136,7 @@ where
             }
             None => (None, self.auth.active_epoch()),
         };
+        let account = user.as_ref().map_or(NO_ACCOUNT_MARK, account_mark);
         let (state, response) =
             self.auth
                 .login_start_at(epoch, credential.as_bytes(), record, &input.request)?;
@@ -147,6 +148,7 @@ where
                 expires_at,
                 credential_id: credential,
                 jkt: input.jkt,
+                account,
                 opaque: Zeroizing::new(state),
             }
             .encode(),
@@ -189,6 +191,7 @@ where
             }
             None => (None, fallback_epoch),
         };
+        let account = user.as_ref().map_or(NO_ACCOUNT_MARK, account_mark);
         let (state, response) = self.auth.opaque2_login_start_at(
             epoch,
             credential.as_bytes(),
@@ -203,6 +206,7 @@ where
                 expires_at,
                 credential_id: credential,
                 jkt: input.jkt,
+                account,
                 opaque: Zeroizing::new(state),
             }
             .encode(),
@@ -263,6 +267,11 @@ where
         if resilience.auth_protocol_version.max(1) != protocol {
             return Err(AppError::Unauthorized);
         }
+        // The password proved is the one the login was started with: it, or the account's
+        // sessions, may have been replaced since.
+        if state.account != account_mark(&user) {
+            return Err(AppError::Unauthorized);
+        }
         // Also only now: an account that is disabled says so to whoever holds its password, and
         // to nobody else.
         if self.users.account_disabled(user.id).await? {
@@ -313,6 +322,7 @@ where
             device_name: input.device.name,
             device_kind: input.device.kind,
             jkt: input.jkt,
+            stamp: user.security_stamp,
             via_sso: false,
             sso: None,
         };
@@ -340,6 +350,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         if self.users.account_disabled(user.id).await? {
             return Err(AppError::AccountDisabled);
         }
@@ -395,6 +406,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         // The password was proved with the challenge, so saying why is safe; an account disabled
         // since then gets no code looked at.
         if self.users.account_disabled(user.id).await? {

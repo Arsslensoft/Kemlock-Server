@@ -92,6 +92,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         self.two_step
             .email_send_login_code(&user)
             .await
@@ -115,6 +116,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         // The password was proved with the challenge, so saying why is safe; an account disabled
         // since then gets no code looked at.
         if self.users.account_disabled(user.id).await? {
@@ -225,6 +227,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         // The password was proved with the challenge, so saying why is safe; an account disabled
         // since then gets no code looked at.
         if self.users.account_disabled(user.id).await? {

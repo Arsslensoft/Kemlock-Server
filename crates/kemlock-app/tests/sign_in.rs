@@ -909,3 +909,80 @@ async fn every_second_step_finish_checks_the_policy_and_a_pending_erasure() {
         Err(AppError::Invalid(_))
     ));
 }
+
+#[tokio::test]
+async fn a_login_started_before_the_account_changed_does_not_finish() {
+    // A new password: the record the login was started against is no longer the account's.
+    let (world, user) = signed_in_world().await;
+    let (login_state, finalization) = login_messages(&world, EMAIL, &PASSWORD, "jkt-1")
+        .await
+        .expect("messages");
+    let mut account = world.store.user(user).expect("the account");
+    account.opaque_record = Some(vec![9; 192]);
+    world.store.put_user(account);
+    let finish = |login_state: Vec<u8>, finalization: Vec<u8>| OpaqueFinishInput {
+        email: EMAIL.to_owned(),
+        login_state,
+        finalization,
+        device: device("Pixel"),
+        jkt: "jkt-1".to_owned(),
+    };
+    assert_eq!(
+        world
+            .sign_in()
+            .finish(finish(login_state, finalization))
+            .await,
+        Err(AppError::Unauthorized)
+    );
+
+    // A new security stamp: every session ended, the one being made with it.
+    let (world, user) = signed_in_world().await;
+    let (login_state, finalization) = login_messages(&world, EMAIL, &PASSWORD, "jkt-1")
+        .await
+        .expect("messages");
+    let mut account = world.store.user(user).expect("the account");
+    account.security_stamp = uuid::Uuid::from_u128(1);
+    world.store.put_user(account);
+    assert_eq!(
+        world
+            .sign_in()
+            .finish(finish(login_state, finalization))
+            .await,
+        Err(AppError::Unauthorized)
+    );
+    assert!(world.store.refresh_tokens().is_empty());
+}
+
+#[tokio::test]
+async fn a_second_step_started_before_the_stamp_changed_is_refused() {
+    let (world, user) = two_step_world().await;
+    let SignedIn::SecondStep(step) =
+        sign_in_with(&world, EMAIL, &PASSWORD, device("Pixel"), "jkt-1")
+            .await
+            .expect("the password is right")
+    else {
+        panic!("a second step is expected");
+    };
+    let mut account = world.store.user(user).expect("the account");
+    account.security_stamp = uuid::Uuid::from_u128(1);
+    world.store.put_user(account);
+    assert_eq!(
+        world.sign_in().check_second_step_allowed(&step.challenge).await,
+        Err(AppError::Invalid("the challenge has expired"))
+    );
+    world.env.clock.advance(Duration::seconds(31));
+    let code = totp_code(&world, user);
+    assert_eq!(
+        world
+            .sign_in()
+            .second_step(SecondStepInput {
+                challenge: step.challenge,
+                method: TwoFactorMethod::Totp,
+                code,
+                jkt: "jkt-1".to_owned(),
+            })
+            .await,
+        Err(AppError::Invalid("the challenge has expired"))
+    );
+    assert!(world.store.refresh_tokens().is_empty());
+}

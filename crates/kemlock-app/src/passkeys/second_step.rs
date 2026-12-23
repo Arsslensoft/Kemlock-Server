@@ -98,6 +98,7 @@ where
             .by_id(challenge.user)
             .await?
             .ok_or(AppError::Unauthorized)?;
+        challenge.require_current(&user)?;
         self.keys
             .finish_login(user.id, response)
             .await

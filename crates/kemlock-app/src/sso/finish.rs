@@ -212,6 +212,7 @@ where
                 device_name: input.device.name,
                 device_kind: input.device.kind,
                 jkt: input.jkt,
+                stamp: user.security_stamp,
                 via_sso: true,
                 // The second step that finishes this sign-in records the session under this
                 // identity, so a logout for it ends the device.

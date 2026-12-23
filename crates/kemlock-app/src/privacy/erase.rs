@@ -15,7 +15,7 @@ use super::ports::{
 use crate::error::AppError;
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{Clock, Event, PasswordAuth, SecretSeal, StoreError, UserRepo};
-use crate::sealed::{LoginState, PURPOSE_LOGIN, PURPOSE_LOGIN_V2};
+use crate::sealed::{LoginState, PURPOSE_LOGIN, PURPOSE_LOGIN_V2, account_mark};
 use crate::sign_in::credential_id;
 use crate::spaces::OWNER_REQUIRED;
 use kemlock_domain::{User, UserId};
@@ -73,6 +73,7 @@ impl<U: UserRepo, P: PasswordAuth, S: SecretSeal, C: Clock> Reauthenticate<U, P,
         }
         if !same(&state.credential_id, &credential_id(account.email.as_str()))
             || !same(&state.jkt, jkt)
+            || state.account != account_mark(&account)
         {
             return Err(AppError::Unauthorized);
         }
