@@ -18,7 +18,9 @@ use crate::tables::federation::{
 use crate::tables::federation_keys::{
     peer_held_rotations, peer_key_history, peer_pending_addresses, peer_trusted_addresses,
 };
-use crate::tables::federation_wiring::{federation_erasures, peer_blob_cursors, vault_rank_pins};
+use crate::tables::federation_wiring::{
+    federation_erasures, peer_blob_cursors, replicated_accounts, vault_rank_pins,
+};
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
 use crate::tables::{changes, server_meta};
@@ -28,7 +30,7 @@ use kemlock_federation::FedError;
 use kemlock_federation::change::{ChangeRecord, MAX_LINEAGE};
 use kemlock_federation::conflict::{self, Rank, Version};
 use kemlock_federation::hashtree::{Leaf, leaf_digest};
-use kemlock_federation::home::{VaultFederation, home_index};
+use kemlock_federation::home::{Policy, VaultFederation, home_index};
 use kemlock_federation::ports::{
     ApplyOutcome, ExportPage, Exported, LogSwitches, Peer, PeerRepo, PeerState, ReplicaStore,
     StoredHomeRecord, VaultRepo,
@@ -84,6 +86,54 @@ async fn lock_meta(txn: &DatabaseTransaction) -> Result<(), StoreError> {
         .exec(txn)
         .await
         .store()?;
+    Ok(())
+}
+
+/// Writes a vault's federation row, and for a federated personal vault moves the account copy's
+/// marker to the vault's home with it: after a promotion the copy follows the new home, so that
+/// unpairing the old one can't take the account with it.
+async fn write_vault(
+    txn: &DatabaseTransaction,
+    vault: &VaultFederation,
+) -> Result<(), StoreError> {
+    let row = vault_federation::active(vault)?;
+    let (owner_type, owner_id) = owner_parts(vault.owner);
+    let exists = vault_federation::Entity::find_by_id((owner_type, owner_id))
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
+    if exists {
+        vault_federation::Entity::update_many()
+            .set(vault_federation::ActiveModel {
+                owner_type: NotSet,
+                owner_id: NotSet,
+                ..row
+            })
+            .filter(vault_federation::Column::OwnerType.eq(owner_type))
+            .filter(vault_federation::Column::OwnerId.eq(owner_id))
+            .exec(txn)
+            .await
+            .store()?;
+    } else {
+        vault_federation::Entity::insert(row)
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    if let Owner::User(user) = vault.owner
+        && vault.policy == Policy::Federated
+    {
+        replicated_accounts::Entity::update_many()
+            .col_expr(
+                replicated_accounts::Column::Home,
+                Expr::value(vault.home.0),
+            )
+            .filter(replicated_accounts::Column::UserId.eq(user.0))
+            .exec(txn)
+            .await
+            .store()?;
+    }
     Ok(())
 }
 
@@ -983,32 +1033,10 @@ impl VaultRepo for SqlStore {
     }
 
     async fn put_vault(&self, vault: &VaultFederation) -> Result<(), StoreError> {
-        let row = vault_federation::active(vault)?;
-        let (owner_type, owner_id) = owner_parts(vault.owner);
-        let exists = vault_federation::Entity::find_by_id((owner_type, owner_id))
-            .one(self.writer())
-            .await
-            .store()?
-            .is_some();
-        if exists {
-            vault_federation::Entity::update_many()
-                .set(vault_federation::ActiveModel {
-                    owner_type: NotSet,
-                    owner_id: NotSet,
-                    ..row
-                })
-                .filter(vault_federation::Column::OwnerType.eq(owner_type))
-                .filter(vault_federation::Column::OwnerId.eq(owner_id))
-                .exec(self.writer())
-                .await
-                .store()?;
-        } else {
-            vault_federation::Entity::insert(row)
-                .exec(self.writer())
-                .await
-                .store()?;
-        }
-        Ok(())
+        let txn = self.writer().begin().await.store()?;
+        write_vault(&txn, vault).await?;
+        // A failure above drops the transaction, which rolls it back.
+        txn.commit().await.store()
     }
 
     async fn list_vaults(&self) -> Result<Vec<VaultFederation>, StoreError> {

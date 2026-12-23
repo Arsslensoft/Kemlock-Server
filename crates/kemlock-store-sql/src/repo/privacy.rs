@@ -289,7 +289,7 @@ fn redact(text: &str, needles: &[String]) -> Option<String> {
 /// Deletes the rows of one owner (a person's vault or a space's items): attachments, items, the
 /// change log and what hangs on it, and the federation rows. Files that need deleting are added to
 /// `out`.
-async fn delete_owner_data(
+pub(super) async fn delete_owner_data(
     txn: &DatabaseTransaction,
     owner_type: i16,
     owner_id: Uuid,

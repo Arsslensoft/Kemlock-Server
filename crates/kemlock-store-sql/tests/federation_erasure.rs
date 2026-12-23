@@ -685,3 +685,55 @@ async fn an_account_id_is_unknown_local_or_a_copy_from_one_server() {
         Ok(AccountStanding::Copy(home))
     );
 }
+
+/// The old home of a vault, unpaired after another server took it over, takes nothing with it:
+/// neither here as the new home nor at a third server.
+#[tokio::test]
+async fn forgetting_the_old_home_keeps_a_vault_another_server_took_over() {
+    use kemlock_federation::forget::Forgetting;
+
+    let store = memory().await;
+    let me = ServerInfo::server_id(&store);
+    let (old_home, new_home) = (ServerId::random(), ServerId::random());
+    let mut kept = Vec::new();
+    // Ada's vault was promoted to this server, Bob's to a third one.
+    for (name, home) in [("ada", me), ("bob", new_home)] {
+        let id = UserId::random();
+        let vault = Owner::User(id);
+        store
+            .put_vault(&VaultFederation::federated(vault, old_home, vec![me]))
+            .await
+            .expect("settings");
+        assert_eq!(
+            store
+                .apply_member_account(vault, old_home, &copy_of(id, &unique_email(name)))
+                .await,
+            Ok(MemberApply::Applied)
+        );
+        let item = ItemId::random();
+        put(&store, draft(item, vault, None, 1)).await;
+        let mut promoted = VaultFederation::federated(vault, home, vec![old_home]);
+        promoted.epoch = 2;
+        store.put_vault(&promoted).await.expect("the promotion");
+        kept.push((id, item));
+    }
+
+    let forgotten = store
+        .forget_peer(old_home)
+        .await
+        .expect("the old home is forgotten");
+
+    assert_eq!(forgotten.accounts, 0);
+    assert_eq!(forgotten.vaults, 0);
+    for (id, item) in kept {
+        assert!(UserRepo::by_id(&store, id).await.expect("read").is_some());
+        assert!(ItemStore::get(&store, item).await.expect("read").is_some());
+    }
+    assert!(
+        store
+            .pending_erasures(old_home)
+            .await
+            .expect("pending")
+            .is_empty()
+    );
+}
