@@ -109,7 +109,7 @@ fn map_note(lines: &[&str], known: &[&str]) -> Mapped {
         }
         match line.split_once(':') {
             Some(("NoteType", _)) => {}
-            Some(("Notes", value)) if !is_blank(value) => notes = Some(value.to_string()),
+            Some(("Notes", value)) => notes = Some(value.to_string()),
             Some((key, value)) if !is_blank(key) => pairs.push((key, value.to_string())),
             _ => match pairs.last_mut() {
                 Some((_, value)) => {
@@ -138,7 +138,12 @@ fn map_note(lines: &[&str], known: &[&str]) -> Mapped {
         }
     }
     let rest = (!lead.is_empty()).then(|| lead.join("\n"));
-    for text in [rest, notes].into_iter().flatten() {
+    let notes = notes.map(|text| text.trim_start_matches('\n').to_string());
+    for text in [rest, notes]
+        .into_iter()
+        .flatten()
+        .filter(|t| !is_blank(t))
+    {
         match out.notes.as_mut().filter(|n| !is_blank(n)) {
             Some(out) => {
                 out.push('\n');
