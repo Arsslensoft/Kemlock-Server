@@ -244,7 +244,13 @@ pub(super) async fn write_vault(
     {
         replicated_accounts::Entity::update_many()
             .col_expr(replicated_accounts::Column::Home, Expr::value(vault.home.0))
+            .col_expr(
+                replicated_accounts::Column::Origin,
+                Expr::value(Option::<Uuid>::None),
+            )
             .filter(replicated_accounts::Column::UserId.eq(user.0))
+            // Only where it moves: what it was said to come from stays with where it is.
+            .filter(replicated_accounts::Column::Home.ne(vault.home.0))
             .exec(txn)
             .await
             .store()?;
