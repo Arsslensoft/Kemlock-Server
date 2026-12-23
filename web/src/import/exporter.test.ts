@@ -33,6 +33,13 @@ describe('toCsv', () => {
     expect(rows[2]).toBe(',,note,Titled,body,,0,,,,');
   });
 
+  it('writes a field name so that the first ": " of its line ends it', () => {
+    const a = login('Mail', 'sam', 'pw', ['mail.example'], {
+      fields: [{ name: 'Re: code', value: 'say: aaa', kind: 'text' }],
+    });
+    expect(toCsv([a]).csv).toContain(',Re:code: say: aaa,');
+  });
+
   it('names a note made in an app, which has a title and no name', () => {
     const { csv } = toCsv([vaultItem('note', { title: 'Alarm', text: 't' })]);
     expect(csv.split('\r\n')[1]).toBe(',,note,Alarm,t,,0,,,,');

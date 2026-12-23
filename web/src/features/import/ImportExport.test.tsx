@@ -1,10 +1,10 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { queryClient } from '@/app/services';
-import { vaultKey } from '@/features/vault/hooks';
+import { NetworkError } from '@/api/errors';
 import { vaultStore } from '@/features/vault/vault';
 import { createImportClient } from '@/import/client';
+import { ImportWorkerError } from '@/import/contract';
 import { manifestKeeper } from '@/manifest/instance';
 import { ME, SPACE, login, vaultItem } from '@/test/tools-fixtures';
 import { createFakeImportWorker, FAKE_EXPORT_PASSWORD } from '@/test/fake-import-worker';
@@ -17,6 +17,12 @@ import {
   refreshForExport,
   refusedItems,
 } from './ImportExport';
+
+const mocks = vi.hoisted(() => ({ readBack: vi.fn() }));
+vi.mock('@/features/vault/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/vault/hooks')>()),
+  readBack: mocks.readBack,
+}));
 
 const BITWARDEN = JSON.stringify({
   items: [
@@ -34,7 +40,7 @@ const SCOPES: Scope[] = [
 function setup(over: Partial<ImportFlowDeps> = {}) {
   const importInto = vi.fn<ImportFlowDeps['importInto']>(async (conversion, _owner, onProgress) => {
     onProgress(conversion.items.length, conversion.items.length);
-    return conversion.items.length;
+    return { imported: conversion.items.length, present: 0 };
   });
   const save = vi.fn<NonNullable<ImportFlowDeps['save']>>(() => true);
   const items = [
@@ -85,13 +91,21 @@ describe('what an export reads from the vault', () => {
   });
 
   it('fails when the server could not be read, rather than export what is held', async () => {
-    const refetch = vi.spyOn(queryClient, 'refetchQueries').mockRejectedValue(new Error('offline'));
-    try {
-      await expect(refreshForExport()).rejects.toThrow('offline');
-      expect(refetch).toHaveBeenCalledWith({ queryKey: vaultKey }, { throwOnError: true });
-    } finally {
-      refetch.mockRestore();
-    }
+    mocks.readBack.mockResolvedValueOnce(false);
+    await expect(refreshForExport()).rejects.toThrow(NetworkError);
+  });
+
+  it('gives up when the vault was locked while it was read', async () => {
+    mocks.readBack.mockImplementationOnce(async () => {
+      vaultStore.reset();
+      return true;
+    });
+    await expect(refreshForExport()).rejects.toThrow(ImportWorkerError);
+  });
+
+  it('lets the export go on once the vault is read', async () => {
+    mocks.readBack.mockResolvedValueOnce(true);
+    await expect(refreshForExport()).resolves.toBeUndefined();
   });
 });
 
@@ -112,6 +126,28 @@ describe('Import', () => {
     expect(await screen.findByText(/Imported 2 items\./)).toBeInTheDocument();
     // Once imported, the button can't import the same file twice.
     expect(screen.getByRole('button', { name: 'Import 2 items' })).toBeDisabled();
+  });
+
+  it('says how far a failed import got, and lets it be continued', async () => {
+    let runs = 0;
+    const importInto = vi.fn<ImportFlowDeps['importInto']>(async (_conversion, _owner, onProgress) => {
+      runs += 1;
+      if (runs === 1) {
+        onProgress(1, 2);
+        throw new Error('down');
+      }
+      return { imported: 1, present: 1 };
+    });
+    setup({ importInto });
+    const user = await choose(BITWARDEN);
+    await user.click(await screen.findByRole('button', { name: 'Read the file' }));
+    await user.click(await screen.findByRole('button', { name: 'Import 2 items' }));
+    expect(await screen.findByText(/The import stopped with 1 of 2 items saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Import 2 items' }));
+    expect(await screen.findByText(/1 entry was already in your vault or its Trash/)).toBeInTheDocument();
+    // The same file is read into the same mark, which is what a second run goes by.
+    expect(importInto.mock.calls[1]?.[0].source).toMatch(/^[0-9a-f]{64}\|bitwarden-json$/);
   });
 
   it('asks for the password of an encrypted export and says when it is wrong', async () => {
@@ -212,9 +248,38 @@ describe('Export', () => {
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   });
 
-  it('says that the Trash is not exported', () => {
-    setup();
-    expect(screen.getByText(/Items in the Trash are not exported/)).toBeInTheDocument();
+  it('warns before saving a backup bigger than a restore reads', async () => {
+    const client = createImportClient(() => createFakeImportWorker());
+    const big = {
+      ...client,
+      exportEncrypted: async () => ({
+        bytes: new Uint8Array(33 * 1024 * 1024),
+        filename: 'kemlock-export.json',
+        mime: 'application/json',
+      }),
+    };
+    const { save } = setup({ client: big });
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('New export password'), FAKE_EXPORT_PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText(/This backup can't be restored whole: it has 3 items in 33 MB/)).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Save it anyway' }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  });
+
+  it('writes nothing when the vault could not be read first, and says the Trash is left out', async () => {
+    const { save } = setup({
+      refresh: async () => {
+        throw new Error('offline');
+      },
+    });
+    const user = userEvent.setup();
+    expect(screen.getByText('What is in the Trash is left out.')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /CSV, not encrypted/ }));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
   });
 
   describe('protecting a CSV against formulas', () => {
@@ -254,7 +319,7 @@ describe('Export', () => {
 describe('importThenPublish', () => {
   it('publishes the vault after a success and returns the count', async () => {
     const publish = vi.fn();
-    await expect(importThenPublish(async () => ({ imported: 3 }), publish)).resolves.toBe(3);
+    await expect(importThenPublish(async () => ({ imported: 3 }), publish)).resolves.toEqual({ imported: 3 });
     expect(publish).toHaveBeenCalledOnce();
   });
 

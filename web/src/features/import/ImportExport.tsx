@@ -12,7 +12,7 @@ import { Icon } from '@/ui/Icon';
 import { Notice } from '@/ui/Notice';
 import { PasswordInput } from '@/ui/PasswordInput';
 import '@/styles/tools.css';
-import { deps as vaultDeps, useVault, vaultKey } from '@/features/vault/hooks';
+import { deps as vaultDeps, readBack, useVault, vaultKey } from '@/features/vault/hooks';
 import { isHiddenKind } from '@/features/vault/kinds';
 import { type VaultItem, isTrashed, vaultStore } from '@/features/vault/vault';
 import { type ImportClient, importClient } from '@/import/client';
@@ -25,8 +25,15 @@ import {
   ImportWorkerError,
 } from '@/import/contract';
 import { manifestKeeper } from '@/manifest/instance';
-import { download, exportFilename, exportItemsOf, toCsv } from '@/import/exporter';
-import { importItems } from '@/import/importItems';
+import {
+  RESTORE_MAX_BYTES,
+  RESTORE_MAX_ITEMS,
+  download,
+  exportFilename,
+  exportItemsOf,
+  toCsv,
+} from '@/import/exporter';
+import { type ImportOutcome, importItems, sourceMark } from '@/import/importItems';
 import { readSshKeys } from '@/import/sshKey';
 import { type Conversion, type LeftOut, batchToItems } from '@/import/toItems';
 
@@ -118,6 +125,10 @@ export interface ImportState {
   busy?: 'detecting' | 'reading' | 'importing' | undefined;
   progress?: { done: number; total: number } | undefined;
   imported?: number | undefined;
+  /** Entries of the file that were in the vault already, and were not added again. */
+  present?: number | undefined;
+  /** How far an import that failed got: pressing Import again adds the rest. */
+  partial?: { done: number; total: number } | undefined;
   /** The items are saved, but the signed list the other devices check could not be. */
   unlisted?: boolean | undefined;
   error?: MessageId | undefined;
@@ -138,11 +149,15 @@ export interface ExportOptions {
   protectFormulas: boolean;
   /** The person was told what is left out and asked for the export all the same. */
   anyway?: boolean;
+  /** The person was told the backup can't be restored whole and asked for it all the same. */
+  oversize?: boolean;
 }
 
 export interface ExportState {
   busy?: boolean | undefined;
   leftOut?: LeftOutOfExport | undefined;
+  /** The backup made is more than a restore reads; it is not saved until asked again. */
+  oversize?: { count: number; size: number } | undefined;
   done?: string | undefined;
   error?: MessageId | undefined;
 }
@@ -288,6 +303,12 @@ export function ImportExportView({
             {state.imported !== undefined ? (
               <Notice>
                 <p>{t('ie.imported', { count: state.imported })}</p>
+                {state.present ? <p>{t('ie.present', { count: state.present })}</p> : null}
+              </Notice>
+            ) : null}
+            {state.partial ? (
+              <Notice tone="warn" live>
+                <p>{t('ie.partial', state.partial)}</p>
               </Notice>
             ) : null}
             {state.unlisted ? (
@@ -419,6 +440,29 @@ export function ImportExportView({
                 </div>
               </Notice>
             ) : null}
+            {exportState.oversize ? (
+              <Notice tone="warn" live>
+                <p>{t('ie.export.oversize', exportState.oversize)}</p>
+                <div className="actions">
+                  <Button
+                    isDisabled={!exportReady}
+                    onPress={() =>
+                      onExport({
+                        format,
+                        scopeIds: included,
+                        password: exportPassword,
+                        protectFormulas,
+                        anyway: true,
+                        oversize: true,
+                      })
+                    }
+                  >
+                    {t('ie.export.saveAnyway')}
+                  </Button>
+                  <Button onPress={onExportCancel}>{t('ie.export.cancel')}</Button>
+                </div>
+              </Notice>
+            ) : null}
             {exportState.done ? (
               <Notice>
                 <p role="status">{t('ie.exported', { name: exportState.done })}</p>
@@ -451,7 +495,11 @@ export interface ImportFlowDeps {
   /** How many items of `owners` the server served or lists that this browser did not take in. */
   refused?: (owners: ReadonlySet<string>) => number;
   scopes: Scope[];
-  importInto: (conversion: Conversion, owner: string, onProgress: (done: number, total: number) => void) => Promise<number>;
+  importInto: (
+    conversion: Conversion,
+    owner: string,
+    onProgress: (done: number, total: number) => void,
+  ) => Promise<ImportOutcome>;
   /** Whether the manifest that lists what was written could not be saved. */
   notListed?: () => boolean;
   now?: () => Date;
@@ -483,12 +531,14 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
     if (!file) return;
     setState((s) => ({ ...s, busy: 'reading', error: undefined }));
     try {
+      const format = options.source === 'auto' ? file.detected.format : options.source;
+      const source = await sourceMark(file.bytes, format);
       const batch: ImportBatch = await deps.client.parse(file.bytes, {
-        format: options.source === 'auto' ? file.detected.format : options.source,
+        format,
         ...(options.password === '' ? {} : { password: options.password }),
       });
       const made = batchToItems(batch, undefined, undefined, await readSshKeys(batch));
-      setConversion(made);
+      setConversion({ ...made, source });
       const preview = { count: made.items.length, warnings: made.warnings, left: made.left };
       setState((s) => ({ ...s, busy: undefined, preview }));
     } catch (error) {
@@ -499,18 +549,22 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
   async function onImport(scopeId: string): Promise<void> {
     const scope = deps.scopes.find((s) => s.id === scopeId);
     if (!conversion || !scope) return;
-    setState((s) => ({ ...s, busy: 'importing', error: undefined, progress: { done: 0, total: conversion.items.length } }));
+    const total = conversion.items.length;
+    setState((s) => ({ ...s, busy: 'importing', error: undefined, partial: undefined, progress: { done: 0, total } }));
+    let saved = 0;
     try {
-      const imported = await deps.importInto(conversion, scope.owner, (done, total) =>
-        setState((s) => ({ ...s, progress: { done, total } })),
-      );
-      setState((s) => ({ ...s, busy: undefined, imported, progress: undefined, unlisted: deps.notListed?.() }));
+      const { imported, present } = await deps.importInto(conversion, scope.owner, (done, of) => {
+        saved = done;
+        setState((s) => ({ ...s, progress: { done, total: of } }));
+      });
+      setState((s) => ({ ...s, busy: undefined, imported, present, progress: undefined, unlisted: deps.notListed?.() }));
     } catch (error) {
       setState((s) => ({
         ...s,
         busy: undefined,
         error: importErrorId(error),
         progress: undefined,
+        partial: { done: saved, total },
         unlisted: deps.notListed?.(),
       }));
     }
@@ -541,11 +595,14 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
         setExportState({ done: name });
         return;
       }
-      const result = await deps.client.exportEncrypted(
-        options.format,
-        exportItemsOf(items, owners),
-        options.password,
-      );
+      const entries = exportItemsOf(items, owners);
+      const result = await deps.client.exportEncrypted(options.format, entries, options.password);
+      // A backup that can't be restored whole must not be taken for one that can.
+      const tooBig = entries.length > RESTORE_MAX_ITEMS || result.bytes.length > RESTORE_MAX_BYTES;
+      if (options.format === 'kemlock-json' && tooBig && !options.oversize) {
+        setExportState({ oversize: { count: entries.length, size: Math.ceil(result.bytes.length / (1024 * 1024)) } });
+        return;
+      }
       (deps.save ?? download)(result.bytes, result.filename, result.mime);
       setExportState({ done: result.filename });
     } catch (error) {
@@ -573,13 +630,13 @@ export function ImportExportScreen({ deps }: { deps: ImportFlowDeps }) {
  * `list` then saves the signed list of what was written, and is waited for: the other devices hold
  * back an item no list names, so an import is not done before it is.
  */
-export async function importThenPublish(
-  run: () => Promise<{ imported: number }>,
+export async function importThenPublish<T>(
+  run: () => Promise<T>,
   publish: () => void,
   list: () => Promise<void> = async () => undefined,
-): Promise<number> {
+): Promise<T> {
   try {
-    return (await run()).imported;
+    return await run();
   } finally {
     publish();
     // A list that can't be saved is reported by the keeper (`notListed`), not thrown over the result.
@@ -587,24 +644,35 @@ export async function importThenPublish(
   }
 }
 
+/** One import of this browser at a time: two tabs reading one file must not both write it. */
+function alone<T>(run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : (navigator.locks as LockManager | undefined);
+  return locks ? (locks.request('kemlock-import', run) as Promise<T>) : run();
+}
+
 /** Writes an imported batch as every other vault write is made: signed, and listed in the manifest. */
 export function importIntoVault(
   conversion: Conversion,
   owner: string,
   onProgress: (done: number, total: number) => void,
-): Promise<number> {
-  const epoch = vaultStore.epoch;
-  return importThenPublish(
-    () => importItems(vaultDeps, vaultStore, conversion.items, owner, onProgress),
-    () => {
-      // Not after a lock or a sign-out: that would put the opened items back in memory.
-      if (vaultStore.epoch === epoch) queryClient.setQueryData(vaultKey, vaultStore.snapshot());
-    },
-    async () => {
-      await manifestKeeper.settled();
-      await manifestKeeper.flush();
-    },
-  );
+): Promise<ImportOutcome> {
+  return alone(async () => {
+    // What an earlier run stored, its answer lost or in another tab, is read before anything is
+    // written.
+    if (!(await readBack())) throw new NetworkError('the vault could not be read');
+    const epoch = vaultStore.epoch;
+    return importThenPublish(
+      () => importItems(vaultDeps, vaultStore, conversion.items, owner, onProgress, conversion.source),
+      () => {
+        // Not after a lock or a sign-out: that would put the opened items back in memory.
+        if (vaultStore.epoch === epoch) queryClient.setQueryData(vaultKey, vaultStore.snapshot());
+      },
+      async () => {
+        await manifestKeeper.settled();
+        await manifestKeeper.flush();
+      },
+    );
+  });
 }
 
 /** Refusals that leave an item out of the store, or an older version of it in there. */
@@ -625,9 +693,7 @@ export function refusedItems(owners: ReadonlySet<string>): number {
  */
 export async function refreshForExport(): Promise<void> {
   const epoch = vaultStore.epoch;
-  await queryClient.refetchQueries({ queryKey: vaultKey }, { throwOnError: true });
-  // Offline the fetch is only held back, and the call returns as if it had run.
-  if (queryClient.getQueryState(vaultKey)?.fetchStatus === 'paused') throw new NetworkError(undefined);
+  if (!(await readBack())) throw new NetworkError('the vault could not be read');
   if (vaultStore.epoch !== epoch) throw new ImportWorkerError('cancelled');
 }
 
