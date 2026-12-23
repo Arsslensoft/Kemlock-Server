@@ -36,6 +36,7 @@ pub struct ProblemDoc {
     pub status: u16,
     pub detail: Option<String>,
     /// `stale-revision` (409): the item whose write was stale; in a batch, the write that failed.
+    /// `already-exists` (409) of an item write: the id sent that another owner holds.
     pub item_id: Option<Uuid>,
     /// `stale-revision` (409): the item's current revision; `null` when the item doesn't exist.
     pub current_revision: Option<u64>,
@@ -446,7 +447,7 @@ fn doc_recovery_code() {}
         (status = 201, description = "Created; `tagsStored` and `matches` when the write carried tags", body = ItemWriteAnswerDto),
         (status = 403, description = "A space item the caller may not write: no edit on its collection", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 404, description = "No such space, or the caller isn't in it", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "Stale write: the current revision is in `currentRevision`; or a space item sealed under a replaced collection key", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "Stale write: the current revision is in `currentRevision`; or `already-exists`: another owner holds the id, which is in `itemId`, so give the item a new one; or a space item sealed under a replaced collection key", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 422, description = "`invalid-signature`: the write's signature is not the signed-in account's, or `signature-required`: the owner accepts signed writes only, or `key-version-stale`: the account replaced its keys after the device unlocked (`currentKeyVersion`)", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 423, description = "The space waits for its keys to be replaced", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 428, description = "No If-Match or If-None-Match", body = ProblemDoc, content_type = "application/problem+json"),
@@ -464,7 +465,7 @@ fn doc_put_item() {}
         (status = 422, description = "`invalid-signature`: a write's signature is not the signed-in account's, or `signature-required`: an owner accepts signed writes only; nothing was stored", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "A space item the caller may not write; nothing was stored", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 423, description = "A space waits for its keys to be replaced; nothing was stored", body = ProblemDoc, content_type = "application/problem+json"),
-        (status = 409, description = "A write was stale; nothing was stored. `itemId` names it", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 409, description = "A write was stale, or `already-exists`: another owner holds its id, so give the item a new one; nothing was stored. `itemId` names the write", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

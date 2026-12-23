@@ -1386,6 +1386,64 @@ async fn a_batch_stores_vault_and_space_items_together() {
     assert!(!ids.contains(&first.to_string().as_str()));
 }
 
+/// A client gives an item whose id is taken a new one, so the answer names the write, in a batch
+/// of several, and says nothing of the item that holds the id.
+#[tokio::test]
+async fn a_batch_names_the_write_whose_id_another_owner_holds() {
+    let rig = Rig::new();
+    let sam = rig.person("sam@example.org").await;
+    let zed = rig.person("zed@example.org").await;
+    let (space, collection) = make_space(&sam).await;
+
+    // Sam's own vault item: taken for Zed's vault, and for the space Sam moves it to.
+    let held = Uuid::new_v4();
+    let made = sam
+        .put_new(
+            held,
+            common::item_json(&sam.id.to_string(), &held.to_string(), 1),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{:?}", made.json());
+
+    let (first, last) = (Uuid::new_v4(), Uuid::new_v4());
+    let refused_to_zed = zed
+        .post(
+            "/kem/v1/items:batch",
+            json!({"writes": [
+                {"item": common::item_json(&zed.id.to_string(), &first.to_string(), 1)},
+                {"item": common::item_json(&zed.id.to_string(), &held.to_string(), 1)},
+                {"item": common::item_json(&zed.id.to_string(), &last.to_string(), 1)},
+            ]}),
+        )
+        .await;
+    let refused_in_space = sam
+        .post(
+            "/kem/v1/items:batch",
+            json!({"writes": [
+                {"item": space_item(space, Some(collection), first, 1)},
+                {"item": space_item(space, Some(collection), held, 1)},
+                {"item": space_item(space, Some(collection), last, 1)},
+            ]}),
+        )
+        .await;
+    let refused_alone = sam
+        .put_new(held, space_item(space, Some(collection), held, 1))
+        .await;
+    for refused in [refused_to_zed, refused_in_space, refused_alone] {
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.json());
+        let problem = refused.json();
+        assert_eq!(problem["type"], "urn:kemlock:problem:already-exists");
+        assert_eq!(problem["itemId"], held.to_string());
+        assert!(problem.get("currentRevision").is_none(), "{problem}");
+        assert!(!problem.to_string().contains(&sam.id.to_string()));
+    }
+    for person in [&sam, &zed] {
+        let synced = person.get("/kem/v1/sync").await.json().to_string();
+        assert!(!synced.contains(&first.to_string()), "nothing was stored");
+        assert!(!synced.contains(&last.to_string()), "nothing was stored");
+    }
+}
+
 #[tokio::test]
 async fn a_confirmation_must_be_the_confirmers_signature_over_this_members_fingerprint() {
     let rig = Rig::new();

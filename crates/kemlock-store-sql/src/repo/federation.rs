@@ -26,9 +26,11 @@ use crate::tables::federation_wiring::{
 };
 use crate::tables::items::{self, owner_parts};
 use crate::tables::space_tables::item_collections;
-use crate::tables::{changes, server_meta};
+use crate::tables::{
+    auth_requests, changes, devices, email_changes, refresh_tokens, server_meta,
+};
 use kemlock_app::ports::StoreError;
-use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, VersionVector};
+use kemlock_domain::{Item, ItemId, Owner, Revision, ServerId, UserId, VersionVector};
 use kemlock_federation::FedError;
 use kemlock_federation::change::{ChangeRecord, MAX_LINEAGE};
 use kemlock_federation::conflict::{self, Rank, Version};
@@ -199,6 +201,14 @@ pub(super) async fn write_vault(
         .one(txn)
         .await
         .store()?;
+    let me = server_meta::Entity::find_by_id(server_meta::ROW_ID)
+        .one(txn)
+        .await
+        .store()?
+        .map(|meta| meta.server_id);
+    // Another server was the home until this write, and this one is from it on.
+    let came_back = me == Some(vault.home.0)
+        && held.as_ref().is_some_and(|held| held.home != vault.home.0);
     if let Some(held) = held {
         let mut earlier = unpack_held(held.promotion_chain.as_deref())
             .map_err(|_| corrupt("earlier promotions"))?;
@@ -225,12 +235,12 @@ pub(super) async fn write_vault(
             .await
             .store()?;
     }
-    let follows = vault.policy == Policy::Federated
-        || server_meta::Entity::find_by_id(server_meta::ROW_ID)
-            .one(txn)
-            .await
-            .store()?
-            .is_some_and(|meta| meta.server_id == vault.home.0);
+    let follows = vault.policy == Policy::Federated || me == Some(vault.home.0);
+    if let Owner::User(user) = vault.owner
+        && came_back
+    {
+        end_unregistered_sessions(txn, user).await?;
+    }
     if let Owner::User(user) = vault.owner
         && follows
     {
@@ -241,6 +251,62 @@ pub(super) async fn write_vault(
             .await
             .store()?;
     }
+    Ok(())
+}
+
+/// The server is the home of `user`'s vault again. For an account that began here, what was
+/// opened or asked for while another server spoke for it ends with the change of home: every
+/// device that did not register here with the key it has now loses its key, which its access
+/// tokens and open sockets are checked against, and its refresh tokens, and no approval or change
+/// of address waits on. A copy of another server's account keeps all of it: its home was the
+/// authority until now, and the devices it listed stay its devices.
+async fn end_unregistered_sessions(
+    txn: &DatabaseTransaction,
+    user: UserId,
+) -> Result<(), StoreError> {
+    if replicated_accounts::Entity::find_by_id(user.0)
+        .one(txn)
+        .await
+        .store()?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let unregistered: Vec<Uuid> = devices::Entity::find()
+        .filter(devices::Column::UserId.eq(user.0))
+        .all(txn)
+        .await
+        .store()?
+        .into_iter()
+        .filter(|device| device.dpop_jkt.is_none() || device.registered_jkt != device.dpop_jkt)
+        .map(|device| device.id)
+        .collect();
+    if !unregistered.is_empty() {
+        refresh_tokens::Entity::delete_many()
+            .filter(refresh_tokens::Column::DeviceId.is_in(unregistered.clone()))
+            .exec(txn)
+            .await
+            .store()?;
+        devices::Entity::update_many()
+            .col_expr(
+                devices::Column::DpopJkt,
+                Expr::value(Option::<String>::None),
+            )
+            .filter(devices::Column::Id.is_in(unregistered))
+            .exec(txn)
+            .await
+            .store()?;
+    }
+    auth_requests::Entity::delete_many()
+        .filter(auth_requests::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
+    email_changes::Entity::delete_many()
+        .filter(email_changes::Column::UserId.eq(user.0))
+        .exec(txn)
+        .await
+        .store()?;
     Ok(())
 }
 

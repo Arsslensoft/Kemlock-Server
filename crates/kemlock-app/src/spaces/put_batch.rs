@@ -32,15 +32,6 @@ pub struct PutSpaceBatch<R, I, V, N, C> {
     pub config: AuthConfig,
 }
 
-/// A refused item write as this module's error: the id of a stranger's item reads as taken, as
-/// `AppError::from_item` has it.
-fn item_error(id: ItemId, e: ItemError) -> SpacesError {
-    match e {
-        ItemError::Taken => SpacesError::Duplicate,
-        other => SpacesError::from_item(id, other),
-    }
-}
-
 /// A refused key version of a vault item as this module's error.
 fn key_version_error(e: AppError) -> SpacesError {
     match e {
@@ -116,7 +107,7 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                     }
                     write
                         .apply(stored, actor.user, self.config.item_limits, now)
-                        .map_err(|e| item_error(id, e))?
+                        .map_err(|e| SpacesError::from_item(id, e))?
                 }
                 Owner::Space(space) => {
                     let collection = collection
@@ -127,6 +118,10 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                     let state = &states[&space];
                     let key_version = write.sealed.as_ref().map(|_| write.key_version);
                     SpaceAccess::authorize_write(state, actor.user, collection, key_version)?;
+                    // As `PutSpaceItem` does: an id another owner holds is taken.
+                    if stored.is_some_and(|held| held.owner != write.owner) {
+                        return Err(SpacesError::ItemTaken { item: id });
+                    }
                     if stored.is_some() {
                         let previous = held_in
                             .get(&id)
@@ -138,11 +133,11 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog + UserRepo, N: Notifier, C: Clock>
                         }
                     }
                     apply_space_write(write, stored, actor.user, self.config.item_limits, now)
-                        .map_err(|e| item_error(id, e))?
+                        .map_err(|e| SpacesError::from_item(id, e))?
                 }
             };
             if refuses_unsigned_once(&self.items, &draft, &mut signed_only).await? {
-                return Err(item_error(id, ItemError::SignatureRequired));
+                return Err(SpacesError::from_item(id, ItemError::SignatureRequired));
             }
             let collection = matches!(draft.owner, Owner::Space(_))
                 .then_some(collection)

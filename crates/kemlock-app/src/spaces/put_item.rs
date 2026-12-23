@@ -57,6 +57,11 @@ impl<R: SpaceRepo, I: ItemStore, V: EventLog, N: Notifier, C: Clock> PutSpaceIte
         .await?;
 
         let stored = self.items.get(id).await?;
+        // An id another owner holds is taken, whatever else is wrong with the write: the client
+        // gives its item another one. Asked only of a member who may write into the collection.
+        if stored.as_ref().is_some_and(|held| held.owner != write.owner) {
+            return Err(SpacesError::ItemTaken { item: id });
+        }
         if stored.is_some() {
             let previous = self
                 .spaces

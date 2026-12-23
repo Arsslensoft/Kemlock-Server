@@ -40,7 +40,9 @@ impl From<AppError> for AdminError {
     fn from(e: AppError) -> Self {
         match e {
             AppError::NotFound => AdminError::NotFound,
-            AppError::Duplicate => AdminError::State("that already exists"),
+            AppError::Duplicate | AppError::ItemTaken { .. } => {
+                AdminError::State("that already exists")
+            }
             other => AdminError::App(other),
         }
     }

@@ -831,7 +831,37 @@ drops its own password record when those changed, since that password no longer 
 devices. It never takes an address, a role or a security stamp from the new home and never adds a
 device to an admin's account. A device the new home adds cannot sign in there by its key, not even
 once that server is the home again: only a device that registered at that server itself, with the
-key it had there, can, and none while the account has a single sign-on link.
+key it had there, can, and none while the account has a single sign-on link. A sign-in counts as
+such a registration only while the server speaks for the account (it is no copy, and the home of the
+account's federated vault is this server), decided in the transaction that writes the device. At
+another time the device keeps a mark it has for the same key and gets none, and a key another server
+lists for a device takes the device's mark with it.
+
+**When an account that began here comes back.** A promotion, a take-back or an accepted demotion that
+makes its first server the home again does this in the transaction that changes the home:
+
+- every device that did not register here with the key it has now loses that key and its refresh
+  tokens, so its access tokens and open sockets end at once (both are checked against the device's
+  key). That takes in the devices the other home listed, one approved from such a device, and one of
+  the person's own that signed in here only while the account was away: it signs in again;
+- device approvals, waiting or answered, are deleted;
+- a waiting change of address is deleted.
+
+The rest needs nothing, for these reasons. A **password**: a home sends no OPAQUE record, so it can
+make this server drop the account's (by changing the KDF settings, the wrap or the key version) and
+can never set one. **Passkeys, security keys, second steps, recovery kits, passkey wraps and single
+sign-on links** are no part of what a home sends, and adding one takes a session here, which a home
+cannot open: it has no password, passkey or provider link of this server, and a device it listed
+cannot sign in by its key while the account is homed elsewhere. What is here is the account's own
+and stays. A **half-finished sign-in** began with one of those credentials, or with an approval,
+which is deleted. The **wrapped root key, KDF settings and keys** are the last ones the home sent
+while it spoke for the account; none of them signs anyone in. A device of an account that had already
+moved when this server began to record registrations has no record, and signs in the ordinary way.
+
+**An account that began on another server** keeps everything when it is promoted here: its home was
+its authority until then, so the devices its home had listed by the promotion sign in by their keys,
+whether or not they ever did so here, sessions go on, what a signed-in device added here (a passkey,
+a second step) stays, and nothing that home sends afterwards is applied.
 
 **Space roles, policies and keys.** The home of a space also publishes the rest of what only it may
 change, one home record per entity whenever the entity changes, and a record saying it is gone when

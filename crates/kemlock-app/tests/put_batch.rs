@@ -202,7 +202,7 @@ async fn a_batch_over_another_accounts_id_is_taken_and_stores_nothing() {
             vec![write(alex, mine, None, 1), write(alex, theirs, Some(1), 2)],
         )
         .await;
-    assert_eq!(result, Err(AppError::Duplicate));
+    assert_eq!(result, Err(AppError::ItemTaken { item: theirs }));
     assert!(world.store.item(mine).is_none());
 }
 
