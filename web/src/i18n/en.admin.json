@@ -217,6 +217,8 @@
   "admin.events.action.emergencyReject": "Turned down emergency access",
   "admin.events.action.emergencyRevoke": "Ended emergency access",
   "admin.events.action.emergencyRelease": "Handed a vault key to an emergency contact",
+  "admin.events.action.emergencyReadItems": "An emergency contact read vault entries",
+  "admin.events.action.emergencyReadFile": "An emergency contact read an attached file",
   "admin.events.action.federationErasureForwarded": "Passed an account erasure on to a federated server",
   "admin.events.action.federationVaultErased": "Erased a federated copy of a vault",
   "admin.events.action.federationResumed": "Resumed held federation changes",

@@ -2,11 +2,18 @@
 //! run by the test where the server's job runner would.
 
 mod common;
+#[path = "../../kemlock-app/tests/file_fakes/mod.rs"]
+mod file_fakes;
 
 use axum::http::StatusCode;
 use common::*;
+use file_fakes::FakeAttachments;
+use kemlock_api_kem::files_router;
+use kemlock_api_kem::testing::DpopSigner;
 use kemlock_app::devices::LogNotices;
 use kemlock_app::emergency::ApproveDue;
+use kemlock_app::files::FilesConfig;
+use kemlock_blob::{ObjectBlobStore, kma1};
 use serde_json::{Value, json};
 use time::Duration;
 
@@ -658,4 +665,182 @@ async fn a_request_that_is_refused_for_its_state_uses_none_of_the_budget() {
     .await;
     let asked = s.kim("POST", &path("initiate"), None).await;
     assert_eq!(asked.status, StatusCode::OK, "{:?}", asked.json());
+}
+
+/// [`scene`] with the file routes beside the API's own.
+async fn scene_with_files() -> Scene {
+    let app = App::new(true);
+    let router = app.router.clone().merge(files_router(
+        app.api.clone(),
+        ObjectBlobStore::memory(),
+        FakeAttachments::new(),
+        FilesConfig::default(),
+    ));
+    let sam = Client::new(router.clone(), app.clock.clone(), DpopSigner::es256());
+    let kim = Client::new(router, app.clock.clone(), DpopSigner::es256());
+    let sam_session = register_and_sign_in(&sam, GRANTOR).await;
+    let kim_session = register_and_sign_in(&kim, CONTACT).await;
+    Scene {
+        app,
+        sam,
+        kim,
+        sam_session,
+        kim_session,
+    }
+}
+
+/// Writes a new item of the grantor's vault and returns its id.
+async fn grantors_item(s: &Scene) -> String {
+    let id = new_item_id();
+    let reply = s
+        .sam
+        .send(
+            "PUT",
+            &format!("/kem/v1/items/{id}"),
+            Req {
+                access_token: Some(&s.sam_session.access_token),
+                headers: vec![("if-none-match", "*".to_owned())],
+                body: Some(item_json(&s.sam_session.user_id, &id, 1)),
+                ..Req::default()
+            },
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
+    id
+}
+
+/// Uploads a small file to the grantor's `item` and returns its id and bytes.
+async fn grantors_file(s: &Scene, item: &str) -> (String, Vec<u8>) {
+    let len = usize::try_from(kma1::sealed_length(100)).expect("fits");
+    let mut bytes = b"KMA1".to_vec();
+    bytes.resize(len, 7);
+    let started = s
+        .sam(
+            "POST",
+            &format!("/kem/v1/items/{item}/files"),
+            Some(json!({ "size": len })),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::CREATED, "{:?}", started.json());
+    let file = started.json()["fileId"]
+        .as_str()
+        .expect("a file id")
+        .to_owned();
+    let uploaded = s
+        .sam
+        .send(
+            "PUT",
+            &format!("/kem/v1/items/{item}/files/{file}"),
+            Req {
+                access_token: Some(&s.sam_session.access_token),
+                headers: vec![
+                    ("content-type", "application/octet-stream".to_owned()),
+                    ("content-length", len.to_string()),
+                ],
+                raw_body: Some(bytes.clone()),
+                ..Req::default()
+            },
+        )
+        .await;
+    assert_eq!(uploaded.status, StatusCode::OK, "{:?}", uploaded.json());
+    (file, bytes)
+}
+
+#[tokio::test]
+async fn the_contact_reads_the_grantors_vault_only_while_the_key_is_released() {
+    let s = scene_with_files().await;
+    let items = [grantors_item(&s).await, grantors_item(&s).await];
+    let (file, bytes) = grantors_file(&s, &items[0]).await;
+    let id = s.confirmed("view", 30).await;
+    let items_uri = format!("/kem/v1/emergency/grants/{id}/items");
+    let file_uri = format!("/kem/v1/emergency/grants/{id}/files/{file}");
+
+    // Confirmed, and asked for, is not released.
+    for _ in 0..2 {
+        assert_eq!(
+            s.kim("GET", &items_uri, None).await.status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            s.kim("GET", &file_uri, None).await.status,
+            StatusCode::FORBIDDEN
+        );
+        s.kim(
+            "POST",
+            &format!("/kem/v1/emergency/grants/{id}/initiate"),
+            None,
+        )
+        .await;
+    }
+    let approved = s
+        .sam(
+            "POST",
+            &format!("/kem/v1/emergency/grants/{id}/approve"),
+            None,
+        )
+        .await;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.json());
+
+    // One item a page, each once.
+    let first = s.kim("GET", &format!("{items_uri}?limit=1"), None).await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json());
+    let first = first.json();
+    assert_eq!(first["items"].as_array().expect("items").len(), 1);
+    assert!(first["items"][0]["ciphertext"].is_string());
+    assert!(first["items"][0]["itemKey"].is_string());
+    assert!(first["items"][0]["updatedAt"].is_string());
+    let next = first["next"].as_str().expect("another page").to_owned();
+    let second = s
+        .kim("GET", &format!("{items_uri}?limit=1&cursor={next}"), None)
+        .await
+        .json();
+    assert_eq!(second["items"].as_array().expect("items").len(), 1);
+    assert_eq!(second["next"], Value::Null);
+    let mut seen = [&first, &second].map(|page| {
+        page["items"][0]["id"]
+            .as_str()
+            .expect("an item id")
+            .to_owned()
+    });
+    seen.sort();
+    let mut written = items.clone();
+    written.sort();
+    assert_eq!(seen, written);
+
+    let downloaded = s.kim("GET", &file_uri, None).await;
+    assert_eq!(downloaded.status, StatusCode::OK);
+    assert_eq!(downloaded.body, bytes);
+
+    // Only the contact: the grantor is no contact of their own grant.
+    assert_eq!(
+        s.sam("GET", &items_uri, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        s.sam("GET", &file_uri, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let unknown = format!("/kem/v1/emergency/grants/{id}/files/{}", new_item_id());
+    assert_eq!(
+        s.kim("GET", &unknown, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // The grantor takes the approval back: the next request gets nothing.
+    let rejected = s
+        .sam(
+            "POST",
+            &format!("/kem/v1/emergency/grants/{id}/reject"),
+            None,
+        )
+        .await;
+    assert_eq!(rejected.status, StatusCode::OK, "{:?}", rejected.json());
+    assert_eq!(
+        s.kim("GET", &items_uri, None).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        s.kim("GET", &file_uri, None).await.status,
+        StatusCode::FORBIDDEN
+    );
 }
