@@ -1431,3 +1431,55 @@ async fn an_account_with_no_way_in_here_is_told_apart() {
     );
     assert_eq!(store.no_way_in(id).await, Ok(false));
 }
+
+/// The rows that were there before registrations were recorded: a vault promoted away before its
+/// homes were remembered has no history, and its devices are not taken for this server's own.
+#[tokio::test]
+async fn a_vault_that_moved_before_its_history_was_kept_leaves_its_devices_unmarked() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let url = common::file_url(&dir.path().join("db.sqlite3"));
+    let store = SqlStore::connect(&url).await.expect("a new database");
+    let me = ServerInfo::server_id(&store);
+    let other = ServerId::random();
+
+    let mut accounts = Vec::new();
+    for (name, home, epoch) in [
+        ("stayed", me, 1),
+        ("away", other, 1),
+        ("back", me, 3),
+    ] {
+        let account = user(&unique_email(name));
+        UserRepo::insert(&store, &account).await.expect("account");
+        let device = DeviceId::random();
+        signed_in(&store, &account, device, name).await;
+        let replica = if home == me { other } else { me };
+        let mut settings =
+            VaultFederation::federated(Owner::User(account.id), home, vec![replica]);
+        settings.epoch = epoch;
+        store.put_vault(&settings).await.expect("settings");
+        accounts.push((account.id, device, name));
+    }
+    store.close().await.expect("closed");
+
+    let db = sea_orm::Database::connect(url.clone())
+        .await
+        .expect("a raw connection");
+    for sql in [
+        "UPDATE devices SET registered_jkt = NULL",
+        "DELETE FROM seaql_migrations WHERE version = 'm20261222_040003_s4_device_registered_jkt'",
+    ] {
+        sea_orm::ConnectionTrait::execute_unprepared(&db, sql)
+            .await
+            .expect("the old state is put back");
+    }
+    db.close().await.expect("closed");
+
+    let store = SqlStore::connect(&url).await.expect("the migration runs");
+    for (user, device, name) in accounts {
+        assert_eq!(
+            store.may_sign_in_by_key(user, device, name).await,
+            Ok(name == "stayed"),
+            "{name}"
+        );
+    }
+}
