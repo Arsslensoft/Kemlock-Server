@@ -1197,6 +1197,13 @@ the attachment `id`) again. It deletes from the server the files a person remove
 body names them. Files count against the person's attachment
 quota, and the server refuses a file over its size limit.
 
+A space's item takes files too, which count against the space's attachment quota. Starting,
+sending, finishing and deleting a file take a confirmed member with edit on the item's
+collection; reading one takes a confirmed member with access to it. While the space or the
+collection waits for new keys, all of them are refused (`423` `space-keys-pending`), as item
+writes are. Someone outside the space, or without access to the collection, is told `404`; a
+member who may only view is told `403` for a write.
+
 The server keeps a file under one item's id, so a client that makes a new item from an old one (a
 copy of a note, a move to another owner, a merge of notes) sends each file again under the new item.
 It reads the sealed bytes (`GET /kem/v1/items/{id}/files/{fileId}`) and sends them as they are: the

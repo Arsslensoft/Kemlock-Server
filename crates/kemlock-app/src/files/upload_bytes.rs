@@ -3,14 +3,17 @@
 //! arrived and storage accepted them as a `KMA1` file.
 
 use super::ports::{AttachmentRepo, BlobStore, BlobUpload, BodySource};
-use super::{FileError, FilesConfig, own_attachment};
+use super::{FileError, FilesConfig, Use, own_attachment};
 use crate::authenticate::Actor;
-use crate::ports::{Clock, Event, EventLog};
+use crate::ports::{Clock, Event, EventLog, ItemStore};
 use crate::quota::check;
+use crate::spaces::SpaceRepo;
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, ItemId, Owner};
 
 #[derive(Debug)]
-pub struct UploadBytes<A, B, V, C> {
+pub struct UploadBytes<I, R, A, B, V, C> {
+    pub items: I,
+    pub spaces: R,
     pub attachments: A,
     pub blobs: B,
     pub events: V,
@@ -18,7 +21,15 @@ pub struct UploadBytes<A, B, V, C> {
     pub config: FilesConfig,
 }
 
-impl<A: AttachmentRepo, B: BlobStore, V: EventLog, C: Clock> UploadBytes<A, B, V, C> {
+impl<I, R, A, B, V, C> UploadBytes<I, R, A, B, V, C>
+where
+    I: ItemStore,
+    R: SpaceRepo,
+    A: AttachmentRepo,
+    B: BlobStore,
+    V: EventLog,
+    C: Clock,
+{
     /// Stores `body` as the bytes of attachment `file` of `item`. `length` is the request's
     /// `Content-Length`, which must be the size announced at the start; a body that turns out
     /// longer or shorter is refused, and so is bytes that don't start like a `KMA1` file. A
@@ -31,7 +42,16 @@ impl<A: AttachmentRepo, B: BlobStore, V: EventLog, C: Clock> UploadBytes<A, B, V
         length: u64,
         body: &mut S,
     ) -> Result<Attachment, FileError> {
-        let mut attachment = own_attachment(&self.attachments, actor, item, file).await?;
+        let mut attachment = own_attachment(
+            &self.items,
+            &self.spaces,
+            &self.attachments,
+            actor,
+            item,
+            file,
+            Use::Write,
+        )
+        .await?;
         if attachment.is_ready() {
             return Err(FileError::AlreadyUploaded);
         }

@@ -7,11 +7,13 @@ use super::{FileError, FilesConfig, item_owner};
 use crate::authenticate::Actor;
 use crate::ports::{Clock, ItemStore};
 use crate::quota::check;
+use crate::spaces::SpaceRepo;
 use kemlock_domain::{Attachment, ItemId, Owner};
 
 #[derive(Debug)]
-pub struct StartUpload<I, A, B, C> {
+pub struct StartUpload<I, R, A, B, C> {
     pub items: I,
+    pub spaces: R,
     pub attachments: A,
     pub blobs: B,
     pub clock: C,
@@ -28,7 +30,9 @@ pub struct Started {
     pub upload: Option<PresignedUrl>,
 }
 
-impl<I: ItemStore, A: AttachmentRepo, B: BlobStore, C: Clock> StartUpload<I, A, B, C> {
+impl<I: ItemStore, R: SpaceRepo, A: AttachmentRepo, B: BlobStore, C: Clock>
+    StartUpload<I, R, A, B, C>
+{
     /// `size` is the length of the `KMA1` file the client will send, which the upload must then
     /// match exactly.
     pub async fn execute(
@@ -37,7 +41,7 @@ impl<I: ItemStore, A: AttachmentRepo, B: BlobStore, C: Clock> StartUpload<I, A, 
         item: ItemId,
         size: u64,
     ) -> Result<Started, FileError> {
-        let owner = item_owner(&self.items, actor, item).await?;
+        let owner = item_owner(&self.items, &self.spaces, actor, item).await?;
         // The owner's quota first: a full or switched-off quota is told as such, whatever the file.
         let limit = match owner {
             Owner::User(_) => self.config.user_quota,

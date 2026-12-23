@@ -4,7 +4,7 @@
 mod fakes;
 mod file_fakes;
 
-use fakes::{FakeEnv, FakeStore, World, actor, delete, write};
+use fakes::{FakeEnv, FakeStore, NoSpaceStore, World, actor, delete, write};
 use file_fakes::{FakeAttachments, FakeBlobs, VecBody, kma1_bytes};
 use futures_util::StreamExt;
 use kemlock_app::Actor;
@@ -46,9 +46,10 @@ impl Files {
         self
     }
 
-    fn start(&self) -> StartUpload<FakeStore, FakeAttachments, FakeBlobs, FakeEnv> {
+    fn start(&self) -> StartUpload<FakeStore, NoSpaceStore, FakeAttachments, FakeBlobs, FakeEnv> {
         StartUpload {
             items: self.world.store.clone(),
+            spaces: NoSpaceStore,
             attachments: self.attachments.clone(),
             blobs: self.blobs.clone(),
             clock: self.world.env.clone(),
@@ -56,8 +57,12 @@ impl Files {
         }
     }
 
-    fn upload(&self) -> UploadBytes<FakeAttachments, FakeBlobs, FakeStore, FakeEnv> {
+    fn upload(
+        &self,
+    ) -> UploadBytes<FakeStore, NoSpaceStore, FakeAttachments, FakeBlobs, FakeStore, FakeEnv> {
         UploadBytes {
+            items: self.world.store.clone(),
+            spaces: NoSpaceStore,
             attachments: self.attachments.clone(),
             blobs: self.blobs.clone(),
             events: self.world.store.clone(),
@@ -66,8 +71,12 @@ impl Files {
         }
     }
 
-    fn finish(&self) -> FinishUpload<FakeAttachments, FakeBlobs, FakeStore, FakeEnv> {
+    fn finish(
+        &self,
+    ) -> FinishUpload<FakeStore, NoSpaceStore, FakeAttachments, FakeBlobs, FakeStore, FakeEnv> {
         FinishUpload {
+            items: self.world.store.clone(),
+            spaces: NoSpaceStore,
             attachments: self.attachments.clone(),
             blobs: self.blobs.clone(),
             events: self.world.store.clone(),
@@ -75,16 +84,21 @@ impl Files {
         }
     }
 
-    fn download(&self) -> Download<FakeStore, FakeAttachments, FakeBlobs> {
+    fn download(&self) -> Download<FakeStore, NoSpaceStore, FakeAttachments, FakeBlobs> {
         Download {
             items: self.world.store.clone(),
+            spaces: NoSpaceStore,
             attachments: self.attachments.clone(),
             blobs: self.blobs.clone(),
         }
     }
 
-    fn delete(&self) -> DeleteFile<FakeAttachments, FakeBlobs, FakeStore, FakeEnv> {
+    fn delete(
+        &self,
+    ) -> DeleteFile<FakeStore, NoSpaceStore, FakeAttachments, FakeBlobs, FakeStore, FakeEnv> {
         DeleteFile {
+            items: self.world.store.clone(),
+            spaces: NoSpaceStore,
             attachments: self.attachments.clone(),
             blobs: self.blobs.clone(),
             events: self.world.store.clone(),

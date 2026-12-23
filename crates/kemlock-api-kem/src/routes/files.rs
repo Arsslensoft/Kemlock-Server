@@ -2,11 +2,12 @@
 //! streams its bytes (`Content-Length` required), `GET` streams them back and `DELETE` removes
 //! the file. With pre-signed URLs on, `POST` answers with a bucket URL, the bytes go there
 //! directly, and `POST …/files/{fileId}/finish` settles them. Every route is DPoP-authenticated
-//! like the item routes.
+//! like the item routes. A space's item takes the caller's rights in the space (see
+//! `kemlock_app::files`).
 //!
 //! These routes need a blob store and an attachment repository besides the API's own state, so
 //! they are a router of their own, built by [`files_router`] and merged by the server:
-//! `Router::merge(files_router(api, blobs, attachments, config))`. They are meant to run under a
+//! `Router::merge(files_router(api, spaces, blobs, attachments, config))`. They are meant to run under a
 //! longer timeout than the JSON routes, because a file takes as long as its upload does.
 //!
 //! The body is never buffered: it is read chunk by chunk into blob storage, which refuses bytes
@@ -33,6 +34,7 @@ use kemlock_app::files::{
 };
 use kemlock_app::ports::TokenSigner;
 use kemlock_app::quota::QuotaRefusal;
+use kemlock_app::spaces::SpaceRepo;
 use kemlock_domain::{Attachment, AttachmentId, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -105,8 +107,9 @@ pub(crate) struct DownloadQuery {
     presign: Option<bool>,
 }
 
-struct FilesInner<S, P, K, B, A> {
+struct FilesInner<S, P, K, B, A, R> {
     api: Api<S, P, K>,
+    spaces: R,
     blobs: B,
     attachments: A,
     config: FilesConfig,
@@ -114,24 +117,31 @@ struct FilesInner<S, P, K, B, A> {
 
 /// The state of the file routes: the API's own state, blob storage, the attachment repository
 /// and the file settings. Cheap to clone.
-pub struct FilesApi<S, P, K, B, A>(Arc<FilesInner<S, P, K, B, A>>);
+pub struct FilesApi<S, P, K, B, A, R>(Arc<FilesInner<S, P, K, B, A, R>>);
 
-impl<S, P, K, B, A> Clone for FilesApi<S, P, K, B, A> {
+impl<S, P, K, B, A, R> Clone for FilesApi<S, P, K, B, A, R> {
     fn clone(&self) -> Self {
         FilesApi(Arc::clone(&self.0))
     }
 }
 
-impl<S, P, K, B, A> std::fmt::Debug for FilesApi<S, P, K, B, A> {
+impl<S, P, K, B, A, R> std::fmt::Debug for FilesApi<S, P, K, B, A, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FilesApi").finish_non_exhaustive()
     }
 }
 
-impl<S, P, K, B, A> FilesApi<S, P, K, B, A> {
-    pub fn new(api: Api<S, P, K>, blobs: B, attachments: A, config: FilesConfig) -> Self {
+impl<S, P, K, B, A, R> FilesApi<S, P, K, B, A, R> {
+    pub fn new(
+        api: Api<S, P, K>,
+        spaces: R,
+        blobs: B,
+        attachments: A,
+        config: FilesConfig,
+    ) -> Self {
         FilesApi(Arc::new(FilesInner {
             api,
+            spaces,
             blobs,
             attachments,
             config,
@@ -154,19 +164,20 @@ impl<S, P, K, B, A> FilesApi<S, P, K, B, A> {
 /// An authenticated request, checked by the API's own extractor against the API's own state.
 pub(crate) struct FileAuthed(Authed);
 
-impl<S, P, K, B, A> FromRequestParts<FilesApi<S, P, K, B, A>> for FileAuthed
+impl<S, P, K, B, A, R> FromRequestParts<FilesApi<S, P, K, B, A, R>> for FileAuthed
 where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     B: Send + Sync + 'static,
     A: Send + Sync + 'static,
+    R: Send + Sync + 'static,
 {
     type Rejection = Problem;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        files: &FilesApi<S, P, K, B, A>,
+        files: &FilesApi<S, P, K, B, A, R>,
     ) -> Result<Self, Problem> {
         <Authed as FromRequestParts<Api<S, P, K>>>::from_request_parts(parts, &files.0.api)
             .await
@@ -260,17 +271,19 @@ where
     response
 }
 
-impl<S, P, K, B, A> FilesApi<S, P, K, B, A>
+impl<S, P, K, B, A, R> FilesApi<S, P, K, B, A, R>
 where
     S: Store,
     P: Crypto,
     K: TokenSigner + Clone + 'static,
     B: BlobStore + Clone + 'static,
     A: AttachmentRepo + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
 {
-    fn start(&self) -> StartUpload<S, A, B, P> {
+    fn start(&self) -> StartUpload<S, R, A, B, P> {
         StartUpload {
             items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             clock: self.0.api.crypto.clone(),
@@ -278,8 +291,10 @@ where
         }
     }
 
-    fn upload(&self) -> UploadBytes<A, B, S, P> {
+    fn upload(&self) -> UploadBytes<S, R, A, B, S, P> {
         UploadBytes {
+            items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             events: self.0.api.store.clone(),
@@ -288,8 +303,10 @@ where
         }
     }
 
-    fn finish(&self) -> FinishUpload<A, B, S, P> {
+    fn finish(&self) -> FinishUpload<S, R, A, B, S, P> {
         FinishUpload {
+            items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             events: self.0.api.store.clone(),
@@ -297,16 +314,19 @@ where
         }
     }
 
-    fn download(&self) -> Download<S, A, B> {
+    fn download(&self) -> Download<S, R, A, B> {
         Download {
             items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
         }
     }
 
-    fn delete(&self) -> DeleteFile<A, B, S, P> {
+    fn delete(&self) -> DeleteFile<S, R, A, B, S, P> {
         DeleteFile {
+            items: self.0.api.store.clone(),
+            spaces: self.0.spaces.clone(),
             attachments: self.0.attachments.clone(),
             blobs: self.0.blobs.clone(),
             events: self.0.api.store.clone(),
@@ -347,6 +367,11 @@ where
                 Problem::new(StatusCode::FORBIDDEN, "forbidden", "This isn't allowed")
             }
             FileError::NotFound => Problem::not_found(),
+            FileError::KeysPending => Problem::new(
+                StatusCode::LOCKED,
+                "space-keys-pending",
+                "The space waits for its keys to be replaced",
+            ),
             FileError::AlreadyUploaded => Problem::new(
                 StatusCode::CONFLICT,
                 "already-uploaded",
@@ -511,8 +536,9 @@ where
 
 /// The file routes. Merge them into the `/kem/v1` router, under a timeout of their own: an
 /// upload takes as long as the connection does.
-pub fn files_router<S, P, K, B, A>(
+pub fn files_router<S, P, K, B, A, R>(
     api: Api<S, P, K>,
+    spaces: R,
     blobs: B,
     attachments: A,
     config: FilesConfig,
@@ -523,22 +549,23 @@ where
     K: TokenSigner + Clone + 'static,
     B: BlobStore + Clone + 'static,
     A: AttachmentRepo + Clone + 'static,
+    R: SpaceRepo + Clone + 'static,
 {
-    let files = FilesApi::new(api.clone(), blobs, attachments, config);
+    let files = FilesApi::new(api.clone(), spaces, blobs, attachments, config);
     Router::new()
         .route(
             "/kem/v1/items/{id}/files",
-            post(FilesApi::<S, P, K, B, A>::handle_start),
+            post(FilesApi::<S, P, K, B, A, R>::handle_start),
         )
         .route(
             "/kem/v1/items/{id}/files/{file}",
-            put(FilesApi::<S, P, K, B, A>::handle_upload)
-                .get(FilesApi::<S, P, K, B, A>::handle_download)
-                .delete(FilesApi::<S, P, K, B, A>::handle_delete),
+            put(FilesApi::<S, P, K, B, A, R>::handle_upload)
+                .get(FilesApi::<S, P, K, B, A, R>::handle_download)
+                .delete(FilesApi::<S, P, K, B, A, R>::handle_delete),
         )
         .route(
             "/kem/v1/items/{id}/files/{file}/finish",
-            post(FilesApi::<S, P, K, B, A>::handle_finish),
+            post(FilesApi::<S, P, K, B, A, R>::handle_finish),
         )
         .layer(middleware::from_fn_with_state(api, nonce_header::<S, P, K>))
         .with_state(files)
@@ -551,7 +578,9 @@ where
     request_body = StartFileRequest,
     responses(
         (status = 201, description = "Started: the file id and where to send the bytes", body = StartFileResponse),
-        (status = 403, description = "Another account's item", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "Another account's item, or a space item the caller may not edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "A space item of a space or collection the caller can't see", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 413, description = "Larger than the server's limit (`maxSize`)", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -570,9 +599,11 @@ fn doc_start() {}
     responses(
         (status = 200, description = "Stored", body = FileDto),
         (status = 400, description = "The body isn't the size announced", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "A space item the caller may no longer edit", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 409, description = "Uploaded already", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 415, description = "Not a KMA1 file", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -587,6 +618,8 @@ fn doc_upload() {}
     ),
     responses(
         (status = 200, description = "Ready", body = FileDto),
+        (status = 403, description = "A space item the caller may no longer edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 400, description = "Nothing, or not the announced size, was uploaded", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -603,7 +636,8 @@ fn doc_finish() {}
     ),
     responses(
         (status = 200, description = "The KMA1 file, or with `presign` a JSON `{url, expiresIn}`"),
-        (status = 404, description = "No such ready file of this account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "No such ready file the caller may read", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]
@@ -618,7 +652,9 @@ fn doc_download() {}
     ),
     responses(
         (status = 204, description = "Deleted"),
-        (status = 404, description = "No such file of this account", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 403, description = "A space item the caller may not edit", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 404, description = "No such file the caller may see", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 423, description = "The item's space or collection waits for new keys", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
 #[allow(dead_code)]

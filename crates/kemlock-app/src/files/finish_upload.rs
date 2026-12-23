@@ -5,27 +5,47 @@
 //! file uploaded through the server is ready already, and finishing it again changes nothing.
 
 use super::ports::{AttachmentRepo, BlobError, BlobStore};
-use super::{FileError, own_attachment};
+use super::{FileError, Use, own_attachment};
 use crate::authenticate::Actor;
-use crate::ports::{Clock, Event, EventLog};
+use crate::ports::{Clock, Event, EventLog, ItemStore};
+use crate::spaces::SpaceRepo;
 use kemlock_domain::{Attachment, AttachmentId, AttachmentStatus, ItemId};
 
 #[derive(Debug)]
-pub struct FinishUpload<A, B, V, C> {
+pub struct FinishUpload<I, R, A, B, V, C> {
+    pub items: I,
+    pub spaces: R,
     pub attachments: A,
     pub blobs: B,
     pub events: V,
     pub clock: C,
 }
 
-impl<A: AttachmentRepo, B: BlobStore, V: EventLog, C: Clock> FinishUpload<A, B, V, C> {
+impl<I, R, A, B, V, C> FinishUpload<I, R, A, B, V, C>
+where
+    I: ItemStore,
+    R: SpaceRepo,
+    A: AttachmentRepo,
+    B: BlobStore,
+    V: EventLog,
+    C: Clock,
+{
     pub async fn execute(
         &self,
         actor: &Actor,
         item: ItemId,
         file: AttachmentId,
     ) -> Result<Attachment, FileError> {
-        let mut attachment = own_attachment(&self.attachments, actor, item, file).await?;
+        let mut attachment = own_attachment(
+            &self.items,
+            &self.spaces,
+            &self.attachments,
+            actor,
+            item,
+            file,
+            Use::Write,
+        )
+        .await?;
         if attachment.is_ready() {
             return Ok(attachment);
         }
