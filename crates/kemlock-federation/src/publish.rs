@@ -12,10 +12,11 @@
 use crate::cbor::Value;
 use crate::error::Result;
 use crate::home::{HomeRecord, MAX_PAYLOAD, Policy, VaultFederation, home_index, index_seq};
+use crate::parts;
 use crate::ports::{HomeStatus, StoredHomeRecord};
 use crate::replicate::{FedStore, Replica};
 use kemlock_domain::{Owner, ServerId};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// How many home records one read of a vault's records asks for.
 const SURVEY_PAGE: u32 = 500;
@@ -200,9 +201,29 @@ impl<S: FedStore> Replica<S> {
         let (existing, _) = self.survey_home_records(vault).await?;
         let mut next_seq = 1;
         let mut latest = HashMap::new();
+        // The parts seen of each payload that was too large for one record, by its digest.
+        let mut cut: HashMap<[u8; 32], (BTreeMap<u32, Vec<u8>>, bool)> = HashMap::new();
         for stored in &existing {
             if stored.record.epoch == settings.epoch {
                 next_seq = next_seq.max(index_seq(stored.record.index) + 1);
+            }
+            if stored.status == HomeStatus::Applied && stored.record.kind == parts::KIND {
+                let current = stored.record.epoch == settings.epoch;
+                parts::read(&stored.record.payload, |part| {
+                    let (held, all_current) = cut
+                        .entry(part.digest)
+                        .or_insert_with(|| (BTreeMap::new(), true));
+                    held.insert(part.index, part.data.to_vec());
+                    *all_current &= current;
+                    // The last part is written last: with it the payload has been published.
+                    if part.index + 1 == part.total
+                        && let Some(whole) = parts::join(held, part.total, &part.digest)
+                        && let Some(key) = entity_key(&whole)
+                    {
+                        latest.insert((part.kind, key), (whole, *all_current));
+                    }
+                });
+                continue;
             }
             if stored.status == HomeStatus::Applied
                 && let Some(key) = entity_key(&stored.record.payload)
@@ -243,15 +264,37 @@ impl<S: FedStore> Replica<S> {
             return Ok(false);
         }
         if payload.len() > MAX_PAYLOAD {
-            tracing::warn!(%kind, "a home record is too large to replicate");
-            return Ok(false);
+            let Some(cut) = parts::split(kind, &key, &payload) else {
+                tracing::warn!(%kind, "a home record is too large to replicate");
+                return Ok(false);
+            };
+            // Every part is written, even one that reads as an earlier one did: a receiver
+            // joins them when the last arrives.
+            for part in cut {
+                self.put_record(publisher, parts::KIND, part).await?;
+            }
+        } else {
+            self.put_record(publisher, kind, payload.clone()).await?;
         }
+        publisher
+            .latest
+            .insert((kind.to_owned(), key), (payload, true));
+        Ok(true)
+    }
+
+    /// Makes one home record.
+    async fn put_record(
+        &self,
+        publisher: &mut Publisher,
+        kind: &str,
+        payload: Vec<u8>,
+    ) -> Result<()> {
         let record = HomeRecord {
             vault: publisher.settings.owner,
             index: home_index(publisher.settings.epoch, publisher.next_seq),
             epoch: publisher.settings.epoch,
             kind: kind.to_owned(),
-            payload: payload.clone(),
+            payload,
             signer: self.server_id(),
         };
         let signed = record.sign(&self.identity().signing)?.encode();
@@ -264,10 +307,41 @@ impl<S: FedStore> Replica<S> {
             .await?;
         publisher.next_seq += 1;
         publisher.made += 1;
-        publisher
-            .latest
-            .insert((kind.to_owned(), key), (payload, true));
-        Ok(true)
+        Ok(())
+    }
+
+    /// The record a part completes: the whole payload as a record of its kind, once the last part
+    /// is applied and every part is held. `None` for an earlier part, or while one is missing.
+    pub(crate) async fn joined_record(&self, last: &HomeRecord) -> Option<HomeRecord> {
+        let (kind, total, digest) = parts::read(&last.payload, |part| {
+            (part.index + 1 == part.total).then_some((part.kind, part.total, part.digest))
+        })??;
+        let records = match self.held_home_records(last.vault).await {
+            Ok(records) => records,
+            Err(e) => {
+                tracing::warn!(error = %e, "the parts of a home record could not be read");
+                return None;
+            }
+        };
+        let mut held = BTreeMap::new();
+        for stored in records {
+            if stored.status == HomeStatus::Applied && stored.record.kind == parts::KIND {
+                parts::read(&stored.record.payload, |part| {
+                    if part.digest == digest {
+                        held.insert(part.index, part.data.to_vec());
+                    }
+                });
+            }
+        }
+        let Some(payload) = parts::join(&held, total, &digest) else {
+            tracing::warn!("a part of a home record is missing: the whole was not applied");
+            return None;
+        };
+        Some(HomeRecord {
+            kind,
+            payload,
+            ..last.clone()
+        })
     }
 
     /// Makes one home record of `kind` for `vault` at its home. `None` at a server that is not the

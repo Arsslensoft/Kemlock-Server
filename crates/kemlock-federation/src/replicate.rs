@@ -1966,6 +1966,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_record_too_large_for_one_travels_in_parts() {
+        use crate::cbor::Value;
+        let t = two().await;
+        let payload = Value::map(vec![
+            (0, Value::Uint(1)),
+            (1, Value::bytes(&[1; 16])),
+            (2, Value::bytes(&vec![3; 300 * 1024])),
+        ])
+        .encode();
+        // Published once, and read back as published.
+        for expected in [true, false] {
+            assert_eq!(
+                t.a.publish_home_record(t.vault, "k", payload.clone())
+                    .await
+                    .expect("publish"),
+                Some(expected)
+            );
+        }
+        let mut from_a = Direct {
+            remote: &t.a,
+            caller: t.b.server_id(),
+        };
+        let sync =
+            t.b.pull_home_records(&mut from_a, t.a.server_id(), t.vault)
+                .await
+                .expect("sync");
+        assert_eq!(sync.applied, 2);
+        let records = t.b.held_home_records(t.vault).await.expect("records");
+        let last = &records.last().expect("a part").record;
+        let joined = t.b.joined_record(last).await.expect("whole");
+        assert_eq!((joined.kind.as_str(), joined.payload), ("k", payload));
+    }
+
+    #[tokio::test]
     async fn a_page_of_home_records_is_held_to_its_bytes() {
         use crate::cbor::Value;
         let t = two().await;

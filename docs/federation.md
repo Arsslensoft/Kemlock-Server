@@ -498,6 +498,13 @@ quarantine and push out the others'. Neither bound stops a record from applying 
 paired: it is asked for again then. Two records by different servers at one index are not both kept: the first
 stays and the second is refused and logged.
 
+**A payload over 256 KiB** (a chain record that replaced many keys, say) travels as several home
+records of kind `part`, each a deterministic CBOR map: `{0: 1, 1: the first 16 bytes of
+SHA-256(lp(kind) ‖ entity) then the part's number (u32, big endian), 2: the whole record's kind,
+3: the part's number from 0, 4: how many parts, 5: SHA-256 of the whole payload, 6: at most 200 KiB
+of it}`. A receiver that applies the last part joins the parts it holds, checks the digest and
+applies the whole as a record of that kind. An older server keeps the parts and ignores them.
+
 **After a change of home** the new home makes a record of everything again under its own epoch,
 "gone" records included: a replica only quarantines what an earlier home signed, so one added after
 the promotion would otherwise get no members, keys or policies. A record the receiver can't verify or

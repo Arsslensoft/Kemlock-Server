@@ -59,6 +59,7 @@ pub mod message;
 pub mod net;
 pub mod outbox;
 pub mod pairing;
+pub mod parts;
 pub mod ports;
 mod publish;
 pub mod quota;

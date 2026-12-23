@@ -345,6 +345,16 @@ impl<S: FedStore> Replica<S> {
     /// Applies a home record this server stored as applied. A kind this server doesn't know is
     /// kept (for relaying) and otherwise ignored.
     pub(crate) async fn apply_home_record(&self, record: &HomeRecord) {
+        let whole;
+        let record = if record.kind == crate::parts::KIND {
+            let Some(joined) = self.joined_record(record).await else {
+                return;
+            };
+            whole = joined;
+            &whole
+        } else {
+            record
+        };
         if crate::chain::is_chain_kind(&record.kind) {
             self.apply_chain_home_record(record.vault, &record.payload)
                 .await;
