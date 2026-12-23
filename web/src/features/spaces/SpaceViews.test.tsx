@@ -1,9 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import { NO_CHAIN } from '@/test/fake-space-crypto';
-import { detail, LEE, ME, THEO, member, spaceView } from './fixtures';
+import { detail, LEE, ME, THEO, member, memberView, spaceView } from './fixtures';
+import type { ChainView } from '@/crypto/types';
 import { type SpaceActions, type SpaceDetailViewProps, SpaceDetailView } from './SpaceDetailView';
 import { SpaceListView } from './SpaceListView';
 
@@ -511,6 +512,28 @@ describe('SpaceDetailView', () => {
     await user.click(screen.getByRole('button', { name: 'It matches' }));
     expect(accept).toHaveBeenCalledOnce();
     expect(props.actions.confirm).not.toHaveBeenCalled();
+  });
+
+  it('names nobody by an account id to someone invited, who reads no roster', async () => {
+    const own = memberView(THEO, '', { state: 'invited' });
+    const invited = (firstContact: NonNullable<ChainView['firstContact']>) =>
+      detail({
+        view: spaceView({ me: member(THEO, { state: 'invited' }) }),
+        members: [own],
+        readable: false,
+        name: null,
+        trust: { kind: 'first-contact', view: { ...NO_CHAIN, chained: true, trusted: false, firstContact } },
+      });
+    view({ detail: invited({ kind: 'compare', person: ME, fingerprint: '12345 67890', owners: [] }) });
+    expect(screen.getByText(/^Ask the person who added you to read out/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Fingerprint of the keys of the person who added you')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(ME);
+    cleanup();
+
+    view({ detail: invited({ kind: 'pick', owners: [{ id: ME, fingerprint: '55555 44444' }] }) });
+    await userEvent.setup().selectOptions(screen.getByLabelText('Owner to compare with'), ME);
+    expect(screen.getByRole('option', { name: 'Owner 1' })).toBeInTheDocument();
+    expect(screen.getByLabelText("Fingerprint of Owner 1's keys")).toHaveTextContent('55555 44444');
   });
 
   it('has the person pick an owner when the one who added them can not be used', async () => {

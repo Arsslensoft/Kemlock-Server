@@ -47,6 +47,7 @@ import {
   itemsToReseal,
   keysAwaitReplacement,
   loadSpaceDetail,
+  memberLabel,
   LIST_RECHECK_MS,
   loadSpaceList,
   offboardMember,
@@ -153,6 +154,8 @@ describe('reading one space', () => {
     const loaded = await loadSpaceDetail(spaceDeps, SPACE);
     expect(loaded.members.map((member) => [member.user, member.state])).toEqual([[view.me.user, 'invited']]);
     expect(loaded.readable).toBe(false);
+    // Their row has no name or address: never an empty one where they are named.
+    expect(memberLabel(loaded.members, view.me.user)).toBe(view.me.user);
   });
 
   it('awaits confirmation for unsigned keys on a fresh browser, then opens them read-only', async () => {

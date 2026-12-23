@@ -700,9 +700,10 @@ export function canCreateCollections(me: Pick<MemberDto, 'role' | 'custom'>): bo
   return me.role === 'owner' || me.role === 'admin' || me.custom.includes('create-collections');
 }
 
+/** A member's name or address, else the account id: an invited person's own row has neither. */
 export function memberLabel(members: MemberViewDto[], user: string): string {
   const member = members.find((m) => m.user === user);
-  return member ? member.name || member.email : user;
+  return member?.name || member?.email || user;
 }
 
 // ---- keys for someone -----------------------------------------------------------------------
