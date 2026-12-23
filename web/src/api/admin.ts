@@ -574,9 +574,12 @@ export interface FedVault {
    * Another server signed a promotion that would make it this vault's home. It waits for this
    * server's admin, and the vault doesn't sync until then (absent from servers that predate it).
    */
-  heldDemotion?: { newHomeId: string; epoch: number; at: number } | null;
-  /** Every promotion that waits, one for each server that would become the home. */
-  heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number }>;
+  heldDemotion?: { newHomeId: string; epoch: number; at: number; split?: boolean } | null;
+  /**
+   * Every promotion that waits, one for each server that would become the home. `split`: the vault
+   * has two homes and the promotion can't be accepted (absent from servers that predate it).
+   */
+  heldPromotions?: Array<{ newHomeId: string; epoch: number; at: number; split?: boolean }>;
 }
 
 export interface ConsistencyEntry {

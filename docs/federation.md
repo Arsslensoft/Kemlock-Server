@@ -541,8 +541,10 @@ check, which is why an admin does it, with a step-up token.
 
 **Two homes.** When two admins promote before their servers hear of each other, both are home at
 the same epoch, and each refuses the other's home records. A server told of a second home for the
-epoch it has answers as it does for any passed epoch, keeps the record with the held promotions
-(its epoch is the vault's own), and the console says the vault has two homes. Nothing joins them:
+epoch it has answers as it does for any passed epoch, keeps the record with the held promotions,
+and the console says the vault has two homes. The same goes when one side was promoted again
+meanwhile: a promotion that starts the next epoch from a home the server never had, or names another
+home for an epoch it has passed, is kept and marked `split`. Nothing joins them:
 decide which server people use and unpair the other, which drops the record. Only a server that has
 this says so; an older one refuses the record and keeps quiet.
 
@@ -816,14 +818,20 @@ last go.
 server it came from. A promotion that makes this server that home makes the account this server's
 own: it takes no more records for it. No password record, security stamp, second step, passkey or
 session ever moved, so a signed-in device goes on with its device key. To get a password there, the
-person adds a passkey or security key (an account with nothing to prove adds its first on a signed-in
-session), then sends `POST /kem/v1/account/password/first/start` and
-`POST /kem/v1/account/password/first` with a fresh answer of that key. Both refuse any account this
-server did not take over, and any account that has a password here. The server that was the home
+person sends `POST /kem/v1/account/password/first/start` and
+`POST /kem/v1/account/password/first`, the second with a fresh answer of a passkey or security key
+(`proof`). An account with no passkey, security key or second step there sends `keyProof` instead,
+from a device that may sign in by its key, signed with the account's signing key (docs/crypto.md,
+"Proof for a first password"). One with a second step and no passkey adds a passkey with that step
+first. Both routes refuse any account this server did not take over, and any account that has a
+password here. If the former home replaced the account's keys before this server took it back, no
+device can make the proof: such an account is left with the devices that are signed in. The server that was the home
 follows the new one for an account that began on it: the name, the wrapped root key and the keys (it
 drops its own password record when those changed, since that password no longer opens them) and the
-devices. It never takes an address, a role or a security stamp from the new home, never adds a device
-to an admin's account, and lets nobody sign in by device key there.
+devices. It never takes an address, a role or a security stamp from the new home and never adds a
+device to an admin's account. A device the new home adds cannot sign in there by its key, not even
+once that server is the home again: only a device that registered at that server itself, with the
+key it had there, can, and none while the account has a single sign-on link.
 
 **Space roles, policies and keys.** The home of a space also publishes the rest of what only it may
 change, one home record per entity whenever the entity changes, and a record saying it is gone when

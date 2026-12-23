@@ -412,6 +412,14 @@ pub trait DeviceRepo: Send + Sync {
     fn get(&self, id: DeviceId) -> impl Future<Output = Result<Option<Device>, StoreError>> + Send;
     /// Inserts or replaces the device with this id.
     fn upsert(&self, device: &Device) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// [`DeviceRepo::upsert`] for a device signing in at this server itself, with the key it
+    /// signed with: a store that federates remembers that the device registered here, which a
+    /// device another server listed never did.
+    fn register(&self, device: &Device) -> impl Future<Output = Result<(), StoreError>> + Send {
+        self.upsert(device)
+    }
+
     fn list(&self, user: UserId) -> impl Future<Output = Result<Vec<Device>, StoreError>> + Send;
     /// Deletes the device, its refresh tokens and any key copy it holds.
     fn remove(&self, id: DeviceId) -> impl Future<Output = Result<(), StoreError>> + Send;

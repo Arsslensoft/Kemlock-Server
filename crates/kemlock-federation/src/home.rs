@@ -390,18 +390,33 @@ pub fn apply_promotion(
     })
 }
 
-/// Whether `record` made another server of the set home for the epoch this server already has
-/// under a different one: two replicas promoted themselves before hearing of each other, and the
-/// vault has two homes. Nothing joins them; the admin is told.
+/// Whether `record` shows that the vault has two homes: two replicas promoted themselves before
+/// hearing of each other, so it makes another server of the set home for an epoch this server
+/// knows under a different one, or starts the next epoch from a home this server never had.
+/// Either side may have been promoted again since. Nothing joins them; the admin is told.
 pub fn rivals(current: &VaultFederation, record: &PromotionRecord) -> bool {
-    current.policy == Policy::Federated
-        && record.vault == current.owner
-        && record.epoch == current.epoch
-        && record.new_home != current.home
-        && current.holds(record.new_home)
-        && current.home_history.last().is_none_or(|(epoch, home)| {
+    if current.policy != Policy::Federated
+        || record.vault != current.owner
+        || record.new_home == current.home
+        || !current.holds(record.new_home)
+    {
+        return false;
+    }
+    match record.epoch.cmp(&current.epoch) {
+        std::cmp::Ordering::Equal => current.home_history.last().is_none_or(|(epoch, home)| {
             epoch.checked_add(1) != Some(record.epoch) || *home == record.previous_home
-        })
+        }),
+        // One side was promoted again before the two heard of each other: it starts the next
+        // epoch from a home this server never had for this one ...
+        std::cmp::Ordering::Greater => {
+            current.epoch.checked_add(1) == Some(record.epoch)
+                && record.previous_home != current.home
+        }
+        // ... or the other names another home for an epoch this server has passed.
+        std::cmp::Ordering::Less => current
+            .epoch_home(record.epoch)
+            .is_some_and(|home| home != record.new_home),
+    }
 }
 
 /// What to do with a home-only write, by its epoch.
@@ -582,6 +597,37 @@ mod tests {
         keys: Vec<sig1::SigningKey>,
         directory: HashMap<ServerId, SigPublicKey>,
         vault: VaultFederation,
+    }
+
+    /// A vault of `a` whose two replicas both promoted themselves, and one of which then handed on
+    /// to the other: each side is told of the second home, whatever the epochs.
+    #[test]
+    fn a_second_home_is_seen_after_either_side_was_promoted_again() {
+        let [a, b, c, d] = [(); 4].map(|()| ServerId::random());
+        let vault = Owner::User(UserId::random());
+        let at = |home, epoch, replicas: [ServerId; 3], history: Vec<(u64, ServerId)>| {
+            let mut settings = VaultFederation::federated(vault, home, replicas.to_vec());
+            settings.epoch = epoch;
+            settings.home_history = history;
+            settings
+        };
+        let record = |new_home, epoch, previous_home| PromotionRecord {
+            vault,
+            epoch,
+            new_home,
+            previous_home,
+            issued_at: 1,
+            replicas: Vec::new(),
+        };
+        let at_b = at(b, 2, [c, d, a], vec![(1, a)]);
+        let at_d = at(d, 3, [b, a, c], vec![(1, a), (2, c)]);
+
+        assert!(rivals(&at_b, &record(c, 2, a)));
+        assert!(rivals(&at_b, &record(d, 3, c)));
+        assert!(rivals(&at_d, &record(b, 2, a)));
+        // Its own past, and the next step from the home here, are no second home.
+        assert!(!rivals(&at_d, &record(c, 2, a)));
+        assert!(!rivals(&at_b, &record(c, 3, b)));
     }
 
     fn world() -> World {

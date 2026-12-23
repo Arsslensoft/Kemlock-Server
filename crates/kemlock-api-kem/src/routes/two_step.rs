@@ -465,7 +465,7 @@ where
 /// Whether the account has a password or a second step ([`has_password_or_step`]) or a security
 /// key or passkey. One that single sign-on made has none until it registers its first passkey,
 /// and asking a proof of it would make that impossible.
-async fn can_prove<S, P, K>(
+pub(crate) async fn can_prove<S, P, K>(
     api: &Api<S, P, K>,
     user: kemlock_domain::UserId,
     on: &[TwoFactorMethod],

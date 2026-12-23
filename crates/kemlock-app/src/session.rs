@@ -157,7 +157,7 @@ impl<D: DeviceRepo, T: TokenRepo, K: TokenSigner, E: Platform, V: EventLog, F: T
                 }
             }
         };
-        self.devices.upsert(&device).await?;
+        self.devices.register(&device).await?;
         // However this device was signed in before, this sign-in is a new one: it is an SSO session
         // only when [`Sessions::start_sso_session`] says so after.
         self.devices.forget_sso_session(id).await?;

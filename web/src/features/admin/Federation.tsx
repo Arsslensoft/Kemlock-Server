@@ -27,9 +27,14 @@ function held(vault: FedVault) {
   return vault.heldDemotion ? [vault.heldDemotion] : [];
 }
 
-/** The held promotions that can be accepted: one for the vault's own epoch is a second home. */
+/** Whether a held promotion is a second home. Older servers only name the one at the vault's epoch. */
+function isSplit(vault: FedVault, promotion: { epoch: number; split?: boolean }) {
+  return promotion.split ?? promotion.epoch === vault.epoch;
+}
+
+/** The held promotions that can be accepted: all but a second home. */
 function acceptable(vault: FedVault) {
-  return held(vault).filter((promotion) => promotion.epoch !== vault.epoch);
+  return held(vault).filter((promotion) => !isSplit(vault, promotion));
 }
 
 /** An offer that waits: who asks, and for a vault held here, which servers it adds and removes. */
@@ -40,7 +45,7 @@ function Offer({
   now,
 }: {
   vault: FedVault;
-  changes: { home: string | null; adds: string[]; removes: string[] } | null;
+  changes: { home: string | null; adds: string[]; removes: string[]; order: string[] | null } | null;
   nameOf: (id: string) => string;
   now: number | undefined;
 }) {
@@ -56,6 +61,9 @@ function Offer({
       {changes && changes.adds.length > 0 ? <div>{t('admin.fed.asks.adds', { servers: named(changes.adds) })}</div> : null}
       {changes && changes.removes.length > 0 ? (
         <div>{t('admin.fed.asks.removes', { servers: named(changes.removes) })}</div>
+      ) : null}
+      {changes && !changes.home && changes.adds.length === 0 && changes.removes.length === 0 ? (
+        <div>{changes.order ? t('admin.fed.asks.order', { servers: named(changes.order) }) : t('admin.fed.asks.same')}</div>
       ) : null}
       <div className="adm-cell-sub">
         {request.by} · {relative(request.at, now)}
@@ -156,7 +164,8 @@ export function FederationView({
     const others = (ids: string[]) => ids.filter((id) => id !== self.serverId);
     const adds = others(terms.replicas).filter((id) => !vault.replicas.includes(id));
     const removes = others(vault.replicas).filter((id) => !terms.replicas.includes(id));
-    return { home: terms.home === vault.homeId ? null : terms.home, adds, removes };
+    const order = terms.replicas.join() === vault.replicas.join() ? null : terms.replicas;
+    return { home: terms.home === vault.homeId ? null : terms.home, adds, removes, order };
   };
   const offline = peers.filter((p) => p.state === 'offline');
   const promoted = vaults.find((v) => v.id === promoting);
@@ -430,7 +439,7 @@ export function FederationView({
                     <td className="mono">{vault.sizeBytes === null ? '—' : bytes(vault.sizeBytes)}</td>
                     <td>
                       {held(vault).map((promotion) =>
-                        promotion.epoch === vault.epoch ? (
+                        isSplit(vault, promotion) ? (
                           <div key={promotion.newHomeId}>
                             <span className="tag warn">{t('admin.fed.split.tag')}</span>
                             <div className="adm-cell-sub">{t('admin.fed.split', { peer: nameOf(promotion.newHomeId) })}</div>

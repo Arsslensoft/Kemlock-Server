@@ -13,7 +13,7 @@ use crate::message::OfferState;
 use crate::ports::Peer;
 use kemlock_app::ports::StoreError;
 use kemlock_domain::manifest::SignedManifest;
-use kemlock_domain::{Attachment, AttachmentId, BlobId, ItemId, Owner, ServerId, UserId};
+use kemlock_domain::{Attachment, AttachmentId, BlobId, DeviceId, ItemId, Owner, ServerId, UserId};
 use std::collections::HashMap;
 use std::future::{Future, ready};
 
@@ -396,6 +396,18 @@ pub trait MemberStore: Send + Sync {
             Ok(self.is_replica_account(user).await?
                 && self.account_standing(user).await? == AccountStanding::Local)
         }
+    }
+
+    /// For an account that began here and came back: whether `device` may sign in with the key
+    /// `jkt`. It must have registered at this server with that key, which a device another home
+    /// listed never did, and the account must have no single sign-on link.
+    fn may_sign_in_by_key(
+        &self,
+        _user: UserId,
+        _device: DeviceId,
+        _jkt: &str,
+    ) -> impl Future<Output = R<bool>> + Send {
+        ready(Ok(false))
     }
 
     /// What this server holds under the account id `user`: nothing, an account of its own, or a
