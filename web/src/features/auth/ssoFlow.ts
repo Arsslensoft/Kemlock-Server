@@ -9,7 +9,6 @@
 // this browser's trusted-device copy (trustedDevice.ts), or another device's approval
 // (approvalFlow.ts). An account that SSO has just made has no keys at all: this device makes them
 // (enrolKeys.ts).
-import type { Api } from '@/api/client';
 import { isApiError } from '@/api/errors';
 import { tokensFromResponse } from '@/api/client';
 import type { SecurityKeyStepApi } from '@/api/passkeys';

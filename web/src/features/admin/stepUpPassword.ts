@@ -2,7 +2,8 @@
 // It is the way in for an admin whose second step is a mailed code, which the step-up does not take:
 // the mail is often open on the same computer, so the code would prove nothing about who sits there.
 import type { AdminApi } from '@/api/admin';
-import { api, session, vaultCrypto } from '@/app/services';
+import { api, session } from '@/app/services';
+import { vaultCrypto } from '@/crypto-port';
 import { reauthenticate } from '@/features/account/reauth';
 import { CredentialsError } from '@/lib/errors';
 
