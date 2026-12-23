@@ -1207,6 +1207,7 @@ fn doc_passkey_options() {}
     request_body = PasskeyVerifyRequest,
     responses(
         (status = 200, description = "Signed in. `prf` is the root key wrapped under the PRF output, when the passkey has a copy for the account's key version", body = PasskeySignInResponse),
+        (status = 400, description = "`challenge-expired`: the options are too old, ask for new ones; `invalid-request`: not a challenge this server made, or one already used", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "The challenge, key, credential, signature or counter is wrong", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 403, description = "A space the account belongs to requires single sign-on (`sso-required`)", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -1350,6 +1351,7 @@ fn doc_proof_options() {}
     request_body = KeyStepOptionsRequest,
     responses(
         (status = 200, description = "Options for `navigator.credentials.get`; asking again replaces the challenge", body = RequestOptionsResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Another device key, or the account has no security key", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
@@ -1362,6 +1364,7 @@ fn doc_key_step_options() {}
     request_body = KeyStepRequest,
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong, repeated or stale answer: a wrong one uses its challenge up", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
     )

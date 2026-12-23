@@ -224,8 +224,12 @@ where
         if !rows.is_empty() && !provider_did_mfa {
             // The device is registered only after the second step, as after a password.
             let device = input.device.resolve(&self.sessions.env);
+            let methods = self.steps.methods(&self.seal, &rows);
+            let ttl = self
+                .steps
+                .challenge_ttl(&methods, self.sessions.config.challenge_ttl);
             let challenge = Challenge {
-                expires_at: (now + self.sessions.config.challenge_ttl).unix_timestamp(),
+                expires_at: (now + ttl).unix_timestamp(),
                 user: user.id,
                 device,
                 device_name: input.device.name,
@@ -244,7 +248,7 @@ where
             return Ok(SsoSignedIn {
                 outcome: SignedIn::SecondStep(SecondStep {
                     challenge: self.seal.seal(PURPOSE_CHALLENGE, &challenge.encode()),
-                    methods: self.steps.methods(&self.seal, &rows),
+                    methods,
                 }),
                 user: user.id,
                 new_account,

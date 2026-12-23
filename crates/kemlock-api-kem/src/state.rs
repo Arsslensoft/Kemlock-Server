@@ -179,8 +179,9 @@ pub struct Limits {
     pub setup: Limiter,
     /// Registration: 10 an hour.
     pub register: Limiter,
-    /// Second-step challenges made per account: 10 in 5 minutes (as long as a challenge lives),
-    /// so someone who holds the password can't pile up open challenges to guess codes on.
+    /// Second-step challenges made per account: 10 in 5 minutes, so someone who holds the password
+    /// can't pile up open challenges to guess codes on (one that lists mailed codes lives as long
+    /// as the code; the guesses are counted per account whatever the number open).
     pub challenges: Limiter,
     /// Authenticated requests per device: 240 a minute, then a refusal until the minute ends
     /// (flat; counted once the session is found good, see `Authed`). Anyone who can

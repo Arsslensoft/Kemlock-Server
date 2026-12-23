@@ -39,6 +39,7 @@ use crate::platform::Platform;
 use crate::ports::{SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
 use kemlock_domain::User;
 use serde_json::{Value, json};
+use time::Duration;
 
 /// The emailed-code method over its ports.
 pub struct TwoStep<F, S, E, C> {
@@ -159,6 +160,19 @@ impl StepFilter {
     /// Lists every method that is on (the filter of a server whose settings are not known).
     pub fn everything() -> Self {
         StepFilter { settings: None }
+    }
+
+    /// How long the two-step challenge that lists `methods` lives: `base`, and where an emailed
+    /// code is one of them at least as long as the code, so a slow mail can still be used.
+    pub fn challenge_ttl(&self, methods: &[TwoFactorMethod], base: Duration) -> Duration {
+        if !methods.contains(&TwoFactorMethod::Email) {
+            return base;
+        }
+        let code = self.settings.as_ref().map_or_else(
+            || TwoStepSettings::default().email_expiration_secs,
+            |settings| settings.email_expiration_secs,
+        );
+        base.max(Duration::seconds(i64::from(code)))
     }
 
     /// The methods among `rows` that are on and can be answered.

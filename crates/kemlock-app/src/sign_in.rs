@@ -314,9 +314,12 @@ where
         // The device is registered only after the second step, so a stolen password alone
         // leaves no trace on the account's device list.
         let id = input.device.resolve(&self.sessions.env);
+        let methods = self.steps.methods(&self.seal, &rows);
+        let ttl = self
+            .steps
+            .challenge_ttl(&methods, self.sessions.config.challenge_ttl);
         let challenge = Challenge {
-            expires_at: (self.sessions.env.now() + self.sessions.config.challenge_ttl)
-                .unix_timestamp(),
+            expires_at: (self.sessions.env.now() + ttl).unix_timestamp(),
             user: user.id,
             device: id,
             device_name: input.device.name,
@@ -328,7 +331,7 @@ where
         };
         Ok(SignedIn::SecondStep(SecondStep {
             challenge: self.seal.seal(PURPOSE_CHALLENGE, &challenge.encode()),
-            methods: self.steps.methods(&self.seal, &rows),
+            methods,
         }))
     }
 
@@ -389,7 +392,7 @@ where
         let challenge =
             Challenge::decode(&plain).ok_or(AppError::Invalid("the challenge is invalid"))?;
         if self.sessions.env.now().unix_timestamp() >= challenge.expires_at {
-            return Err(AppError::Invalid("the challenge has expired"));
+            return Err(AppError::ChallengeExpired);
         }
         Ok(challenge)
     }

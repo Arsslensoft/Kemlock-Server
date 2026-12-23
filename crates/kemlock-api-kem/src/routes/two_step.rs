@@ -1205,7 +1205,7 @@ where
     request_body = StepChallengeRequest,
     responses(
         (status = 204, description = "A code was mailed to the address the account set up"),
-        (status = 400, description = "The server can't mail codes", body = ProblemDoc, content_type = "application/problem+json"),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made, or the server can't mail codes", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Another device key, or the account has no email method", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many codes asked for", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -1219,6 +1219,7 @@ fn doc_email_send() {}
     request_body = StepCodeRequest,
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong, used or expired code", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong codes", body = ProblemDoc, content_type = "application/problem+json"),
     )
@@ -1232,6 +1233,7 @@ fn doc_email() {}
     request_body = StepCodeRequest,
     responses(
         (status = 200, description = "Signed in; every two-step method of the account is off and the code is spent", body = TokenResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong or spent code, or another device key", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong answers", body = ProblemDoc, content_type = "application/problem+json"),
     )

@@ -18,6 +18,7 @@ use kemlock_api_kem::{
 };
 use kemlock_app::notices::{BoxFuture, Notice, Notices, Outbox};
 use kemlock_app::ports::{Clock, SecretSeal, TwoFactor, TwoFactorMethod, TwoFactorRepo};
+use kemlock_app::sealed::PURPOSE_TOTP;
 use kemlock_app::two_step::{
     MailReady, PURPOSE_DUO, PURPOSE_EMAIL, PURPOSE_YUBIKEY, RecoveryCodeRepo, TwoStepSettings,
 };
@@ -1724,4 +1725,107 @@ async fn a_first_step_is_not_turned_on_without_its_recovery_code() {
             .all(|row| !row.enabled),
         "the step stays off, to try again"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The challenge's life, and what every route answers past it.
+
+/// Every route that takes a two-step challenge, with a body it would read.
+fn challenge_routes(challenge: &Value) -> [(&'static str, Value); 6] {
+    [
+        (
+            "/kem/v1/auth/two-factor",
+            json!({"challenge": challenge, "method": "totp", "code": "000000"}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/email/send",
+            json!({"challenge": challenge}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": challenge, "code": "000000"}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/recovery",
+            json!({"challenge": challenge, "code": "A".repeat(32)}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/webauthn/options",
+            json!({"challenge": challenge}),
+        ),
+        (
+            "/kem/v1/auth/two-factor/webauthn",
+            json!({"challenge": challenge, "credential": {}}),
+        ),
+    ]
+}
+
+async fn every_route_says(rig: &Rig, device: &Client, challenge: &Value, problem: &str) {
+    for (uri, body) in challenge_routes(challenge) {
+        let reply = rig.call(device, uri, body).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{uri}: {:?}",
+            reply.json()
+        );
+        assert_eq!(reply.problem(), problem, "{uri}: {:?}", reply.json());
+    }
+}
+
+#[tokio::test]
+async fn a_mailed_code_can_be_used_after_six_minutes_and_not_after_the_code_ran_out() {
+    let rig = rig_with_passkeys();
+    rig.account_with(
+        TwoFactorMethod::Email,
+        PURPOSE_EMAIL,
+        r#"{"email":"a@b.example","last_token":null,"token_sent":0,"attempts":0}"#,
+    )
+    .await;
+    let (device, challenge) = rig.asked(json!(["email"])).await;
+    let (late_device, late_challenge) = rig.asked(json!(["email"])).await;
+    let sent = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email/send",
+            json!({"challenge": challenge}),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::NO_CONTENT);
+    let (_, code) = rig.mailbox.last();
+
+    rig.app.clock.advance(time::Duration::minutes(6));
+    let signed = rig
+        .call(
+            &device,
+            "/kem/v1/auth/two-factor/email",
+            json!({"challenge": challenge, "code": code}),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::OK, "{:?}", signed.json());
+
+    rig.app.clock.advance(time::Duration::minutes(4));
+    every_route_says(&rig, &late_device, &late_challenge, "challenge-expired").await;
+}
+
+#[tokio::test]
+async fn an_app_codes_challenge_expires_after_five_minutes_and_a_tampered_one_is_just_invalid() {
+    let rig = rig_with_passkeys();
+    rig.account_with(
+        TwoFactorMethod::Totp,
+        PURPOSE_TOTP,
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+    )
+    .await;
+    let (device, challenge) = rig.asked(json!(["totp"])).await;
+
+    let mut bytes = unb64(challenge.as_str().expect("a challenge"));
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    every_route_says(&rig, &device, &json!(b64(&bytes)), "invalid-request").await;
+
+    rig.app.clock.advance(time::Duration::minutes(5));
+    every_route_says(&rig, &device, &challenge, "challenge-expired").await;
+    // Tampering with an expired one says no more than tampering with a fresh one.
+    every_route_says(&rig, &device, &json!(b64(&bytes)), "invalid-request").await;
 }

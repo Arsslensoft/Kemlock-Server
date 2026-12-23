@@ -156,6 +156,12 @@ impl From<AppError> for Problem {
                 "unauthorized",
                 "The credentials are wrong or have expired",
             ),
+            AppError::ChallengeExpired => Problem::new(
+                StatusCode::BAD_REQUEST,
+                "challenge-expired",
+                "The sign-in took too long",
+            )
+            .detail("Sign in again from the start."),
             AppError::SessionEnded(reason) => Problem::new(
                 StatusCode::UNAUTHORIZED,
                 "session-ended",

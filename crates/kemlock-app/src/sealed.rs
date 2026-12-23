@@ -357,7 +357,7 @@ impl Challenge {
     /// "sign out my other devices", since the first step passed.
     pub(crate) fn require_current(&self, user: &User) -> Result<(), AppError> {
         if self.stamp != user.security_stamp {
-            return Err(AppError::Invalid("the challenge has expired"));
+            return Err(AppError::ChallengeExpired);
         }
         Ok(())
     }

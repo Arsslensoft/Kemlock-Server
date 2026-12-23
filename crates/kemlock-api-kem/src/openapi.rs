@@ -381,6 +381,7 @@ fn doc_opaque2_login_finish() {}
     request_body = TwoFactorRequest,
     responses(
         (status = 200, description = "Signed in", body = TokenResponse),
+        (status = 400, description = "`challenge-expired`: the sign-in took too long, start again from the first step; `invalid-request`: not a challenge this server made", body = ProblemDoc, content_type = "application/problem+json"),
         (status = 401, description = "Wrong code", body = ProblemDoc, content_type = "application/problem+json"),
     )
 )]
