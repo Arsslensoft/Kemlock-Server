@@ -61,6 +61,22 @@ fn answer_size(record: &StoredRecord) -> usize {
     bytes / 3 * 4 + 64
 }
 
+/// How many of `records` one page of at most `limit` holds: as many as keep within
+/// [`MAX_CHAIN_PAGE_BYTES`], and at least one when there is one.
+fn page_len(records: &[StoredRecord], limit: usize) -> usize {
+    let mut size = 0;
+    records
+        .iter()
+        .take(limit)
+        .take_while(|record| {
+            size += answer_size(record);
+            size <= MAX_CHAIN_PAGE_BYTES
+        })
+        .count()
+        .max(1)
+        .min(records.len())
+}
+
 /// `GET /kem/v1/spaces/{id}/chain`: the whole chain, or from a `seq`, or one page of it.
 #[derive(Debug)]
 pub struct GetChain<R> {
@@ -95,16 +111,7 @@ impl<R: SpaceRepo + SpaceChainRepo> GetChain<R> {
             .spaces
             .chain_records_up_to(space, from, limit + 1)
             .await?;
-        let mut size = 0;
-        let fitting = records
-            .iter()
-            .take(limit as usize)
-            .take_while(|record| {
-                size += answer_size(record);
-                size <= MAX_CHAIN_PAGE_BYTES
-            })
-            .count();
-        let keep = fitting.max(1).min(records.len());
+        let keep = page_len(&records, limit as usize);
         let more = records.len() > keep;
         records.truncate(keep);
         Ok(ChainPage { records, more })
@@ -207,5 +214,34 @@ impl<R: SpaceRepo + SpaceChainRepo, U: UserRepo, V: EventLog, C: Clock> PendingC
             .await;
         }
         Ok(gone)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(bytes: usize) -> StoredRecord {
+        StoredRecord {
+            seq: 0,
+            link: [0; 32],
+            epoch: 1,
+            by: kemlock_domain::UserId::random(),
+            at: 0,
+            entry: vec![0; bytes],
+            signature: Vec::new(),
+            cosignature: None,
+        }
+    }
+
+    #[test]
+    fn a_page_stops_at_the_byte_limit_and_holds_at_least_one_record() {
+        // Each weighs about 1.3 MB in an answer: three fit in 4 MiB, a fourth does not.
+        let records = vec![record(1_000_000); 6];
+        assert_eq!(page_len(&records, 500), 3);
+        assert_eq!(page_len(&records, 2), 2);
+        let large = vec![record(8 * 1024 * 1024); 2];
+        assert_eq!(page_len(&large, 500), 1);
+        assert_eq!(page_len(&[], 500), 0);
     }
 }
