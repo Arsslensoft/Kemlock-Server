@@ -412,7 +412,10 @@ export function createManifestKeeper(deps: KeeperDeps) {
   /** What two records saw deleted, each id at its higher revision. */
   function bothDeleted(a: DeletedRecord = {}, b: DeletedRecord = {}): DeletedRecord {
     const out: DeletedRecord = { ...a };
-    for (const [id, seen] of Object.entries(b)) if (!out[id] || out[id].revision <= seen.revision) out[id] = seen;
+    for (const [id, seen] of Object.entries(b)) {
+      const had = out[id];
+      if (!had || had.revision <= seen.revision) out[id] = seen;
+    }
     return out;
   }
 

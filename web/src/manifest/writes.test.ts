@@ -119,7 +119,8 @@ describe('the verdict on a write signature', () => {
     const viewed = 'a collection they view';
     const signer = Object.assign(
       vi.fn(async (_space: string, who: string) => (who === MEMBER ? fakeBundleOf(MEMBER, 1) : null)),
-      { standing: (_space: string, _who: string, collection?: string) => (collection === viewed ? 'removed' : 'member') as const },
+      { standing: (_space: string, _who: string, collection?: string) =>
+        collection === viewed ? ('removed' as const) : ('member' as const) },
     );
     const from = createWriteChecker({ crypto, accountId: () => ACCOUNT, spaceSigner: signer });
     expect(await from.verdict(signed)).toBe('signed');

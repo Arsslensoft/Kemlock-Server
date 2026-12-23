@@ -559,7 +559,7 @@ async function oldCopyOfDeleted(deps: VaultDeps, store: VaultStore, dto: ItemDto
   let owners = deletions.get(store);
   if (!owners) deletions.set(store, (owners = new Map()));
   let asked = owners.get(dto.owner);
-  if (!asked) owners.set(dto.owner, (asked = deps.deletionsSeen(dto.owner).catch(() => ({}))));
+  if (!asked) owners.set(dto.owner, (asked = deps.deletionsSeen(dto.owner).catch((): DeletedRecord => ({}))));
   const seen = (await asked)[dto.id];
   return (
     seen !== undefined &&
