@@ -660,6 +660,55 @@ export function createManifestKeeper(deps: KeeperDeps) {
       );
     },
 
+    /**
+     * The list of the account's own vault as it will be once a root-key rotation installs
+     * `rewritten`, for the install to store with them. Null when nothing should be signed: the
+     * served list is refused, or the next would be too big.
+     */
+    async rotationManifest(rewritten: ItemDto[]): Promise<Uint8Array | null> {
+      const account = deps.accountId();
+      if (!account) return null;
+      const owner = `user:${account}`;
+      await ledgerTail;
+      const checked = await check(owner, account);
+      if (checked.problem) return null;
+      const base = checked.accepted;
+      // Recorded, so that it is still read here if the server keeps it past the change of keys.
+      if (checked.fresh && checked.acceptedBytes && base) {
+        await deps.records.put(checked.key, {
+          manifest: checked.acceptedBytes,
+          counter: base.counter,
+          deleted: checked.record?.deleted ?? {},
+        });
+      }
+      const ledger: Ledger = new Map(ledgers.get(owner) ?? []);
+      const deleted = recordDeleted(checked.record?.deleted ?? {}, base, ledger, now());
+      const skip = new Set<string>();
+      for (const anomaly of anomalies.values()) if (anomaly.owner === owner) skip.add(anomaly.id);
+      const listed = new Map((base?.entries ?? []).map((entry) => [entry.id, entry]));
+      for (const dto of rewritten) {
+        const entry = listed.get(dto.id);
+        const next = await servedOf(dto, true, true);
+        // A rewrite of a copy older than the list, or of an item said to be gone, is not signed in.
+        if (!next || entry?.deleted || deleted[dto.id] || (entry && entry.revision >= dto.revision)) {
+          skip.add(dto.id);
+        } else {
+          ledger.set(dto.id, next);
+        }
+      }
+      if (base) {
+        for (const finding of compareLedger(base, deleted, ledger)) {
+          if (finding.verdict !== 'missing') skip.add(finding.id);
+        }
+      }
+      const bytes = encodeManifest({
+        owner,
+        counter: checked.floor + 1,
+        entries: mergeEntries(base?.entries ?? [], ledger, deleted, skip),
+      });
+      return bytes.length > (deps.maxBytes ?? MAX_MANIFEST_BYTES) ? null : bytes;
+    },
+
     /** Resolves once every item told to `served` and `wrote` so far is in the ledger. */
     settled: (): Promise<void> => ledgerTail,
 

@@ -384,7 +384,7 @@ version after `N`, at most `2^32 - 1`; nothing else is accepted):
 | The emergency-access boxes | A new `"emergency-access"` box of `R′` to each contact's **current** bundle. A grant the client does not re-seal returns to `accepted` with no box, and the grantor confirms it again |
 | The space recovery boxes ("Using the state") | A new `"account-recovery"` box of `R′` per enrolment, to the chain's current recovery key, with the same `keySeq`. One not re-sealed is deleted; the member enrols again |
 | The duplicate tags ("Duplicate tags") | Deleted with the rewrite of the items: they are `HMAC` under a key of the user key |
-| The signed manifest ("Signed manifest") | Not part of the install: the revisions and hashes change, and the old signature was made by the old `sig1` key. The rotating client signs a new one with the new key at a counter above the stored one, and `PUT`s it as soon as the install is done |
+| The signed manifest ("Signed manifest") | Signed again by the new `sig1` key, listing the re-encrypted items at a counter above the stored one, and sent with the install (`manifest`, as `PUT /manifests/{owner}` takes it). The server checks it under the new key and stores it in the install's transaction, so no device sees a list the old key signed beside keys it can't check it with. A client that could make none (the served list is refused) signs one after the install |
 
 Not touched, because they do not come from the root key: the master password, its OPAQUE record and
 KDF settings; the second step; passkeys as credentials; the space and collection keys (their
@@ -467,7 +467,8 @@ POST /kem/v1/account/rotation
   "emergency": [{"id", "sealedKey"}], "dropEmergency": [id],
   "recovery": [{"space", "keySeq", "box"}], "dropRecovery": [space],
   "sends": [{"id", "sealedKey", "meta"}],
-  "spacesHandled": bool }
+  "spacesHandled": bool,
+  "manifest"?: {"manifest", "signature"} }           the vault's signed list, signed by the new key
 ```
 
 `GET /kem/v1/account/rotation` answers what the server holds that the install must cover, so the

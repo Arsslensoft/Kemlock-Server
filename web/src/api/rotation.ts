@@ -81,6 +81,11 @@ export interface InstallRequest extends Partial<PasswordProof> {
   dropRecovery?: string[];
   sends?: Array<{ id: string; sealedKey: string; meta: string }>;
   spacesHandled?: boolean;
+  /**
+   * The vault's signed list as the install leaves it, as `PUT /manifests/{owner}` takes it, signed
+   * by the new key and stored with the items (docs/crypto.md, "Rotating the root key").
+   */
+  manifest?: { manifest: string; signature: string };
 }
 
 export interface Rotated {

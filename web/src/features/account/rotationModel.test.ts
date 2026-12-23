@@ -192,6 +192,17 @@ describe('rotateKeys', () => {
     expect(api.abandon).toHaveBeenCalled();
   });
 
+  it('sends the list of the items it moved with the install, signed by the new keys', async () => {
+    const { deps, api } = setup({});
+    const manifest = vi.fn(async (_items: ItemDto[]) => new Uint8Array([1, 2, 3]));
+    await rotateKeys({ ...deps, manifest }, { email: 'sam@example.org', password: 'pw', makeKit: false });
+
+    expect(manifest.mock.calls[0]?.[0].length).toBeGreaterThan(0);
+    const request = api.install.mock.calls[0]?.[0];
+    expect(request?.manifest?.manifest).toBe(encodeB64(new Uint8Array([1, 2, 3])));
+    expect(request?.manifest?.signature).toBeTruthy();
+  });
+
   it('hands the new kit over as soon as the server has the keys, before they are made the account\'s', async () => {
     const seen: Array<string | undefined> = [];
     const failing = {

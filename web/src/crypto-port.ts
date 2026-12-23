@@ -374,6 +374,8 @@ export interface CryptoPort {
   rotationStart(): Promise<RotationKeys>;
   /** Moves an item of the account's own vault to the new keys: a fresh item key, revision + 1. */
   rotationResealItem(input: OpenInput): Promise<ResealedItem>;
+  /** The signature of the account's own manifest under the key the pending rotation brings. */
+  rotationSignManifest(manifest: Uint8Array): Promise<Uint8Array>;
   /** Moves a Send's sealed key and meta to the new keys. */
   rotationResealSend(input: {
     id: string;
@@ -784,6 +786,9 @@ export function fromWorker(api: CryptoApi): CryptoPort {
     async rotationPrfWrap(prfOutput, credentialId) {
       const wrap = await api.rotationPrfWrap(encodeB64(prfOutput), encodeB64(credentialId));
       return { wrappedKey: decodeB64(wrap.wrappedKey), keyVersion: wrap.keyVersion };
+    },
+    async rotationSignManifest(manifest) {
+      return decodeB64(await api.rotationSignManifest(encodeB64(manifest)));
     },
     async rotationKitMake() {
       const made = await api.rotationKitMake();

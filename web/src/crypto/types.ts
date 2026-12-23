@@ -1039,6 +1039,8 @@ export interface CryptoApi {
   rotationStart(): Promise<RotationStart>;
   /** Moves an item of the account's own vault to the new keys: a fresh item key, revision + 1. */
   rotationResealItem(input: OpenItemInput): Promise<ResealedItem>;
+  /** The signature of the account's own manifest under the key the pending rotation brings. */
+  rotationSignManifest(manifest: string): Promise<string>;
   /** Moves a Send's sealed key and meta to the new keys. */
   rotationResealSend(input: ResealSendInput): Promise<ResealedSend>;
   /** The new root key under a fresh sign-in's master key and export key; consumes both handles. */
@@ -1341,6 +1343,7 @@ export interface Ops {
   };
   rotationStart: { args: []; result: RotationStart };
   rotationResealItem: { args: [input: OpenItemInput]; result: ResealedItem };
+  rotationSignManifest: { args: [manifest: string]; result: string };
   rotationResealSend: { args: [input: ResealSendInput]; result: ResealedSend };
   rotationWrapPassword: {
     args: [masterKey: MasterKeyHandle, exportKey: ExportKeyHandle];

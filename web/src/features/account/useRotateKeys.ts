@@ -179,6 +179,7 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
           crypto: vaultCrypto,
           userId,
           deviceId,
+          manifest: (items) => manifestKeeper.rotationManifest(items),
           onInstalled: ({ kit }) => {
             installed.kit = kit;
             installed.seen = true;
@@ -223,8 +224,8 @@ export function useRotateKeys(email: string, twoStep: boolean, usesSecretKey = f
         } catch {
           session.sealedRoot.clear();
         }
-        // The old manifest was signed by the old key: sign the next with the new one, listing the
-        // re-encrypted items, so the next sync does not flag them.
+        // The install stored a list the new key signed. Should it not have (none could be made),
+        // the next is signed now, listing the re-encrypted items.
         try {
           await manifestKeeper.wrote(result.rewritten);
           await manifestKeeper.flush();

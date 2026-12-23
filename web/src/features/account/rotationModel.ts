@@ -90,6 +90,7 @@ export interface RotationDeps {
       | 'rotationStart'
       | 'rotationResealItem'
       | 'rotationResealSend'
+      | 'rotationSignManifest'
       | 'rotationWrapPassword'
       | 'rotationKitMake'
       | 'rotationDeviceCopySeal'
@@ -114,6 +115,11 @@ export interface RotationDeps {
    * page shows the new Recovery Kit from this, so that a failure after it does not lose the pieces.
    */
   onInstalled?: (installed: { kit: { kitId: string; pieces: string[] } | null }) => void;
+  /**
+   * The vault's signed list as the install of `rewritten` leaves it (manifest/keeper.ts); null or
+   * left out, the install carries none.
+   */
+  manifest?: (rewritten: ItemDto[]) => Promise<Uint8Array | null>;
 }
 
 export interface RotationInput {
@@ -355,6 +361,11 @@ function isIncomplete(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.slug === 'rotation-incomplete';
 }
 
+/** Another device stored a list while the items moved: build the next one above it. */
+function isStaleManifest(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.slug === 'stale-manifest';
+}
+
 /**
  * Rotates the account's root key. Throws {@link RotationBlockedError} for an account that is in a
  * space or whose items can't be moved, {@link RotationPasswordError} for a wrong password, and the
@@ -436,6 +447,14 @@ export async function rotateKeys(
         ? await proveAndWrap(deps, input.email, input.password, input.secretKey)
         : undefined;
       const boxes = await sealBoxes(deps, input, plan);
+      // Signed now and stored with the items: a list the old key signed would stop every app.
+      const list = await deps.manifest?.(items.flatMap((item) => rewritten.get(item.id) ?? []));
+      const manifest = list
+        ? {
+            manifest: encodeB64(list),
+            signature: encodeB64(await deps.crypto.rotationSignManifest(list)),
+          }
+        : undefined;
       const request: InstallRequest = {
         rotationId,
         fromVersion: plan.keyVersion,
@@ -457,6 +476,7 @@ export async function rotateKeys(
         dropRecovery: boxes.dropRecovery,
         sends: sendsNow,
         spacesHandled: false,
+        ...(manifest ? { manifest } : {}),
       };
       dropped = { emergency: boxes.dropEmergency.length, recovery: boxes.dropRecovery.length };
       try {
@@ -465,7 +485,7 @@ export async function rotateKeys(
         if (error instanceof ApiError && error.status === 401) throw new RotationPasswordError();
         // A one-time proof may be spent: ask for a new one, don't retry with it.
         if (isIncomplete(error) && input.proof !== undefined) throw new RotationProofSpentError();
-        if (!isIncomplete(error) || round === MAX_ROUNDS - 1) throw error;
+        if (!(isIncomplete(error) || isStaleManifest(error)) || round === MAX_ROUNDS - 1) throw error;
       }
     }
     if (!rotated) throw new Error('the rotation was not installed');

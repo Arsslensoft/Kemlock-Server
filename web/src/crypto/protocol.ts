@@ -544,6 +544,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     async rotationPrfWrap(prfOutput, credentialId) {
       return parse<PrfWrap>((await current()).rotationPrfWrap(prfOutput, credentialId));
     },
+    async rotationSignManifest(manifest) {
+      return (await current()).rotationSignManifest(manifest);
+    },
     async rotationKitMake() {
       return parse<MadeKit>((await current()).rotationKitMake());
     },

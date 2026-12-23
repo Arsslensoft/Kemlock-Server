@@ -192,6 +192,7 @@ function mockVault(overrides: Partial<WasmVault> = {}): WasmVault {
     rotationWrapPassword: vi.fn(() => 'bmV3d3JhcA'),
     rotationWrapPasswordV2: vi.fn(() => 'bmV3d3JhcC12Mg'),
     rotationPrfWrap: vi.fn(() => JSON.stringify({ wrappedKey: 'cHJm', keyVersion: 4 })),
+    rotationSignManifest: vi.fn(() => 'c2lnbmF0dXJl'),
     rotationKitMake: vi.fn(() =>
       JSON.stringify({ kitId: 'NEWKITID', pieces: ['n1', 'n2', 'n3'], wrappedKey: 'a2l0', keyVersion: 4 }),
     ),

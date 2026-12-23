@@ -3564,6 +3564,28 @@ fn a_key_is_replaced_only_by_an_unlock_that_holds_it() {
 // ---- rotating the root key ---------------------------------------------------------------------
 
 #[wasm_bindgen_test]
+fn a_rotation_signs_the_accounts_own_manifest_with_the_new_key() {
+    let account = [0xAB; 16];
+    let (mut session, old_bundle) = open_account(account);
+    let own = manifest_bytes(Owner::user(account), 7);
+    assert!(session.rotation_sign_manifest(&own).is_err());
+
+    let started = session.rotation_start().expect("start");
+    let new_bundle = Bundle::from_bytes(&started.public_bundle).expect("bundle");
+    let signature = session.rotation_sign_manifest(&own).expect("sign");
+    Manifest::open_signed(&new_bundle.sig_public, &own, &signature)
+        .expect("the new key signed it");
+    assert!(Manifest::open_signed(&old_bundle.sig_public, &own, &signature).is_err());
+    // Another account's vault is not signed for.
+    assert_eq!(
+        session
+            .rotation_sign_manifest(&manifest_bytes(Owner::user([0x01; 16]), 7))
+            .err(),
+        Some(Error::Invalid)
+    );
+}
+
+#[wasm_bindgen_test]
 fn a_rotation_moves_an_item_and_the_account_to_the_new_keys() {
     let account = [0xA7; 16];
     let (mut session, old_bundle) = open_account(account);
