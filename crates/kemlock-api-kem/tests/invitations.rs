@@ -177,6 +177,11 @@ async fn a_domain_whitelist_opens_its_domains_and_closes_the_rest() {
     let app = App::new(false);
     app.api.live.set_signup_domains(["example.org"]);
     let client = app.client();
+    // Someone may sign up, so the sign-in page is told to offer it.
+    assert_eq!(
+        client.get("/kem/v1/config").await.json()["signupsAllowed"],
+        true
+    );
     let (inside, _) = register(&client, "sam@example.org", None).await;
     assert_eq!(inside.status, StatusCode::CREATED, "{:?}", inside.json());
     let (outside, _) = register(&client, "eve@elsewhere.test", None).await;

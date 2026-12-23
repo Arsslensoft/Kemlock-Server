@@ -90,7 +90,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             server_id: api.store.server_id().0,
             domain: api.config.domain.clone(),
             setup: setup.to_owned(),
-            signups_allowed: api.live.signups_allowed(),
+            signups_allowed: api.live.signups_offered(),
             features: {
                 vec![
                     "opaque".to_owned(),

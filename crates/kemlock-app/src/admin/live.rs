@@ -185,6 +185,18 @@ impl Live {
             .is_some_and(|(_, domain)| domains.iter().any(|d| d.eq_ignore_ascii_case(domain)))
     }
 
+    /// Whether anyone at all may register without an invitation: sign-ups are on, or a domain
+    /// whitelist opens its domains. What the sign-in page offers a sign-up link by.
+    pub fn signups_offered(&self) -> bool {
+        self.signups_allowed()
+            || !self
+                .0
+                .signup_domains
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+    }
+
     /// Whether `email` may register without an invitation. With a domain whitelist set, only
     /// its domains may, whatever `signups_allowed` says (the whitelist
     /// overrides the switch); with none, everyone may while sign-ups are on.
