@@ -53,6 +53,14 @@ fn changeable_password(account: &User) -> Result<(), ProfileError> {
     Ok(())
 }
 
+/// The account must have a root key and no password record to take a first one.
+fn takes_first_password(account: &User) -> Result<(), ProfileError> {
+    if account.opaque_record.is_some() || account.wrapped_root_key.is_empty() {
+        return Err(ProfileError::AccountChanged);
+    }
+    Ok(())
+}
+
 /// `raw` as the account's new sign-in address: well formed, and not the one it has. Whether
 /// someone else has it is [`is_taken`]'s to say, and is never said to the one who asks.
 fn new_address(account: &User, raw: &str) -> Result<Email, ProfileError> {

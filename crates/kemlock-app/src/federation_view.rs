@@ -177,6 +177,12 @@ pub trait FederationView: Send + Sync {
     /// member), so that it has no OPAQUE record here and signs in with its device key.
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>>;
 
+    /// Whether this server became the home of `user`'s account: it came here as a copy, and a
+    /// promotion made this server the one that speaks for it.
+    fn became_home(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// How a server answers this server's probes. Nothing is known of a server that isn't a paired
     /// peer, nor before the first probe.
     fn peer_health(&self, _server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {

@@ -2,7 +2,10 @@
 //! the record, the KDF settings and the root-key wrap in one write.
 
 use super::ticket::Ticket;
-use super::{ProfileError, ProfileRepo, account, changeable_password, is_taken, new_address};
+use super::{
+    ProfileError, ProfileRepo, account, changeable_password, is_taken, new_address,
+    takes_first_password,
+};
 use crate::config::AuthConfig;
 use crate::error::AppError;
 use crate::notices::{Notice, Notices, PasswordChangedNotice};
@@ -171,6 +174,75 @@ impl<U: UserRepo, R: ProfileRepo, P: PasswordAuth, S: SecretSeal, E: Platform>
     ) -> Result<RegistrationStarted, ProfileError> {
         let account = account(&self.users, user).await?;
         changeable_password(&account)?;
+        self.registration(account, email, request, jkt, auth_protocol_version)
+            .await
+    }
+
+    /// [`Credentials::start_with_protocol`] for an account that has a root key and no password
+    /// record: one this server became the home of, whose password didn't move with it. The
+    /// caller has checked that it is such an account.
+    pub async fn start_first_password(
+        &self,
+        user: UserId,
+        request: &[u8],
+        jkt: &str,
+        auth_protocol_version: Option<u8>,
+    ) -> Result<RegistrationStarted, ProfileError> {
+        let account = account(&self.users, user).await?;
+        takes_first_password(&account)?;
+        self.registration(account, None, request, jkt, auth_protocol_version)
+            .await
+    }
+
+    /// Gives such an account its first password record here, with the root key wrapped under the
+    /// new master key. The caller has checked a fresh answer of a passkey or security key: a
+    /// session alone must never add a way to sign in.
+    pub async fn set_first_password(
+        &self,
+        user: UserId,
+        new: NewCredentials,
+        ticket: &[u8],
+        jkt: &str,
+    ) -> Result<(), ProfileError> {
+        let account = account(&self.users, user).await?;
+        takes_first_password(&account)?;
+        let ticket = self.open_for_password(&account, ticket, jkt)?;
+        let mut resilience = self.users.resilience(user).await?;
+        let checked = check(&self.auth, new, resilience.auth_protocol_version)?;
+        if ticket.protocol != checked.auth_protocol_version {
+            return Err(ProfileError::SignInAgain);
+        }
+        if let Some(version) = checked.secret_key_version {
+            resilience.secret_key_version = resilience.secret_key_version.max(version);
+        }
+        resilience.auth_protocol_version = checked.auth_protocol_version;
+        resilience.opaque_epoch = ticket.epoch;
+        let after = User {
+            opaque_record: Some(checked.opaque_record),
+            kdf: checked.kdf,
+            wrapped_root_key: checked.wrapped_root_key,
+            updated_at: self.env.now(),
+            ..account.clone()
+        };
+        if !self
+            .repo
+            .replace_credentials_and_resilience(&account, &after, resilience)
+            .await?
+        {
+            return Err(ProfileError::AccountChanged);
+        }
+        Ok(())
+    }
+
+    async fn registration(
+        &self,
+        account: User,
+        email: Option<&str>,
+        request: &[u8],
+        jkt: &str,
+        auth_protocol_version: Option<u8>,
+    ) -> Result<RegistrationStarted, ProfileError> {
+        let user = account.id;
         let resilience = self.users.resilience(user).await?;
         let current_proto = resilience.auth_protocol_version.max(1);
         let target_proto = auth_protocol_version.unwrap_or(current_proto);

@@ -743,6 +743,19 @@ account whose personal vault the replica federates. The copy's public-key bundle
 keys yet has an empty one), as it must where the account lives: a record whose bundle doesn't is
 refused. A stale-epoch record is quarantined like any home-only write.
 
+**Which server speaks for an account.** A copy follows the home of its personal vault, or else the
+server it came from. A promotion that makes this server that home makes the account this server's
+own: it takes no more records for it. No password record, security stamp, second step, passkey or
+session ever moved, so a signed-in device goes on with its device key. To get a password there, the
+person adds a passkey or security key (an account with nothing to prove adds its first on a signed-in
+session), then sends `POST /kem/v1/account/password/first/start` and
+`POST /kem/v1/account/password/first` with a fresh answer of that key. Both refuse any account this
+server did not take over, and any account that has a password here. The server that was the home
+follows the new one for an account that began on it: the name, the wrapped root key and the keys (it
+drops its own password record when those changed, since that password no longer opens them) and the
+devices. It never takes an address, a role or a security stamp from the new home, never adds a device
+to an admin's account, and lets nobody sign in by device key there.
+
 **Space roles, policies and keys.** The home of a space also publishes the rest of what only it may
 change, one home record per entity whenever the entity changes, and a record saying it is gone when
 it was removed (`kemlock-federation`, `spaces.rs`, has the payloads): kind `space` (the space row

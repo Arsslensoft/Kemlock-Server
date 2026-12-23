@@ -7,19 +7,20 @@
 
 mod common;
 
-use axum::Router;
 use axum::http::StatusCode;
+use axum::{Extension, Router};
 use common::{
     App, Client, PASSWORD, Reply, Req, Session, b64, register, register_and_sign_in, test_device,
     unb64,
 };
 use kemlock_api_kem::testing::DpopSigner;
 use kemlock_api_kem::{ProfileApiDoc, profile_router};
+use kemlock_app::federation_view::{BoxFut, FederationView, SharedView, SiblingSet, VaultServers};
 use kemlock_app::notices::{BoxFuture, Notice, Outbox};
-use kemlock_app::ports::UserRepo;
+use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::profile::ProfileRepo;
 use kemlock_app::register::WRAPPED_ROOT_KEY_LEN;
-use kemlock_domain::{User, UserId, UserResilience};
+use kemlock_domain::{ItemId, Owner, User, UserId, UserResilience};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -1306,6 +1307,111 @@ async fn the_openapi_document_names_the_profile_routes() {
         assert!(
             served["paths"][path][method].is_object(),
             "{method} {path} is in the one document"
+        );
+    }
+}
+
+/// A federation view that says whether this server became the account's home.
+struct Adopted(bool);
+
+impl FederationView for Adopted {
+    fn vault_servers(
+        &self,
+        _vault: Owner,
+    ) -> BoxFut<'_, Result<Option<VaultServers>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn siblings(&self, _owner: Owner) -> BoxFut<'_, Result<Vec<SiblingSet>, StoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn resolve_siblings(&self, _owner: Owner, _item: ItemId) -> BoxFut<'_, Result<u64, StoreError>> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn is_replica_account(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move { Ok(self.0) })
+    }
+
+    fn became_home(&self, _user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move { Ok(self.0) })
+    }
+}
+
+#[tokio::test]
+async fn only_an_account_taken_over_without_a_password_takes_a_first_one() {
+    for adopted in [false, true] {
+        let mailbox = Mailbox::default();
+        let app = App::mailing(true, Arc::new(mailbox.clone()));
+        let repo = FakeProfile::over(&app.store);
+        let view: SharedView = Arc::new(Adopted(adopted));
+        let router = app
+            .router
+            .clone()
+            .merge(profile_router(app.api.clone(), repo.clone()))
+            .layer(Extension(view));
+        let rig = Rig {
+            app,
+            router,
+            repo,
+            mailbox,
+        };
+        let sam = rig.person(EMAIL).await;
+        let (_state, request) =
+            kemlock_crypto::opaque::client_registration_start(&NEW_PASSWORD).expect("start");
+        let start = json!({"request": b64(&request)});
+
+        // With a password, nobody takes a first one.
+        let with = sam
+            .call(
+                "POST",
+                "/kem/v1/account/password/first/start",
+                Some(start.clone()),
+            )
+            .await;
+        if adopted {
+            assert_eq!(with.status, StatusCode::CONFLICT, "{:?}", with.json());
+        } else {
+            assert_eq!(with.status, StatusCode::FORBIDDEN, "{:?}", with.json());
+        }
+
+        let mut account = rig.app.store.user(sam.id).expect("the account");
+        account.opaque_record = None;
+        UserRepo::update(&rig.app.store, &account)
+            .await
+            .expect("the password is gone");
+        let without = sam
+            .call("POST", "/kem/v1/account/password/first/start", Some(start))
+            .await;
+        if !adopted {
+            assert_eq!(without.problem(), "no-password");
+            continue;
+        }
+        assert_eq!(without.status, StatusCode::OK, "{:?}", without.json());
+
+        // A code is not a key in the person's hand.
+        let refused = sam
+            .call(
+                "POST",
+                "/kem/v1/account/password/first",
+                Some(json!({
+                    "upload": b64(&[0; 192]),
+                    "kdf": kdf(),
+                    "wrappedRootKey": b64(&[2; WRAPPED_ROOT_KEY_LEN]),
+                    "ticket": without.json()["ticket"],
+                    "proof": "123456",
+                })),
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{:?}", refused.json());
+        assert!(
+            rig.app
+                .store
+                .user(sam.id)
+                .expect("the account")
+                .opaque_record
+                .is_none()
         );
     }
 }

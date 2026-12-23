@@ -30,6 +30,7 @@ use kemlock_crypto::seal::ServerSeal;
 use kemlock_domain::sends::SendId;
 use kemlock_domain::{ItemId, Owner, ServerId, UserId};
 use kemlock_federation::blobs::{BlobFetcher, BlobFiles, StoreFiles};
+use kemlock_federation::extra::AccountStanding;
 use kemlock_federation::home::Policy;
 use kemlock_federation::job::PeerBlobFetcher;
 use kemlock_federation::net::Http;
@@ -389,6 +390,14 @@ impl FederationView for View {
 
     fn is_replica_account(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
         Box::pin(async move { MemberStore::is_replica_account(self.replica.store(), user).await })
+    }
+
+    fn became_home(&self, user: UserId) -> BoxFut<'_, Result<bool, StoreError>> {
+        Box::pin(async move {
+            let store = self.replica.store();
+            Ok(MemberStore::is_replica_account(store, user).await?
+                && MemberStore::account_standing(store, user).await? == AccountStanding::Local)
+        })
     }
 
     fn peer_health(&self, server: ServerId) -> BoxFut<'_, Result<PeerHealthView, StoreError>> {
