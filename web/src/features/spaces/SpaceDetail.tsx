@@ -6,7 +6,7 @@ import { itemName, vaultStore } from '@/features/vault/vault';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 // The manifest keeper plugs into the space deps here: what a key replacement writes is listed in
 // the space's signed manifest.
-import '@/manifest/instance';
+import { manifestKeeper } from '@/manifest/instance';
 import type { MemberViewDto, OffboardedDto } from '@/api/spaces';
 import { decodeB64 } from '@/lib/b64url';
 import { type Fingerprint, checkedFingerprint } from '@/sharing/bundle';
@@ -182,6 +182,9 @@ export default function SpaceDetail() {
    */
   async function change<T>(action: () => Promise<T>): Promise<T | undefined> {
     const result = await run(async () => {
+      // The space's list is read while whoever signed it can still write: a change of roles or
+      // members then has nothing of theirs left to take on trust when it is signed again below.
+      await manifestKeeper.acceptedManifest(`space:${spaceId}`).catch(() => null);
       try {
         return await action();
       } catch (caught) {
@@ -196,6 +199,7 @@ export default function SpaceDetail() {
     });
     if (result !== undefined) {
       await refreshSpaces(queryClient);
+      void manifestKeeper.verify(true);
     }
     return result;
   }
