@@ -443,6 +443,7 @@ export function DevicesView({
         }}
       >
         <p>{t('devices.signOutOthers.body', { n: others?.length ?? 0 })}</p>
+        <p>{t('devices.signOutOthers.otherServers')}</p>
       </ConfirmDialog>
 
       {/* Another device can't make its copy again from here, so taking it off is asked first. */}

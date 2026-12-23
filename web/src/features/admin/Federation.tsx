@@ -569,6 +569,7 @@ export function FederationView({
               })}
             </p>
             <p>{t('admin.fed.promote.apps')}</p>
+            <p>{t('admin.fed.promote.signedOut', { old: nameOf(promoted.homeId) })}</p>
             {promoted.noWayIn ? (
               <div className="adm-banner bad" role="alert">
                 <p>{t('admin.fed.noWayIn', { self: self.name })}</p>
