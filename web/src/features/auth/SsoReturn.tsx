@@ -11,7 +11,7 @@ import { thisDevice } from '@/lib/device';
 import { AuthPage } from '@/ui/AuthPage';
 import { Notice } from '@/ui/Notice';
 import { afterSignIn } from './afterSignIn';
-import { challengeExpired, describeSignInError, describeSsoError } from './describeSignIn';
+import { challengeExpired, describeSignInError, describeSsoError, secondStepIsOver } from './describeSignIn';
 import { enrolNewAccountKeys } from './enrolKeys';
 import { SecondStep } from './SecondStep';
 import { type SsoDeps, type SsoOutcome, completeSso, secondSsoKeyStep, secondSsoStep, sendSsoMailedCode } from './ssoFlow';
@@ -75,8 +75,11 @@ export default function SsoReturn() {
     attempt
       .then(proceed)
       .catch((caught: unknown) => {
-        setError(describeSignInError(caught));
-        if (challengeExpired(caught)) setOutcome({ status: 'lost' });
+        const described = describeSignInError(caught);
+        const over = secondStepIsOver(caught, described);
+        // A plain 401 ends the step too, and there is no password here for it to be about.
+        setError(over && !challengeExpired(caught) ? { id: 'password.stepExpired' } : described);
+        if (over) setOutcome({ status: 'lost' });
       })
       .finally(() => setPending(false));
   }
