@@ -388,7 +388,7 @@ impl FakeNotices {
 }
 
 impl DeviceNotices for FakeNotices {
-    fn nudge(&self, user: UserId) {
+    fn nudge_approval(&self, user: UserId, _expires_at: OffsetDateTime) {
         self.nudged
             .lock()
             .expect("the notices lock isn't poisoned")

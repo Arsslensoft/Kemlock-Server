@@ -5128,12 +5128,26 @@
         "additionalProperties": false,
         "description": "The body of `POST /kem/v1/devices/push-token`.",
         "properties": {
+          "auth": {
+            "description": "The endpoint's Web Push authentication secret, 16 bytes in base64url without padding.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "description": "`\"apns\"` (iOS) or `\"unifiedpush\"` (Android). `\"fcm\"` is no longer accepted.",
             "type": "string"
           },
+          "p256dh": {
+            "description": "The endpoint's Web Push public key (RFC 8291): an uncompressed P-256 point, 65 bytes, in\nbase64url without padding. With `auth`, only for `\"unifiedpush\"`; both or neither.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "token": {
-            "description": "The token the push service gave the app, 1 to 512 characters with no whitespace. For\n`\"unifiedpush\"` it is the endpoint URL the distributor gave: `https` on port 443 or 8443,\nno user name or password. The server sends \"sync now\" to it itself.",
+            "description": "The token the push service gave the app, 1 to 512 characters with no whitespace. For\n`\"unifiedpush\"` it is the endpoint URL the distributor gave: `https` on port 443 or 8443,\nno user name or password. The server pushes to it itself.",
             "type": "string"
           }
         },
@@ -14519,7 +14533,7 @@
                 }
               }
             },
-            "description": "Not apns or unifiedpush (fcm is no longer accepted), a token that isn't 1 to 512 characters with no whitespace, or a UnifiedPush endpoint that isn't an https URL on port 443 or 8443 (or the account already has 20)"
+            "description": "Not apns or unifiedpush (fcm is no longer accepted), a token that isn't 1 to 512 characters with no whitespace, a UnifiedPush endpoint that isn't an https URL on port 443 or 8443 (or the account already has 20), or p256dh and auth that aren't both given, aren't for a UnifiedPush endpoint or aren't a 65-byte point and 16 bytes in base64url"
           },
           "401": {
             "content": {

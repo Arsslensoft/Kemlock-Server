@@ -84,10 +84,18 @@ impl MemoryPush {
                 user,
                 kind,
                 token: token.to_owned(),
+                keys: None,
                 updated_at: time::macros::datetime!(2026-11-23 12:00 UTC),
             },
         );
         device
+    }
+
+    /// Gives the device the keys of its endpoint.
+    pub(crate) fn set_keys(&self, device: DeviceId, keys: kemlock_app::push::PushKeys) {
+        if let Some(registration) = self.registrations.lock().expect("lock").get_mut(&device) {
+            registration.keys = Some(keys);
+        }
     }
 
     pub(crate) fn tokens(&self) -> Vec<String> {

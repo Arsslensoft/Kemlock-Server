@@ -6,6 +6,7 @@
 
 use crate::devices::{DeviceNotices, NewDeviceNotice};
 use crate::emergency::{EmergencyNotice, EmergencyNotices};
+use crate::push::Nudge;
 use kemlock_domain::{Email, SpaceId, UserId};
 use std::fmt;
 use std::future::Future;
@@ -308,7 +309,7 @@ pub trait Outbox: Send + Sync {
 #[derive(Clone, Default)]
 pub struct Notices {
     outbox: Option<Arc<dyn Outbox>>,
-    nudger: Option<Arc<dyn Fn(UserId) + Send + Sync>>,
+    nudger: Option<Arc<dyn Fn(UserId, Nudge) + Send + Sync>>,
 }
 
 impl fmt::Debug for Notices {
@@ -338,7 +339,7 @@ impl Notices {
 
     /// Sets what tells an account's open devices to look.
     #[must_use]
-    pub fn with_nudge(mut self, nudge: impl Fn(UserId) + Send + Sync + 'static) -> Self {
+    pub fn with_nudge(mut self, nudge: impl Fn(UserId, Nudge) + Send + Sync + 'static) -> Self {
         self.nudger = Some(Arc::new(nudge));
         self
     }
@@ -378,9 +379,9 @@ impl Notices {
 }
 
 impl DeviceNotices for Notices {
-    fn nudge(&self, user: UserId) {
+    fn nudge_approval(&self, user: UserId, expires_at: OffsetDateTime) {
         if let Some(nudge) = &self.nudger {
-            nudge(user);
+            nudge(user, Nudge::Approval { expires_at });
         }
     }
 
@@ -392,7 +393,7 @@ impl DeviceNotices for Notices {
 impl EmergencyNotices for Notices {
     fn nudge(&self, grantor: UserId) {
         if let Some(nudge) = &self.nudger {
-            nudge(grantor);
+            nudge(grantor, Nudge::Sync);
         }
     }
 

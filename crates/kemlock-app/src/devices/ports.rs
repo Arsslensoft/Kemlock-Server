@@ -137,8 +137,9 @@ pub struct NewDeviceNotice {
 /// sender's to log, never a reason to refuse the request.
 pub trait DeviceNotices: Send + Sync {
     /// Tells the account's signed-in devices to look, beside any mail: they read the requests
-    /// that wait whenever they sync. The nudge itself says nothing.
-    fn nudge(&self, _user: UserId) {}
+    /// that wait whenever they sync. A phone's push says only that a request waits until
+    /// `expires_at`, so it can show a notification while locked.
+    fn nudge_approval(&self, _user: UserId, _expires_at: OffsetDateTime) {}
 
     fn new_device(&self, notice: NewDeviceNotice) -> impl Future<Output = ()> + Send;
 }

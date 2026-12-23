@@ -181,7 +181,7 @@ pub async fn start(
 
     // A commit goes to `notify`, which nudges every replica's sockets (this one's included, by
     // calling back into `local`) and wakes the phones from here only.
-    let hub = local.with_outbound(move |owner| notify.nudge(owner));
+    let hub = local.with_outbound(move |owner, nudge| notify.nudge(owner, nudge));
 
     let push_follower = PushFollower::new(client, store.clone(), crypto.clone());
     Ok(Notifications {

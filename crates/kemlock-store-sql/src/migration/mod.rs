@@ -103,6 +103,7 @@ mod m20261222_s2_000003_emergency_request_told;
 mod m20261223_040001_s4_account_copy_origin;
 mod m20261223_040002_s4_member_removals;
 mod m20261223_050001_emergency_request_first_told;
+mod m20261223_p_060001_push_keys;
 
 use sea_orm_migration::prelude::*;
 
@@ -211,6 +212,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261223_040001_s4_account_copy_origin::Migration),
             Box::new(m20261223_040002_s4_member_removals::Migration),
             Box::new(m20261223_050001_emergency_request_first_told::Migration),
+            Box::new(m20261223_p_060001_push_keys::Migration),
         ]
     }
 }

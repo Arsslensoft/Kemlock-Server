@@ -122,6 +122,30 @@ async fn a_device_registers_its_token() {
 }
 
 #[tokio::test]
+async fn a_unifiedpush_device_registers_its_keys_with_its_endpoint() {
+    let (client, session, push) = scene().await;
+    let mut point = [7u8; 65];
+    point[0] = 4;
+    let reply = call(
+        &client,
+        &session,
+        "POST",
+        Some(json!({
+            "kind": "unifiedpush",
+            "token": "https://ntfy.example.org/upAbc",
+            "p256dh": kemlock_app::b64url::encode(&point),
+            "auth": kemlock_app::b64url::encode(&[9; 16]),
+        })),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+    let stored = push.of(&session.user_id);
+    let keys = stored[0].keys.as_ref().expect("keys");
+    assert_eq!(keys.p256dh, point);
+    assert_eq!(keys.auth, [9; 16]);
+}
+
+#[tokio::test]
 async fn registering_again_replaces_the_token() {
     let (client, session, push) = scene().await;
     for token in ["first", "second"] {
@@ -156,6 +180,10 @@ async fn a_bad_body_is_a_400_problem() {
         json!({"kind": "unifiedpush", "token": "not a url"}),
         json!({"kind": "unifiedpush", "token": "https://u:p@ntfy.example.org/up"}),
         json!({"kind": "unifiedpush", "token": "https://ntfy.example.org:8080/up"}),
+        // Keys go together, and are a 65-byte point and 16 bytes.
+        json!({"kind": "unifiedpush", "token": "https://ntfy.example.org/up", "auth": "CQkJCQkJCQkJCQkJCQkJCQ"}),
+        json!({"kind": "unifiedpush", "token": "https://ntfy.example.org/up",
+               "p256dh": "BAAA", "auth": "CQkJCQkJCQkJCQkJCQkJCQ"}),
     ];
     for body in bodies {
         let reply = call(&client, &session, "POST", Some(body.clone())).await;

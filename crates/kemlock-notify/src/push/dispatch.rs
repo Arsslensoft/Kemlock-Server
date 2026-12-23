@@ -1,7 +1,8 @@
-//! [`PushDispatcher`]: turns a commit's nudge into a "sync now" to the owner's phones.
+//! [`PushDispatcher`]: turns a commit's nudge into a push to the owner's phones.
 //!
 //! Nudges queue and are gathered for a short window, so a burst of writes (an import, a batch)
-//! sends one push per device rather than one per item. Only the replica that took the write
+//! sends one push per device rather than one per item. An account with a sign-in request among
+//! them gets one `approval` push, and no `sync` beside it: the app syncs when it reads requests. Only the replica that took the write
 //! pushes: the dispatcher is fed by the local commit, never by the fan-out between replicas.
 //!
 //! Each device is pushed to by its kind:
@@ -12,15 +13,17 @@
 //!   holds up nothing else;
 //! - `fcm` (an old row): nothing, Kemlock doesn't use Firebase.
 
+use super::unifiedpush::Subscription;
 use super::{
     ApnsSender, PushTarget, RelayClient, RelayError, SendOutcome, UnifiedPushSender,
     open_installation,
 };
 use crate::audience::Audience;
 use kemlock_app::ports::SecretSeal;
-use kemlock_app::push::{PushKind, PushRegistration, PushRepo};
+use kemlock_app::push::{Nudge, PushKind, PushRegistration, PushRepo};
 use kemlock_domain::{Owner, UserId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -53,7 +56,7 @@ impl Drop for Task {
 /// Queues owners to push to. Cheap to clone; the worker stops with the last clone.
 #[derive(Clone, Debug)]
 pub struct PushDispatcher {
-    queue: mpsc::UnboundedSender<Owner>,
+    queue: mpsc::UnboundedSender<(Owner, Nudge)>,
     _task: Arc<Task>,
 }
 
@@ -89,10 +92,15 @@ impl PushDispatcher {
         }
     }
 
-    /// Queues a push for the owner's devices. Never waits.
+    /// Queues a "sync now" for the owner's devices. Never waits.
     pub fn nudge(&self, owner: Owner) {
+        self.nudge_for(owner, Nudge::Sync);
+    }
+
+    /// [`nudge`](Self::nudge), saying what for.
+    pub fn nudge_for(&self, owner: Owner, nudge: Nudge) {
         // The worker is gone only at shutdown.
-        let _ = self.queue.send(owner);
+        let _ = self.queue.send((owner, nudge));
     }
 }
 
@@ -104,17 +112,21 @@ struct Worker<R, A, S> {
     direct: DirectSenders,
 }
 
+/// Adds `nudge` for `key` to what is gathered, keeping the one that counts.
+fn gather<K: Eq + Hash>(gathered: &mut HashMap<K, Nudge>, key: K, nudge: Nudge) {
+    let held = gathered.entry(key).or_insert(nudge);
+    *held = (*held).max(nudge);
+}
+
 impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
-    async fn run(self, mut queue: mpsc::UnboundedReceiver<Owner>, window: Duration) {
+    async fn run(self, mut queue: mpsc::UnboundedReceiver<(Owner, Nudge)>, window: Duration) {
         while let Some(first) = queue.recv().await {
-            let mut owners = HashSet::from([first]);
+            let mut owners = HashMap::from([first]);
             let deadline = Instant::now() + window;
             let mut open = true;
             while open {
                 match tokio::time::timeout_at(deadline, queue.recv()).await {
-                    Ok(Some(owner)) => {
-                        owners.insert(owner);
-                    }
+                    Ok(Some((owner, nudge))) => gather(&mut owners, owner, nudge),
                     Ok(None) => open = false,
                     Err(_) => break,
                 }
@@ -126,16 +138,18 @@ impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
         }
     }
 
-    async fn flush(&self, owners: HashSet<Owner>) {
-        let mut users: HashSet<UserId> = HashSet::new();
-        for owner in owners {
-            users.extend(self.audience.users(owner).await);
+    async fn flush(&self, owners: HashMap<Owner, Nudge>) {
+        let mut users: HashMap<UserId, Nudge> = HashMap::new();
+        for (owner, nudge) in owners {
+            for user in self.audience.users(owner).await {
+                gather(&mut users, user, nudge);
+            }
         }
         if users.is_empty() {
             return;
         }
-        let users: Vec<UserId> = users.into_iter().collect();
-        let registrations = match self.repo.registrations_for(&users).await {
+        let ids: Vec<UserId> = users.keys().copied().collect();
+        let registrations = match self.repo.registrations_for(&ids).await {
             Ok(found) => found,
             Err(error) => {
                 tracing::warn!(%error, "couldn't read push tokens");
@@ -148,14 +162,14 @@ impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
 
         let iphones = of_kind(PushKind::Apns);
         if !iphones.is_empty() {
-            self.push_iphones(&iphones).await;
+            self.push_iphones(&iphones, &users).await;
         }
         let androids: Vec<PushRegistration> = of_kind(PushKind::UnifiedPush)
             .into_iter()
             .cloned()
             .collect();
         if !androids.is_empty() {
-            self.push_androids(androids);
+            self.push_androids(androids, &users);
         }
         // Firebase rows (`fcm`, from an older server) are left alone: nothing sends to them.
     }
@@ -164,7 +178,7 @@ impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
     /// servers, and a slow one must not hold up the iPhones, the relay, the next flush or another
     /// account. The sends have a deadline, and the sender bounds how many run at once, in all and
     /// for one account.
-    fn push_androids(&self, androids: Vec<PushRegistration>) {
+    fn push_androids(&self, androids: Vec<PushRegistration>, users: &HashMap<UserId, Nudge>) {
         let mut by_account: HashMap<UserId, Vec<PushRegistration>> = HashMap::new();
         for registration in androids {
             by_account
@@ -174,9 +188,16 @@ impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
         }
         for (account, androids) in by_account {
             let (repo, sender) = (self.repo.clone(), self.direct.unified_push.clone());
+            let nudge = users.get(&account).copied().unwrap_or(Nudge::Sync);
             tokio::spawn(async move {
-                let endpoints: Vec<String> = androids.iter().map(|r| r.token.clone()).collect();
-                let sends = sender.send_sync_for(account, &endpoints);
+                let phones: Vec<Subscription> = androids
+                    .iter()
+                    .map(|r| Subscription {
+                        endpoint: r.token.clone(),
+                        keys: r.keys.clone(),
+                    })
+                    .collect();
+                let sends = sender.send_for(account, phones, nudge);
                 match tokio::time::timeout(UNIFIEDPUSH_DEADLINE, sends).await {
                     Ok(outcome) => {
                         let sent: Vec<&PushRegistration> = androids.iter().collect();
@@ -191,11 +212,22 @@ impl<R: PushRepo + 'static, A: Audience, S: SecretSeal> Worker<R, A, S> {
     }
 
     /// Apple's push when the server has a key, else the relay if the operator turned it on.
-    async fn push_iphones(&self, iphones: &[&PushRegistration]) {
+    async fn push_iphones(&self, iphones: &[&PushRegistration], users: &HashMap<UserId, Nudge>) {
         if let Some(apns) = &self.direct.apns {
-            let tokens: Vec<String> = iphones.iter().map(|r| r.token.clone()).collect();
-            let outcome = apns.send_sync(&tokens).await;
-            self.forget(iphones, &outcome).await;
+            let nudge_of = |r: &PushRegistration| users.get(&r.user).copied();
+            let (requests, syncs): (Vec<_>, Vec<_>) = iphones
+                .iter()
+                .copied()
+                .partition(|r| matches!(nudge_of(r), Some(Nudge::Approval { .. })));
+            // The sign-in requests first: someone waits for those.
+            for group in [requests, syncs] {
+                let Some(nudge) = group.first().and_then(|r| nudge_of(r)) else {
+                    continue;
+                };
+                let tokens: Vec<String> = group.iter().map(|r| r.token.clone()).collect();
+                let outcome = apns.send(&tokens, nudge).await;
+                self.forget(&group, &outcome).await;
+            }
             return;
         }
         let installation = match open_installation(&*self.repo, &self.seal).await {

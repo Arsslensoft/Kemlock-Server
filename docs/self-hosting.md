@@ -224,9 +224,11 @@ and the domain is checked in the console. Accounts that SSO made have no master 
 
 ### Push to phones
 
-The server wakes the Kemlock apps itself, with a push that says only "sync now": no email, account
-id, item or name. Nothing passes through Kemlock or anyone else. The admin console's Push card shows
-where each stands.
+The server wakes the Kemlock apps itself, with a push that says only its type: `sync`, or
+`approval` when a new device asks to sign in, so a locked phone can show a notification. It carries
+no email, account id, item or name, and nothing passes through Kemlock. An account with a sign-in
+request among the changes of one second gets one `approval` push and no `sync` beside it. The admin
+console's Push card shows where each stands.
 
 **iPhone (Apple push), `KEMLOCK_APNS_*`.** Make a key for the Apple Push Notification service in
 your own Apple developer account (Certificates, Identifiers & Profiles, Keys, with "Apple Push
@@ -235,6 +237,11 @@ team id. The server signs a short-lived token with it and posts to Apple's HTTP/
 `KEMLOCK_APNS_KEY_FILE`, `KEMLOCK_APNS_KEY_ID` and `KEMLOCK_APNS_TEAM_ID`, or none. A bad value
 stops the start and names the setting; the key never appears in logs. A server with no Apple key
 sends no push to iPhones unless you turn on the relay below.
+
+An iPhone's push is a background push with the type beside `aps`, so Apple can read the type, and so
+can tell that an account is asked to approve a sign-in. An iPhone shows the notification only while
+the app is still in the background (not one that iOS has closed or that was swiped away), and iOS
+may hold a background push back; through the relay it shows none.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -249,14 +256,17 @@ Apple answers `BadDeviceToken` to a token from the wrong environment, so a wrong
 setting. Only a token Apple calls unregistered (410) is forgotten.
 
 **Android (UnifiedPush).** Kemlock uses no Firebase. A phone with a UnifiedPush distributor (ntfy,
-Gotify, NextPush and others) registers the endpoint URL the distributor gave it, and the server
-posts an empty body to it (Web Push without a payload, RFC 8030). The endpoint must be `https` on
-port 443 (the default) or 8443, so a client can't aim the server at other services. The server
-resolves the name itself and refuses any address that is not public (loopback, private, link-local
-and the like), follows no redirect, ignores `HTTPS_PROXY` and `ALL_PROXY`, and gives up on a push
-after a few seconds, so an endpoint can't be used to reach your own network. Slow endpoints are
-pushed to in a task of their own and never delay other pushes. Without a distributor, the app keeps
-its live connection while it is open and syncs when opened.
+Gotify, NextPush and others) registers the endpoint URL the distributor gave it, with the
+endpoint's Web Push keys, and the server posts to it (RFC 8030) a body encrypted for those keys
+(RFC 8291). Only the app can read the type in it, and the distributor sees the same headers and the
+same length for a sync and a sign-in request. An app from before this release gives no keys and gets
+an empty body for both, so it only syncs. The endpoint must be `https` on port 443 (the default) or
+8443, so a client can't aim the server at other services. The server resolves the name itself and
+refuses any address that is not public (loopback, private, link-local and the like), follows no
+redirect, ignores `HTTPS_PROXY` and `ALL_PROXY`, and gives up on a push after a few seconds, so an
+endpoint can't be used to reach your own network. Slow endpoints are pushed to in a task of their
+own and never delay other pushes. Without a distributor, the app keeps its live connection while it
+is open and syncs when opened.
 
 | Setting | Default | Meaning |
 |---|---|---|

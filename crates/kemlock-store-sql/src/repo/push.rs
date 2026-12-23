@@ -79,6 +79,9 @@ async fn put_token<C: sea_orm::ConnectionTrait>(
             push_tokens::Column::Kind,
             push_tokens::Column::Token,
             push_tokens::Column::UpdatedAt,
+            // Updated too, so a registration with no keys drops the ones before it.
+            push_tokens::Column::P256dh,
+            push_tokens::Column::Auth,
         ])
         .to_owned();
     // A device that doesn't exist is `NotFound` (the foreign key refuses the row).

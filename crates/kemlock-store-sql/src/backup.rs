@@ -28,8 +28,9 @@
 //! - **Hashes**: `refresh_tokens`, `admin_invites.token_hash`, `email_changes.token_hash`,
 //!   `email_confirmations.token_hash`, `report_email_proofs.email_mac` (a keyed hash)
 //!   and `sends.password_hash`.
-//! - **Plain**: `push_tokens.token` and `webauthn_challenges.state` (a short-lived ceremony state)
-//!   are not sealed, so the archive's own encryption is all that protects them.
+//! - **Plain**: `push_tokens.token`, `push_tokens.auth` (with `p256dh`, what seals a push to that
+//!   phone) and `webauthn_challenges.state` (a short-lived ceremony state) are not sealed, so the
+//!   archive's own encryption is all that protects them.
 
 use crate::convert::utc;
 use crate::error::StoreResult;

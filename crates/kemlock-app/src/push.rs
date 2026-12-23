@@ -1,13 +1,17 @@
 //! Push: the device tokens a mobile app registers, the installation the server may hold with
 //! Kemlock's optional push relay, and the small log replicas read to nudge each other's sockets.
 //!
-//! A push carries nothing but "sync now". The server sends it itself: to Apple's push service
-//! with the operator's own key, and to a UnifiedPush endpoint on the phone's distributor. Only an
+//! A push carries nothing but its type: `sync`, or `approval` when a new device asks to sign in.
+//! The server sends it itself: to Apple's push service with the operator's own key, and to a
+//! UnifiedPush endpoint on the phone's distributor. A distributor gets the type only inside an
+//! encrypted Web Push body (RFC 8291), and both types look the same from outside; an endpoint
+//! registered with no keys gets an empty body for both. Apple's push names the type. Only an
 //! operator who opts in to the hosted relay (a fallback for iPhones when the server has no Apple
-//! key) sends a device's token through it, with the server's installation id and that nudge; the
+//! key) sends a device's token through it, with the server's installation id and "sync now"; the
 //! relay never sees an email, an account id or an item.
 
 use crate::authenticate::Actor;
+use crate::b64url;
 use crate::error::AppError;
 use crate::ports::{Clock, DeviceRepo, StoreError};
 use kemlock_domain::{DeviceId, Owner, UserId};
@@ -84,6 +88,64 @@ pub fn check_unifiedpush_endpoint(endpoint: &str) -> Result<url::Url, &'static s
     Ok(url)
 }
 
+/// What a push is for. The order matters: of two nudges gathered for one account, the greater is
+/// sent, so a sign-in request is not lost beside a sync, and the later of two requests counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Nudge {
+    /// Something changed: sync.
+    Sync,
+    /// A new device asks to sign in, until `expires_at`.
+    Approval { expires_at: OffsetDateTime },
+}
+
+impl Nudge {
+    /// The type as a push names it.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Nudge::Sync => "sync",
+            Nudge::Approval { .. } => "approval",
+        }
+    }
+}
+
+/// The length of a Web Push public key: an uncompressed P-256 point.
+pub const PUSH_P256DH_LEN: usize = 65;
+
+/// The length of a Web Push authentication secret.
+pub const PUSH_AUTH_LEN: usize = 16;
+
+/// The Web Push keys of a UnifiedPush endpoint (RFC 8291), with which the server seals what the
+/// push says so that the distributor can't read it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PushKeys {
+    /// The phone's public key, [`PUSH_P256DH_LEN`] bytes.
+    pub p256dh: Vec<u8>,
+    /// The subscription's secret, [`PUSH_AUTH_LEN`] bytes.
+    pub auth: Vec<u8>,
+}
+
+impl PushKeys {
+    /// Reads the two keys as a client sends them: base64url without padding. Whether the point is
+    /// on the curve is found when a push is sealed for it.
+    pub fn parse(p256dh: &str, auth: &str) -> Result<PushKeys, &'static str> {
+        let p256dh = b64url::decode(p256dh)
+            .filter(|key| key.len() == PUSH_P256DH_LEN && key.first() == Some(&4))
+            .ok_or("p256dh must be an uncompressed P-256 point in base64url without padding")?;
+        let auth = b64url::decode(auth)
+            .filter(|secret| secret.len() == PUSH_AUTH_LEN)
+            .ok_or("auth must be 16 bytes in base64url without padding")?;
+        Ok(PushKeys { p256dh, auth })
+    }
+}
+
+impl std::fmt::Debug for PushKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PushKeys")
+            .field("auth", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
 /// A device's push token.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PushRegistration {
@@ -91,6 +153,8 @@ pub struct PushRegistration {
     pub user: UserId,
     pub kind: PushKind,
     pub token: String,
+    /// The keys of a UnifiedPush endpoint, when the app gave them: an older app gives none.
+    pub keys: Option<PushKeys>,
     pub updated_at: OffsetDateTime,
 }
 
@@ -102,6 +166,7 @@ impl std::fmt::Debug for PushRegistration {
             .field("user", &self.user)
             .field("kind", &self.kind)
             .field("token", &"<redacted>")
+            .field("keys", &self.keys)
             .finish_non_exhaustive()
     }
 }
@@ -242,12 +307,26 @@ pub struct RegisterPushToken<D, R, C> {
 }
 
 impl<D: DeviceRepo, R: PushRepo, C: Clock> RegisterPushToken<D, R, C> {
-    /// Stores the token for the device the access token names.
+    /// Stores the token for the device the access token names, with no Web Push keys.
     pub async fn register(
         &self,
         actor: &Actor,
         kind: PushKind,
         token: &str,
+    ) -> Result<(), AppError> {
+        self.register_with_keys(actor, kind, token, None, None)
+            .await
+    }
+
+    /// [`register`](Self::register), with the Web Push keys a UnifiedPush endpoint may bring:
+    /// both or neither. A registration replaces the one before it, keys and all.
+    pub async fn register_with_keys(
+        &self,
+        actor: &Actor,
+        kind: PushKind,
+        token: &str,
+        p256dh: Option<&str>,
+        auth: Option<&str>,
     ) -> Result<(), AppError> {
         if !kind.registrable() {
             return Err(AppError::Invalid("the push kind is not accepted"));
@@ -266,6 +345,18 @@ impl<D: DeviceRepo, R: PushRepo, C: Clock> RegisterPushToken<D, R, C> {
         if kind == PushKind::UnifiedPush {
             check_unifiedpush_endpoint(token).map_err(AppError::Invalid)?;
         }
+        let keys = match (p256dh, auth) {
+            (None, None) => None,
+            (Some(p256dh), Some(auth)) if kind == PushKind::UnifiedPush => {
+                Some(PushKeys::parse(p256dh, auth).map_err(AppError::Invalid)?)
+            }
+            (Some(_), Some(_)) => {
+                return Err(AppError::Invalid(
+                    "only a UnifiedPush endpoint takes p256dh and auth",
+                ));
+            }
+            _ => return Err(AppError::Invalid("p256dh and auth go together")),
+        };
         // The token names a device; the device may have been signed out since.
         let device = self
             .devices
@@ -278,6 +369,7 @@ impl<D: DeviceRepo, R: PushRepo, C: Clock> RegisterPushToken<D, R, C> {
             user: device.user,
             kind,
             token: token.to_owned(),
+            keys,
             updated_at: self.clock.now(),
         };
         if kind == PushKind::UnifiedPush {
@@ -515,6 +607,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_endpoint_keeps_its_keys_until_one_without_them_replaces_it() {
+        let (case, actor, push) = setup();
+        let endpoint = "https://ntfy.example.org/up";
+        let mut point = [7u8; PUSH_P256DH_LEN];
+        point[0] = 4;
+        let p256dh = crate::b64url::encode(&point);
+        let auth = crate::b64url::encode(&[9; PUSH_AUTH_LEN]);
+        case.register_with_keys(
+            &actor,
+            PushKind::UnifiedPush,
+            endpoint,
+            Some(&p256dh),
+            Some(&auth),
+        )
+        .await
+        .expect("registers");
+        let all = push.registrations_for(&[actor.user]).await.expect("lists");
+        assert_eq!(
+            all[0].keys,
+            Some(PushKeys {
+                p256dh: point.to_vec(),
+                auth: vec![9; PUSH_AUTH_LEN],
+            })
+        );
+        case.register(&actor, PushKind::UnifiedPush, endpoint)
+            .await
+            .expect("registers without keys");
+        let all = push.registrations_for(&[actor.user]).await.expect("lists");
+        assert_eq!(all[0].keys, None);
+    }
+
+    #[tokio::test]
+    async fn keys_that_are_not_web_push_keys_are_refused() {
+        let (case, actor, push) = setup();
+        let mut point = [7u8; PUSH_P256DH_LEN];
+        point[0] = 4;
+        let good = crate::b64url::encode(&point);
+        let auth = crate::b64url::encode(&[9; PUSH_AUTH_LEN]);
+        let compressed = {
+            let mut other = point;
+            other[0] = 2;
+            crate::b64url::encode(&other)
+        };
+        let short = crate::b64url::encode(&point[..64]);
+        let long = crate::b64url::encode(&[9; 17]);
+        let padded = format!("{auth}==");
+        for (p256dh, secret) in [
+            (Some(good.as_str()), None),
+            (None, Some(auth.as_str())),
+            (Some(compressed.as_str()), Some(auth.as_str())),
+            (Some(short.as_str()), Some(auth.as_str())),
+            (Some(good.as_str()), Some(long.as_str())),
+            (Some(good.as_str()), Some(padded.as_str())),
+            (Some(""), Some("")),
+        ] {
+            assert!(
+                matches!(
+                    case.register_with_keys(
+                        &actor,
+                        PushKind::UnifiedPush,
+                        "https://ntfy.example.org/up",
+                        p256dh,
+                        secret,
+                    )
+                    .await,
+                    Err(AppError::Invalid(_))
+                ),
+                "{p256dh:?} {secret:?}"
+            );
+        }
+        // An iPhone has no Web Push keys.
+        assert!(matches!(
+            case.register_with_keys(&actor, PushKind::Apns, "aa01", Some(&good), Some(&auth))
+                .await,
+            Err(AppError::Invalid(_))
+        ));
+        assert!(
+            push.registrations_for(&[actor.user])
+                .await
+                .expect("lists")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_sign_in_request_outweighs_a_sync_and_the_later_one_counts() {
+        let early = Nudge::Approval {
+            expires_at: datetime!(2026-11-23 12:00 UTC),
+        };
+        let late = Nudge::Approval {
+            expires_at: datetime!(2026-11-23 12:05 UTC),
+        };
+        assert_eq!(Nudge::Sync.max(early), early);
+        assert_eq!(early.max(Nudge::Sync), early);
+        assert_eq!(early.max(late), late);
+        assert_eq!((Nudge::Sync.kind(), late.kind()), ("sync", "approval"));
+    }
+
+    #[tokio::test]
     async fn an_account_holds_at_most_twenty_unifiedpush_endpoints() {
         let (case, actor, push) = setup();
         // Nineteen other devices of the account already have one, and an iPhone doesn't count.
@@ -524,6 +715,7 @@ mod tests {
                 user: actor.user,
                 kind: PushKind::UnifiedPush,
                 token: format!("https://ntfy.example.org/up{i}"),
+                keys: None,
                 updated_at: datetime!(2026-11-23 12:00 UTC),
             })
             .await
@@ -534,6 +726,7 @@ mod tests {
             user: actor.user,
             kind: PushKind::Apns,
             token: "aa01".to_owned(),
+            keys: None,
             updated_at: datetime!(2026-11-23 12:00 UTC),
         })
         .await
@@ -643,9 +836,15 @@ mod tests {
             user: UserId::random(),
             kind: PushKind::Fcm,
             token: "secret-token".to_owned(),
+            keys: Some(PushKeys {
+                p256dh: vec![4; PUSH_P256DH_LEN],
+                auth: b"sixteen-byte-key".to_vec(),
+            }),
             updated_at: datetime!(2026-11-23 12:00 UTC),
         };
         assert!(!format!("{r:?}").contains("secret-token"));
+        // Neither the text of the secret nor its bytes.
+        assert!(!format!("{r:?}").contains("115, 105, 120"));
         assert_eq!(PushKind::parse("apns"), Some(PushKind::Apns));
         assert_eq!(PushKind::parse("sms"), None);
     }

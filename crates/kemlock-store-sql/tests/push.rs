@@ -6,7 +6,7 @@ mod common;
 use common::{device, external, memory, unique_email, user, user_owner};
 use kemlock_app::ports::{DeviceRepo, StoreError, UserRepo};
 use kemlock_app::push::{
-    NudgeLog, PushCapReached, PushInstallation, PushKind, PushRegistration, PushRepo,
+    NudgeLog, PushCapReached, PushInstallation, PushKeys, PushKind, PushRegistration, PushRepo,
 };
 use kemlock_domain::{DeviceId, Owner};
 use kemlock_store_sql::{Dialect, SqlStore};
@@ -18,6 +18,7 @@ fn registration(device: DeviceId, user: kemlock_domain::UserId, token: &str) -> 
         user,
         kind: PushKind::Fcm,
         token: token.to_owned(),
+        keys: None,
         updated_at: datetime!(2026-11-23 12:00 UTC),
     }
 }
@@ -41,6 +42,10 @@ async fn tokens_and_installation(store: &SqlStore) {
     // `unifiedpush` is longer than the table's first 8-character column.
     let mut tab = registration(tablet.id, ada.id, "tab");
     tab.kind = PushKind::UnifiedPush;
+    tab.keys = Some(PushKeys {
+        p256dh: vec![4; 65],
+        auth: vec![9; 16],
+    });
     store
         .put_registration(&tab)
         .await
@@ -51,6 +56,15 @@ async fn tokens_and_installation(store: &SqlStore) {
     assert_eq!(found.len(), 2);
     assert_eq!(found[0], tab);
     assert_eq!(found[1], again);
+    // A registration with no keys replaces one that had them.
+    let mut bare = tab.clone();
+    bare.keys = None;
+    store
+        .put_registration(&bare)
+        .await
+        .expect("registers without keys");
+    let found = store.registrations_for(&[ada.id]).await.expect("lists");
+    assert!(found.contains(&bare), "{found:?}");
     assert!(
         store
             .registrations_for(&[])

@@ -10,6 +10,7 @@
 use axum::extract::ws::{Message, WebSocket};
 use kemlock_app::notices::Notices;
 use kemlock_app::ports::Notifier;
+use kemlock_app::push::Nudge;
 use kemlock_domain::{ChangeId, Owner, UserId};
 use std::collections::HashMap;
 use std::future::Future;
@@ -80,7 +81,7 @@ impl Drop for SocketSlot {
 }
 
 /// Where a commit's nudge goes when it isn't delivered locally.
-type Outbound = Arc<dyn Fn(Owner) + Send + Sync>;
+type Outbound = Arc<dyn Fn(Owner, Nudge) + Send + Sync>;
 
 /// Fans "sync now" out to every open socket of the owner. Cheap to clone.
 #[derive(Clone)]
@@ -119,7 +120,10 @@ impl LiveHub {
     /// receiver is expected to deliver it back here with [`LiveHub::nudge`], on this replica and
     /// the others, so each socket hears it once.
     #[must_use]
-    pub fn with_outbound(mut self, outbound: impl Fn(Owner) + Send + Sync + 'static) -> Self {
+    pub fn with_outbound(
+        mut self,
+        outbound: impl Fn(Owner, Nudge) + Send + Sync + 'static,
+    ) -> Self {
         self.outbound = Some(Arc::new(outbound));
         self
     }
@@ -136,7 +140,7 @@ impl LiveHub {
         let hub = self.clone();
         self.notices
             .clone()
-            .with_nudge(move |user| hub.wake(Owner::User(user)))
+            .with_nudge(move |user, nudge| hub.wake_for(Owner::User(user), nudge))
     }
 
     /// Nudges every socket of `owner` on this replica. Sockets that aren't open miss it, which is
@@ -149,8 +153,14 @@ impl LiveHub {
     /// Tells `owner`'s devices to sync, as a commit does: through the outbound fan-out and push
     /// when there is one, else to this hub's own sockets. A nudge says nothing of why.
     pub fn wake(&self, owner: Owner) {
+        self.wake_for(owner, Nudge::Sync);
+    }
+
+    /// [`wake`](Self::wake), saying what for. Only the push to the phones tells the two apart:
+    /// the sockets get the same [`SYNC_FRAME`].
+    pub fn wake_for(&self, owner: Owner, nudge: Nudge) {
         match &self.outbound {
-            Some(outbound) => outbound(owner),
+            Some(outbound) => outbound(owner, nudge),
             None => self.nudge(owner),
         }
     }
@@ -370,16 +380,39 @@ mod tests {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let hub = LiveHub::new().with_outbound({
             let seen = seen.clone();
-            move |owner| seen.lock().expect("lock").push(owner)
+            move |owner, nudge| seen.lock().expect("lock").push((owner, nudge))
         });
         let mut rx = hub.subscribe();
         let owner = Owner::User(UserId::random());
         hub.sync_now(owner, change()).await;
-        assert_eq!(*seen.lock().expect("lock"), vec![owner]);
+        assert_eq!(*seen.lock().expect("lock"), vec![(owner, Nudge::Sync)]);
         assert!(rx.try_recv().is_err(), "the sockets wait for the fan-out");
         // The fan-out delivers it back with `nudge`.
         hub.nudge(owner);
         assert_eq!(rx.recv().await.expect("a nudge"), owner);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_request_goes_out_as_one_and_the_sockets_only_sync() {
+        use kemlock_app::devices::DeviceNotices;
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let user = UserId::random();
+        let expires_at = time::OffsetDateTime::UNIX_EPOCH;
+        let out = LiveHub::new().with_outbound({
+            let seen = seen.clone();
+            move |owner, nudge| seen.lock().expect("lock").push((owner, nudge))
+        });
+        out.notices().nudge_approval(user, expires_at);
+        assert_eq!(
+            *seen.lock().expect("lock"),
+            vec![(Owner::User(user), Nudge::Approval { expires_at })]
+        );
+        // With no fan-out the hub's own sockets hear of it as of any change.
+        let hub = LiveHub::new();
+        let mut rx = hub.subscribe();
+        hub.notices().nudge_approval(user, expires_at);
+        assert_eq!(rx.recv().await.expect("a nudge"), Owner::User(user));
     }
 
     #[tokio::test]
