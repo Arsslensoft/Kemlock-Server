@@ -215,6 +215,9 @@ export default function SpaceDetail() {
 
   const meIn = (current: Detail) => signedInAccount(spaceDeps, current.view.me.user);
 
+  // `refetchType: 'all'`: the vault query has no observer while this page is shown.
+  const retakeVault = () => void queryClient.invalidateQueries({ queryKey: ['vault'], refetchType: 'all' });
+
   /** Runs a change and says whether it worked, so a form can keep its input when it didn't. */
   async function worked(action: () => Promise<unknown>): Promise<boolean> {
     return (await change(action)) !== undefined;
@@ -291,8 +294,9 @@ export default function SpaceDetail() {
             if (restored) await restoreSteps.putBy();
             return acceptFirstContact(spaceDeps, spaceId, meIn(detail));
           }).then((trust) => {
-            // Its items open now that the space is trusted: the next sync tries them again.
-            void queryClient.invalidateQueries({ queryKey: ['vault'] });
+            // Its items open now that the space is trusted: sync at once, which tries them again
+            // and checks the signed list against what is then held.
+            retakeVault();
             // What this page holds that is newer goes back to the restored server, and the signed
             // list it serves is taken as the base.
             if (restored && trust?.kind === 'verified') {
@@ -324,7 +328,7 @@ export default function SpaceDetail() {
         acceptUnsigned: () => {
           if (!detail) return;
           void change(() => acceptUnsignedSpace(spaceDeps, spaceId)).then((done) => {
-            if (done !== undefined) void queryClient.invalidateQueries({ queryKey: ['vault'] });
+            if (done !== undefined) retakeVault();
           });
         },
         replaceKeys: () => {
@@ -375,7 +379,9 @@ export default function SpaceDetail() {
               ? pinMember(spaceDeps, signedInAccount(spaceDeps, detail.view.me.user), member, fingerprint).then(() => true)
               : confirmMember(spaceDeps, detail, member, fingerprint);
           void change(act).then((done) => {
-            if (done) setConfirming(null);
+            if (!done) return;
+            setConfirming(null);
+            retakeVault();
           });
         },
         changeRole: async (user, role, custom) =>
