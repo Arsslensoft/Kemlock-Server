@@ -358,6 +358,36 @@ async fn the_only_owner_of_a_space_with_others_must_hand_it_over_first() {
 }
 
 #[tokio::test]
+async fn an_address_nobody_confirmed_is_not_told() {
+    let world = World::new();
+    let user = account("ada@example.org");
+    world.store.put_user(user.clone());
+    world
+        .store
+        .hold_unconfirmed(
+            user.id,
+            [7; 32],
+            world.env.now(),
+            world.env.now() + Duration::days(1),
+        )
+        .await
+        .expect("held");
+    let privacy = FakePrivacy::new(&world.store);
+    let sent = Sent::default();
+
+    let outcome = EraseAccount {
+        notices: Notices::with_outbox(Arc::new(sent.clone())),
+        ..erase(&world, &privacy)
+    }
+    .execute(user.id, Requester::Admin(UserId::random()))
+    .await
+    .expect("the erasure works");
+
+    assert!(matches!(outcome, Erasure::Erased(_)));
+    assert!(sent.0.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
 async fn erasing_an_unknown_account_is_not_found() {
     let world = World::new();
     let privacy = FakePrivacy::new(&world.store);

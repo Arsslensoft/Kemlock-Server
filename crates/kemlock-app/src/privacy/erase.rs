@@ -230,6 +230,9 @@ where
         requested_by: Requester,
         scheduled: bool,
     ) -> Result<Option<Erasure>, AppError> {
+        // Read before the row goes. An address nobody confirmed may be a stranger's: it gets no
+        // word of the account.
+        let confirmed = !self.users.email_unconfirmed(account.id).await?;
         // The store checks the owners again in the erasure's own transaction: an owner may have
         // stepped down since `blocking_spaces` was read. It also refuses the last admin.
         let outcome = if scheduled {
@@ -257,12 +260,14 @@ where
             Requester::Account | Requester::Retention => None,
         };
         self.record("account.erased", actor, None).await;
-        self.notices
-            .send(Notice::AccountDeleted(AccountDeletedNotice {
-                to: account.email.clone(),
-                at: self.env.now(),
-            }))
-            .await;
+        if confirmed {
+            self.notices
+                .send(Notice::AccountDeleted(AccountDeletedNotice {
+                    to: account.email.clone(),
+                    at: self.env.now(),
+                }))
+                .await;
+        }
 
         let mut files_deleted = 0u64;
         let mut files_failed = 0u64;
