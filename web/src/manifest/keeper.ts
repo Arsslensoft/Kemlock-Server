@@ -438,7 +438,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
         (base ? compareLedger(base, deleted, ledger) : []).map((finding) => finding.id),
       );
       for (const anomaly of anomalies.values()) if (anomaly.owner === owner) skip.add(anomaly.id);
-      const entries = mergeEntries(base?.entries ?? [], ledger, deleted, skip);
+      const entries = mergeEntries(base?.entries ?? [], ledger, deleted, skip, now());
       if (base ? sameEntries(entries, base.entries) : entries.length === 0) return;
       const counter = Math.max(checked.floor, above) + 1;
       const next: Manifest = { owner, counter, entries };
@@ -754,7 +754,7 @@ export function createManifestKeeper(deps: KeeperDeps) {
       const bytes = encodeManifest({
         owner,
         counter: checked.floor + 1,
-        entries: mergeEntries(base?.entries ?? [], ledger, deleted, skip),
+        entries: mergeEntries(base?.entries ?? [], ledger, deleted, skip, now()),
       });
       return bytes.length > (deps.maxBytes ?? MAX_MANIFEST_BYTES) ? null : bytes;
     },

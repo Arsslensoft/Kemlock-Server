@@ -152,7 +152,9 @@ export function compareLedger(manifest: Manifest, deleted: DeletedRecord, ledger
 
 /**
  * The deleted ids after seeing `manifest` and `ledger`: every tombstone in either, at its highest
- * revision, with the time it was first seen. Ids seen more than the retention ago are dropped.
+ * revision, with the time it was first seen. Ids seen more than the retention ago are dropped once
+ * neither lists them: dropped earlier, they would be read back from the manifest as new ones.
+ * `mergeEntries` leaves the old ones out of the next manifest.
  */
 export function recordDeleted(
   before: DeletedRecord,
@@ -167,10 +169,19 @@ export function recordDeleted(
       out[id] = { revision, seenAt: existing?.seenAt ?? now };
     }
   };
-  for (const entry of manifest?.entries ?? []) if (entry.deleted) see(entry.id, entry.revision);
-  for (const [id, item] of ledger) if (item.deleted) see(id, item.revision);
+  const listed = new Set<string>();
+  for (const entry of manifest?.entries ?? []) {
+    if (!entry.deleted) continue;
+    listed.add(entry.id);
+    see(entry.id, entry.revision);
+  }
+  for (const [id, item] of ledger) {
+    if (!item.deleted) continue;
+    listed.add(id);
+    see(id, item.revision);
+  }
   for (const [id, seen] of Object.entries(out)) {
-    if (seen.seenAt < now - DELETED_RETENTION_MS) delete out[id];
+    if (!listed.has(id) && seen.seenAt < now - DELETED_RETENTION_MS) delete out[id];
   }
   return out;
 }
@@ -191,15 +202,21 @@ export function recordDeleted(
  *
  * Nothing is taken from a lower revision (a rollback), no entry is dropped for being unserved (a
  * hidden item), and a deleted entry stays deleted, so signing never makes what the server did
- * permanent. A tombstone the server no longer serves and this device no longer remembers
- * deleting is dropped, so the manifest does not grow for ever.
+ * permanent. A tombstone the server no longer serves, and that this device no longer remembers
+ * deleting or (with `now`) first saw longer ago than the retention, is dropped, so the manifest
+ * does not grow for ever.
  */
 export function mergeEntries(
   base: ManifestEntry[],
   ledger: Ledger,
   deleted: DeletedRecord,
   skip: ReadonlySet<string>,
+  now?: number,
 ): ManifestEntry[] {
+  const remembered = (id: string): boolean => {
+    const seen = deleted[id];
+    return seen !== undefined && (now === undefined || seen.seenAt >= now - DELETED_RETENTION_MS);
+  };
   const byId = new Map(base.map((entry) => [entry.id, entry]));
   for (const [id, item] of ledger) {
     if (skip.has(id)) continue;
@@ -226,7 +243,7 @@ export function mergeEntries(
     }
   }
   return [...byId.values()].filter(
-    (entry) => !entry.deleted || ledger.has(entry.id) || deleted[entry.id] !== undefined,
+    (entry) => !entry.deleted || ledger.has(entry.id) || remembered(entry.id),
   );
 }
 
