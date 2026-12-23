@@ -319,16 +319,25 @@ impl<S: FedStore> Replica<S> {
                 .await?;
             new += 1;
         }
-        if !former.is_empty()
-            && let Some(mut held) = self.store.get_vault(vault).await?
-        {
+        // Written over what is there, again when something else wrote between: these former
+        // servers are not learned a second time.
+        for _ in 0..3 {
+            if former.is_empty() {
+                break;
+            }
+            let Some(read) = self.store.get_vault(vault).await? else {
+                break;
+            };
             // Under epoch 0, which no server was the home of.
-            for server in former {
+            let mut held = read.clone();
+            for server in &former {
                 if held.home_history.len() < MAX_HOME_HISTORY {
-                    held.home_history.insert(0, (0, server));
+                    held.home_history.insert(0, (0, *server));
                 }
             }
-            self.store.put_vault(&held).await?;
+            if self.store.replace_vault(Some(&read), &held).await? {
+                break;
+            }
         }
         Ok(new)
     }

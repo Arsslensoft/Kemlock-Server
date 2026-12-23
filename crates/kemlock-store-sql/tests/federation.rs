@@ -1147,3 +1147,25 @@ async fn forgetting_a_peer_takes_it_out_of_our_vaults_and_leaves_no_offer_of_it(
     assert_eq!(only.policy, kemlock_federation::home::Policy::Local);
     assert_eq!(store.offer(theirs).await.expect("read"), None);
 }
+
+#[tokio::test]
+async fn settings_are_written_only_over_the_ones_that_were_read() {
+    use kemlock_federation::ports::VaultRepo;
+    let store = memory().await;
+    let vault = user_owner();
+    let (home, other) = (ServerId::random(), ServerId::random());
+    let read = VaultFederation::federated(vault, home, vec![other]);
+    assert_eq!(store.replace_vault(None, &read).await, Ok(true));
+    assert_eq!(store.replace_vault(None, &read).await, Ok(false));
+
+    // A promotion lands between a read and a write made from it.
+    let mut promoted = read.clone();
+    promoted.home = other;
+    promoted.epoch = read.epoch + 1;
+    promoted.replicas = vec![home];
+    assert_eq!(store.replace_vault(Some(&read), &promoted).await, Ok(true));
+    let mut late = read.clone();
+    late.held_demotion = vec![vec![1, 2, 3]];
+    assert_eq!(store.replace_vault(Some(&read), &late).await, Ok(false));
+    assert_eq!(store.get_vault(vault).await, Ok(Some(promoted)));
+}

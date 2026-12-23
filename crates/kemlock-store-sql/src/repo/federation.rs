@@ -1345,6 +1345,27 @@ impl VaultRepo for SqlStore {
         txn.commit().await.store()
     }
 
+    async fn replace_vault(
+        &self,
+        expected: Option<&VaultFederation>,
+        next: &VaultFederation,
+    ) -> Result<bool, StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        lock_meta(&txn).await?;
+        let held = vault_federation::Entity::find_by_id(owner_parts(next.owner))
+            .one(&txn)
+            .await
+            .store()?
+            .map(vault_federation::Model::into_domain)
+            .transpose()?;
+        if held.as_ref() != expected {
+            return Ok(false);
+        }
+        write_vault(&txn, next).await?;
+        txn.commit().await.store()?;
+        Ok(true)
+    }
+
     async fn list_vaults(&self) -> Result<Vec<VaultFederation>, StoreError> {
         vault_federation::Entity::find()
             .order_by_asc(vault_federation::Column::OwnerType)

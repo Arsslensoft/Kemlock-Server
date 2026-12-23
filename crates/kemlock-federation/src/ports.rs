@@ -176,6 +176,22 @@ pub trait VaultRepo: Send + Sync {
         &self,
         vault: &VaultFederation,
     ) -> impl Future<Output = std::result::Result<(), StoreError>> + Send;
+    /// [`put_vault`](Self::put_vault) only while the stored row is still `expected` (`None`: there
+    /// is none), so that a change made between the read and the write isn't undone. False when
+    /// it had changed and nothing was written. A store does both in one transaction.
+    fn replace_vault(
+        &self,
+        expected: Option<&VaultFederation>,
+        next: &VaultFederation,
+    ) -> impl Future<Output = std::result::Result<bool, StoreError>> + Send {
+        async move {
+            if self.get_vault(next.owner).await?.as_ref() != expected {
+                return Ok(false);
+            }
+            self.put_vault(next).await?;
+            Ok(true)
+        }
+    }
     fn list_vaults(
         &self,
     ) -> impl Future<Output = std::result::Result<Vec<VaultFederation>, StoreError>> + Send;

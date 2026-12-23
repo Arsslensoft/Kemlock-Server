@@ -794,7 +794,16 @@ impl<S: FedStore + Leases, C: Connector> Federation<S, C> {
         };
         let mut vault = vault;
         vault.held_demotion = still_waiting(existing.as_ref(), &vault)?;
-        self.replica.store().put_vault(&vault).await?;
+        if !self
+            .replica
+            .store()
+            .replace_vault(existing.as_ref(), &vault)
+            .await?
+        {
+            return Err(FedError::Refused(
+                "the vault's settings changed meanwhile: try again",
+            ));
+        }
         for peer in vault.replicas.iter() {
             self.runner.mark_dirty(*peer);
         }

@@ -420,6 +420,23 @@ impl<S: FedStore> Replica<S> {
         Ok(peer)
     }
 
+    /// Writes `next` in place of `read`, the settings it was made from. `Refused` when they have
+    /// changed since, so that a promotion taken meanwhile isn't written over: the sender, or the
+    /// admin, tries again against what is there.
+    pub(crate) async fn write_over(
+        &self,
+        read: &VaultFederation,
+        next: &VaultFederation,
+    ) -> Result<()> {
+        if self.store.replace_vault(Some(read), next).await? {
+            Ok(())
+        } else {
+            Err(FedError::Refused(
+                "the vault's settings changed meanwhile: try again",
+            ))
+        }
+    }
+
     /// Federates one of this server's own vaults to `replicas`, in that order. This server is
     /// the home. Each replica's admin must accept it with [`accept_vault`](Self::accept_vault).
     pub async fn federate(&self, owner: Owner, replicas: Vec<ServerId>) -> Result<VaultFederation> {
@@ -701,9 +718,9 @@ impl<S: FedStore> Replica<S> {
                     if held != current.held_demotion {
                         let held = VaultFederation {
                             held_demotion: held,
-                            ..current
+                            ..current.clone()
                         };
-                        self.store.put_vault(&held).await?;
+                        self.write_over(&current, &held).await?;
                     }
                     return Err(FedError::Refused(if is_home {
                         "this server is the vault's home: its admin must accept the promotion"
@@ -714,7 +731,7 @@ impl<S: FedStore> Replica<S> {
                     }));
                 }
                 next.promotion = Some(record.clone());
-                self.store.put_vault(&next).await?;
+                self.write_over(&current, &next).await?;
                 self.retire_offer(&next).await?;
                 Ok(answer(Response::Ack))
             }
@@ -1394,7 +1411,7 @@ impl<S: FedStore> Replica<S> {
         let signed = record.sign(&self.identity().signing)?.encode();
         let mut next = home::apply_promotion(&current, &record)?;
         next.promotion = Some(signed.clone());
-        self.store.put_vault(&next).await?;
+        self.write_over(&current, &next).await?;
         self.retire_offer(&next).await?;
         Ok(signed)
     }
@@ -1424,7 +1441,7 @@ impl<S: FedStore> Replica<S> {
         let promotion = home::open_promotion(&record, &keys)?;
         let mut next = home::apply_promotion(&current, &promotion)?;
         next.promotion = Some(record);
-        self.store.put_vault(&next).await?;
+        self.write_over(&current, &next).await?;
         self.retire_offer(&next).await?;
         Ok(next)
     }
@@ -1456,9 +1473,9 @@ impl<S: FedStore> Replica<S> {
                 .filter(|r| **r != record)
                 .cloned()
                 .collect(),
-            ..current
+            ..current.clone()
         };
-        self.store.put_vault(&next).await?;
+        self.write_over(&current, &next).await?;
         Ok(next)
     }
 

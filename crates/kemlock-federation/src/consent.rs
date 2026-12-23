@@ -138,7 +138,7 @@ impl<S: FedStore> Replica<S> {
                 if kept != held.replicas {
                     let mut next = held.clone();
                     next.replicas = kept.clone();
-                    self.store.put_vault(&next).await?;
+                    self.write_over(&held, &next).await?;
                 }
                 if replicas.iter().any(|r| !held.replicas.contains(r)) {
                     // Raised again, in place of one that was waiting for a set the home has since
