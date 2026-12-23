@@ -256,6 +256,8 @@ describe('files are sent after the item is saved', () => {
       }),
     );
     expect(w.inputs[0]?.fields['file']).toBeUndefined();
+    // The item without its file is the first half of this save, and no earlier version.
+    expect(w.inputs.map((input) => input.completesFirst ?? false)).toEqual([false, true]);
     expect(outcome.item.data?.['file']).toMatchObject({
       name: 'notes.txt',
       sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',

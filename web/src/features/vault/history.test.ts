@@ -75,6 +75,16 @@ describe('the versions a save keeps (kemlock-core docs/item-history.md)', () => 
     expect(save(note, { attachments: [] })).not.toHaveProperty('history');
   });
 
+  it('keeps no passkey or old password list of an import, and no half of a first save', () => {
+    const old = login({ passkeys: [{ privateKey: 'pk-secret' }], passwordHistory: [{ password: 'older-secret' }] });
+    expect(save(old, { passkeys: undefined, passwordHistory: undefined })).not.toHaveProperty('history');
+    expect(JSON.stringify(save(old, { username: 'root', passkeys: undefined, passwordHistory: undefined })['history'])).not.toContain(
+      'secret',
+    );
+    const half = vaultItem('file', { name: 'Scan', updatedAt: BEFORE }, { id: 'f1' });
+    expect(sealedData(half, 'f1', { file: { name: 'a.pdf' } }, NOW, true)).not.toHaveProperty('history');
+  });
+
   it('takes a damaged date or history without stopping the save', () => {
     const odd = save(login({ updatedAt: 1e300, history: 'x' }), { username: 'root' });
     expect(odd['history']).toEqual([

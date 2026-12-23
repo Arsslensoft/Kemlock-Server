@@ -18,6 +18,10 @@ const OUTSIDE = new Set([
   'updatedAt',
   'history',
   'previousPasswords',
+  // An old import's names for its previous passwords and passkeys, which import/repairImported.ts moves:
+  // a version would keep their secrets behind.
+  'passwordHistory',
+  'passkeys',
   'trashedAt',
   'pinned',
   'favorite',

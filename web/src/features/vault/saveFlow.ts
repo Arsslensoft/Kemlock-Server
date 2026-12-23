@@ -251,6 +251,7 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
     fields: already.length > 0 ? { ...result.fields, ...result.withUploaded(already) } : result.fields,
   };
   let item = await (request.existing || request.id === undefined ? deps.save(input) : create(deps, input, request.id));
+  const completesFirst = !request.existing;
   const sent: AttachmentEntry[] = [];
   let named = already;
 
@@ -262,7 +263,7 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
       // The files that did go up are named by the item, so a retry only sends what is left.
       if (sent.length > 0) {
         try {
-          item = await deps.save({ ...base, existing: item, fields: result.withUploaded([...already, ...sent]) });
+          item = await deps.save({ ...base, existing: item, fields: result.withUploaded([...already, ...sent]), completesFirst });
           named = [...already, ...sent];
         } catch (failed) {
           const outcome = await outcomeOf(deps, item.id, sent, failed);
@@ -279,7 +280,7 @@ export async function saveWithExtras(deps: SaveDeps, request: SaveRequest): Prom
     }
     named = [...already, ...sent];
     try {
-      item = await deps.save({ ...base, existing: item, fields: result.withUploaded(named) });
+      item = await deps.save({ ...base, existing: item, fields: result.withUploaded(named), completesFirst });
     } catch (error) {
       const outcome = await outcomeOf(deps, item.id, sent, error);
       if (outcome !== 'saved') {

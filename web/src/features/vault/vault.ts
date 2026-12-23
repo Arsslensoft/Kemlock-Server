@@ -82,7 +82,13 @@ export const TRASH_DAYS = 30;
  * held, then the form's fields, stamped with `updatedAt` in epoch ms. What a change replaced is kept among
  * the item's versions (history.ts).
  */
-export function sealedData(existing: VaultItem | undefined, id: string, fields: ItemData, now: Date): ItemData {
+export function sealedData(
+  existing: VaultItem | undefined,
+  id: string,
+  fields: ItemData,
+  now: Date,
+  completesFirst = false,
+): ItemData {
   const data: ItemData = {
     ...(existing?.data ?? {}),
     ...fields,
@@ -92,7 +98,7 @@ export function sealedData(existing: VaultItem | undefined, id: string, fields: 
   if (typeof data['id'] !== 'string' || data['id'] === '') data['id'] = id;
   // A cleared optional field is removed, not kept as an empty string.
   for (const key of Object.keys(data)) if (data[key] === undefined) delete data[key];
-  return existing?.data ? keepingChange(existing.kind, data, existing.data, now.getTime()) : data;
+  return existing?.data && !completesFirst ? keepingChange(existing.kind, data, existing.data, now.getTime()) : data;
 }
 
 /**
@@ -1161,6 +1167,11 @@ export interface SaveInput {
    * not pass for a later change than those other devices made (`saveBatch` only).
    */
   at?: number | undefined;
+  /**
+   * The second half of an item's first save, once its files are up: the half before it is no earlier
+   * version (`saveItem` only).
+   */
+  completesFirst?: boolean;
 }
 
 /** Seals and stores one item. A new item is revision 1; an edit is the previous revision plus one. */
@@ -1177,7 +1188,7 @@ export async function saveItem(
   const revision = existing ? existing.revision + 1 : 1;
   const owner = existing?.owner ?? input.owner;
   const now = deps.now?.() ?? new Date();
-  const data = sealedData(existing, id, input.fields, now);
+  const data = sealedData(existing, id, input.fields, now, input.completesFirst);
   // The apps read a missing `addedAt` as 1970: an entry of theirs always has one, and so does every
   // new item a person makes, copies included. The account's own data (`settings`) is left as it is.
   const made = !existing && !isHiddenKind(input.kind);

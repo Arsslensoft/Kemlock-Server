@@ -161,6 +161,8 @@ describe('repairImportedItems', () => {
 
     const fixed = store.items.get(login.id)?.data;
     expect(fixed).not.toHaveProperty('passkeys');
+    // No version of a repair the person didn't make, which would keep the passkey's private key in the login.
+    expect(fixed).not.toHaveProperty('history');
     expect(fixed?.['previousPasswords']).toEqual([{ password: 'old', until: Date.UTC(2026, 7, 12) }]);
     const made = [...store.items.values()].find((item) => item.kind === 'passkey');
     expect(made?.data).toMatchObject({ rpId: 'example.org', privateKey: 'k', links: [{ id: login.id }] });

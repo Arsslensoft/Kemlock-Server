@@ -370,6 +370,8 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
 
   const before: ItemData = {};
   for (const key of Object.keys(fields)) before[key] = kept.data?.[key];
+  // Undo sets the versions back too, so what was merged in, a password from another vault say, isn't kept as one.
+  before['history'] = kept.data?.['history'];
   return {
     kept,
     trashed,

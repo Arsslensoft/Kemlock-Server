@@ -1,3 +1,4 @@
+import { sealedData } from '../vault/vault';
 import { describe, expect, it } from 'vitest';
 import type { VaultItem } from '@/features/vault/vault';
 import { login, vaultItem } from '@/test/tools-fixtures';
@@ -175,6 +176,19 @@ describe('planMerge', () => {
 });
 
 describe('mergeWrites and undoWrites', () => {
+  it('leaves no version of what was merged in once it is undone', () => {
+    const [a, b] = pair();
+    const picks = defaultPicks([a, b]);
+    picks.passwordFrom = b.id;
+    const plan = planMerge([a, b], picks, NOW);
+    if (!plan) throw new Error('no plan');
+    const merged = sealedData(a, a.id, plan.fields, NOW);
+    expect(merged['history']).toHaveLength(1);
+    const undone = sealedData({ ...a, data: merged }, a.id, plan.before, NOW);
+    expect(undone).not.toHaveProperty('history');
+    expect(JSON.stringify(undone)).not.toContain('old-pass');
+  });
+
   it('writes the kept item and trashes the others, then reverses both', () => {
     const [a, b] = pair();
     const plan = planMerge([a, b], defaultPicks([a, b]), NOW);
