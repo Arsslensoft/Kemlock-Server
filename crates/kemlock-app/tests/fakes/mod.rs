@@ -62,6 +62,8 @@ struct StoreInner {
     first_admin: Option<UserId>,
     /// The first admin's insert never answers, as one a timeout cuts off.
     first_admin_hangs: bool,
+    /// Storing a recovery code fails, as a database error would.
+    recovery_code_fails: bool,
     two_factor: Vec<TwoFactor>,
     /// The newest TOTP step accepted per user.
     totp_steps: HashMap<UserId, u64>,
@@ -135,6 +137,10 @@ impl FakeStore {
     }
 
     /// Disables or enables the account: `account_disabled` answers for it.
+    pub(crate) fn set_recovery_code_fails(&self, fails: bool) {
+        self.lock().recovery_code_fails = fails;
+    }
+
     pub(crate) fn set_first_admin_hangs(&self, hangs: bool) {
         self.lock().first_admin_hangs = hangs;
     }
@@ -769,6 +775,9 @@ impl RecoveryCodeRepo for FakeStore {
         _at: OffsetDateTime,
     ) -> Result<bool, StoreError> {
         let mut g = self.lock();
+        if g.recovery_code_fails {
+            return Err(StoreError::Backend("the database is away".to_owned()));
+        }
         if g.recovery.contains_key(&user) {
             return Ok(false);
         }

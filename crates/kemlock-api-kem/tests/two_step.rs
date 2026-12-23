@@ -1687,3 +1687,39 @@ async fn a_fresh_approver_lets_an_approved_device_add_a_first_passkey() {
     let reply = try_proofless_first_passkey(&rig, &approved_device, &approved_session).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
 }
+
+#[tokio::test]
+async fn a_first_step_is_not_turned_on_without_its_recovery_code() {
+    let rig = rig();
+    let (device, session) = rig.plain().await;
+    let token = session.access_token.as_str();
+    let user = UserId(uuid::Uuid::parse_str(&session.user_id).expect("a UUID"));
+    let enrol = rig
+        .authed(&device, "POST", &format!("{FACTOR}/totp"), token, None)
+        .await;
+    let secret = enrol.json()["secret"]
+        .as_str()
+        .expect("a secret")
+        .to_owned();
+
+    rig.app.store.set_recovery_code_fails(true);
+    let proof = common::password_proof(&device, EMAIL).await;
+    let failed = rig
+        .authed(
+            &device,
+            "POST",
+            &format!("{FACTOR}/totp/confirm"),
+            token,
+            Some(json!({"code": common::totp_now(&rig.app, &secret), "proof": proof})),
+        )
+        .await;
+    assert!(failed.status.is_server_error(), "{:?}", failed.json());
+    assert!(
+        rig.app
+            .store
+            .two_factor_of(user)
+            .iter()
+            .all(|row| !row.enabled),
+        "the step stays off, to try again"
+    );
+}

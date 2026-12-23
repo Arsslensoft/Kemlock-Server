@@ -1082,11 +1082,10 @@ where
         steps.email_retry(authed.actor.user, &checked).await?;
         return Err(refused);
     }
-    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-    steps.email_store(authed.actor.user, checked).await?;
     api.recovery_codes()
-        .ensure_for_first_step(authed.actor.user, had_step)
+        .ensure_for_first_step(authed.actor.user)
         .await?;
+    steps.email_store(authed.actor.user, checked).await?;
     announce_change(&api, &authed, "email", true).await;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -123,10 +123,9 @@ async fn the_first_step_replaces_the_code_and_a_later_one_keeps_it() {
         .await
         .expect("read")
         .expect("a code");
-    assert!(!codes(&world).step_is_on(user).await.expect("read"));
-
+    // With no step on, the one about to be turned on is the first.
     codes(&world)
-        .ensure_for_first_step(user, false)
+        .ensure_for_first_step(user)
         .await
         .expect("renewed");
     let first = codes(&world)
@@ -136,8 +135,19 @@ async fn the_first_step_replaces_the_code_and_a_later_one_keeps_it() {
         .expect("a code");
     assert_ne!(first, early, "the first step replaces the code");
 
+    world
+        .store
+        .put(&TwoFactor {
+            user,
+            method: TwoFactorMethod::Totp,
+            sealed_secret: world.seal.seal("test", b"secret"),
+            enabled: true,
+            created_at: world.env.now(),
+        })
+        .await
+        .expect("a method is on");
     codes(&world)
-        .ensure_for_first_step(user, true)
+        .ensure_for_first_step(user)
         .await
         .expect("kept");
     assert_eq!(codes(&world).show(user).await, Ok(Some(first)));

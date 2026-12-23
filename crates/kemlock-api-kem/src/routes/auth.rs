@@ -695,13 +695,12 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             request.proof.as_ref(),
         )
         .await?;
-        let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
-        confirm.enable(checked).await?;
         // The first second step an account turns on gives it a recovery code;
         // a code made before then (with the master password alone) is replaced.
         api.recovery_codes()
-            .ensure_for_first_step(authed.actor.user, had_step)
+            .ensure_for_first_step(authed.actor.user)
             .await?;
+        confirm.enable(checked).await?;
         super::two_step::announce_change(&api, &authed, "totp", true).await;
         Ok(StatusCode::NO_CONTENT)
     }

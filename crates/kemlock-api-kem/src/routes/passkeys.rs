@@ -807,16 +807,15 @@ where
         keys.retry_registration(authed.actor.user, &checked).await?;
         return Err(refused);
     }
-    let had_step = api.recovery_codes().step_is_on(authed.actor.user).await?;
+    // The first second step an account turns on gives it a recovery code; a
+    // code made before then (with the master password alone) is replaced.
+    api.recovery_codes()
+        .ensure_for_first_step(authed.actor.user)
+        .await?;
     let list = keys
         .store_registration(authed.actor.user, checked)
         .await
         .map_err(AppError::from)?;
-    // The first second step an account turns on gives it a recovery code; a
-    // code made before then (with the master password alone) is replaced.
-    api.recovery_codes()
-        .ensure_for_first_step(authed.actor.user, had_step)
-        .await?;
     announce_change(&api, &authed, "security-key", true).await;
     Ok(Json(SecurityKeysResponse::from_list(list)))
 }
