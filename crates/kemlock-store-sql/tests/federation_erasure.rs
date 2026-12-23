@@ -1378,7 +1378,11 @@ async fn an_account_with_no_way_in_here_is_told_apart() {
     let store = memory().await;
     let me = ServerInfo::server_id(&store);
     let former = ServerId::random();
-    assert_eq!(store.no_way_in(UserId::random()).await, Ok(true), "not here");
+    assert_eq!(
+        store.no_way_in(UserId::random()).await,
+        Ok(true),
+        "not here"
+    );
 
     // It began here: the password lets it in.
     let account = user(&unique_email("ada"));
@@ -1443,18 +1447,13 @@ async fn a_vault_that_moved_before_its_history_was_kept_leaves_its_devices_unmar
     let other = ServerId::random();
 
     let mut accounts = Vec::new();
-    for (name, home, epoch) in [
-        ("stayed", me, 1),
-        ("away", other, 1),
-        ("back", me, 3),
-    ] {
+    for (name, home, epoch) in [("stayed", me, 1), ("away", other, 1), ("back", me, 3)] {
         let account = user(&unique_email(name));
         UserRepo::insert(&store, &account).await.expect("account");
         let device = DeviceId::random();
         signed_in(&store, &account, device, name).await;
         let replica = if home == me { other } else { me };
-        let mut settings =
-            VaultFederation::federated(Owner::User(account.id), home, vec![replica]);
+        let mut settings = VaultFederation::federated(Owner::User(account.id), home, vec![replica]);
         settings.epoch = epoch;
         store.put_vault(&settings).await.expect("settings");
         accounts.push((account.id, device, name));
