@@ -493,6 +493,7 @@ where
         settings: store.clone(),
         log: store.clone(),
         env: api.crypto.clone(),
+        notices: api.hub.notices(),
     };
     let account_routes = kemlock_api_kem::account_router(api.clone(), store.clone(), erasure_files);
     let gate: Arc<dyn AdminGate> = Arc::new(ApiGate::new(api.clone()));
@@ -811,6 +812,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         store.clone(),
         api.crypto.clone(),
         crate::privacy::server_files(&config.data_folder).map_err(RunError::Config)?,
+        api.hub.notices(),
     );
     // A bad backup setting in the environment stops the start; the schedule itself follows the
     // saved settings from here on.

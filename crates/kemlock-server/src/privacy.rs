@@ -12,6 +12,7 @@ use crate::adapters::ServerCrypto;
 use crate::backups;
 use crate::config::Config;
 use kemlock_app::files::{BlobError, BlobStore as _};
+use kemlock_app::notices::Notices;
 use kemlock_app::ports::StoreError;
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasureFiles, ProcessingInputs, ProcessingSource, RunRetention,
@@ -142,6 +143,7 @@ pub async fn retention_once(
     crypto: &ServerCrypto,
     files: &ServerFiles,
     holder: &str,
+    notices: &Notices,
 ) -> Result<Option<kemlock_app::privacy::RetentionReport>, String> {
     if !store
         .try_lease(RETENTION_LEASE, holder, LEASE_TTL)
@@ -150,7 +152,7 @@ pub async fn retention_once(
     {
         return Ok(None);
     }
-    let outcome = run_retention(store, crypto, files).await;
+    let outcome = run_retention(store, crypto, files, notices).await;
     // Given back at once, so the next day's run never waits for it to lapse.
     if let Err(e) = store.release_lease(RETENTION_LEASE, holder).await {
         tracing::warn!(error = %e, "couldn't release the retention lease");
@@ -162,6 +164,7 @@ async fn run_retention(
     store: &SqlStore,
     crypto: &ServerCrypto,
     files: &ServerFiles,
+    notices: &Notices,
 ) -> Result<kemlock_app::privacy::RetentionReport, String> {
     let report = RunRetention {
         settings: store.clone(),
@@ -186,6 +189,7 @@ async fn run_retention(
             settings: store.clone(),
             log: store.clone(),
             env: crypto.clone(),
+            notices: notices.clone(),
         };
         for user in due {
             match eraser.erase_due(user).await {
@@ -203,6 +207,7 @@ pub fn spawn_retention(
     store: SqlStore,
     crypto: ServerCrypto,
     files: ServerFiles,
+    notices: Notices,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let holder = holder_name();
@@ -211,7 +216,7 @@ pub fn spawn_retention(
         every.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             every.tick().await;
-            match retention_once(&store, &crypto, &files, &holder).await {
+            match retention_once(&store, &crypto, &files, &holder, &notices).await {
                 Ok(Some(report)) => tracing::info!(?report, "retention applied"),
                 Ok(None) => tracing::debug!("another replica holds the retention lease"),
                 Err(e) => tracing::warn!(error = %e, "the retention job failed"),

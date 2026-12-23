@@ -11,6 +11,7 @@
 use super::Requester;
 use super::ports::{AccountEraser, ErasedRows, ErasureFiles, PrivacyLog, PrivacySettings};
 use crate::error::AppError;
+use crate::notices::{AccountDeletedNotice, Notice, Notices};
 use crate::platform::{Platform, random_uuid};
 use crate::ports::{Clock, Event, PasswordAuth, SecretSeal, StoreError, UserRepo};
 use crate::sealed::{LoginState, PURPOSE_LOGIN, PURPOSE_LOGIN_V2, account_mark};
@@ -143,6 +144,8 @@ pub struct EraseAccount<U, E, F, P, L, C> {
     pub settings: P,
     pub log: L,
     pub env: C,
+    /// Where the word that an account is gone is sent from.
+    pub notices: Notices,
 }
 
 impl<U, E, F, P, L, C> EraseAccount<U, E, F, P, L, C>
@@ -254,6 +257,12 @@ where
             Requester::Account | Requester::Retention => None,
         };
         self.record("account.erased", actor, None).await;
+        self.notices
+            .send(Notice::AccountDeleted(AccountDeletedNotice {
+                to: account.email.clone(),
+                at: self.env.now(),
+            }))
+            .await;
 
         let mut files_deleted = 0u64;
         let mut files_failed = 0u64;
