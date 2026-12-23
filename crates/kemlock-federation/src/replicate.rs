@@ -1247,13 +1247,18 @@ impl<S: FedStore> Replica<S> {
                     }
                 };
                 // A record an applied one of the same entity has replaced was held, and dropped, or
-                // is about to be: it is not stored again.
+                // is about to be: it is not stored again. An old epoch's record from the server
+                // that made it is another matter: it is past what this server had from it, so it
+                // was written without this server, and is kept for the admins. A new home says
+                // the whole state again, which would otherwise hide every such change.
+                let missed = verdict == Verdict::Quarantine && record.signer == peer;
                 let entity =
                     publish::entity_key(&record.payload).map(|key| (record.kind.clone(), key));
-                if entity
-                    .as_ref()
-                    .and_then(|key| plan.heads.get(key))
-                    .is_some_and(|head| *head > record.index)
+                if !missed
+                    && entity
+                        .as_ref()
+                        .and_then(|key| plan.heads.get(key))
+                        .is_some_and(|head| *head > record.index)
                 {
                     continue;
                 }
@@ -2044,6 +2049,82 @@ mod tests {
         let held = t.b.store.quarantined(t.vault).await.expect("quarantined");
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].record.index, home::home_index(1, 2));
+    }
+
+    #[tokio::test]
+    async fn a_stale_change_is_kept_though_the_new_home_has_said_that_entity_again() {
+        use crate::cbor::Value;
+        let t = two().await;
+        let of_entity = |index: u64, epoch: u64, signer: &Replica<MemoryStore>, value: u64| {
+            let record = HomeRecord {
+                vault: t.vault,
+                index,
+                epoch,
+                kind: "member-added".to_owned(),
+                payload: Value::map(vec![
+                    (1, Value::bytes(&[7; 16])),
+                    (2, Value::Uint(value)),
+                ])
+                .encode(),
+                signer: signer.server_id(),
+            };
+            StoredHomeRecord {
+                signed: record
+                    .sign(&signer.identity().signing)
+                    .expect("sign")
+                    .encode(),
+                record,
+                status: HomeStatus::Applied,
+            }
+        };
+        t.a.store
+            .put_home_record(&of_entity(home::home_index(1, 1), 1, &t.a, 1))
+            .await
+            .expect("put");
+        t.b.pull_home_records(
+            &mut Direct {
+                remote: &t.a,
+                caller: t.b.server_id(),
+            },
+            t.a.server_id(),
+            t.vault,
+        )
+        .await
+        .expect("sync");
+        let promotion = t.b.promote(t.vault, NOW).await.expect("promote");
+        t.b.announce(
+            &mut Direct {
+                remote: &t.a,
+                caller: t.b.server_id(),
+            },
+            promotion,
+        )
+        .await
+        .expect_err("held, not applied");
+        t.a.accept_demotion(t.vault)
+            .await
+            .expect("A's admin accepts");
+        // B, the home now, says the entity again; A had changed it while it was cut off.
+        t.b.store
+            .put_home_record(&of_entity(home::home_index(2, 1), 2, &t.b, 1))
+            .await
+            .expect("put");
+        t.a.store
+            .put_home_record(&of_entity(home::home_index(1, 2), 1, &t.a, 2))
+            .await
+            .expect("put");
+        let sync =
+            t.b.pull_home_records(
+                &mut Direct {
+                    remote: &t.a,
+                    caller: t.b.server_id(),
+                },
+                t.a.server_id(),
+                t.vault,
+            )
+            .await
+            .expect("sync");
+        assert_eq!((sync.applied, sync.quarantined), (0, 1));
     }
 
     #[tokio::test]
