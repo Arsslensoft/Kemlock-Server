@@ -46,7 +46,7 @@ const HISTORY_KEPT: usize = 5;
 /// Reads a Bitwarden JSON export. A password-protected one needs `ctx.password`.
 pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     ctx.limits.check_input(bytes)?;
-    let text = decode_text(bytes);
+    let text = decode_text(bytes)?;
     let root: Value = serde_json::from_str(&text).map_err(|_| ImportError::Unsupported)?;
     if !root.is_object() {
         return Err(ImportError::Unsupported);

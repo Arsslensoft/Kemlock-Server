@@ -19,6 +19,9 @@ pub enum ImportError {
     /// Not a format this crate reads.
     #[error("not an export Kemlock can read")]
     Unsupported,
+    /// A text export in an encoding other than UTF-8 or marked UTF-16.
+    #[error("the export is not UTF-8 text; save it again as UTF-8")]
+    NotUtf8,
     /// A known format with nothing in it.
     #[error("the export has no entries")]
     Empty,

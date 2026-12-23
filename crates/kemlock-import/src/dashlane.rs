@@ -42,7 +42,7 @@ pub fn parse(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
         return parse_zip(bytes, ctx);
     }
     ctx.limits.check_input(bytes)?;
-    let text = decode_text(bytes);
+    let text = decode_text(bytes)?;
     let table = Table::parse(&text, CsvOptions::default(), ctx.limits.max_entries);
     let mut b = Builder::new(Format::DashlaneCsv, ctx.limits);
     if !read_table(&mut b, &table) {
@@ -67,7 +67,7 @@ fn parse_zip(bytes: &[u8], ctx: &Context<'_>) -> Result<ImportBatch> {
     let mut recognised = false;
     for (index, name) in csvs {
         let data = zip.read(index)?;
-        let text = decode_text(&data);
+        let text = decode_text(&data)?;
         let table = Table::parse(&text, CsvOptions::default(), ctx.limits.max_entries);
         if read_table(&mut b, &table) {
             recognised = true;

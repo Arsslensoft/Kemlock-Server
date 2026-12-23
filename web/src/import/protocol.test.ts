@@ -145,6 +145,7 @@ describe('error codes', () => {
       'kdf-out-of-bounds',
       'account-restricted',
       'unsupported-encryption',
+      'not-utf8',
     ]) {
       expect(codeOf(new Error(code))).toBe(code);
     }

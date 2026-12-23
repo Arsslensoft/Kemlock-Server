@@ -24,6 +24,7 @@ pub(crate) enum Code {
     KdfOutOfBounds,
     AccountRestricted,
     UnsupportedEncryption,
+    NotUtf8,
     Unavailable,
 }
 
@@ -40,6 +41,7 @@ impl Code {
             Code::KdfOutOfBounds => "kdf-out-of-bounds",
             Code::AccountRestricted => "account-restricted",
             Code::UnsupportedEncryption => "unsupported-encryption",
+            Code::NotUtf8 => "not-utf8",
             Code::Unavailable => "unavailable",
         }
     }
@@ -58,6 +60,7 @@ impl From<&ImportError> for Code {
             ImportError::KdfOutOfBounds => Code::KdfOutOfBounds,
             ImportError::AccountRestricted => Code::AccountRestricted,
             ImportError::UnsupportedEncryption(_) => Code::UnsupportedEncryption,
+            ImportError::NotUtf8 => Code::NotUtf8,
         }
     }
 }
@@ -202,6 +205,7 @@ mod tests {
             (Code::KdfOutOfBounds, "kdf-out-of-bounds"),
             (Code::AccountRestricted, "account-restricted"),
             (Code::UnsupportedEncryption, "unsupported-encryption"),
+            (Code::NotUtf8, "not-utf8"),
             (Code::Unavailable, "unavailable"),
         ];
         for (code, name) in all {

@@ -212,6 +212,7 @@ export type ImportErrorCode =
   | 'kdf-out-of-bounds'
   | 'account-restricted'
   | 'unsupported-encryption'
+  | 'not-utf8'
   | 'unavailable'
   | 'cancelled';
 

@@ -126,6 +126,7 @@
   "ie.error.kdf": "The export asks for more key-derivation work than Kemlock accepts.",
   "ie.error.accountRestricted": "This export is encrypted with an account key. Export it again with a password.",
   "ie.error.encryption": "This kind of encryption isn't supported.",
+  "ie.error.notUtf8": "This file isn't saved as UTF-8, so some characters would come out wrong. Save it again as “CSV UTF-8” and import that.",
   "ie.error.unavailable": "The importer can't start in this build of the web vault.",
   "ie.error.cancelled": "Cancelled.",
 

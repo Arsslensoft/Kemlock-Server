@@ -62,6 +62,7 @@ const ERROR_MESSAGES: Record<ImportErrorCode, MessageId> = {
   'kdf-out-of-bounds': 'ie.error.kdf',
   'account-restricted': 'ie.error.accountRestricted',
   'unsupported-encryption': 'ie.error.encryption',
+  'not-utf8': 'ie.error.notUtf8',
   unavailable: 'ie.error.unavailable',
   cancelled: 'ie.error.cancelled',
 };

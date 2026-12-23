@@ -195,7 +195,7 @@ impl<'a> Reader<'a> {
     }
 
     fn read_json(&mut self, bytes: &[u8]) -> Result<()> {
-        let text = decode_text(bytes);
+        let text = decode_text(bytes)?;
         let root: Value = serde_json::from_str(&text)
             .map_err(|_| ImportError::malformed("the export is not valid JSON"))?;
         if !root.is_object() {
