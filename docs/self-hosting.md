@@ -351,6 +351,33 @@ database is PostgreSQL, attachments are in S3 (`blob.type=s3`, settings in `extr
 replica shares one server key (`serverKey.existingSecret`) and persistence is off, because a
 SQLite file and a local folder can't be shared. The PVC is kept when the release is deleted.
 
+The other keys (token signing, OPAQUE, the `opaque2` identity and the federation identity) are
+files sealed under the server key, with a copy in the database that every replica takes, so they
+agree and survive a pod's replacement. A server that already has the files stores them when it
+first starts with this release. A release before this one made new ones in every pod: a phone that
+signed in to such a pod may have pinned an identity key that no longer exists, and refuse the one
+the replicas now share.
+
+### Kubernetes without a volume
+
+With `persistence.enabled=false`, `/data` goes with the pod, so the chart also needs
+`serverKey.existingSecret` and `blob.type=s3`. A release that already runs without them has its
+only `server.key` inside the running pod. Copy it out **before anything restarts that pod** (the
+image has no shell, so attach a debug container, which prints the key in hex):
+
+```bash
+kubectl debug -it <pod> --image=busybox --target=kemlock -- \
+  sh -c "od -An -v -tx1 /proc/1/root/data/server.key | tr -d ' \n'; echo"
+kubectl create secret generic kemlock-server-key --from-literal=server-key=<the 64 characters>
+helm upgrade kemlock deploy/helm/kemlock-server --reuse-values \
+  --set serverKey.existingSecret=kemlock-server-key
+```
+
+Attachments kept in that pod's `/data/attachments` have to be copied to the bucket the same way
+before the upgrade. The other key files are stored in the database by the new release as it first
+starts; the pod that replaces the old one makes new ones, and phones that signed in before may
+refuse the new identity key, as after any replacement of that pod until now.
+
 ## Unraid
 
 Add `deploy/unraid/kemlock-server.xml` as a template (Docker, Add Container, Template
