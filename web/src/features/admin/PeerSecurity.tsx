@@ -396,7 +396,7 @@ export interface PeerSecurityViewProps extends Omit<SelfSectionProps, 'self'> {
   onNavigate: (nav: AdminNav) => void;
   onDownloadPeer: () => void;
   onRevoke: () => void;
-  /** The names of the vaults whose server list has this peer. */
+  /** The names of the vaults whose server list has this peer; absent while that could not be read. */
   namedIn?: string[] | undefined;
   error?: unknown;
 }
@@ -462,6 +462,7 @@ export function PeerSecurityView(props: PeerSecurityViewProps) {
         }}
       >
         <p>{t('admin.peer.revokeBody')}</p>
+        {props.namedIn === undefined ? <p>{t('admin.peer.revokeUnknown')}</p> : null}
         {props.namedIn?.length ? <p>{t('admin.peer.revokeNamed', { names: props.namedIn.join(', ') })}</p> : null}
       </ConfirmDialog>
     </>

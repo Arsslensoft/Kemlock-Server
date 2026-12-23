@@ -81,6 +81,18 @@ describe('PeerSecurityView', () => {
     expect(onRevoke).toHaveBeenCalledTimes(1);
   });
 
+  it('says so when it does not know which vaults still name the peer', async () => {
+    view();
+    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    expect(screen.getByText(/could not be read/)).toBeInTheDocument();
+  });
+
+  it('says nothing of the sort once the list is read and names nothing', async () => {
+    view({ namedIn: [] });
+    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Revoke and pair again' }));
+    expect(screen.queryByText(/Which vaults still list this server/)).not.toBeInTheDocument();
+  });
+
   it('says when the descriptor could not be read again, and shows the copy it has', () => {
     view({ peer: { ...PEER_SECURITY, fetchError: 'connection refused' } });
     expect(screen.getByText(/could not be read again \(connection refused\)/)).toBeInTheDocument();
