@@ -693,6 +693,14 @@ describe('signing the next manifest after this browser writes', () => {
     expect(run.stored.get(OWN)?.counter).toBe(10);
   });
 
+  it('signs a rotation’s list above any another tab stores meanwhile', async () => {
+    const run = setup();
+    run.stored.set(OWN, served({ owner: OWN, counter: 9, entries: [await listed(A, 1)] }));
+    await run.sync([item(A, 1)]);
+    const bytes = await run.keeper.rotationManifest([item(A, 2)]);
+    expect(decodeManifest(bytes!)?.counter).toBe(1_009);
+  });
+
   it('says what it saw deleted, so a restore can delete it again', async () => {
     const run = setup();
     run.stored.set(OWN, served({ owner: OWN, counter: 3, entries: [await listed(A, 1)] }));

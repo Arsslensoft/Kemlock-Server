@@ -254,6 +254,9 @@ function recordOf(checked: Checked, manifest: string, counter: number, deleted: 
   };
 }
 
+/** How far above the stored list's counter a rotation signs its own. */
+const ROTATION_ROOM = 1_000;
+
 export function createManifestKeeper(deps: KeeperDeps) {
   const now = deps.now ?? (() => Date.now());
   const schedule = deps.schedule ?? defaultSchedule;
@@ -955,7 +958,9 @@ export function createManifestKeeper(deps: KeeperDeps) {
       }
       const bytes = encodeManifest({
         owner,
-        counter: checked.floor + 1,
+        // Room for the lists this browser's other tabs sign before the install takes this one: it
+        // must still be above the stored one then, or the second-step proof is asked for again.
+        counter: checked.floor + ROTATION_ROOM,
         entries: mergeEntries(base?.entries ?? [], ledger, deleted, skip, now()),
       });
       return bytes.length > (deps.maxBytes ?? MAX_MANIFEST_BYTES) ? null : bytes;
