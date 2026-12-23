@@ -1375,3 +1375,29 @@ async fn the_last_admin_is_never_erased_and_one_of_two_admins_can_be() {
         "a refused erasure keeps the Sends"
     );
 }
+
+#[tokio::test]
+async fn two_admins_who_delete_themselves_at_once_are_not_both_scheduled() {
+    let store = memory().await;
+    let mut first = user(&unique_email("admin-one"));
+    first.role = kemlock_domain::Role::Admin;
+    let mut second = user(&unique_email("admin-two"));
+    second.role = kemlock_domain::Role::Admin;
+    for account in [&first, &second] {
+        UserRepo::insert(&store, account).await.expect("insert");
+    }
+    let due = MADE_AT + Duration::days(7);
+
+    // Both passed `is_last_admin` before either was written.
+    let (one, two) = tokio::join!(
+        AccountEraser::schedule_erasure(&store, first.id, MADE_AT, due),
+        AccountEraser::schedule_erasure(&store, second.id, MADE_AT, due),
+    );
+    let refused = Err(StoreError::Backend(
+        kemlock_app::privacy::LAST_ADMIN.to_owned(),
+    ));
+    assert!(
+        (one == Ok(()) && two == refused) || (two == Ok(()) && one == refused),
+        "{one:?} {two:?}"
+    );
+}
