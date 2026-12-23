@@ -1963,6 +1963,133 @@ async fn an_erased_copy_returns_only_while_its_owner_has_the_account() {
     );
 }
 
+/// Two spaces of one server, and one moves home. The account then changes at the old server,
+/// which the other space carries to a replica: nothing the space that moved still holds of the
+/// account is put back over it.
+#[tokio::test]
+async fn an_old_account_record_is_not_put_back_over_a_newer_copy() {
+    let fabric = Arc::new(Fabric::default());
+    let a = Node::new("old-a", &fabric).await;
+    let b = Node::new("old-b", &fabric).await;
+    let d = Node::new("old-d", &fabric).await;
+    for (one, other) in [(&a, &b), (&a, &d), (&b, &d)] {
+        pair(one, other).await;
+    }
+    let owner = new_user("owner@example.org");
+    let member = new_user("member@example.org");
+    for user in [&owner, &member] {
+        UserRepo::insert(a.store(), user).await.expect("an account");
+    }
+    let [phone, laptop] = [(), ()].map(|()| Device {
+        id: DeviceId::random(),
+        user: member.id,
+        name: "A device".to_owned(),
+        kind: DeviceKind::KemlockAndroid,
+        dpop_jkt: Some(DpopSigner::es256().thumbprint()),
+        created_at: OffsetDateTime::now_utc(),
+        last_seen_at: OffsetDateTime::now_utc(),
+    });
+    for device in [&phone, &laptop] {
+        DeviceRepo::upsert(a.store(), device)
+            .await
+            .expect("a device");
+    }
+    let (moved, _) = make_space(&a, &[&owner, &member], false).await;
+    let (stays, _) = make_space(&a, &[&owner, &member], false).await;
+    let (moved_vault, stays_vault) = (Owner::Space(moved), Owner::Space(stays));
+    a.facade
+        .set_policy(moved_vault, Policy::Federated, vec![b.id, d.id])
+        .await
+        .expect("a space federated");
+    a.facade
+        .set_policy(stays_vault, Policy::Federated, vec![d.id])
+        .await
+        .expect("a space federated");
+    a.visit(&b).await;
+    b.facade.accept_offer(moved_vault).await.expect("B accepts");
+    a.visit(&d).await;
+    for vault in [moved_vault, stays_vault] {
+        d.facade.accept_offer(vault).await.expect("D accepts");
+    }
+    for replica in [&b, &d] {
+        a.visit(replica).await;
+        replica.visit(&a).await;
+    }
+
+    // A sign-out while A is home of both.
+    DeviceRepo::remove_signed_out(a.store(), laptop.id)
+        .await
+        .expect("signed out");
+    for replica in [&b, &d] {
+        a.visit(replica).await;
+        replica.visit(&a).await;
+    }
+
+    // The member loses the phone, signs it out at A and replaces the account keys there.
+    let mut rotated = UserRepo::by_id(a.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    rotated.key_version = 2;
+    rotated.wrapped_root_key = vec![2; 80];
+    rotated.sealed_private_keys = vec![8; 120];
+    rotated.updated_at = OffsetDateTime::now_utc();
+    UserRepo::update(a.store(), &rotated)
+        .await
+        .expect("the keys are replaced");
+    DeviceRepo::remove_signed_out(a.store(), phone.id)
+        .await
+        .expect("signed out");
+    // B has the new account (as the other space would bring it) before it takes the space over,
+    // so it publishes no record of its own for the member.
+    let account = MemberStore::member_account(a.store(), member.id)
+        .await
+        .expect("a read")
+        .expect("the account");
+    assert_eq!(
+        MemberStore::apply_member_account(b.store(), stays_vault, a.id, &account).await,
+        Ok(MemberApply::Applied)
+    );
+    b.facade
+        .promote(moved_vault, unix_now())
+        .await
+        .expect("promoted");
+    b.visit(&d).await;
+    d.facade
+        .accept_demotion(moved_vault)
+        .await
+        .expect("D's admin accepts");
+
+    async fn assert_current(node: &Node, member: UserId, gone: &[DeviceId]) {
+        let copy = UserRepo::by_id(node.store(), member)
+            .await
+            .expect("a read")
+            .expect("the copy");
+        assert_eq!(copy.sealed_private_keys, vec![8; 120], "the new keys");
+        let held = DeviceRepo::list(node.store(), member)
+            .await
+            .expect("devices");
+        assert!(held.iter().all(|d| !gone.contains(&d.id)), "signed out");
+    }
+    let gone = [phone.id, laptop.id];
+    a.visit(&d).await;
+    d.visit(&a).await;
+    assert_current(&d, member.id, &gone).await;
+
+    // B, now the space's home, publishes its records, and D applies them.
+    b.visit(&d).await;
+    d.visit(&b).await;
+    assert_current(&d, member.id, &gone).await;
+
+    // And once more as a server does after an update.
+    d.built
+        .replica
+        .replay_member_records()
+        .await
+        .expect("applied");
+    assert_current(&d, member.id, &gone).await;
+}
+
 /// A former home can't make the next home publish an account it holds from somewhere else.
 #[tokio::test]
 async fn a_former_home_cannot_have_another_spaces_member_published() {

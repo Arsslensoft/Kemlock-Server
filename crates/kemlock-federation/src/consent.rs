@@ -576,6 +576,30 @@ impl<S: FedStore> Replica<S> {
         true
     }
 
+    /// Whether a stored account record may be applied again, long after it arrived: where no
+    /// account is held yet, or over a copy only when `home`, the space's home now, signed it and
+    /// the copy is not newer by the account's own versions. A former home's record can be older
+    /// than what the account has since become: applied again it would bring back replaced keys,
+    /// and the devices signed out with them.
+    pub(crate) async fn may_apply_again(&self, record: &HomeRecord, home: ServerId) -> bool {
+        let Some(account) = carried_account(record) else {
+            return false;
+        };
+        match self.store.account_standing(account.id).await {
+            Ok(AccountStanding::Unknown) => true,
+            Ok(AccountStanding::Copy(_)) if record.signer == home => {
+                match self.store.copied_account(account.id).await {
+                    Ok(held) => held.is_none_or(|(_, held)| {
+                        (held.key_version, held.updated_at)
+                            <= (account.key_version, account.updated_at)
+                    }),
+                    Err(_) => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the account copy a record's entity key names follows `server`.
     async fn follows(&self, key: &[u8], server: ServerId) -> bool {
         let Ok(id) = <[u8; 16]>::try_from(key) else {
@@ -637,9 +661,9 @@ impl<S: FedStore> Replica<S> {
                 // Then the newest account record, which gives back what it names: an heir's
                 // was never applied, and a home's is applied again for the copy that follows it.
                 if let Some(record) = account.filter(|r| r.signer != me) {
-                    let again = record.kind == members::HEIR_KIND
+                    let wanted = record.kind == members::HEIR_KIND
                         || (!lists.is_empty() && self.follows(key, record.signer).await);
-                    if again {
+                    if wanted && self.may_apply_again(record, settings.home).await {
                         complete &= self.apply_member_record(record).await;
                     }
                 }
@@ -1625,7 +1649,13 @@ mod tests {
                 .expect("a record");
         }
 
+        replica
+            .store
+            .set_account_standing(user, AccountStanding::Copy(former));
+
         assert_eq!(replica.replay_member_records().await, Ok(()));
         assert_eq!(replica.store.applied_sign_outs(), [(former, user)]);
+        // The former home's account record is not put over the copy held.
+        assert!(replica.store.applied_accounts().is_empty());
     }
 }

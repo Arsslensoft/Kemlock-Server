@@ -886,7 +886,10 @@ impl<S: FedStore> Replica<S> {
         for record in &signed_out {
             self.apply_signed_out_record(record).await;
         }
-        if let Some(record) = account {
+        // Never an old record over a newer copy.
+        if let Some(record) = account
+            && self.may_apply_again(record, settings.home).await
+        {
             self.apply_member_record(record).await;
         }
         for record in &signed_out {
