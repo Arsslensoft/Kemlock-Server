@@ -61,7 +61,13 @@ export type ManifestProblem =
    * since. It clears when a member who may write syncs a change; a restore of the server would not
    * help.
    */
-  | 'former-signer';
+  | 'former-signer'
+  /**
+   * The space waits for first contact in this browser: until a person has compared its fingerprint
+   * here nobody's signature counts, so its list can't be checked. Nothing speaks against the
+   * server. Nothing of the space is taken in or signed, as for a list that is refused.
+   */
+  | 'uncompared';
 
 /** What the page shows: nothing at all when everything matches. */
 export interface ManifestWarning {
@@ -141,6 +147,8 @@ export interface KeeperDeps {
    * signed then (kemlock-core stops the run before it reads any item).
    */
   held?: (space: string) => Promise<boolean>;
+  /** Whether the space waits for first contact in this browser: no signer of it can be named yet. */
+  uncompared?: (space: string) => Promise<boolean>;
   now?: () => number;
   /** The most bytes a manifest may hold; the server's limit when left out. */
   maxBytes?: number;
@@ -388,10 +396,14 @@ export function createManifestKeeper(deps: KeeperDeps) {
     const items: ManifestWarning['items'] = [];
     for (const [owner, result] of results) {
       if (result.problem) manifests.push({ owner, problem: result.problem });
+      // With nobody's signature to count yet, an item that isn't vouched for says nothing.
+      if (result.problem === 'uncompared') continue;
       for (const finding of result.findings) items.push({ ...finding, owner });
     }
     const seen = new Set(items.map((item) => `${item.owner}|${item.id}`));
-    for (const [key, finding] of anomalies) if (!seen.has(key)) items.push(finding);
+    for (const [key, finding] of anomalies) {
+      if (!seen.has(key) && results.get(finding.owner)?.problem !== 'uncompared') items.push(finding);
+    }
     const publishFailed = failed.size > 0;
     const unlisted = [...leftOut].map(([owner, ids]) => ({ owner, ids }));
     setWarning(
@@ -531,7 +543,8 @@ export function createManifestKeeper(deps: KeeperDeps) {
         checked.refusedEntries = recordedManifest({ manifest: served.manifest, counter: 0, deleted: {} })?.entries ?? [];
         return checked;
       }
-      checked.problem = 'invalid';
+      const space = isOwnVault(owner) ? undefined : owner.slice('space:'.length);
+      checked.problem = space !== undefined && (await deps.uncompared?.(space)) ? 'uncompared' : 'invalid';
       return checked;
     }
     // Counters go up by one a write: one far above any this browser has seen is a server trying to

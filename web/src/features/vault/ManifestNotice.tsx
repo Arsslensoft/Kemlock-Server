@@ -3,6 +3,7 @@
 // or a signed list that is itself rolled back, forged or withheld. It shows nothing when all
 // is as signed.
 import { useMutation } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { useState, useSyncExternalStore } from 'react';
 import { type MessageId, useT } from '@/i18n';
 import { NotStored, describeError } from '@/lib/errors';
@@ -17,7 +18,8 @@ import { restoreStorage } from './restore';
 import type { Unsent } from './restoreOutbox';
 import { itemName, vaultStore } from './vault';
 
-const PROBLEM: Record<ManifestProblem, MessageId> = {
+/** A space waiting for first contact is no mismatch: it has a notice of its own. */
+const PROBLEM: Record<Exclude<ManifestProblem, 'uncompared'>, MessageId> = {
   'rolled-back': 'manifest.notice.manifestRolledBack',
   invalid: 'manifest.notice.manifestInvalid',
   dropped: 'manifest.notice.manifestDropped',
@@ -32,6 +34,7 @@ export function ManifestNoticeView({
   warning,
   onRestored,
   onLeaveOut,
+  onCompare,
   nameOf = (id) => id,
 }: {
   warning: ManifestWarning;
@@ -42,6 +45,8 @@ export function ManifestNoticeView({
   onRestored?: (() => void) | undefined;
   /** The person has seen what the new list of `owner` leaves out, and says to sign it. */
   onLeaveOut?: ((owner: string) => void) | undefined;
+  /** Opens a space whose fingerprint was not compared in this browser yet. */
+  onCompare?: ((space: string) => void) | undefined;
   nameOf?: ((id: string) => string) | undefined;
 }) {
   const t = useT();
@@ -50,10 +55,12 @@ export function ManifestNoticeView({
     return null;
   }
   // The title and the advice are for a mismatch; a list that could not be saved says only that.
-  const mismatch = warning.manifests.length > 0 || warning.items.length > 0;
+  const refused = warning.manifests.flatMap(({ problem }) => (problem === 'uncompared' ? [] : [problem]));
+  const uncompared = warning.manifests.filter(({ problem }) => problem === 'uncompared').map(({ owner }) => owner);
+  const mismatch = refused.length > 0 || warning.items.length > 0;
   const count = (verdict: ManifestWarning['items'][number]['verdict']) =>
     warning.items.filter((item) => item.verdict === verdict).length;
-  const problems = [...new Set(warning.manifests.map((entry) => entry.problem))];
+  const problems = [...new Set(refused)];
   const rolledBack = count('rolled-back');
   const missing = count('missing');
   const resurrected = count('resurrected');
@@ -63,53 +70,75 @@ export function ManifestNoticeView({
   const forged = count('forged');
   const unsigned = count('unsigned');
   const afterRemoval = count('after-removal');
-  return (
-    <Notice tone="warn" live>
-      {mismatch ? (
+  const compare =
+    uncompared.length > 0 ? (
+      <Notice tone="info" live>
         <p>
-          <b>{t('manifest.notice.title')}</b>
+          <b>{t('manifest.uncompared.title', { count: uncompared.length })}</b>
         </p>
-      ) : null}
-      {problems.map((problem) => (
-        <p key={problem}>{t(PROBLEM[problem])}</p>
-      ))}
-      {warning.publishFailed ? <p>{t('manifest.notice.publishFailed')}</p> : null}
-      {rolledBack > 0 ? <p>{t('manifest.notice.rolledBack', { count: rolledBack })}</p> : null}
-      {missing > 0 ? <p>{t('manifest.notice.missing', { count: missing })}</p> : null}
-      {resurrected > 0 ? <p>{t('manifest.notice.resurrected', { count: resurrected })}</p> : null}
-      {deleted > 0 ? <p>{t('manifest.notice.deleted', { count: deleted })}</p> : null}
-      {implausible > 0 ? <p>{t('manifest.notice.implausible', { count: implausible })}</p> : null}
-      {conflict > 0 ? <p>{t('manifest.notice.conflict', { count: conflict })}</p> : null}
-      {forged > 0 ? <p>{t('manifest.notice.forged', { count: forged })}</p> : null}
-      {unsigned > 0 ? <p>{t('manifest.notice.unsigned', { count: unsigned })}</p> : null}
-      {afterRemoval > 0 ? <p>{t('manifest.notice.afterRemoval', { count: afterRemoval })}</p> : null}
-      {mismatch ? <p className="hint">{t('manifest.notice.hint')}</p> : null}
-      {leftOut.map(({ owner, ids }) => (
-        <div key={owner}>
-          <p>{t('manifest.leftOut.notice', { count: ids.length })}</p>
-          <ul>
-            {ids.slice(0, SHOWN).map((id) => (
-              <li key={id}>{nameOf(id)}</li>
-            ))}
-          </ul>
-          <p className="hint">{t('manifest.leftOut.body')}</p>
-          {onLeaveOut ? (
-            <div className="actions">
-              <Button size="small" onPress={() => onLeaveOut(owner)}>
-                {t('manifest.leftOut.agree')}
+        <p>{t('manifest.uncompared.body', { count: uncompared.length })}</p>
+        {onCompare ? (
+          <div className="actions">
+            {uncompared.map((owner, index) => (
+              <Button key={owner} size="small" onPress={() => onCompare(owner.slice('space:'.length))}>
+                {t('manifest.uncompared.open', { count: uncompared.length, n: index + 1 })}
               </Button>
-            </div>
-          ) : null}
-        </div>
-      ))}
-      {warning.manifests.some((entry) => entry.problem !== 'former-signer') && onRestored ? (
-        <div className="actions">
-          <Button size="small" onPress={onRestored}>
-            {t('manifest.notice.restored')}
-          </Button>
-        </div>
-      ) : null}
-    </Notice>
+            ))}
+          </div>
+        ) : null}
+      </Notice>
+    ) : null;
+  if (!mismatch && leftOut.length === 0 && !warning.publishFailed) return compare;
+  return (
+    <>
+      {compare}
+      <Notice tone="warn" live>
+        {mismatch ? (
+          <p>
+            <b>{t('manifest.notice.title')}</b>
+          </p>
+        ) : null}
+        {problems.map((problem) => (
+          <p key={problem}>{t(PROBLEM[problem])}</p>
+        ))}
+        {warning.publishFailed ? <p>{t('manifest.notice.publishFailed')}</p> : null}
+        {rolledBack > 0 ? <p>{t('manifest.notice.rolledBack', { count: rolledBack })}</p> : null}
+        {missing > 0 ? <p>{t('manifest.notice.missing', { count: missing })}</p> : null}
+        {resurrected > 0 ? <p>{t('manifest.notice.resurrected', { count: resurrected })}</p> : null}
+        {deleted > 0 ? <p>{t('manifest.notice.deleted', { count: deleted })}</p> : null}
+        {implausible > 0 ? <p>{t('manifest.notice.implausible', { count: implausible })}</p> : null}
+        {conflict > 0 ? <p>{t('manifest.notice.conflict', { count: conflict })}</p> : null}
+        {forged > 0 ? <p>{t('manifest.notice.forged', { count: forged })}</p> : null}
+        {unsigned > 0 ? <p>{t('manifest.notice.unsigned', { count: unsigned })}</p> : null}
+        {afterRemoval > 0 ? <p>{t('manifest.notice.afterRemoval', { count: afterRemoval })}</p> : null}
+        {mismatch ? <p className="hint">{t('manifest.notice.hint')}</p> : null}
+        {leftOut.map(({ owner, ids }) => (
+          <div key={owner}>
+            <p>{t('manifest.leftOut.notice', { count: ids.length })}</p>
+            <ul>
+              {ids.slice(0, SHOWN).map((id) => (
+                <li key={id}>{nameOf(id)}</li>
+              ))}
+            </ul>
+            <p className="hint">{t('manifest.leftOut.body')}</p>
+            {onLeaveOut ? (
+              <div className="actions">
+                <Button size="small" onPress={() => onLeaveOut(owner)}>
+                  {t('manifest.leftOut.agree')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ))}
+        {refused.some((problem) => problem !== 'former-signer') && onRestored ? (
+          <div className="actions">
+            <Button size="small" onPress={onRestored}>
+              {t('manifest.notice.restored')}
+            </Button>
+          </div>
+        ) : null}
+      </Notice>
+    </>
   );
 }
 
@@ -336,6 +365,7 @@ export function ManifestNotice() {
     manifestKeeper.getWarning,
   );
   const t = useT();
+  const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [deletedAgain, setDeletedAgain] = useState<string[]>([]);
@@ -348,7 +378,9 @@ export function ManifestNotice() {
   const accept = useMutation({
     mutationFn: (unstored: boolean) =>
       acceptRestored(
-        warning.manifests.filter((entry) => entry.problem !== 'former-signer').map((entry) => entry.owner),
+        warning.manifests
+          .filter((entry) => entry.problem !== 'former-signer' && entry.problem !== 'uncompared')
+          .map((entry) => entry.owner),
         { unstored },
       ),
     onSuccess: (result) => {
@@ -381,6 +413,7 @@ export function ManifestNotice() {
           setAsking(true);
         }}
         onLeaveOut={(owner) => void manifestKeeper.agreeLeftOut(owner)}
+        onCompare={(spaceId) => void navigate({ to: '/spaces/$spaceId', params: { spaceId } })}
         nameOf={(id) => shownName(id, t('manifest.leftOut.unknown', { id: id.slice(0, 8) }))}
       />
       {notStored ? (

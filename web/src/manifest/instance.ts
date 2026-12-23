@@ -44,6 +44,10 @@ export const manifestKeeper: ManifestKeeper = createManifestKeeper({
   records: browserRecordStore(typeof indexedDB === 'undefined' ? undefined : indexedDB, spaceDeps.crypto),
   accountId,
   spaceSigner,
+  uncompared: async (space) => {
+    const me = accountId();
+    return me !== null && (await checkSpaceChain(spaceDeps, space, me)).kind === 'first-contact';
+  },
   // The spaces the account is a confirmed member of: what is checked, and where a 404 means "left".
   spaces: async () =>
     (await spacesApi.list()).filter((entry) => entry.member.state === 'confirmed').map((entry) => entry.space.id),

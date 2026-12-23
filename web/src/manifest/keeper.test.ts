@@ -88,6 +88,7 @@ function setup(
     ) => Promise<Uint8Array | null>;
     spaces?: () => Promise<string[]>;
     held?: (space: string) => Promise<boolean>;
+    uncompared?: (space: string) => Promise<boolean>;
     maxBytes?: number;
   } = {},
 ) {
@@ -127,6 +128,7 @@ function setup(
     records,
     accountId: () => ACCOUNT,
     spaceSigner: options.spaceSigner ?? (async () => null),
+    ...(options.uncompared ? { uncompared: options.uncompared } : {}),
     ...(options.spaces ? { spaces: options.spaces } : {}),
     ...(options.held ? { held: options.held } : {}),
     ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
@@ -489,6 +491,27 @@ describe('a space’s manifest', () => {
     await run.keeper.verify(true);
     await run.keeper.flush();
     expect(putBody(run.api).manifest).toEqual({ owner: SPACE, counter: 3, entries });
+  });
+
+  it('says a space waits to be compared, not that its list is wrong, and takes and signs nothing of it', async () => {
+    let waits = true;
+    const run = setup({ uncompared: async () => waits });
+    run.stored.set(SPACE, served({ owner: SPACE, counter: 2, entries: [await listed(A, 1)] }, MEMBER));
+    await run.sync([item(A, 1, undefined, SPACE), item(B, 1, undefined, SPACE)]);
+    await run.keeper.verify(true);
+    expect(run.keeper.getWarning()).toEqual({
+      manifests: [{ owner: SPACE, problem: 'uncompared' }],
+      items: [],
+      publishFailed: false,
+    });
+    expect(await run.keeper.acceptedManifest(SPACE)).toBeNull();
+    await run.keeper.flush();
+    expect(run.api.put).not.toHaveBeenCalled();
+
+    // Once it is compared, a list no signer answers for is refused as before.
+    waits = false;
+    await run.keeper.verify(true);
+    expect(run.keeper.getWarning().manifests).toEqual([{ owner: SPACE, problem: 'invalid' }]);
   });
 
   it('refuses a former writer’s list, holding none, when items were served under keys made since', async () => {

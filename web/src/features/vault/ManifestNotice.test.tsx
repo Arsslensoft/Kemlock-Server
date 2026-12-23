@@ -98,6 +98,18 @@ describe('ManifestNoticeView', () => {
     expect(screen.getByRole('button', { name: 'The server was restored from a backup' })).toBeInTheDocument();
   });
 
+  it('asks to compare a space new to this browser, with no alarm and no restore', async () => {
+    const compare = vi.fn();
+    const space = '5355391f-314e-4b80-94e5-8e4837ee555a';
+    const warning = { manifests: [{ owner: `space:${space}`, problem: 'uncompared' as const }], items: [], publishFailed: false };
+    renderWithIntl(<ManifestNoticeView warning={warning} onRestored={vi.fn()} onCompare={compare} />);
+    expect(screen.getByText("A shared space isn't checked in this browser yet")).toBeInTheDocument();
+    expect(screen.queryByText(/doesn't match what your devices signed/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'The server was restored from a backup' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open the space' }));
+    expect(compare).toHaveBeenCalledWith(space);
+  });
+
   it('names what a new list would leave out, and signs only when told', async () => {
     const leaveOut = vi.fn();
     renderWithIntl(
