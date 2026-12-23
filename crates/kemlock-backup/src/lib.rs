@@ -19,6 +19,7 @@ pub mod destination;
 pub mod error;
 pub mod job;
 pub mod manifest;
+pub mod work;
 
 pub use age::x25519::Identity as AgeIdentity;
 pub use archive::{
@@ -36,4 +37,8 @@ pub use job::{
 pub use manifest::{
     Attachments, FileEntry, MAC_NAME, MANIFEST_NAME, MacKey, Manifest, TableEntry,
     check_manifest_mac, manifest_mac,
+};
+pub use work::{
+    BACKUP_WORK, DRILL_WORK, INSPECT_WORK, RESTORE_WORK, WorkFolder, remove_abandoned_work,
+    work_folder,
 };

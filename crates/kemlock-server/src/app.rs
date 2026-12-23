@@ -206,6 +206,8 @@ where
     )?);
     let seal = ServerSeal::new(&server_key);
 
+    // A backup, restore or drill that was killed leaves the database in plain behind.
+    kemlock_backup::remove_abandoned_work(&config.data_folder, std::time::SystemTime::now());
     // On PostgreSQL and MySQL a backup archive goes first when backups are set up; SQLite is
     // copied by the store itself.
     crate::backups::before_migration(config)

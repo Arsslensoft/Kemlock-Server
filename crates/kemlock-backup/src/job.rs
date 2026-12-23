@@ -9,6 +9,7 @@ use crate::archive::{ArchiveSpec, parse_recipient, write_archive};
 use crate::destination::{ArchiveInfo, Destination, DestinationConfig};
 use crate::error::BackupError;
 use crate::manifest::{MacKey, Manifest};
+use crate::work::{BACKUP_WORK, work_folder};
 use kemlock_store_sql::{Snapshot, SqlStore};
 use std::path::PathBuf;
 use time::{Duration, OffsetDateTime, Time, UtcOffset};
@@ -242,9 +243,7 @@ pub async fn create_backup(
     crate::archive::create_private_dir(&layout.data_folder)
         .map_err(|e| BackupError::io(format!("can't make {}", layout.data_folder.display()), e))?;
     // Work in a folder of the data folder: it is the one place the image lets the server write.
-    let work = tempfile::Builder::new()
-        .prefix(".kemlock-backup-work-")
-        .tempdir_in(&layout.data_folder)
+    let work = work_folder(&layout.data_folder, BACKUP_WORK)
         .map_err(|e| BackupError::io("can't make a working folder", e))?;
     let rows = work.path().join("rows");
     let snapshot: Snapshot = match source {

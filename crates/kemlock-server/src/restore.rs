@@ -18,9 +18,9 @@ use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::response::Response;
 use kemlock_backup::{
-    AgeIdentity, Attachments, BACKUP_PREFIX, MacKey, Manifest, archive_time, check_manifest_mac,
-    is_never_restored, is_restorable_config_name, is_restorable_data_file, parse_identity,
-    read_archive, verify_unpacked,
+    AgeIdentity, Attachments, BACKUP_PREFIX, DRILL_WORK, INSPECT_WORK, MacKey, Manifest,
+    RESTORE_WORK, archive_time, check_manifest_mac, is_never_restored, is_restorable_config_name,
+    is_restorable_data_file, parse_identity, read_archive, verify_unpacked, work_folder,
 };
 use kemlock_store_sql::{SnapshotTable, SqlStore};
 use std::net::SocketAddr;
@@ -308,9 +308,7 @@ pub async fn inspect_archive(
     };
     crate::keys::create_data_folder(&config.data_folder)
         .map_err(|e| format!("can't make {}: {e}", config.data_folder.display()))?;
-    let scratch = tempfile::Builder::new()
-        .prefix(".kemlock-inspect-")
-        .tempdir_in(&config.data_folder)
+    let scratch = work_folder(&config.data_folder, INSPECT_WORK)
         .map_err(|e| format!("can't make a working folder: {e}"))?;
     let (manifest, unauthenticated) = unpack(
         &options.archive,
@@ -374,9 +372,7 @@ pub async fn restore(config: &Config, options: &RestoreOptions) -> Result<Restor
         }
     }
 
-    let scratch = tempfile::Builder::new()
-        .prefix(".kemlock-restore-")
-        .tempdir_in(&config.data_folder)
+    let scratch = work_folder(&config.data_folder, RESTORE_WORK)
         .map_err(|e| format!("can't make a working folder: {e}"))?;
     let unpacked = scratch.path().join("unpacked");
     let (manifest, unauthenticated) = unpack(
@@ -549,9 +545,7 @@ pub async fn restore_check(
     crate::keys::create_data_folder(work_in)
         .map_err(|e| format!("can't make {}: {e}", work_in.display()))?;
     let key = read_server_key(server_key)?;
-    let scratch = tempfile::Builder::new()
-        .prefix(".kemlock-drill-")
-        .tempdir_in(work_in)
+    let scratch = work_folder(work_in, DRILL_WORK)
         .map_err(|e| format!("can't make a scratch folder: {e}"))?;
 
     // 1. Open the archive and check every file and every table's rows against the manifest.
