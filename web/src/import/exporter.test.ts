@@ -33,6 +33,11 @@ describe('toCsv', () => {
     expect(rows[2]).toBe(',,note,Titled,body,,0,,,,');
   });
 
+  it('names a note made in an app, which has a title and no name', () => {
+    const { csv } = toCsv([vaultItem('note', { title: 'Alarm', text: 't' })]);
+    expect(csv.split('\r\n')[1]).toBe(',,note,Alarm,t,,0,,,,');
+  });
+
   it('leaves a password as it is, even one a spreadsheet would read as a formula', () => {
     const { csv } = toCsv([login('X', 'u', '=1+1', ['x.example'])]);
     expect(csv).toContain(',=1+1,');

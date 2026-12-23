@@ -6,7 +6,7 @@ import { type Fingerprint, parseBundle, uuidBytes } from '@/sharing/bundle';
 import type { SharingCrypto } from '@/sharing/crypto';
 
 export function confirmEmergencyContact(
-  deps: { api: Pick<EmergencyApi, 'confirm'>; crypto: SharingCrypto },
+  deps: { api: Pick<EmergencyApi, 'confirm'>; crypto: SharingCrypto; keyVersion: () => Promise<number> },
   view: GrantViewDto,
   fingerprint: Fingerprint,
 ): Promise<EmergencyGrantDto> {
@@ -27,8 +27,10 @@ export function confirmEmergencyContact(
     }
     // The worker checks the bundle's own signature and the account again before it seals: it seals
     // to no key the page chose.
+    // Which root key the box holds, so one sealed by a tab left open across a key rotation is refused.
+    const keyVersion = await deps.keyVersion();
     const sealed = await deps.crypto.sealEmergencyKey(bundle, decodeB64(view.contactKeys.bundleSignature), granteeId);
-    return deps.api.confirm(view.grant.id, encodeB64(sealed));
+    return deps.api.confirm(view.grant.id, encodeB64(sealed), keyVersion);
   })();
 }
 

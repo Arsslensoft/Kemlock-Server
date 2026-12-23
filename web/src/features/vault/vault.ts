@@ -12,6 +12,7 @@ import type { FloorEntry, SignedFloor } from '@/spaces/anchors';
 import { type Manifest, TOMBSTONE_HASH, ciphertextHash } from '@/manifest/format';
 import type { WriteChecker, WriteVerdict } from '@/manifest/writes';
 import { decodeB64, encodeB64 } from '@/lib/b64url';
+import { isHiddenKind } from './kinds';
 
 export type ItemData = {
   name?: string;
@@ -640,7 +641,10 @@ export async function saveItem(
   const owner = existing?.owner ?? input.owner;
   const now = deps.now?.() ?? new Date();
   const data = sealedData(existing, id, input.fields, now);
-  if (input.entry && typeof data['addedAt'] !== 'number') data['addedAt'] = now.getTime();
+  // The apps read a missing `addedAt` as 1970: an entry of theirs always has one, and so does every
+  // new item a person makes, copies included. The account's own data (`settings`) is left as it is.
+  const made = !existing && !isHiddenKind(input.kind);
+  if ((input.entry || made) && typeof data['addedAt'] !== 'number') data['addedAt'] = now.getTime();
   const collectionId = input.recollect ?? existing?.collectionId ?? input.collectionId;
   const sealed = await sealFor(deps.crypto, {
     id,
@@ -743,10 +747,16 @@ export async function emptyTrash(
 /** What to show for an item that has no readable name. */
 export function itemName(item: VaultItem): string {
   const data = item.data;
+  const text = (key: string) => (typeof data?.[key] === 'string' ? (data[key] as string) : '');
+  // A note's name is `title` in the apps; `name` is what the web vault wrote alone before.
+  if (item.kind === 'note' && text('title') !== '') return text('title');
   const name = data?.name;
   if (typeof name === 'string' && name !== '') return name;
+  // A passkey an app made is named by its label, then its site, as core's `displayName` does.
+  if (item.kind === 'passkey') {
+    return text('label').trim() || text('rpName').trim() || text('rpId') || item.kind;
+  }
   // The app's one-time codes and backup codes have no `name`: an issuer and account, a service.
-  const text = (key: string) => (typeof data?.[key] === 'string' ? (data[key] as string) : '');
   const code = [text('issuer'), text('label')].filter((part) => part !== '').join(': ');
   return code || text('serviceName') || item.kind;
 }

@@ -10,11 +10,12 @@
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
+import { isFavorite } from '@/features/vault/favorite';
+import { itemNote, noteMembers, pinMembers } from '@/features/vault/members';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
 import { type AttachmentCopy, attachmentCopies } from './attachmentCopy';
 import {
   GOES_WITH,
-  anyFlag,
   chosenFrom,
   fieldConflicts,
   fillMissing,
@@ -125,7 +126,7 @@ export function defaultPicks(items: VaultItem[]): MergePicks {
     nameFrom: id,
     passwordFrom: firstWith('password'),
     folderFrom: firstWith('folder'),
-    notesFrom: firstWith('notes'),
+    notesFrom: items.find((item) => itemNote(item.kind, item.data) !== '')?.id ?? id,
     websites: allWebsites(items).map(websiteKey),
     passkeys: [...new Set(passkeys)],
     valuesFrom: {},
@@ -199,7 +200,8 @@ function unionOf(
 /** The name a picked item gives the merged one: its own, else the one its issuer and label make. */
 function nameOf(picked: VaultItem | undefined, kept: VaultItem): string {
   if (!picked) return '';
-  const own = str(picked.data, 'name');
+  // A note is named by `title`, which the apps write; `name` alone is an older web note.
+  const own = (picked.kind === 'note' ? str(picked.data, 'title') : '') || str(picked.data, 'name');
   if (own !== '') return own;
   // An item of the app with no `name` is known by its issuer and account: picking it names the
   // merged item that, rather than leaving the name it had.
@@ -229,14 +231,16 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   }
 
   const name = nameOf(pick(items, picks.nameFrom), kept);
-  if (name !== '') fields['name'] = name;
+  if (name !== '') {
+    fields['name'] = name;
+    if (kept.kind === 'note') fields['title'] = name;
+  }
 
   const folder = pick(items, picks.folderFrom)?.data?.['folder'];
   fields['folder'] = typeof folder === 'string' && folder !== '' ? folder : undefined;
 
   const notesSource = pick(items, picks.notesFrom);
-  const notes = notesSource?.data?.['notes'];
-  fields['notes'] = typeof notes === 'string' && notes !== '' ? notes : undefined;
+  Object.assign(fields, noteMembers(kept.kind, itemNote(kept.kind, notesSource?.data)));
 
   let retired = 0;
   if (kept.kind === 'login') {
@@ -303,9 +307,7 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
     const codes = mergeCodes(kept, trashed);
     if (codes) fields['codes'] = codes;
   }
-  for (const flag of ['favorite', 'pinned'] as const) {
-    if (anyFlag(items, flag) && kept.data?.[flag] !== true) fields[flag] = true;
-  }
+  if (items.some(isFavorite) && !isFavorite(kept)) Object.assign(fields, pinMembers(kept.kind, true));
 
   const members = new Set(items.map((item) => item.id.toLowerCase()));
   const naming = itemsNaming(members, ctx);

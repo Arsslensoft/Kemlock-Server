@@ -2,6 +2,7 @@
 // The registrable domains come from the web vault's own site matcher (lib/psl.ts), the same one the
 // duplicate finder and the website hints use. A login whose password a space rule hides from this
 // person is passed without it (`password: null`, `hiddenPassword: true`).
+import { isFavorite } from '@/features/vault/favorite';
 import { linksOf } from '@/features/vault/links';
 import { type ItemData, type VaultItem, isTrashed, itemName, loginOf } from '@/features/vault/vault';
 import { type WebsiteRule, matchNumber, readWebsites } from '@/features/vault/websites';
@@ -123,7 +124,7 @@ export function datedOf(items: readonly VaultItem[], localDismissals?: ReadonlyM
       id: item.id,
       type: expiry.type,
       expiresAt: expiry.expiresAt,
-      pinned: item.data?.['pinned'] === true,
+      pinned: isFavorite(item),
       healthIgnore: readHealthIgnore(item.data),
       localIgnore: localDismissals?.get(item.id) ?? {},
     });
@@ -185,7 +186,7 @@ export function buildInput(items: readonly VaultItem[], options: BuildOptions): 
       ].sort(),
       // A password a space rule hides is not passed, and neither are the ones it replaced.
       previousPasswords: hidden ? [] : previousPasswordsOf(previous),
-      pinned: data['pinned'] === true,
+      pinned: isFavorite(item),
       healthIgnore: effectiveHealthIgnore(data),
       localIgnore: options.localDismissals?.get(item.id) ?? {},
     });

@@ -8,6 +8,7 @@
 // text, which is why it is a choice. The password and the one-time code secret are never changed,
 // since a `'` there would change the secret, and the export warning says so.
 import { isFavorite } from '@/features/vault/favorite';
+import { itemNote } from '@/features/vault/members';
 import type { VaultItem } from '@/features/vault/vault';
 import { readWebsites } from '@/features/vault/websites';
 import type { ExportItem } from './contract';
@@ -94,7 +95,7 @@ export function toCsv(items: VaultItem[], options: { protectFormulas?: boolean }
       isLogin ? 'login' : 'note',
       // A note's name is its `title`.
       guard((isLogin ? '' : text(item, 'title')) || text(item, 'name')),
-      guard(isLogin ? text(item, 'note') || text(item, 'notes') : text(item, 'text')),
+      guard(isLogin ? itemNote('login', item.data) : text(item, 'text')),
       guard(fieldLines(item)),
       '0',
       guard(addresses(uris)),

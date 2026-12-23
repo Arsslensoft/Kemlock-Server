@@ -9,6 +9,7 @@
 // pinned, timestamps, or any key this table does not name.
 import type { MessageId } from '@/i18n';
 import type { SendableKind } from '@/features/vault/kinds';
+import { itemNote } from '@/features/vault/members';
 
 export const ENVELOPE_VERSION = 1;
 /** A larger envelope, or one with more fields, is shown as plain text. */
@@ -141,6 +142,7 @@ function read(kind: SendableKind, data: Record<string, unknown>, key: string): s
     if (typeof expMonth !== 'number' || typeof expYear !== 'number') return '';
     return `${String(expMonth).padStart(2, '0')}/${expYear}`;
   }
+  if (key === 'note' || key === 'notes') return itemNote(kind, data);
   if (kind === 'identity') {
     const address = record(data['address']);
     if (key === 'address') return text(address['lines']);

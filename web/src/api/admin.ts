@@ -543,6 +543,13 @@ export interface Peer extends ServerView {
   mismatch: boolean;
 }
 
+/** What a pending offer says: accepting sends it back, so a different offer is never accepted unread. */
+export interface OfferTerms {
+  home: string;
+  epoch: number;
+  replicas: string[];
+}
+
 export interface FedVault {
   id: string;
   /** Plain text the server can know: the owner's email for a personal vault, else a space's name. */
@@ -559,7 +566,7 @@ export interface FedVault {
   sizeBytes: number | null;
   waitingChanges: number;
   waitingNote: string | null;
-  request: { by: string; at: number } | null;
+  request: { by: string; at: number; terms?: OfferTerms } | null;
   /**
    * Another server signed a promotion that would make it this vault's home. It waits for this
    * server's admin, and the vault doesn't sync until then (absent from servers that predate it).
@@ -1088,9 +1095,13 @@ export function createAdminApi(api: AdminTransport) {
       get<Array<Omit<AddressChange, 'peerId'> & { peer: string }>>('/federation/address-changes').then((all) =>
         all.map(({ peer, ...rest }): AddressChange => ({ peerId: peer, ...rest })),
       ),
-    /** `POST /admin/v1/federation/peers/{id}/address-change`: follow the peer to its new addresses. Needs a step-up token. */
-    approveAddressChange: (peerId: string, grant?: string) =>
-      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/address-change`, undefined, grant),
+    /**
+     * `POST /admin/v1/federation/peers/{id}/address-change { addresses }`: follow the peer to its new
+     * addresses, the ones shown: the server answers 409 when others have taken their place. Needs a
+     * step-up token.
+     */
+    approveAddressChange: (peerId: string, addresses: string[], grant?: string) =>
+      post<unknown>(`/federation/peers/${encodeURIComponent(peerId)}/address-change`, { addresses }, grant),
     /** `DELETE /admin/v1/federation/peers/{id}/address-change`: keep the addresses this server knew. Needs a step-up token. */
     refuseAddressChange: (peerId: string, grant?: string) =>
       act('DELETE', `/federation/peers/${encodeURIComponent(peerId)}/address-change`, undefined, grant),
@@ -1109,10 +1120,11 @@ export function createAdminApi(api: AdminTransport) {
      * `POST /admin/v1/federation/offers/{owner}/accept`: copy a vault its home offered. With
      * `rehome` it is `?rehome=true`: the account is a copy from another server, and this server
      * takes over as the vault's home. The plain accept answers 409 `account-copy-from-another-server` when that is the case (see
-     * `isCopyFromAnotherServer`).
+     * `isCopyFromAnotherServer`). `terms` is the offer the admin read: the server answers 409 when the
+     * stored offer is no longer that one.
      */
-    federate: (owner: string, token?: string, rehome = false) =>
-      post<unknown>(`/federation/offers/${encodeURIComponent(owner)}/accept${rehome ? '?rehome=true' : ''}`, undefined, token),
+    federate: (owner: string, token?: string, rehome = false, terms?: OfferTerms) =>
+      post<unknown>(`/federation/offers/${encodeURIComponent(owner)}/accept${rehome ? '?rehome=true' : ''}`, terms, token),
     /** `POST /admin/v1/federation/offers/{owner}/decline` */
     declineFederation: (owner: string, token?: string) =>
       act('POST', `/federation/offers/${encodeURIComponent(owner)}/decline`, undefined, token),

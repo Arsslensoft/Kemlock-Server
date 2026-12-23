@@ -732,17 +732,19 @@ export default function Federation() {
   // admin may then accept and move the vault's home here.
   const [rehomeFor, setRehomeFor] = useState<string | undefined>(undefined);
   const accept = useMutation({
-    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant)),
+    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant, false, vault.request?.terms)),
     onSuccess: () => {
       setRehomeFor(undefined);
       return refresh();
     },
     onError: (error, vault) => {
       if (isCopyFromAnotherServer(error)) setRehomeFor(vault.id);
+      // The offer may have changed under the admin: show what is offered now.
+      return refresh();
     },
   });
   const acceptRehome = useMutation({
-    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant, true)),
+    mutationFn: (vault: FedVault) => guard((grant) => admin.federate(vault.id, grant, true, vault.request?.terms)),
     onSuccess: () => {
       setRehomeFor(undefined);
       return refresh();
@@ -781,8 +783,9 @@ export default function Federation() {
     refetchInterval: 15_000,
   });
   const approveAddresses = useMutation({
-    mutationFn: (change: AddressChange) => guard((grant) => admin.approveAddressChange(change.peerId, grant)),
+    mutationFn: (change: AddressChange) => guard((grant) => admin.approveAddressChange(change.peerId, change.addresses, grant)),
     onSuccess: refresh,
+    onError: refresh,
   });
   const refuseAddresses = useMutation({
     mutationFn: (change: AddressChange) => guard((grant) => admin.refuseAddressChange(change.peerId, grant)),

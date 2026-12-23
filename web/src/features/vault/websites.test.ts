@@ -76,6 +76,35 @@ describe('writeWebsites', () => {
     expect(writeWebsites([{ uri: 'wiki.example.co', match: 'never' }]).websites).toEqual([]);
   });
 
+  it('lists hosts as core spells them, so core keeps the rule', () => {
+    const out = writeWebsites([
+      { uri: 'https://www.bank.example/login', match: 'exact' },
+      { uri: 'https://bücher.example', match: 'host' },
+      { uri: 'http://nas:5000', match: 'default' },
+    ]);
+    expect(out.websites).toEqual(['bank.example', 'xn--bcher-kva.example']);
+    // The addresses and their rules stay whole, the one core reads no host from included.
+    expect(out.uris).toEqual([
+      { uri: 'https://www.bank.example/login', match: 3 },
+      { uri: 'https://bücher.example', match: 1 },
+      { uri: 'http://nas:5000' },
+    ]);
+  });
+
+  it('writes back a later version\'s rule and the members it does not know', () => {
+    const uris = [
+      { uri: 'a.example', match: 9 },
+      { uri: 'b.example', match: 1, label: 'work' },
+    ];
+    const rules = readWebsites({ uris });
+    const out = writeWebsites(rules);
+    expect(out.uris).toEqual(uris);
+    // Core fills nowhere on a rule it doesn't know, so its host is not listed.
+    expect(out.websites).toEqual(['b.example']);
+    // Picking a rule replaces the unknown one.
+    expect(writeWebsites([{ ...rules[0]!, match: 'host' }]).uris).toEqual([{ uri: 'a.example', match: 1 }]);
+  });
+
   it('round-trips through readWebsites', () => {
     const out = writeWebsites(rules);
     expect(readWebsites({ ...out })).toEqual(rules.slice(0, 3).map((r) => ({ ...r, uri: r.uri.trim() })));

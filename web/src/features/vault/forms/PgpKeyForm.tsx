@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { useT } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { CheckField, Field, RadioCards } from '@/ui/fields';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { warningsForPgpBase64, warningsForPgpKeyType } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -55,7 +56,7 @@ export function pgpKeyDefaults(item?: VaultItem): PgpKeyValues {
     name: item ? itemName(item) : '',
     email: '',
     pgpType: 'pqCat5',
-    note: typeof item?.data?.['note'] === 'string' ? item.data['note'] : '',
+    note: itemNote('pgp-key', item?.data),
     pinned: isPinned(item),
     armor: '',
     generatedPrivate: '',
@@ -71,8 +72,8 @@ export function pgpKeyDefaults(item?: VaultItem): PgpKeyValues {
 export function pgpKeyFields(values: PgpKeyValues, existing?: VaultItem): ItemData | undefined {
   const fields: ItemData = {
     name: values.name,
-    note: values.note === '' ? undefined : values.note,
-    pinned: values.pinned ? true : undefined,
+    ...noteMembers('pgp-key', values.note),
+    ...pinMembers('pgp-key', values.pinned),
     ...extrasFields(values, existing),
   };
   if (existing) return fields;

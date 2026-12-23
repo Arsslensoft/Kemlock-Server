@@ -196,6 +196,31 @@ describe('deleting the account', () => {
     expect(send).toHaveBeenLastCalledWith({ method: 'POST', path: '/kem/v1/account/two-factor/proof' });
   });
 
+  it('deletes an account with no password on its key’s answer, or after single sign-on', async () => {
+    const { wiring, erase, signOut } = deps();
+    const base = { email: EMAIL, typed: EMAIL, password: '', secondStep: false };
+    const answer = { webauthn: { id: 'c' } };
+    expect(await deleteAccount(wiring, { ...base, passwordless: 'key' })).toBe(false);
+    expect(erase).not.toHaveBeenCalled();
+    expect(await deleteAccount(wiring, { ...base, passwordless: 'key', proof: answer })).toBe(true);
+    expect(erase).toHaveBeenLastCalledWith(undefined, answer);
+    expect(await deleteAccount(wiring, { ...base, passwordless: 'sso' })).toBe(true);
+    expect(erase).toHaveBeenLastCalledWith(undefined, undefined);
+    expect(wiring.api.prelogin).not.toHaveBeenCalled();
+    expect(signOut).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks an account with no password for no password', async () => {
+    const props = card({ passwordless: 'sso' });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete my account' }));
+    expect(screen.queryByLabelText('Your master password')).not.toBeInTheDocument();
+    expect(screen.getByText(/sign in again with single sign-on/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText(`Type ${EMAIL} to confirm`), EMAIL);
+    await user.click(screen.getByRole('button', { name: 'Delete the account for good' }));
+    expect(props.actions.erase).toHaveBeenCalledWith(EMAIL, '', undefined);
+  });
+
   it('words the refusal for the only owner of a space', () => {
     const refusal = new ApiError(400, {
       type: 'urn:kemlock:problem:invalid',

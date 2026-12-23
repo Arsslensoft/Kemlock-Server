@@ -14,6 +14,7 @@ const LEFT_BEHIND = [
   'id',
   'links',
   'linkedLoginId',
+  'accountId',
   'file',
   'attachments',
   'passkeys',

@@ -4,6 +4,7 @@
 // lists the hosts. The web vault's own `urls` is kept in step so older readers still see them.
 // Reading tolerates any of the three.
 import type { MessageId } from '@/i18n';
+import { normaliseWebsite } from '@/features/reports/sites';
 import { hostOfWebsite, registrableDomain } from '@/lib/psl';
 import type { ItemData } from './vault';
 
@@ -22,6 +23,11 @@ export const MATCH_RULES: MatchRule[] = [
 export interface WebsiteRule {
   uri: string;
   match: MatchRule;
+  /**
+   * The stored `uris` entry, when it holds more than the form shows: other members, or a rule of a
+   * later version. It is written back with what the person changed.
+   */
+  kept?: Record<string, unknown> | undefined;
 }
 
 const NUMBERS: Record<Exclude<MatchRule, 'default'>, number> = {
@@ -51,6 +57,26 @@ function ruleOfNumber(value: unknown): MatchRule {
   return 'default';
 }
 
+/** A rule number of a later version: core keeps it and fills nowhere on it. */
+function isLaterNumber(value: unknown): boolean {
+  return typeof value === 'number' && !(Object.values(NUMBERS) as number[]).includes(value);
+}
+
+/** Whether the rule is one a later version wrote, left as it was (it shows as Default). */
+export function isLaterRule(rule: WebsiteRule): boolean {
+  return rule.match === 'default' && isLaterNumber(rule.kept?.['match']);
+}
+
+/** The `uris` entry of a rule: the stored one's other members, and a later version's rule, stay. */
+function entryOf(rule: WebsiteRule): { uri: string; match?: number } {
+  const entry: Record<string, unknown> = { ...rule.kept, uri: rule.uri };
+  if (!isLaterRule(rule)) {
+    if (rule.match === 'default') delete entry['match'];
+    else entry['match'] = NUMBERS[rule.match];
+  }
+  return entry as { uri: string; match?: number };
+}
+
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
@@ -67,7 +93,10 @@ export function readWebsites(data: ItemData | null | undefined): WebsiteRule[] {
       } else if (entry && typeof entry === 'object') {
         const record = entry as Record<string, unknown>;
         const uri = record['uri'];
-        if (typeof uri === 'string') out.push({ uri, match: ruleOfNumber(record['match']) });
+        if (typeof uri !== 'string') continue;
+        const more =
+          Object.keys(record).some((key) => key !== 'uri' && key !== 'match') || isLaterNumber(record['match']);
+        out.push({ uri, match: ruleOfNumber(record['match']), ...(more ? { kept: record } : {}) });
       }
     }
     return out;
@@ -81,6 +110,10 @@ export function readWebsites(data: ItemData | null | undefined): WebsiteRule[] {
  * The fields to merge into the item: the three forms, in step. A blank website is dropped. `websites`
  * lists the hosts the rules fill on, so a regular expression and the Never rule leave it; `urls`
  * keeps the Never ones (they are the person's record) and leaves only the regular expressions out.
+ *
+ * The hosts are spelled as core spells them (no `www.`, Punycode): core treats `websites` as the
+ * authority and drops a rule whose host it doesn't find there. An address core reads no host from
+ * (a lone label, an IPv6 literal) stays in `uris` alone, as core keeps it.
  */
 export function writeWebsites(rules: WebsiteRule[]): {
   uris: Array<{ uri: string; match?: number }>;
@@ -90,14 +123,12 @@ export function writeWebsites(rules: WebsiteRule[]): {
   const kept = rules.map((r) => ({ ...r, uri: r.uri.trim() })).filter((r) => r.uri !== '');
   const hosts = new Set<string>();
   for (const rule of kept) {
-    if (rule.match === 'regex' || rule.match === 'never') continue;
-    const host = hostOfWebsite(rule.uri);
-    if (host !== '') hosts.add(host);
+    if (rule.match === 'regex' || rule.match === 'never' || isLaterRule(rule)) continue;
+    const host = normaliseWebsite(rule.uri);
+    if (host !== null) hosts.add(host);
   }
   return {
-    uris: kept.map((r) =>
-      r.match === 'default' ? { uri: r.uri } : { uri: r.uri, match: NUMBERS[r.match] },
-    ),
+    uris: kept.map(entryOf),
     urls: kept.filter((r) => r.match !== 'regex').map((r) => r.uri),
     websites: [...hosts],
   };

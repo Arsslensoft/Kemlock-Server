@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createOwnerSigningApi } from '@/api/ownerSigning';
@@ -26,11 +26,29 @@ function card(over: Partial<SignedWritesProps> = {}) {
 }
 
 describe('SignedWritesCard', () => {
-  it('turns it on with one press, and says what an unsigned device meets', async () => {
+  it('says what an unsigned device meets and what turning it off takes before turning it on', async () => {
     const props = card();
     expect(screen.getByText(/A device that doesn't sign yet is refused/)).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn on' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(props.actions.turnOn).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Turn on signed writes only?' });
+    expect(within(dialog).getByText('Turning it off again takes your master password.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Turn on' }));
     expect(props.actions.turnOn).toHaveBeenCalled();
+  });
+
+  it('asks an account with no password for its key in the password’s place', async () => {
+    const answer = { webauthn: { id: 'c' } };
+    const props = card({ required: true, passwordless: 'key', keyProof: vi.fn(async () => answer) });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(screen.queryByLabelText('Your master password')).not.toBeInTheDocument();
+    const confirm = screen.getByRole('button', { name: 'Turn off signed writes only' });
+    expect(confirm).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Use your key' }));
+    await user.click(confirm);
+    expect(props.actions.turnOff).toHaveBeenCalledWith('', answer);
   });
 
   it('shows nothing to press while it is read', () => {
@@ -122,6 +140,19 @@ describe('turning signed writes on and off', () => {
     );
     expect(await clearSignedWrites(wiring, { ...input, secondStep: true, proof: ' 424242 ' })).toBe(true);
     expect(api.clear).toHaveBeenLastCalledWith(`user:${USER}`, expect.any(Object), '424242');
+  });
+
+  it('clears with no password: a key’s answer, or nothing after single sign-on', async () => {
+    const { api, wiring } = deps();
+    const input = { userId: USER, email: 'sam@example.org', password: '', secondStep: true };
+    const answer = { webauthn: { id: 'c' } };
+    expect(await clearSignedWrites(wiring, { ...input, passwordless: 'key' })).toBe(false);
+    expect(api.clear).not.toHaveBeenCalled();
+    expect(await clearSignedWrites(wiring, { ...input, passwordless: 'key', proof: answer })).toBe(true);
+    expect(api.clear).toHaveBeenLastCalledWith(`user:${USER}`, undefined, answer);
+    expect(await clearSignedWrites(wiring, { ...input, passwordless: 'sso' })).toBe(true);
+    expect(api.clear).toHaveBeenLastCalledWith(`user:${USER}`, undefined, undefined);
+    expect(api.prelogin).not.toHaveBeenCalled();
   });
 
   it('sends nothing without the password, or without the proof a second step asks', async () => {

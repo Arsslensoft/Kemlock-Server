@@ -16,6 +16,7 @@ import { type Vaults, useVaults } from '@/features/vault/vaults';
 import { type VaultItem, itemName, loginOf } from '@/features/vault/vault';
 import { readWebsites, ruleLabel } from '@/features/vault/websites';
 import { canWriteItem } from '@/features/vault/writeAccess';
+import { itemNote } from '@/features/vault/members';
 import { type DuplicateGroup, WHY_LABEL, findDuplicates } from './detect';
 import { dismissedGroups } from './dismissed';
 import { ownerName } from './Duplicates';
@@ -35,8 +36,7 @@ import { sameLabel } from './sameLabel';
 import { type Merged, useMergeActions } from './useMerge';
 
 function note(item: VaultItem): string {
-  const value = item.data?.['notes'];
-  return typeof value === 'string' ? value : '';
+  return itemNote(item.kind, item.data);
 }
 
 function folder(item: VaultItem): string {

@@ -48,6 +48,7 @@ function emergencyProps(over: Partial<EmergencyCardProps> = {}): EmergencyCardPr
     grantors: [],
     confirming: null,
     released: null,
+    askProof: vi.fn(),
     cryptoAvailable: true,
     busy: false,
     now: new Date('2026-11-22T00:00:00Z'),
@@ -57,7 +58,7 @@ function emergencyProps(over: Partial<EmergencyCardProps> = {}): EmergencyCardPr
       startConfirm: vi.fn(),
       cancelConfirm: vi.fn(),
       confirm: vi.fn(),
-      approve: vi.fn(),
+      approve: vi.fn(async () => true),
       reject: vi.fn(),
       accept: vi.fn(),
       initiate: vi.fn(),
@@ -111,6 +112,8 @@ function security(over: Partial<SecurityViewProps> = {}, emergency: Partial<Emer
 }
 
 describe('emergency helpers', () => {
+  const keyVersion = async () => 3;
+
   it('group a secret in fours', () => {
     expect(groupSecret('KQ7M4XZPABCD')).toBe('KQ7M 4XZP ABCD');
   });
@@ -126,12 +129,14 @@ describe('emergency helpers', () => {
     const crypto = fakeSharingCrypto();
     const api: Pick<EmergencyApi, 'confirm'> = { confirm: vi.fn(async () => grant({ state: 'confirmed' })) };
     const fp = { text: 'x', bytes: new Uint8Array(64), consistent: true };
-    await confirmEmergencyContact({ api, crypto }, viewOf(), fp);
+    await confirmEmergencyContact({ api, crypto, keyVersion }, viewOf(), fp);
     expect(crypto.calls).toEqual(['sealEmergencyKey']);
+    // The server refuses a box of an older root key only if it is told which one this is.
+    expect(vi.mocked(api.confirm).mock.calls[0]?.[2]).toBe(3);
     const sealed = vi.mocked(api.confirm).mock.calls[0]?.[1] ?? '';
     expect(fromUtf8(decodeB64(sealed))).toBe(`root>emergency-access>${CONTACT}>${decodeB64(makeBundleB64(CONTACT)).length}`);
-    await expect(confirmEmergencyContact({ api, crypto }, viewOf(), { ...fp, consistent: false })).rejects.toThrow();
-    await expect(confirmEmergencyContact({ api, crypto }, viewOf({}, false), fp)).rejects.toThrow();
+    await expect(confirmEmergencyContact({ api, crypto, keyVersion }, viewOf(), { ...fp, consistent: false })).rejects.toThrow();
+    await expect(confirmEmergencyContact({ api, crypto, keyVersion }, viewOf({}, false), fp)).rejects.toThrow();
     expect(api.confirm).toHaveBeenCalledTimes(1);
   });
 
@@ -141,9 +146,9 @@ describe('emergency helpers', () => {
     const fp = { text: 'x', bytes: new Uint8Array(64), consistent: true };
     const stranger = '70000000-0000-4000-8000-0000000000ff';
     await expect(
-      confirmEmergencyContact({ api, crypto }, viewOf({ granteeId: stranger }), fp),
+      confirmEmergencyContact({ api, crypto, keyVersion }, viewOf({ granteeId: stranger }), fp),
     ).rejects.toThrow(/another account/);
-    await expect(confirmEmergencyContact({ api, crypto }, viewOf({ granteeId: null }), fp)).rejects.toThrow(
+    await expect(confirmEmergencyContact({ api, crypto, keyVersion }, viewOf({ granteeId: null }), fp)).rejects.toThrow(
       /no account/,
     );
     expect(crypto.calls).toEqual([]);
@@ -410,7 +415,8 @@ describe('EmergencyCard', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Add a contact' }));
     await user.type(screen.getByLabelText('Their email'), 'priya@example.co');
-    await user.selectOptions(screen.getByLabelText('What they can do'), 'view');
+    // A contact is only ever invited to view.
+    expect(screen.queryByLabelText('What they can do')).not.toBeInTheDocument();
     await user.clear(screen.getByLabelText('Days to wait, 1 to 90'));
     await user.type(screen.getByLabelText('Days to wait, 1 to 90'), '14');
     await user.click(screen.getByRole('button', { name: 'Send the invitation' }));
@@ -491,7 +497,15 @@ describe('EmergencyCard', () => {
     await user.click(screen.getByRole('button', { name: 'Refuse the request of jordan@example.co' }));
     expect(props.emergency.actions.reject).toHaveBeenCalledWith('g1');
     await user.click(screen.getByRole('button', { name: 'Approve the request of jordan@example.co' }));
-    expect(props.emergency.actions.approve).toHaveBeenCalledWith('g1');
+    // One press releases nothing: a warning and a fresh proof come first.
+    expect(props.emergency.actions.approve).not.toHaveBeenCalled();
+    expect(props.emergency.askProof).toHaveBeenCalled();
+    const form = screen.getByRole('form', { name: 'Give jordan@example.co your vault now?' });
+    const release = within(form).getByRole('button', { name: 'Release the key' });
+    expect(release).toBeDisabled();
+    await user.type(within(form).getByRole('textbox'), ' 123456 ');
+    await user.click(release);
+    expect(props.emergency.actions.approve).toHaveBeenCalledWith('g1', '123456');
   });
 
   it('removes a contact', async () => {
@@ -518,12 +532,21 @@ describe('EmergencyCard', () => {
     expect(props.emergency.actions.accept).toHaveBeenCalledWith('g1');
     await user.click(screen.getByRole('button', { name: 'Ask ana@example.co for access' }));
     expect(props.emergency.actions.initiate).toHaveBeenCalledWith('g2');
-    await user.click(screen.getByRole('button', { name: 'Get the key of lee@example.co' }));
+    await user.click(screen.getByRole('button', { name: 'View the vault of lee@example.co' }));
     expect(props.emergency.actions.getKey).toHaveBeenCalledWith('g3');
   });
 
-  it('says a released key needs the key worker', () => {
-    security({}, { released: { grantor: 'lee@example.co', kind: 'view' } });
-    expect(screen.getByText("lee@example.co's key was released")).toBeInTheDocument();
+  it('lets a refused contact ask again', async () => {
+    const refused = { ...viewOf({ state: 'rejected' }), grantorEmail: 'ana@example.co' };
+    const props = security({}, { grantors: [refused] });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Ask ana@example.co for access' }));
+    expect(props.emergency.actions.initiate).toHaveBeenCalledWith('g1');
+  });
+
+  it('shows the released vault, and tells an old take-over grant it only views', () => {
+    security({}, { released: { grantor: 'lee@example.co', kind: 'takeover' }, releasedVault: <p>their items</p> });
+    expect(screen.getByText("lee@example.co's vault")).toBeInTheDocument();
+    expect(screen.getByText(/Taking over an account is no longer offered/)).toBeInTheDocument();
+    expect(screen.getByText('their items')).toBeInTheDocument();
   });
 });

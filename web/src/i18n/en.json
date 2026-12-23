@@ -306,6 +306,8 @@
 
   "unlock.title": "Open your vault",
   "unlock.lede": "You're signed in as {email}. This browser still needs your vault key, and only your master password makes it.",
+  "unlock.lede.noPassword": "You're signed in as {email}. This browser still needs your vault key.",
+  "unlock.noPassword": "This account has no master password. Sign in again to open the vault, or use another way below.",
   "unlock.password": "Master password",
   "unlock.submit": "Open the vault",
   "unlock.other": "Or open it another way",
@@ -366,6 +368,8 @@
   "kind.certificate": "Certificate",
   "kind.contact": "Contact",
   "kind.other": "Item",
+  "kind.key": "Key",
+  "kind.keyOtp": "Security key code",
   "kind.plural.login": "Logins",
   "kind.plural.note": "Notes",
   "kind.plural.file": "Files",
@@ -408,6 +412,7 @@
   "item.copyUsername": "Copy the username",
   "item.website": "Website",
   "item.notes": "Notes",
+  "item.tags": "Tags",
   "item.text": "Text",
   "item.moveToTrash": "Move to Trash",
   "item.inTrash": "This item is in the Trash. Restore it to see it with your other items again.",
@@ -454,6 +459,7 @@
   "newItem.generator.length": "Length: {length}",
   "newItem.generator.note": "Made in this browser from its secure random source.",
   "newItem.conflict": "Another app changed this item while you were editing it. Reload the latest version to review those changes, or choose to overwrite them with yours.",
+  "newItem.deleted": "This item was deleted elsewhere. Save keeps what you have typed as a new item; files it held are gone with it.",
   "newItem.conflict.reload": "Reload latest",
   "newItem.conflict.overwrite": "Overwrite with my changes",
 

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     accountKeys: vi.fn(),
     request: vi.fn(),
     send: vi.fn(),
+    methodsInfo: vi.fn(),
   },
   afterSignIn: vi.fn(async () => undefined),
   router: { history: { replace: vi.fn() } },
@@ -104,6 +105,16 @@ describe('Unlock', () => {
       bundleSignature: '',
       sealedPrivateKeys: '',
     } satisfies AccountKeysResponse);
+  });
+
+  it('offers an account with no password its single sign-on instead of a password', async () => {
+    mocks.api.request.mockResolvedValueOnce({ email: 'ada@example.co', hasPassword: false });
+    mocks.api.methodsInfo.mockResolvedValueOnce({ methods: ['sso'], sso: { providerName: 'Example Co' } });
+    renderWithIntl(<Unlock />);
+    expect(await screen.findByRole('button', { name: 'Sign in with Example Co' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Master password', { selector: 'input' })).not.toBeInTheDocument();
+    // Nothing opens on its own: the screen is there so that somebody signs in again.
+    expect(session.getState().status).toBe('locked');
   });
 
   it('asks for the Secret Key and unlocks a locked 2SKD account', async () => {

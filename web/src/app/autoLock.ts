@@ -97,7 +97,14 @@ export function createAutoLock(options: {
       timer = undefined;
     },
     activity() {
-      if (running) lastActivity = now();
+      if (!running) return;
+      // The first move after a sleep can arrive before the overdue timer: it must not put off a
+      // deadline that has already passed.
+      if (now() >= deadline()) {
+        check();
+        return;
+      }
+      lastActivity = now();
     },
     hidden(isHidden) {
       if (!running) return;

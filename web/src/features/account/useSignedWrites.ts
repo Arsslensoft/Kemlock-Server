@@ -6,6 +6,7 @@ import { useSessionState } from '@/app/session';
 import { vaultCrypto } from '@/crypto-port';
 import type { SignedWritesProps } from './SignedWritesCard';
 import { clearSignedWrites, ownVault, requireSignedWrites } from './signedWritesModel';
+import type { Passwordless } from './passwordless';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
 import { useCanMail } from './useWireProof';
@@ -14,7 +15,12 @@ const owners = createOwnerSigningApi(api);
 const eraseApi = createEraseAccountApi(api);
 
 /** The signed-writes card of Account security. `secondStep` is whether a second step is on. */
-export function useSignedWrites(email: string, secondStep: boolean, usesSecretKey = false) {
+export function useSignedWrites(
+  email: string,
+  secondStep: boolean,
+  usesSecretKey = false,
+  passwordless?: Passwordless,
+) {
   const queryClient = useQueryClient();
   const userId = useSessionState(session).userId;
   const state = useQuery({
@@ -41,6 +47,7 @@ export function useSignedWrites(email: string, secondStep: boolean, usesSecretKe
     required: state.isPending ? undefined : (state.data ?? false),
     secondStep,
     usesSecretKey,
+    passwordless,
     busy: pending,
     keyProof,
     actions: {
@@ -60,7 +67,7 @@ export function useSignedWrites(email: string, secondStep: boolean, usesSecretKe
       turnOff: async (password, proof, secretKey) => {
         if (userId == null) return false;
         const done = await run(() =>
-          clearSignedWrites(wiring, { userId, email, password, secretKey, proof, secondStep }),
+          clearSignedWrites(wiring, { userId, email, password, secretKey, proof, secondStep, passwordless }),
         );
         await refresh();
         return done === true;

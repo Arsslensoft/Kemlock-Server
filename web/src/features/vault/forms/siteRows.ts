@@ -11,6 +11,8 @@ export interface SiteRow {
   key: string;
   uri: string;
   match: MatchRule;
+  /** The stored entry's other members (websites.ts), carried through the form. */
+  kept?: Record<string, unknown> | undefined;
 }
 
 /** The rules a person picks from, in the order the form lists them. */
@@ -27,7 +29,8 @@ export function newSiteRow(uri = '', match: MatchRule = 'domain'): SiteRow {
 /** The websites of a login as rows; a login with none gets one empty row to type in. */
 export function siteRowsOf(data: ItemData | null | undefined): SiteRow[] {
   const rules = readWebsites(data);
-  return rules.length > 0 ? rules.map((rule) => newSiteRow(rule.uri, rule.match)) : [newSiteRow()];
+  if (rules.length === 0) return [newSiteRow()];
+  return rules.map((rule) => ({ ...newSiteRow(rule.uri, rule.match), ...(rule.kept ? { kept: rule.kept } : {}) }));
 }
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
@@ -74,7 +77,7 @@ export function siteProblem(row: SiteRow): MessageId | undefined {
  * the body already had it.
  */
 export function sitesFields(rows: readonly SiteRow[], existing?: ItemData | null): ItemData {
-  const written = writeWebsites(rows.map((row) => ({ uri: row.uri, match: row.match })));
+  const written = writeWebsites(rows.map((row) => ({ uri: row.uri, match: row.match, kept: row.kept })));
   const hadUris = Array.isArray(existing?.['uris']);
   if (!hadUris && rows.every((row) => row.match === 'default')) {
     const hadWebsites = Array.isArray(existing?.['websites']);
@@ -94,6 +97,7 @@ export const siteRowSchema = z.object({
   key: z.string(),
   uri: z.string().max(2000, 'error.tooLong'),
   match: z.enum(MATCH_RULES as [MatchRule, ...MatchRule[]]),
+  kept: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const sitesSchema = z

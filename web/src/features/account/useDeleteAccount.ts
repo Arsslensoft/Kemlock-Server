@@ -4,6 +4,7 @@ import { api } from '@/app/services';
 import { vaultCrypto } from '@/crypto-port';
 import type { DeleteAccountProps } from './DeleteAccountCard';
 import { deleteAccount } from './deleteAccountModel';
+import type { Passwordless } from './passwordless';
 import { useKeyProof } from './useKeyProof';
 import { useRun } from './useRun';
 import { useCanMail } from './useWireProof';
@@ -20,6 +21,7 @@ export function useDeleteAccount(
   secondStep: boolean,
   onGone: () => void,
   usesSecretKey = false,
+  passwordless?: Passwordless,
 ) {
   const { run, pending, error } = useRun();
   const keyProof = useKeyProof(run);
@@ -29,6 +31,7 @@ export function useDeleteAccount(
     email,
     secondStep,
     usesSecretKey,
+    passwordless,
     busy: pending,
     keyProof,
     actions: {
@@ -52,7 +55,7 @@ export function useDeleteAccount(
               crypto: vaultCrypto,
               signOut: () => signOut({ server: false }),
             },
-            { email, typed, password, secretKey, proof, secondStep },
+            { email, typed, password, secretKey, proof, secondStep, passwordless },
           ),
         );
         if (done) onGone();

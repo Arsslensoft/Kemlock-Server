@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/render';
 import type { AttachmentEntry } from '../attachments';
-import type { VaultItem } from '../vault';
+import { type VaultItem, itemName } from '../vault';
 import { FileForm, type FileFormValues, fileDefaults, fileFields } from './file';
 import { NoteForm, type NoteFormValues, noteDefaults, noteFields } from './note';
 import { PasskeyPage } from './passkey';
@@ -65,6 +65,19 @@ describe('NoteForm', () => {
     expect(attachments[0]?.file).toBeInstanceOf(Blob);
     expect(attachments[0]?.key).toMatch(/^[A-Za-z0-9+/]{43}=$/);
     expect(attachments[0]?.kemlockFile).toBeUndefined();
+  });
+
+  it('reads the name the apps write and writes both members', () => {
+    const fromApp = item('note', { title: 'Alarm code', text: '1234' });
+    expect(noteDefaults(fromApp).name).toBe('Alarm code');
+    const older = item('note', { name: 'Old web note', text: 't' });
+    expect(noteDefaults(older).name).toBe('Old web note');
+    expect(noteFields({ ...noteDefaults(fromApp), name: 'Alarm' }, fromApp)).toMatchObject({ title: 'Alarm', name: 'Alarm' });
+    expect(itemName(fromApp)).toBe('Alarm code');
+    // `title` wins: it is what a rename in an app changes.
+    expect(itemName(item('note', { title: 'New', name: 'Old' }))).toBe('New');
+    // An identity's `title` is a person's title, not the item's name.
+    expect(itemName(item('identity', { title: 'Dr', name: 'Passport' }))).toBe('Passport');
   });
 
   it('opens with the stored attachments, and writes only those that are on the server', () => {

@@ -11,12 +11,13 @@ import { loginSchema } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { CheckField, Field } from '@/ui/fields';
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
+import { itemNote, noteMembers, pinMembers, previousPasswordFields } from '../members';
 import { type ItemData, type VaultItem, itemName, loginOf } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { GeneratorPanel } from './GeneratorPanel';
 import { WebsitesEditor } from './WebsitesEditor';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
-import { Actions, type FormProps } from './parts';
+import { Actions, type FormProps, isPinned } from './parts';
 import { siteRowsOf, sitesFields, sitesSchema } from './siteRows';
 
 export const loginFormSchema = loginSchema.omit({ url: true }).extend({ websites: sitesSchema, ...extrasShape });
@@ -29,19 +30,21 @@ export function loginDefaults(item?: VaultItem): LoginFormValues {
     username: login?.username ?? '',
     password: login?.password ?? '',
     websites: siteRowsOf(item?.data),
-    notes: typeof item?.data?.notes === 'string' ? item.data.notes : '',
-    favorite: item?.data?.favorite === true,
+    notes: itemNote('login', item?.data),
+    favorite: isPinned(item),
     ...extrasDefaults(item),
   };
 }
 
 /**
- * The fields a login form owns. The websites are written the way `websites.ts` describes, and
- * what other apps wrote (password history, passkeys, tags) stays because `saveItem` merges over it.
+ * The fields a login form owns. The websites are written the way `websites.ts` describes, a
+ * replaced password joins `previousPasswords`, and what other apps wrote (passkeys, tags) stays
+ * because `saveItem` merges over it.
  */
 export function loginFields(values: LoginFormValues, existing?: VaultItem): ItemData {
   // A new password is dated, and the dismissals that were about the old one go (docs/security-reports.md, section 6).
-  const changed = values.password !== (existing ? loginOf(existing).password : '');
+  const before = existing ? loginOf(existing).password : '';
+  const changed = values.password !== before;
   return {
     name: values.name,
     username: values.username,
@@ -50,9 +53,10 @@ export function loginFields(values: LoginFormValues, existing?: VaultItem): Item
     // A new login is dated, as the app's model does: the compromised-site report reads it.
     ...(existing ? {} : { addedAt: Date.now() }),
     ...(changed ? clearPasswordIgnoreFields(existing?.data) : {}),
+    ...previousPasswordFields(existing?.data, before, values.password, Date.now()),
     ...sitesFields(values.websites, existing?.data),
-    notes: values.notes === '' ? undefined : values.notes,
-    favorite: values.favorite ? true : undefined,
+    ...noteMembers('login', values.notes),
+    ...pinMembers('login', values.favorite),
     ...extrasFields(values, existing),
   };
 }

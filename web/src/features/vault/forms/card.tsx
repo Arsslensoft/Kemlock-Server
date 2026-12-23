@@ -8,6 +8,7 @@ import { type Control, useController, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod';
 import { type MessageId, useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { itemNote, noteMembers, pinMembers } from '../members';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import {
@@ -114,10 +115,19 @@ export function cardDefaults(item?: VaultItem): CardValues {
     storedNumber: cardDigits(str(data, 'number')),
     storedCode: str(data, 'code').trim(),
     pin: str(data, 'pin'),
-    note: str(data, 'note'),
+    note: itemNote('card', data),
     pinned: isPinned(item),
     ...extrasDefaults(item),
   };
+}
+
+/** The expiry of a card that holds only a month or only a year (the apps and imports can); else nothing. */
+function halfExpiry(existing?: VaultItem): { month?: number; year?: number } {
+  const expMonth = existing?.data?.['expMonth'];
+  const expYear = existing?.data?.['expYear'];
+  if (typeof expMonth === 'number' && typeof expYear !== 'number') return { month: expMonth };
+  if (typeof expYear === 'number' && typeof expMonth !== 'number') return { year: expYear };
+  return {};
 }
 
 /**
@@ -126,7 +136,8 @@ export function cardDefaults(item?: VaultItem): CardValues {
  * a card whose number is as it was keeps the brand it had, and so does a number that names none.
  */
 export function cardFields(values: CardValues, existing?: VaultItem): ItemData {
-  const expiry = values.expiry.trim() === '' ? {} : parseCardExpiry(values.expiry);
+  // The box shows a month with a year or nothing: left empty, a card that had only one of the two keeps it.
+  const expiry = values.expiry.trim() === '' ? halfExpiry(existing) : parseCardExpiry(values.expiry);
   const digits = cardDigits(values.number);
   const had = str(existing?.data, 'brand');
   const changed = digits !== cardDigits(str(existing?.data, 'number'));
@@ -141,8 +152,8 @@ export function cardFields(values: CardValues, existing?: VaultItem): ItemData {
     expYear: expiry.year,
     code: orUndefined(values.code),
     pin: orUndefined(values.pin),
-    note: orUndefined(values.note),
-    pinned: values.pinned ? true : undefined,
+    ...noteMembers('card', orUndefined(values.note)),
+    ...pinMembers('card', values.pinned),
     ...extrasFields(values, existing),
   };
 }

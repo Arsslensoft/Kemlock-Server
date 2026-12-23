@@ -17,8 +17,11 @@ export function createOwnerSigningApi(http: Http) {
       (await http.request<{ required: boolean }>({ method: 'GET', path: path(owner) })).required,
     /** Asks that `owner` take signed writes only. Idempotent. */
     require: (owner: string) => http.send({ method: 'PUT', path: path(owner) }),
-    /** Takes the flag off, with the password again and, when a second step is on, a fresh proof. */
-    clear: (owner: string, password: PasswordProof, proof?: Proof) =>
+    /**
+     * Takes the flag off, with the password again and, when a second step is on, a fresh proof; an
+     * account with no password proves as erasing does (api/eraseAccount.ts).
+     */
+    clear: (owner: string, password: PasswordProof | undefined, proof?: Proof) =>
       http.send({
         method: 'DELETE',
         path: path(owner),

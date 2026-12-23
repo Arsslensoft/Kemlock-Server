@@ -7,6 +7,7 @@
 // https://api.pwnedpasswords.com (crates/kemlock-server/src/web.rs). `baseUrl` is a parameter so
 // an operator who proxies the range API through the server can point it there.
 
+import { onForget } from '@/app/forget';
 import { randomBelow } from '@/lib/password';
 
 export const DEFAULT_HIBP_URL = 'https://api.pwnedpasswords.com';
@@ -14,7 +15,22 @@ export const DEFAULT_HIBP_URL = 'https://api.pwnedpasswords.com';
 export interface HibpDeps {
   fetch: typeof fetch;
   baseUrl?: string;
+  /** Waits between two tries of a failed request. */
+  wait?: (ms: number) => Promise<void>;
 }
+
+/** How many ranges are asked for at once. */
+const AT_ONCE = 4;
+/** The pauses before the second and third try of a range. */
+const RETRY_MS = [500, 2000];
+
+// The ranges answered so far, by address, in memory until lock or sign-out: a check that failed
+// part way goes on from them, and a changed login asks for its own prefix alone. The map is
+// replaced, not emptied, so a check still running over a lock adds nothing to the new one.
+let answered = new Map<string, Map<string, number>>();
+onForget(() => {
+  answered = new Map();
+});
 
 export async function sha1Hex(text: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
@@ -40,9 +56,8 @@ export class HibpError extends Error {
   }
 }
 
-async function range(prefix: string, deps: HibpDeps): Promise<Map<string, number>> {
-  const base = (deps.baseUrl ?? DEFAULT_HIBP_URL).replace(/\/+$/, '');
-  const response = await deps.fetch(`${base}/range/${prefix}`, {
+async function fetchRange(url: string, deps: HibpDeps): Promise<Map<string, number>> {
+  const response = await deps.fetch(url, {
     headers: { 'Add-Padding': 'true' },
     referrerPolicy: 'no-referrer',
     credentials: 'omit',
@@ -50,6 +65,21 @@ async function range(prefix: string, deps: HibpDeps): Promise<Map<string, number
   });
   if (!response.ok) throw new HibpError(response.status);
   return parseRange(await response.text());
+}
+
+/** One range, tried again when the network or the service failed; a refusal is not retried. */
+async function range(url: string, deps: HibpDeps): Promise<Map<string, number>> {
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fetchRange(url, deps);
+    } catch (error) {
+      const delay = RETRY_MS[attempt];
+      const refused = error instanceof HibpError && error.status < 500 && error.status !== 429;
+      if (delay === undefined || refused) throw error;
+      await wait(delay);
+    }
+  }
 }
 
 function shuffled<T>(list: T[]): T[] {
@@ -64,7 +94,8 @@ function shuffled<T>(list: T[]): T[] {
 
 /**
  * How many times each password is in Pwned Passwords (0 when it isn't). One request per distinct
- * 5-character prefix, however many passwords share it.
+ * 5-character prefix, however many passwords share it, a few at a time; a prefix answered since
+ * the last lock is not asked again.
  */
 export async function pwnedCounts(
   passwords: string[],
@@ -75,16 +106,33 @@ export async function pwnedCounts(
   for (const password of new Set(passwords)) hashes.set(password, await sha1Hex(password));
   // One request per distinct prefix, in a shuffled order: the order of the requests says nothing about the order of the vault.
   const prefixes = shuffled([...new Set([...hashes.values()].map((hash) => hash.slice(0, 5)))]);
-  const answers = new Map<string, Map<string, number>>();
-  let done = 0;
-  for (const prefix of prefixes) {
-    answers.set(prefix, await range(prefix, deps));
-    done += 1;
-    onProgress?.(done, prefixes.length);
-  }
+  const base = (deps.baseUrl ?? DEFAULT_HIBP_URL).replace(/\/+$/, '');
+  const urlOf = (prefix: string) => `${base}/range/${prefix}`;
+  const cache = answered;
+  const waiting = prefixes.filter((prefix) => !cache.has(urlOf(prefix)));
+  let done = prefixes.length - waiting.length;
+  if (done > 0) onProgress?.(done, prefixes.length);
+  let next = 0;
+  let stopped = false;
+  const worker = async () => {
+    // A lock or a failure elsewhere ends the asking.
+    while (!stopped && cache === answered && next < waiting.length) {
+      const url = urlOf(waiting[next++] as string);
+      try {
+        cache.set(url, await range(url, deps));
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+      done += 1;
+      onProgress?.(done, prefixes.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, waiting.length) }, worker));
+  if (cache !== answered) throw new Error('the vault locked during the check');
   const out = new Map<string, number>();
   for (const [password, hash] of hashes) {
-    out.set(password, answers.get(hash.slice(0, 5))?.get(hash.slice(5)) ?? 0);
+    out.set(password, cache.get(urlOf(hash.slice(0, 5)))?.get(hash.slice(5)) ?? 0);
   }
   return out;
 }
