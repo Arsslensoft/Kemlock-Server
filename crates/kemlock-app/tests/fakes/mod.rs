@@ -1711,6 +1711,7 @@ pub(crate) fn register_input(
         wrapped_root_key: vec![0x33; WRAPPED_ROOT_KEY_LEN],
         setup_grant,
         secret_key_version: 0,
+        opaque_epoch: None,
     }
 }
 

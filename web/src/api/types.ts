@@ -59,6 +59,8 @@ export interface RegisterStartRequest {
 }
 export interface RegisterStartResponse {
   response: string;
+  /** The server key this answer was made under; sent back with the finish. */
+  opaqueEpoch?: number;
 }
 
 export interface RegisterFinishRequest {
@@ -73,6 +75,7 @@ export interface RegisterFinishRequest {
   wrappedRootKey: string;
   setupGrant?: string | null;
   secretKeyVersion?: number;
+  opaqueEpoch?: number;
 }
 export interface RegisterFinishResponse {
   userId: string;

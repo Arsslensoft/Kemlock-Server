@@ -148,6 +148,8 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
         let invitation = api
             .accept_invitation(&request.email, request.invite_token.as_deref())
             .await?;
+        // Read before the start, so a change in between is refused at the finish.
+        let opaque_epoch = api.crypto.active_epoch();
         let response = api
             .register_for(&request.email, invitation.is_some())
             .start(RegisterStartInput {
@@ -158,6 +160,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
             .await?;
         Ok(Json(RegisterStartResponse {
             response: b64url::encode(&response),
+            opaque_epoch,
         }))
     }
 
@@ -204,6 +207,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     wrapped_root_key: decode("wrappedRootKey", &request.wrapped_root_key)?,
                     setup_grant: request.setup_grant,
                     secret_key_version: request.secret_key_version,
+                    opaque_epoch: request.opaque_epoch,
                 },
                 link.as_ref().map(|link| link.hold),
             )
@@ -426,6 +430,7 @@ impl<S: Store, P: Crypto, K: TokenSigner + Clone + 'static> Api<S, P, K> {
                     wrapped_root_key: decode("wrappedRootKey", &request.wrapped_root_key)?,
                     setup_grant: request.setup_grant,
                     secret_key_version: request.secret_key_version,
+                    opaque_epoch: request.opaque_epoch,
                 },
                 link.as_ref().map(|link| link.hold),
             )

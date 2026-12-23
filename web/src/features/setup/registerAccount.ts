@@ -85,6 +85,8 @@ export async function registerAccount(
       sealedPrivateKeys: encodeB64(keys.sealedPrivateKeys),
       wrappedRootKey: encodeB64(keys.wrappedRootKey),
       setupGrant: input.setupGrant ?? null,
+      // A server that doesn't name its key doesn't take the field either.
+      ...(started.opaqueEpoch === undefined ? {} : { opaqueEpoch: started.opaqueEpoch }),
     });
     return {
       userId: done.userId,

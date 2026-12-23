@@ -1,7 +1,7 @@
 mod fakes;
 
 use fakes::*;
-use kemlock_app::ports::Clock;
+use kemlock_app::ports::{Clock, PasswordAuth};
 use kemlock_app::{AppError, RegisterStartInput, SetupPhase};
 use kemlock_domain::{Role, SetupError, UserId};
 
@@ -427,4 +427,33 @@ async fn two_replicas_with_their_own_codes_still_make_only_one_first_admin() {
     assert!(world.store.user_by_email("second@example.org").is_none());
     // The second process learned the setup was begun elsewhere and takes no more grants.
     assert_ne!(other.setup.phase(), SetupPhase::NeedsAdmin);
+}
+
+#[tokio::test]
+async fn a_change_of_server_key_between_the_messages_makes_no_account() {
+    let world = World::new().with_signups();
+    let (state, request) =
+        kemlock_crypto::opaque::client_registration_start(&PASSWORD).expect("client start");
+    let started_under = world.password.active_epoch();
+    let response = world
+        .register()
+        .start(RegisterStartInput {
+            email: "sam@example.org".to_owned(),
+            request,
+            setup_grant: None,
+        })
+        .await
+        .expect("start works");
+    let (upload, _export_key) =
+        kemlock_crypto::opaque::client_registration_finish(state, &PASSWORD, &response)
+            .expect("client finish");
+    world.password.rotate_epoch();
+
+    let mut input = register_input(UserId::random(), "sam@example.org", upload, None);
+    input.opaque_epoch = Some(started_under);
+    assert!(matches!(
+        world.register().finish(input).await,
+        Err(AppError::Invalid(_))
+    ));
+    assert!(world.store.user_by_email("sam@example.org").is_none());
 }
