@@ -192,6 +192,13 @@ where
         path: config.data_folder.display().to_string(),
         source,
     })?;
+    // A mistyped setting stops the start here, before anything is touched.
+    let file =
+        live::read_file_settings(config.config_file.as_deref()).map_err(RunError::Config)?;
+    live::check_settings(&Layered::from_config(config, file)).map_err(RunError::Config)?;
+    for key in live::unknown_file_keys(config.config_file.as_deref()) {
+        tracing::warn!(key, "the config file has a key nothing reads: is it mistyped?");
+    }
     match keys::remove_old_token_key(&config.data_folder) {
         Ok(true) => tracing::info!("deleted the old token key (rsa_key.pem) from the data folder"),
         Ok(false) => {}
