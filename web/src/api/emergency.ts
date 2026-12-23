@@ -21,8 +21,10 @@ export interface EmergencyGrantDto {
   waitDays: number;
   state: EmergencyState;
   recoveryInitiatedAt: string | null;
-  /** While a request runs: when the wait ends and the timer approves. */
+  /** While a request runs: when the timer can open access, at the wait's end or later. */
   dueAt: string | null;
+  /** While a request runs: whether a warning reached the owner. Absent on a server that doesn't say. */
+  ownerTold?: boolean | null;
   createdAt: string;
   updatedAt: string;
 }

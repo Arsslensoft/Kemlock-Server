@@ -8,7 +8,7 @@ import { Notice } from '@/ui/Notice';
 import { TypeLastGroup } from '@/ui/TypeLastGroup';
 import '@/styles/account.css';
 import { TextInput } from './controls';
-import { daysLeft } from './emergencyModel';
+import { awaitsWarning, daysLeft } from './emergencyModel';
 import { type KeyProof, ProofInput, type UiProof, keepAfterFailure, proofBlank, proofValue } from './ProofInput';
 import { ProofAgain, ProofHint } from './proofMail';
 
@@ -304,6 +304,7 @@ export function EmergencyCard({
                       kind: t(`emergency.kind.${grant.kind}`),
                       days: grant.waitDays,
                     })}
+                    {awaitsWarning(grant, now) ? ` · ${t('emergency.needsWarning')}` : ''}
                   </div>
                 </div>
                 <span className={grant.state === 'approved' ? 'tag ok' : 'tag warn'}>

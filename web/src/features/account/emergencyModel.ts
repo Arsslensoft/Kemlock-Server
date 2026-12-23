@@ -47,6 +47,14 @@ export function daysLeft(dueAt: string | null, now: Date): number | null {
   return Math.max(0, Math.ceil((due - now.getTime()) / 86_400_000));
 }
 
+/**
+ * The wait is over and access still needs a warning to reach the owner. A server that says nothing of it
+ * counts as told.
+ */
+export function awaitsWarning(grant: Pick<EmergencyGrantDto, 'dueAt' | 'ownerTold'>, now: Date): boolean {
+  return grant.ownerTold === false && daysLeft(grant.dueAt, now) === 0;
+}
+
 /** Whether the bundle the server holds for a contact is the grantee's: the account id in it is the grant's. */
 export function bundleIsGranteesOwn(view: GrantViewDto): boolean {
   if (!view.contactKeys || !view.grant.granteeId) return false;

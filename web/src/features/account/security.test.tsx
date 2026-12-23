@@ -556,6 +556,24 @@ describe('EmergencyCard', () => {
     expect(props.emergency.actions.getKey).toHaveBeenCalledWith('g3');
   });
 
+  it('tells the contact that an ended wait still needs a warning to reach the owner', () => {
+    const asked = (over: Partial<EmergencyGrantDto>) => ({
+      ...viewOf({ state: 'recovery-initiated', dueAt: '2026-11-21T00:00:00Z', ...over }),
+      grantorEmail: 'ana@example.co',
+    });
+    security({}, { grantors: [asked({ ownerTold: false })] });
+    expect(screen.getByText(/Access opens once a warning has reached the owner/)).toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<EmergencyGrantDto>]>([
+    ['the owner was warned', { ownerTold: true, dueAt: '2026-11-21T00:00:00Z' }],
+    ['an older server says nothing', { dueAt: '2026-11-21T00:00:00Z' }],
+    ['the wait still runs', { ownerTold: false, dueAt: '2026-11-25T00:00:00Z' }],
+  ])('says nothing of a warning when %s', (_, over) => {
+    security({}, { grantors: [{ ...viewOf({ state: 'recovery-initiated', ...over }), grantorEmail: 'ana@example.co' }] });
+    expect(screen.queryByText(/once a warning has reached/)).not.toBeInTheDocument();
+  });
+
   it('lets a refused contact ask again', async () => {
     const refused = { ...viewOf({ state: 'rejected' }), grantorEmail: 'ana@example.co' };
     const props = security({}, { grantors: [refused] });
