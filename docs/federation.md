@@ -945,7 +945,8 @@ its pending records to a peer before it opens a session to it. The route is open
 its own authentication, so it is rate-limited: 20 posts a minute from one source address (an IPv6
 one counted by its `/64`) and 300 from all addresses together, then `429` with `Retry-After`. A
 record that wasn't delivered is sent again at the next visit. Each server keeps the newest record of
-each kind for each server and passes them on to its other peers, so a revocation reaches peers the
+each kind for each server, with those before it for 37 days (at most 32), so a peer that missed one
+rotation gets it before the next, and passes them on to its other peers, so a revocation reaches peers the
 revoked server isn't paired with. The admin console rotates with
 `POST /admin/v1/federation/identity/rotate` and revokes with `.../identity/revoke`, both with a
 step-up token; a revoking server takes a new key and every peer must pair with it again.

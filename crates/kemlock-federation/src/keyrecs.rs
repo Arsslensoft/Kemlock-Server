@@ -230,6 +230,15 @@ pub struct HeldRotationView {
     pub addresses: Vec<String>,
 }
 
+/// The most records of one kind held for one server.
+pub const MAX_KEPT_RECORDS: usize = 32;
+
+/// Whether a record issued at `issued_at` is still kept beside one of the same server and kind
+/// issued at `newest`: for as long as a rotation may be taken.
+pub fn still_kept(issued_at: u64, newest: u64) -> bool {
+    issued_at.saturating_add(crate::descriptor::VALIDITY_SECS) >= newest
+}
+
 /// A key record as stored, to pass on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredKeyRecord {
@@ -246,7 +255,9 @@ pub struct StoredKeyRecord {
 /// that keeps none needs only an empty `impl`.
 pub trait KeyStore: Send + Sync {
     /// Keeps the record unless a record of the same server and kind that is as new or newer is
-    /// held. True when it was kept.
+    /// held. True when it was kept. The records it follows are kept too, while
+    /// [`still_kept`] and at most [`MAX_KEPT_RECORDS`] of them: a peer that missed one rotation
+    /// needs it before the next.
     fn put_key_record(&self, _record: &StoredKeyRecord) -> impl Future<Output = R<bool>> + Send {
         ready(Ok(false))
     }
@@ -549,10 +560,16 @@ impl<S: FedStore> Replica<S> {
             } => {
                 let new = SignedDescriptor::parse(new_descriptor)?;
                 if *old_key != held {
-                    // Already applied: a held key is the one the record introduces.
-                    return if held_keys
-                        .iter()
-                        .any(|key| key.as_slice() == new.descriptor.identity_key.as_bytes())
+                    // Already applied: a held key is the one the record introduces, or that key
+                    // has been replaced since.
+                    let replaced = peer.is_some()
+                        && self.store.past_keys(server).await?.iter().any(|past| {
+                            past.key.as_slice() == new.descriptor.identity_key.as_bytes()
+                        });
+                    return if replaced
+                        || held_keys
+                            .iter()
+                            .any(|key| key.as_slice() == new.descriptor.identity_key.as_bytes())
                     {
                         Ok(KeyRecordOutcome::Known)
                     } else {

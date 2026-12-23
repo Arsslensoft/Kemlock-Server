@@ -9,7 +9,7 @@ use crate::extra::{ErasureOutbox, PendingErasure, VaultErased, VaultErasure};
 use crate::hashtree::{Leaf, leaf_digest};
 use crate::home::{VaultFederation, home_index, keep_earlier};
 use crate::insight::{MismatchRecord, PeerSecurityRecord, VaultInfo};
-use crate::keyrecs::{KeyStore, StoredKeyRecord};
+use crate::keyrecs::{self, KeyStore, StoredKeyRecord};
 use crate::outbox::{Withheld, Withholding};
 use crate::ports::{
     ApplyOutcome, ExportPage, Exported, HomeStatus, LogSwitches, Peer, PeerRepo, PeerState,
@@ -1438,18 +1438,30 @@ impl crate::forget::Forgetting for MemoryStore {}
 impl KeyStore for MemoryStore {
     async fn put_key_record(&self, record: &StoredKeyRecord) -> Result<bool, StoreError> {
         let mut extras = self.extras();
-        if let Some(held) = extras
+        let same = |r: &StoredKeyRecord| r.server == record.server && r.kind == record.kind;
+        if extras
             .key_records
-            .iter_mut()
-            .find(|r| r.server == record.server && r.kind == record.kind)
+            .iter()
+            .any(|r| same(r) && r.issued_at >= record.issued_at)
         {
-            if held.issued_at >= record.issued_at {
-                return Ok(false);
-            }
-            *held = record.clone();
-            return Ok(true);
+            return Ok(false);
         }
+        extras
+            .key_records
+            .retain(|r| !same(r) || keyrecs::still_kept(r.issued_at, record.issued_at));
         extras.key_records.push(record.clone());
+        // Oldest first, so the ones over the count are the oldest.
+        let mut over = extras
+            .key_records
+            .iter()
+            .filter(|r| same(r))
+            .count()
+            .saturating_sub(keyrecs::MAX_KEPT_RECORDS);
+        extras.key_records.retain(|r| {
+            let drop = over > 0 && same(r);
+            over -= usize::from(drop);
+            !drop
+        });
         Ok(true)
     }
 

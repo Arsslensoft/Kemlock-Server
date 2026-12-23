@@ -1022,3 +1022,61 @@ async fn an_export_stops_at_its_byte_limit_and_goes_on_from_there() {
         assert_eq!(seen, 70);
     }
 }
+
+#[tokio::test]
+async fn the_rotations_before_the_newest_are_kept_to_pass_on() {
+    use kemlock_federation::descriptor::VALIDITY_SECS;
+    use kemlock_federation::keyrecs::{KeyStore, StoredKeyRecord};
+    let store = memory().await;
+    let server = ServerId::random();
+    let record = |kind: &str, issued_at: u64| StoredKeyRecord {
+        server,
+        kind: kind.to_owned(),
+        issued_at,
+        envelope: issued_at.to_be_bytes().to_vec(),
+    };
+    let start = 1_800_000_000;
+    for issued_at in [start, start + 10, start + 20] {
+        assert_eq!(
+            store.put_key_record(&record("rotation", issued_at)).await,
+            Ok(true)
+        );
+    }
+    assert_eq!(
+        store.put_key_record(&record("rotation", start + 20)).await,
+        Ok(false)
+    );
+    store
+        .put_key_record(&record("revocation", start + 30))
+        .await
+        .expect("kept");
+    let mut kept = store.key_records().await.expect("records");
+    kept.sort_by_key(|r| r.issued_at);
+    assert_eq!(
+        kept,
+        [
+            record("rotation", start),
+            record("rotation", start + 10),
+            record("rotation", start + 20),
+            record("revocation", start + 30),
+        ]
+    );
+
+    // One so old that nothing would take it goes when a newer one comes.
+    let late = start + 10 + VALIDITY_SECS;
+    store
+        .put_key_record(&record("rotation", late))
+        .await
+        .expect("kept");
+    let mut kept = store.key_records().await.expect("records");
+    kept.sort_by_key(|r| r.issued_at);
+    assert_eq!(
+        kept,
+        [
+            record("rotation", start + 10),
+            record("rotation", start + 20),
+            record("revocation", start + 30),
+            record("rotation", late),
+        ]
+    );
+}

@@ -721,7 +721,7 @@ impl<S: FedStore + Leases, C: Connector> PeerRunner<S, C> {
             }
         };
         // Rotations first: a revocation of a key a rotation brought means nothing before it.
-        records.sort_by_key(|r| (r.server.0, r.kind == "revocation"));
+        records.sort_by_key(|r| (r.server.0, r.kind == "revocation", r.issued_at));
         for record in records {
             if record.server == peer.id {
                 continue;
