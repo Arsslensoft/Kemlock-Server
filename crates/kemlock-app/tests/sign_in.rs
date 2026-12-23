@@ -405,8 +405,8 @@ async fn signing_in_again_with_the_same_key_keeps_the_device_and_its_tokens() {
 }
 
 #[tokio::test]
-async fn a_device_id_of_another_account_is_refused() {
-    let (world, _user) = signed_in_world().await;
+async fn a_device_id_of_another_account_gets_a_new_one() {
+    let (world, user) = signed_in_world().await;
     make_user(&world, "other@example.org").await;
     let SignedIn::Tokens(theirs) = sign_in_with(
         &world,
@@ -419,15 +419,21 @@ async fn a_device_id_of_another_account_is_refused() {
     .expect("their sign-in") else {
         panic!("tokens expected");
     };
-    let result = sign_in_with(
+    let SignedIn::Tokens(ours) = sign_in_with(
         &world,
         EMAIL,
         &PASSWORD,
         known_device(theirs.device),
         "jkt-1",
     )
-    .await;
-    assert_eq!(result.map(|_| ()), Err(AppError::Duplicate));
+    .await
+    .expect("a sign-in from a browser the other account used") else {
+        panic!("tokens expected");
+    };
+    assert_ne!(ours.device, theirs.device);
+    let devices = world.store.devices_of(user);
+    assert!(devices.iter().any(|d| d.id == ours.device));
+    assert!(devices.iter().all(|d| d.id != theirs.device));
 }
 
 #[tokio::test]
