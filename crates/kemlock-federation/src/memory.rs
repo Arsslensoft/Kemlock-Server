@@ -181,6 +181,8 @@ struct Extras {
     edits: HashMap<(Owner, UserId, kemlock_domain::spaces::CollectionId), Option<bool>>,
     /// The account copies applied: the home that signed and the user.
     accounts_applied: Vec<(ServerId, UserId)>,
+    /// The signed-out lists applied, as (the home that signed them, the user).
+    sign_outs_applied: Vec<(ServerId, UserId)>,
     /// The vaults whose home records can't be read, as a corrupt row leaves them.
     unreadable: HashSet<Owner>,
     /// The accounts that live here, for `member_account`.
@@ -434,6 +436,11 @@ impl MemoryStore {
     /// The account copies applied so far, as (the home that signed them, the user).
     pub fn applied_accounts(&self) -> Vec<(ServerId, UserId)> {
         self.extras().accounts_applied.clone()
+    }
+
+    /// The signed-out lists applied so far, as (the home that signed them, the user).
+    pub fn applied_sign_outs(&self) -> Vec<(ServerId, UserId)> {
+        self.extras().sign_outs_applied.clone()
     }
 
     /// The space records applied at this replica, in order.
@@ -1273,6 +1280,17 @@ impl crate::extra::MemberStore for MemoryStore {
     ) -> Result<crate::extra::MemberApply, StoreError> {
         self.extras().accounts_applied.push((home, account.id));
         Ok(crate::extra::MemberApply::Applied)
+    }
+
+    async fn sign_out_copied_devices(
+        &self,
+        signer: ServerId,
+        user: UserId,
+        _vouched: &[ServerId],
+        _devices: &[crate::members::SignedOutDevice],
+    ) -> Result<u64, StoreError> {
+        self.extras().sign_outs_applied.push((signer, user));
+        Ok(0)
     }
 
     async fn apply_inherited_account(
