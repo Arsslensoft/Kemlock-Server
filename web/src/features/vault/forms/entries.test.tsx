@@ -167,6 +167,26 @@ describe('IdentityForm', () => {
   });
 });
 
+describe('what a form cannot show', () => {
+  it('keeps a card expiry that is only a month or only a year', () => {
+    for (const part of [{ expMonth: 5 }, { expYear: 2031 }]) {
+      const card = item('card', { name: 'Visa', cardholder: 'A', ...part });
+      expect(cardFields(cardDefaults(card), card)).toMatchObject(part);
+    }
+    // Both parts are in the box: emptying it removes them.
+    const whole = item('card', { name: 'Visa', cardholder: 'A', expMonth: 5, expYear: 2031 });
+    const cleared = cardFields({ ...cardDefaults(whole), expiry: '' }, whole);
+    expect(cleared['expMonth']).toBeUndefined();
+    expect(cleared['expYear']).toBeUndefined();
+  });
+
+  it('keeps the address lines after the third', () => {
+    const person = item('identity', { name: 'Me', address: { lines: ['a', 'b', 'c', 'd', 'e'] } });
+    const fields = identityFields({ ...identityDefaults(person), line2: 'B' }, person);
+    expect(fields['address']).toEqual({ lines: ['a', 'B', 'c', 'd', 'e'] });
+  });
+});
+
 describe('itemName', () => {
   it('names codes by issuer and account, and backup codes by service', () => {
     expect(itemName(item('otp', { issuer: 'GitHub', label: 'sam' }))).toBe('GitHub: sam');

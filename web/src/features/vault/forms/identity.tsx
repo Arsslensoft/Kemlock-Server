@@ -89,12 +89,17 @@ export function identityDefaults(item?: VaultItem): IdentityValues {
 const ADDRESS_KEYS = ['lines', 'city', 'region', 'postalCode', 'country'];
 
 /**
- * `Identity.toJson`. The address is `{lines (up to 3), city, region, postalCode, country}` and is
- * left out when empty; keys of it this form doesn't edit stay. `documents` is not edited here and
- * stays as it was.
+ * `Identity.toJson`. The address is `{lines, city, region, postalCode, country}` and is left out
+ * when empty. The form edits three lines: lines after the third, and keys of the address it doesn't
+ * edit, stay. `documents` is not edited here and stays as it was.
  */
 export function identityFields(values: IdentityValues, existing?: VaultItem): ItemData {
-  const lines = [values.line1, values.line2, values.line3].map((line) => line.trim()).filter((line) => line !== '');
+  const held = addressOf(existing)['lines'];
+  const rest = Array.isArray(held) ? held.filter((line): line is string => typeof line === 'string').slice(3) : [];
+  const lines = [values.line1, values.line2, values.line3]
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .concat(rest);
   const kept = Object.fromEntries(Object.entries(addressOf(existing)).filter(([key]) => !ADDRESS_KEYS.includes(key)));
   const address: Record<string, unknown> = { ...kept };
   if (lines.length > 0) address['lines'] = lines;
