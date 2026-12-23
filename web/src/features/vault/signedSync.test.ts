@@ -765,7 +765,7 @@ describe('an item under a marked collection key', () => {
     const first = markedSync(floors);
     await first.sync(original);
     expect(first.store.items.get(A)?.opened).toBe(true);
-    expect(await floors.load(ACCOUNT, SPACE_OWNER)).toEqual({ [A]: { revision: 3, hash, deleted: false } });
+    expect(await floors.load(ACCOUNT, SPACE_OWNER)).toEqual({ [A]: { revision: 3, hash, deleted: false, collection: COLLECTION } });
 
     const second = markedSync(floors);
     await second.sync(await sealedSpace(A, 3, 'tampered'));
