@@ -233,6 +233,8 @@
   "admin.events.action.ssoDomainAdd": "Claimed an SSO domain",
   "admin.events.action.ssoDomainVerify": "Verified an SSO domain",
   "admin.events.action.ssoDomainRemove": "Removed an SSO domain",
+  "admin.events.action.ssoDomainMissing": "An SSO domain's DNS record is gone",
+  "admin.events.action.ssoDomainLapsed": "An SSO domain stopped counting as verified",
   "admin.events.action.complianceLog": "Logged a privacy request",
   "admin.events.action.complianceUpdate": "Updated a privacy request",
   "admin.events.action.pushRelayOn": "Turned the push relay on",

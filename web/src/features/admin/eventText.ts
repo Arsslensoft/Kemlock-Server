@@ -117,6 +117,8 @@ const ACTIONS: Record<string, MessageId> = {
   [`admin.sso.domain_add`]: 'admin.events.action.ssoDomainAdd',
   [`admin.sso.domain_verify`]: 'admin.events.action.ssoDomainVerify',
   [`admin.sso.domain_remove`]: 'admin.events.action.ssoDomainRemove',
+  [`admin.sso.domain_missing`]: 'admin.events.action.ssoDomainMissing',
+  [`admin.sso.domain_lapsed`]: 'admin.events.action.ssoDomainLapsed',
   [`admin.custom_field.create`]: 'admin.events.action.fieldCreate',
   [`admin.custom_field.update`]: 'admin.events.action.fieldUpdate',
   [`admin.custom_field.delete`]: 'admin.events.action.fieldDelete',
