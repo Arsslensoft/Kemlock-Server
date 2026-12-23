@@ -75,6 +75,25 @@ pub struct SsoSignedIn {
     pub mfa_via_sso: bool,
 }
 
+/// The link from a provider's subject to `user`, made now.
+fn identity_of(
+    user: &User,
+    claims: &IdentityClaims,
+    email: &Email,
+    now: OffsetDateTime,
+    confirmed: bool,
+) -> SsoIdentity {
+    SsoIdentity {
+        issuer: claims.issuer.clone(),
+        subject: claims.subject.clone(),
+        user: user.id,
+        email: email.as_str().to_owned(),
+        linked_at: now,
+        last_login_at: now,
+        confirmed,
+    }
+}
+
 fn constant_time_eq(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
@@ -391,8 +410,12 @@ where
             return Err(SsoError::NoAccount);
         }
         let user = self.new_account(claims, email, now);
-        self.users.insert(&user).await?;
-        self.link(&user, claims, email, now, true).await?;
+        // Together: without its identity the account has no way in, and the next sign-in would
+        // find only an address it may not link.
+        let identity = identity_of(&user, claims, email, now, true);
+        self.repos
+            .insert_account_with_identity(&self.users, &user, &identity)
+            .await?;
         Ok((user, true, true))
     }
 
@@ -404,15 +427,7 @@ where
         now: OffsetDateTime,
         confirmed: bool,
     ) -> Result<bool, SsoError> {
-        let identity = SsoIdentity {
-            issuer: claims.issuer.clone(),
-            subject: claims.subject.clone(),
-            user: user.id,
-            email: email.as_str().to_owned(),
-            linked_at: now,
-            last_login_at: now,
-            confirmed,
-        };
+        let identity = identity_of(user, claims, email, now, confirmed);
         match self.repos.insert_identity(&identity).await {
             Ok(()) => Ok(confirmed),
             // Another sign-in linked this subject a moment ago: fine if it was to this account.

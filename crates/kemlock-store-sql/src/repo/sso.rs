@@ -2,17 +2,18 @@
 
 use crate::convert::utc;
 use crate::error::{StoreResult, is_unique_violation, map_db};
+use crate::repo::users::insert_account;
 use crate::store::SqlStore;
 use crate::tables::sso::{domains, identities, sessions, settings};
-use kemlock_app::ports::StoreError;
+use kemlock_app::ports::{StoreError, UserRepo};
 use kemlock_app::sso::{
     SsoIdentity, SsoIdentityRepo, SsoSession, SsoSettings, SsoSettingsRepo, VerifiedDomain,
     VerifiedDomainRepo,
 };
-use kemlock_domain::UserId;
+use kemlock_domain::{User, UserId};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait};
 use time::OffsetDateTime;
 
 impl SsoSettingsRepo for SqlStore {
@@ -77,6 +78,21 @@ impl SsoIdentityRepo for SqlStore {
             .await
             .store()?;
         Ok(())
+    }
+
+    async fn insert_account_with_identity<U: UserRepo>(
+        &self,
+        _users: &U,
+        user: &User,
+        identity: &SsoIdentity,
+    ) -> Result<(), StoreError> {
+        let txn = self.writer().begin().await.store()?;
+        insert_account(&txn, user).await?;
+        identities::Entity::insert(identities::active(identity))
+            .exec(&txn)
+            .await
+            .store()?;
+        txn.commit().await.store()
     }
 
     async fn identities_of(&self, user: UserId) -> Result<Vec<SsoIdentity>, StoreError> {

@@ -10,12 +10,12 @@
 //! account that already has keys, is refused as a duplicate.
 
 use crate::authenticate::Actor;
-use crate::devices::{KeyCopies, KeyCopyRepo};
+use crate::devices::KeyCopyRepo;
 use crate::error::AppError;
 use crate::ports::{Clock, DeviceRepo, Event, EventLog, UserRepo};
 use crate::register::{FIRST_KEY_VERSION, SEALED_PRIVATE_KEYS_RANGE, check_bundle_and_signature};
 use crate::sso::finish::NO_KEYS_YET;
-use kemlock_domain::unlock::{KeyProtection, MAX_WRAPPED_KEY_LEN};
+use kemlock_domain::unlock::{DeviceKeyCopy, KeyProtection, MAX_WRAPPED_KEY_LEN};
 
 #[derive(Debug)]
 pub struct EnrolKeys<U, D, C, E, V> {
@@ -71,23 +71,25 @@ where
             .ok_or(AppError::NotFound)?;
 
         // The keys go in only while the account has none, in one step in the store: of two
-        // enrolments at once one wins and the other is a duplicate, and only the winner goes on
-        // to write a copy of the root key, so a loser can't overwrite the winner's.
+        // enrolments at once one wins and the other is a duplicate, and only the winner writes a
+        // copy of the root key, so a loser can't overwrite the winner's. The keys and the copy go
+        // in together: the copy is the only one the server has of the root key.
         let now = self.clock.now();
         user.public_bundle = input.public_bundle;
         user.bundle_signature = input.bundle_signature;
         user.sealed_private_keys = input.sealed_private_keys;
         user.key_version = FIRST_KEY_VERSION;
         user.updated_at = now;
-        self.users.set_first_keys(&user).await?;
-
-        KeyCopies {
-            devices: self.devices.clone(),
-            copies: self.copies.clone(),
-            clock: self.clock.clone(),
-        }
-        .put(actor, input.device_copy, input.protection)
-        .await?;
+        let copy = DeviceKeyCopy {
+            device: actor.device,
+            wrapped_key: input.device_copy,
+            protection: input.protection,
+            created_at: now,
+            updated_at: now,
+        };
+        self.copies
+            .enrol_first_keys(&self.users, &user, &copy)
+            .await?;
 
         let event = Event {
             actor: Some(actor.user),

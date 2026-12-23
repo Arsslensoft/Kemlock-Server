@@ -360,9 +360,56 @@ async fn domains(store: &SqlStore) {
         .expect("remove again");
 }
 
+/// A first single sign-on stores the account and its identity together: a failure of the second
+/// leaves no account that nobody could sign in to.
+async fn new_account_with_identity(store: &SqlStore) {
+    let identity = |user: UserId, subject: &str| SsoIdentity {
+        issuer: "https://idp.example.org/realms/kemlock".to_owned(),
+        subject: subject.to_owned(),
+        user,
+        email: "new@example.org".to_owned(),
+        linked_at: datetime!(2026-05-06 07:08:09 UTC),
+        last_login_at: datetime!(2026-05-06 07:08:09 UTC),
+        confirmed: true,
+    };
+    let subject = Uuid::new_v4().to_string();
+    let first = user(&unique_email("sso-new"));
+    store
+        .insert_account_with_identity(store, &first, &identity(first.id, &subject))
+        .await
+        .expect("both");
+    assert!(
+        UserRepo::by_id(store, first.id)
+            .await
+            .expect("by_id")
+            .is_some()
+    );
+    assert_eq!(
+        SsoIdentityRepo::identities_of(store, first.id)
+            .await
+            .expect("identities")
+            .len(),
+        1
+    );
+
+    // The subject is taken: the second account is not left behind.
+    let second = user(&unique_email("sso-new"));
+    assert_eq!(
+        store
+            .insert_account_with_identity(store, &second, &identity(second.id, &subject))
+            .await,
+        Err(StoreError::Duplicate)
+    );
+    assert_eq!(
+        UserRepo::by_id(store, second.id).await.expect("by_id"),
+        None
+    );
+}
+
 async fn run_all(store: &SqlStore) {
     provider_settings(store).await;
     identities(store).await;
+    new_account_with_identity(store).await;
     sessions(store).await;
     domains(store).await;
 }

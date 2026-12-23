@@ -14,7 +14,9 @@ use kemlock_app::ports::{EmailConfirmation, StoreError, StoredBundle, UserRepo};
 use kemlock_domain::{Email, Role, User, UserId, UserResilience};
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait,
+};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -29,6 +31,53 @@ async fn keep_bundle<C: sea_orm::ConnectionTrait>(conn: &C, user: &User) -> Resu
         user.updated_at,
     )
     .await
+}
+
+/// The account's row and its first bundle, in the caller's transaction.
+pub(crate) async fn insert_account(txn: &DatabaseTransaction, user: &User) -> Result<(), StoreError> {
+    users::Entity::insert(users::active(user))
+        .exec(txn)
+        .await
+        .store()?;
+    keep_bundle(txn, user).await
+}
+
+/// An account's first keys, in the caller's transaction. One conditional UPDATE: it matches only
+/// while the account has no keys, so of two enrolments at once the database lets one through, and
+/// only these columns change.
+pub(crate) async fn write_first_keys(
+    txn: &DatabaseTransaction,
+    user: &User,
+) -> Result<(), StoreError> {
+    let row = users::ActiveModel {
+        public_bundle: Set(user.public_bundle.clone()),
+        bundle_signature: Set(user.bundle_signature.clone()),
+        sealed_private_keys: Set(user.sealed_private_keys.clone()),
+        key_version: Set(i64::from(user.key_version)),
+        updated_at: Set(utc(user.updated_at)),
+        ..Default::default()
+    };
+    let result = users::Entity::update_many()
+        .set(row)
+        .filter(users::Column::Id.eq(user.id.0))
+        .filter(users::Column::KeyVersion.eq(0))
+        .exec(txn)
+        .await
+        .store()?;
+    if result.rows_affected > 0 {
+        return keep_bundle(txn, user).await;
+    }
+    // Nothing matched: no such account, or it has keys already.
+    let exists = users::Entity::find_by_id(user.id.0)
+        .one(txn)
+        .await
+        .store()?
+        .is_some();
+    Err(if exists {
+        StoreError::Duplicate
+    } else {
+        StoreError::NotFound
+    })
 }
 
 /// Writes the columns `row` sets, and no other, to the account `id`.
@@ -113,11 +162,7 @@ impl UserRepo for SqlStore {
 
     async fn insert(&self, user: &User) -> Result<(), StoreError> {
         let txn = self.writer().begin().await.store()?;
-        users::Entity::insert(users::active(user))
-            .exec(&txn)
-            .await
-            .store()?;
-        keep_bundle(&txn, user).await?;
+        insert_account(&txn, user).await?;
         // A failure above drops the transaction, which rolls it back.
         txn.commit().await.store()
     }
@@ -200,39 +245,9 @@ impl UserRepo for SqlStore {
     }
 
     async fn set_first_keys(&self, user: &User) -> Result<(), StoreError> {
-        // One conditional UPDATE: it matches only while the account has no keys, so of two
-        // enrolments at once the database lets one through, and only these columns change.
         let txn = self.writer().begin().await.store()?;
-        let row = users::ActiveModel {
-            public_bundle: Set(user.public_bundle.clone()),
-            bundle_signature: Set(user.bundle_signature.clone()),
-            sealed_private_keys: Set(user.sealed_private_keys.clone()),
-            key_version: Set(i64::from(user.key_version)),
-            updated_at: Set(crate::convert::utc(user.updated_at)),
-            ..Default::default()
-        };
-        let result = users::Entity::update_many()
-            .set(row)
-            .filter(users::Column::Id.eq(user.id.0))
-            .filter(users::Column::KeyVersion.eq(0))
-            .exec(&txn)
-            .await
-            .store()?;
-        if result.rows_affected > 0 {
-            keep_bundle(&txn, user).await?;
-            return txn.commit().await.store();
-        }
-        // Nothing matched: no such account, or it has keys already.
-        let exists = users::Entity::find_by_id(user.id.0)
-            .one(&txn)
-            .await
-            .store()?
-            .is_some();
-        Err(if exists {
-            StoreError::Duplicate
-        } else {
-            StoreError::NotFound
-        })
+        write_first_keys(&txn, user).await?;
+        txn.commit().await.store()
     }
 
     async fn count_admins(&self) -> Result<u64, StoreError> {

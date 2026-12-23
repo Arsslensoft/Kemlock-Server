@@ -9,11 +9,13 @@ mod common;
 
 use common::{device, external, file, file_url, memory, unique_email, user};
 use kemlock_app::FirstAdminRepo;
+use kemlock_app::devices::KeyCopyRepo;
 use kemlock_app::ports::{
     DeviceRepo, Event, EventLog, RefreshToken, ServerInfo, StoreError, TokenRepo, TwoFactor,
     TwoFactorMethod, TwoFactorRepo, TwoFactorWrite, UserRepo,
 };
 use kemlock_app::second_step_guard::{Reservation, SecondStepGuard};
+use kemlock_domain::unlock::{DeviceKeyCopy, KeyProtection};
 use kemlock_domain::{DeviceId, DeviceKind, Role, UserId};
 use kemlock_store_sql::SqlStore;
 use time::macros::datetime;
@@ -850,12 +852,66 @@ async fn clearing_a_key(store: &SqlStore) {
     assert_eq!(DeviceRepo::get(store, phone.id).await.expect("get"), None);
 }
 
+/// The first keys and the device's copy of the root key go in together: a copy that can't be
+/// stored leaves the account without keys, to enrol again.
+async fn first_keys_with_the_copy(store: &SqlStore) {
+    let mut bare = user(&unique_email("first-keys-copy"));
+    bare.opaque_record = None;
+    bare.wrapped_root_key = Vec::new();
+    bare.public_bundle = Vec::new();
+    bare.bundle_signature = Vec::new();
+    bare.sealed_private_keys = Vec::new();
+    bare.key_version = 0;
+    UserRepo::insert(store, &bare).await.expect("insert");
+    let mut keys = bare.clone();
+    keys.public_bundle = vec![1; 3637];
+    keys.bundle_signature = vec![2; 3373];
+    keys.sealed_private_keys = vec![3; 64];
+    keys.key_version = 1;
+    let copy = |device: DeviceId| DeviceKeyCopy {
+        device,
+        wrapped_key: vec![4; 93],
+        protection: KeyProtection::SecureEnclave,
+        created_at: datetime!(2026-05-06 07:08:09 UTC),
+        updated_at: datetime!(2026-05-06 07:08:09 UTC),
+    };
+
+    // No such device: nothing is kept.
+    assert_eq!(
+        store
+            .enrol_first_keys(store, &keys, &copy(DeviceId::random()))
+            .await,
+        Err(StoreError::NotFound)
+    );
+    let stored = UserRepo::by_id(store, bare.id)
+        .await
+        .expect("by_id")
+        .expect("the account");
+    assert_eq!(stored.key_version, 0);
+
+    let phone = device(bare.id, "Phone", datetime!(2026-01-01 00:00:00 UTC));
+    DeviceRepo::upsert(store, &phone).await.expect("upsert");
+    store
+        .enrol_first_keys(store, &keys, &copy(phone.id))
+        .await
+        .expect("enrols");
+    assert_eq!(
+        KeyCopyRepo::key_copy(store, phone.id).await.expect("copy"),
+        Some(copy(phone.id))
+    );
+    assert_eq!(
+        store.enrol_first_keys(store, &keys, &copy(phone.id)).await,
+        Err(StoreError::Duplicate)
+    );
+}
+
 async fn run_all(store: &SqlStore) {
     server_info(store).await;
     users(store).await;
     narrow_writes(store).await;
     first_admin(store).await;
     first_keys(store).await;
+    first_keys_with_the_copy(store).await;
     devices(store).await;
     clearing_a_key(store).await;
     tokens(store).await;
