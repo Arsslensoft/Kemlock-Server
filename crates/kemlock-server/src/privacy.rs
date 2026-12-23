@@ -11,21 +11,17 @@
 use crate::adapters::ServerCrypto;
 use crate::backups;
 use crate::config::Config;
-use kemlock_api_kem::{Api, JwsTokenSigner};
-use kemlock_app::AppError;
-use kemlock_app::admin::{AccountErasure, AdminError};
 use kemlock_app::files::{BlobError, BlobStore as _};
-use kemlock_app::notices::{BoxFuture, Notices};
+use kemlock_app::notices::Notices;
 use kemlock_app::ports::StoreError;
 use kemlock_app::privacy::{
     AccountEraser, EraseAccount, ErasureFiles, ProcessingInputs, ProcessingSource, RunRetention,
 };
 use kemlock_blob::{BlobConfig, ObjectBlobStore};
 use kemlock_crypto::rand;
-use kemlock_domain::{BlobId, UserId};
+use kemlock_domain::BlobId;
 use kemlock_store_sql::SqlStore;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -38,29 +34,6 @@ const RETENTION_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long after the server starts the first run is, so start-up isn't slowed and a
 /// crash-looping server doesn't run it on every start.
 const FIRST_RETENTION_AFTER: Duration = Duration::from_secs(20 * 60);
-
-/// The console's deletion, run in the server's background tasks and only waited for: closing the
-/// console drops the request, and must not stop the erasure between its rows and its mail.
-pub(crate) struct ToItsEnd {
-    pub(crate) erasure: Arc<dyn AccountErasure>,
-    pub(crate) api: Api<SqlStore, ServerCrypto, JwsTokenSigner>,
-}
-
-impl AccountErasure for ToItsEnd {
-    fn erase(&self, user: UserId, admin: UserId) -> BoxFuture<'_, Result<(), AdminError>> {
-        let (erasure, api) = (self.erasure.clone(), self.api.clone());
-        Box::pin(async move {
-            api.background
-                .finish(async move { erasure.erase(user, admin).await })
-                .await
-                .unwrap_or_else(|| {
-                    Err(AdminError::App(AppError::Store(
-                        "the erasure stopped".to_owned(),
-                    )))
-                })
-        })
-    }
-}
 
 /// The files an erasure deletes: attachments and file Sends (by blob id, in a folder or a
 /// bucket).
