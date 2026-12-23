@@ -11,6 +11,7 @@ import { loginSchema } from '@/lib/schemas';
 import { Button } from '@/ui/Button';
 import { CheckField, Field } from '@/ui/fields';
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
+import { itemNote, noteMembers } from '../members';
 import { type ItemData, type VaultItem, itemName, loginOf } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { GeneratorPanel } from './GeneratorPanel';
@@ -29,7 +30,7 @@ export function loginDefaults(item?: VaultItem): LoginFormValues {
     username: login?.username ?? '',
     password: login?.password ?? '',
     websites: siteRowsOf(item?.data),
-    notes: typeof item?.data?.notes === 'string' ? item.data.notes : '',
+    notes: itemNote('login', item?.data),
     favorite: item?.data?.favorite === true,
     ...extrasDefaults(item),
   };
@@ -51,7 +52,7 @@ export function loginFields(values: LoginFormValues, existing?: VaultItem): Item
     ...(existing ? {} : { addedAt: Date.now() }),
     ...(changed ? clearPasswordIgnoreFields(existing?.data) : {}),
     ...sitesFields(values.websites, existing?.data),
-    notes: values.notes === '' ? undefined : values.notes,
+    ...noteMembers('login', values.notes),
     favorite: values.favorite ? true : undefined,
     ...extrasFields(values, existing),
   };

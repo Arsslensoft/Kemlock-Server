@@ -31,6 +31,7 @@ export function lacks(value: unknown): boolean {
 const SETTLED = new Set([
   'id',
   'name',
+  'note',
   'notes',
   'folder',
   'trashedAt',

@@ -5,6 +5,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field, SelectField } from '@/ui/fields';
+import { itemNote, noteMembers } from '../members';
 import { hostsText, websiteFields } from '../linkedSites';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
@@ -61,7 +62,7 @@ export function otpDefaults(item?: VaultItem): OtpValues {
     digits: num(data, 'digits') || (type === 'steam' ? '5' : '6'),
     period: num(data, 'period') || '30',
     counter: num(data, 'counter'),
-    note: str(data, 'note'),
+    note: itemNote('otp', data),
     pinned: isPinned(item),
     ...extrasDefaults(item),
   };
@@ -82,7 +83,7 @@ export function otpFields(values: OtpValues, existing?: VaultItem): ItemData {
     counter: values.type === 'hotp' ? Number(values.counter === '' ? '0' : values.counter) : undefined,
     // The websites of a linked item are not this code's to write.
     ...(values.website === undefined ? {} : websiteFields(values.website, existing?.data)),
-    note: orUndefined(values.note),
+    ...noteMembers('otp', orUndefined(values.note)),
     pinned: values.pinned ? true : undefined,
     ...extrasFields(values, existing),
   };

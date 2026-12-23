@@ -11,6 +11,7 @@ import { CheckField, Field } from '@/ui/fields';
 import { Icon } from '@/ui/Icon';
 import { type AttachmentEntry, attachmentSchema, entryBody, newAttachment, readFileEntry } from '../attachments';
 import { formLinks, linksFields } from '../links';
+import { itemNote, noteMembers } from '../members';
 import { type ItemData, type VaultItem, itemName } from '../vault';
 import { FileRow } from './AttachmentsEditor';
 import { LinkedSection } from './ExtrasSections';
@@ -31,7 +32,7 @@ export type FileFormValues = z.infer<typeof fileFormSchema>;
 export function fileDefaults(item?: VaultItem): FileFormValues {
   return {
     name: item ? itemName(item) : '',
-    notes: typeof item?.data?.['notes'] === 'string' ? (item.data['notes'] as string) : '',
+    notes: itemNote('file', item?.data),
     favorite: item?.data?.favorite === true,
     file: readFileEntry(item?.data),
     links: formLinks(item?.data),
@@ -48,7 +49,7 @@ export function fileFields(values: FileFormValues, existing?: VaultItem): ItemDa
   const stored = file !== undefined && file.file === undefined ? entryBody(file) : undefined;
   return {
     name: values.name,
-    notes: values.notes === '' ? undefined : values.notes,
+    ...noteMembers('file', values.notes),
     favorite: values.favorite ? true : undefined,
     // A replaced or removed file leaves the body as it was until the new one is up.
     ...(stored !== undefined ? { file: stored } : {}),

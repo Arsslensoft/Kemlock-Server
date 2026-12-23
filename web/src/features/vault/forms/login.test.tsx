@@ -180,12 +180,23 @@ describe('loginFields', () => {
     expect(defaults.websites.map((row) => row.uri)).toEqual(['https://a.example', 'https://b.example']);
     const websites = [{ ...defaults.websites[0]!, uri: 'https://c.example' }, defaults.websites[1]!];
     const fields = loginFields({ ...defaults, websites, notes: '' }, existing);
+    expect(fields['note']).toBeUndefined();
     expect(fields['urls']).toEqual(['https://c.example', 'https://b.example']);
     // The login was kept as urls alone and its websites are still on the default rule: no uris.
     expect('uris' in fields).toBe(false);
     expect(fields['websites']).toBeUndefined();
     expect(fields['notes']).toBeUndefined();
     expect('passwordHistory' in fields).toBe(false);
+  });
+
+  it('keeps the note where the apps keep it, and moves over one written as notes', () => {
+    const fromApp = login({ name: 'A', password: 'p', note: 'from the phone' });
+    expect(loginDefaults(fromApp).notes).toBe('from the phone');
+    const older = login({ name: 'B', password: 'p', notes: 'from an older web vault' });
+    expect(loginDefaults(older).notes).toBe('from an older web vault');
+    const fields = loginFields(loginDefaults(older), older);
+    expect(fields['note']).toBe('from an older web vault');
+    expect('notes' in fields && fields['notes'] === undefined).toBe(true);
   });
 
   it('writes uris once a website has a rule of its own, and websites when the body had them', () => {

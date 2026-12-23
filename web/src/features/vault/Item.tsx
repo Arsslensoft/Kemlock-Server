@@ -27,6 +27,7 @@ import type { AttachedFile } from './details/files';
 import { downloadFile } from './details/fileDownload';
 import { itemFiles, useAdminFields, useCanWrite, useVault, useVaultActions, useVaultItem } from './hooks';
 import { siteInfoOf } from './itemLinks';
+import { itemNote } from './members';
 import { ItemMenu, type ItemAction } from './ItemMenu';
 import { LinkedItems } from './LinkedItems';
 import { MoveDialog } from './MoveDialog';
@@ -105,14 +106,7 @@ export default function Item() {
   const name = itemName(item);
   const trashed = isTrashed(item);
   const login = item.kind === 'login' ? loginOf(item) : undefined;
-  const notes =
-    item.kind === 'note'
-      ? noteOf(item)
-      : typeof item.data?.notes === 'string'
-        ? item.data.notes
-        : typeof item.data?.['note'] === 'string'
-          ? (item.data['note'] as string)
-          : '';
+  const notes = item.kind === 'note' ? noteOf(item) : itemNote(item.kind, item.data);
   const ageText = timeAgo(item.data?.updatedAt);
   // The admin's fields show under the name and type the admin has for them now.
   const custom = resolveAdminFields(readCustomFields(item.data), adminFields);

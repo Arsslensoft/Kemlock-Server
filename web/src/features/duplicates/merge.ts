@@ -10,6 +10,7 @@
 import { clearPasswordIgnoreFields } from '@/features/reports/healthIgnore';
 import { vaultIdOf } from '@/features/vault/listFilters';
 import { type ItemData, type SaveInput, type VaultItem, itemName } from '@/features/vault/vault';
+import { itemNote, noteMembers } from '@/features/vault/members';
 import { type WebsiteRule, readWebsites, writeWebsites } from '@/features/vault/websites';
 import { type AttachmentCopy, attachmentCopies } from './attachmentCopy';
 import {
@@ -125,7 +126,7 @@ export function defaultPicks(items: VaultItem[]): MergePicks {
     nameFrom: id,
     passwordFrom: firstWith('password'),
     folderFrom: firstWith('folder'),
-    notesFrom: firstWith('notes'),
+    notesFrom: items.find((item) => itemNote(item.kind, item.data) !== '')?.id ?? id,
     websites: allWebsites(items).map(websiteKey),
     passkeys: [...new Set(passkeys)],
     valuesFrom: {},
@@ -239,8 +240,7 @@ export function planMerge(items: VaultItem[], picks: MergePicks, now: Date, ctx?
   fields['folder'] = typeof folder === 'string' && folder !== '' ? folder : undefined;
 
   const notesSource = pick(items, picks.notesFrom);
-  const notes = notesSource?.data?.['notes'];
-  fields['notes'] = typeof notes === 'string' && notes !== '' ? notes : undefined;
+  Object.assign(fields, noteMembers(kept.kind, itemNote(kept.kind, notesSource?.data)));
 
   let retired = 0;
   if (kept.kind === 'login') {

@@ -129,7 +129,7 @@ describe('the default picks', () => {
     expect(picks.notesFrom).toBe(b.id);
     expect(picks.folderFrom).toBe(b.id);
     const plan = planMerge([a, b], picks, NOW);
-    expect(plan?.fields).toMatchObject({ notes: 'Kept in the safe', folder: 'Home' });
+    expect(plan?.fields).toMatchObject({ note: 'Kept in the safe', folder: 'Home' });
   });
 });
 

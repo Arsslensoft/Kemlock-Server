@@ -8,6 +8,7 @@ import { type Control, useController, useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod';
 import { type MessageId, useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { itemNote, noteMembers } from '../members';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import {
@@ -114,7 +115,7 @@ export function cardDefaults(item?: VaultItem): CardValues {
     storedNumber: cardDigits(str(data, 'number')),
     storedCode: str(data, 'code').trim(),
     pin: str(data, 'pin'),
-    note: str(data, 'note'),
+    note: itemNote('card', data),
     pinned: isPinned(item),
     ...extrasDefaults(item),
   };
@@ -141,7 +142,7 @@ export function cardFields(values: CardValues, existing?: VaultItem): ItemData {
     expYear: expiry.year,
     code: orUndefined(values.code),
     pin: orUndefined(values.pin),
-    note: orUndefined(values.note),
+    ...noteMembers('card', orUndefined(values.note)),
     pinned: values.pinned ? true : undefined,
     ...extrasFields(values, existing),
   };

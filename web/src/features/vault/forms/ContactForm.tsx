@@ -8,6 +8,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { itemNote, noteMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { warningsForPgpBase64 } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -48,7 +49,7 @@ export function contactDefaults(item?: VaultItem): ContactValues {
     armor: '',
     hadKey: str(item?.data, 'public') !== '',
     removeKey: false,
-    note: str(item?.data, 'note'),
+    note: itemNote('contact', item?.data),
     pinned: isPinned(item),
     ...extrasDefaults(item),
   };
@@ -78,7 +79,7 @@ export function contactFields(values: ContactValues, existing?: VaultItem): Item
     email: orUndefined(values.email),
     phone: orUndefined(values.phone),
     address: orUndefined(values.address),
-    note: orUndefined(values.note),
+    ...noteMembers('contact', orUndefined(values.note)),
     pinned: values.pinned ? true : undefined,
     ...extrasFields(values, existing),
   };

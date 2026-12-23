@@ -3,6 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { type MessageId, useT } from '@/i18n';
 import { CheckField, Field, SelectField } from '@/ui/fields';
+import { itemNote, noteMembers } from '../members';
 import type { ItemData, VaultItem } from '../vault';
 import { ExtrasSections } from './ExtrasSections';
 import { extrasDefaults, extrasFields, extrasShape } from './extras';
@@ -79,7 +80,7 @@ export function identityDefaults(item?: VaultItem): IdentityValues {
     region: text('region'),
     postalCode: text('postalCode'),
     country: text('country'),
-    note: str(data, 'note'),
+    note: itemNote('identity', data),
     pinned: isPinned(item),
     ...extrasDefaults(item),
   };
@@ -113,7 +114,7 @@ export function identityFields(values: IdentityValues, existing?: VaultItem): It
     phone: orUndefined(values.phone),
     birthDate: orUndefined(values.birthDate),
     address: Object.keys(address).length > 0 ? address : undefined,
-    note: orUndefined(values.note),
+    ...noteMembers('identity', orUndefined(values.note)),
     pinned: values.pinned ? true : undefined,
     ...extrasFields(values, existing),
   };

@@ -7,6 +7,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { useT } from '@/i18n';
 import { CheckField, Field } from '@/ui/fields';
+import { itemNote, noteMembers } from '../members';
 import { CryptoWarningNotices } from '../CryptoWarningNotices';
 import { certificateEndDate, warningsForCertificatePem } from '../keyWarnings';
 import { type ItemData, type VaultItem, itemName } from '../vault';
@@ -57,7 +58,7 @@ export function certificateDefaults(item?: VaultItem): CertificateValues {
   const pem = storedPem(item);
   return {
     name: item ? itemName(item) : '',
-    note: typeof item?.data?.['note'] === 'string' ? item.data['note'] : '',
+    note: itemNote('certificate', item?.data),
     pinned: isPinned(item),
     // Kept for reading its end date: an edit does not show the certificate, and its fields don't write it.
     certificate: pem,
@@ -99,7 +100,7 @@ export function certificateFields(
 ): ItemData | undefined {
   const fields: ItemData = {
     name: values.name,
-    note: values.note === '' ? undefined : values.note,
+    ...noteMembers('certificate', values.note),
     pinned: values.pinned ? true : undefined,
     ...expiresOnFields(certificateExpiresOn(values, existing), existing),
     ...extrasFields(values, existing),

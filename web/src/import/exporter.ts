@@ -7,6 +7,7 @@
 // against spreadsheet formulas", on by default), those cells get a `'` in front. That changes the
 // text, which is why it is a choice. The password and the one-time code secret are never changed,
 // since a `'` there would change the secret, and the export warning says so.
+import { itemNote } from '@/features/vault/members';
 import type { VaultItem } from '@/features/vault/vault';
 import { readWebsites } from '@/features/vault/websites';
 import type { ExportItem } from './contract';
@@ -69,7 +70,7 @@ export function toCsv(items: VaultItem[], options: { protectFormulas?: boolean }
       item.data['favorite'] === true ? '1' : '',
       isLogin ? 'login' : 'note',
       guard(isLogin ? text(item, 'name') : text(item, 'title') || text(item, 'name')),
-      guard(isLogin ? text(item, 'notes') : text(item, 'text')),
+      guard(isLogin ? itemNote('login', item.data) : text(item, 'text')),
       '',
       '0',
       guard(uris.join('\n')),
