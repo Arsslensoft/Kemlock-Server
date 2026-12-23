@@ -410,6 +410,7 @@
   "emergency.lede": "Someone you trust can ask to read your vault. You have the wait time to refuse.",
   "emergency.add": "Add a contact",
   "emergency.none": "You have named no contact.",
+  "emergency.noMail": "This server can't send mail, so nothing is sent to you when a contact asks for access: only your signed-in devices will tell you. Open one within the waiting time to refuse.",
   "emergency.email": "Their email",
   "emergency.kind.view": "Can view",
   "emergency.kind.takeover": "Can view (taking over is no longer offered)",

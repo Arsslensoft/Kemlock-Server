@@ -310,6 +310,7 @@ export default function Security() {
         }
         emergency={{
           trustedContacts: overview.data?.trustedContacts,
+          mailConfigured: overview.data?.mailConfigured,
           grantors: overview.data?.grantors,
           confirming,
           released,
