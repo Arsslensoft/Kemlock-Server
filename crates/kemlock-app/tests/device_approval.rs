@@ -88,7 +88,7 @@ async fn a_request_gets_an_id_a_phrase_and_a_15_minute_life() {
 
 #[tokio::test]
 async fn the_account_is_told_about_the_new_device() {
-    let (world, _, _) = account().await;
+    let (world, user, _) = account().await;
     let notices = FakeNotices::default();
     request_approval(&world, &notices)
         .execute(input(EMAIL, public_key(9)))
@@ -100,6 +100,8 @@ async fn the_account_is_told_about_the_new_device() {
     assert_eq!(sent[0].to.as_str(), EMAIL);
     assert_eq!(sent[0].device_name, "Firefox on Linux");
     assert_eq!(sent[0].ip, "203.0.113.0/24");
+    // Its open devices are told to look now, not at their next sync.
+    assert_eq!(notices.nudged(), [user]);
 }
 
 #[tokio::test]
@@ -116,6 +118,7 @@ async fn an_unknown_email_looks_the_same_and_stores_nothing() {
     assert_eq!(ghost.phrase, phrase_for(&world.env, &key));
     assert_eq!(world.store.auth_request_count(), 0);
     assert!(notices.new_devices().is_empty());
+    assert!(notices.nudged().is_empty());
     // Polling the ghost reads as pending, like a real request nobody has answered.
     assert_eq!(
         poll_approval(&world)
@@ -281,6 +284,8 @@ async fn all_addresses_take_thirty_an_hour_and_the_rest_are_stored_held_back_and
         .await
         .expect("answered like any other");
     assert_eq!(notices.new_devices().len(), NOTICES_PER_HOUR + 1);
+    // Nor do they wake its devices, which find them at their next sync.
+    assert_eq!(notices.nudged().len(), HOURLY_REQUEST_LIMIT);
     let listed = list_approvals(&world).execute(&open).await.expect("lists");
     assert_eq!(listed.len(), HOURLY_REQUEST_LIMIT + 2);
     assert!(listed.iter().any(|p| p.id == held.id));

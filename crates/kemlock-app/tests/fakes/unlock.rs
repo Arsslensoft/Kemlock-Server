@@ -360,6 +360,13 @@ impl FakeNotices {
 }
 
 impl DeviceNotices for FakeNotices {
+    fn nudge(&self, user: UserId) {
+        self.nudged
+            .lock()
+            .expect("the notices lock isn't poisoned")
+            .push(user);
+    }
+
     async fn new_device(&self, notice: NewDeviceNotice) {
         self.devices
             .lock()

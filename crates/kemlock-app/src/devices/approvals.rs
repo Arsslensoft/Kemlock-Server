@@ -249,6 +249,9 @@ impl<U: UserRepo, A: ApprovalRepo, N: DeviceNotices, E: Platform> RequestApprova
             }
             return Ok(true);
         }
+        // The person is waiting at the new device: the account's others show the request now, not
+        // at their next sync. One held back is found then.
+        self.notices.nudge(user.id);
         // Only the first few requests of an hour are mailed: the rest are still shown on the
         // account's open devices, but cost its owner no more mail.
         if recent.len() < NOTICES_PER_HOUR {

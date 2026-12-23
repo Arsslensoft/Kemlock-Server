@@ -136,6 +136,10 @@ pub struct NewDeviceNotice {
 /// Tells an account's owner a new device asked to sign in. Best effort: a failure to send is the
 /// sender's to log, never a reason to refuse the request.
 pub trait DeviceNotices: Send + Sync {
+    /// Tells the account's signed-in devices to look, beside any mail: they read the requests
+    /// that wait whenever they sync. The nudge itself says nothing.
+    fn nudge(&self, _user: UserId) {}
+
     fn new_device(&self, notice: NewDeviceNotice) -> impl Future<Output = ()> + Send;
 }
 

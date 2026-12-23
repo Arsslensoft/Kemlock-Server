@@ -378,6 +378,12 @@ impl Notices {
 }
 
 impl DeviceNotices for Notices {
+    fn nudge(&self, user: UserId) {
+        if let Some(nudge) = &self.nudger {
+            nudge(user);
+        }
+    }
+
     async fn new_device(&self, notice: NewDeviceNotice) {
         self.send(Notice::ApprovalRequest(notice)).await;
     }
