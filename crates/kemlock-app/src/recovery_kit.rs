@@ -15,8 +15,8 @@ use std::future::Future;
 
 /// Where Recovery Kit records are kept: one per account.
 pub trait RecoveryKitRepo: Send + Sync {
-    /// `LastWayIn` when [`remove_recovery_kit`](Self::remove_recovery_kit) would refuse to take away
-    /// the last thing that opens the vault, so that it is said before a proof is spent.
+    /// `LastWayIn` when [`remove_recovery_kit`](Self::remove_recovery_kit) would refuse to take
+    /// away the last thing that opens the vault, so that it is said before a proof is spent.
     fn check_vault_without_kit(
         &self,
         _user: UserId,

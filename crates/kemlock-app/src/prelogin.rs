@@ -4,8 +4,9 @@
 //! secret, so the answer is the same every time and looks like a real account's (docs/crypto.md,
 //! "Master key"). An unknown account can't be told from a known one by asking.
 //!
-//! That goes for the OPRF epoch too. A client needs it only for `opaque2`; with `opaque1` the server
-//! takes the account's own epoch inside the exchange, so both kinds of email are told the active one.
+//! That goes for the OPRF epoch too. A client needs it only for `opaque2`; with `opaque1` the
+//! server takes the account's own epoch inside the exchange, so both kinds of email are told the
+//! active one.
 
 use crate::error::AppError;
 use crate::platform::Hasher;
