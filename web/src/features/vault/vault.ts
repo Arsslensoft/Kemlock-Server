@@ -924,9 +924,11 @@ export async function syncVault(deps: VaultDeps, store: VaultStore): Promise<Vau
       result = await deps.api.sync(since, 500);
     } catch (error) {
       if (isApiError(error, 'full-sync-required') && since !== undefined && store.epoch === epoch) {
-        const had = newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
+        const held = [...store.beforeFullSync.values(), ...store.items.values()];
+        const had = newestOf(held);
         // Sealed in this browser before the page lets go of it: a lock or a reload loses nothing.
-        await deps.putBy?.(had).catch(() => undefined);
+        // Both copies of an item where there are two: the lower revision can be the newer one.
+        await deps.putBy?.(held).catch(() => undefined);
         if (store.epoch !== epoch) return store.snapshot();
         store.reset();
         for (const item of had) store.beforeFullSync.set(item.id, item);

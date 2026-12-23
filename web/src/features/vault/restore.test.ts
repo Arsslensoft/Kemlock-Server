@@ -173,6 +173,18 @@ describe('sending again what a restored server lacks', () => {
     ]);
   });
 
+  it('leaves to the person a new item the server refuses for what it does not show', async () => {
+    const stale = new ApiError(409, {
+      type: 'urn:kemlock:problem:stale-revision',
+      title: 'stale',
+      status: 409,
+      currentRevision: 2,
+    } as never);
+    const { env, store } = setup([], { unseen: stale });
+    const result = await sendUnsent(env.deps, store, [unsent('unseen', 5)]);
+    expect(result).toEqual({ sent: 0, left: [{ ...unsent('unseen', 5), differs: true }], deletedAgain: [] });
+  });
+
   it('does not call a write refused while nothing is written to its space', async () => {
     const { env, store } = setup([], { held: new SpaceWritesHeldError() });
     const result = await sendUnsent(env.deps, store, [unsent('held', 2), unsent('next', 2)]);
@@ -310,6 +322,8 @@ describe('what was put by of an owner nothing was said of', () => {
       account: ACCOUNT,
       outbox: run.outbox,
       store: run.store,
+      // The list itself is good here; a real keeper's answers are in restoreOffer.test.ts.
+      listed: async () => true,
       clean: async () => clean,
       deletions: async () =>
         Object.fromEntries(Object.entries(seen).map(([id, revision]) => [id, { revision, seenAt: 0 }])),
@@ -385,6 +399,22 @@ describe('trying again', () => {
     expect(result).toEqual({ sent: 1, left: [], deletedAgain: [] });
     expect(run.puts).toEqual([['a', 4, { ifMatch: 3 }, false]]);
     expect(await run.outbox.load(ACCOUNT)).toBeNull();
+  });
+});
+
+describe('a second restore', () => {
+  it('puts by what was held before the read even below a copy kept from the first', async () => {
+    const run = setup();
+    await run.outbox.update(ACCOUNT, () => ({ items: [unsent('a', 7, 'first')], accepted: {} }));
+    // Edited after the first restore, and the 410's own put-by did not take it.
+    run.store.beforeFullSync.set('a', item('a', 5, 'edited since'));
+    run.store.items.set('a', item('a', 3, 'the server’s'));
+    await restore(run.env, []);
+    const kept = (await run.outbox.load(ACCOUNT))?.items.map((entry) => [entry.revision, entry.data['name']]);
+    expect(kept).toEqual([
+      [7, 'first'],
+      [5, 'edited since'],
+    ]);
   });
 });
 

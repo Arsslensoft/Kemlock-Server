@@ -56,7 +56,7 @@ import {
   unsentOf,
 } from './restore';
 import { createOutboxStore } from './restoreOutbox';
-import { createRestoreEnv } from './restoreWiring';
+import { confirmedBy, createRestoreEnv } from './restoreWiring';
 import {
   type ItemData,
   type SaveInput,
@@ -282,13 +282,7 @@ async function settleKept(): Promise<void> {
     await manifestKeeper.verify(true);
   }
   const { ready } = restoreEnv();
-  await dropConfirmed({
-    account,
-    outbox,
-    store: vaultStore,
-    clean: async (owner) => manifestKeeper.clean(owner) && (await ready(owner).catch(() => false)),
-    deletions: (owner) => manifestKeeper.deletionsSeen(owner),
-  });
+  await dropConfirmed({ account, outbox, store: vaultStore, ...confirmedBy(manifestKeeper, ready) });
 }
 
 /** Sends what was put by, then has the signed lists made anew. */
@@ -370,8 +364,9 @@ export function useKept() {
   const held = useSyncExternalStore(restoreOffered.subscribe, restoreOffered.get, restoreOffered.get);
   const offered = held.filter((entry) => !(entry.owner in (query.data?.accepted ?? {})));
   const send = useMutation({
-    mutationFn: async () => {
-      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))]);
+    // `unstored`: the person was told it can't be stored here, and goes on.
+    mutationFn: async (unstored: boolean) => {
+      const result = await acceptRestored([...new Set(offered.map((entry) => entry.owner))], { unstored });
       restoreOffered.set([]);
       return result;
     },

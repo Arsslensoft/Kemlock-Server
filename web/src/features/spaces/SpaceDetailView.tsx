@@ -329,14 +329,20 @@ function ChainNotice({
   const ask = trust.view.firstContact;
   const owners = ask?.owners ?? [];
   const chosen = ask?.kind === 'pick' ? owners.find((o) => o.id === picked) : undefined;
-  const person = ask?.kind === 'compare' ? ask.person : chosen?.id;
   const digits = ask?.kind === 'compare' ? ask.fingerprint : chosen?.fingerprint;
-  const name = person ? memberLabel(detail.members, person) : '';
+  // Someone invited reads no roster but their own row, so whoever they compare with has no name.
+  const known = (id: string) => {
+    const member = detail.members.find((m) => m.user === id);
+    return member?.name || member?.email || '';
+  };
+  const ownerName = (id: string) =>
+    known(id) || t('space.chain.contact.ownerNumber', { n: owners.findIndex((o) => o.id === id) + 1 });
+  const name = ask?.kind === 'compare' ? known(ask.person) : chosen ? ownerName(chosen.id) : '';
   return (
     <section className="confirm-panel" aria-labelledby="h-first-contact">
       <h2 id="h-first-contact">{t('space.chain.contact.title')}</h2>
       {ask?.kind === 'compare' ? (
-        <p>{t('space.chain.contact.compare', { name })}</p>
+        <p>{name ? t('space.chain.contact.compare', { name }) : t('space.chain.contact.compareAdder')}</p>
       ) : owners.length > 0 ? (
         <>
           <p>{t('space.chain.contact.pick')}</p>
@@ -346,7 +352,7 @@ function ChainNotice({
             onChange={setPicked}
             options={[
               { value: '', label: '' },
-              ...owners.map((o) => ({ value: o.id, label: memberLabel(detail.members, o.id) })),
+              ...owners.map((o) => ({ value: o.id, label: ownerName(o.id) })),
             ]}
           />
         </>
@@ -357,7 +363,10 @@ function ChainNotice({
       )}
       {digits ? (
         <>
-          <p className="fp" aria-label={t('space.chain.contact.label', { name })}>
+          <p
+            className="fp"
+            aria-label={name ? t('space.chain.contact.label', { name }) : t('space.chain.contact.labelAdder')}
+          >
             {digits}
           </p>
           <TypeLastGroup key={digits} fingerprint={digits} onMatch={setTypedRight} />
@@ -377,6 +386,13 @@ function ChainNotice({
   );
 }
 
+/** What a member is called in a list: the reader is "You" where their row has no name. */
+function called(t: ReturnType<typeof useT>, detail: SpaceDetail, id: string): string {
+  const member = detail.members.find((m) => m.user === id);
+  const unnamed = id === detail.view.me.user && !member?.name && !member?.email;
+  return unnamed ? t('space.members.you') : memberLabel(detail.members, id);
+}
+
 /** A space whose server's history ends before the one accepted here: review, then accept or not. */
 function RestoreNotice({
   detail,
@@ -390,7 +406,7 @@ function RestoreNotice({
   actions: SpaceActions;
 }) {
   const t = useT();
-  const names = (ids: string[]) => ids.map((id) => memberLabel(detail.members, id)).join(', ');
+  const names = (ids: string[]) => ids.map((id) => called(t, detail, id)).join(', ');
   if (!review) {
     return (
       <Notice tone="error" live>
@@ -449,7 +465,7 @@ function ReturnedNotice({
   const t = useT();
   const unchecked = trust.unchecked ?? [];
   const removed = (trust.returned ?? []).filter((id) => !unchecked.includes(id));
-  const names = (ids: string[]) => ids.map((id) => memberLabel(detail.members, id)).join(', ');
+  const names = (ids: string[]) => ids.map((id) => called(t, detail, id)).join(', ');
   return (
     <Notice tone="warn">
       {removed.length > 0 ? <p>{t('space.restore.returned.body', { names: names(removed) })}</p> : null}

@@ -190,7 +190,10 @@ describe('RotateKeysCard with a new Recovery Kit', () => {
     expect(actions.askProof).not.toHaveBeenCalled();
     expect(screen.getByText(/asked to prove it is you/)).toBeTruthy();
     const [, onKit] = screen.getAllByRole('button', { name: 'Rotate keys now' });
-    await userEvent.type(screen.getByLabelText('Type any one piece to show you kept it'), PIECES[0] as string);
+    // Pasted: typed, its eighty keys drew the card eighty times, which alone neared the time limit
+    // on a loaded machine.
+    await userEvent.click(screen.getByLabelText('Type any one piece to show you kept it'));
+    await userEvent.paste(PIECES[0] as string);
     expect(onKit?.hasAttribute('disabled')).toBe(true);
     await userEvent.type(screen.getByLabelText('The code from the email'), '123456');
     await userEvent.click(onKit as HTMLElement);

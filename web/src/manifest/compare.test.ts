@@ -167,6 +167,11 @@ describe('recordDeleted', () => {
     });
   });
 
+  it('gives an item made again and deleted once more the time of that deletion', () => {
+    const before: DeletedRecord = { [A]: { revision: 3, seenAt: 100 } };
+    expect(recordDeleted(before, manifest([tomb(A, 5)]), ledger({}), 900)[A]).toEqual({ revision: 5, seenAt: 900 });
+  });
+
   it('remembers an id long after the server has dropped its tombstone', () => {
     const before: DeletedRecord = { [A]: { revision: 3, seenAt: 0 }, [B]: { revision: 1, seenAt: 10 } };
     const after = recordDeleted(before, undefined, ledger({}), DELETED_RETENTION_MS + 5);

@@ -691,7 +691,12 @@ opens the vault with the new keys can finish the spaces: it opens `sealedPreviou
   the account under the old user key (the web vault's space anchors and pins, a key-box store, a
   signed-owner memory): they are sealed under a child of the user key, so none opens after a
   rotation. A client that did not rotate and finds them unreadable treats them as lost, not as
-  damaged: it asks again (first contact), and does not trust or refuse on what it cannot read.
+  damaged: it asks again (first contact), and does not trust or refuse on what it cannot read. So
+  that a reload, a lock or a crash between the two loses nothing, the web vault keeps each value's
+  copy under the new keys beside it before the install, and writes it in the old one's place at the
+  next unlock where the sealing after the install never got to it. Meanwhile it ends no session on a
+  refused renewal: the install has ended its tokens, and it uses the new ones only once it has
+  committed (a reload takes them back before that).
 - Sign the manifest of what the install writes and send it in the install as `manifest`: the server
   checks it under the new bundle and refuses the whole install (`409 rotation-incomplete`) when its
   counter does not follow the stored one. A client that cannot signs and `PUT`s one after it.
@@ -1418,7 +1423,10 @@ keeps one of them from freezing it.
   has not signed a manifest since (an app that writes none, for one), and is accepted by the comparison;
   whether it is *taken in* is up to its write signature ("Signed item writes", "What each party
   checks").
-- **Writing.** After its own writes, and only then, a client signs the manifest it last accepted
+- **Writing.** After its own writes, and only then (but for the web vault's first list of the
+  account's own vault: it has none yet, so it signs one before its first signed write, else a tab
+  closed between the two would leave an owner seen to sign with nothing naming its unsigned items,
+  every one held), a client signs the manifest it last accepted
   with items it was served taken in, at a counter one above the highest it knows (above the server's
   `currentCounter` when it answers 409, unless that is 2^32 above its own), and `PUT`s it. It takes in
   only live items whose envelope opened under its keys (the revision is sealed into the envelope, so
@@ -1433,7 +1441,9 @@ keeps one of them from freezing it.
   within 180 days of the deletion, it is *resurrected*. Later the id may have been made again from
   revision 1, and no list or signature tells that from the deleted copy served once more: it is a
   new write only when this device made it, or when the `updatedAt` or `addedAt` in it is more than
-  5 minutes after the deletion was first seen, and is then judged as any item. Anything else,
+  5 minutes after the deletion was first seen, and is then judged as any item. A tombstone two
+  revisions or more above the one remembered is another deletion (the item lived in between), and
+  the time is that one's. Anything else,
   content that can't be read included, is **held**: not shown as current, not newly listed, and
   named to the person, who deletes it or keeps it (written again, `updatedAt` now; who may not
   write it can read it). After a restored server is accepted, a client makes a space's remembered
@@ -3460,7 +3470,8 @@ restore loses nothing; where the browser's storage takes nothing, the person is 
 on. An owner's entries are sent only once the person has said its server was restored, and each
 stays until the server has it. Entries of an owner nothing was said of are dropped only once the
 server is seen to have them: the very copy, or a newer or deleted one where the owner's signed list
-and items agree. A space is taken as the base only once its history is accepted and no member is
+and items agree. What the server lacks or has older is offered, by name, as soon as the owner's list
+itself verifies, whatever is still flagged of single items. A space is taken as the base only once its history is accepted and no member is
 back in it. An item the server has otherwise is kept for the person to decide, and an item deleted
 before the restore that the server brings back is deleted again. It offers this only where a restore
 can explain the refusal, not for a list whose signer may write no more.

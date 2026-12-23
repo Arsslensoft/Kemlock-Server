@@ -1000,6 +1000,23 @@ export function createManifestKeeper(deps: KeeperDeps) {
       }
     },
 
+    /**
+     * Before a write to the account's own vault while it has no list at all: signs one of what is
+     * there. The write is signed, and of an owner seen to sign an unsigned item is taken in only
+     * when a list names it, so a tab closed between the first write and its list would leave every
+     * other item held. Never throws: the write goes on without it.
+     */
+    listFirst(owner: string): Promise<void> {
+      const account = deps.accountId();
+      if (!account || owner !== `user:${account}` || !complete) return Promise.resolve();
+      const mine = epoch;
+      return serially(async () => {
+        await ledgerTail;
+        if (mine !== epoch || (await deps.records.get(`${account}|${owner}`))) return;
+        await publish(owner, account, mine);
+      }).catch(() => undefined);
+    },
+
     /** Takes in what this browser just wrote, and plans the manifest that lists it. */
     wrote(items: ItemDto[]): Promise<void> {
       const mine = epoch;
@@ -1246,6 +1263,12 @@ export function createManifestKeeper(deps: KeeperDeps) {
           await deps.records.put(at, { ...record, deleted });
         }
       });
+    },
+
+    /** Whether the last check found nothing wrong with `owner`'s signed list itself. */
+    listed(owner: string): boolean {
+      const result = results.get(owner);
+      return result !== undefined && !result.problem;
     },
 
     /** Whether the last check found `owner`'s signed list and what is served to agree. */

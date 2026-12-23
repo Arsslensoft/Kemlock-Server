@@ -7,6 +7,8 @@ import {
   writeWebsites,
   type WebsiteRule,
 } from './websites';
+import { newSiteRow, siteRowsOf, sitesFields } from './forms/siteRows';
+import { hostsText, websiteFields } from './linkedSites';
 
 describe('readWebsites', () => {
   it('reads the app\'s uris with rule numbers', () => {
@@ -155,5 +157,30 @@ describe('hintOf and phoneDomains', () => {
         { uri: 'wiki.example.co', match: 'never' },
       ]),
     ).toEqual(['example.co', 'okta.example.co', 'i.example.co']);
+  });
+});
+
+// `websites` never lists `localhost`: the apps keep such an address from `uris` alone, so no edit
+// on the web may drop it from there.
+describe('a localhost address through every edit', () => {
+  const uris = [{ uri: 'example.co' }, { uri: 'http://localhost:3000', match: 2 }, { uri: 'localhost' }];
+  const data = { uris, websites: ['example.co'] };
+  const addresses = (written: Record<string, unknown>) =>
+    (written['uris'] as Array<{ uri: string }> | undefined)?.map((entry) => entry.uri);
+
+  it('stays through a read and write, the form, and the websites of a code', () => {
+    expect(addresses(writeWebsites(readWebsites(data)))).toEqual(uris.map((entry) => entry.uri));
+    expect(addresses(sitesFields(siteRowsOf(data), data))).toEqual(uris.map((entry) => entry.uri));
+    // A code's field shows the host and writes back the rule it had.
+    expect(hostsText(data)).toBe('example.co, localhost');
+    expect(addresses(websiteFields('other.example, localhost', data))).toContain('http://localhost:3000');
+  });
+
+  it('goes into `uris` for a login that had `websites` and only `urls` beside it', () => {
+    const old = { urls: ['example.co'], websites: ['example.co'] };
+    const rows = [...siteRowsOf(old), newSiteRow('localhost', 'default')];
+    expect(addresses(sitesFields(rows, old))).toEqual(['example.co', 'localhost']);
+    // With no list beside them the apps read `urls`, which is all that is written.
+    expect(sitesFields(rows, { urls: ['example.co'] })).toEqual({ urls: ['example.co', 'localhost'], websites: undefined });
   });
 });

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { NO_WARNING, type ManifestWarning } from '@/manifest/keeper';
 import { renderWithIntl } from '@/test/render';
-import { KeptNoticeView, ManifestNoticeView } from './ManifestNotice';
+import { KeptNoticeView, ManifestNoticeView, OfferedNoticeView } from './ManifestNotice';
 
 const OWN = 'user:99999999-9999-4999-8999-999999999999';
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -130,6 +130,18 @@ describe('KeptNoticeView', () => {
     );
     expect(screen.getByText('Router: the server has another version')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep my versions as copies' })).toBeInTheDocument();
+  });
+
+  it('says on the offer why it was not sent, and lets the person go on without storage', async () => {
+    const offered = { id: ID, owner: OWN, kind: 'login', revision: 3, data: { name: 'Router' } };
+    const send = vi.fn();
+    renderWithIntl(
+      <OfferedNoticeView items={[offered]} error="Couldn't store it" anyway onSend={send} onDiscard={() => undefined} />,
+    );
+    expect(screen.getByText("Couldn't store it")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Go on anyway' }));
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it('asks before many deletions are made again, naming them', async () => {

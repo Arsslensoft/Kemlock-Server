@@ -10,6 +10,7 @@ import { decodeB64, encodeB64, fromUtf8, utf8 } from '@/lib/b64url';
 import { ciphertextHash, decodeManifest, encodeManifest } from '@/manifest/format';
 import { createManifestKeeper } from '@/manifest/keeper';
 import { memoryRecordStore } from '@/manifest/records';
+import { trackedApi } from '@/manifest/tracked';
 import { crypto, resetFakeCrypto } from '@/test/fake-crypto';
 import { type VaultDeps, VaultStore, syncVault } from './vault';
 
@@ -171,5 +172,37 @@ describe.each([
     const fourth = at.browser();
     await fourth.sync();
     expect(fourth.names()).not.toContain('forged');
+  });
+});
+
+describe('a vault no list was ever signed for', () => {
+  it('holds nothing when the tab closes between the first signed write and its list', async () => {
+    const at = server(`user:${ACCOUNT}`);
+    const first = await at.write(A, 1, 'a1');
+    await at.write(B, 1, 'b1');
+    const web = at.browser();
+    await web.sync();
+    expect(web.names()).toEqual(['a1', 'b1']);
+
+    const edited = { ...(await at.write(A, 2, 'a2')), writer: ACCOUNT, writerKeyVersion: 1, writeSignature: 'c2ln' };
+    at.items.set(A, first);
+    const writes = trackedApi(
+      {
+        sync: vi.fn(),
+        putBatch: vi.fn(),
+        putItem: async (item) => {
+          at.items.set(item.id, item);
+          return { item, etag: '"2"' };
+        },
+      },
+      web.keeper,
+    );
+    await writes.putItem(edited, { ifMatch: 1 });
+    // The tab closes here: the list of the write itself is never signed (no timer runs).
+
+    const next = at.browser();
+    await next.sync();
+    expect(next.names()).toEqual(['a2', 'b1']);
+    expect(next.keeper.getWarning().items).toEqual([]);
   });
 });

@@ -123,4 +123,16 @@ describe('signInWithPasskey', () => {
     expect(describePasskeySignInError(error).id).toBe('signIn.passkeyRejected');
     expect(session.getState().status).toBe('signed-out');
   });
+
+  it('asks for the passkey again when its challenge expired, with a fresh one', async () => {
+    const { deps, session, passkeys } = setup(true, true);
+    passkeys.verify.mockRejectedValueOnce(
+      new ApiError(400, { type: 'urn:kemlock:problem:challenge-expired', title: 'expired', status: 400 }),
+    );
+    const error = await signInWithPasskey(deps, 'sam@example.co').catch((e: unknown) => e);
+    expect(describePasskeySignInError(error).id).toBe('signIn.passkeyExpired');
+    await signInWithPasskey(deps, 'sam@example.co');
+    expect(passkeys.options).toHaveBeenCalledTimes(2);
+    expect(session.getState().status).toBe('unlocked');
+  });
 });

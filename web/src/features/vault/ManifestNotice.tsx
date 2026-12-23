@@ -126,11 +126,17 @@ const KEPT: Record<'differs' | 'gone' | 'refused' | 'waiting' | 'toDelete', Mess
 export function OfferedNoticeView({
   items,
   busy = false,
+  error,
+  anyway = false,
   onSend,
   onDiscard,
 }: {
   items: Unsent[];
   busy?: boolean;
+  /** Why the last send did not happen. */
+  error?: string | undefined;
+  /** It was refused only for want of storage: the button says it goes on without it. */
+  anyway?: boolean;
   onSend(): void;
   onDiscard(): void;
 }) {
@@ -146,9 +152,10 @@ export function OfferedNoticeView({
           </li>
         ))}
       </ul>
+      {error ? <p>{error}</p> : null}
       <div className="actions">
         <Button size="small" isDisabled={busy} onPress={onSend}>
-          {t('manifest.restore.send')}
+          {t(anyway ? 'manifest.restore.anyway' : 'manifest.restore.send')}
         </Button>
         <Button size="small" isDisabled={busy} onPress={onDiscard}>
           {t('manifest.restore.discard')}
@@ -312,11 +319,13 @@ export function ManifestNotice() {
     kept.discard.error ??
     kept.remove.error ??
     kept.leave.error ??
-    kept.send.error ??
     kept.drop.error ??
     kept.sendAsked.error ??
     kept.dropAsked.error;
   const keptError = failure ? describeError(failure) : undefined;
+  // Said on the offer itself: nothing else is on screen while what it offers is all there is.
+  const sendError = kept.send.error ? describeError(kept.send.error) : undefined;
+  const sendAnyway = kept.send.error instanceof NotStored;
   return (
     <>
       <ManifestNoticeView
@@ -346,7 +355,9 @@ export function ManifestNotice() {
       <OfferedNoticeView
         items={kept.offered}
         busy={kept.send.isPending || kept.drop.isPending}
-        onSend={() => kept.send.mutate(undefined, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
+        error={sendError ? t(sendError.id, sendError.values) : undefined}
+        anyway={sendAnyway}
+        onSend={() => kept.send.mutate(sendAnyway, { onSuccess: (result) => setDeletedAgain(result.deletedAgain) })}
         onDiscard={() => kept.drop.mutate()}
       />
       <AsideNoticeView count={kept.aside} busy={kept.dropAside.isPending} onDiscard={() => kept.dropAside.mutate()} />

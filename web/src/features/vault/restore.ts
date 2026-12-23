@@ -2,7 +2,7 @@
 // cursor"). One rule: it is put by, sealed in the browser (restoreOutbox.ts), before the page lets
 // go of anything, for every owner; an owner's entries are sent only once the person has said its
 // server was restored, and each goes only when the server has it. No React in here.
-import { ApiError, NetworkError, SessionRenewedError } from '@/api/errors';
+import { ApiError, NetworkError, SessionRenewedError, isApiError } from '@/api/errors';
 import type { ItemDto } from '@/api/types';
 import { DELETED_RETENTION_MS, type DeletedRecord } from '@/manifest/compare';
 import { encodeB64 } from '@/lib/b64url';
@@ -176,12 +176,19 @@ function notOlder(entries: Unsent[], kept: Unsent[]): Unsent[] {
   return entries.filter((entry) => entry.revision >= (newest.get(keyOf(entry)) ?? 0));
 }
 
-const notOlderItems = (items: VaultItem[], kept: Unsent[]): VaultItem[] => {
-  const newer = new Set(notOlder(items.map((item) => ({ ...item, data: {} })), kept).map(keyOf));
-  return items.filter((item) => newer.has(keyOf(item)));
-};
-
-const heldHere = (store: VaultStore): VaultItem[] => newestOf([...store.beforeFullSync.values(), ...store.items.values()]);
+/**
+ * `kept` with what the page holds of the owners `of` names. What it held before it read everything
+ * again is the person's whatever its revision: after a second restore the newer copy can be the
+ * lower one. Of what it shows now, only what is not older than a copy kept.
+ */
+function withHeld(kept: Unsent[], store: VaultStore, of: (owner: string) => boolean = () => true): Unsent[] {
+  const entries = (items: Iterable<VaultItem>): Unsent[] =>
+    newestOf([...items].filter((item) => of(item.owner)))
+      .map(toUnsent)
+      .filter((entry): entry is Unsent => entry !== null);
+  const had = withEntries(kept, entries(store.beforeFullSync.values()));
+  return withEntries(had, notOlder(entries(store.items.values()), had));
+}
 
 /**
  * Puts `items` by, before the page lets go of them. False when only this page holds them then; it
@@ -208,13 +215,10 @@ export async function restore(env: RestoreEnv, owners: string[], options: { unst
   const ready: string[] = [];
   const waiting: string[] = [];
   for (const owner of owners) ((await env.ready(owner).catch(() => false)) ? ready : waiting).push(owner);
-  const entries = heldHere(env.store)
-    .map(toUnsent)
-    .filter((entry): entry is Unsent => entry !== null);
   // Throws when it can't be sealed: then nothing is let go of.
   const durable = await env.outbox.update(env.account, (state) => ({
     ...state,
-    items: withEntries(state.items, notOlder(entries, state.items)),
+    items: withHeld(state.items, env.store),
   }));
   restoreStorage.set(!durable);
   if (!durable && !options.unstored) throw new NotStored();
@@ -253,8 +257,13 @@ export async function sendKept(env: RestoreEnv): Promise<RestoreResult> {
   if (!state || owners.length === 0) return { sent: 0, left: [], deletedAgain: [] };
   // Reading again forgets what the page holds, of every owner. Of one whose restored server was
   // read, the page holds that server's copies: what was newer is put by already, at the 410 too.
-  const unrestored = heldHere(env.store).filter((item) => !state.accepted[item.owner]?.read);
-  const durable = await putBy(env, notOlderItems(unrestored, state.items));
+  const durable = await env.outbox
+    .update(env.account, (now) => ({
+      ...now,
+      items: withHeld(now.items, env.store, (owner) => !state.accepted[owner]?.read),
+    }))
+    .catch(() => false);
+  restoreStorage.set(!durable);
   // Only until the restored server has been read once: after that it is held to what it serves.
   const unread = owners.filter((owner) => !state.accepted[owner]?.read);
   await env.readAgain(unread);
@@ -441,6 +450,12 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
         sizes: { ciphertext: sealed.ciphertext.length, itemKey: sealed.itemKey.length },
       });
     } catch (error) {
+      // A new item refused as stale: the server holds something under this id that the page does not
+      // show, a deletion or a revision not taken in. No other try writes there, so the person says.
+      if (!entry.deleted && !served && isApiError(error, 'stale-revision') && typeof error.currentRevision === 'number') {
+        if (!isHiddenKind(entry.kind)) left.push({ ...entry, differs: true });
+        continue;
+      }
       const what = refusedBy(error);
       if (what === 'stop') {
         left.push(...entries.slice(index));
@@ -457,11 +472,14 @@ export async function sendUnsent(deps: VaultDeps, store: VaultStore, entries: Un
 /**
  * Drops what was put by of owners not said to be restored once the server is seen to have it: the
  * same content at any revision always, a newer or deleted one only where the owner's signed list
- * and items agree (`clean`). What is left of such an owner is offered (`restoreOffered`).
+ * and items agree (`clean`). What the server lacks or has older is offered (`restoreOffered`) as
+ * soon as the list itself is good (`listed`): a finding about one item, which may stay for months,
+ * holds back no other, and each offer is named and asked about.
  */
 export async function dropConfirmed(
   env: Kept & {
     store: VaultStore;
+    listed(owner: string): Promise<boolean>;
     clean(owner: string): Promise<boolean>;
     deletions(owner: string): Promise<DeletedRecord>;
   },
@@ -473,27 +491,34 @@ export async function dropConfirmed(
   // Only against a whole read of the server.
   if (undecided.length === 0 || store.cursor === undefined) return;
   const epoch = store.epoch;
-  const clean = new Map<string, DeletedRecord | null>();
+  const owners = new Map<string, { listed: boolean; seen: DeletedRecord | null }>();
   for (const owner of new Set(undecided.map((entry) => entry.owner))) {
-    clean.set(owner, (await env.clean(owner)) ? await env.deletions(owner) : null);
+    const listed = await env.listed(owner);
+    const seen = listed && (await env.clean(owner)) ? await env.deletions(owner) : null;
+    owners.set(owner, { listed, seen });
   }
   if (store.epoch !== epoch || store.cursor === undefined) return;
-  const done = new Set(
-    undecided
-      .filter((entry) => {
-        const served = store.items.get(entry.id);
-        const here = served?.owner === entry.owner ? served : undefined;
-        if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
-          return true;
-        }
-        const seen = clean.get(entry.owner);
-        if (!seen) return false;
-        if (here) return here.revision > entry.revision;
-        return Math.max(store.deletedServed.get(keyOf(entry)) ?? 0, seen[entry.id]?.revision ?? 0) > entry.revision;
-      })
-      .map(signatureOf),
-  );
-  restoreOffered.set(undecided.filter((entry) => clean.get(entry.owner) && !done.has(signatureOf(entry))));
+  const done = new Set<string>();
+  const offer: Unsent[] = [];
+  for (const entry of undecided) {
+    const served = store.items.get(entry.id);
+    const here = served?.owner === entry.owner ? served : undefined;
+    if (here && here.collectionId === entry.collectionId && same(here.data, entry.data)) {
+      done.add(signatureOf(entry));
+      continue;
+    }
+    const { listed, seen } = owners.get(entry.owner) ?? { listed: false, seen: null };
+    // Whether the server has gone past this copy: a higher revision, or deleted above it.
+    const past = here
+      ? here.revision > entry.revision
+      : Math.max(store.deletedServed.get(keyOf(entry)) ?? 0, seen?.[entry.id]?.revision ?? 0) > entry.revision;
+    if (past) {
+      if (seen) done.add(signatureOf(entry));
+    } else if (listed) {
+      offer.push(entry);
+    }
+  }
+  restoreOffered.set(offer);
   if (done.size === 0) return;
   await env.outbox.update(env.account, (latest) => ({
     ...latest,

@@ -47,3 +47,19 @@ export function createRestoreEnv(parts: RestoreParts): RestoreEnv {
     },
   };
 }
+
+/**
+ * What the keeper says of an owner to what was put by (restore.ts `dropConfirmed`). `ready` is the
+ * restore's own: nothing of a space is offered or let go of on a history nobody checked.
+ */
+export function confirmedBy(
+  keeper: Pick<ManifestKeeper, 'listed' | 'clean' | 'deletionsSeen'>,
+  ready: RestoreEnv['ready'],
+) {
+  const checked = async (owner: string) => ready(owner).catch(() => false);
+  return {
+    listed: async (owner: string): Promise<boolean> => keeper.listed(owner) && (await checked(owner)),
+    clean: async (owner: string): Promise<boolean> => keeper.clean(owner),
+    deletions: (owner: string) => keeper.deletionsSeen(owner),
+  };
+}

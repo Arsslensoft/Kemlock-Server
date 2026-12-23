@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import type { MessageId } from '@/i18n';
 import type { ItemData } from '../vault';
+import { normaliseWebsite } from '@/features/reports/sites';
 import { MATCH_RULES, type MatchRule, readWebsites, writeWebsites } from '../websites';
 
 export interface SiteRow {
@@ -74,13 +75,18 @@ export function siteProblem(row: SiteRow): MessageId | undefined {
  *
  * A login that was kept as `urls` alone, and whose rows are all still on the default rule, is
  * written as `urls` alone: opening and saving it adds no `uris`. `websites` is written only when
- * the body already had it.
+ * the body already had it. Not where that list leaves an address out (`localhost`): beside a list
+ * the apps read no `urls`, so it goes into `uris`.
  */
 export function sitesFields(rows: readonly SiteRow[], existing?: ItemData | null): ItemData {
   const written = writeWebsites(rows.map((row) => ({ uri: row.uri, match: row.match, kept: row.kept })));
   const hadUris = Array.isArray(existing?.['uris']);
-  if (!hadUris && rows.every((row) => row.match === 'default')) {
-    const hadWebsites = Array.isArray(existing?.['websites']);
+  const hadWebsites = Array.isArray(existing?.['websites']);
+  const unlisted =
+    hadWebsites &&
+    written.websites.length > 0 &&
+    written.urls.some((uri) => normaliseWebsite(uri) === null);
+  if (!hadUris && !unlisted && rows.every((row) => row.match === 'default')) {
     return {
       urls: written.urls,
       websites: hadWebsites && written.websites.length > 0 ? written.websites : undefined,

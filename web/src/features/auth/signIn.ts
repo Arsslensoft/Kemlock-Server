@@ -318,7 +318,9 @@ export function createSignIn(deps: SignInDeps) {
         const tokens = await answerStep(deps.api, challenge, code, kind);
         return await unlock(tokens);
       } catch (error) {
-        if (!isApiError(error) && !(error instanceof WrongCodeError)) forget();
+        // An expired challenge takes no other code: what was derived for it goes now.
+        const over = isApiError(error, 'challenge-expired');
+        if (over || (!isApiError(error) && !(error instanceof WrongCodeError))) forget();
         throw error;
       }
     },
@@ -326,7 +328,12 @@ export function createSignIn(deps: SignInDeps) {
     async sendMailedCode(): Promise<void> {
       if (!challenge) throw new NoSignInWaiting('code');
       if (!deps.api.sendEmailStep) throw new Error('the second step is unavailable');
-      await deps.api.sendEmailStep({ challenge });
+      try {
+        await deps.api.sendEmailStep({ challenge });
+      } catch (error) {
+        if (isApiError(error, 'challenge-expired')) forget();
+        throw error;
+      }
     },
     /**
      * The second step with a security key, when the first step listed `webauthn` among its
@@ -344,7 +351,8 @@ export function createSignIn(deps: SignInDeps) {
       } catch (error) {
         // The challenge survives a refusal, a closed prompt or a dropped connection: the key can be
         // tried again. Anything else ends the sign-in.
-        if (!isApiError(error) && !(error instanceof PasskeyError) && !(error instanceof NetworkError)) forget();
+        const over = isApiError(error, 'challenge-expired');
+        if (over || (!isApiError(error) && !(error instanceof PasskeyError) && !(error instanceof NetworkError))) forget();
         if (isApiError(error) && error.status === 401) throw new SecurityKeyRejectedError();
         throw error;
       }
